@@ -9,6 +9,24 @@ use std::time::Duration;
 #[path = "auth_tests.rs"]
 mod auth_tests;
 
+/// Full Matrix ID, or a bare localpart which the server resolves against its own server_name.
+pub(crate) fn check_login_name(user: &str) -> Result<(), AuthError> {
+    let valid = if user.starts_with('@') {
+        matrix_sdk::ruma::UserId::parse(user).is_ok()
+    } else {
+        matrix_sdk::ruma::UserId::parse_with_server_name(user, matrix_sdk::ruma::server_name!("invalid.invalid")).is_ok()
+    };
+    if valid && !user.is_empty() { Ok(()) } else { Err(AuthError::InvalidUserId) }
+}
+
+/// Does the ID the server reports (whoami) belong to what the user typed?
+pub(crate) fn is_same_user(typed: &str, actual: &str) -> bool {
+    match typed.strip_prefix('@') {
+        Some(_) => typed == actual,
+        None => actual.strip_prefix('@').and_then(|a| a.split(':').next()).is_some_and(|l| l.eq_ignore_ascii_case(typed)),
+    }
+}
+
 /// Payload-free failures; SDK error bodies and credentials never cross the boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthError {
@@ -110,8 +128,7 @@ impl AccountSession {
         // SDK login overrides the client's retry policy with short_retry(); a
         // Retry-After can therefore exceed the per-request transport timeout.
         tokio::time::timeout(Duration::from_secs(10), async {
-            let expected =
-                matrix_sdk::ruma::UserId::parse(user_id).map_err(|_| AuthError::InvalidUserId)?;
+            check_login_name(user_id)?;
             let client = Client::builder()
                 .homeserver_url(homeserver.as_str())
                 .disable_well_known_lookup(true)
@@ -139,7 +156,7 @@ impl AccountSession {
                 .map_err(|_| AuthError::Transport)?;
             client
                 .matrix_auth()
-                .login_username(expected.as_str(), password)
+                .login_username(user_id, password)
                 .initial_device_display_name(DEVICE_NAME)
                 .send()
                 .await
@@ -157,7 +174,7 @@ impl AccountSession {
                 store: None,
             };
             let identity = session.whoami().await?;
-            if identity.user_id() != expected.as_str() {
+            if !is_same_user(user_id, identity.user_id()) {
                 return Err(AuthError::IdentityMismatch);
             }
             Ok(session)

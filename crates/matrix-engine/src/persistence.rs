@@ -70,8 +70,7 @@ impl AccountStore {
         http: reqwest::Client,
     ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
         use crate::auth::{AccountSession, AuthError};
-        let expected =
-            matrix_sdk::ruma::UserId::parse(user_id).map_err(|_| AuthError::InvalidUserId)?;
+        crate::auth::check_login_name(user_id)?;
         if passphrase.chars().count() < 16
             || fs::read_dir(&self.path)
                 .map_err(|_| AuthError::Storage)?
@@ -84,7 +83,7 @@ impl AccountStore {
             std::time::Duration::from_secs(10),
             client
                 .matrix_auth()
-                .login_username(expected.as_str(), password)
+                .login_username(user_id, password)
                 .initial_device_display_name(crate::auth::DEVICE_NAME)
                 .send(),
         )
@@ -107,7 +106,7 @@ impl AccountStore {
             store: None,
         };
         let identity = session.whoami().await?;
-        if identity.user_id() != expected.as_str() {
+        if !crate::auth::is_same_user(user_id, identity.user_id()) {
             return Err(AuthError::IdentityMismatch);
         }
         let sdk_session = session

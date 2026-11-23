@@ -1901,7 +1901,7 @@ fn public_login_rejects_localparts_before_network() {
         let result = AccountSession::password_login(
             AccountId::new(16),
             HomeserverUrl::parse("https://fixture.invalid").unwrap(),
-            "alice",
+            "@alice",
             "unused-fixture-password",
         )
         .await;
@@ -2262,4 +2262,18 @@ fn disposable_poll_send_vote_end_and_limits() {
         assert_eq!(event["content"]["m.relates_to"]["event_id"], start.as_str());
         assert_eq!(event["content"]["org.matrix.msc1767.text"], "Sondaggio chiuso");
     });
+}
+
+#[test]
+fn bare_localpart_matches_whoami_of_any_server_name() {
+    use super::is_same_user;
+    // Server name (mecomsrl.com) differs from the host (matrix.mecomsrl.com): the localpart alone is what we know.
+    assert!(is_same_user("tmatrix", "@tmatrix:mecomsrl.com"));
+    assert!(is_same_user("TMatrix", "@tmatrix:mecomsrl.com"));
+    assert!(!is_same_user("tmatrix", "@other:mecomsrl.com"));
+    assert!(is_same_user("@tmatrix:mecomsrl.com", "@tmatrix:mecomsrl.com"));
+    assert!(!is_same_user("@tmatrix:matrix.mecomsrl.com", "@tmatrix:mecomsrl.com"));
+    assert!(super::check_login_name("tmatrix").is_ok());
+    assert!(super::check_login_name("@tmatrix").is_err());
+    assert!(super::check_login_name("").is_err());
 }

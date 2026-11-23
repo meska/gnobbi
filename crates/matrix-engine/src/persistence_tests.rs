@@ -200,7 +200,7 @@ fn public_persistence_methods_reject_invalid_inputs_without_sdk_files() {
         let store = AccountStore::create(&root.0, AccountId::new(17)).unwrap();
         let url = crate::discovery::HomeserverUrl::parse("https://fixture.invalid").unwrap();
         let result = store
-            .password_login(url, "alice", "unused", PASSPHRASE)
+            .password_login(url, "@alice", "unused", PASSPHRASE)
             .await;
         assert!(matches!(result, Err(crate::auth::AuthError::InvalidUserId)));
         assert_eq!(
