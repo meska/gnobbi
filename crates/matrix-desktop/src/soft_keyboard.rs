@@ -1,0 +1,114 @@
+//! Android soft keyboard input. NativeActivity gives the IME no InputConnection, so Gboard falls back to raw key events,
+//! which carry only what the key map has: `€ • é` and emoji were dropped. `ImeView` (Java) now owns a real InputConnection
+//! and hands text and editing keys here; the egui frontend drains them each frame (`take`).
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    Text(String),
+    Key(Key),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Backspace,
+    Delete,
+    Enter,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+static QUEUE: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+type Waker = Box<dyn Fn() + Send>;
+static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// Called by the UI once: wakes the render loop when input arrives from the Java thread.
+pub fn set_waker(f: impl Fn() + Send + 'static) {
+    *WAKER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+}
+
+fn push(i: Input) {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(i);
+    if let Some(w) = WAKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w();
+    }
+}
+
+pub fn take() -> Vec<Input> {
+    std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+pub fn text(s: &str) {
+    if !s.is_empty() {
+        push(Input::Text(s.to_owned()));
+    }
+}
+
+/// `android.view.KeyEvent` code of a key press that the soft keyboard sends outside the text (others are ignored).
+pub fn key_from_android(code: i32) -> Option<Key> {
+    Some(match code {
+        67 => Key::Backspace,
+        112 => Key::Delete,
+        66 | 160 => Key::Enter,
+        61 => Key::Tab,
+        21 => Key::Left,
+        22 => Key::Right,
+        19 => Key::Up,
+        20 => Key::Down,
+        _ => return None,
+    })
+}
+
+pub fn key(code: i32) {
+    if let Some(k) = key_from_android(code) {
+        push(Input::Key(k));
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use jni::{errors::LogErrorAndDefault, objects::{JClass, JString}, EnvUnowned};
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnText<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, s: JString<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            super::text(&s.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnKey<'l>(_: EnvUnowned<'l>, _: JClass<'l>, code: i32) {
+        super::key(code);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One test: the queue is a process global.
+    #[test]
+    fn non_ascii_commits_reach_the_ui_unchanged_and_editing_keys_are_mapped() {
+        take();
+        for s in ["€", "•", "é", "perché", "👍", "👨‍👩‍👧"] {
+            text(s);
+        }
+        text("");
+        key(67);
+        key(66);
+        key(999);
+        let got = take();
+        assert_eq!(got.len(), 8);
+        assert_eq!(got[0], Input::Text("€".into()));
+        assert_eq!(got[4], Input::Text("👍".into()));
+        assert_eq!(got[5], Input::Text("👨‍👩‍👧".into()));
+        assert_eq!(got[6], Input::Key(Key::Backspace));
+        assert_eq!(got[7], Input::Key(Key::Enter));
+        assert!(take().is_empty());
+    }
+}

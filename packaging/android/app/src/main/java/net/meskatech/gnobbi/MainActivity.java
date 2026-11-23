@@ -20,6 +20,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import androidx.core.content.FileProvider;
+import android.view.ViewGroup;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -54,6 +55,12 @@ public class MainActivity extends NativeActivity {
         } else if (state == null) { // cold start only; after two refusals Android stops showing the dialog by itself
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+        ImeView ime = new ImeView(this, new ImeView.Sink() {
+            public void text(String s) { Native.onText(s); }
+            public void key(int code) { Native.onKey(code); }
+        });
+        addContentView(ime, new ViewGroup.LayoutParams(1, 1));
+        ime.requestFocus();
         fetchToken();
         if (state == null) deliverTap(getIntent()); // a recreated activity must not reopen the room
     }

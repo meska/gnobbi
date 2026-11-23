@@ -643,6 +643,32 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "android")]
+        {
+            use matrix_desktop::soft_keyboard::{Input, Key};
+            let waker = ctx.clone();
+            matrix_desktop::soft_keyboard::set_waker(move || waker.request_repaint());
+            for input in matrix_desktop::soft_keyboard::take() {
+                match input {
+                    Input::Text(t) => raw.events.push(egui::Event::Text(t)),
+                    Input::Key(k) => {
+                        let key = match k {
+                            Key::Backspace => egui::Key::Backspace,
+                            Key::Delete => egui::Key::Delete,
+                            Key::Enter => egui::Key::Enter,
+                            Key::Tab => egui::Key::Tab,
+                            Key::Left => egui::Key::ArrowLeft,
+                            Key::Right => egui::Key::ArrowRight,
+                            Key::Up => egui::Key::ArrowUp,
+                            Key::Down => egui::Key::ArrowDown,
+                        };
+                        for pressed in [true, false] {
+                            raw.events.push(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+                        }
+                    }
+                }
+            }
+        }
         // A keyboard left open across a rotation stays in the old orientation: close it (and forget its height).
         if self.insets.apply(raw, ctx.pixels_per_point()) && mobile::touch() {
             ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });

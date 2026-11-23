@@ -54,6 +54,9 @@ final class Native {
             return false;
         }
     }
+    private static native void nativeOnText(String text);
+
+    private static native void nativeOnKey(int keyCode);
 
     /** Hands the FCM token to the engine (first token and every onNewToken); a missing library must not crash the service. */
     static void onToken(String token) {
@@ -102,6 +105,26 @@ final class Native {
             nativeOnMicPermission(granted);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "mic permission not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** Soft-keyboard text (any Unicode) for the focused field. */
+    static void onText(String text) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnText(text);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "text not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** Soft-keyboard editing key (android.view.KeyEvent code). */
+    static void onKey(int keyCode) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnKey(keyCode);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "key not delivered to the engine: native side unavailable");
         }
     }
 }
