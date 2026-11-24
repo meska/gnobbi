@@ -389,6 +389,67 @@ pub fn open_geo(uri: &str) -> bool {
     matches!(res, Ok(true))
 }
 
+/// Runs `f` on the Activity (JNI, render thread, like `set_bar_icons`). A failure is logged, never fatal: no activity means no share to finish.
+#[cfg(target_os = "android")]
+fn on_activity(what: &str, f: impl FnOnce(&mut jni::Env, &jni::objects::JObject) -> Result<(), jni::errors::Error>) {
+    use jni::objects::JObject;
+    let (Ok(ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return };
+    // SAFETY: as in android_insets.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let res = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        f(env, &activity)
+    });
+    if let Err(e) = res {
+        log::warn!("gnobbi {what}: {e:?}");
+    }
+}
+
+/// Android: a share is over (sent or cancelled): the activity shows `toast` if any, drops the copied files and finishes, which
+/// returns to the app the share came from. No-op elsewhere.
+pub fn finish_share(toast: Option<&str>) {
+    #[cfg(target_os = "android")]
+    on_activity("finish share", |env, activity| {
+        use jni::{jni_sig, jni_str, objects::JObject, JValue};
+        match toast {
+            Some(t) => {
+                let t = env.new_string(t)?;
+                env.call_method(activity, jni_str!("finishShare"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::from(&t)]).map(|_| ())
+            }
+            None => env.call_method(activity, jni_str!("finishShare"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::from(&JObject::null())]).map(|_| ()),
+        }
+    });
+    #[cfg(not(target_os = "android"))]
+    let _ = toast;
+}
+
+/// Android Direct Share: one chat tile for `commit_shortcuts` (`png` is its picture, else the shell draws the initials on `color`).
+#[cfg(target_os = "android")]
+pub fn add_shortcut(id: &str, label: &str, color: u32, initials: &str, png: Option<&[u8]>) {
+    on_activity("add shortcut", |env, activity| {
+        use jni::{jni_sig, jni_str, objects::JObject, JValue};
+        let (id, label, initials) = (env.new_string(id)?, env.new_string(label)?, env.new_string(initials)?);
+        let sig = jni_sig!("(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;[B)V");
+        match png {
+            Some(bytes) => {
+                let bytes = env.byte_array_from_slice(bytes)?;
+                env.call_method(activity, jni_str!("addShortcut"), sig, &[JValue::from(&id), JValue::from(&label), JValue::Int(color as i32), JValue::from(&initials), JValue::from(&bytes)]).map(|_| ())
+            }
+            None => env.call_method(activity, jni_str!("addShortcut"), sig, &[JValue::from(&id), JValue::from(&label), JValue::Int(color as i32), JValue::from(&initials), JValue::from(&JObject::null())]).map(|_| ()),
+        }
+    });
+}
+
+/// Android Direct Share: the tiles added since the last call replace the published ones.
+#[cfg(target_os = "android")]
+pub fn commit_shortcuts() {
+    on_activity("commit shortcuts", |env, activity| {
+        use jni::{jni_sig, jni_str};
+        env.call_method(activity, jni_str!("commitShortcuts"), jni_sig!("()V"), &[]).map(|_| ())
+    });
+}
+
 /// The insets of the last window event, with the keyboard folded into the bottom one.
 #[derive(Default)]
 pub struct Insets(egui::SafeAreaInsets, bool);

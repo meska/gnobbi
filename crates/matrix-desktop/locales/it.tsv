@@ -584,6 +584,7 @@ message	Unpin	Sgancia
 	Caption	Didascalia
 	No chats	Nessuna chat
 	Sending…	Invio…
+	Sent	Inviato
 @plural	{n} item	{n} elemento|{n} elementi
 # pick
 	Images	Immagini

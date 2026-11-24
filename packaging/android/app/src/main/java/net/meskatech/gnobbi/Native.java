@@ -33,6 +33,12 @@ final class Native {
 
     private static native void nativeOnOpen(String account, String room);
 
+    private static native void nativeShareBegin(String text, String shortcut);
+
+    private static native void nativeShareFile(String path, String mime, String name);
+
+    private static native void nativeShareEnd();
+
     private static native boolean nativeIsRoomVisible(String account, String room);
 
     private static native String nativeAlert(Context ctx, String filesDir, String account, String room, String event);
@@ -190,6 +196,36 @@ final class Native {
             nativeOnLocation(status, lat, lon, accuracy);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "location not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** An incoming share starts: its text (may be null) and the Direct Share tile that was tapped (may be null). */
+    static void shareBegin(String text, String shortcut) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeShareBegin(text, shortcut);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "share not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** One shared file, already copied to `path`. */
+    static void shareFile(String path, String mime, String name) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeShareFile(path, mime, name);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "shared file not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The share is complete: the window shows its sheet. */
+    static void shareEnd() {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeShareEnd();
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "share not delivered to the engine: native side unavailable");
         }
     }
 }

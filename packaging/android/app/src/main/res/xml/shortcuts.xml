@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct Share: the dynamic shortcuts of MainActivity in this category show up in the system share menu (see Shortcuts.java). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="net.meskatech.gnobbi.MainActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="net.meskatech.gnobbi.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

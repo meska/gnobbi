@@ -56,7 +56,8 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
-    implementation("androidx.core:core:1.13.1") // FileProvider for «Share»
+    implementation("androidx.core:core:1.15.0") // FileProvider for «Share», ShortcutManagerCompat for the Direct Share tiles
+    implementation("androidx.sharetarget:sharetarget:1.2.0") // Direct Share before Android 10
     // UnifiedPush (distributors such as ntfy) only in the GitHub APK: the Play build keeps FCM alone.
     "directImplementation"("org.unifiedpush.android:connector:3.3.6")
     // play-services-basement 18.8.0 (via firebase) still pulls fragment 1.1.0 / activity 1.0.0: force safe versions.

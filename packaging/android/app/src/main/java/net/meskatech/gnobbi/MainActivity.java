@@ -16,6 +16,7 @@ import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -26,6 +27,7 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import androidx.core.content.FileProvider;
 import android.view.ViewGroup;
+import android.widget.Toast;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -98,7 +100,67 @@ public class MainActivity extends NativeActivity {
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         ime.requestFocus();
         if (!PushProvider.start(this)) fetchToken();
-        if (state == null) deliverTap(getIntent()); // a recreated activity must not reopen the room
+        if (state == null) { // a recreated activity must not reopen the room nor share again
+            deliverTap(getIntent());
+            deliverShare(getIntent());
+        }
+    }
+
+    /** A SEND / SEND_MULTIPLE (system chooser or a Direct Share tile): the engine opens the «Share to…» sheet; the extras are the sender's, so only content:// files are taken. */
+    private void deliverShare(Intent intent) {
+        if (!ShareIntake.isShare(intent) || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        shared = true;
+        ShareIntake.deliver(this, intent);
+        setIntent(new Intent(Intent.ACTION_MAIN)); // a recreation or a later resume must not take the same share again
+    }
+
+    /** Called by the engine over JNI when a share is over (sent or cancelled): a short confirmation, the copies go, and finish() returns to the app the share came from. */
+    public void finishShare(String toast) {
+        runOnUiThread(() -> {
+            ShareIntake.clear(this);
+            if (toast != null) Toast.makeText(getApplicationContext(), toast, Toast.LENGTH_SHORT).show();
+            finish();
+            endProcessSoon(toast == null ? 300 : 2500);
+        });
+    }
+
+    /** True from the first share: the engine outlives finish() and a NativeActivity cannot start again in this process (the next launch would stay on the splash screen), so the process ends with the share. */
+    private volatile boolean shared;
+    private final java.util.concurrent.atomic.AtomicBoolean ending = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** A plain thread: onDestroy blocks the main thread until the native side returns, so a main-thread handler would never run. */
+    private void endProcessSoon(long ms) {
+        if (!ending.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException e) {
+                // killed anyway
+            }
+            Process.killProcess(Process.myPid());
+        }, "gnobbi-share-end").start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (shared && isFinishing()) endProcessSoon(300); // Back or Cancel without finishShare
+        super.onDestroy();
+    }
+
+    private final Shortcuts shortcuts = new Shortcuts();
+
+    /** Called by the engine over JNI: one Direct Share tile (see `commitShortcuts`). */
+    public void addShortcut(String id, String label, int color, String initials, byte[] png) {
+        shortcuts.add(this, id, label, color, initials, png);
+    }
+
+    /** Called by the engine over JNI: the tiles added since the last call replace the published ones. */
+    public void commitShortcuts() {
+        try {
+            shortcuts.commit(this);
+        } catch (RuntimeException e) {
+            Log.w("Gnobbi", "Direct Share tiles not published: " + e.getClass().getSimpleName());
+        }
     }
 
     private volatile ImeView ime;
@@ -607,5 +669,6 @@ public class MainActivity extends NativeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         deliverTap(intent);
+        deliverShare(intent);
     }
 }

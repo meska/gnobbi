@@ -534,6 +534,9 @@ pub struct Session {
     previews: std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>>,
     previews_asked: std::collections::HashSet<String>,
     previews_chan: (std::sync::mpsc::Sender<(String, Option<matrix_engine::link_preview::LinkPreview>)>, std::sync::mpsc::Receiver<(String, Option<matrix_engine::link_preview::LinkPreview>)>),
+    /// Sends of an incoming share still out, and how they ended (true = sent); see `share_try_send`.
+    share_wait: std::collections::HashSet<matrix_domain::TransactionId>,
+    pub share_done: Vec<(matrix_domain::TransactionId, bool)>,
     avatar_chan: (std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>, std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>),
     op_route: Option<(matrix_engine::Sender<OperationCommand>, Receiver<OperationResult>)>,
     op_pending: Option<OperationCommand>,
@@ -791,6 +794,8 @@ impl Session {
             previews: Default::default(),
             previews_asked: Default::default(),
             previews_chan: std::sync::mpsc::channel(),
+            share_wait: Default::default(),
+            share_done: Vec::new(),
             avatar_chan: std::sync::mpsc::channel(),
             op_route,
             op_pending: None,
@@ -1585,11 +1590,14 @@ impl Session {
         changed |= self.flush_outgoing();
         changed |= self.take_files();
         if let Some((_, rx)) = &mut self.send {
-            // Outcomes show up as the message's own row once the live view refreshes (S5: no separate failure UI yet); an upload's card goes away.
+            // Outcomes show up as the message's own row once the live view refreshes (S5: no separate failure UI yet); a share waits for its own, an upload's card goes away.
             while let Ok(event) = rx.try_recv() {
                 use matrix_engine::sending::{SendEvent, SendNotice};
                 // Every word of the send queue (queued, sent, failed, retried) changes a row: read the room now, not at the next sync.
                 history_activity(&mut self.history, &mut self.windows, match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
+                if let SendEvent::Result(r) = &event && self.share_wait.remove(&r.transaction_id) {
+                    self.share_done.push((r.transaction_id.clone(), r.result.is_ok()));
+                }
                 let done = match event {
                     SendEvent::Result(r) => {
                         // A file that did not go out says so: its card was the only sign of it.
@@ -3710,6 +3718,29 @@ impl Session {
         let (tx, rx) = std::sync::mpsc::channel();
         self.avatar_slot.try_lock().ok()?.as_ref()?.request_original(mxc.to_owned(), tx);
         Some(rx)
+    }
+
+    /// Hands one message of an incoming share to the send queue of this account (any of its rooms, not only the open one).
+    /// The request comes back when the queue is full for now (`Ok(Some)`: try again later); `Err` when the account has no queue.
+    pub fn share_try_send(&mut self, request: matrix_engine::sending::SendRequest) -> Result<Option<matrix_engine::sending::SendRequest>, ()> {
+        let Some((tx, _)) = &mut self.send else { return Err(()) };
+        let id = request.transaction_id.clone();
+        match tx.try_send(request) {
+            Ok(()) => { self.share_wait.insert(id); Ok(None) }
+            Err(matrix_engine::TrySendError::Busy(r) | matrix_engine::TrySendError::Full(r)) => Ok(Some(r)),
+            Err(matrix_engine::TrySendError::Closed(_)) => Err(()),
+        }
+    }
+
+    /// The upload limit of this account's server when known, else the 50 MB the composer assumes.
+    pub fn share_limit(&self) -> u64 {
+        self.upload_limit.unwrap_or(50 << 20)
+    }
+
+    /// Asks for the picture `mxc` (cache first); the answer arrives on `out`. False while the account has no avatar source.
+    pub fn request_avatar(&self, mxc: &str, out: std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>) -> bool {
+        let Ok(slot) = self.avatar_slot.try_lock() else { return false };
+        slot.as_ref().map(|s| s.request(mxc.to_owned(), out)).is_some()
     }
 
     /// The account's own picture, once downloaded (the spaces rail and the tray draw it).

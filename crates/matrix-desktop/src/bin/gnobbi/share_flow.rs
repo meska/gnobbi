@@ -1,0 +1,427 @@
+//! «Share to…» wiring: an incoming share (`share_intake`) is shown on the sheet instead of the app, the chats come from the
+//! shared logic (`matrix_engine::share`), the messages go out through each account's own send queue (same encryption and
+//! upload limit as the composer), then the shell finishes and gives the screen back to the app the share came from.
+//! Also publishes the newest chats as Direct Share tiles. Look: `share_sheet`; everything here is state and sending.
+use crate::avatar;
+use crate::share_sheet::{self, Account, Action, Item, Kind, Phase, Sheet, Target};
+use crate::{mobile, App};
+use eframe::egui;
+use matrix_desktop::{i18n, share_intake, DesignTokens};
+use matrix_domain::{RoomScope, TransactionId};
+use matrix_engine::sending::{fresh_transaction_id, Attachment, SendRequest};
+use matrix_engine::share::{self, AttachmentKind, ShareDraft};
+use matrix_engine::RoomSummary;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// How many chats become Direct Share tiles.
+#[cfg(target_os = "android")]
+const TILES: usize = 6;
+/// A Direct Share tile that is not found in the lists after this long is given up (the account may be gone).
+const WANT_FOR: Duration = Duration::from_secs(20);
+
+/// A message to send: `file` is its attachment (path, display name), `body` the text or the caption.
+#[derive(Clone)]
+struct Job {
+    slot: usize,
+    scope: RoomScope,
+    body: String,
+    file: Option<(std::path::PathBuf, String)>,
+}
+
+#[derive(Default)]
+struct Sending {
+    queue: VecDeque<Job>,
+    /// The queue of an account was full: the request waits for the next frame.
+    held: Option<(SendRequest, Job)>,
+    waiting: Vec<(TransactionId, Job)>,
+    failed: Vec<Job>,
+    total: usize,
+}
+
+pub struct Flow {
+    sheet: Sheet,
+    draft: ShareDraft,
+    names: Vec<String>,
+    /// Direct Share: the chat to tick as soon as the lists have it, `(user id, room id)`.
+    want: Option<((String, String), Instant)>,
+    sending: Option<Sending>,
+    born: Instant,
+}
+
+fn is_link(text: &str) -> bool {
+    (text.starts_with("http://") || text.starts_with("https://")) && !text.contains(char::is_whitespace)
+}
+
+/// «2,4 MB» without locale rules: one decimal above 1 MB, whole kB below.
+fn size_label(bytes: u64) -> String {
+    if bytes >= 1 << 20 { format!("{:.1} MB", bytes as f64 / (1u64 << 20) as f64) } else { format!("{} kB", bytes.div_ceil(1024).max(1)) }
+}
+
+fn thumbnail(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    // shortcut: decoded here once per share (one photo of 12 MP takes a few hundred ms); a thumbnail made by the shell would avoid it.
+    if std::fs::metadata(path).ok()?.len() > 25 << 20 {
+        return None;
+    }
+    let small = image::load_from_memory(&std::fs::read(path).ok()?).ok()?.thumbnail(96, 96).to_rgba8();
+    Some(ctx.load_texture("share-thumb", egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], &small), Default::default()))
+}
+
+/// What the sheet shows of the share: the text (or the link), then one line per file.
+fn items(ctx: &egui::Context, draft: &ShareDraft, names: &[String]) -> Vec<Item> {
+    let mut out = Vec::new();
+    if let Some(text) = &draft.text {
+        let link = is_link(text);
+        let host = text.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or_default().to_owned();
+        out.push(Item { kind: if link { Kind::Link } else { Kind::Text }, thumb: None, title: text.clone(), detail: if link { host } else { String::new() } });
+    }
+    for (att, name) in draft.attachments.iter().zip(names) {
+        let path = std::path::Path::new(&att.uri);
+        let kind = match att.kind {
+            AttachmentKind::Image => Kind::Image,
+            AttachmentKind::Video => Kind::Video,
+            AttachmentKind::File => Kind::File,
+        };
+        let thumb = (kind == Kind::Image).then(|| thumbnail(ctx, path)).flatten();
+        let detail = std::fs::metadata(path).map(|m| size_label(m.len())).unwrap_or_default();
+        out.push(Item { kind, thumb, title: name.clone(), detail });
+    }
+    out
+}
+
+/// The shared text and what the user typed, as one caption (or message).
+fn caption(draft: &ShareDraft, typed: &str) -> String {
+    [draft.text.as_deref().unwrap_or_default(), typed.trim()].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n")
+}
+
+/// One job per chat and file: the caption goes with the first file of each chat; no files: the text is the message.
+fn jobs(draft: &ShareDraft, names: &[String], typed: &str, chats: &[(usize, RoomScope)]) -> VecDeque<Job> {
+    let caption = caption(draft, typed);
+    chats
+        .iter()
+        .flat_map(|(slot, scope)| {
+            let (slot, scope, caption) = (*slot, scope.clone(), caption.clone());
+            let files: Vec<Option<(std::path::PathBuf, String)>> = if draft.attachments.is_empty() {
+                vec![None]
+            } else {
+                draft.attachments.iter().zip(names).map(|(a, n)| Some((std::path::PathBuf::from(&a.uri), n.clone()))).collect()
+            };
+            files.into_iter().enumerate().map(move |(i, file)| Job { slot, scope: scope.clone(), body: if i == 0 { caption.clone() } else { String::new() }, file })
+        })
+        .collect()
+}
+
+/// The request for a job: the file is read now (and not before, so a long queue does not hold every file in memory); None when it cannot be attached.
+fn request(job: &Job, limit: u64) -> Option<SendRequest> {
+    let attachment = match &job.file {
+        Some((path, name)) => {
+            std::fs::metadata(path).ok().filter(|m| 0 < m.len() && m.len() <= limit)?;
+            Some(Attachment { filename: name.clone(), data: std::fs::read(path).ok()?, voice: None })
+        }
+        None => None,
+    };
+    Some(SendRequest { scope: job.scope.clone(), transaction_id: fresh_transaction_id(), body: job.body.clone(), attachment, poll: None, mentions: Vec::new() })
+}
+
+fn key(slot: usize, scope: &RoomScope) -> String {
+    format!("{slot}\t{}", scope.room_id.as_str())
+}
+
+fn user_id(s: &crate::session::Session) -> String {
+    s.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).unwrap_or_else(|| s.user.clone())
+}
+
+fn summaries(s: &crate::session::Session) -> Vec<RoomSummary> {
+    s.sidebar.rooms().iter().map(|r| RoomSummary { scope: r.scope.clone(), name: r.name.clone(), unread: r.unread, info: r.info.clone() }).collect()
+}
+
+impl App {
+    fn share_sessions(&self) -> Vec<&crate::session::Session> {
+        self.session.iter().chain(self.parked.iter().map(|p| &p.session)).collect()
+    }
+
+    fn share_session_mut(&mut self, slot: usize) -> Option<&mut crate::session::Session> {
+        if slot == 0 { self.session.as_mut() } else { self.parked.get_mut(slot - 1).map(|p| &mut p.session) }
+    }
+
+    /// Rows of the sheet: the chats of every account that match the search, newest first (shared logic), with the Direct Share tile ticked.
+    fn share_fill(&self, flow: &mut Flow) {
+        let sessions = self.share_sessions();
+        let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
+        let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
+        let several = sessions.iter().filter(|s| s.account.is_some()).count() > 1;
+        flow.sheet.targets = share::share_targets(&refs, &flow.sheet.query)
+            .into_iter()
+            .map(|t| {
+                let (owner, room) = (sessions[t.account], &sessions[t.account].sidebar.rooms()[t.room]);
+                let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
+                Target {
+                    key: key(t.account, &room.scope),
+                    name: room.name.clone(),
+                    initials: room.initials.clone(),
+                    color: room.color,
+                    avatar: avatar::lookup(&owner.avatars, room.info.avatar.as_deref()),
+                    account: several.then(|| Account { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() }),
+                }
+            })
+            .collect();
+        if let Some(((user, room), since)) = flow.want.clone() {
+            let found = sessions.iter().enumerate().find_map(|(slot, s)| (user_id(s) == user).then(|| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(slot, &r.scope))).flatten());
+            if let Some(k) = found {
+                flow.sheet.selected = vec![k];
+                flow.want = None;
+            } else if since.elapsed() > WANT_FOR {
+                flow.want = None;
+            }
+        }
+    }
+
+    /// The scope of each ticked chat.
+    fn share_chats(&self, selected: &[String]) -> Vec<(usize, RoomScope)> {
+        let sessions = self.share_sessions();
+        selected
+            .iter()
+            .filter_map(|k| {
+                let (slot, room) = k.split_once('\t')?;
+                let slot: usize = slot.parse().ok()?;
+                sessions.get(slot)?.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| (slot, r.scope.clone()))
+            })
+            .collect()
+    }
+
+    /// Moves the queue on: hands requests to the accounts, collects how they ended. Some(true): everything went; Some(false): some did not.
+    fn share_drive(&mut self, sending: &mut Sending) -> Option<bool> {
+        loop {
+            let (req, job) = match sending.held.take() {
+                Some(held) => held,
+                None => {
+                    let Some(job) = sending.queue.pop_front() else { break };
+                    let limit = self.share_session_mut(job.slot).map_or(0, |s| s.share_limit());
+                    match request(&job, limit) {
+                        Some(r) => (r, job),
+                        None => { sending.failed.push(job); continue }
+                    }
+                }
+            };
+            let id = req.transaction_id.clone();
+            match self.share_session_mut(job.slot).map(|s| s.share_try_send(req)) {
+                Some(Ok(None)) => sending.waiting.push((id, job)),
+                Some(Ok(Some(back))) => { sending.held = Some((back, job)); break; }
+                _ => sending.failed.push(job),
+            }
+        }
+        for slot in 0..=self.parked.len() {
+            let done = self.share_session_mut(slot).map(|s| std::mem::take(&mut s.share_done)).unwrap_or_default();
+            for (id, ok) in done {
+                if let Some(at) = sending.waiting.iter().position(|(w, _)| *w == id) {
+                    let (_, job) = sending.waiting.remove(at);
+                    if !ok { sending.failed.push(job); }
+                }
+            }
+        }
+        (sending.queue.is_empty() && sending.held.is_none() && sending.waiting.is_empty()).then(|| sending.failed.is_empty())
+    }
+
+    /// Runs every frame while the app is on screen. True when the sheet took the screen (the app must not draw under it).
+    pub fn share_step(&mut self, ctx: &egui::Context, t: &DesignTokens) -> bool {
+        let mut flow = self.share.take();
+        let ready = self.session.as_ref().is_some_and(|s| s.account.is_some() && !s.recovering());
+        // A new share replaces the open sheet unless messages are on their way.
+        if ready && flow.as_ref().is_none_or(|f| !matches!(f.sheet.phase, Phase::Sending(_))) && let Some(inc) = share_intake::take() {
+            let want = inc.shortcut.as_deref().and_then(|s| s.split_once('\t')).map(|(u, r)| ((u.to_owned(), r.to_owned()), Instant::now()));
+            let sheet = Sheet { query: String::new(), caption: String::new(), targets: Vec::new(), selected: Vec::new(), multi: true, items: items(ctx, &inc.draft, &inc.names), phase: Phase::Pick };
+            flow = Some(Flow { sheet, draft: inc.draft, names: inc.names, want, sending: None, born: Instant::now() });
+        }
+        let Some(mut f) = flow else { return false };
+        // The Back key (Android) or Esc is Cancel, as on the button.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack) | i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            mobile::finish_share(None);
+            return true;
+        }
+        if let Some(mut sending) = f.sending.take() {
+            if matches!(f.sheet.phase, Phase::Sending(_)) {
+                match self.share_drive(&mut sending) {
+                    Some(true) => { mobile::finish_share(Some(i18n::t("Sent"))); return true; }
+                    Some(false) => {
+                        sending.queue = std::mem::take(&mut sending.failed).into();
+                        f.sheet.phase = Phase::Failed(i18n::t("Failed").to_owned());
+                    }
+                    None => {
+                        let open = sending.queue.len() + sending.waiting.len() + sending.held.iter().count();
+                        f.sheet.phase = Phase::Sending(1. - open as f32 / sending.total.max(1) as f32);
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                }
+            }
+            f.sending = Some(sending);
+        }
+        self.share_fill(&mut f);
+        // Cold start: the chats arrive with the first sync; a list that is still empty is a wait, not «No chats».
+        if f.sheet.targets.is_empty() && f.sheet.query.is_empty() && f.born.elapsed() < Duration::from_secs(10) {
+            let all = ctx.viewport_rect();
+            egui::Area::new(egui::Id::new("share-wait")).order(egui::Order::Foreground).fixed_pos(all.min).show(ctx, |ui| {
+                egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::list_fill(t));
+                ui.put(egui::Rect::from_center_size(all.center(), egui::Vec2::splat(32.)), egui::Spinner::new());
+            });
+            ctx.request_repaint_after(Duration::from_millis(100));
+            self.share = Some(f);
+            return true;
+        }
+        match share_sheet::show(ctx, &mut f.sheet, t) {
+            Some(Action::Cancel) => { mobile::finish_share(None); return true; }
+            Some(Action::Send) => {
+                let mut sending = match f.sending.take() {
+                    Some(retry) => retry, // after a failure: only what did not go
+                    None => {
+                        let chats = self.share_chats(&f.sheet.selected);
+                        let queue = jobs(&f.draft, &f.names, &f.sheet.caption, &chats);
+                        Sending { total: queue.len(), queue, ..Default::default() }
+                    }
+                };
+                sending.total = sending.queue.len();
+                if sending.total > 0 {
+                    f.sheet.phase = Phase::Sending(0.);
+                    f.sending = Some(sending);
+                }
+            }
+            None => {}
+        }
+        self.share = Some(f);
+        true
+    }
+
+    /// Direct Share: publishes the newest chats as tiles of the system share menu, with their pictures once they are known.
+    #[cfg(target_os = "android")]
+    pub fn shortcuts_step(&mut self, ctx: &egui::Context) {
+        let mut state = std::mem::take(&mut self.shortcuts);
+        if state.pending.is_none() && state.checked.is_some_and(|c| c.elapsed() < Duration::from_secs(10)) {
+            self.shortcuts = state;
+            return;
+        }
+        if state.pending.is_none() {
+            state.checked = Some(Instant::now());
+            let sessions = self.share_sessions();
+            let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
+            let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
+            let entries: Vec<Tile> = share::share_targets(&refs, "")
+                .into_iter()
+                .take(TILES)
+                .map(|t| {
+                    let room = &sessions[t.account].sidebar.rooms()[t.room];
+                    Tile { id: format!("{}\t{}", user_id(sessions[t.account]), room.scope.room_id.as_str()), label: room.name.clone(), color: room.color, initials: room.initials.clone(), mxc: room.info.avatar.clone(), slot: t.account }
+                })
+                .collect();
+            let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            if entries.is_empty() || ids == state.published {
+                self.shortcuts = state;
+                return;
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let asked = entries.iter().filter(|e| e.mxc.as_ref().is_some_and(|m| sessions[e.slot].request_avatar(m, tx.clone()))).count();
+            state.pending = Some(Pending { entries, rx, asked, answered: 0, pictures: Default::default(), since: Instant::now() });
+        }
+        if let Some(p) = &mut state.pending {
+            while let Ok(pic) = p.rx.try_recv() {
+                p.answered += 1;
+                if let Some((w, h, rgba)) = pic.rgba && let Some(img) = image::RgbaImage::from_raw(w, h, rgba) {
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    if img.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                        p.pictures.insert(pic.mxc, png.into_inner());
+                    }
+                }
+            }
+            if p.answered >= p.asked || p.since.elapsed() > Duration::from_secs(5) {
+                for e in &p.entries {
+                    mobile::add_shortcut(&e.id, &e.label, e.color, &e.initials, e.mxc.as_ref().and_then(|m| p.pictures.get(m)).map(Vec::as_slice));
+                }
+                mobile::commit_shortcuts();
+                state.published = p.entries.iter().map(|e| e.id.clone()).collect();
+                state.pending = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        self.shortcuts = state;
+    }
+
+}
+
+#[derive(Default)]
+pub struct Shortcuts {
+    published: Vec<String>,
+    checked: Option<Instant>,
+    pending: Option<Pending>,
+}
+
+#[allow(dead_code)] // read on Android only
+struct Tile {
+    id: String,
+    label: String,
+    color: u32,
+    initials: String,
+    mxc: Option<String>,
+    slot: usize,
+}
+
+#[allow(dead_code)] // read on Android only
+struct Pending {
+    entries: Vec<Tile>,
+    rx: std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>,
+    asked: usize,
+    answered: usize,
+    pictures: std::collections::HashMap<String, Vec<u8>>,
+    since: Instant,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_domain::{AccountId, RoomId};
+
+    fn scope(r: &str) -> RoomScope {
+        RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(format!("!{r}:t.invalid")) }
+    }
+
+    fn draft(text: Option<&str>, files: &[&str]) -> (ShareDraft, Vec<String>) {
+        let d = ShareDraft::from_intent(text, files.iter().map(|f| (format!("/cache/{f}"), Some("image/png".to_owned())))).unwrap();
+        (d, files.iter().map(|f| (*f).to_owned()).collect())
+    }
+
+    #[test]
+    fn text_alone_is_the_message_and_the_typed_line_follows_it() {
+        let (d, n) = draft(Some("see this"), &[]);
+        let q = jobs(&d, &n, "  hello ", &[(0, scope("a")), (1, scope("b"))]);
+        assert_eq!(q.iter().map(|j| (j.slot, j.body.as_str(), j.file.is_some())).collect::<Vec<_>>(), [(0, "see this\nhello", false), (1, "see this\nhello", false)]);
+    }
+
+    #[test]
+    fn caption_goes_with_the_first_file_of_each_chat_only() {
+        let (d, n) = draft(Some("trip"), &["a.png", "b.png"]);
+        let q = jobs(&d, &n, "", &[(0, scope("a")), (0, scope("b"))]);
+        let sent: Vec<_> = q.iter().map(|j| (j.scope.room_id.as_str().to_owned(), j.body.as_str(), j.file.as_ref().map(|f| f.1.as_str()))).collect();
+        assert_eq!(sent, [("!a:t.invalid".to_owned(), "trip", Some("a.png")), ("!a:t.invalid".to_owned(), "", Some("b.png")), ("!b:t.invalid".to_owned(), "trip", Some("a.png")), ("!b:t.invalid".to_owned(), "", Some("b.png"))]);
+    }
+
+    #[test]
+    fn a_file_over_the_limit_or_empty_or_missing_is_not_sent() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.bin");
+        std::fs::write(&file, [1u8; 10]).unwrap();
+        let job = |p: &std::path::Path| Job { slot: 0, scope: scope("a"), body: "c".into(), file: Some((p.to_path_buf(), "x.bin".into())) };
+        let sent = request(&job(&file), 10).unwrap();
+        assert_eq!((sent.body.as_str(), sent.attachment.unwrap().data.len()), ("c", 10));
+        assert!(request(&job(&file), 9).is_none(), "over the limit");
+        std::fs::write(&file, []).unwrap();
+        assert!(request(&job(&file), 10).is_none(), "empty");
+        assert!(request(&job(&dir.join("gone")), 10).is_none(), "missing");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn links_and_sizes() {
+        assert!(is_link("https://example.org/a?b=1") && !is_link("see https://example.org") && !is_link("example.org"));
+        assert_eq!((size_label(1), size_label(2048), size_label(5 << 20)), ("1 kB".into(), "2 kB".into(), "5.0 MB".into()));
+        assert_eq!(key(1, &scope("a")), "1\t!a:t.invalid");
+    }
+}

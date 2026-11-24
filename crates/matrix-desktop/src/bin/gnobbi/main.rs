@@ -91,8 +91,8 @@ mod shared;
 mod suspend;
 mod settings;
 // Not opened by a release build until the incoming share is wired to it.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod share_sheet;
+mod share_flow;
 mod status_pill;
 mod timeline;
 mod update_button;
@@ -248,6 +248,11 @@ struct App {
     add_from: Option<std::path::PathBuf>,
     /// Cancelled new profiles: removed once their worker has ended and let go of the store.
     discarding: Vec<(matrix_engine::WorkerControl, std::path::PathBuf)>,
+    /// An incoming share (Android «Share to Gnobbi»): the «Share to…» sheet is on screen instead of the app while this is Some.
+    share: Option<share_flow::Flow>,
+    /// Direct Share tiles published for the newest chats (Android).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    shortcuts: share_flow::Shortcuts,
 }
 
 impl App {
@@ -296,7 +301,7 @@ impl App {
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
         App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
-            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
+            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
 
     /// Brings parked account `i` on screen; the shown one takes its place in the list.
@@ -1051,6 +1056,11 @@ impl eframe::App for App {
             self.switch_to(i);
         }
         let t = self.tokens;
+        static WAKER: std::sync::Once = std::sync::Once::new();
+        WAKER.call_once(|| { let c = ctx.clone(); matrix_desktop::share_intake::set_waker(move || c.request_repaint()); });
+        #[cfg(target_os = "android")]
+        if self.session.as_ref().is_some_and(|s| s.account.is_some()) { self.shortcuts_step(&ctx); }
+        if self.share_step(&ctx, &t) { return; }
         let ui = &mut mobile::safe_ui(ui, list_fill(&t));
         // macOS: the content runs under the transparent titlebar; paint that strip like the bars below it.
         #[cfg(target_os = "macos")]
