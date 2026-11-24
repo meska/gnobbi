@@ -579,6 +579,12 @@ menu	Bring All to Front	Porta tutto in primo piano
 	No pinned messages	Nessun messaggio fissato
 	Pin	Fissa
 message	Unpin	Sgancia
+# share_sheet
+	Share to…	Condividi in…
+	Caption	Didascalia
+	No chats	Nessuna chat
+	Sending…	Invio…
+@plural	{n} item	{n} elemento|{n} elementi
 # pick
 	Images	Immagini
 # time_fmt

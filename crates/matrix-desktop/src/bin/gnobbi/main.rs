@@ -90,6 +90,9 @@ mod session;
 mod shared;
 mod suspend;
 mod settings;
+// Not opened by a release build until the incoming share is wired to it.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+mod share_sheet;
 mod status_pill;
 mod timeline;
 mod update_button;
@@ -1140,6 +1143,8 @@ impl eframe::App for App {
         poll::demo(&ctx, chat_background(&t), &t);
         #[cfg(debug_assertions)]
         composer::demo(&ctx, chat_background(&t), bar(&t), &t);
+        #[cfg(debug_assertions)]
+        share_sheet::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("avatar-editor") { self.account_form.demo(&ctx, &t); }
         #[cfg(debug_assertions)]
