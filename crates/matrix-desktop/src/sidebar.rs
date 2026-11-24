@@ -740,7 +740,7 @@ impl Sidebar {
     /// in the multi-account list: the same filter as `set_query` without a space.
     pub fn unified_matches<'a>(&'a self, unread_view: bool, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.rooms.iter().enumerate().filter_map(move |(i, room)| {
-            let shown = (room.info.pending() || !room.info.is_space) && !self.replaced.contains(&room.scope.room_id) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
+            let shown = (room.info.pending() || !room.info.is_space) && !self.replaced.contains(&room.scope.room_id) && (needle.is_empty() || matrix_engine::share::room_matches(&room.name, &room.info, needle)) && (!unread_view || Self::in_unread_view(room));
             shown.then_some(i)
         })
     }

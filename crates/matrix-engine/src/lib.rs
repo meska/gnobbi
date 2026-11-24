@@ -70,6 +70,7 @@ pub mod pinned;
 #[cfg(feature = "sdk")]
 pub mod room_tags;
 pub mod search;
+pub mod share;
 #[cfg(feature = "sdk")]
 pub mod sliding;
 #[cfg(feature = "sdk")]

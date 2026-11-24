@@ -1,0 +1,157 @@
+//! Shared logic of «Condividi in Gnobbi» (Android, iOS) and of the multi-account list: which rooms
+//! of every account match a search, newest first, and what a share intent carries. No UI, no SDK.
+use crate::RoomSummary;
+
+/// True when `room` matches the search `needle` (already trimmed and lowercase; empty matches all):
+/// its name (the room name, or the display name of the peer in a DM) or the peer's MXID in a DM.
+pub fn room_matches(name: &str, info: &crate::RoomInfo, needle: &str) -> bool {
+    needle.is_empty()
+        || name.to_lowercase().contains(needle)
+        || info.dm_user_id.as_deref().is_some_and(|id| id.to_lowercase().contains(needle))
+}
+
+/// One row of the share picker: `account` is the position in the account list handed in, `room` the index
+/// into that account's rooms. The caller draws the overlaid account avatar from `account` when there are several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShareTarget {
+    pub account: usize,
+    pub room: usize,
+}
+
+/// Rooms of all accounts that can receive a share (no invitations, no spaces; spaces are never selectable)
+/// and match `query` (case-insensitive, see `room_matches`), newest message first. Rooms with no
+/// message yet come last; ties go to room name, room id, then account position, so the order is stable.
+pub fn share_targets(accounts: &[&[RoomSummary]], query: &str) -> Vec<ShareTarget> {
+    let needle = query.trim().to_lowercase();
+    let mut out: Vec<_> = accounts
+        .iter()
+        .enumerate()
+        .flat_map(|(account, rooms)| {
+            let needle = &needle;
+            rooms.iter().enumerate().filter(move |(_, r)| !r.info.invited && !r.info.is_space && room_matches(&r.name, &r.info, needle)).map(move |(room, _)| ShareTarget { account, room })
+        })
+        .collect();
+    let at = |t: &ShareTarget| &accounts[t.account][t.room];
+    out.sort_by(|a, b| {
+        let (ra, rb) = (at(a), at(b));
+        rb.info.last_event_ts.cmp(&ra.info.last_event_ts)
+            .then_with(|| ra.name.to_lowercase().cmp(&rb.name.to_lowercase()))
+            .then_with(|| ra.scope.room_id.as_str().cmp(rb.scope.room_id.as_str()))
+            .then_with(|| a.account.cmp(&b.account))
+    });
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentKind {
+    Image,
+    Video,
+    File,
+}
+
+/// A shared file as the platform hands it over (`uri` is opaque here: content://, file://, a path).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareAttachment {
+    pub uri: String,
+    pub mime: Option<String>,
+    pub kind: AttachmentKind,
+}
+
+/// What to send: with no attachments `text` is the message; with attachments it is the caption of the first one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareDraft {
+    pub text: Option<String>,
+    pub attachments: Vec<ShareAttachment>,
+}
+
+impl ShareDraft {
+    /// Maps an intent (Android SEND with one stream, SEND_MULTIPLE with many, or iOS items) into a draft.
+    /// `text` is EXTRA_TEXT (a URL is text too), `streams` the `(uri, mime)` of each shared file. Blank text
+    /// counts as none. None when nothing is left to share. Mime kinds: image/*, video/*, anything else a file.
+    pub fn from_intent(text: Option<&str>, streams: impl IntoIterator<Item = (String, Option<String>)>) -> Option<Self> {
+        let text = text.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+        let attachments: Vec<_> = streams
+            .into_iter()
+            .filter(|(uri, _)| !uri.trim().is_empty())
+            .map(|(uri, mime)| {
+                let kind = match mime.as_deref().map(str::to_ascii_lowercase) {
+                    Some(m) if m.starts_with("image/") => AttachmentKind::Image,
+                    Some(m) if m.starts_with("video/") => AttachmentKind::Video,
+                    _ => AttachmentKind::File,
+                };
+                ShareAttachment { uri, mime, kind }
+            })
+            .collect();
+        (text.is_some() || !attachments.is_empty()).then_some(Self { text, attachments })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RoomInfo;
+    use matrix_domain::{AccountId, RoomId, RoomScope};
+
+    fn room(id: &str, name: &str, ts: Option<u64>, dm: Option<&str>) -> RoomSummary {
+        RoomSummary {
+            scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(format!("!{id}:t.invalid")) },
+            name: name.into(),
+            unread: 0,
+            info: RoomInfo { last_event_ts: ts, dm_user_id: dm.map(Into::into), ..Default::default() },
+        }
+    }
+
+    fn found(accounts: &[&[RoomSummary]], q: &str) -> Vec<(usize, String)> {
+        share_targets(accounts, q).into_iter().map(|t| (t.account, accounts[t.account][t.room].name.clone())).collect()
+    }
+
+    #[test]
+    fn newest_first_across_accounts_without_stamp_last() {
+        let a = [room("1", "old", Some(10), None), room("2", "idle", None, None), room("3", "mid", Some(30), None)];
+        let b = [room("4", "new", Some(50), None), room("5", "same", Some(30), None)];
+        let names: Vec<_> = found(&[&a, &b], "").into_iter().map(|(s, n)| (s, n)).collect();
+        assert_eq!(names, [(1, "new".into()), (0, "mid".into()), (1, "same".into()), (0, "old".into()), (0, "idle".into())]);
+    }
+
+    #[test]
+    fn search_by_name_display_name_and_mxid_case_insensitive_on_every_account() {
+        let a = [room("1", "Family chat", Some(1), None), room("2", "Anna Rossi", Some(2), Some("@arossi:x.org"))];
+        let b = [room("3", "Famiglia", Some(3), None), room("4", "Bob", Some(4), Some("@Anna.b:y.org"))];
+        let all: &[&[RoomSummary]] = &[&a, &b];
+        assert_eq!(found(all, "  FAM "), [(1, "Famiglia".into()), (0, "Family chat".into())]);
+        assert_eq!(found(all, "rossi"), [(0, "Anna Rossi".into())]);
+        assert_eq!(found(all, "@ANNA.b"), [(1, "Bob".into())]);
+        assert_eq!(found(all, "anna"), [(1, "Bob".into()), (0, "Anna Rossi".into())]);
+        assert!(found(all, "zzz").is_empty());
+        assert_eq!(found(all, "").len(), 4);
+        assert!(share_targets(&[], "x").is_empty());
+    }
+
+    #[test]
+    fn invitations_and_spaces_are_not_targets() {
+        let mut inv = room("1", "invite", Some(9), None);
+        inv.info.invited = true;
+        let mut space = room("2", "space", Some(8), None);
+        space.info.is_space = true;
+        let a = [inv, space, room("3", "chat", Some(1), None)];
+        assert_eq!(found(&[&a], ""), [(0, "chat".into())]);
+    }
+
+    #[test]
+    fn intent_to_draft() {
+        let s = |u: &str, m: Option<&str>| (u.to_owned(), m.map(str::to_owned));
+        // SEND text / URL.
+        let d = ShareDraft::from_intent(Some(" https://a.b/c "), []).unwrap();
+        assert_eq!((d.text.as_deref(), d.attachments.len()), (Some("https://a.b/c"), 0));
+        // SEND with one image and a caption.
+        let d = ShareDraft::from_intent(Some("look"), [s("content://1", Some("Image/PNG"))]).unwrap();
+        assert_eq!(d.text.as_deref(), Some("look"));
+        assert_eq!(d.attachments[0].kind, AttachmentKind::Image);
+        // SEND_MULTIPLE: image, video, a pdf and one without mime; blank uri dropped, blank text none.
+        let d = ShareDraft::from_intent(Some("  "), [s("a", Some("image/jpeg")), s("b", Some("video/mp4")), s("c", Some("application/pdf")), s("d", None), s(" ", None)]).unwrap();
+        assert_eq!(d.text, None);
+        let kinds: Vec<_> = d.attachments.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [AttachmentKind::Image, AttachmentKind::Video, AttachmentKind::File, AttachmentKind::File]);
+        assert_eq!(ShareDraft::from_intent(Some(" "), []), None);
+    }
+}
