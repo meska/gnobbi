@@ -1,6 +1,8 @@
 //! Core of the iOS notification service extension: opens ONE account's crypto store, fetches the pushed event, decrypts it,
 //! returns sender / text / room name. "Lite" client: real crypto store, NO persistent state store, no room
 //! list, no event cache, so memory does not grow with the number of rooms. Never logs or returns keys; never logs text.
+mod share;
+pub use share::{gnobbi_share_send, hold_lock, send_image};
 use matrix_sdk::{
     Client, SqliteCryptoStore,
     authentication::matrix::MatrixSession,
@@ -26,7 +28,7 @@ use std::{
 pub mod forwarded;
 
 /// Must differ from the app's holder name ("main", the SDK default): the cross-process lock is keyed by holder.
-const HOLDER: &str = "gnobbi-nse";
+pub(crate) const HOLDER: &str = "gnobbi-nse";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
@@ -227,16 +229,14 @@ fn http_for(homeserver: &str) -> Result<matrix_sdk::reqwest::Client, Fail> {
         .map_err(|_| Fail::Store)
 }
 
-async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bool) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
-    // Refused before any IO.
-    <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
-    <&EventId>::try_from(event_id).map_err(|_| Fail::BadInput)?;
+/// The extensions' "lite" client: real crypto store, in-memory state store, session restored from `session.sealed`.
+pub(crate) async fn lite_client(dir: &Path, pass: &str, holder: &str) -> Result<Client, Fail> {
     let (homeserver, session) = unseal(dir, pass)?;
     let crypto = SqliteCryptoStore::open(dir, Some(pass))
         .await
         .map_err(|_| Fail::Store)?;
     let lock = CrossProcessLockConfig::MultiProcess {
-        holder_name: HOLDER.into(),
+        holder_name: holder.into(),
     };
     let client = Client::builder()
         .http_client(http_for(&homeserver)?)
@@ -258,6 +258,14 @@ async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bo
         .restore_session(session)
         .await
         .map_err(|_| Fail::Store)?;
+    Ok(client)
+}
+
+async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bool) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
+    // Refused before any IO.
+    <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
+    <&EventId>::try_from(event_id).map_err(|_| Fail::BadInput)?;
+    let client = lite_client(dir, pass, HOLDER).await?;
     let outcome = read_event(&client, room_id, event_id, true).await?;
     let picture = match &outcome {
         Outcome::Message { sender_id, .. } | Outcome::Other { sender_id, .. } if avatar => {

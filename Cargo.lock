@@ -2649,7 +2649,9 @@ version = "0.2.0"
 dependencies = [
  "matrix-sdk",
  "matrix-sdk-store-encryption",
+ "mime",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 
