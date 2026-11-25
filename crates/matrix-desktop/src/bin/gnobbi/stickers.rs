@@ -209,11 +209,11 @@ impl Panel {
     }
 
     /// The answer to an edit: the packs are read again either way.
-    pub fn edited(&mut self, ok: bool) {
+    pub fn edited(&mut self, result: &Result<(), matrix_engine::operations::OperationError>) {
         self.busy = !self.edits.is_empty();
         self.fetched = None;
-        if !ok {
-            self.error = Some(i18n::t("Stickers not saved"));
+        if let Err(e) = result {
+            self.error = Some(i18n::t(edit_error_line(*e)));
         }
     }
 
@@ -878,6 +878,22 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_failed_pack_edit_says_why_and_every_line_is_translated() {
+        use matrix_engine::operations::OperationError as E;
+        let mut panel = Panel::default();
+        for e in [E::TooLarge, E::Unsupported, E::Forbidden, E::Unavailable, E::Transport] {
+            panel.edited(&Err(e));
+            assert_eq!(panel.error, Some(i18n::t(edit_error_line(e))));
+            assert_ne!(edit_error_line(e), "Stickers not saved");
+        }
+        assert_ne!(edit_error_line(E::TooLarge), edit_error_line(E::Unsupported));
+        let it = include_str!("../../../locales/it.tsv");
+        for key in ["File too large for a sticker", "This file cannot be a sticker", "Message or pack not found", "Server error, stickers not saved"] {
+            assert!(it.contains(&format!("\t{key}\t")), "{key}");
+        }
+    }
+
     fn sticker(n: usize) -> Sticker {
         Sticker { shortcode: format!("s{n}"), body: format!("Sticker {n}"), url: format!("mxc://x/{n}"), mimetype: None, width: Some(64), height: None, size: None }
     }
@@ -1137,5 +1153,18 @@ mod tests {
         clean_code(&mut code);
         assert_eq!(code, "gatto_felice_2");
         assert!(matrix_engine::stickers::valid_shortcode(&code));
+    }
+}
+
+/// The one line saying why a pack change failed.
+pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
+    use matrix_engine::operations::OperationError as E;
+    match error {
+        E::TooLarge => "File too large for a sticker",
+        E::Unsupported => "This file cannot be a sticker",
+        E::Forbidden => "Not allowed by the server",
+        E::Unavailable => "Message or pack not found",
+        E::Transport => "Server error, stickers not saved",
+        E::WrongScope | E::InvalidInput => "Stickers not saved",
     }
 }

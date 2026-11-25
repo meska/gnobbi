@@ -1612,7 +1612,7 @@ impl Session {
                 return Some(true);
             }
             OperationResult::StickerEdited { result } => {
-                self.stickers.edited(result.is_ok());
+                self.stickers.edited(result);
                 return Some(true);
             }
             OperationResult::StickerSent { result, .. } => {

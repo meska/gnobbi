@@ -206,6 +206,10 @@ banner	Reply	Risposta
 	Room address	Indirizzo della stanza
 	Import packs from room	Importa i pacchetti della stanza
 	Stickers not saved	Sticker non salvati
+	File too large for a sticker	File troppo grande per uno sticker
+	This file cannot be a sticker	Questo file non può essere uno sticker
+	Message or pack not found	Messaggio o pacchetto non trovato
+	Server error, stickers not saved	Errore del server, sticker non salvati
 	Save as sticker	Salva come sticker
 	Add to my stickers	Aggiungi ai miei sticker
 	Stickers unavailable	Sticker non disponibili

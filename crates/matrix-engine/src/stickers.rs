@@ -12,6 +12,8 @@ use crate::operations::OperationError;
 pub const SIDE: u32 = 512;
 pub const SOFT_BYTES: usize = 512 << 10;
 pub const MAX_BYTES: usize = 1 << 20;
+/// Most a message's file may weigh to be read for «add to my stickers» (a GIF of a few MB passes, shrunk when needed).
+pub const MAX_MEDIA_BYTES: usize = 25 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sticker {
@@ -303,6 +305,11 @@ mod sdk {
         tokio::time::timeout(LIMIT, call).await.map_err(|_| OperationError::Transport)?.map_err(|e| crate::operations::classify(&e.into()))
     }
 
+    /// The download stopped at the response cap (`max_response_size`).
+    fn is_too_large(error: &matrix_sdk::Error) -> bool {
+        matches!(error, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. }))
+    }
+
     fn split(pack: &str) -> Result<(OwnedRoomId, &str), OperationError> {
         let (room, key) = pack.split_once('/').ok_or(OperationError::InvalidInput)?;
         Ok((OwnedRoomId::try_from(room).map_err(|_| OperationError::InvalidInput)?, key))
@@ -500,15 +507,42 @@ mod sdk {
                 let room = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| client.get_room(&id)).ok_or(OperationError::InvalidInput)?;
                 let event_id = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()).map_err(|_| OperationError::InvalidInput)?;
                 let raw = timed(room.event(&event_id, None)).await?;
-                let (mut sticker, encrypted) = original_of(&serde_json::from_str(raw.raw().json().get()).map_err(|_| OperationError::InvalidInput)?).ok_or(OperationError::InvalidInput)?;
-                if let Some(file) = encrypted {
-                    // Encrypted media cannot be shared by its mxc: the same bytes (decrypted, never re-encoded) go up again, capped while received.
-                    let request = matrix_sdk::media::MediaRequestParameters { source: matrix_sdk::ruma::events::room::MediaSource::Encrypted(Box::new(file)), format: matrix_sdk::media::MediaFormat::File };
-                    let config = client.request_config().timeout(Some(std::time::Duration::from_secs(60))).max_response_size(Some(MAX_BYTES));
-                    let bytes = timed(matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_request_config(client, &request, config)).await?;
-                    let mime: mime_guess::mime::Mime = sticker.mimetype.as_deref().and_then(|m| m.parse().ok()).ok_or(OperationError::InvalidInput)?;
-                    sticker.size = u32::try_from(bytes.len()).ok();
-                    sticker.url = timed(async { client.media().upload(&mime, bytes, None).await }).await?.content_uri.to_string();
+                let (mut sticker, encrypted) = original_of(&serde_json::from_str(raw.raw().json().get()).map_err(|_| OperationError::InvalidInput)?).ok_or(OperationError::Unsupported)?;
+                let declared = sticker.size.map(|n| n as usize);
+                if declared.is_some_and(|n| n > MAX_MEDIA_BYTES) {
+                    return Err(OperationError::TooLarge);
+                }
+                // A small plain file keeps its mxc untouched; an encrypted or big (or of unknown size) one is read to apply the animated-sticker rule.
+                if encrypted.is_some() || declared.is_none_or(|n| n > crate::sticker_anim::KEEP_MAX_BYTES) {
+                    let source = match &encrypted {
+                        Some(file) => matrix_sdk::ruma::events::room::MediaSource::Encrypted(Box::new(file.clone())),
+                        None => matrix_sdk::ruma::events::room::MediaSource::Plain(sticker.url.as_str().into()),
+                    };
+                    let request = matrix_sdk::media::MediaRequestParameters { source, format: matrix_sdk::media::MediaFormat::File };
+                    let config = client.request_config().timeout(Some(std::time::Duration::from_secs(60))).max_response_size(Some(MAX_MEDIA_BYTES));
+                    let bytes = tokio::time::timeout(std::time::Duration::from_secs(60), matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_request_config(client, &request, config))
+                        .await
+                        .map_err(|_| OperationError::Transport)?
+                        .map_err(|e| if is_too_large(&e) { OperationError::TooLarge } else { crate::operations::classify(&e) })?;
+                    let prep = {
+                        let bytes = bytes.clone();
+                        tokio::task::spawn_blocking(move || crate::sticker_anim::prepare(&bytes)).await.map_err(|_| OperationError::Transport)?
+                    };
+                    let (bytes, mime) = match prep {
+                        crate::sticker_anim::StickerPrep::Animated(a) if a.reencoded => {
+                            (sticker.width, sticker.height) = (Some(a.width), Some(a.height));
+                            sticker.mimetype = Some(a.mimetype.to_owned());
+                            (Some(a.bytes), a.mimetype.parse().ok())
+                        }
+                        // The same bytes (decrypted, never re-encoded) go up again; a still file over the pack limit is refused.
+                        crate::sticker_anim::StickerPrep::Static { .. } if bytes.len() > MAX_BYTES => return Err(OperationError::TooLarge),
+                        _ => (encrypted.is_some().then_some(bytes), sticker.mimetype.as_deref().and_then(|m| m.parse().ok())),
+                    };
+                    if let Some(bytes) = bytes {
+                        let mime: mime_guess::mime::Mime = mime.ok_or(OperationError::Unsupported)?;
+                        sticker.size = u32::try_from(bytes.len()).ok();
+                        sticker.url = timed(async { client.media().upload(&mime, bytes, None).await }).await?.content_uri.to_string();
+                    }
                 }
                 let pack = own_pack(client, pack, &default_name).await?;
                 change_pack(client, &pack, |content| {

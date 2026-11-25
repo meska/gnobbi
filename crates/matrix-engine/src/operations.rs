@@ -28,6 +28,10 @@ pub enum OperationError {
     Unavailable,
     Forbidden,
     Transport,
+    /// A file over the size a feature accepts.
+    TooLarge,
+    /// A file of a kind the feature cannot use.
+    Unsupported,
 }
 
 /// User search types live here, outside the `sdk` feature, because the desktop shows them.
@@ -234,7 +238,7 @@ pub fn space_error_line(error: OperationError) -> &'static str {
     match error {
         OperationError::Forbidden => "Not allowed by the server",
         OperationError::Unavailable | OperationError::WrongScope | OperationError::InvalidInput => "Space not found",
-        OperationError::Transport => "Operation failed, try again",
+        OperationError::Transport | OperationError::TooLarge | OperationError::Unsupported => "Operation failed, try again",
     }
 }
 

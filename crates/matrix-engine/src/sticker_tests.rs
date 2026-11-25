@@ -216,3 +216,69 @@ fn disposable_gif_goes_out_animated_and_joins_the_stickers_with_its_mxc() {
         assert!(urls.len() == 2 && urls.iter().all(|(_, u, m)| u == &url && m == "image/gif"), "{urls:?}");
     });
 }
+
+/// A GIF of a few MB (noise does not compress): 30 frames of 480x360.
+fn big_noise_gif() -> Vec<u8> {
+    use image::{Delay, Frame, RgbaImage, codecs::gif};
+    let mut out = Vec::new();
+    {
+        let mut enc = gif::GifEncoder::new_with_speed(&mut out, 30);
+        enc.set_repeat(gif::Repeat::Infinite).unwrap();
+        let mut x = 0x1234_5678_u32;
+        for _ in 0..30 {
+            let px: Vec<u8> = (0..480 * 360 * 4).map(|i| { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); if i % 4 == 3 { 255 } else { (x >> 24) as u8 } }).collect();
+            enc.encode_frame(Frame::from_parts(RgbaImage::from_raw(480, 360, px).unwrap(), 0, 0, Delay::from_numer_denom_ms(50, 1))).unwrap();
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_errors_are_specific() {
+    use crate::{operations::OperationError, sending::{Attachment, SendRequest, fresh_transaction_id, send_text}, stickers::{PackEdit, edit, packs}};
+    runtime().block_on(async {
+        let config = fixture();
+        room_request(&config, "alice", reqwest::Method::PUT, "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms", serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 303).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let gif = big_noise_gif();
+        println!("BIG_GIF bytes={}", gif.len());
+        assert!(gif.len() > 2 << 20, "the test GIF must be a few MB");
+        let encryption = serde_json::json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+        for (kind, state) in [("plain", vec![]), ("enc", vec![encryption])] {
+            let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": format!("big-gif-{kind}"), "visibility": "private", "initial_state": state})).await;
+            let room = made["room_id"].as_str().unwrap().to_owned();
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
+            let send_file = |name: &str, data: Vec<u8>| {
+                let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data, voice: None }), poll: None, mentions: Vec::new() };
+                let client = client.clone();
+                async move { send_text(&client, account, &request).await.expect("sent") }
+            };
+            let sent = send_file(&format!("grande {kind}.gif"), gif.clone()).await;
+            edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: sent.as_str().to_owned() }).await.unwrap_or_else(|e| panic!("{kind}: big gif not added: {e:?}"));
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            let listed = packs(&client, account, &scope).await.unwrap();
+            let added = listed.iter().flat_map(|p| &p.stickers).find(|s| s.shortcode == format!("grande_{kind}")).unwrap_or_else(|| panic!("{kind}: sticker not in the pack")).clone();
+            println!("BIG_GIF_STICKER {kind} {added:?}");
+            assert_eq!(added.mimetype.as_deref(), Some("image/gif"));
+            assert!(added.url.starts_with("mxc://") && added.size.is_some());
+            // Not a picture: a specific error, not the generic one.
+            let text = send_text(&client, account, &SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: "ciao".into(), attachment: None, poll: None, mentions: Vec::new() }).await.expect("text sent");
+            assert_eq!(edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: text.as_str().to_owned() }).await, Err(OperationError::Unsupported));
+        }
+    });
+}
+
+#[test]
+fn a_big_noise_gif_keeps_its_animation_for_a_sticker() {
+    let gif = big_noise_gif();
+    let verdict = match crate::sticker_anim::prepare(&gif) {
+        crate::sticker_anim::StickerPrep::Animated(a) => format!("Animated {}x{} {}B reencoded={}", a.width, a.height, a.bytes.len(), a.reencoded),
+        crate::sticker_anim::StickerPrep::Static { warning } => format!("Static {warning:?}"),
+    };
+    println!("PREPARE {} -> {verdict}", gif.len());
+    assert!(verdict.starts_with("Animated"), "{verdict}");
+}
