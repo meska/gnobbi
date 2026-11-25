@@ -1,5 +1,7 @@
-// Spike of the share extension: no UI beyond a spinner. Takes the shared image, sends it to ONE fixed room (App Group file
-// `share-spike.json`: {"tag", "room"}) through the Rust core (crates/gnobbi-nse, share.rs) and closes. Never logs content or keys.
+// Share extension: chat grid of every account (search, order and account list come from the Rust core: gnobbi-share) -> caption -> Send.
+// The send is the app's attachment path (Room::send_attachment, end-to-end encryption) run by the Rust core (crates/gnobbi-nse, share.rs).
+// Never logs content, names or keys.
+import ImageIO
 import Foundation
 import Security
 import UIKit
@@ -9,59 +11,275 @@ import os
 private let group = "group.net.meskatech.gnobbi"
 private let keychainService = "gnobbi.sdk-protection-v1"
 private let log = Logger(subsystem: "net.meskatech.gnobbi.share", category: "share")
-/// The Rust side reads the whole file: a bigger one is refused (the app's own limit applies once the real UI exists).
-private let maxBytes = 25 * 1024 * 1024
+/// The Rust side holds a file whole in memory (about 4.5x its size, measured on the simulator): above this the share goes to the app instead.
+private let maxBytes = 10 * 1024 * 1024
+private let maxItems = 10
 
-final class ShareViewController: UIViewController {
+private func tr(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+
+/// One chat row of the Rust search.
+private struct Row {
+    let tag: String, label: String, room: String, name: String
+}
+
+/// One shared file, already copied out of the provider (the system deletes its file when the callback returns).
+private struct Item {
+    let url: URL, name: String, mime: String
+    let thumb: UIImage?, symbol: String
+}
+
+private func color(_ seed: String) -> UIColor {
+    var h: UInt32 = 2166136261
+    for b in seed.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+    return UIColor(hue: CGFloat(h % 360) / 360, saturation: 0.45, brightness: 0.55, alpha: 1)
+}
+
+private func initials(_ s: String) -> String {
+    let words = s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2)
+    return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+}
+
+private final class ChatCell: UICollectionViewCell {
+    static let id = "chat"
+    private let avatar = UILabel(), badge = UILabel(), name = UILabel(), ring = UIView()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        for l in [avatar, badge] {
+            l.textAlignment = .center; l.textColor = .white; l.clipsToBounds = true; l.translatesAutoresizingMaskIntoConstraints = false
+            l.isAccessibilityElement = false
+        }
+        avatar.font = .systemFont(ofSize: 20, weight: .semibold); avatar.layer.cornerRadius = 28
+        badge.font = .systemFont(ofSize: 10, weight: .bold); badge.layer.cornerRadius = 11
+        badge.layer.borderWidth = 2; badge.layer.borderColor = UIColor.systemBackground.cgColor
+        ring.layer.cornerRadius = 33; ring.layer.borderWidth = 3; ring.layer.borderColor = UIColor.tintColor.cgColor
+        ring.isHidden = true; ring.translatesAutoresizingMaskIntoConstraints = false
+        name.font = .preferredFont(forTextStyle: .caption1); name.adjustsFontForContentSizeCategory = true
+        name.numberOfLines = 2; name.textAlignment = .center; name.translatesAutoresizingMaskIntoConstraints = false
+        for v in [ring, avatar, badge, name] { contentView.addSubview(v) }
+        NSLayoutConstraint.activate([
+            avatar.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10), avatar.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            avatar.widthAnchor.constraint(equalToConstant: 56), avatar.heightAnchor.constraint(equalToConstant: 56),
+            ring.centerXAnchor.constraint(equalTo: avatar.centerXAnchor), ring.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
+            ring.widthAnchor.constraint(equalToConstant: 66), ring.heightAnchor.constraint(equalToConstant: 66),
+            badge.widthAnchor.constraint(equalToConstant: 22), badge.heightAnchor.constraint(equalToConstant: 22),
+            badge.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 4), badge.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
+            name.topAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 8), name.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
+            name.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2), name.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+        ])
+        isAccessibilityElement = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func show(_ r: Row, accounts: Int) {
+        avatar.text = initials(r.name); avatar.backgroundColor = color(r.room)
+        badge.isHidden = accounts < 2; badge.text = initials(r.label); badge.backgroundColor = color(r.tag)
+        name.text = r.name
+        accessibilityLabel = accounts < 2 ? r.name : "\(r.name), \(r.label)"
+        accessibilityTraits = isSelected ? [.button, .selected] : .button
+    }
+    override var isSelected: Bool { didSet { ring.isHidden = !isSelected; accessibilityTraits = isSelected ? [.button, .selected] : .button } }
+}
+
+final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate {
+    private let search = UISearchBar(), error = UILabel(), panel = UIStackView(), to = UILabel(), summary = UILabel()
+    private let caption = UITextField(), send = UIButton(configuration: .filled()), thumb = UIImageView(), spin = UIActivityIndicatorView(style: .medium)
+    private var grid: UICollectionView!
+    private var rows: [Row] = [], accounts = 0
+    private var items: [Item] = [], skipped = 0, loaded = false
+    private var chosen: Row?, sentCount = 0, busy = false
+    private let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
+        .appendingPathComponent("Library/Application Support/Gnobbi")
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        let spin = UIActivityIndicatorView(style: .large)
-        spin.accessibilityLabel = "Sending"
-        spin.center = view.center; spin.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin]
-        view.addSubview(spin); spin.startAnimating()
+        let bar = UINavigationBar(); bar.translatesAutoresizingMaskIntoConstraints = false
+        let nav = UINavigationItem(title: "Gnobbi")
+        nav.leftBarButtonItem = UIBarButtonItem(title: tr("Cancel"), style: .plain, target: self, action: #selector(cancel))
+        bar.items = [nav]; view.addSubview(bar)
+
+        search.placeholder = tr("Search"); search.delegate = self; search.searchBarStyle = .minimal; search.autocapitalizationType = .none
+        search.translatesAutoresizingMaskIntoConstraints = false; search.accessibilityLabel = tr("Search")
+        grid = UICollectionView(frame: .zero, collectionViewLayout: Self.layout(view.traitCollection))
+        grid.dataSource = self; grid.delegate = self; grid.register(ChatCell.self, forCellWithReuseIdentifier: ChatCell.id)
+        grid.keyboardDismissMode = .onDrag; grid.translatesAutoresizingMaskIntoConstraints = false
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.grid.setCollectionViewLayout(Self.layout(self.traitCollection), animated: false) }
+
+        error.font = .preferredFont(forTextStyle: .footnote); error.adjustsFontForContentSizeCategory = true; error.textColor = .systemRed
+        error.numberOfLines = 0; error.textAlignment = .center; error.isHidden = true
+
+        to.font = .preferredFont(forTextStyle: .headline); to.adjustsFontForContentSizeCategory = true; to.numberOfLines = 2
+        summary.font = .preferredFont(forTextStyle: .footnote); summary.adjustsFontForContentSizeCategory = true
+        summary.textColor = .secondaryLabel; summary.numberOfLines = 2
+        thumb.contentMode = .scaleAspectFill; thumb.clipsToBounds = true; thumb.layer.cornerRadius = 8; thumb.tintColor = .secondaryLabel
+        thumb.isAccessibilityElement = false
+        thumb.widthAnchor.constraint(equalToConstant: 56).isActive = true; thumb.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        let texts = UIStackView(arrangedSubviews: [to, summary]); texts.axis = .vertical; texts.spacing = 2
+        let head = UIStackView(arrangedSubviews: [thumb, texts]); head.spacing = 12; head.alignment = .center
+        caption.placeholder = tr("Caption"); caption.borderStyle = .roundedRect; caption.font = .preferredFont(forTextStyle: .body)
+        caption.adjustsFontForContentSizeCategory = true; caption.accessibilityLabel = tr("Caption"); caption.returnKeyType = .done
+        caption.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
+        send.configuration?.title = tr("Send"); send.addTarget(self, action: #selector(doSend), for: .touchUpInside)
+        send.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .preferredFont(forTextStyle: .headline); return a }
+        spin.hidesWhenStopped = true; spin.accessibilityLabel = tr("Sending")
+        panel.axis = .vertical; panel.spacing = 10; panel.isLayoutMarginsRelativeArrangement = true; panel.layoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+        panel.backgroundColor = .secondarySystemBackground; panel.isHidden = true; panel.translatesAutoresizingMaskIntoConstraints = false
+        let go = UIStackView(arrangedSubviews: [send, spin]); go.spacing = 12; go.alignment = .center
+        for v in [head, caption, go] { panel.addArrangedSubview(v) }
+        error.translatesAutoresizingMaskIntoConstraints = false
+        for v in [search, grid!, error, panel] { view.addSubview(v) }
+        let g = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: g.topAnchor), bar.leadingAnchor.constraint(equalTo: view.leadingAnchor), bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            search.topAnchor.constraint(equalTo: bar.bottomAnchor), search.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), search.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            grid.topAnchor.constraint(equalTo: search.bottomAnchor), grid.leadingAnchor.constraint(equalTo: view.leadingAnchor), grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            error.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 6), error.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16), error.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            panel.topAnchor.constraint(equalTo: error.bottomAnchor, constant: 6), panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        reload()
+        loadItems()
+    }
+
+    private static func layout(_ t: UITraitCollection) -> UICollectionViewLayout {
+        let cols = t.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 4
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1 / CGFloat(cols)), heightDimension: .estimated(110))
+        let row = NSCollectionLayoutGroup.horizontal(layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)), repeatingSubitem: NSCollectionLayoutItem(layoutSize: size), count: cols)
+        return UICollectionViewCompositionalLayout(section: NSCollectionLayoutSection(group: row))
+    }
+
+    // MARK: chats
+
+    private func reload() {
+        var out: UnsafeMutablePointer<CChar>?
+        guard let base, gnobbi_share_search(base.path, search.text ?? "", &out) == 0, let out,
+              let json = (try? JSONSerialization.jsonObject(with: Data(bytes: out, count: strlen(out)))) as? [String: Any] else {
+            show(error: tr("Sign in to Gnobbi first")); return
+        }
+        gnobbi_nse_free(out)
+        accounts = json["accounts"] as? Int ?? 0
+        rows = (json["rows"] as? [[String: Any]] ?? []).compactMap { r in
+            guard let tag = r["tag"] as? String, let room = r["room"] as? String, let name = r["name"] as? String else { return nil }
+            return Row(tag: tag, label: r["label"] as? String ?? "", room: room, name: name)
+        }
+        if accounts == 0 { show(error: tr("Sign in to Gnobbi first")) }
+        grid.reloadData()
+        if let c = chosen, let i = rows.firstIndex(where: { $0.room == c.room && $0.tag == c.tag }) { grid.selectItem(at: IndexPath(item: i, section: 0), animated: false, scrollPosition: []) }
+    }
+
+    func collectionView(_ v: UICollectionView, numberOfItemsInSection s: Int) -> Int { rows.count }
+    func collectionView(_ v: UICollectionView, cellForItemAt i: IndexPath) -> UICollectionViewCell {
+        let c = v.dequeueReusableCell(withReuseIdentifier: ChatCell.id, for: i) as! ChatCell
+        c.show(rows[i.item], accounts: accounts)
+        return c
+    }
+    func collectionView(_ v: UICollectionView, didSelectItemAt i: IndexPath) {
+        chosen = rows[i.item]; sentCount = 0
+        to.text = rows[i.item].name; clearError(); updatePanel()
+        view.endEditing(true)
+    }
+    func searchBar(_ s: UISearchBar, textDidChange t: String) { reload() }
+    func searchBarSearchButtonClicked(_ s: UISearchBar) { s.resignFirstResponder() }
+    @objc private func dismissKeyboard() { view.endEditing(true) }
+
+    // MARK: content
+
+    private func loadItems() {
+        let providers = Array(((extensionContext?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] } ?? []).prefix(maxItems))
+        DispatchQueue.global(qos: .userInitiated).async {
+            var out: [Item] = [], skipped = 0
+            for p in providers {
+                guard let type = Self.fileType(p) else { skipped += 1; continue }
+                let sem = DispatchSemaphore(value: 0)
+                var item: Item?
+                p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                    defer { sem.signal() }
+                    guard let url else { return }
+                    guard ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max) <= maxBytes else { return }
+                    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    let dst = dir.appendingPathComponent(url.lastPathComponent)
+                    guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+                          (try? FileManager.default.copyItem(at: url, to: dst)) != nil else { return }
+                    let img = type.conforms(to: .image)
+                    item = Item(url: dst, name: url.lastPathComponent, mime: type.preferredMIMEType ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
+                                thumb: img ? Self.thumbnail(dst) : nil, symbol: type.conforms(to: .movie) ? "film" : "doc")
+                }
+                sem.wait()
+                if let item { out.append(item) } else { skipped += 1 }
+            }
+            DispatchQueue.main.async { self.items = out; self.skipped = skipped; self.loaded = true; self.updatePanel() }
+        }
+    }
+
+    /// Image, then video, then any file the provider can hand over as a file (Files app); links and text are not shared.
+    private static func fileType(_ p: NSItemProvider) -> UTType? {
+        let types = p.registeredTypeIdentifiers.compactMap { UTType($0) }
+        return types.first { $0.conforms(to: .image) } ?? types.first { $0.conforms(to: .movie) }
+            ?? types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .text) || $0.conforms(to: .plainText) }
+    }
+
+    private static func thumbnail(_ url: URL) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private func updatePanel() {
+        panel.isHidden = chosen == nil
+        if let first = items.first {
+            thumb.image = first.thumb ?? UIImage(systemName: first.symbol); thumb.contentMode = first.thumb == nil ? .center : .scaleAspectFill
+            summary.text = items.count == 1 ? first.name : String(format: tr("%d files"), items.count)
+        } else {
+            thumb.image = nil; summary.text = nil
+        }
+        if loaded && items.isEmpty { show(error: skipped > 0 ? tr("Too large or not supported") : tr("Nothing to send")) }
+        else if skipped > 0 { show(error: String(format: tr("%d skipped: too large or not supported"), skipped)) }
+        send.isEnabled = chosen != nil && !items.isEmpty && !busy
+        panel.accessibilityLabel = chosen.map { String(format: tr("Send to %@"), $0.name) }
+    }
+
+    // MARK: send
+
+    @objc private func cancel() {
+        guard !busy else { return }
+        cleanup()
+        extensionContext?.cancelRequest(withError: NSError(domain: "net.meskatech.gnobbi.share", code: NSUserCancelledError))
+    }
+
+    @objc private func doSend() {
+        guard let chosen, !busy, let base else { return }
+        busy = true; clearError(); send.isEnabled = false; spin.startAnimating(); grid.isUserInteractionEnabled = false
+        view.endEditing(true)
+        let items = self.items, start = sentCount, text = caption.text ?? ""
         let t0 = Date()
         DispatchQueue.global(qos: .userInitiated).async {
-            let ok = self.send()
-            log.notice("share \(ok ? "sent" : "failed", privacy: .public) in \(Int(Date().timeIntervalSince(t0) * 1000), privacy: .public) ms, peak \(gnobbi_nse_peak_footprint() / 1024, privacy: .public) KB")
+            var code: Int32 = 0, done = start
+            let parts = chosen.tag.split(separator: ":", maxSplits: 2).map(String.init)
+            if parts.count != 3 { code = 1 }
+            else if let pass = Self.secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? Self.secret(account: "account-id:\(parts[1])") {
+                for i in start..<items.count {
+                    DispatchQueue.main.async { self.summary.text = items.count == 1 ? items[i].name : String(format: tr("Sending %d of %d"), i + 1, items.count) }
+                    var out: UnsafeMutablePointer<CChar>?
+                    code = gnobbi_share_send(base.path, chosen.tag, pass, chosen.room, items[i].url.path, items[i].name, items[i].mime, i == 0 && !text.isEmpty ? text : nil, &out)
+                    if let out { gnobbi_nse_free(out) }
+                    if code != 0 { break }
+                    done = i + 1
+                }
+            } else { code = 3 }
+            log.notice("share \(code == 0 ? "sent" : "failed \(code)", privacy: .public) \(items.count - start, privacy: .public) in \(Int(Date().timeIntervalSince(t0) * 1000), privacy: .public) ms, peak \(gnobbi_nse_peak_footprint() / 1024, privacy: .public) KB")
             DispatchQueue.main.async {
-                if ok { self.extensionContext?.completeRequest(returningItems: nil) }
-                else { self.extensionContext?.cancelRequest(withError: NSError(domain: "net.meskatech.gnobbi.share", code: 1)) }
+                self.busy = false; self.spin.stopAnimating(); self.grid.isUserInteractionEnabled = true; self.sentCount = done
+                if code == 0 { self.cleanup(); self.extensionContext?.completeRequest(returningItems: nil); return }
+                // What went out stays sent: «Send» again continues with the rest.
+                self.updatePanel()
+                self.show(error: code == 2 ? tr("Could not send. Check the connection and try again.") : code == 3 ? tr("Gnobbi cannot open this account. Open Gnobbi and try again.") : tr("Could not send this file."))
             }
         }
     }
 
-    private func send() -> Bool {
-        guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
-                .appendingPathComponent("Library/Application Support/Gnobbi"),
-              let cfg = (try? Data(contentsOf: base.appendingPathComponent("share-spike.json")))
-                .flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: String] }),
-              let tag = cfg["tag"], let room = cfg["room"] else { log.error("no group or config"); return false }
-        let parts = tag.split(separator: ":", maxSplits: 2).map(String.init)
-        guard parts.count == 3,
-              let pass = Self.secret(account: "profile-id:\(parts[2]):account-\(parts[1])") ?? Self.secret(account: "account-id:\(parts[1])")
-        else { log.error("no keychain secret"); return false }
-        let providers = (extensionContext?.inputItems as? [NSExtensionItem])?.flatMap { $0.attachments ?? [] } ?? []
-        guard let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) else { log.error("no image"); return false }
-        // The system deletes the provider's file when the callback returns: copy it first.
-        var copy: URL?, name = "image", mime = "application/octet-stream"
-        let sem = DispatchSemaphore(value: 0)
-        p.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
-            defer { sem.signal() }
-            guard let url, (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap({ $0 }) ?? Int.max <= maxBytes else { return }
-            let dst = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
-            guard (try? FileManager.default.copyItem(at: url, to: dst)) != nil else { return }
-            copy = dst; name = url.lastPathComponent
-            mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? mime
-        }
-        sem.wait()
-        guard let copy else { log.error("image not readable or too big"); return false }
-        defer { try? FileManager.default.removeItem(at: copy) }
-        var out: UnsafeMutablePointer<CChar>?
-        guard gnobbi_share_send(base.path, tag, pass, room, copy.path, name, mime, nil, &out) == 0, let out else { return false }
-        gnobbi_nse_free(out)
-        return true
-    }
+    private func cleanup() { for i in items { try? FileManager.default.removeItem(at: i.url.deletingLastPathComponent()) } }
+
+    private func show(error text: String) { error.text = text; error.isHidden = false; UIAccessibility.post(notification: .announcement, argument: text) }
+    private func clearError() { error.isHidden = true; error.text = nil }
 
     /// The store passphrase: the app's Keychain item, shared through the keychain access group (same as the notification extension).
     private static func secret(account: String) -> String? {

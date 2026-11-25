@@ -1,0 +1,15 @@
+"Cancel" = "Annulla";
+"Search" = "Cerca";
+"Caption" = "Didascalia";
+"Send" = "Invia";
+"Sending" = "Invio";
+"Sending %d of %d" = "Invio %d di %d";
+"%d files" = "%d file";
+"Send to %@" = "Invia a %@";
+"Sign in to Gnobbi first" = "Accedi prima a Gnobbi";
+"Nothing to send" = "Niente da inviare";
+"Too large or not supported" = "File troppo grande o non supportato";
+"%d skipped: too large or not supported" = "%d esclusi: troppo grandi o non supportati";
+"Could not send. Check the connection and try again." = "Invio non riuscito. Controlla la connessione e riprova.";
+"Gnobbi cannot open this account. Open Gnobbi and try again." = "Gnobbi non riesce ad aprire questo account. Apri Gnobbi e riprova.";
+"Could not send this file." = "Invio del file non riuscito.";

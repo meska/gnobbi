@@ -2656,6 +2656,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gnobbi-share"
+version = "0.1.0"
+dependencies = [
+ "gnobbi-nse",
+ "matrix-domain",
+ "matrix-engine",
+ "matrix-sdk",
+ "matrix-sdk-store-encryption",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3736,6 +3750,7 @@ dependencies = [
  "egui_taffy",
  "embed-resource",
  "emojis",
+ "gnobbi-share",
  "image",
  "jni 0.22.4",
  "libc",

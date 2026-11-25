@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>it</string></array>
 <key>CFBundleName</key><string>GnobbiShare</string>
 <key>CFBundleDisplayName</key><string>Gnobbi</string>
 <key>CFBundleIdentifier</key><string>net.meskatech.gnobbi.share</string>
@@ -17,7 +19,7 @@
 <key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
 <key>NSExtensionPrincipalClass</key><string>GnobbiShare.ShareViewController</string>
 <key>NSExtensionAttributes</key><dict>
-<key>NSExtensionActivationRule</key><dict><key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>1</integer></dict>
+<key>NSExtensionActivationRule</key><dict><key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>10</integer><key>NSExtensionActivationSupportsMovieWithMaxCount</key><integer>10</integer><key>NSExtensionActivationSupportsFileWithMaxCount</key><integer>10</integer></dict>
 </dict>
 </dict>
 </dict></plist>

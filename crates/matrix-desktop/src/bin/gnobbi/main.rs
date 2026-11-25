@@ -157,6 +157,23 @@ fn side_on_top(info: bool, member: bool, search: bool, thread: bool) -> Option<S
 
 fn list_max_width(window_width: f32) -> f32 { (window_width - MIN_WIDTH).clamp(240., 600.) }
 
+/// Writes `share-index.json` (see gnobbi-share) for the accounts that already know their store tag; the rest join at their next change.
+#[cfg(target_os = "ios")]
+fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path::Path)]) {
+    let rooms: Vec<Vec<matrix_engine::RoomSummary>> = accounts.iter().map(|(s, _)| s.sidebar.rooms().iter().map(|r| matrix_engine::RoomSummary {
+        scope: r.scope.clone(), name: r.name.clone(), unread: 0,
+        info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, is_space: r.info.is_space, ..Default::default() },
+    }).collect()).collect();
+    let tags: Vec<Option<String>> = accounts.iter().zip(&rooms).map(|((s, root), rooms)| {
+        let dir = root.strip_prefix(data).ok()?.to_string_lossy().into_owned();
+        Some(matrix_engine::push::account_of(&matrix_engine::push::AccountTag { catalog: s.catalog_id?, dir }, rooms.first()?.scope.account_id))
+    }).collect();
+    let index: Vec<_> = accounts.iter().zip(&rooms).zip(&tags).filter_map(|(((s, _), rooms), tag)| Some(gnobbi_share::IndexAccount { tag: tag.as_deref()?, label: &s.account_name, rooms })).collect();
+    if let Err(e) = gnobbi_share::write_index(data, &index) {
+        eprintln!("share index: {e}");
+    }
+}
+
 struct App {
     prefs: Preferences,
     dirs: Option<AppDirs>,
@@ -177,6 +194,8 @@ struct App {
     merged_open: Option<(usize, matrix_domain::RoomScope)>,
     /// A message of another account chosen in the merged list's «Messaggi».
     merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
+    /// iOS: what the share extension's room index was last written for (sidebar revision and catalog id per account).
+    share_key: Vec<(u64, Option<u64>)>,
     trust: Option<Vec<u8>>,
     /// A parked account to bring forward at the end of the frame (a click on one of its notifications).
     wake: Option<usize>,
@@ -299,7 +318,7 @@ impl App {
             }
         }
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
@@ -790,6 +809,16 @@ impl eframe::App for App {
                     if let Some(id) = s.catalog_id && let Ok(dir) = root.strip_prefix(&d.data) {
                         matrix_engine::push::set_account(root.clone(), matrix_engine::push::AccountTag { catalog: id, dir: dir.to_string_lossy().into_owned() });
                     }
+                }
+            }
+            // iOS: the share extension lists the rooms of every account from a file in the App Group; rewritten when any room list changed.
+            #[cfg(target_os = "ios")]
+            {
+                let all: Vec<_> = std::iter::once((&*session, self.root.as_path())).chain(self.parked.iter().map(|p| (&p.session, p.root.as_path()))).collect();
+                let key: Vec<_> = all.iter().map(|(s, _)| (s.sidebar.revision(), s.catalog_id.map(|c| c.as_u64()))).collect();
+                if key != self.share_key {
+                    publish_share_index(&d.data, &all);
+                    self.share_key = key;
                 }
             }
             let names: Vec<String> = std::iter::once(&session.account_name).chain(self.parked.iter().map(|p| &p.session.account_name)).cloned().collect();

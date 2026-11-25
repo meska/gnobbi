@@ -89,7 +89,7 @@ pub fn current() -> Option<PushSettings> {
 }
 
 /// `gnobbi_account` of the push payload.
-fn account_of(tag: &AccountTag, worker: AccountId) -> String {
+pub fn account_of(tag: &AccountTag, worker: AccountId) -> String {
     format!("{}:{}:{}", tag.catalog.as_u64(), worker.as_u64(), tag.dir)
 }
 

@@ -103,7 +103,7 @@ pub fn send_image(
         })
 }
 
-/// C ABI. 0 = `*out` is a malloc'd JSON `{"event_id": ...}`; 1 = failure (`*out` NULL). `caption` may be NULL. Free with `gnobbi_nse_free`.
+/// C ABI. 0 = `*out` is a malloc'd JSON `{"event_id": ...}`; else `*out` is NULL: 1 = bad input, 2 = network or server, 3 = account store (missing session, lock held too long). `caption` may be NULL. Free with `gnobbi_nse_free`.
 ///
 /// # Safety
 /// All string pointers valid NUL-terminated (`caption` may be NULL); `out` a valid pointer.
@@ -133,6 +133,8 @@ pub unsafe extern "C" fn gnobbi_share_send(
             unsafe { *out = CString::new(json!({"event_id": event_id}).to_string()).unwrap_or_default().into_raw() };
             0
         }
+        Ok(Err(Fail::Net)) => 2,
+        Ok(Err(Fail::Store)) => 3,
         _ => 1,
     }
 }

@@ -68,6 +68,8 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 
 # iOS: stderr goes nowhere, so main() sends `log` and stderr to os_log.
 [target.'cfg(target_os = "ios")'.dependencies]
+# The room index the share extension reads (written in main.rs `publish_share_index`).
+gnobbi-share = { path = "../gnobbi-share" }
 libc = "=0.2.191"
 log = "0.4"
 oslog = "0.2"
