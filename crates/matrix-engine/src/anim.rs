@@ -2,7 +2,7 @@
 //! Over a limit (or not animated) there is no animation and the caller keeps the first frame it already has.
 
 /// Most frames kept; more and the picture stays still.
-pub const MAX_FRAMES: usize = 120;
+pub const MAX_FRAMES: usize = 200;
 /// Longest side of a frame, in pixels.
 pub const MAX_SIDE: u32 = 512;
 /// All decoded frames together (they live in memory as RGBA).
@@ -121,6 +121,7 @@ fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames,
         bytes += buffer.as_raw().len();
         // Stops while decoding: a hostile file never gets to fill memory.
         if rgba.len() >= MAX_FRAMES || bytes > MAX_BYTES {
+            tracing::debug!(frames = rgba.len(), bytes, width, height, "animation over a limit: shown still");
             return Err(NoAnim::OverLimit);
         }
         delays_ms.push((n / d.max(1)).max(MIN_DELAY_MS));
@@ -159,6 +160,22 @@ mod tests {
         assert!(decode(&gif(&vec![40; MAX_FRAMES])).is_some());
         assert!(decode(&gif(&vec![40; MAX_FRAMES + 1])).is_none());
         assert!(decode(&gif(&[40])).is_none());
+    }
+
+    #[test]
+    fn real_size_gif_150_frames_animates() {
+        let (w, h) = (400u32, 225u32);
+        let mut out = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 30);
+            for i in 0..150u32 {
+                let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x + i * 3) as u8, (y + i) as u8, (x ^ y) as u8, 255]));
+                encoder.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(40, 1))).unwrap();
+            }
+        }
+        let f = decode(&out).expect("150 frames at 400x225 must animate");
+        assert_eq!((f.rgba.len(), f.width, f.height), (150, w, h));
+        assert!(f.bytes() <= MAX_BYTES);
     }
 
     #[test]
