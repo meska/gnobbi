@@ -874,6 +874,19 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     });
 }
 
+/// The one line saying why a pack change failed.
+pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
+    use matrix_engine::operations::OperationError as E;
+    match error {
+        E::TooLarge => "File too large for a sticker",
+        E::Unsupported => "This file cannot be a sticker",
+        E::Forbidden => "Not allowed by the server",
+        E::Unavailable => "Message or pack not found",
+        E::Transport => "Server error, stickers not saved",
+        E::WrongScope | E::InvalidInput => "Stickers not saved",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1153,18 +1166,5 @@ mod tests {
         clean_code(&mut code);
         assert_eq!(code, "gatto_felice_2");
         assert!(matrix_engine::stickers::valid_shortcode(&code));
-    }
-}
-
-/// The one line saying why a pack change failed.
-pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
-    use matrix_engine::operations::OperationError as E;
-    match error {
-        E::TooLarge => "File too large for a sticker",
-        E::Unsupported => "This file cannot be a sticker",
-        E::Forbidden => "Not allowed by the server",
-        E::Unavailable => "Message or pack not found",
-        E::Transport => "Server error, stickers not saved",
-        E::WrongScope | E::InvalidInput => "Stickers not saved",
     }
 }

@@ -295,8 +295,9 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
     }
 }
 
-/// A sticker animated on hover is a small file; the cap is enforced while it is received.
-const ANIMATED_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// A sticker animated on hover is a small file; the cap is enforced while it is received. Twice the pack limit
+/// (`stickers::MAX_BYTES`, which `sticker_anim::prepare` never exceeds) leaves room for other clients' stickers.
+const ANIMATED_MAX_BYTES: usize = 2 * crate::stickers::MAX_BYTES;
 
 /// Square thumbnails are 96 px; anything much larger is not an avatar we asked for.
 fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {

@@ -957,7 +957,10 @@ impl RoomListWorker {
                                     OperationResult::StickerSent { scope, result }
                                 }
                                 OperationCommand::StickerEdit { edit } => {
-                                    OperationResult::StickerEdited { result: crate::stickers::edit(&operation_client, edit).await }
+                                    // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait.
+                                    let client = operation_client.clone();
+                                    joins.spawn(async move { OperationResult::StickerEdited { result: crate::stickers::edit(&client, edit).await } });
+                                    continue;
                                 }
                                 OperationCommand::ThreadSend { scope, root, reply_to, body, attachment } => {
                                     let result = crate::threads::send_scoped(&operation_client, &operation_timelines, account, &scope, &root, reply_to.as_ref(), &body, attachment.as_ref()).await;

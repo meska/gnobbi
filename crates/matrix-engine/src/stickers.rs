@@ -12,8 +12,6 @@ use crate::operations::OperationError;
 pub const SIDE: u32 = 512;
 pub const SOFT_BYTES: usize = 512 << 10;
 pub const MAX_BYTES: usize = 1 << 20;
-/// Most a message's file may weigh to be read for «add to my stickers» (a GIF of a few MB passes, shrunk when needed).
-pub const MAX_MEDIA_BYTES: usize = 25 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sticker {
@@ -305,9 +303,46 @@ mod sdk {
         tokio::time::timeout(LIMIT, call).await.map_err(|_| OperationError::Transport)?.map_err(|e| crate::operations::classify(&e.into()))
     }
 
-    /// The download stopped at the response cap (`max_response_size`).
-    fn is_too_large(error: &matrix_sdk::Error) -> bool {
-        matches!(error, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. }))
+    /// A download that stopped at the response cap is `TooLarge`; anything else is classified as usual.
+    fn fetch_error(error: &matrix_sdk::Error) -> OperationError {
+        if matches!(error, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. })) {
+            OperationError::TooLarge
+        } else {
+            crate::operations::classify(error)
+        }
+    }
+
+    /// Whether «add to my stickers» must read the file: a small plain one keeps its mxc.
+    /// One declared over the media cap is refused before anything is read.
+    fn needs_download(declared: Option<usize>, encrypted: bool) -> Result<bool, OperationError> {
+        if declared.is_some_and(|n| n > crate::media::MAX_MEDIA_BYTES) {
+            return Err(OperationError::TooLarge);
+        }
+        Ok(encrypted || declared.is_none_or(|n| n > crate::sticker_anim::KEEP_MAX_BYTES))
+    }
+
+    /// What goes up again for a file that was read; `None` keeps the sender's mxc.
+    struct Reupload {
+        bytes: Vec<u8>,
+        mime: &'static str,
+        size: Option<(u32, u32)>,
+    }
+
+    /// The file read for «add to my stickers» and what `sticker_anim::prepare` said about it. The result never weighs
+    /// more than `MAX_BYTES`: a shrunk animation is that small by construction, a still file over it is refused
+    /// (the pack limit; the editor path of a new sticker makes a 512 px PNG, this path has no editor).
+    fn reupload(bytes: Vec<u8>, prep: crate::sticker_anim::StickerPrep, encrypted: bool) -> Result<Option<Reupload>, OperationError> {
+        use crate::sticker_anim::StickerPrep;
+        match prep {
+            StickerPrep::Animated(a) if a.reencoded => Ok(Some(Reupload { bytes: a.bytes, mime: a.mimetype, size: Some((a.width, a.height)) })),
+            StickerPrep::Static { .. } if bytes.len() > MAX_BYTES => Err(OperationError::TooLarge),
+            // The same bytes (decrypted, never re-encoded) go up again, with the type they really have.
+            _ if encrypted => {
+                let mime = image::guess_format(&bytes).map_err(|_| OperationError::Unsupported)?.to_mime_type();
+                Ok(Some(Reupload { bytes, mime, size: None }))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn split(pack: &str) -> Result<(OwnedRoomId, &str), OperationError> {
@@ -509,39 +544,34 @@ mod sdk {
                 let raw = timed(room.event(&event_id, None)).await?;
                 let (mut sticker, encrypted) = original_of(&serde_json::from_str(raw.raw().json().get()).map_err(|_| OperationError::InvalidInput)?).ok_or(OperationError::Unsupported)?;
                 let declared = sticker.size.map(|n| n as usize);
-                if declared.is_some_and(|n| n > MAX_MEDIA_BYTES) {
-                    return Err(OperationError::TooLarge);
-                }
                 // A small plain file keeps its mxc untouched; an encrypted or big (or of unknown size) one is read to apply the animated-sticker rule.
-                if encrypted.is_some() || declared.is_none_or(|n| n > crate::sticker_anim::KEEP_MAX_BYTES) {
+                if needs_download(declared, encrypted.is_some())? {
                     let source = match &encrypted {
                         Some(file) => matrix_sdk::ruma::events::room::MediaSource::Encrypted(Box::new(file.clone())),
                         None => matrix_sdk::ruma::events::room::MediaSource::Plain(sticker.url.as_str().into()),
                     };
                     let request = matrix_sdk::media::MediaRequestParameters { source, format: matrix_sdk::media::MediaFormat::File };
-                    let config = client.request_config().timeout(Some(std::time::Duration::from_secs(60))).max_response_size(Some(MAX_MEDIA_BYTES));
+                    let config = client.request_config().timeout(Some(std::time::Duration::from_secs(60))).max_response_size(Some(crate::media::MAX_MEDIA_BYTES));
                     let bytes = tokio::time::timeout(std::time::Duration::from_secs(60), matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_request_config(client, &request, config))
                         .await
                         .map_err(|_| OperationError::Transport)?
-                        .map_err(|e| if is_too_large(&e) { OperationError::TooLarge } else { crate::operations::classify(&e) })?;
-                    let prep = {
-                        let bytes = bytes.clone();
-                        tokio::task::spawn_blocking(move || crate::sticker_anim::prepare(&bytes)).await.map_err(|_| OperationError::Transport)?
-                    };
-                    let (bytes, mime) = match prep {
-                        crate::sticker_anim::StickerPrep::Animated(a) if a.reencoded => {
-                            (sticker.width, sticker.height) = (Some(a.width), Some(a.height));
-                            sticker.mimetype = Some(a.mimetype.to_owned());
-                            (Some(a.bytes), a.mimetype.parse().ok())
+                        .map_err(|e| fetch_error(&e))?;
+                    // The bytes go in and come back: no copy of a file that can weigh 25 MiB.
+                    let encrypted = encrypted.is_some();
+                    let plan = tokio::task::spawn_blocking(move || {
+                        let prep = crate::sticker_anim::prepare(&bytes);
+                        reupload(bytes, prep, encrypted)
+                    })
+                    .await
+                    .map_err(|_| OperationError::Transport)??;
+                    if let Some(up) = plan {
+                        if let Some((w, h)) = up.size {
+                            (sticker.width, sticker.height) = (Some(w), Some(h));
                         }
-                        // The same bytes (decrypted, never re-encoded) go up again; a still file over the pack limit is refused.
-                        crate::sticker_anim::StickerPrep::Static { .. } if bytes.len() > MAX_BYTES => return Err(OperationError::TooLarge),
-                        _ => (encrypted.is_some().then_some(bytes), sticker.mimetype.as_deref().and_then(|m| m.parse().ok())),
-                    };
-                    if let Some(bytes) = bytes {
-                        let mime: mime_guess::mime::Mime = mime.ok_or(OperationError::Unsupported)?;
-                        sticker.size = u32::try_from(bytes.len()).ok();
-                        sticker.url = timed(async { client.media().upload(&mime, bytes, None).await }).await?.content_uri.to_string();
+                        sticker.mimetype = Some(up.mime.to_owned());
+                        sticker.size = u32::try_from(up.bytes.len()).ok();
+                        let mime: mime_guess::mime::Mime = up.mime.parse().map_err(|_| OperationError::Unsupported)?;
+                        sticker.url = timed(async { client.media().upload(&mime, up.bytes, None).await }).await?.content_uri.to_string();
                     }
                 }
                 let pack = own_pack(client, pack, &default_name).await?;
@@ -649,6 +679,81 @@ mod sdk {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Frames of noise do not compress: 30 frames of 480x360 weigh several MB.
+        fn noise_gif() -> Vec<u8> {
+            use image::{Delay, Frame, RgbaImage, codecs::gif};
+            let mut out = Vec::new();
+            {
+                let mut enc = gif::GifEncoder::new_with_speed(&mut out, 30);
+                let mut x = 0x1234_5678_u32;
+                for _ in 0..30 {
+                    let px: Vec<u8> = (0..480 * 360 * 4).map(|i| { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); if i % 4 == 3 { 255 } else { (x >> 24) as u8 } }).collect();
+                    enc.encode_frame(Frame::from_parts(RgbaImage::from_raw(480, 360, px).unwrap(), 0, 0, Delay::from_numer_denom_ms(50, 1))).unwrap();
+                }
+            }
+            out
+        }
+
+        #[test]
+        fn a_big_animation_goes_up_shrunk_under_the_pack_limit_in_plain_and_encrypted_rooms() {
+            let gif = noise_gif();
+            assert!(gif.len() > 4 * MAX_BYTES, "the fixture must be several MB: {}", gif.len());
+            for encrypted in [false, true] {
+                let up = reupload(gif.clone(), crate::sticker_anim::prepare(&gif), encrypted).unwrap().expect("a big animation is always uploaded again");
+                assert!(up.bytes.len() <= MAX_BYTES, "encrypted={encrypted}: {} bytes", up.bytes.len());
+                assert_eq!(up.mime, "image/gif");
+                assert!(up.size.is_some_and(|(w, h)| w.max(h) <= SIDE));
+            }
+        }
+
+        #[test]
+        fn a_small_animation_keeps_its_mxc_when_plain_and_is_sent_again_unchanged_when_encrypted() {
+            let gif = {
+                use image::{Delay, Frame, RgbaImage, codecs::gif};
+                let mut out = Vec::new();
+                {
+                    let mut enc = gif::GifEncoder::new(&mut out);
+                    for (i, ms) in [30u32, 50].iter().enumerate() {
+                        enc.encode_frame(Frame::from_parts(RgbaImage::from_pixel(40, 30, image::Rgba([i as u8 * 90, 9, 9, 255])), 0, 0, Delay::from_numer_denom_ms(*ms, 1))).unwrap();
+                    }
+                }
+                out
+            };
+            assert!(gif.len() <= MAX_BYTES);
+            let plain = reupload(gif.clone(), crate::sticker_anim::prepare(&gif), false).unwrap();
+            assert!(plain.is_none());
+            let enc = reupload(gif.clone(), crate::sticker_anim::prepare(&gif), true).unwrap().unwrap();
+            assert_eq!((enc.bytes, enc.mime, enc.size), (gif, "image/gif", None));
+        }
+
+        #[test]
+        fn a_still_file_over_the_pack_limit_is_refused_in_plain_and_encrypted_rooms() {
+            let big = vec![0u8; MAX_BYTES + 1];
+            for encrypted in [false, true] {
+                let prep = crate::sticker_anim::StickerPrep::Static { warning: None };
+                assert!(matches!(reupload(big.clone(), prep, encrypted), Err(OperationError::TooLarge)), "encrypted={encrypted}");
+            }
+        }
+
+        #[test]
+        fn an_encrypted_file_that_is_not_a_picture_is_unsupported_and_the_declared_size_decides_the_download() {
+            let prep = crate::sticker_anim::StickerPrep::Static { warning: None };
+            assert!(matches!(reupload(b"not a picture".to_vec(), prep, true), Err(OperationError::Unsupported)));
+            assert_eq!(needs_download(Some(1000), false), Ok(false));
+            assert_eq!((needs_download(Some(1000), true), needs_download(None, false)), (Ok(true), Ok(true)));
+            assert_eq!(needs_download(Some(crate::sticker_anim::KEEP_MAX_BYTES + 1), false), Ok(true));
+            assert_eq!(needs_download(Some(crate::media::MAX_MEDIA_BYTES + 1), true), Err(OperationError::TooLarge));
+            assert_eq!(needs_download(Some(crate::media::MAX_MEDIA_BYTES + 1), false), Err(OperationError::TooLarge));
+        }
+
+        #[test]
+        fn a_download_stopped_at_the_response_cap_is_too_large() {
+            let capped = matrix_sdk::Error::Http(Box::new(matrix_sdk::HttpError::ResponseTooLarge { limit: 8 }));
+            assert_eq!(fetch_error(&capped), OperationError::TooLarge);
+            let other = matrix_sdk::Error::AuthenticationRequired;
+            assert_ne!(fetch_error(&other), OperationError::TooLarge);
+        }
 
         fn pack(json: &str) -> Value {
             serde_json::from_str(json).unwrap()

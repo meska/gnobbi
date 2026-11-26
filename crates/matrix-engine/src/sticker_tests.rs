@@ -264,7 +264,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
             let added = listed.iter().flat_map(|p| &p.stickers).find(|s| s.shortcode == format!("grande_{kind}")).unwrap_or_else(|| panic!("{kind}: sticker not in the pack")).clone();
             println!("BIG_GIF_STICKER {kind} {added:?}");
             assert_eq!(added.mimetype.as_deref(), Some("image/gif"));
-            assert!(added.url.starts_with("mxc://") && added.size.is_some());
+            assert!(added.url.starts_with("mxc://") && added.size.is_some_and(|n| n as usize <= crate::stickers::MAX_BYTES), "{added:?}");
             // Not a picture: a specific error, not the generic one.
             let text = send_text(&client, account, &SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: "ciao".into(), attachment: None, poll: None, mentions: Vec::new() }).await.expect("text sent");
             assert_eq!(edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: text.as_str().to_owned() }).await, Err(OperationError::Unsupported));
@@ -281,4 +281,6 @@ fn a_big_noise_gif_keeps_its_animation_for_a_sticker() {
     };
     println!("PREPARE {} -> {verdict}", gif.len());
     assert!(verdict.starts_with("Animated"), "{verdict}");
+    let crate::sticker_anim::StickerPrep::Animated(a) = crate::sticker_anim::prepare(&gif) else { unreachable!() };
+    assert!(a.bytes.len() <= crate::stickers::MAX_BYTES && a.reencoded, "a few MB is shrunk to the pack limit: {} bytes", a.bytes.len());
 }
