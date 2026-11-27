@@ -329,6 +329,8 @@ fn joined(above: GroupKey, below: GroupKey, new_day: impl FnOnce() -> bool) -> b
 }
 const MAX_BUBBLE: f32 = 720.;
 const BODY: f32 = 14.;
+/// Line height of the message text.
+const LINE_H: f32 = 20.;
 const GUESS: f32 = 56.;
 
 /// Measured row heights for the open room.
@@ -503,6 +505,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
     // Media with reactions: the pills straddle the media's bottom edge inside the bubble (Telegram), not a line under it.
     let shown = reactions_of(e, &acts.wishes).into_owned();
     let over = pills_over_media(e);
+    let inside = pills_inside(e, &shown);
     let mut bubble = egui::Rect::NOTHING;
     let mut save = false;
     let mut thread = false;
@@ -520,8 +523,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         let flashed = matches!((&e.id.id, &acts.flash), (matrix_domain::TimelineId::Server(a), Some(b)) if a == b);
         acts.flash_drawn |= flashed;
         // 1-3 emoji alone: Telegram-style big glyph with no bubble (a reply quote keeps the bubble around it).
-        let big = (e.media.is_none() && e.poll.is_none() && e.thread.is_none() && e.attachment_name.is_none() && !e.utd && e.styles.is_empty() && e.mentions.is_empty())
-            .then(|| matrix_desktop::big_emoji::scale(&e.text)).flatten();
+        let big = big_scale(e);
         // A sticker alone is drawn like on Telegram: no bubble, smaller than a photo. "Sticker" is the engine's label of `m.sticker`.
         let sticker = e.text.is_empty() && e.media.as_ref().is_some_and(|m| m.label == "Sticker");
         let bare = (big.is_some() || sticker) && e.reply_to.is_none() && !e.highlighted && !flashed;
@@ -540,11 +542,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let inner = max - 2. * PAD_X;
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
-            let foot_w = measure(time, STAMP) + mark.map_or(0., |_| STAMP + 2. + READER_GAP) + readers_width(readers.len());
+            let foot_w = foot_width(ui, e, readers.len(), inner);
             let body = (!e.text.is_empty() && e.poll.is_none()).then(|| {
                 let size = BODY * big.unwrap_or(1.);
                 let mut job = egui::text::LayoutJob::simple(if big.is_some() { e.text.trim().to_owned() } else { e.text.clone() }, egui::FontId::proportional(size), ui.visuals().text_color(), inner);
-                job.sections[0].format.line_height = Some(if big.is_some() { size * 1.25 } else { 20. });
+                job.sections[0].format.line_height = Some(if big.is_some() { size * 1.25 } else { LINE_H });
                 let marks = acts.flash_term.as_deref().filter(|_| flashed && big.is_none()).map(|w| crate::highlight::term_ranges(&e.text, w)).unwrap_or_default();
                 if !marks.is_empty() {
                     let mark = { let a = rgb(t.accent); Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (110. * acts.flash_alpha) as u8) };
@@ -580,6 +582,15 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             if let Some((a, p)) = &quote {
                 w = w.max(measure(a, 12.)).max(p.as_deref().map_or(0., |p| measure(p, 12.)).min(220.));
             }
+            // Pills inside the bubble: on the last text line or on a row of their own; either way the bubble is wide enough for the row.
+            let pill_h = crate::reactions::pill_h();
+            let pills_w = if inside { crate::reactions::row_width(ui, &shown) } else { 0. };
+            if inside {
+                let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, max, PAD_X, pill_h);
+                w = w.max(l.width - 2. * PAD_X);
+                inline = l.mode == crate::reactions::InBubble::LastLine;
+            }
+            let mut last = tail_w;
             ui.set_width(if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
@@ -767,6 +778,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         }).inner;
                         // Pills and links are laid out here, not in `body`: decide from the real last line.
                         inline = e.thread.is_none() && tail + FOOT_GAP + foot_w <= ui.available_width();
+                        last = tail;
                     } else if let Some(body) = body {
                         ui.label(body);
                     }
@@ -783,9 +795,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         }
                     });
                 }
-                ui.add_space(if inline { -FOOT_H } else if bare { 0. } else { 2. });
+                // The real last line decides again (links and mentions are laid out here): pills after it, or a row of their own.
+                let own_row = inside && crate::reactions::in_bubble(last, 0., pills_w, foot_w, ui.available_width() + 2. * PAD_X, PAD_X, pill_h).mode == crate::reactions::InBubble::OwnRow;
                 // Bottom right of the bubble (the bubble is shrink-wrapped to its widest line, so this is its right edge).
-                ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), FOOT_H), crate::dir::row_of(!inner_rtl, Align::Max), |ui| {
+                let foot = |ui: &mut egui::Ui| {
                     ui.spacing_mut().item_spacing.x = READER_GAP;
                     // On the bare chat background the time sits on a small pill of the bubble colour, so contrast is the same in every theme.
                     let pill = if bare { egui::Frame::NONE.fill(rgb(t.surface)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(6, 0)) } else { egui::Frame::NONE };
@@ -802,7 +815,31 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             read_circles(ui, readers, avatars, t);
                         });
                     });
-                });
+                };
+                // Where the time goes when it shares the last line of pills.
+                let mut shared = None;
+                if inside {
+                    inline = !own_row;
+                    let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+                    if own_row {
+                        ui.add_space(2.);
+                        let rows = crate::reactions::own_rows(ui, &shown, right - left, foot_w);
+                        let block = ui.allocate_exact_size(Vec2::new(right - left, rows.block), egui::Sense::hover()).0;
+                        crate::reactions::show_in(ui, e, &shown, block, inner_rtl, true, acts.press, &mut acts.react, t);
+                        shared = (!rows.apart).then(|| egui::Rect::from_min_max(egui::pos2(left, block.bottom() - pill_h), egui::pos2(right, block.bottom())));
+                    } else {
+                        let gap = crate::reactions::GAP_X;
+                        let top = ui.cursor().top() - ui.spacing().item_spacing.y - LINE_H / 2. - pill_h / 2.;
+                        let area = if inner_rtl { egui::Rect::from_min_size(egui::pos2(left, top), Vec2::new(right - last - gap - left, pill_h)) } else { egui::Rect::from_min_size(egui::pos2(left + last + gap, top), Vec2::new(right - left - last - gap, pill_h)) };
+                        crate::reactions::show_in(ui, e, &shown, area, inner_rtl, false, acts.press, &mut acts.react, t);
+                    }
+                }
+                if let Some(rect) = shared {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(crate::dir::row_of(!inner_rtl, Align::Center)), foot);
+                } else {
+                    ui.add_space(if inline { -FOOT_H } else if bare { 0. } else { 2. });
+                    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), FOOT_H), crate::dir::row_of(!inner_rtl, Align::Max), foot);
+                }
             });
         });
         if let (Some(column), false, Some(s)) = (column, below, &e.sender) {
@@ -815,10 +852,49 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         opened = menu_at(ui, frame.response.rect, e, acts);
         bubble = frame.response.rect;
     });
-    if !over {
+    if !over && !inside {
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);
     }
     (opened, save, thread)
+}
+
+/// Text of 1-3 emoji alone: drawn big, with no bubble (its reactions stay on the row under it).
+fn big_scale(e: &DemoEvent) -> Option<f32> {
+    (e.media.is_none() && e.poll.is_none() && e.thread.is_none() && e.attachment_name.is_none() && !e.utd && e.styles.is_empty() && e.mentions.is_empty())
+        .then(|| matrix_desktop::big_emoji::scale(&e.text)).flatten()
+}
+
+/// The reactions of `e` go inside its bubble: text, or a file or audio with a caption. Pictures, stickers and videos keep them
+/// straddling the media's edge; polls, threads, big emoji and captionless files keep the row under the bubble.
+fn pills_inside(e: &DemoEvent, shown: &[matrix_engine::history::Reaction]) -> bool {
+    !shown.is_empty() && matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && !pills_over_media(e) && !e.redacted
+        && e.poll.is_none() && e.thread.is_none() && !e.text.is_empty() && big_scale(e).is_none()
+}
+
+/// Width of time, delivery mark and read circles: the foot of a bubble.
+fn foot_width(ui: &egui::Ui, e: &DemoEvent, readers: usize, inner: f32) -> f32 {
+    let (time, mark) = e.stamp_parts();
+    let time_w = ui.painter().layout(time.to_owned(), egui::FontId::proportional(STAMP), Color32::WHITE, inner).size().x;
+    time_w + mark.map_or(0., |_| STAMP + 2. + READER_GAP) + readers_width(readers)
+}
+
+/// How much taller the bubble of `e` gets with `shown` inside it, in a bubble at most `max` wide: nothing when they fit on the last
+/// text line, else a row of their own that the time shares (it takes the place of the time's own row when that was not on the text's).
+fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::Reaction], max: f32, readers: usize) -> f32 {
+    let inner = max - 2. * PAD_X;
+    let mut job = egui::text::LayoutJob::simple(e.text.clone(), egui::FontId::proportional(BODY), Color32::WHITE, inner);
+    job.sections[0].format.line_height = Some(LINE_H);
+    let text = ui.painter().layout_job(job);
+    let (tail, foot) = (text.rows.last().map_or(0., |r| r.rect().width()), foot_width(ui, e, readers, inner));
+    let pill_h = crate::reactions::pill_h();
+    let l = crate::reactions::in_bubble(tail, text.size().x, crate::reactions::row_width(ui, shown), foot, max, PAD_X, pill_h);
+    if l.mode == crate::reactions::InBubble::LastLine {
+        return 0.;
+    }
+    // What the drawing adds to the foot: 2 and the block of pills (the time shares its last line, else it follows in a row of its own).
+    let (s, rows) = (ui.spacing().item_spacing.y, crate::reactions::own_rows(ui, shown, inner, foot));
+    let now = 2. + rows.block + s + if rows.apart { 2. + FOOT_H + s } else { 0. };
+    now - if tail + FOOT_GAP + foot <= inner { s } else { 2. + FOOT_H + s }
 }
 
 /// A picture, sticker or video (not a file or audio): its reactions straddle the media's bottom edge.
@@ -1000,7 +1076,12 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         for (i, e) in events.iter().enumerate() {
             if hidden(i) { continue; }
             if let (matrix_domain::TimelineId::Server(id), false, false) = (&e.id.id, e.status, e.redacted) {
-                let ph = crate::reactions::height(ui, &reactions_of(e, &acts.wishes), e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(320.) } else { ui.available_width() }, pills_over_media(e));
+                let shown = reactions_of(e, &acts.wishes);
+                let ph = if pills_inside(e, &shown) {
+                    inside_growth(ui, e, &shown, bubble_max(ui.available_width(), members > 2 && !e.outgoing), readers.get(&i).map_or(0, Vec::len))
+                } else {
+                    crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(320.) } else { ui.available_width() }, pills_over_media(e))
+                };
                 let shifted = pill_shift(&mut heights.pills, id, ph, heights.rows[i]);
                 // The shift is a height change the measure below no longer sees (it compares with the shifted value).
                 changed |= (shifted - heights.rows[i]).abs() > 0.5;

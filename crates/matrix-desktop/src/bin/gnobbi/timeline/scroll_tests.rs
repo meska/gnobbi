@@ -217,9 +217,36 @@ fn at_the_bottom_a_reaction_keeps_the_view_at_the_bottom() {
         let mut rig = Rig::new(ROWS);
         rig.near_bottom(slack);
         let last = rig.events.len() - 1;
-        rig.events[last].reactions.push(pill());
+        // Enough pills not to fit beside the text: they take a row of their own inside the bubble, which makes it taller.
+        rig.events[last].reactions.extend(many_pills(12));
+        let before = rig.heights.rows[last];
         rig.settle();
-        assert!(rig.last_in_view(), "slack {slack}px: the pills under the last row pushed it below the fold");
+        assert!(rig.heights.rows[last] > before + 10., "slack {slack}px: the bubble did not grow");
+        assert!(rig.last_in_view(), "slack {slack}px: the pills in the last row pushed it below the fold");
+    }
+}
+
+fn many_pills(n: usize) -> Vec<matrix_engine::history::Reaction> {
+    (0..n).map(|i| matrix_engine::history::Reaction { key: ["👍", "❤️", "😂", "😮", "😢", "🙏"][i % 6].into(), ..pill() }).collect()
+}
+
+#[test]
+fn a_reaction_on_a_row_out_of_view_moves_its_cached_height_to_the_drawn_one() {
+    // Pills that fit on the last text line leave the height alone; a row of their own adds the same height the drawing then measures.
+    for (pills, grows) in [(1, false), (12, true)] {
+        let mut rig = Rig::new(ROWS);
+        rig.wheel(1200.);
+        assert!(!rig.last_in_view());
+        let last = rig.events.len() - 1;
+        let before = rig.heights.rows[last];
+        rig.events[last].reactions.extend(many_pills(pills));
+        rig.settle();
+        let guessed = rig.heights.rows[last];
+        assert_eq!(guessed > before + 10., grows, "{pills} pills");
+        rig.wheel(-4000.);
+        rig.settle();
+        assert!(rig.last_in_view());
+        assert!((rig.heights.rows[last] - guessed).abs() <= 1., "{pills} pills: cached {guessed}, drawn {}", rig.heights.rows[last]);
     }
 }
 

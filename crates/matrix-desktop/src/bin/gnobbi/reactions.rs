@@ -6,7 +6,7 @@ use matrix_desktop::{DemoEvent, DesignTokens, i18n};
 use matrix_engine::history::Reaction;
 
 const PILL_H: f32 = 24.;
-const GAP_X: f32 = 4.;
+pub const GAP_X: f32 = 4.;
 const GAP_Y: f32 = 4.;
 /// Space between the bubble and the first line.
 const TOP: f32 = 4.;
@@ -73,6 +73,11 @@ fn span(left: f32, right: f32, outgoing: bool, group: bool, over: bool) -> (f32,
 
 fn scale() -> f32 {
     crate::metrics::get().body / 14.
+}
+
+/// Height of one pill at the current text size.
+pub fn pill_h() -> f32 {
+    PILL_H * scale()
 }
 
 fn label_of(r: &Reaction) -> String {
@@ -204,47 +209,85 @@ pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over
         let start = if e.outgoing { r - f.lines[*line] } else { l };
         let min = pos2(start + x, block.top() + lead(over, pill_h) + *line as f32 * (pill_h + GAP_Y));
         let pill = crate::dir::flip(column, Rect::from_min_size(min, vec2(w, pill_h)));
-        let ink = if r_.mine { rgb(t.on_accent) } else { rgb(t.text) };
-        #[cfg(debug_assertions)]
-        if log {
-            eprintln!("reaction-pill frame {} zoom {:.2} pill {:.1},{:.1},{:.1},{:.1} mine {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), pill.left(), pill.top(), pill.right(), pill.bottom(), u8::from(r_.mine));
+        paint(ui, &target, r_, pill, press, out, t);
+    }
+}
+
+/// One pill at `pill`: fill, content, and what a tap, a long press or a right click on it asks for.
+fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reaction, pill: Rect, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
+    let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let pill_h = pill_h();
+    let ink = if r_.mine { rgb(t.on_accent) } else { rgb(t.text) };
+    #[cfg(debug_assertions)]
+    if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_FIXTURE").is_some() {
+        eprintln!("reaction-pill frame {} zoom {:.2} pill {:.1},{:.1},{:.1},{:.1} mine {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), pill.left(), pill.top(), pill.right(), pill.bottom(), u8::from(r_.mine));
+    }
+    let hit = Rect::from_center_size(pill.center(), vec2(pill.width().max(HIT), HIT));
+    let resp = target.as_ref().map(|id| ui.interact(hit, ui.id().with(("reaction", id, &r_.key)), Sense::click()));
+    let hot = resp.as_ref().is_some_and(|r| r.hovered() || r.is_pointer_button_down_on());
+    let dim = |c: Color32| if r_.pending { c.gamma_multiply(0.6) } else { c };
+    let fill = if r_.mine { rgb(t.accent) } else if hot { rgb(t.selected) } else { rgb(t.surface) };
+    let painter = ui.painter().with_clip_rect(pill);
+    painter.rect_filled(pill, CornerRadius::same((pill_h / 2.) as u8), dim(fill));
+    let (emoji, count) = galleys(ui, r_, dim(ink));
+    let content = emoji.size().x + count.as_ref().map_or(0., |c| INNER + c.size().x);
+    let mut x = pill.center().x - content.min(pill.width() - 2. * PAD_X).max(0.) / 2.;
+    if crate::dir::rtl() {
+        x = pill.center().x + content.min(pill.width() - 2. * PAD_X).max(0.) / 2. - emoji.size().x;
+    }
+    painter.galley(pos2(x, pill.center().y - emoji.size().y / 2.), emoji.clone(), ink);
+    if let Some(c) = count {
+        let cx = if crate::dir::rtl() { x - INNER - c.size().x } else { x + emoji.size().x + INNER };
+        painter.galley(pos2(cx, pill.center().y - c.size().y / 2.), c, dim(ink));
+    }
+    let (Some(resp), Some(id)) = (resp, target) else { return };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, r_.mine, label_of(r_)));
+    crate::metrics::clickable(resp.clone());
+    let held = press.is_some_and(|p| hit.contains(p) && ui.is_rect_visible(hit));
+    if held || resp.secondary_clicked() {
+        out.who = Some((pill, r_.clone()));
+        if held {
+            ui.data_mut(|d| d.insert_temp(suppress_id(), true));
         }
-        let hit = Rect::from_center_size(pill.center(), vec2(pill.width().max(HIT), HIT));
-        let resp = match &target {
-            Some(id) => Some(ui.interact(hit, ui.id().with(("reaction", id, &r_.key)), Sense::click())),
-            None => None,
-        };
-        let hot = resp.as_ref().is_some_and(|r| r.hovered() || r.is_pointer_button_down_on());
-        let dim = |c: Color32| if r_.pending { c.gamma_multiply(0.6) } else { c };
-        let fill = if r_.mine { rgb(t.accent) } else if hot { rgb(t.selected) } else { rgb(t.surface) };
-        let painter = ui.painter().with_clip_rect(pill);
-        painter.rect_filled(pill, CornerRadius::same((pill_h / 2.) as u8), dim(fill));
-        let (emoji, count) = galleys(ui, r_, dim(ink));
-        let content = emoji.size().x + count.as_ref().map_or(0., |c| INNER + c.size().x);
-        let mut x = pill.center().x - content.min(pill.width() - 2. * PAD_X).max(0.) / 2.;
-        if crate::dir::rtl() {
-            x = pill.center().x + content.min(pill.width() - 2. * PAD_X).max(0.) / 2. - emoji.size().x;
+    } else if resp.clicked() {
+        if ui.data_mut(|d| d.remove_temp::<bool>(suppress_id())).unwrap_or(false) {
+            return;
         }
-        painter.galley(pos2(x, pill.center().y - emoji.size().y / 2.), emoji.clone(), ink);
-        if let Some(c) = count {
-            let cx = if crate::dir::rtl() { x - INNER - c.size().x } else { x + emoji.size().x + INNER };
-            painter.galley(pos2(cx, pill.center().y - c.size().y / 2.), c, dim(ink));
-        }
-        let (Some(resp), Some(id)) = (resp, &target) else { continue };
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, r_.mine, label_of(r_)));
-        crate::metrics::clickable(resp.clone());
-        let held = press.is_some_and(|p| hit.contains(p) && ui.is_rect_visible(hit));
-        if held || resp.secondary_clicked() {
-            out.who = Some((pill, r_.clone()));
-            if held {
-                ui.data_mut(|d| d.insert_temp(suppress_id(), true));
-            }
-        } else if resp.clicked() {
-            if ui.data_mut(|d| d.remove_temp::<bool>(suppress_id())).unwrap_or(false) {
-                continue;
-            }
-            out.toggle = Some((id.clone(), r_.key.clone(), r_.mine));
-        }
+        out.toggle = Some((id.clone(), r_.key.clone(), r_.mine));
+    }
+}
+
+/// Pills of a text bubble that got a row of their own, wrapped onto lines `room` wide: the lines, the height of the block, and
+/// whether the time (`meta` wide) does not fit after the last line and takes a line below.
+pub struct OwnRows {
+    pub flow: Flow,
+    pub block: f32,
+    pub apart: bool,
+}
+
+pub fn own_rows(ui: &egui::Ui, rs: &[Reaction], room: f32, meta: f32) -> OwnRows {
+    let flow = flow(&widths(ui, rs), room, GAP_X);
+    let n = flow.lines.len();
+    OwnRows { block: n as f32 * pill_h() + n.saturating_sub(1) as f32 * GAP_Y, apart: flow.lines.last().is_some_and(|l| l + GAP_X + meta > room), flow }
+}
+
+/// Draws the pills of `e` inside the bubble, from the top left of `area` (its top right when `rtl`, text that reads right to left):
+/// wrapped onto lines as wide as `area` (`wrap`), or all on one line, cutting the one that does not fit.
+pub fn show_in(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], area: Rect, rtl: bool, wrap: bool, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
+    let target = match &e.id.id {
+        matrix_domain::TimelineId::Server(id) => Some(id.clone()),
+        _ => None,
+    };
+    if ui.input(|i| i.pointer.any_pressed()) {
+        ui.data_mut(|d| d.remove_temp::<bool>(suppress_id()));
+    }
+    let h = pill_h();
+    let widths = widths(ui, rs);
+    let f = flow(&widths, if wrap { area.width() } else { f32::MAX }, GAP_X);
+    for ((r_, w), (line, x)) in rs.iter().zip(&widths).zip(&f.at) {
+        let w = w.min(area.width());
+        let x = if rtl { area.right() - x - w } else { area.left() + x };
+        paint(ui, &target, r_, Rect::from_min_size(pos2(x, area.top() + *line as f32 * (h + GAP_Y)), vec2(w, h)), press, out, t);
     }
 }
 
