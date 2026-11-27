@@ -103,6 +103,46 @@ fn widths(ui: &egui::Ui, rs: &[Reaction]) -> Vec<f32> {
         .collect()
 }
 
+/// Width of all the pills side by side, gaps included (0 without reactions).
+pub fn row_width(ui: &egui::Ui, rs: &[Reaction]) -> f32 {
+    let w = widths(ui, rs);
+    w.iter().sum::<f32>() + GAP_X * w.len().saturating_sub(1) as f32
+}
+
+/// Where the pills of a text bubble go.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum InBubble {
+    /// On the last text line, after the text; the time and ticks stay at the right end of that line.
+    LastLine,
+    /// On a row of their own inside the bubble: pills left, time and ticks right on the same row.
+    OwnRow,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct InBubbleLayout {
+    pub mode: InBubble,
+    /// Final bubble width, padding included, never above `max_w`.
+    pub width: f32,
+    /// Height the bubble grows by.
+    pub extra_h: f32,
+}
+
+/// Layout of the pills inside a text bubble. All widths are in points: `last_line` and `text` of the laid-out text, `pills` from
+/// `row_width`, `meta` of time plus ticks, `max_w` the widest the bubble may be (padding included), `pad` the horizontal padding.
+/// `row_h` is the height of the extra row. Pills wider than the room are cut by the drawing code, so the width is capped here.
+pub fn in_bubble(last_line: f32, text: f32, pills: f32, meta: f32, max_w: f32, pad: f32, row_h: f32) -> InBubbleLayout {
+    let room = (max_w - 2. * pad).max(0.);
+    if pills <= 0. {
+        return InBubbleLayout { mode: InBubble::LastLine, width: text.min(room) + 2. * pad, extra_h: 0. };
+    }
+    let same_line = last_line + GAP_X + pills + GAP_X + meta;
+    if same_line <= room {
+        return InBubbleLayout { mode: InBubble::LastLine, width: text.max(same_line) + 2. * pad, extra_h: 0. };
+    }
+    let own_row = pills + GAP_X + meta;
+    InBubbleLayout { mode: InBubble::OwnRow, width: text.max(own_row).min(room) + 2. * pad, extra_h: row_h + GAP_Y }
+}
+
 /// Height the pills take below a bubble in a column `width` wide (0 without reactions).
 pub fn height(ui: &egui::Ui, rs: &[Reaction], outgoing: bool, group: bool, width: f32, over: bool) -> f32 {
     if rs.is_empty() {
@@ -303,5 +343,48 @@ mod tests {
         assert_eq!(span(0., 300., false, true, false), (52., 288.), "incoming in a group: past the avatar");
         assert_eq!(span(0., 300., true, true, false), (12., 288.));
         assert_eq!(span(0., 300., false, true, true), (4., 296.), "inside a media bubble: no avatar column");
+    }
+
+    #[test]
+    fn pills_stay_on_the_last_line_when_they_fit() {
+        let l = in_bubble(60., 200., 50., 40., 400., 10., 24.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::LastLine, width: 220., extra_h: 0. });
+    }
+
+    #[test]
+    fn pills_take_their_own_row_when_they_do_not_fit() {
+        // 180 + 4 + 50 + 4 + 40 = 278 > 180 of room.
+        let l = in_bubble(180., 180., 50., 40., 200., 10., 24.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 200., extra_h: 28. });
+    }
+
+    #[test]
+    fn the_bubble_grows_to_the_pills_up_to_the_maximum() {
+        // Short text, wide pills: the bubble widens to line, pills and time; past the maximum they take their own row.
+        let l = in_bubble(50., 50., 120., 40., 400., 10., 24.);
+        assert_eq!((l.mode, l.width), (InBubble::LastLine, 50. + 4. + 120. + 4. + 40. + 20.));
+        let l = in_bubble(50., 50., 300., 40., 200., 10., 24.);
+        assert_eq!((l.mode, l.width), (InBubble::OwnRow, 200.));
+        let l = in_bubble(50., 50., 120., 40., 220., 10., 24.);
+        assert_eq!((l.mode, l.width, l.extra_h), (InBubble::OwnRow, 120. + 4. + 40. + 20., 28.));
+    }
+
+    #[test]
+    fn no_reactions_leave_the_bubble_alone() {
+        assert_eq!(in_bubble(80., 120., 0., 40., 400., 10., 24.), InBubbleLayout { mode: InBubble::LastLine, width: 140., extra_h: 0. });
+    }
+
+    #[test]
+    fn text_at_the_maximum_width_puts_pills_on_their_own_row() {
+        let l = in_bubble(380., 380., 50., 40., 400., 10., 24.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 400., extra_h: 28. });
+    }
+
+    #[test]
+    fn an_outgoing_message_with_ticks_needs_more_room_for_the_time() {
+        // Same text and pills: with ticks (meta 56) the line no longer holds them, without (meta 36) it does.
+        assert_eq!(in_bubble(100., 100., 60., 36., 230., 10., 24.).mode, InBubble::LastLine);
+        let l = in_bubble(100., 100., 60., 56., 230., 10., 24.);
+        assert_eq!((l.mode, l.extra_h), (InBubble::OwnRow, 28.));
     }
 }
