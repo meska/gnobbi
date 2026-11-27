@@ -380,7 +380,7 @@ fn arrow(ui: &mut egui::Ui, t: &DesignTokens, up: bool, enabled: bool, label: &s
 }
 
 /// Hover and focus look of a drawn control.
-fn lit(ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, radius: f32, t: &DesignTokens) {
+pub fn lit(ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, radius: f32, t: &DesignTokens) {
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(rect, radius, rgb(t.input));
     }

@@ -12,6 +12,8 @@ use matrix_desktop::{
 use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
+#[cfg_attr(not(debug_assertions), allow(dead_code))] // until the settings open it: only the debug view draws it
+mod about;
 mod accounts;
 mod animation;
 mod attach;
@@ -854,6 +856,8 @@ impl eframe::App for App {
         mention_popup::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         forward_picker::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("avatar-editor") { self.account_form.demo(&ctx, &t); }
         #[cfg(debug_assertions)]
