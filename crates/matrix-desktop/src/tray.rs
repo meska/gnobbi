@@ -620,7 +620,8 @@ fn about_panel() {
             let c: *const std::os::raw::c_char = msg_send![v, UTF8String];
             std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned()
         };
-        let html = about_credits(&info("GnobbiCommit"), &info("GnobbiBuilt"), &info("NSHumanReadableCopyright"));
+        let b = &crate::build_info::BUILD_INFO; // same source as the About screen and the updater
+        let html = about_credits(b.git_sha, b.build_date, &info("NSHumanReadableCopyright"));
         let data: id = msg_send![class!(NSData), dataWithBytes: html.as_ptr() length: html.len()];
         let credits: id = msg_send![class!(NSAttributedString), alloc];
         let credits: id = msg_send![credits, initWithHTML: data documentAttributes: nil];
