@@ -99,6 +99,7 @@ fn sample() -> Info<'static> {
 
 #[cfg(test)]
 mod tests {
+    use super::{IconChoice, Info};
     use eframe::egui::{self, Event, Modifiers, PointerButton};
 
     /// Lays the page out in a `width` wide window, clicks the link; gives the link's rect and whether the click arrived.
@@ -136,5 +137,143 @@ mod tests {
         let (link, clicked, _) = run(1280., false);
         assert!(clicked);
         assert!(link.right() <= 1280., "{link:?}");
+    }
+
+    /// Every text the frame painted, with where.
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    /// The Settings → About → back flow on the real settings and about drawers, in a `width` wide window, dark theme.
+    /// Frames are 0.5 s apart so the slide animations finish. `click` is the next pointer click, made at the end of the frame before.
+    struct Flow {
+        ctx: egui::Context,
+        rail: crate::rail::State,
+        width: f32,
+        frame: u32,
+        click: Option<egui::Pos2>,
+        pub seen: Vec<(String, egui::Pos2)>,
+    }
+
+    impl Flow {
+        fn new(width: f32, touch: bool, lang: &'static str) -> Self {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed(lang), None);
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            // No rail on a phone; a 72 wide one on desktop.
+            let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 800.));
+            let rail = crate::rail::State { panel: Some(panel), ..Default::default() };
+            Flow { ctx, rail, width, frame: 0, click: None, seen: vec![] }
+        }
+
+        fn step(&mut self, info: &Info) {
+            let pos = self.click.take();
+            let button = |pressed| pos.map(|pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            let mut events: Vec<Event> = pos.map(Event::PointerMoved).into_iter().collect();
+            events.extend(button(true));
+            events.extend(button(false));
+            self.frame += 1;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 800.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
+            let (rail, mut back) = (&mut self.rail, false);
+            let mut out = self.ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, None, &matrix_desktop::DARK);
+                let o = super::show(&ctx, rail.panel, rail.about, info, &matrix_desktop::DARK);
+                back = o.back;
+                if o.back { rail.set_settings(true); } else if o.closed { rail.about = false; }
+            });
+            let _ = back;
+            out.textures_delta.clear();
+            self.seen = texts(&out.shapes);
+        }
+
+        /// The phone's page slide runs on the wall clock, not on the frame time: wait it out.
+        fn settle(&mut self, info: &Info) {
+            for _ in 0..30 {
+                self.step(info);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        fn has(&self, s: &str) -> bool { self.seen.iter().any(|(t, _)| t == s) }
+        fn at(&self, s: &str) -> egui::Pos2 { self.seen.iter().find(|(t, _)| t == s).unwrap_or_else(|| panic!("{s:?} not drawn: {:?}", self.seen)).1 }
+    }
+
+    /// What `App::about_page` gives the page: the compiled-in build data.
+    fn from_build() -> Info<'static> {
+        let b = &matrix_desktop::build_info::BUILD_INFO;
+        Info { icon: IconChoice::default(), version: b.version, sha: b.git_sha, date: b.build_date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", license: "MIT OR Apache-2.0" }
+    }
+
+    /// Settings has the row, a click opens the page with the build version and gnobbi.chat, «‹» returns to the Settings.
+    fn flow(width: f32, touch: bool, lang: &'static str, label: &str) {
+        let info = from_build();
+        let mut f = Flow::new(width, touch, lang);
+        f.rail.set_settings(true);
+        f.settle(&info);
+        assert!(f.has(label), "settings has no «{label}» row: {:?}", f.seen);
+        assert!(!f.has("gnobbi.chat"), "the page is open before the click");
+        // The row is wide: a click on its label hits it.
+        f.click = Some(f.at(label) + egui::vec2(10., 6.));
+        f.settle(&info);
+        assert!(f.rail.about, "the row did not open the page");
+        assert!(f.has(&info.version.to_owned()) && !info.version.is_empty(), "version {:?} not on the page: {:?}", info.version, f.seen);
+        assert!(f.has("gnobbi.chat"), "link missing: {:?}", f.seen);
+        assert!(f.has(matrix_desktop::build_info::COPYRIGHT));
+        let build = [info.sha, info.date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        assert!(build.is_empty() || f.has(&build), "build line {build:?} missing: {:?}", f.seen);
+        // «‹»: 30 pt in from the page's start edge, in the 56 pt title band.
+        let left = if touch { 0. } else { 72. };
+        f.click = Some(egui::pos2(left + 30., 28.));
+        f.settle(&info);
+        assert!(f.rail.settings && !f.rail.about, "back did not return to the settings (settings {}, about {})", f.rail.settings, f.rail.about);
+        assert!(!f.has("gnobbi.chat"), "the page is still drawn after back");
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// Puts English back whatever happens: the language is process-wide, the other tests of the binary read it.
+    struct English;
+    impl Drop for English {
+        fn drop(&mut self) { matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed("en"), None); }
+    }
+
+    /// One test for the four runs: they switch the process-wide language, so they cannot run side by side.
+    #[test]
+    fn settings_row_opens_the_page_with_build_version_and_link_then_back_in_both_languages_and_widths() {
+        let _en = English;
+        flow(436., true, "en", "About Gnobbi");
+        flow(1280., false, "en", "About Gnobbi");
+        flow(436., true, "it", "Informazioni su Gnobbi");
+        flow(1280., false, "it", "Informazioni su Gnobbi");
+    }
+
+    #[test]
+    fn a_missing_sha_or_date_drops_only_its_part_of_the_build_line() {
+        let draw = |sha: &'static str, date: &'static str| {
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { super::body(ui, &Info { sha, date, ..super::sample() }, &matrix_desktop::DARK); });
+            out.textures_delta.clear();
+            texts(&out.shapes).into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+        };
+        let both = draw("abc1234", "01/02/2026 03:04");
+        assert!(both.contains(&"abc1234 · 01/02/2026 03:04".to_owned()), "{both:?}");
+        let no_date = draw("abc1234", "");
+        assert!(no_date.contains(&"abc1234".to_owned()), "{no_date:?}");
+        let no_sha = draw("", "01/02/2026 03:04");
+        assert!(no_sha.contains(&"01/02/2026 03:04".to_owned()), "{no_sha:?}");
+        let none = draw("", "");
+        assert!(none.iter().all(|t| !t.contains('·') && !t.trim().is_empty()), "{none:?}");
+        assert!(none.contains(&"0.31.0".to_owned()) && none.contains(&"gnobbi.chat".to_owned()), "{none:?}");
     }
 }
