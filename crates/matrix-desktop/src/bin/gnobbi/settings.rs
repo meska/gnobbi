@@ -1,7 +1,7 @@
 //! Settings drawer: the saved preferences the GPUI app offers for look and behaviour. Every change is written at once.
 use crate::list::rgb;
 use eframe::egui::{self, Color32, Sense, Vec2};
-use matrix_desktop::i18n::t as tr;
+use matrix_desktop::i18n::{self, t as tr};
 use matrix_desktop::{AppDirs, DesignTokens, Preferences};
 
 /// The shared switch: fixed positive label, track on the right, on means active.
@@ -147,9 +147,9 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback) = (false, false, false, false);
+    let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -200,6 +200,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                         }
                     }
                     feedback = nav_row(ui, tr("Send feedback"), crate::icons::Icon::ChatCircleDots, t).clicked();
+                    about = nav_row(ui, i18n::t_ctx("menu", "About Gnobbi"), crate::icons::Icon::Info, t).clicked();
                 });
             });
         });
@@ -216,6 +217,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if customize {
         rail.set_customize(true);
+    }
+    if about {
+        rail.set_about(true);
     }
     if !changed {
         return None;

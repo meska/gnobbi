@@ -40,6 +40,8 @@ pub struct State {
     pub accounts: bool,
     /// «Personalizza»: look and size drawer, opened from the settings.
     pub customize: bool,
+    /// «Informazioni su Gnobbi»: opened from the settings.
+    pub about: bool,
     /// The devices drawer was just opened: the caller refreshes the list once and clears this.
     pub refresh_devices: bool,
     /// «Send feedback» was tapped; the shell hands it to the session and clears it.
@@ -52,9 +54,9 @@ pub struct State {
 }
 
 impl State {
-    /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts" or "customize").
+    /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize" or "about").
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize)] {
+        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
     }
@@ -72,7 +74,9 @@ impl State {
 
     pub fn set_customize(&mut self, on: bool) { self.only("customize", on) }
 
-    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize }
+    pub fn set_about(&mut self, on: bool) { self.only("about", on) }
+
+    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about }
 }
 
 /// One space of the rail tree.
@@ -841,6 +845,10 @@ mod tests {
         assert!(s.customize && !s.devices && !s.settings && !s.accounts && !s.edit);
         s.set_settings(true);
         assert!(s.settings && !s.customize);
+        s.set_about(true);
+        assert!(s.about && !s.settings && s.any_drawer());
+        s.set_settings(true);
+        assert!(s.settings && !s.about);
     }
 
     #[test]

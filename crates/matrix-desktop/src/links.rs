@@ -155,6 +155,8 @@ const OPENERS: &[&[&str]] = if cfg!(target_os = "macos") {
     &[&["open"]]
 } else if cfg!(windows) {
     &[&["explorer"]]
+} else if cfg!(target_os = "android") {
+    &[&["am", "start", "-a", "android.intent.action.VIEW", "-d"]]
 } else {
     &[&["xdg-open"], &["gio", "open"], &["sensible-browser"]]
 };

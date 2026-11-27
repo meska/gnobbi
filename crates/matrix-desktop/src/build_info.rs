@@ -4,6 +4,9 @@ pub const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES
 pub const LICENSE_MIT: &str = include_str!("../../../LICENSE-MIT");
 pub const LICENSE_APACHE: &str = include_str!("../../../LICENSE-APACHE");
 
+/// The one copyright line; packaging/macos/Info.plist.in repeats it for the system panel (a test keeps them equal).
+pub const COPYRIGHT: &str = "© 2026 Meskatech";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildInfo {
     pub version: &'static str,
@@ -96,6 +99,11 @@ mod tests {
             assert!(p.is_empty() || !t.contains(p), "personal data {p:?} in {t}");
         }
         assert!(!system_version().contains('\n'));
+    }
+
+    #[test]
+    fn copyright_matches_the_macos_bundle() {
+        assert!(include_str!("../../../packaging/macos/Info.plist.in").contains(&format!("<string>{COPYRIGHT}</string>")));
     }
 
     #[test]

@@ -12,7 +12,6 @@ use matrix_desktop::{
 use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
-#[cfg_attr(not(debug_assertions), allow(dead_code))] // until the settings open it: only the debug view draws it
 mod about;
 mod accounts;
 mod animation;
@@ -293,6 +292,7 @@ impl App {
         self.rail.accounts = false;
         self.rail.devices = false;
         self.rail.customize = false;
+        self.rail.about = false;
         self.rail_account = None;
     }
 
@@ -362,6 +362,21 @@ impl App {
     }
 
     /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
+    /// The About page over the settings: real build data; «‹» returns to the settings, the link opens in the system browser.
+    fn about_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
+        let b = &matrix_desktop::build_info::BUILD_INFO;
+        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.git_sha, date: b.build_date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", license: "MIT OR Apache-2.0" };
+        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, t);
+        if out.open_site && let Some(url) = matrix_desktop::SafeWebUrl::parse("https://gnobbi.chat") {
+            let _ = matrix_desktop::open_url(&url);
+        }
+        if out.back {
+            self.rail.set_settings(true);
+        } else if out.closed {
+            self.rail.about = false;
+        }
+    }
+
     fn sign_out_step(&mut self, ctx: &egui::Context) {
         let Some(so) = &mut self.sign_out else { return };
         let dir = so.dir.clone();
@@ -426,6 +441,7 @@ impl App {
                 self.rail.settings = false;
                 self.rail.devices = false;
                 self.rail.customize = false;
+                self.rail.about = false;
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -729,7 +745,7 @@ impl eframe::App for App {
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.edit.is_none()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
-                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize) = (false, false, false, false, false); }
+                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about) = (false, false, false, false, false, false); }
                     else if session.quick_open { session.quick_open = false; }
                     else if let Some(a) = session.admin.as_mut().filter(|a| !a.busy && (a.dialog.is_some() || a.inviting)) { (a.dialog, a.inviting, a.failed) = (None, false, false); }
                     else if session.space_view.is_some() { session.space_view = None; }
@@ -743,7 +759,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -1521,7 +1537,7 @@ impl App {
         if let Some(session) = &mut self.session {
             if std::mem::take(&mut self.rail.feedback) {
                 session.send_feedback();
-                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize) = (false, false, false, false, false);
+                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about) = (false, false, false, false, false, false);
             }
             rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, self.dirs.as_ref(), t);
             let mut under = (both || list_dx != 0.).then(|| mobile::nav_layer(ui, list_dx));
@@ -2161,6 +2177,7 @@ impl App {
         self.sign_out_step(ui.ctx());
         let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
+        self.about_page(ui.ctx(), t);
         if let Some(new) = new {
             if new.icon != self.prefs.icon
                 && let Some(icon) = app_icon(new.icon)
