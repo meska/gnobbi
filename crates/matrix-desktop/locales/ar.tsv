@@ -637,3 +637,5 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Sending…	جارٍ الإرسال…
 	Forwarded	معاد توجيهها
 	Not forwarded to {name}	لم تُعَد الرسالة إلى {name}
+	Add ({n})	إضافة ({n})
+	Not added: {n}	لم تتم إضافتها: {n}

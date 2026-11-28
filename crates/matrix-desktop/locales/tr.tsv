@@ -637,3 +637,5 @@ menu	Bring All to Front	Tümünü öne getir
 	Sending…	Gönderiliyor…
 	Forwarded	İletildi
 	Not forwarded to {name}	{name} sohbetine iletilemedi
+	Add ({n})	Ekle ({n})
+	Not added: {n}	Eklenmeyen: {n}

@@ -637,3 +637,5 @@ menu	Bring All to Front	העברת הכול לחזית
 	Sending…	שולח…
 	Forwarded	הועבר
 	Not forwarded to {name}	לא הועבר אל {name}
+	Add ({n})	הוספה ({n})
+	Not added: {n}	לא נוספו: {n}

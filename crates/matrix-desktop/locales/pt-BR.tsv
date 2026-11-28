@@ -637,3 +637,5 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Sending…	Enviando…
 	Forwarded	Encaminhada
 	Not forwarded to {name}	Não encaminhada para {name}
+	Add ({n})	Adicionar ({n})
+	Not added: {n}	Não adicionadas: {n}

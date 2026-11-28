@@ -722,3 +722,5 @@ menu	Bring All to Front	Все окна — на передний план
 	Sending…	Отправка…
 	Forwarded	Переслано
 	Not forwarded to {name}	Не переслано в {name}
+	Add ({n})	Добавить ({n})
+	Not added: {n}	Не добавлено: {n}

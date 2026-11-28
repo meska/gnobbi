@@ -722,3 +722,5 @@ menu	Bring All to Front	ყველა წინ
 	Sending…	იგზავნება…
 	Forwarded	გადაგზავნილი
 	Not forwarded to {name}	ვერ გადაიგზავნა: {name}
+	Add ({n})	დამატება ({n})
+	Not added: {n}	ვერ დაემატა: {n}

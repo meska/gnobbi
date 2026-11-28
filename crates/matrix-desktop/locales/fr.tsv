@@ -641,3 +641,5 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Sending…	Envoi…
 	Forwarded	Transféré
 	Not forwarded to {name}	Non transféré à {name}
+	Add ({n})	Ajouter ({n})
+	Not added: {n}	Non ajoutés : {n}

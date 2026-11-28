@@ -722,3 +722,5 @@ menu	Bring All to Front	Усі вікна на передній план
 	Sending…	Надсилання…
 	Forwarded	Переслано
 	Not forwarded to {name}	Не переслано до {name}
+	Add ({n})	Додати ({n})
+	Not added: {n}	Не додано: {n}

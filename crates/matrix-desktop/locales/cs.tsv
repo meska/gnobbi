@@ -636,3 +636,5 @@ menu	Bring All to Front	Všechna okna do popředí
 	Sending…	Odesílání…
 	Forwarded	Přeposláno
 	Not forwarded to {name}	Nepřeposláno do {name}
+	Add ({n})	Přidat ({n})
+	Not added: {n}	Nepřidáno: {n}

@@ -722,3 +722,5 @@ menu	Bring All to Front	Όλα μπροστά
 	Sending…	Αποστολή…
 	Forwarded	Προωθημένο
 	Not forwarded to {name}	Δεν προωθήθηκε σε {name}
+	Add ({n})	Προσθήκη ({n})
+	Not added: {n}	Δεν προστέθηκαν: {n}

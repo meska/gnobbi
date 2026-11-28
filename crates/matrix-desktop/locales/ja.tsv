@@ -636,3 +636,5 @@ menu	Bring All to Front	すべてを手前に移動
 	Sending…	送信中…
 	Forwarded	転送済み
 	Not forwarded to {name}	{name}に転送できませんでした
+	Add ({n})	追加 ({n})
+	Not added: {n}	追加できなかった数: {n}

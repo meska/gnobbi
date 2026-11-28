@@ -641,3 +641,5 @@ menu	Bring All to Front	Traer todo al frente
 	Sending…	Enviando…
 	Forwarded	Reenviado
 	Not forwarded to {name}	No reenviado a {name}
+	Add ({n})	Añadir ({n})
+	Not added: {n}	No añadidas: {n}

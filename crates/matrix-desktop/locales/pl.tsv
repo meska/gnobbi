@@ -636,3 +636,5 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Sending…	Wysyłanie…
 	Forwarded	Przekazano
 	Not forwarded to {name}	Nie przekazano do {name}
+	Add ({n})	Dodaj ({n})
+	Not added: {n}	Nie dodano: {n}

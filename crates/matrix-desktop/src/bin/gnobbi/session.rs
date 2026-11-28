@@ -1480,11 +1480,14 @@ impl Session {
                 self.space_placed = Some(*result);
                 return Some(true);
             }
-            OperationResult::SpaceChanged { result, .. } => {
+            OperationResult::SpaceChanged { space, added, result, .. } => {
                 self.space_choices = None;
                 // The open space window reads its rooms again.
                 if let Some(v) = &self.space_view { self.op_queue.push(OperationCommand::SpaceChildren { scope: v.scope.clone() }); }
-                if let Err(e) = result { self.room_error = Some(i18n::t(matrix_engine::operations::space_error_line(*e)).into()); }
+                // From the space window's «Aggiungi (N)»: counted, the other rooms stay added.
+                if let Err(e) = result && !self.space_view.as_mut().is_some_and(|v| v.count_failed_add(space, *added)) {
+                    self.room_error = Some(i18n::t(matrix_engine::operations::space_error_line(*e)).into());
+                }
                 return Some(true);
             }
             OperationResult::RoomMarked { scope, result: Err(_) } => {
@@ -2043,7 +2046,7 @@ impl Session {
     pub fn open_space(&mut self, scope: matrix_domain::RoomScope, members_page: bool) {
         self.room_error = None;
         self.op_queue.push(if members_page { OperationCommand::Members { scope: scope.clone() } } else { OperationCommand::SpaceChildren { scope: scope.clone() } });
-        self.space_view = Some(crate::space::SpaceView { scope, members_page, children: None, members: None, query: String::new(), adding: None, promote: false });
+        self.space_view = Some(crate::space::SpaceView { scope, members_page, children: None, members: None, query: String::new(), adding: None, add_failed: 0, promote: false });
     }
 
     /// «Passa il ruolo di amministratore…»: the members page with a «Rendi amministratore» button per candidate.

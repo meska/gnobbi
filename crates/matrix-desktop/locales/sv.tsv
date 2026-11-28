@@ -722,3 +722,5 @@ menu	Bring All to Front	Lägg alla överst
 	Sending…	Skickar…
 	Forwarded	Vidarebefordrat
 	Not forwarded to {name}	Inte vidarebefordrat till {name}
+	Add ({n})	Lägg till ({n})
+	Not added: {n}	Inte tillagda: {n}

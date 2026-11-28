@@ -807,3 +807,5 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Always	Sempre
 	Download	Scarica
 	Download failed	Download non riuscito
+	Add ({n})	Aggiungi ({n})
+	Not added: {n}	Non aggiunte: {n}

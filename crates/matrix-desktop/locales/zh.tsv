@@ -722,3 +722,5 @@ menu	Bring All to Front	全部置于前面
 	Sending…	正在发送…
 	Forwarded	已转发
 	Not forwarded to {name}	未能转发到{name}
+	Add ({n})	添加 ({n})
+	Not added: {n}	未添加：{n}

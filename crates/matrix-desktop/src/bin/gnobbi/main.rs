@@ -1128,7 +1128,7 @@ impl App {
                     s.open_space(scope, page == "members");
                 }
                 if page == "add" && let Some(v) = &mut s.space_view && matches!(v.children, Some(Ok(_))) && v.adding.is_none() {
-                    v.adding = Some(None);
+                    v.adding = Some(crate::space::AddPick::default());
                 }
             }
             // GNOBBI_EGUI_MEMBER=profile|role: the card of the first other member, or of the last one, who is made «Moderatore» once the rights are in.

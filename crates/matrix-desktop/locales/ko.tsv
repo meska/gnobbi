@@ -637,3 +637,5 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Sending…	전송 중…
 	Forwarded	전달됨
 	Not forwarded to {name}	{name}(으)로 전달하지 못했습니다
+	Add ({n})	추가 ({n})
+	Not added: {n}	추가되지 않음: {n}개

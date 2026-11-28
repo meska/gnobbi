@@ -726,3 +726,5 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Sending…	Wird gesendet…
 	Forwarded	Weitergeleitet
 	Not forwarded to {name}	Nicht weitergeleitet an {name}
+	Add ({n})	Hinzufügen ({n})
+	Not added: {n}	Nicht hinzugefügt: {n}
