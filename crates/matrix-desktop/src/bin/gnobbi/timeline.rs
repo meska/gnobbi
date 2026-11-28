@@ -727,19 +727,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
                     && !e.redacted
                 {
-                    ui.label(RichText::new(&poll.question).strong());
-                    ui.add_space(4.);
-                    for (ix, o) in matrix_desktop::poll_text::option_views(poll).into_iter().enumerate() {
-                        let shown = o.percent.map_or(o.text.clone(), |p| format!("{}  {p}%", o.text));
-                        let r = ui.add_enabled(!poll.ended, egui::Button::new(shown).wrap().selected(o.own).min_size(Vec2::new(inner.min(200.), crate::metrics::get().button - 6.)));
-                        r.widget_info(|| egui::WidgetInfo::selected(if o.checkbox { egui::Role::CheckBox } else { egui::Role::RadioButton }, !poll.ended, o.own, o.accessible.clone()));
-                        let bar = crate::dir::flip(r.rect, egui::Rect::from_min_size(r.rect.left_bottom() - Vec2::new(0., 3.), Vec2::new(r.rect.width() * o.bar, 3.)));
-                        ui.painter().rect_filled(bar, 1., rgb(t.accent));
-                        if r.clicked() {
-                            acts.vote = Some((id.clone(), ix));
-                        }
+                    if let Some(ix) = crate::poll::bubble(ui, poll, t) {
+                        acts.vote = Some((id.clone(), ix));
                     }
-                    ui.label(RichText::new(matrix_desktop::poll_text::footer(poll)).size(11.).color(rgb(t.secondary)));
                 } else if e.redacted {
                     ui.label(RichText::new(i18n::t("Message deleted")).italics().color(rgb(t.secondary)));
                 } else if !e.text.is_empty() {
