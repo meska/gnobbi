@@ -21,6 +21,7 @@ mod avatar;
 mod avatar_editor;
 mod pick;
 mod composer;
+mod composer_state;
 mod mention_popup;
 mod customize;
 mod devices;
@@ -1157,6 +1158,13 @@ impl App {
                     // The desktop attach menu, opened as a click on the paperclip would.
                     if let Some(attach) = ctx.read_response(egui::Id::new("composer-attach")) && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         egui::Popup::open_id(ctx, egui::Popup::default_response_id(&attach));
+                    }
+                } else if mode == "phone" {
+                    // The phone's Emoji | Sticker panel (with GNOBBI_EGUI_TOUCH), opened once.
+                    if !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let mut tray = composer_state::Tray::default();
+                        tray.toggle(0.);
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new(composer::TRAY_ID), tray));
                     }
                 } else if mode == "hover" {
                     let now = ctx.input(|i| i.time);

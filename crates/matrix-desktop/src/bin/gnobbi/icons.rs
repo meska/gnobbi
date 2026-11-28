@@ -38,6 +38,7 @@ icons! {
     Info = 0xe2ce "info",
     List = 0xe2f0 "list",
     Smiley = 0xe436 "smiley",
+    Keyboard = 0xe2d8 "keyboard",
     ChartBarHorizontal = 0xe152 "chart-bar-horizontal",
     Paperclip = 0xe39a "paperclip",
     Microphone = 0xe326 "microphone",

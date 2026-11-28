@@ -631,12 +631,15 @@ pub fn extend_list(ui: &mut egui::Ui, single: bool) -> (egui::Ui, f32) {
     (child, band)
 }
 
+/// The keyboard height is a process-wide static: tests that set or read it run one at a time.
+#[cfg(test)]
+pub static KEYBOARD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The keyboard height is a process-wide static: tests that set or read it run one at a time.
-    static KEYBOARD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use super::KEYBOARD_TESTS;
 
     #[test]
     fn uikit_units_follow_egui_zoom_without_rounding() {
