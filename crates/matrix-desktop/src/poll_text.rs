@@ -124,4 +124,90 @@ mod tests {
         p.ended = true;
         assert_eq!(footer(&p), "2 voti · Chiuso");
     }
+
+    fn with_votes(votes: &[u32], voters: u32) -> Poll {
+        let mut p = poll(true);
+        p.answers = votes.iter().enumerate().map(|(i, v)| PollAnswer { id: i.to_string(), text: format!("O{i}"), votes: *v, own: i == 0 }).collect();
+        p.voters = voters;
+        p
+    }
+
+    #[test]
+    fn percent_rounding_rule_cases() {
+        assert_eq!(percent(1, 6), 17); // 16.67
+        assert_eq!(percent(1, 2), 50);
+        assert_eq!(percent(1, 200), 1); // 0.5 rounds up
+        assert_eq!(percent(1, 201), 0); // 0.4975
+        assert_eq!(percent(0, 7), 0);
+        assert_eq!(percent(7, 7), 100);
+        // Documented rule: each share is rounded on its own (half up), so the sum is NOT forced to 100.
+        let sum = |v: &[u32]| option_views(&with_votes(v, v.iter().sum())).iter().map(|o| o.percent.unwrap()).sum::<u32>();
+        assert_eq!(sum(&[1, 1, 1]), 99);
+        assert_eq!(sum(&[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]), 18 * 6);
+        assert_eq!(sum(&[1, 1]), 100);
+        assert_eq!(sum(&[1, 2]), 100); // 33 + 67
+    }
+
+    #[test]
+    fn views_zero_total_single_option_and_empty_option() {
+        let p = with_votes(&[0, 0], 0); // own vote recorded locally, no tally yet
+        let v = option_views(&p);
+        assert!(show_percent(&p));
+        assert_eq!((v[0].percent, v[0].bar, v[1].percent, v[1].bar), (Some(0), 0., Some(0), 0.));
+        let v = option_views(&with_votes(&[4, 0, 0], 4));
+        assert_eq!((v[0].percent, v[1].percent, v[2].percent), (Some(100), Some(0), Some(0)));
+        assert_eq!((v[0].bar, v[1].bar), (1., 0.));
+        assert!(option_views(&Poll { answers: vec![], ..poll(false) }).is_empty());
+    }
+
+    #[test]
+    fn accessible_label_parts_plural_and_closed() {
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert_eq!(accessible_label("A", Some(0), false), "A, 0 votes");
+        assert_eq!(accessible_label("A", Some(1), false), "A, 1 vote");
+        assert_eq!(accessible_label("A", Some(2), true), "A, 2 votes, selected");
+        assert_eq!(accessible_label("A", None, false), "A");
+        assert_eq!(accessible_label("A", None, true), "A, selected");
+        i18n::apply(i18n::Preference::Fixed("it"), None);
+        assert_eq!(accessible_label("A", Some(0), false), "A, 0 voti");
+        assert_eq!(accessible_label("A", Some(1), false), "A, 1 voto");
+        assert_eq!(accessible_label("A", Some(5), true), "A, 5 voti, selezionata");
+        // Closed poll keeps the tally in the label even when it was anonymous, selected or not.
+        let mut p = with_votes(&[3, 1], 4);
+        p.disclosed = false;
+        p.ended = true;
+        let v = option_views(&p);
+        assert_eq!(v[0].accessible, "O0, 3 voti, selezionata");
+        assert_eq!(v[1].accessible, "O1, 1 voto");
+        // Open and anonymous: no tally leaked to the screen reader.
+        p.ended = false;
+        assert_eq!(option_views(&p)[1].accessible, "O1");
+    }
+
+    #[test]
+    fn visible_text_is_the_bare_option_text() {
+        i18n::apply(i18n::Preference::Fixed("it"), None);
+        for v in option_views(&with_votes(&[3, 1], 4)) {
+            assert!(v.text.starts_with('O') && v.text.len() == 2, "{:?}", v.text);
+            assert!(!v.text.contains("voti") && !v.text.contains("voto") && !v.text.contains("selezionata"));
+            assert!(v.accessible.starts_with(&v.text) && v.accessible.len() > v.text.len());
+        }
+    }
+
+    #[test]
+    fn show_percent_matrix() {
+        for (disclosed, ended, own, want) in [
+            (true, false, false, false), // open, not voted
+            (true, false, true, true),   // voted
+            (true, true, false, true),   // closed
+            (true, true, true, true),
+            (false, false, false, false),
+            (false, false, true, false), // anonymous and open: tally hidden even if voted
+            (false, true, false, true),  // ended reveals
+        ] {
+            let mut p = poll(false);
+            (p.disclosed, p.ended, p.answers[0].own) = (disclosed, ended, own);
+            assert_eq!(show_percent(&p), want, "disclosed={disclosed} ended={ended} own={own}");
+        }
+    }
 }
