@@ -68,6 +68,7 @@ icons! {
     EyeSlash = 0xe224 "eye-slash",
     Star = 0xe46a "star",
     Sticker = 0xe5ac "sticker",
+    Keyboard = 0xe2d8 "keyboard",
     Trash = 0xe4a6 "trash",
     ArrowUp = 0xe08e "arrow-up",
     FolderSimple = 0xe25a "folder-simple",

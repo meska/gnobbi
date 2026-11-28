@@ -975,6 +975,8 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
         #[cfg(debug_assertions)]
+        composer::demo(&ctx, chat_background(&t), bar(&t), &t);
+        #[cfg(debug_assertions)]
         if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("avatar-editor") { self.account_form.demo(&ctx, &t); }
         #[cfg(debug_assertions)]
         if let Ok(view) = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW") && view.starts_with("loading-") { loading::demo(&ctx, &view, chat_background(&t), list_fill(&t), &t); }
