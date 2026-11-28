@@ -1201,6 +1201,30 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_leaves_the_filters_intact_and_each_icon_has_a_tooltip() {
+        for (w, scale) in [(320., 1.), (436., 1.5)] {
+            let mut rig = Rig::new(Vec2::new(w, 900.));
+            crate::metrics::apply(&rig.ctx, &matrix_desktop::Preferences::default(), scale);
+            rig.frame(vec![]);
+            let map = rig.frame(vec![]);
+            for f in Filter::ALL {
+                Rig::find(&map, &f.label());
+            }
+        }
+        let mut rig = Rig::new(Vec2::new(1280., 800.));
+        crate::mobile::FORCE_TOUCH.set(false); // tooltips are a pointer thing
+        rig.ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.);
+        for k in ["Reset", "Cancel", "Apply"] {
+            let at = Rig::find(&rig.frame(vec![]), k).center();
+            rig.frame(vec![Event::PointerMoved(Pos2::ZERO)]);
+            for _ in 0..30 { rig.frame(vec![Event::PointerMoved(at)]); std::thread::sleep(std::time::Duration::from_millis(20)); }
+            let tip = rig.ctx.memory(|m| m.areas().visible_layer_ids().into_iter().any(|l| l.order == egui::Order::Tooltip));
+            assert!(tip, "{k}: no tooltip after hovering");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
     fn two_fingers_do_nothing_while_saving() {
         let mut rig = Rig::new(Vec2::new(436., 900.));
         let map = rig.frame(vec![]);
