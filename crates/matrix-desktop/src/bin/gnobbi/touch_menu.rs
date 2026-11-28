@@ -1,5 +1,6 @@
-//! The message menu on touch: a long press lifts the bubble over a dimmed chat, with a bar of quick reactions on one side and the
-//! list of actions on the other. The entries are the same list the right-click menu shows (`actions`).
+//! The message menu: one block (a row of quick reactions, a line, then the entries or the emoji grid) next to the message's bubble, which
+//! is lifted over a dimmed chat. A long press puts the block under the bubble (`phone_block`), a right click next to it (`desktop_block`).
+//! The entries are the same list on both (`actions`).
 //!
 //! Who gets the finger (one rule, in `LongPress` and `long_press`):
 //! - only a touch counts (iOS, a touch screen, GNOBBI_EGUI_TOUCH): a held mouse button stays text selection and drag;
@@ -25,9 +26,14 @@ const MARGIN: f32 = 16.;
 pub const ROW: f32 = 48.;
 const CELL: f32 = 44.;
 const PAD: f32 = 4.;
-const WIDTH: f32 = 280.;
-/// Height of the full emoji picker, in the desktop menu and in the touch card.
-const PICKER_HEIGHT: f32 = 320.;
+/// Height of the full emoji picker (`emoji_picker::picker`) in the block: the grid state reserves it, so the arrow moves nothing.
+pub const PICKER_HEIGHT: f32 = 320.;
+/// The picker never gets less than this (search and tabs still fit), as on the desktop menu.
+const MIN_PICKER: f32 = 120.;
+/// Columns of the quick row (6 reactions and the arrow) and of the emoji grid: the grid opens under the row without widening the block.
+pub const COLS: usize = 7;
+/// A sliver of chat that stays visible under the phone block.
+const SLIVER: f32 = 56.;
 const RADIUS: u8 = 14;
 const OPEN_SECS: f32 = 0.18;
 const CLOSE_SECS: f32 = 0.12;
@@ -255,10 +261,16 @@ fn columns(h: f32) -> (f32, f32) {
 }
 
 /// Width of the right-click menu: its widest label (the «confirm» wordings too, so a first tap does not resize it).
-pub fn width(ui: &egui::Ui, items: &[(Action, bool)]) -> f32 {
+pub fn width(ctx: &egui::Context, items: &[(Action, bool)]) -> f32 {
     let font = egui::FontId::proportional(crate::metrics::get().body);
-    let text = items.iter().flat_map(|(a, _)| [a.label(false), a.label(true)]).map(|l| ui.painter().layout_no_wrap(l.to_owned(), font.clone(), Color32::WHITE).size().x).fold(0., f32::max);
-    crate::dir::fit(ui, (columns(row_height()).1 + text + 20.).max(200.))
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let text = items.iter().flat_map(|(a, _)| [a.label(false), a.label(true)]).map(|l| painter.layout_no_wrap(l.to_owned(), font.clone(), Color32::WHITE).size().x).fold(0., f32::max);
+    fit(ctx, (columns(row_height()).1 + text + 20.).max(200.))
+}
+
+/// `wanted` cut to the window (`dir::fit` without a `Ui`).
+fn fit(ctx: &egui::Context, wanted: f32) -> f32 {
+    wanted.min((ctx.content_rect().width() - 32.).max(120.))
 }
 
 /// The thin line and the air around it.
@@ -413,33 +425,53 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
     }
 }
 
-/// Where the reaction bar and the action list go around a lifted bubble that stays where it is.
-/// `area` is the room they may use (margins already taken off), `bar` and `list` their sizes.
-/// Enough room on both sides: bar above, list below. Message near the bottom: both above it; near the top: both below.
-/// A message taller than the room: over its visible part, bar at the top end and list at the bottom end.
-pub fn place(area: Rect, bubble: Rect, bar: Vec2, list: Vec2) -> (Rect, Rect) {
-    let bar = vec2(bar.x.min(area.width()), bar.y);
-    let list = vec2(list.x.min(area.width()), list.y.min((area.height() - bar.y - GAP).max(ROW)));
-    // The part of the bubble in view.
-    let top = bubble.top().clamp(area.top(), area.bottom());
-    let bottom = bubble.bottom().clamp(top, area.bottom());
-    let (above, below) = (top - area.top(), area.bottom() - bottom);
-    let (bh, lh) = (bar.y + GAP, list.y + GAP);
-    let (bar_y, list_y) = if above >= bh && below >= lh {
-        (top - bh, bottom + GAP)
-    } else if above >= bh + lh {
-        (top - bh, top - bh - lh)
-    } else if below >= bh + lh {
-        (bottom + GAP, bottom + GAP + bh)
-    } else {
-        let list_y = if below >= lh { bottom + GAP } else { area.bottom() - list.y };
-        let bar_y = if above >= bh { top - bh } else { area.top() }.min(list_y - bh).max(area.top());
-        (bar_y, list_y.max(bar_y + bh))
-    };
+/// The room the phone block may use: the timeline's viewport inside the safe area, margins off. Too short for the block plus a sliver of
+/// chat (keyboard up): down to the bottom of the safe area, over the composer.
+pub fn phone_area(view: Rect, safe: Rect, h_ris: f32) -> Rect {
+    let mut a = view.intersect(safe).shrink2(vec2(MARGIN, GAP));
+    if a.height() < h_ris + GAP + SLIVER {
+        a.max.y = safe.bottom() - MARGIN;
+    }
+    a
+}
+
+/// Where the phone block goes: always under the visible part of the bubble, `GAP` away. `h_ris` is the reserved height (the taller of
+/// entries and grid, so the arrow moves nothing), `h_min` the least the block may shrink to (the rest scrolls).
+/// Returns the block (with the height it may use) and `dy`: how far the bubble rises when there is not enough room under it.
+pub fn phone_block(a: Rect, bubble: Rect, w: f32, h_ris: f32, h_min: f32) -> (Rect, f32) {
+    let w = w.min(a.width());
+    let h = h_ris.min(a.height() - GAP - SLIVER).max(h_min);
+    let bottom = bubble.bottom().max(a.top()).min(a.bottom());
+    let dy = (bottom + GAP + h - a.bottom()).max(0.);
     // On the bubble's side of the chat (own messages sit on the far side), never past the margins.
-    let far = bubble.center().x > area.center().x;
-    let x = |w: f32| if far { bubble.right() - w } else { bubble.left() }.clamp(area.left(), (area.right() - w).max(area.left()));
-    (Rect::from_min_size(pos2(x(bar.x), bar_y), bar), Rect::from_min_size(pos2(x(list.x), list_y), list))
+    let far = bubble.center().x > a.center().x;
+    let x = if far { bubble.right() - w } else { bubble.left() }.clamp(a.left(), (a.right() - w).max(a.left()));
+    (Rect::from_min_size(pos2(x, bottom - dy + GAP), vec2(w, h)), dy)
+}
+
+/// Where the right-click block opens (its top left), for a block `w` wide and `h_ris` tall (reserved, as above): at the height of the click,
+/// next to the bubble on the inner side of the chat. `f` is the window, `v` the timeline's width; neither grows with the grid.
+/// No room beside the bubble: under it, else over it, else at the click's height (the only case that covers the bubble).
+pub fn desktop_block(f: Rect, v: Rect, bubble: Rect, click: Pos2, w: f32, h_ris: f32) -> Pos2 {
+    let y = click.y.min(f.bottom() - h_ris).max(f.top());
+    let x = if bubble.center().x < v.center().x { bubble.right() + GAP } else { bubble.left() - GAP - w };
+    if x >= v.left() && x + w <= v.right() {
+        return pos2(x, y);
+    }
+    let x = click.x.min(v.right() - w).max(v.left());
+    let (below, above) = (bubble.bottom() + GAP, bubble.top() - GAP - h_ris);
+    pos2(x, if below + h_ris <= f.bottom() { below } else if above >= f.top() { above } else { y })
+}
+
+/// Heights of the block in its two states, `(entries, grid)`, with `margin` around it, `cell` tall emoji, `row` tall entries and a `picker`
+/// tall emoji picker. A poll waiting to be closed grows one row (the «Cancel» of the first tap). Without the right to react there is no grid (0).
+pub fn heights(react: bool, items: &[(Action, bool)], readers: usize, row: f32, cell: f32, margin: f32, picker: f32) -> (f32, f32) {
+    let mut body = body_height(items, readers, row);
+    if items.iter().any(|(a, _)| *a == Action::EndPoll) && !items.iter().any(|(a, _)| *a == Action::Cancel) {
+        body += row;
+    }
+    let menu = margin + if react { cell + if body > 0. { DIVIDER } else { 0. } } else { 0. } + body;
+    (menu, if react { margin + cell + DIVIDER + picker } else { 0. })
 }
 
 /// Opacity and scale of the menu `open` seconds after it appeared and `closing` seconds into its dismissal.
@@ -463,18 +495,20 @@ pub struct Lift {
     /// The engine answered and the bar and list came in.
     shown: Option<Instant>,
     closing: Option<Instant>,
-    /// The full emoji grid replaced the list («+»).
+    /// The full emoji grid replaced the entries (the arrow).
     pub picker: bool,
+    /// A right click: the block is drawn by `message_menu`, here only the scrim and the bubble.
+    pub desktop: bool,
     /// What was on screen last: drawn inert while it fades out (the selection is gone by then).
     react: bool,
-    own: [bool; QUICK.len()],
+    mine: Vec<String>,
     items: Vec<(Action, bool)>,
     readers: Vec<matrix_engine::history::HistorySender>,
 }
 
 impl Lift {
-    pub fn new(id: matrix_domain::ScopedTimelineId, rect: Rect, view: Rect) -> Self {
-        Self { id, rect, view, opened: Instant::now(), shown: None, closing: None, picker: false, react: false, own: [false; QUICK.len()], items: Vec::new(), readers: Vec::new() }
+    pub fn new(id: matrix_domain::ScopedTimelineId, rect: Rect, view: Rect, desktop: bool) -> Self {
+        Self { id, rect, view, opened: Instant::now(), shown: None, closing: None, picker: false, desktop, react: false, mine: Vec::new(), items: Vec::new(), readers: Vec::new() }
     }
 
     fn alpha(&self, now: Instant) -> f32 {
@@ -492,12 +526,12 @@ pub fn lift_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, egui::Id::new("message-lift"))
 }
 
-/// A rounded card of the menu on its own layer; returns what `add` returns.
-/// Its shadow goes on `under` (the scrim's layer): on the card's own layer it would darken the other card and the lifted bubble next to it.
-fn card<R>(ctx: &egui::Context, under: &egui::Painter, name: &'static str, rect: Rect, radius: u8, alpha: f32, to_global: egui::emath::TSTransform, t: &DesignTokens, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let radius = CornerRadius::same(radius);
+/// The block as one rounded card on its own layer; returns what `add` returns.
+/// Its shadow goes on `under` (the scrim's layer), so it does not darken the lifted bubble next to it.
+fn card<R>(ctx: &egui::Context, under: &egui::Painter, rect: Rect, alpha: f32, to_global: egui::emath::TSTransform, t: &DesignTokens, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let radius = CornerRadius::same(RADIUS);
     under.add(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha((56. * alpha) as u8) }.as_shape(rect, radius));
-    let area = egui::Area::new(egui::Id::new(name)).order(egui::Order::Tooltip).fixed_pos(rect.min).constrain(false).sense(Sense::hover()).show(ctx, |ui| {
+    let area = egui::Area::new(egui::Id::new("message-block")).order(egui::Order::Tooltip).fixed_pos(rect.min).constrain(false).sense(Sense::hover()).show(ctx, |ui| {
         ui.set_opacity(alpha);
         let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
         ui.painter().rect_filled(r, radius, rgb(t.surface));
@@ -510,11 +544,14 @@ fn card<R>(ctx: &egui::Context, under: &egui::Painter, name: &'static str, rect:
     area.inner
 }
 
-/// The cards of the right-click menu (pill, list) as drawn, and the strip between two consecutive cards: where a press stays in the menu.
-/// The corner beside a narrower card is outside.
+/// Where `show` keeps the clip of the lifted bubble, an `Option<Rect>` (in the layer's own coordinates): the bubble may rise out of the timeline's view.
+pub fn lift_clip_id() -> egui::Id {
+    egui::Id::new("message-lift-clip")
+}
+
+/// The block of the right-click menu as drawn (one card), and where a press stays in the menu.
 pub fn in_menu(cards: &[Rect], at: Pos2) -> bool {
     cards.iter().any(|r| r.contains(at))
-        || cards.windows(2).any(|w| Rect::from_min_max(pos2(w[0].left().max(w[1].left()), w[0].bottom()), pos2(w[0].right().min(w[1].right()), w[1].top())).contains(at))
 }
 
 /// A press this frame that is not in the menu (`in_menu` on the cards as drawn): what closes the right-click menu.
@@ -524,7 +561,6 @@ pub fn pressed_outside(ctx: &egui::Context, cards: &[Rect]) -> bool {
 }
 
 /// Smallest rect around the cards: what the menu blocks from the timeline under it.
-/// It also covers the corner beside a narrower card: a press there closes the menu and does not reach the timeline.
 pub fn hull(cards: &[Rect]) -> Rect {
     cards.iter().fold(Rect::NOTHING, |a, r| a.union(*r))
 }
@@ -534,13 +570,12 @@ pub fn hull_id() -> egui::Id {
     egui::Id::new("message-menu-hull")
 }
 
-/// The area of the right-click menu at `pos`, pushed back inside the window, with the cards `add` pushes into the Vec.
-/// Over the cards it puts a blocking widget (no focus: it must not take a Tab) so a click on the gap or the margin never reaches the timeline;
+/// The area of the right-click menu at `pos`, pushed back inside the window, with the card `add` pushes into the Vec.
+/// Over the card it puts a blocking widget (no focus: it must not take a Tab) so a click on its margin never reaches the timeline;
 /// the hull is saved for the next frame. Also returns the area's response (hit-tests the rect it had before the push, see `in_menu`) and whether a press landed outside the cards: the one close rule, for the app and the tests.
 pub fn desktop_menu(ctx: &egui::Context, pos: Pos2, add: impl FnOnce(&mut egui::Ui, &mut Vec<Rect>)) -> (Vec<Rect>, Response, bool) {
     let mut cards = vec![];
     let area = egui::Area::new(egui::Id::new("message-menu")).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(ctx.content_rect().shrink(8.)).show(ctx, |ui| crate::dir::popup(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.;
         if let Some(hull) = ui.data(|d| d.get_temp::<Rect>(hull_id())).filter(|h| h.is_positive()) { ui.interact(hull, hull_id().with("block"), Sense::CLICK | Sense::DRAG); }
         add(ui, &mut cards);
     }));
@@ -567,53 +602,115 @@ fn more_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id, open: bool, label: &
 pub const MORE_ID: &str = "message-menu-react-more";
 /// Space between the emoji of the right-click menu.
 pub const QUICK_GAP: f32 = 2.;
+/// Where the right-click block opened (its top left): computed once, when the engine has answered.
+pub fn origin_id() -> egui::Id {
+    egui::Id::new("message-menu-origin")
+}
 
-/// The full grid is unfolded under the quick row.
+/// The full grid is open in place of the entries (right-click menu).
 pub fn more_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::new(MORE_ID))).unwrap_or(false) || (cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_MORE").is_some())
 }
 
-/// Side of an emoji of the right-click menu, cut down so eight of them fit a narrow phone screen.
-pub fn quick_side(ui: &egui::Ui) -> f32 {
-    let wanted = crate::metrics::button().max(38.);
-    wanted.min((crate::dir::fit(ui, 8. * wanted + 7. * QUICK_GAP) - 7. * QUICK_GAP) / 8.)
+/// Side of an emoji of the right-click menu, cut down so the seven columns fit a narrow window.
+pub fn quick_side(ctx: &egui::Context) -> f32 {
+    let (wanted, gaps) = (crate::metrics::button().max(38.), (COLS - 1) as f32 * QUICK_GAP);
+    wanted.min((fit(ctx, COLS as f32 * wanted + gaps) - gaps) / COLS as f32)
 }
 
-/// The reactions of the desktop message menu: the quick row always shown, ending in a chevron that opens the full grid in place.
-/// `own` tells which emoji the user already reacted with. Returns the emoji tapped.
-pub fn reaction_rows(ui: &mut egui::Ui, own: &dyn Fn(&str) -> bool, t: &DesignTokens) -> Option<&'static str> {
-    ui.spacing_mut().item_spacing = Vec2::splat(QUICK_GAP);
-    let side = quick_side(ui);
-    let id = egui::Id::new(MORE_ID);
-    let open = more_open(ui.ctx());
-    let (cell, mut pick) = (vec2(side, side), None);
-    ui.horizontal(|ui| {
-        for (name, emoji) in QUICK {
-            if crate::metrics::emoji_cell(ui, cell, (cell.x.min(cell.y) * 0.68).clamp(22., 30.), name, emoji, own(emoji), true, t).clicked() { pick = Some(emoji); }
+/// Height of the picker in the right-click block: as on a tall window, less on a short one (never under 120).
+pub fn desktop_picker(ctx: &egui::Context, side: f32) -> f32 {
+    (ctx.content_rect().height() - 80. - side).clamp(MIN_PICKER, PICKER_HEIGHT)
+}
+
+/// The right-click block: its content width (the seven columns or the widest label, whichever is wider) and the outer size it reserves
+/// (`frame`'s margin around the taller of entries and grid).
+pub fn desktop_size(ctx: &egui::Context, frame: &egui::Frame, react: bool, items: &[(Action, bool)], readers: usize) -> (f32, Vec2) {
+    let (side, margin) = (quick_side(ctx), frame.total_margin().sum());
+    let inner = (COLS as f32 * side + (COLS - 1) as f32 * QUICK_GAP).max(width(ctx, items));
+    let (menu, grid) = heights(react, items, readers, row_height(), side, margin.y, desktop_picker(ctx, side));
+    (inner, vec2(inner + margin.x, menu.max(grid)))
+}
+
+/// What the block of the menu shows: the row of quick reactions ending in the arrow, a line, then the entries or (`grid`) the emoji grid.
+pub struct Content<'a> {
+    pub react: bool,
+    pub grid: bool,
+    /// Tells which emoji the user already reacted with.
+    pub own: &'a dyn Fn(&str) -> bool,
+    pub items: &'a [(Action, bool)],
+    pub readers: &'a [matrix_engine::history::HistorySender],
+    pub avatars: &'a crate::avatar::Avatars,
+    /// The part under the line scrolls (the phone card has the height it has; the desktop one is as tall as its content).
+    pub scroll: bool,
+    /// Height of an emoji, height of an entry, space between emoji.
+    pub cell: f32,
+    pub row: f32,
+    pub gap: f32,
+    /// Height of the emoji picker when `grid` is open.
+    pub picker: f32,
+}
+
+/// The inside of the block, phone and desktop alike: the quick row (seven equal columns), a line, then the entries or the emoji picker at the
+/// width of the block, so opening the picker widens nothing; the entries scroll when the card is cut short (`scroll`).
+pub fn block(ui: &mut egui::Ui, c: &Content, t: &DesignTokens) -> Option<Pick> {
+    ui.spacing_mut().item_spacing = Vec2::ZERO;
+    let mut pick = None;
+    let size = vec2((ui.available_width() - (COLS - 1) as f32 * c.gap) / COLS as f32, c.cell);
+    let glyph = (size.x.min(size.y) * 0.68).clamp(22., 30.);
+    let grid = c.react && c.grid;
+    let quick = |ui: &mut egui::Ui, pick: &mut Option<Pick>| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = c.gap;
+            ui.spacing_mut().interact_size.y = 0.;
+            for (name, emoji) in QUICK {
+                if crate::metrics::emoji_cell(ui, size, glyph, name, emoji, (c.own)(emoji), true, t).clicked() {
+                    *pick = Some(Pick::React(emoji));
+                }
+            }
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            if more_button(ui, rect, ui.id().with("more"), c.grid, i18n::t("More reactions"), t) {
+                *pick = Some(Pick::Picker);
+            }
+        });
+    };
+    if c.react {
+        quick(ui, &mut pick);
+        if c.grid || !c.items.is_empty() || !c.readers.is_empty() {
+            line(ui, t);
         }
-        let (rect, _) = ui.allocate_exact_size(cell, Sense::hover());
-        if more_button(ui, rect, id.with("button"), open, i18n::t("More reactions"), t) {
-            ui.data_mut(|d| d.insert_temp(id, !open));
-        }
-    });
-    if open && let Some(emoji) = crate::emoji_picker::picker(ui, id.with("picker"), vec2(8. * side + 7. * QUICK_GAP, (ui.ctx().content_rect().height() - 80. - side).clamp(120., PICKER_HEIGHT)), Default::default(), own, t) {
-        pick = Some(emoji);
     }
-    pick
+    if grid {
+        if let Some(emoji) = crate::emoji_picker::picker(ui, egui::Id::new("message-picker"), vec2(ui.available_width(), c.picker), Default::default(), c.own, t) {
+            pick = Some(Pick::React(emoji));
+        }
+        return pick;
+    }
+    let mut chosen = None;
+    let mut below = |ui: &mut egui::Ui| chosen = body(ui, c.items, c.readers, c.avatars, c.row, t);
+    if c.scroll {
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, below);
+    } else {
+        below(ui);
+    }
+    chosen.map(Pick::Do).or(pick)
 }
 
 /// What a tap in the menu chose.
-enum Pick {
+pub enum Pick {
     React(&'static str),
     Picker,
     Do(Action),
 }
 
-/// Draws the touch menu of the lifted message, if any, and runs what is chosen.
+/// Draws the touch menu of the lifted message, if any, and runs what is chosen. A right click lifts the bubble too, but its block is `message_menu`'s.
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let Some(mut lift) = s.lift.take() else { return };
     let now = Instant::now();
-    let reset = |ctx: &egui::Context| ctx.set_transform_layer(lift_layer(), egui::emath::TSTransform::IDENTITY);
+    let reset = |ctx: &egui::Context| {
+        ctx.set_transform_layer(lift_layer(), egui::emath::TSTransform::IDENTITY);
+        ctx.data_mut(|d| d.insert_temp(lift_clip_id(), None::<Rect>));
+    };
     if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && s.ops.inspection_error().is_some() {
         s.close_menu(); // the engine offers nothing for this event: let the bubble down
     }
@@ -626,7 +723,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     }
     if open && let Some((p, items)) = entries(s) {
         (lift.react, lift.items, lift.readers) = (p.react, items, readers(s));
-        lift.own = QUICK.map(|(_, emoji)| s.reacted(emoji));
+        lift.mine = s.selected_reactions().into_iter().filter(|r| r.mine).map(|r| r.key).collect();
         lift.shown.get_or_insert(now);
     }
     #[cfg(debug_assertions)]
@@ -635,82 +732,64 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     }
     let reduce = crate::mobile::reduce_motion();
     let dim = lift.alpha(now);
-    // Dimmed chat under everything of the menu: a tap or a pull down on it closes the menu. shortcut: no blur (egui has none); dim only.
+    let desktop = lift.desktop;
+    // The block: where it goes and how far the bubble rises for it (one place for entries and grid, so the arrow moves nothing).
+    let safe = ctx.content_rect();
+    let geo = lift.shown.filter(|_| !desktop).and_then(|shown| {
+        let (alpha, scale) = anim((now - shown).as_secs_f32(), lift.closing.map(|c| (now - c).as_secs_f32()), reduce);
+        let margin = 2. * PAD;
+        let (menu, grid) = heights(lift.react, &lift.items, lift.readers.len(), ROW, CELL, margin, PICKER_HEIGHT);
+        let h_ris = menu.max(grid);
+        if h_ris <= margin {
+            return None;
+        }
+        let has_body = !lift.items.is_empty() || !lift.readers.is_empty();
+        let h_min = margin + if lift.react { CELL } else { 0. } + if lift.picker && lift.react { DIVIDER + MIN_PICKER } else if has_body { ROW + if lift.react { DIVIDER } else { 0. } } else { 0. };
+        let area = phone_area(lift.view, safe, h_ris);
+        let (block, dy) = phone_block(area, lift.rect, (COLS as f32 * CELL + margin).min(safe.width() - 2. * MARGIN), h_ris, h_min);
+        let now_h = if lift.picker && lift.react { grid } else { menu };
+        let now_h = now_h.min(block.height());
+        Some((Rect::from_min_size(block.min, vec2(block.width(), now_h)), dy, area, alpha, scale, (now_h - margin - CELL - DIVIDER).clamp(MIN_PICKER, PICKER_HEIGHT)))
+    });
+    // Dimmed chat under everything of the menu: on a phone a tap or a pull down on it closes the menu; on a desktop it only paints (a press
+    // outside is `message_menu`'s). shortcut: no blur (egui has none); dim only.
     let screen = ctx.viewport_rect();
-    // Three orders keep the stack fixed whatever was created or touched first: scrim (Middle) < bubble (Foreground) < cards (Tooltip).
-    let scrim = egui::Area::new(egui::Id::new("message-scrim")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).sense(Sense::hover()).show(ctx, |ui| {
+    // Three orders keep the stack fixed whatever was created or touched first: scrim (Middle) < bubble (Foreground) < block (Tooltip).
+    let scrim = egui::Area::new(egui::Id::new("message-scrim")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).interactable(!desktop).sense(Sense::hover()).show(ctx, |ui| {
         let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-        // The dialogs' scrim; a dark theme needs more of it for the lifted bubble to stand out. Own painter: the area's stops at the safe area.
-        let strength = (matrix_desktop::SCRIM & 0xff) as f32 * if ui.visuals().dark_mode { 1.5 } else { 1. };
+        // The dialogs' scrim; a dark theme needs more of it for the lifted bubble to stand out (half of it on a desktop). Own painter: the area's stops at the safe area.
+        let strength = (matrix_desktop::SCRIM & 0xff) as f32 * if ui.visuals().dark_mode { 1.5 } else { 1. } * if desktop { 0.5 } else { 1. };
         egui::Painter::new(ui.ctx().clone(), ui.layer_id(), screen).rect_filled(rect, 0., Color32::from_black_alpha((strength * dim) as u8));
         resp
     });
     ctx.move_to_top(scrim.response.layer_id);
     let under = egui::Painter::new(ctx.clone(), scrim.response.layer_id, screen);
-    // The bubble (painted by the timeline on its own layer): slightly bigger, around its centre.
-    let grow = if reduce { 1. } else { 1. + 0.02 * dim };
-    ctx.set_transform_layer(lift_layer(), egui::emath::TSTransform::new(lift.rect.center().to_vec2() * (1. - grow), grow));
+    // The bubble (painted by the timeline on its own layer): on a phone slightly bigger around its centre, and risen by `dy` when the block needs the room.
+    let grow = if reduce || desktop { 1. } else { 1. + 0.02 * dim };
+    let rise = geo.map_or(0., |(_, dy, _, alpha, _, _)| dy * if reduce && lift.closing.is_none() { 1. } else { alpha });
+    let to_global = egui::emath::TSTransform::new(lift.rect.center().to_vec2() * (1. - grow) - vec2(0., rise), grow);
+    ctx.set_transform_layer(lift_layer(), to_global);
+    ctx.data_mut(|d| d.insert_temp(lift_clip_id(), (!desktop).then(|| to_global.inverse() * lift.view.intersect(safe))));
     ctx.move_to_top(lift_layer());
     let mut pick = None;
-    if let Some(shown) = lift.shown {
-        let (alpha, scale) = anim((now - shown).as_secs_f32(), lift.closing.map(|c| (now - c).as_secs_f32()), reduce);
-        // Room for the menu: the timeline's viewport inside the safe area; when that is too short (keyboard up) it may cover the composer.
-        let safe = ctx.content_rect();
-        let rows = if lift.picker { PICKER_HEIGHT } else { body_height(&lift.items, lift.readers.len(), ROW) };
-        let bar_size = if lift.react { vec2((QUICK.len() + 1) as f32 * CELL + 2. * PAD, CELL + 2. * PAD) } else { Vec2::ZERO };
-        let list_size = if rows > 0. { vec2(WIDTH, rows + 2. * PAD) } else { Vec2::ZERO };
-        let mut area = lift.view.intersect(safe).shrink2(vec2(MARGIN, GAP));
-        if area.height() < bar_size.y + list_size.y + 2. * GAP {
-            area.max.y = safe.bottom() - MARGIN;
-        }
-        let (bar, list) = place(area, lift.rect, bar_size, list_size);
+    if let Some((rect, _, area, alpha, scale, picker)) = geo {
         #[cfg(debug_assertions)]
         if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_LONGPRESS_MSG").is_some() {
             // Test hook: the geometry in points, for the scripts that measure the screenshots.
             let r = |r: Rect| format!("{:.1},{:.1},{:.1},{:.1}", r.left(), r.top(), r.right(), r.bottom());
-            matrix_domain::qeprintln!("touch-menu zoom {:.2} screen {} safe {} view {} bubble {} bar {} list {}", ctx.zoom_factor(), r(screen), r(safe), r(lift.view), r(lift.rect), r(bar), r(list));
+            matrix_domain::qeprintln!("touch-menu zoom {:.2} screen {} safe {} view {} bubble {} rise {rise:.1} block {}", ctx.zoom_factor(), r(screen), r(safe), r(lift.view), r(lift.rect), r(rect));
         }
-        // Both cards grow out of the bubble's corner between them.
-        let pivot = pos2(if lift.rect.center().x > area.center().x { bar.right() } else { bar.left() }, lift.rect.center().y.clamp(area.top(), area.bottom()));
+        // The block grows out of its corner on the bubble's side.
+        let pivot = pos2(if lift.rect.center().x > area.center().x { rect.right() } else { rect.left() }, rect.top());
         let spring = egui::emath::TSTransform::new(pivot.to_vec2() * (1. - scale), scale);
-        if lift.react {
-            card(ctx, &under, "message-reactions", bar, (bar.height() / 2.) as u8, alpha, spring, t, |ui| {
-                ui.horizontal(|ui| {
-                    let size = vec2(ui.available_width() / (QUICK.len() + 1) as f32, CELL);
-                    for ((name, emoji), on) in QUICK.into_iter().zip(lift.own) {
-                        if crate::metrics::emoji_cell(ui, size, (size.x.min(size.y) * 0.68).clamp(22., 30.), name, emoji, on, true, t).clicked() {
-                            pick = Some(Pick::React(emoji));
-                        }
-                    }
-                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                    if more_button(ui, rect, ui.id().with("more"), lift.picker, i18n::t("Emoji"), t) {
-                        pick = Some(Pick::Picker);
-                    }
-                });
-            });
-        }
-        if rows > 0. {
-            card(ctx, &under, "message-actions", list, RADIUS, alpha, spring, t, |ui| {
-                let mine: Vec<String> = s.selected_reactions().into_iter().filter(|r| r.mine).map(|r| r.key).collect();
-                if lift.picker {
-                    let own = |e: &str| mine.iter().any(|k| k == e);
-                    if let Some(emoji) = crate::emoji_picker::picker(ui, egui::Id::new("message-picker"), vec2(ui.available_width(), PICKER_HEIGHT), Default::default(), &own, t) {
-                        pick = Some(Pick::React(emoji));
-                    }
-                    return;
-                }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if let Some(action) = body(ui, &lift.items, &lift.readers, &s.avatars, ROW, t) {
-                        pick = Some(Pick::Do(action));
-                    }
-                });
-            });
-        }
+        let own = |key: &str| lift.mine.iter().any(|k| k == key);
+        let content = Content { react: lift.react, grid: lift.picker, own: &own, items: &lift.items, readers: &lift.readers, avatars: &s.avatars, scroll: true, cell: CELL, row: ROW, gap: 0., picker };
+        pick = card(ctx, &under, rect, alpha, spring, t, |ui| block(ui, &content, t));
     }
     if dim < 1. || lift.closing.is_some() || lift.shown.is_none_or(|at| (now - at).as_secs_f32() < OPEN_SECS) {
         ctx.request_repaint();
     }
-    if !open {
+    if !open || desktop {
         s.lift = Some(lift);
         return;
     }
@@ -778,81 +857,135 @@ mod tests {
     fn area() -> Rect {
         Rect::from_min_max(pos2(16., 100.), pos2(386., 760.))
     }
-    const BAR: Vec2 = vec2(316., 52.);
-    const LIST: Vec2 = vec2(280., 248.);
+    const W: f32 = 316.;
+    /// Phone, own message with five entries: the grid with the picker (381) is taller than the entries (310), so it sets the reserved height.
+    const H_RIS: f32 = 8. + 44. + DIVIDER + PICKER_HEIGHT;
+    const H_MIN: f32 = 8. + 44. + DIVIDER + ROW;
 
-    fn inside(outer: Rect, r: Rect) -> bool {
-        outer.contains_rect(r)
+    fn bubble(l: f32, t: f32, r: f32, b: f32) -> Rect {
+        Rect::from_min_max(pos2(l, t), pos2(r, b))
     }
 
     #[test]
-    fn menu_goes_around_a_message_in_the_middle() {
-        let bubble = Rect::from_min_max(pos2(200., 300.), pos2(378., 340.)); // own message, on the right
-        let (bar, list) = place(area(), bubble, BAR, LIST);
-        assert_eq!((bar.bottom(), list.top()), (300. - GAP, 340. + GAP));
-        assert_eq!((bar.right(), list.right()), (378., 378.), "aligned to the bubble's far edge");
-        assert!(inside(area(), bar) && inside(area(), list));
-        // Someone else's message: aligned to its near edge, pushed inside the margin when the bar is wider than the room left.
-        let theirs = Rect::from_min_max(pos2(60., 300.), pos2(180., 340.));
-        let (bar, list) = place(area(), theirs, BAR, LIST);
-        assert_eq!((bar.left(), list.left()), (60., 60.));
-        let (bar, _) = place(area(), theirs.translate(vec2(40., 0.)), BAR, LIST);
-        assert_eq!(bar.right(), 386.);
+    fn heights_of_the_block_follow_the_entries_and_the_grid() {
+        use Action::*;
+        let items = [Reply, Thread, Copy, Edit, Delete].map(|a| (a, false));
+        assert_eq!(heights(true, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (310., 8. + 44. + DIVIDER + PICKER_HEIGHT));
+        // No right to react: no row, no line, no grid. Reactions alone: the row, and the grid under it.
+        assert_eq!(heights(false, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (8. + 249., 0.));
+        assert_eq!(heights(true, &[], 0, ROW, CELL, 8., PICKER_HEIGHT), (52., 8. + 44. + DIVIDER + PICKER_HEIGHT));
+        // A poll waiting to be closed grows one row (the «Cancel» of the first tap); once it shows, it is counted.
+        let poll = [(Reply, false), (EndPoll, false)];
+        assert_eq!(heights(true, &poll, 0, ROW, CELL, 8., PICKER_HEIGHT).0, 8. + 44. + DIVIDER + 3. * ROW);
+        let asked = [(Reply, false), (EndPoll, true), (Cancel, false)];
+        assert_eq!(heights(true, &asked, 0, ROW, CELL, 8., PICKER_HEIGHT).0, 8. + 44. + DIVIDER + 3. * ROW);
     }
 
     #[test]
-    fn menu_flips_at_the_ends_of_the_screen() {
-        // Last message, just above the composer: bar next to it, list above the bar.
-        let low = Rect::from_min_max(pos2(200., 710.), pos2(378., 750.));
-        let (bar, list) = place(area(), low, BAR, LIST);
-        assert_eq!(bar.bottom(), 710. - GAP);
-        assert_eq!(list.bottom(), bar.top() - GAP);
-        assert!(inside(area(), bar) && inside(area(), list));
-        // First message under the header: bar below it, list below the bar.
-        let high = Rect::from_min_max(pos2(60., 104.), pos2(180., 144.));
-        let (bar, list) = place(area(), high, BAR, LIST);
-        assert_eq!((bar.top(), list.top()), (144. + GAP, 144. + GAP + BAR.y + GAP));
-        assert!(inside(area(), bar) && inside(area(), list));
+    fn the_picker_shrinks_on_a_short_window_and_the_grid_reserves_it() {
+        let ctx = crate::icons::test_context();
+        let mut got = vec![];
+        for h in [800., 200.] {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., h))), ..Default::default() }, |ui| got.push(desktop_picker(ui.ctx(), 38.)));
+            out.textures_delta.clear();
+        }
+        assert_eq!(got, [PICKER_HEIGHT, 120.]);
     }
 
     #[test]
-    fn menu_covers_the_visible_part_of_a_message_taller_than_the_screen() {
-        let tall = Rect::from_min_max(pos2(60., -400.), pos2(340., 1500.));
-        let (bar, list) = place(area(), tall, BAR, LIST);
-        assert_eq!((bar.top(), list.bottom()), (100., 760.));
-        assert!(!bar.intersects(list));
-        // Its end is in view with room for the list only: the list goes under it, the bar stays at the top of the screen.
-        let (bar, list) = place(area(), tall.translate(vec2(0., -1020.)), BAR, LIST);
-        assert_eq!((bar.top(), list.top()), (100., 480. + GAP));
-        // Room for both under its end.
-        let (bar, list) = place(area(), tall.translate(vec2(0., -1100.)), BAR, LIST);
-        assert_eq!((bar.top(), list.top()), (400. + GAP, 400. + GAP + BAR.y + GAP));
-        // Scrolled out below the room (cannot happen with a press, must not panic or leave the room).
-        let (bar, list) = place(area(), tall.translate(vec2(0., 1300.)), BAR, LIST);
-        assert!(inside(area(), bar) && inside(area(), list));
+    fn phone_block_sits_under_the_bubble() {
+        // (bubble, dy, block x, block top) from the specification.
+        for (b, dy, x, top) in [
+            (bubble(200., 300., 378., 340.), 0., 62., 348.),
+            (bubble(60., 300., 180., 340.), 0., 60., 348.),
+            (bubble(200., 710., 378., 750.), 379., 62., 379.),
+            (bubble(60., -400., 340., 1500.), 389., 60., 379.),
+        ] {
+            let (block, got) = phone_block(area(), b, W, H_RIS, H_MIN);
+            assert_eq!((got, block.left(), block.top(), block.size()), (dy, x, top, vec2(W, H_RIS)), "{b:?}");
+        }
+        // Keyboard up, no extension: the block shrinks (its body scrolls) and the bubble rises the rest.
+        let short = bubble(16., 100., 386., 300.).intersect(area());
+        let (block, dy) = phone_block(short, bubble(200., 180., 378., 220.), W, H_RIS, H_MIN);
+        assert_eq!((dy, block.left(), block.top(), block.height()), (64., 62., 164., 136.));
     }
 
     #[test]
-    fn menu_fits_a_narrow_or_short_room() {
-        // 300 pt wide screen: nothing is wider than the room between the margins.
-        let narrow = Rect::from_min_max(pos2(16., 100.), pos2(284., 760.));
-        let (bar, list) = place(narrow, Rect::from_min_max(pos2(150., 300.), pos2(276., 340.)), BAR, LIST);
-        assert_eq!((bar.width(), list.width()), (268., 268.));
-        assert!(inside(narrow, bar) && inside(narrow, list));
-        // Keyboard up: the list is cut to the room (it scrolls) and never overlaps the bar.
-        let short = Rect::from_min_max(pos2(16., 100.), pos2(386., 300.));
-        let (bar, list) = place(short, Rect::from_min_max(pos2(200., 180.), pos2(378., 220.)), BAR, LIST);
-        assert!(inside(short, bar) && inside(short, list) && !bar.intersects(list), "{bar:?} {list:?}");
+    fn phone_block_never_touches_the_bubble_nor_leaves_the_room() {
+        let rooms = [area(), bubble(16., 100., 284., 760.), bubble(16., 100., 386., 300.), bubble(16., 100., 420., 760.)];
+        for room in rooms {
+            for b in [bubble(200., 300., 378., 340.), bubble(20., 710., 200., 750.), bubble(250., 600., 418., 760.), bubble(60., -400., 340., 1500.), bubble(60., 2000., 340., 2100.), bubble(60., 104., 180., 144.)] {
+                let (block, dy) = phone_block(room, b, W, H_RIS, H_MIN);
+                assert!(room.contains_rect(block), "{room:?} {b:?}: {block:?}");
+                // Always `GAP` under the part of the bubble in view (so never on it).
+                assert_eq!(block.top(), b.bottom().max(room.top()).min(room.bottom()) - dy + GAP, "{b:?} in {room:?}");
+            }
+        }
     }
 
-    /// The full emoji grid (the picker replaces the entries) under a long press on the last message of a 436 pt phone, own message in the bottom right corner.
+    #[test]
+    fn the_phone_area_goes_down_to_the_safe_area_only_when_the_block_does_not_fit() {
+        let (view, safe) = (bubble(0., 100., 402., 760.), bubble(0., 0., 402., 800.));
+        assert_eq!(phone_area(view, safe, H_RIS), bubble(16., 108., 386., 752.));
+        // Keyboard up: the view is 200 tall.
+        let view = bubble(0., 100., 402., 300.);
+        assert_eq!(phone_area(view, safe, H_RIS).bottom(), 784.);
+        assert_eq!(phone_area(view, safe, 100.).bottom(), 292.);
+    }
+
+    #[test]
+    fn desktop_block_opens_at_the_click_height_beside_the_bubble() {
+        let f = bubble(8., 8., 1272., 792.);
+        let v = bubble(438., 8., 1272., 792.);
+        for (b, click, want) in [
+            (bubble(442., 298., 742., 368.), pos2(622., 333.), pos2(750., 333.)),
+            (bubble(1068., 746., 1268., 784.), pos2(1188., 765.), pos2(768., 533.)),
+            (bubble(1078., 164., 1268., 202.), pos2(1192., 183.), pos2(778., 183.)),
+        ] {
+            assert_eq!(desktop_block(f, v, b, click, 292., 259.), want, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_block_falls_back_under_over_and_at_the_click_without_room_beside() {
+        let f = bubble(8., 8., 700., 600.);
+        let v = bubble(8., 8., 700., 600.);
+        let wide = bubble(20., 300., 690., 340.); // no room at either side
+        // Under the bubble.
+        assert_eq!(desktop_block(f, v, wide, pos2(300., 320.), 292., 200.), pos2(300., 348.));
+        // Not under (the bottom is near): over it.
+        let low = bubble(20., 500., 690., 540.);
+        assert_eq!(desktop_block(f, v, low, pos2(300., 520.), 292., 200.), pos2(300., 292.));
+        // Neither: at the click's height, covering the bubble.
+        let tall = bubble(20., 8., 690., 600.);
+        assert_eq!(desktop_block(f, v, tall, pos2(300., 320.), 292., 200.), pos2(300., 320.));
+        // The click near the right edge: pushed inside.
+        assert_eq!(desktop_block(f, v, wide, pos2(698., 320.), 292., 200.).x, 408.);
+    }
+
+    #[test]
+    fn desktop_block_stays_inside_the_window_at_the_four_edges() {
+        let f = bubble(8., 8., 1272., 792.);
+        let v = bubble(438., 8., 1272., 792.);
+        for b in [bubble(442., 8., 742., 40.), bubble(442., 760., 742., 792.), bubble(1000., 8., 1272., 40.), bubble(1000., 760., 1272., 792.), bubble(442., 300., 1272., 340.)] {
+            for click in [pos2(450., 8.), pos2(450., 792.), pos2(1272., 8.), pos2(1272., 792.), pos2(600., 400.)] {
+                let at = desktop_block(f, v, b, click, 292., 259.);
+                let block = Rect::from_min_size(at, vec2(292., 259.));
+                assert!(f.contains_rect(block) && v.contains_rect(block), "{b:?} {click:?}: {block:?}");
+            }
+        }
+    }
+
+    /// The block as the phone draws it (one card), and with the grid open: same top, the grid reserved first so the arrow moves nothing.
     #[test]
     fn the_emoji_grid_of_the_last_message_stays_in_the_room_on_a_phone() {
-        let room = Rect::from_min_max(pos2(16., 100.), pos2(420., 760.));
-        let grid = vec2(WIDTH, PICKER_HEIGHT + 2. * PAD);
-        for bubble in [Rect::from_min_max(pos2(250., 710.), pos2(418., 750.)), Rect::from_min_max(pos2(20., 710.), pos2(200., 750.)), Rect::from_min_max(pos2(250., 600.), pos2(418., 760.))] {
-            let (bar, list) = place(room, bubble, BAR, grid);
-            assert!(inside(room, bar) && inside(room, list) && !bar.intersects(list), "{bubble:?}: {bar:?} {list:?}");
+        let room = bubble(16., 100., 420., 760.);
+        let items = [Action::Reply, Action::Thread, Action::Copy, Action::Edit, Action::Delete].map(|a| (a, false));
+        let (menu, grid) = heights(true, &items, 0, ROW, CELL, 8., PICKER_HEIGHT);
+        for b in [bubble(250., 710., 418., 750.), bubble(20., 710., 200., 750.), bubble(250., 600., 418., 760.)] {
+            let (block, dy) = phone_block(room, b, W, menu.max(grid), H_MIN);
+            assert!(room.contains_rect(block) && block.height() >= grid.max(menu), "{b:?}: {block:?}");
+            assert!(b.bottom() - dy + GAP <= block.top() + 0.001);
         }
     }
 
@@ -1004,30 +1137,35 @@ mod tests {
     }
 
     /// What one frame of the stand-in menu showed and did.
-    struct Out { pill: Rect, list: Rect, timeline_clicked: bool, closed: bool, closed_by_old_rule: bool }
+    struct Out { card: Rect, timeline_clicked: bool, closed: bool }
 
-    /// Draws the right-click menu through `desktop_menu`, the function `message_menu` uses (stand-in cards), over a clickable background,
-    /// with the close rule `desktop_menu` returns; `closed_by_old_rule` is the rule before the fix (`area.response.contains_pointer()`).
-    fn frame(ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>, at: Pos2) -> Out {
-        frame_with(ctx, size, events, at, 0.)
-    }
+    const ITEMS: [(Action, bool); 2] = [(Action::Reply, false), (Action::Delete, false)];
 
-    /// `frame` with the entries card `list_h` tall at least (the real one is about 200 pt, the stand-in has no entries).
-    fn frame_with(ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>, at: Pos2, list_h: f32) -> Out {
+    /// Draws the right-click menu the way `message_menu` does (the same `desktop_size`, `desktop_block`, `desktop_menu` and `block`), over a
+    /// clickable background, with the same close rule (`pressed_outside`). It opens at `click`, on a message that is a point there.
+    fn frame(ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>, click: Pos2) -> Out {
         let t = matrix_desktop::Theme::Dark.tokens();
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
-        let mut out = Out { pill: Rect::NOTHING, list: Rect::NOTHING, timeline_clicked: false, closed: false, closed_by_old_rule: false };
+        let mut out = Out { card: Rect::NOTHING, timeline_clicked: false, closed: false };
         let mut full = ctx.run_ui(input, |ui| {
             out.timeline_clicked = ui.interact(ui.max_rect(), egui::Id::new("timeline"), Sense::click()).clicked();
             let ctx = ui.ctx().clone();
-            let (rects, area, outside) = desktop_menu(&ctx, at, |ui, rects| {
-                let card = egui::Frame::menu(ui.style());
-                rects.push(card.show(ui, |ui| reaction_rows(ui, &|_| false, &t)).response.rect);
-                rects.push(card.show(ui, |ui| { ui.set_width(200.); ui.set_min_height(list_h); }).response.rect);
+            let frame = egui::Frame::menu(&ctx.global_style()).fill(rgb(t.surface));
+            let (inner, reserved) = desktop_size(&ctx, &frame, true, &ITEMS, 0);
+            let window = ctx.content_rect().shrink(8.);
+            let at = desktop_block(window, window, Rect::from_center_size(click, Vec2::ZERO), click, reserved.x, reserved.y);
+            let (cards, _, outside) = desktop_menu(&ctx, at, |ui, cards| {
+                cards.push(frame.show(ui, |ui| {
+                    ui.set_width(inner);
+                    let content = Content { react: true, grid: more_open(ui.ctx()), own: &|_| false, items: &ITEMS, readers: &[], avatars: &Default::default(), scroll: false, cell: quick_side(ui.ctx()), row: row_height(), gap: QUICK_GAP, picker: desktop_picker(ui.ctx(), quick_side(ui.ctx())) };
+                    if let Some(Pick::Picker) = block(ui, &content, &t) {
+                        let open = more_open(ui.ctx());
+                        ui.data_mut(|d| d.insert_temp(egui::Id::new(MORE_ID), !open));
+                    }
+                }).response.rect);
             });
             out.closed = outside;
-            out.closed_by_old_rule = ctx.input(|i| i.pointer.any_pressed()) && !area.contains_pointer();
-            (out.pill, out.list) = (rects[0], rects[1]);
+            out.card = cards[0];
         });
         full.textures_delta.clear();
         out
@@ -1045,13 +1183,19 @@ mod tests {
         (ctx, last)
     }
 
+    /// The frame's margin (`Frame::menu`): the first cell starts that far inside the card.
+    fn inset() -> f32 { egui::Frame::menu(&egui::Style::default()).total_margin().left }
+
+    /// Where the arrow (last cell of the row) and the first emoji are.
+    fn arrow(card: Rect) -> Pos2 {
+        let side = quick_side_for_test();
+        pos2(card.right() - inset() - (card.width() - 2. * inset() - 6. * QUICK_GAP) / 14., card.top() + inset() + side / 2.)
+    }
+    fn first_emoji(card: Rect) -> Pos2 { pos2(card.left() + inset() + (card.width() - 2. * inset() - 6. * QUICK_GAP) / 14., card.top() + inset() + quick_side_for_test() / 2.) }
+
     fn quick_side_for_test() -> f32 {
         crate::metrics::button().max(38.)
     }
-
-    /// Where the chevron (last cell of the pill) and the first emoji are; 8 is the pill's inner margin (`Frame::menu`).
-    fn arrow(pill: Rect) -> Pos2 { pos2(pill.right() - 8. - quick_side_for_test() / 2., pill.top() + 8. + quick_side_for_test() / 2.) }
-    fn first_emoji(pill: Rect) -> Pos2 { pos2(pill.left() + 8. + quick_side_for_test() / 2., pill.top() + 8. + quick_side_for_test() / 2.) }
 
     /// Clicks `target`; returns (menu closed on the press, timeline reached by press or release).
     fn click(ctx: &egui::Context, size: Vec2, at: Pos2, target: Pos2) -> (bool, bool) {
@@ -1062,102 +1206,71 @@ mod tests {
     }
 
     #[test]
-    fn the_reaction_pill_stays_clickable_and_blocks_the_timeline_at_every_edge() {
+    fn the_block_stays_clickable_and_blocks_the_timeline_at_every_edge() {
         let size = vec2(400., 600.);
         for at in [pos2(20., 300.), pos2(380., 300.), pos2(5., 300.), pos2(200., 3.), pos2(200., 595.), pos2(380., 595.)] {
-            let (ctx, Out { pill, list, .. }) = open_at(size, at);
-            assert!(Rect::from_min_size(Pos2::ZERO, size).shrink(8.).contains_rect(pill.union(list)), "8 pt margin at {at:?}: {pill:?} {list:?}");
-            // The arrow, an emoji, and the strip of the pill margin above the cells.
-            for target in [arrow(pill), first_emoji(pill), pos2(pill.center().x, pill.top() + 1.)] {
-                assert!(in_menu(&[pill, list], target), "{target:?} outside the menu at {at:?}");
+            let (ctx, Out { card, .. }) = open_at(size, at);
+            assert!(Rect::from_min_size(Pos2::ZERO, size).shrink(8.).contains_rect(card), "8 pt margin at {at:?}: {card:?}");
+            // The arrow, an emoji, and the strip of the card margin above the cells.
+            for target in [arrow(card), first_emoji(card), pos2(card.center().x, card.top() + 1.)] {
+                assert!(in_menu(&[card], target), "{target:?} outside the menu at {at:?}");
                 let (closed, reached) = click(&ctx, size, at, target);
                 assert!(!closed && !reached, "the click on {target:?} closed the menu ({closed}) or reached the timeline ({reached}) at {at:?}");
             }
-            // The gap between the cards neither closes the menu nor reaches the timeline.
-            let gap = pos2(pill.center().x, (pill.bottom() + list.top()) / 2.);
-            let (closed, reached) = click(&ctx, size, at, gap);
-            assert!(!closed && !reached, "the click in the gap {gap:?} closed the menu ({closed}) or reached the timeline ({reached}) at {at:?}");
         }
     }
 
     #[test]
-    fn a_press_in_the_gap_between_the_cards_keeps_the_menu() {
-        let size = vec2(400., 600.);
-        for at in [pos2(20., 300.), pos2(380., 300.)] {
-            let (ctx, Out { pill, list, .. }) = open_at(size, at);
-            let gap = pos2(pill.center().x, (pill.bottom() + list.top()) / 2.);
-            assert!(!click(&ctx, size, at, gap).0, "the press in the gap {gap:?} closed the menu at {at:?}");
-        }
-    }
-
-    #[test]
-    fn the_arrow_at_the_right_edge_opens_the_grid_and_keeps_the_menu() {
+    fn the_arrow_at_the_right_edge_opens_the_grid_in_place_and_keeps_the_menu() {
         let size = vec2(400., 600.);
         let at = pos2(390., 300.);
-        let (ctx, Out { pill, .. }) = open_at(size, at);
+        let (ctx, Out { card, .. }) = open_at(size, at);
         assert!(!more_open(&ctx));
-        let (closed, reached) = click(&ctx, size, at, arrow(pill));
+        let (closed, reached) = click(&ctx, size, at, arrow(card));
         assert!(!closed && !reached, "arrow click: closed {closed}, reached the timeline {reached}");
         assert!(more_open(&ctx), "the grid did not open");
         let mut grown = frame(&ctx, size, vec![], at);
         for _ in 0..5 { grown = frame(&ctx, size, vec![], at); }
-        assert!(grown.pill.height() > pill.height() * 2., "the pill did not grow into the grid: {pill:?} -> {:?}", grown.pill);
-        assert!(Rect::from_min_size(Pos2::ZERO, size).shrink(8.).contains_rect(grown.pill.union(grown.list)), "the open grid leaves the window: {:?}", grown.pill);
-        // The grid is part of the pill: a second click on the chevron folds it back, still not closing the menu.
-        // The open grid is wider than the quick row: the chevron stays on the row, at the same offset from the pill's left edge.
-        let chevron = pos2(grown.pill.left() + (arrow(pill).x - pill.left()), arrow(pill).y - pill.top() + grown.pill.top());
-        let (closed, reached) = click(&ctx, size, at, chevron);
+        assert_eq!((grown.card.min, grown.card.width()), (card.min, card.width()), "the grid moved or widened the block: {card:?} -> {:?}", grown.card);
+        assert!(Rect::from_min_size(Pos2::ZERO, size).shrink(8.).contains_rect(grown.card), "the open grid leaves the window: {:?}", grown.card);
+        // A second click on the arrow folds the grid back, still not closing the menu.
+        let (closed, reached) = click(&ctx, size, at, arrow(grown.card));
         assert!(!closed && !reached && !more_open(&ctx), "second arrow click: closed {closed}, reached {reached}, open {}", more_open(&ctx));
     }
 
     #[test]
-    fn a_press_really_outside_closes_the_menu_and_one_beside_the_narrow_list_too() {
+    fn a_press_really_outside_closes_the_menu() {
         let size = vec2(400., 600.);
         let at = pos2(390., 300.);
-        let (ctx, Out { pill, list, .. }) = open_at(size, at);
-        assert!(pill.right() > list.right() + 20., "the stand-in list must be narrower than the pill: {pill:?} {list:?}");
-        for far in [pos2(2., 2.), pos2(pill.left() - 5., pill.center().y), pos2(pill.center().x, pill.top() - 5.), pos2(pill.center().x, list.bottom() + 5.), pos2(pill.right() - 5., list.center().y)] {
-            assert!(!in_menu(&[pill, list], far), "{far:?} is inside");
+        let (ctx, Out { card, .. }) = open_at(size, at);
+        for far in [pos2(2., 2.), pos2(card.left() - 5., card.center().y), pos2(card.center().x, card.top() - 5.), pos2(card.center().x, card.bottom() + 5.)] {
+            assert!(!in_menu(&[card], far), "{far:?} is inside");
             assert!(click(&ctx, size, at, far).0, "the press at {far:?} did not close the menu");
         }
     }
 
-    #[test]
-    fn the_old_rule_misses_the_arrow_of_a_pushed_menu_but_not_a_menu_that_was_not_pushed() {
-        let size = vec2(400., 600.);
-        for (at, pushed) in [(pos2(390., 300.), true), (pos2(20., 300.), false)] {
-            let (ctx, Out { pill, .. }) = open_at(size, at);
-            frame(&ctx, size, vec![egui::Event::PointerMoved(arrow(pill))], at);
-            let down = frame(&ctx, size, vec![press(arrow(pill), true)], at);
-            assert!(!down.closed, "the fixed rule must keep the menu at {at:?}");
-            // Canary for the premise of the fix: if egui stops shifting the hit-test rect, the extra block and `in_menu` can go.
-            assert_eq!(down.closed_by_old_rule, pushed, "old rule at {at:?}");
-        }
-    }
-
-    /// The grid opened from the chevron of a menu at the bottom edge, the right edge and the bottom right corner of a 1280x800 window:
-    /// the press is not an outside press (the area is pushed up, so `Response::contains_pointer` still sees the rect before the push),
-    /// the grid opens and the cards end up inside the window.
+    /// The grid opened from the arrow of a menu at the bottom edge, the right edge and the bottom right corner of a 1280x800 window: the block is
+    /// placed for the taller of entries and grid, so the arrow neither closes the menu nor moves it, and both states end inside the window.
     #[test]
     fn the_arrow_opens_the_grid_inside_the_window_at_the_bottom_and_the_corner() {
         let size = vec2(1280., 800.);
         let window = Rect::from_min_size(Pos2::ZERO, size).shrink(8.);
         for at in [pos2(600., 480.), pos2(600., 722.), pos2(600., 795.), pos2(1270., 400.), pos2(1270., 722.), pos2(1275., 795.)] {
             let ctx = egui::Context::default();
-            let run = |events: Vec<egui::Event>| frame_with(&ctx, size, events, at, 200.);
+            let run = |events: Vec<egui::Event>| frame(&ctx, size, events, at);
             let mut o = run(vec![]);
             for _ in 0..3 { o = run(vec![]); }
-            assert!(window.expand(0.5).contains_rect(o.pill.union(o.list)), "closed menu leaves the window at {at:?}: {:?} {:?}", o.pill, o.list);
-            let pushed = o.pill.min != at;
-            run(vec![egui::Event::PointerMoved(arrow(o.pill))]);
-            let down = run(vec![press(arrow(o.pill), true)]);
-            let up = run(vec![press(arrow(o.pill), false)]);
+            let closed_card = o.card;
+            assert!(window.expand(0.5).contains_rect(closed_card), "closed menu leaves the window at {at:?}: {closed_card:?}");
+            run(vec![egui::Event::PointerMoved(arrow(closed_card))]);
+            let down = run(vec![press(arrow(closed_card), true)]);
+            let up = run(vec![press(arrow(closed_card), false)]);
             assert!(!down.closed && !up.closed && !down.timeline_clicked && !up.timeline_clicked, "the arrow click closed the menu or reached the timeline at {at:?}");
-            assert_eq!(down.closed_by_old_rule, pushed, "old rule at {at:?}: it misses the arrow exactly when the menu was pushed");
             assert!(more_open(&ctx), "the grid did not open at {at:?}");
             for _ in 0..5 { o = run(vec![]); }
-            assert!(o.pill.height() > 150., "the pill did not grow into the grid at {at:?}: {:?}", o.pill);
-            assert!(window.expand(0.5).contains_rect(o.pill.union(o.list)), "the open grid leaves the window at {at:?}: {:?} {:?}", o.pill, o.list);
+            assert!(o.card.height() > closed_card.height(), "the card did not grow into the grid at {at:?}: {:?} (was {closed_card:?}, open {})", o.card, more_open(&ctx));
+            assert_eq!(o.card.min, closed_card.min, "the grid moved the block at {at:?}");
+            assert!(window.expand(0.5).contains_rect(o.card), "the open grid leaves the window at {at:?}: {:?}", o.card);
         }
     }
 
@@ -1170,12 +1283,11 @@ mod tests {
                 let mut o = frame(&ctx, size, vec![], at);
                 for _ in 0..10 { o = frame(&ctx, size, vec![], at); }
                 let window = Rect::from_min_size(Pos2::ZERO, size).shrink(8.);
-                // 0.5 pt of slack: with the grid open the list ends 0.2 pt under the margin; that comes from egui rounding `AreaState::rect()` (`round_ui`), not from our code, and is not visible.
-                // A window shorter than the open grid cannot hold it; then the pill must still start inside.
-                assert!(window.contains(o.pill.left_top()) && o.pill.right() <= window.right() + 0.5, "pill {:?} leaves {window:?} at {at:?}", o.pill);
-                if o.pill.union(o.list).height() <= window.height() { assert!(window.expand(0.5).contains_rect(o.pill.union(o.list)), "{:?} {:?} leave {window:?} at {at:?} in {size:?}", o.pill, o.list); }
-                let (closed, reached) = click(&ctx, size, at, arrow(o.pill));
-                assert!(!closed && !reached || !window.contains(arrow(o.pill)), "arrow click at {at:?} in {size:?}: closed {closed}, reached {reached}");
+                // A window shorter than the open grid cannot hold it; then the card must still start inside.
+                assert!(window.contains(o.card.left_top()) && o.card.right() <= window.right() + 0.5, "card {:?} leaves {window:?} at {at:?}", o.card);
+                if o.card.height() <= window.height() { assert!(window.expand(0.5).contains_rect(o.card), "{:?} leaves {window:?} at {at:?} in {size:?}", o.card); }
+                let (closed, reached) = click(&ctx, size, at, arrow(o.card));
+                assert!(!closed && !reached || !window.contains(arrow(o.card)), "arrow click at {at:?} in {size:?}: closed {closed}, reached {reached}");
             }
         }
     }
@@ -1187,11 +1299,11 @@ mod tests {
     }
 
     #[test]
-    fn a_press_is_in_the_menu_when_it_is_in_a_card() {
-        let (pill, list) = (Rect::from_min_max(pos2(100., 300.), pos2(392., 352.)), Rect::from_min_max(pos2(100., 358.), pos2(314., 400.)));
-        assert!(in_menu(&[pill, list], pos2(380., 326.)), "the pill sticks out to the right of the list");
-        assert!(!in_menu(&[pill, list], pos2(380., 380.)), "the corner beside the narrower list is not the menu");
-        assert_eq!(hull(&[pill, list]), Rect::from_min_max(pos2(100., 300.), pos2(392., 400.)));
+    fn a_press_is_in_the_menu_when_it_is_in_the_card() {
+        let card = Rect::from_min_max(pos2(100., 300.), pos2(392., 400.));
+        assert!(in_menu(&[card], pos2(380., 380.)));
+        assert!(!in_menu(&[card], pos2(395., 380.)));
+        assert_eq!(hull(&[card]), card);
     }
 
     #[test]
@@ -1205,12 +1317,5 @@ mod tests {
             frame(&ctx, size, vec![tab.clone()], at);
             assert_ne!(ctx.memory(|m| m.focused()), Some(block), "Tab stopped on the blocking widget");
         }
-    }
-
-    #[test]
-    fn a_press_in_the_gap_counts_as_inside_but_not_beside_the_narrow_card() {
-        let (pill, list) = (Rect::from_min_max(pos2(100., 300.), pos2(392., 352.)), Rect::from_min_max(pos2(100., 358.), pos2(314., 400.)));
-        assert!(in_menu(&[pill, list], pos2(200., 355.)));
-        assert!(!in_menu(&[pill, list], pos2(380., 355.)), "beside the narrower list, in the gap row");
     }
 }

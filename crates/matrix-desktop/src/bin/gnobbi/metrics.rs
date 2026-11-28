@@ -201,7 +201,10 @@ mod tests {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
-                crate::touch_menu::reaction_rows(ui, &|_| false, &t);
+                let (gap, side) = (crate::touch_menu::QUICK_GAP, crate::touch_menu::quick_side(ui.ctx()));
+                ui.set_width(7. * side + 6. * gap);
+                let content = crate::touch_menu::Content { react: true, grid: expanded, own: &|_| false, items: &[], readers: &[], avatars: &Default::default(), scroll: false, cell: side, row: 36., gap, picker: crate::touch_menu::PICKER_HEIGHT };
+                crate::touch_menu::block(ui, &content, &t);
                 bottom = Some(ui.min_rect());
                 ui.button("Reply");
             });
@@ -216,14 +219,14 @@ mod tests {
         let gap = crate::touch_menu::QUICK_GAP;
         let ctx = crate::icons::test_context();
         let mut side = 0.;
-        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| side = crate::touch_menu::quick_side(ui));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| side = crate::touch_menu::quick_side(ui.ctx()));
         out.textures_delta.clear();
         // first quick emoji, the expand button (last cell of the row), the first group tab of the picker once expanded, the plain entry under the grid
         let (_, closed) = menu_cursor(egui::pos2(0., 0.), false, 1.);
         let row_y = side / 2. + 8.;
         assert_eq!(menu_cursor(egui::pos2(side / 2. + 8., row_y), false, 1.).0, egui::CursorIcon::PointingHand);
         assert_eq!(menu_cursor(egui::pos2(8. + 6. * (side + gap) + side / 2., row_y), false, 1.).0, egui::CursorIcon::PointingHand);
-        let tab_y = 90.; // measured: under the quick row, the search field, then the tabs
+        let tab_y = 97.; // measured: under the quick row and the line, the search field, then the tabs
         assert_eq!(menu_cursor(egui::pos2(8. + 8. + 18., tab_y), true, 1.).0, egui::CursorIcon::PointingHand);
         let below = closed.unwrap().bottom() + 12.;
         assert_eq!(menu_cursor(egui::pos2(20., below), false, 1.).0, egui::CursorIcon::PointingHand);

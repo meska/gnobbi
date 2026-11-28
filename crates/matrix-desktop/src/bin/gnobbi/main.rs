@@ -2271,12 +2271,14 @@ impl App {
                     Some(lift) => {
                         lift.rect = acts.lift_rect.unwrap_or(lift.rect);
                         lift.view = acts.view.unwrap_or(lift.view);
+                        if lift.desktop { (menu, save, thread) } else {
                         (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
                         acts.open_file = None;
                         acts.fetch = None;
                         acts.cancel_transfer = false;
                         acts.react = Default::default();
                         (None, None, None)
+                        }
                     }
                     None => (menu, save, thread),
                 };
@@ -2288,9 +2290,11 @@ impl App {
                     s.open_menu(id.clone(), pos);
                     // A long press: lift the bubble; whatever the finger was dragging lets go.
                     if let (Some(rect), Some(view), true) = (acts.held, acts.view, s.ops.selection() == Some(&id)) {
-                        s.lift = Some(touch_menu::Lift::new(id, rect, view));
-                        ui.ctx().stop_dragging();
-                        mobile::haptic_tick();
+                        s.lift = Some(touch_menu::Lift::new(id, rect, view, acts.by_click));
+                        if !acts.by_click {
+                            ui.ctx().stop_dragging();
+                            mobile::haptic_tick();
+                        }
                     }
                 }
                 if let Some((id, name)) = save {
@@ -2703,55 +2707,62 @@ fn quick_hits(index: &matrix_desktop::quick_search::Index, term: &str) -> Vec<ma
 }
 
 /// Right-click menu: only what the engine says the user may do with the message (a long press shows the same entries in `touch_menu`).
+/// One card: the reactions as its first row, then the entries or the emoji grid. It opens at the height of the click, next to the bubble
+/// (`touch_menu::desktop_block`), and keeps that place whatever it shows.
 fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
-    if s.lift.is_some() { return; }
+    if s.lift.as_ref().is_some_and(|l| !l.desktop) { return; }
     let Some(pos) = s.menu else { return };
     let fresh = std::mem::take(&mut s.menu_fresh);
     if fresh {
         ctx.data_mut(|d| {
             d.remove_temp::<bool>(egui::Id::new(touch_menu::MORE_ID));
+            d.remove_temp::<egui::Pos2>(touch_menu::origin_id());
             d.insert_temp(touch_menu::hull_id(), egui::Rect::NOTHING);
         });
     }
     let entries = touch_menu::entries(s);
     let readers = touch_menu::readers(s);
-    let mut react: Option<&'static str> = None;
+    let mut pick = None;
     let own = |key: &str| s.reacted(key);
-    let mut picked = None;
-    // Two cards with the look of the room list's menu: the reactions as a pill, the entries under it. Opens at the click, pushed back inside the window.
-    let (cards, _, outside) = touch_menu::desktop_menu(ctx, pos, |ui, cards| {
-        let card = egui::Frame::menu(ui.style()).fill(rgb(t.surface));
-        // Both shadows go under both cards: the second one's would darken the first.
-        let shadows = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
-        let cast = |ui: &egui::Ui, n: usize, rect: egui::Rect, radius: CornerRadius| ui.painter().set(shadows[n], card.shadow.as_shape(rect, radius));
-        let card = card.shadow(egui::Shadow::NONE);
-        let Some((p, items)) = &entries else {
-            cards.push(card.show(ui, |ui| ui.spinner()).response.rect);
+    let frame = egui::Frame::menu(&ctx.global_style()).fill(rgb(t.surface));
+    // Where it opens, once the engine has answered (its size is known then): the bubble and the window as they were.
+    let size = entries.as_ref().map(|(p, items)| touch_menu::desktop_size(ctx, &frame, p.react, items, readers.len()));
+    let at = match (&size, ctx.data(|d| d.get_temp::<egui::Pos2>(touch_menu::origin_id()))) {
+        (_, Some(at)) => at,
+        (Some((_, size)), None) => {
+            let window = ctx.content_rect().shrink(8.);
+            let (bubble, view) = s.lift.as_ref().map_or((egui::Rect::from_center_size(pos, egui::Vec2::ZERO), window), |l| (l.rect, l.view));
+            let view = egui::Rect::from_x_y_ranges(view.x_range(), window.y_range()).shrink2(egui::vec2(8., 0.));
+            let at = touch_menu::desktop_block(window, view, bubble, pos, size.x, size.y);
+            ctx.data_mut(|d| d.insert_temp(touch_menu::origin_id(), at));
+            at
+        }
+        (None, None) => pos,
+    };
+    let (cards, _, outside) = touch_menu::desktop_menu(ctx, at, |ui, cards| {
+        let (Some((p, items)), Some((inner, _))) = (&entries, size) else {
+            cards.push(frame.show(ui, |ui| ui.spinner()).response.rect);
             return;
         };
-        if p.react {
-            let radius = CornerRadius::same(if touch_menu::more_open(ui.ctx()) { 16 } else { 28 });
-            let pill = card.corner_radius(radius).show(ui, |ui| react = touch_menu::reaction_rows(ui, &own, t));
-            cast(ui, 0, pill.response.rect, radius);
-            cards.push(pill.response.rect);
+        if !p.react && items.is_empty() && readers.is_empty() {
+            cards.push(frame.show(ui, |ui| ui.label("—")).response.rect);
+            return;
         }
-        if !items.is_empty() || !readers.is_empty() {
-            let list = card.show(ui, |ui| {
-                ui.set_width(touch_menu::width(ui, items));
-                picked = touch_menu::body(ui, items, &readers, &s.avatars, touch_menu::row_height(), t);
-            });
-            cast(ui, 1, list.response.rect, card.corner_radius);
-            cards.push(list.response.rect);
-        } else if !p.react {
-            cards.push(card.show(ui, |ui| ui.label("—")).response.rect);
-        }
+        cards.push(frame.show(ui, |ui| {
+            ui.set_width(inner);
+            let content = touch_menu::Content { react: p.react, grid: touch_menu::more_open(ui.ctx()), own: &own, items, readers: &readers, avatars: &s.avatars, scroll: false, cell: touch_menu::quick_side(ui.ctx()), row: touch_menu::row_height(), gap: touch_menu::QUICK_GAP, picker: touch_menu::desktop_picker(ui.ctx(), touch_menu::quick_side(ui.ctx())) };
+            pick = touch_menu::block(ui, &content, t);
+        }).response.rect);
     });
-    match (picked, react) {
-        (Some(action), _) => touch_menu::apply(ctx, s, action),
-        (None, Some(key)) => s.react(key),
-        (None, None) => {
-            // The cards as drawn, not `area.response`: an area pushed inside the window keeps the rect it had before the push for hit-testing.
-            // A press in the gap between the cards counts as inside (`in_menu`).
+    match pick {
+        Some(touch_menu::Pick::Do(action)) => touch_menu::apply(ctx, s, action),
+        Some(touch_menu::Pick::React(key)) => s.react(key),
+        Some(touch_menu::Pick::Picker) => {
+            let open = touch_menu::more_open(ctx);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(touch_menu::MORE_ID), !open));
+        }
+        None => {
+            // The card as drawn, not `area.response`: an area pushed inside the window keeps the rect it had before the push for hit-testing.
             let outside = !fresh && outside;
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 s.close_menu();

@@ -65,6 +65,8 @@ pub struct Acts {
     pub lift_rect: Option<egui::Rect>,
     /// The bubble a long press opened the menu on (the menu `show` returns names the message).
     pub held: Option<egui::Rect>,
+    /// `held` came from a right click, not a long press.
+    pub by_click: bool,
     /// The viewport of the list.
     pub view: Option<egui::Rect>,
     /// Taps of this session on reaction pills not yet shown by the server (set by the app before drawing).
@@ -154,8 +156,9 @@ fn menu_at(ui: &egui::Ui, rect: egui::Rect, e: &DemoEvent, acts: &mut Acts) -> O
     }
     let click = right_click_on(ui, rect);
     let press = acts.press.filter(|p| rect.contains(*p) && ui.is_rect_visible(rect));
-    if press.is_some() {
+    if press.is_some() || click.is_some() {
         acts.held = Some(rect);
+        acts.by_click = press.is_none();
     }
     click.or(press)
 }
@@ -1557,11 +1560,17 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         if hooked {
             acts.lift = Some((e.id.clone(), 0.));
         }
-        let (opened, wants_save, wants_thread) = row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, history.day_separator(day_row).as_deref(), album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
+        // The lifted copy below stands in for the bubble (it may have risen): the original keeps its space and is not drawn, so there is no double under the scrim.
+        let lifted = acts.lift.as_ref().is_some_and(|(id, _)| *id == e.id);
+        let (opened, wants_save, wants_thread) = ui.scope(|ui| {
+            if lifted { ui.set_invisible(); }
+            row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, history.day_separator(day_row).as_deref(), album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t)
+        }).inner;
         #[cfg(debug_assertions)]
         let opened = if hooked {
             // GNOBBI_DEBUG_MENU_DESKTOP: the right-click menu at the bubble instead of the long-press one.
-            if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_MENU_DESKTOP").is_none() { acts.held = acts.lift_rect; }
+            acts.held = acts.lift_rect;
+            acts.by_click = matrix_desktop::hooks::var_os("GNOBBI_DEBUG_MENU_DESKTOP").is_some();
             acts.lift_rect.map(|r| r.center())
         } else { opened };
         // Touch menu: the same row once more on a layer above the dimmed chat, where the bubble already is (the menu scales that layer); taps go through it.
@@ -1569,6 +1578,8 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             let (style, line) = (ui.style().clone(), ui.max_rect());
             egui::Area::new(crate::touch_menu::lift_layer().id).order(egui::Order::Foreground).fixed_pos(egui::pos2(line.left(), rect.top())).constrain(false).interactable(false).show(ui.ctx(), |ui| {
             ui.set_style(style);
+            // Risen by the block's room: cut at the timeline's edge, where the original would have been.
+            if let Some(clip) = ui.ctx().data(|d| d.get_temp::<Option<egui::Rect>>(crate::touch_menu::lift_clip_id())).flatten() { ui.set_clip_rect(clip.intersect(ui.clip_rect())); }
             ui.set_min_width(line.width());
             ui.set_max_width(line.width());
             let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };

@@ -183,7 +183,7 @@ fn back_closes_the_topmost_thing_first() {
     let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
     let target = ScopedTimelineId { scope, id: matrix_domain::TimelineId::Server(matrix_domain::EventId::new("$demo-1:fixture.invalid")) };
     let rect = egui::Rect::from_min_size(egui::pos2(50., 300.), egui::vec2(200., 40.));
-    s.lift = Some(crate::touch_menu::Lift::new(target, rect, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 700.))));
+    s.lift = Some(crate::touch_menu::Lift::new(target, rect, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 700.)), false));
     let back = |app: &mut App| phone_frame(&ctx, back_key(), |ui| app.back_swipe(ui, true));
     assert_eq!(back(&mut app), None);
     assert!(app.session.as_ref().unwrap().viewer.is_none() && app.session.as_ref().unwrap().lift.is_some() && panel_open(&ctx) && !app.list_open, "viewer closed, the rest stays");
