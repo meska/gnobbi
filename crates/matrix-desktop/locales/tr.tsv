@@ -634,7 +634,6 @@ menu	Bring All to Front	Tümünü öne getir
 @plural	{n} vote	{n} oy|{n} oy
 	Generate gnome	Cüce oluştur
 	Generate female gnome	Dişi cüce oluştur
-	Could not get the gnome. Try again later.	Cüce alınamadı. Daha sonra tekrar deneyin.
 # forward_picker
 	Forward to…	İlet…
 	Forward	İlet

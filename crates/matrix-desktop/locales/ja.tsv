@@ -633,7 +633,6 @@ menu	Bring All to Front	すべてを手前に移動
 @plural	{n} vote	{n}票
 	Generate gnome	ノームを生成
 	Generate female gnome	ノーム（女）を生成
-	Could not get the gnome. Try again later.	ノームを取得できませんでした。後でもう一度お試しください。
 # forward_picker
 	Forward to…	転送先…
 	Forward	転送

@@ -719,7 +719,6 @@ menu	Bring All to Front	Все окна — на передний план
 @plural	{n} vote	{n} голос|{n} голоса|{n} голосов
 	Generate gnome	Создать гнома
 	Generate female gnome	Создать гномиху
-	Could not get the gnome. Try again later.	Не удалось получить гнома. Попробуйте позже.
 # forward_picker
 	Forward to…	Переслать в…
 	Forward	Переслать

@@ -634,7 +634,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 @plural	{n} vote	{n} vote|{n} votes
 	Generate gnome	Générer un gnome
 	Generate female gnome	Générer une gnome
-	Could not get the gnome. Try again later.	Impossible d'obtenir le gnome. Réessayez plus tard.
 	Update	Mettre à jour
 	Updating…	Mise à jour…
 	Automatic updates	Mises à jour automatiques

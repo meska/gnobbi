@@ -634,7 +634,6 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 @plural	{n} vote	{n} صوت|{n} صوت|{n} صوتان|{n} أصوات|{n} صوتًا|{n} صوت
 	Generate gnome	إنشاء قزم
 	Generate female gnome	إنشاء قزمة
-	Could not get the gnome. Try again later.	تعذّر الحصول على القزم. حاول مرة أخرى لاحقًا.
 # forward_picker
 	Forward to…	إعادة توجيه إلى…
 	Forward	إعادة توجيه

@@ -633,7 +633,6 @@ menu	Bring All to Front	Všechna okna do popředí
 @plural	{n} vote	{n} hlas|{n} hlasy|{n} hlasů
 	Generate gnome	Vytvořit skřítka
 	Generate female gnome	Vytvořit skřítku
-	Could not get the gnome. Try again later.	Skřítka se nepodařilo získat. Zkuste to později.
 # forward_picker
 	Forward to…	Přeposlat do…
 	Forward	Přeposlat

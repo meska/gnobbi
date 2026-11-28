@@ -719,7 +719,6 @@ menu	Bring All to Front	Всички най-отпред
 @plural	{n} vote	{n} глас|{n} гласа
 	Generate gnome	Генерирай гном
 	Generate female gnome	Генерирай гномка
-	Could not get the gnome. Try again later.	Гномът не можа да бъде получен. Опитайте отново по-късно.
 # forward_picker
 	Forward to…	Препрати към…
 	Forward	Препрати

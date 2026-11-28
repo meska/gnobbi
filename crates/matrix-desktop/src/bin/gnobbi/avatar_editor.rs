@@ -235,37 +235,10 @@ pub fn render(picture: &RgbaImage, pose: &Pose, look: &Look, out: u32) -> RgbaIm
     result
 }
 
-/// Where the gnome pictures come from; the only place the address is written.
-const GNOME_BASE_URL: &str = "https://avatargen.gnobbi.chat";
-const GNOME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
-/// A 512 px PNG is far below this; the cap is counted while the bytes arrive.
-const GNOME_MAX_BYTES: usize = 2 * 1024 * 1024;
-
-/// The address of the gnome of `user_id`. Only the md5 of the id leaves the machine; `counter` 0 is the first gnome, each next press asks for another.
-pub fn gnome_url(user_id: &str, counter: u32, female: bool) -> String {
+/// The seed of the gnome of `user_id`: the md5 of the id (the server's seed too, so the gnome is the same); `counter` 0 is the first gnome, each next press makes another.
+pub fn gnome_seed(user_id: &str, counter: u32) -> String {
     let seed = if counter == 0 { user_id.to_owned() } else { format!("{user_id}{counter}") };
-    format!("{GNOME_BASE_URL}/v1/{:x}.png?size={OUT_SIDE}&g={}", md5::compute(seed), if female { 'f' } else { 'm' })
-}
-
-/// The bytes at `url`: GET with a timeout and a size cap, any answer but 200 is an error.
-fn fetch_gnome(url: &str) -> Result<Vec<u8>, &'static str> {
-    let failed = i18n::t("Could not get the gnome. Try again later.");
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| failed)?;
-    runtime.block_on(async {
-        let client = matrix_desktop::http::client_builder().user_agent("Gnobbi").timeout(GNOME_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build().map_err(|_| failed)?;
-        let mut resp = client.get(url).send().await.map_err(|_| failed)?;
-        if resp.status() != reqwest::StatusCode::OK {
-            return Err(failed);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| failed)? {
-            if body.len() + chunk.len() > GNOME_MAX_BYTES {
-                return Err(failed);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    })
+    format!("{:x}", md5::compute(seed))
 }
 
 /// Side of the pictures in the filter row.
@@ -339,10 +312,10 @@ impl Editor {
         })
     }
 
-    /// The gnome of `user_id` (see `gnome_url`), applied as it comes and shown only if it cannot be had: the card's «Genera gnomo».
+    /// The gnome of `user_id` (see `gnome_seed`), applied as it comes and shown only if it cannot be had: the card's «Genera gnomo».
     pub fn from_gnome(user_id: &str, counter: u32, female: bool, out: PathBuf, ctx: &egui::Context) -> Self {
-        let url = gnome_url(user_id, counter, female);
-        Self::gnome_with(out, ctx, move || fetch_gnome(&url).and_then(|bytes| matrix_engine::profile::decode_bytes(&bytes).map(|p| p.into_rgba8()).map_err(|_| "Could not get the gnome. Try again later.")))
+        let seed = gnome_seed(user_id, counter);
+        Self::gnome_with(out, ctx, move || matrix_desktop::gnome::render_gnome(&seed, female, OUT_SIDE).map_err(|_| "Could not prepare the photo."))
     }
 
     fn gnome_with(out: PathBuf, ctx: &egui::Context, picture: impl FnOnce() -> Result<RgbaImage, &'static str> + Send + 'static) -> Self {
@@ -928,42 +901,12 @@ mod tests {
     }
 
     #[test]
-    fn the_gnome_address_carries_only_the_lowercase_md5_of_the_id() {
+    fn the_gnome_seed_is_the_lowercase_md5_of_the_id() {
         // md5("a") = 0cc175b9c0f1b6a831c399e269772661; the counter form is compared with the plain form of the joined text.
-        let url = gnome_url("a", 0, false);
-        assert_eq!(url, format!("{GNOME_BASE_URL}/v1/0cc175b9c0f1b6a831c399e269772661.png?size=512&g=m"));
-        assert!(gnome_url("a", 0, true).ends_with("&g=f"));
-        assert!(!gnome_url("@marco:gnobbi.chat", 0, false).contains("marco"));
-        assert_ne!(gnome_url("a", 1, false), url);
-        assert_eq!(gnome_url("a", 1, false), gnome_url("a1", 0, false));
-    }
-
-    #[test]
-    fn a_failed_download_is_an_error_line_not_a_picture() {
-        let serve = |answer: &'static str| {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}/", listener.local_addr().unwrap());
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                if let Ok((mut c, _)) = listener.accept() {
-                    // Closing with unread request data can reset the connection before the answer is received.
-                    let (mut seen, mut b) = (Vec::new(), [0u8; 512]);
-                    while !seen.ends_with(b"\r\n\r\n") {
-                        match c.read(&mut b) {
-                            Ok(n) if n > 0 => seen.extend_from_slice(&b[..n]),
-                            _ => break,
-                        }
-                    }
-                    let _ = c.write_all(answer.as_bytes());
-                }
-            });
-            url
-        };
-        assert!(fetch_gnome(&serve("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")).is_err());
-        assert_eq!(fetch_gnome(&serve("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")), Ok(b"ok".to_vec()));
-        // Nobody listens: the connection is refused.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert!(fetch_gnome(&format!("http://{closed}/")).is_err());
+        assert_eq!(gnome_seed("a", 0), "0cc175b9c0f1b6a831c399e269772661");
+        assert!(!gnome_seed("@marco:gnobbi.chat", 0).contains("marco"));
+        assert_ne!(gnome_seed("a", 1), gnome_seed("a", 0));
+        assert_eq!(gnome_seed("a", 1), gnome_seed("a1", 0));
     }
 
     #[test]
@@ -1078,7 +1021,7 @@ mod tests {
     #[test]
     fn a_gnome_that_cannot_be_had_opens_the_window_with_the_error() {
         let ctx = crate::icons::test_context();
-        let mut ed = Editor::gnome_with(PathBuf::from("/nonexistent/x.png"), &ctx, || Err("Could not get the gnome. Try again later."));
+        let mut ed = Editor::gnome_with(PathBuf::from("/nonexistent/x.png"), &ctx, || Err("Could not prepare the photo."));
         for _ in 0..300 {
             ctx.run_ui(Default::default(), |ui| { ed.show(ui.ctx(), &matrix_desktop::LIGHT); }).textures_delta.clear();
             if ed.open { break; }

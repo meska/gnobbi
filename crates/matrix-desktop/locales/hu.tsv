@@ -634,7 +634,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 @plural	{n} vote	{n} szavazat|{n} szavazat
 	Generate gnome	Manó készítése
 	Generate female gnome	Mannó készítése
-	Could not get the gnome. Try again later.	Nem sikerült letölteni a manót. Próbáld újra később.
 # forward_picker
 	Forward to…	Továbbítás ide…
 	Forward	Továbbítás

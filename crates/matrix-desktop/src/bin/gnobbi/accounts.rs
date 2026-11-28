@@ -551,8 +551,6 @@ mod tests {
         assert_eq!(f.next_gnome(true), 0);
         assert_eq!(f.next_gnome(false), 3);
         assert_eq!(f.next_gnome(true), 1);
-        let (m, w) = (crate::avatar_editor::gnome_url("a", 0, false), crate::avatar_editor::gnome_url("a", 0, true));
-        assert!(m.ends_with("&g=m") && w.ends_with("&g=f") && m.replace("g=m", "g=f") == w);
     }
 
     /// One frame of the two gnome buttons in a wide window: (pressed gender, enabled [male, female], x-span of each button, x-span of every spinner).

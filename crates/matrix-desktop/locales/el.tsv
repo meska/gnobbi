@@ -719,7 +719,6 @@ menu	Bring All to Front	Όλα μπροστά
 @plural	{n} vote	{n} ψήφος|{n} ψήφοι
 	Generate gnome	Δημιουργία νάνου
 	Generate female gnome	Δημιουργία νάνας
-	Could not get the gnome. Try again later.	Δεν ήταν δυνατή η λήψη του νάνου. Δοκιμάστε ξανά αργότερα.
 # forward_picker
 	Forward to…	Προώθηση σε…
 	Forward	Προώθηση

@@ -719,7 +719,6 @@ menu	Bring All to Front	Lägg alla överst
 @plural	{n} vote	{n} röst|{n} röster
 	Generate gnome	Skapa tomte
 	Generate female gnome	Skapa tomtekvinna
-	Could not get the gnome. Try again later.	Det gick inte att hämta tomten. Försök igen senare.
 # forward_picker
 	Forward to…	Vidarebefordra till…
 	Forward	Vidarebefordra
