@@ -1542,8 +1542,8 @@ impl Session {
                 self.space_facts_for(scope.clone());
                 return Some(true);
             }
-            OperationResult::Forwarded { results } => {
-                if let Some(open) = &mut self.forward { open.done(results); }
+            OperationResult::Forwarded { scope, target, results } => {
+                if let Some(open) = &mut self.forward { open.done(scope, target, results); }
                 return Some(true);
             }
             OperationResult::SpaceChoices { scope, result } => {

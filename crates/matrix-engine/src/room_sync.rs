@@ -901,7 +901,10 @@ impl RoomListWorker {
                                 OperationCommand::Forward { scope, target, rooms } => {
                                     // Not awaited here: a re-upload downloads and uploads a whole file; search and the other commands go on.
                                     let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
-                                    joins.spawn(async move { OperationResult::Forwarded { results: crate::forward::forward_event(&client, &timelines, account, &scope, &target, &rooms).await } });
+                                    joins.spawn(async move {
+                                        let results = crate::forward::forward_event(&client, &timelines, account, &scope, &target, &rooms).await;
+                                        OperationResult::Forwarded { scope, target, results }
+                                    });
                                     continue;
                                 }
                                 OperationCommand::DeleteSpace { scope } => {
@@ -1637,7 +1640,7 @@ impl RoomSync {
             let unread = room.num_unread_notifications();
             let stamp = room.recency_stamp().map(u64::from);
             let (mut preview, last_event_ts) = row_preview(&latest, unread > 0 || room.is_marked_unread(), &mut self.activity_seen, &id, stamp, now_ms());
-            let forwarded = forwarded_latest(&room);
+            let forwarded = forwarded_latest(&room.latest_event());
             if let Some(text) = forwarded.as_ref().filter(|t| !t.is_empty()) {
                 preview = Some(text.clone());
             }
@@ -1805,11 +1808,32 @@ fn msgtype_preview(msgtype: &MessageType) -> String {
 
 /// The room's latest event when it is a forwarded message: its true text for the list (the SDK's typed value shows
 /// the fallback with the `matrix:` link), and that it is forwarded. `None` for any other latest event.
-pub(crate) fn forwarded_latest(room: &matrix_sdk::Room) -> Option<String> {
-    use matrix_sdk_base::latest_event::LatestEventValue;
-    let LatestEventValue::Remote(event) = room.latest_event() else { return None };
-    let content = event.raw().get_field::<serde_json::Value>("content").ok().flatten()?;
-    crate::forward::is_forwarded(&content).then(|| crate::forward::shown_message(&content).map(|m| msgtype_preview(&m)).unwrap_or_default())
+pub(crate) fn forwarded_latest(latest: &matrix_sdk_base::latest_event::LatestEventValue) -> Option<String> {
+    use matrix_sdk_base::latest_event::LatestEventValue::{LocalCannotBeSent, LocalHasBeenSent, LocalIsSending, Remote};
+    let content = match latest {
+        Remote(event) => event.raw().get_field::<serde_json::Value>("content").ok().flatten()?,
+        // A local echo (queued, sending, failed, sent and not echoed yet) holds the content as it was queued, mark included.
+        LocalIsSending(local) | LocalCannotBeSent(local) | LocalHasBeenSent { value: local, .. } => {
+            let (raw, kind) = local.content.clone().into_raw();
+            if kind != "m.room.message" {
+                return None;
+            }
+            serde_json::from_str(raw.json().get()).ok()?
+        }
+        _ => return None,
+    };
+    crate::forward::is_forwarded(&content).then(|| crate::forward::shown(&content).map(|s| shown_preview(&s)).unwrap_or_default())
+}
+
+/// `msgtype_preview` for the JSON of a shown message (a local echo's media has no source yet, so no typed content to read).
+fn shown_preview(shown: &serde_json::Value) -> String {
+    let text = |key: &str| shown.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
+    match text("msgtype") {
+        "m.image" => "Image".to_owned(),
+        "m.audio" if shown.get("org.matrix.msc3245.voice").is_some() => "Voice message".to_owned(),
+        _ if text("body").trim().is_empty() => "Message without text".to_owned(),
+        _ => text("body").to_owned(),
+    }
 }
 
 /// Timestamp (ms since epoch) of the latest event, text or not; None for no event or an invite
@@ -2239,13 +2263,17 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         let mut poll = None;
         let mut media = None;
         // The sender's own content: the typed one has lost the forward mark and its true text.
-        let own = matches!(content.kind, MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_))
-            .then(|| event.original_json().and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten()))
-            .flatten();
-        let forwarded = own.as_ref().is_some_and(crate::forward::is_forwarded);
+        let own = matches!(content.kind, MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_)).then(|| own_content(event)).flatten();
+        // The mark counts on the content the message shows now: after an edit, the edit's.
+        let edit = edit_content(event);
+        let marked = own.as_ref().map(|o| crate::forward::current(o, edit.as_ref()));
+        let forwarded = marked.is_some_and(crate::forward::is_forwarded);
         let body = match &content.kind {
             MsgLikeKind::Message(message) => {
-                let shown = own.as_ref().filter(|_| !message.is_edited()).and_then(crate::forward::shown_message);
+                let shown = marked.and_then(|m| match event.original_json() {
+                    Some(_) => crate::forward::shown_message(m),
+                    None => crate::forward::shown(m).and_then(|s| with_text(message.msgtype(), &s)),
+                });
                 let msgtype = shown.as_ref().unwrap_or(message.msgtype());
                 attachment_name = match msgtype {
                     MessageType::Image(m) => Some(crate::history::proposed_name(m.filename())),
@@ -2344,10 +2372,66 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
     out
 }
 
+fn raw_content(raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>) -> Option<serde_json::Value> {
+    raw.get_field("content").ok().flatten()
+}
+
+/// The sender's own content of a timeline item (the typed one has lost the forward mark). A local echo has no raw JSON: a
+/// forward this run queued is remembered by its transaction id.
+fn own_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
+    match event.original_json() {
+        Some(raw) => raw_content(raw),
+        None => event.transaction_id().and_then(|t| crate::forward::queued_content(t.as_str())),
+    }
+}
+
+/// The content of the latest edit of a timeline item.
+fn edit_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
+    event.latest_edit_json().and_then(raw_content)
+}
+
+/// The content of an event the event cache holds (never asks the server: this runs on every read of the timeline).
+async fn cached_content(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::EventId) -> Option<serde_json::Value> {
+    let (cache, _drop) = room.event_cache().await.ok()?;
+    raw_content(cache.find_event(id).await.ok()??.raw())
+}
+
+/// What the original of a reply or of a thread shows when it is a forwarded message: its true text on its own attachment.
+/// `fetched`: the text of a forwarded original the quote fetched itself. An edited original has no mark of its own to read.
+pub(crate) async fn forwarded_text(
+    room: &matrix_sdk::Room,
+    id: &matrix_sdk::ruma::EventId,
+    in_timeline: Option<&matrix_sdk_ui::timeline::EventTimelineItem>,
+    typed: &matrix_sdk_ui::timeline::Message,
+    fetched: Option<&serde_json::Value>,
+) -> Option<MessageType> {
+    let shown = match (in_timeline, fetched) {
+        (Some(item), _) => crate::forward::shown(crate::forward::current(&own_content(item)?, edit_content(item).as_ref())),
+        (None, _) if typed.is_edited() => None,
+        (None, Some(shown)) => Some(shown.clone()),
+        (None, None) => crate::forward::shown(&cached_content(room, id).await?),
+    }?;
+    with_text(typed.msgtype(), &shown)
+}
+
+/// `msgtype` with the text of `shown` (body and HTML): a local echo has the right attachment but the fallback as text.
+fn with_text(msgtype: &MessageType, shown: &serde_json::Value) -> Option<MessageType> {
+    let mut content = serde_json::to_value(matrix_sdk::ruma::events::room::message::RoomMessageEventContent::new(msgtype.clone())).ok()?;
+    let map = content.as_object_mut()?;
+    for key in ["body", "format", "formatted_body"] {
+        map.remove(key);
+        if let Some(v) = shown.get(key) {
+            map.insert(key.into(), v.clone());
+        }
+    }
+    serde_json::from_value::<matrix_sdk::ruma::events::room::message::RoomMessageEventContent>(content).ok().map(|c| c.msgtype)
+}
+
 /// Originals of replies, by the id of the original: asked (since), fetched, or failed (since).
 enum ReplyFetch {
     Asked(std::time::Instant),
-    Done(std::sync::Arc<matrix_sdk_ui::timeline::EmbeddedEvent>),
+    /// The quoted event, and the text it shows when it is a forwarded message.
+    Done(std::sync::Arc<matrix_sdk_ui::timeline::EmbeddedEvent>, Option<serde_json::Value>),
     Failed(std::time::Instant),
 }
 // shortcut: a fetched original is kept until restart (an edit of it shows after that); upgrade with a size cap if memory matters.
@@ -2369,7 +2453,7 @@ async fn reply_ref(
     use matrix_sdk_ui::timeline::{EmbeddedEvent, MsgLikeKind, TimelineDetails};
     let (detail, asked, cached) = match (&r.event, REPLY_FETCHED.lock().unwrap().get(&r.event_id)) {
         (TimelineDetails::Ready(_), _) => (ReplyDetail::Ready, None, None),
-        (_, Some(ReplyFetch::Done(e))) => (ReplyDetail::Ready, None, Some(e.clone())),
+        (_, Some(ReplyFetch::Done(e, shown))) => (ReplyDetail::Ready, None, Some((e.clone(), shown.clone()))),
         (_, Some(ReplyFetch::Asked(t))) => (ReplyDetail::Pending, Some(t.elapsed()), None),
         (_, Some(ReplyFetch::Failed(t))) => (ReplyDetail::Error, Some(t.elapsed()), None),
         (_, None) => (ReplyDetail::Unavailable, None, None),
@@ -2381,11 +2465,12 @@ async fn reply_ref(
         tokio::spawn(async move {
             let got = tokio::time::timeout(REPLY_FETCH_TIMEOUT, async {
                 let event = room.load_or_fetch_event(&target, None).await.ok()?;
-                timeline.make_replied_to(event).await.ok().flatten()
+                let shown = raw_content(event.raw()).and_then(|c| crate::forward::shown(&c));
+                Some((timeline.make_replied_to(event).await.ok().flatten()?, shown))
             })
             .await;
             let entry = match got {
-                Ok(Some(e)) => ReplyFetch::Done(std::sync::Arc::new(e)),
+                Ok(Some((e, shown))) => ReplyFetch::Done(std::sync::Arc::new(e), shown),
                 _ => ReplyFetch::Failed(std::time::Instant::now()),
             };
             REPLY_FETCHED.lock().unwrap().insert(target, entry);
@@ -2398,7 +2483,7 @@ async fn reply_ref(
             Some(&own)
         }
         (ReplySource::Detail, TimelineDetails::Ready(e)) => Some(e),
-        (ReplySource::Detail, _) => cached.as_deref(),
+        (ReplySource::Detail, _) => cached.as_ref().map(|(e, _)| &**e),
         _ => None,
     };
     let mut state = match source {
@@ -2409,8 +2494,10 @@ async fn reply_ref(
     if let Some(orig) = orig {
         let text = match orig.content.as_msglike().map(|m| &m.kind) {
             Some(MsgLikeKind::Message(m)) => {
-                let media = media_of(m.msgtype());
-                let body = if media.is_some() { caption_rich(room, m.msgtype(), false).await.0 } else { message_rich(room, m.msgtype(), false).await.0 };
+                let forwarded = forwarded_text(room, &r.event_id, in_timeline, m, cached.as_ref().and_then(|(_, s)| s.as_ref())).await;
+                let msgtype = forwarded.as_ref().unwrap_or(m.msgtype());
+                let media = media_of(msgtype);
+                let body = if media.is_some() { caption_rich(room, msgtype, false).await.0 } else { message_rich(room, msgtype, false).await.0 };
                 placeholder = media.is_some() && body.trim().is_empty();
                 Some(crate::history::quote_preview(&body, media.as_ref(), 80))
             }

@@ -618,3 +618,51 @@ mod row_preview_cases {
         }
     }
 }
+
+/// A forwarded message shows its true text in the room list from the first moment: from the local echo too (queued, sending,
+/// failed, sent and not echoed yet), whose typed content has lost the mark.
+#[test]
+fn forwarded_latest_reads_the_local_echo_and_the_remote_event() {
+    use matrix_sdk::{deserialized_responses::TimelineEvent, ruma::{MilliSecondsSinceUnixEpoch, events::AnySyncTimelineEvent, serde::Raw}, store::SerializableEventContent};
+    use matrix_sdk_base::latest_event::{LatestEventValue::{self, LocalCannotBeSent, LocalHasBeenSent, LocalIsSending, Remote}, LocalLatestEventValue};
+    let forwarded = |body: &str| crate::forward::build(
+        &crate::forward::Source { room_id: "!o:t", event_id: "$o", sender: "@bob:t", origin_server_ts: 1, event_type: "m.room.message", content: &serde_json::json!({"msgtype": "m.text", "body": body}), edit: None },
+        false,
+    );
+    let crate::forward::Forward::Send { content, .. } = forwarded("the real text").unwrap() else { panic!("send") };
+    assert!(content["body"].as_str().unwrap().starts_with("Forwarded from"), "the typed body is the fallback");
+    let local = || LocalLatestEventValue {
+        timestamp: MilliSecondsSinceUnixEpoch(1_u32.into()),
+        content: SerializableEventContent::from_raw(Raw::new(&content).unwrap().cast_unchecked(), "m.room.message".to_owned()),
+    };
+    for value in [LocalIsSending(local()), LocalCannotBeSent(local()), LocalHasBeenSent { event_id: matrix_sdk::ruma::event_id!("$x").to_owned(), value: local() }] {
+        assert_eq!(forwarded_latest(&value).as_deref(), Some("the real text"), "{value:?}");
+    }
+    let event = serde_json::json!({"type": "m.room.message", "event_id": "$x", "sender": "@a:t", "origin_server_ts": 1, "content": content});
+    let raw: Raw<AnySyncTimelineEvent> = Raw::new(&event).unwrap().cast_unchecked();
+    assert_eq!(forwarded_latest(&Remote(TimelineEvent::from_plaintext(raw))).as_deref(), Some("the real text"));
+    // A message typed by hand, no event, another kind of content: not forwarded.
+    let plain = LocalLatestEventValue { content: SerializableEventContent::from_raw(Raw::new(&serde_json::json!({"msgtype": "m.text", "body": "x"})).unwrap().cast_unchecked(), "m.room.message".to_owned()), ..local() };
+    assert_eq!(forwarded_latest(&LocalIsSending(plain)), None);
+    assert_eq!(forwarded_latest(&LatestEventValue::None), None);
+}
+
+/// The bubble of a local echo: the typed content has the right attachment but the fallback as text; the queued content
+/// gives the true one.
+#[test]
+fn a_local_echo_shows_the_true_text_on_its_own_attachment() {
+    let crate::forward::Forward::Send { content: sent, .. } = crate::forward::build(
+        &crate::forward::Source { room_id: "!o:t", event_id: "$o", sender: "@bob:t", origin_server_ts: 1, event_type: "m.room.message", content: &serde_json::json!({"msgtype": "m.text", "body": "the real text", "format": "org.matrix.custom.html", "formatted_body": "the <b>real</b> text"}), edit: None },
+        false,
+    ).unwrap() else { panic!("send") };
+    let typed = msgtype_of(sent.clone());
+    assert!(typed.body().starts_with("Forwarded from"));
+    let shown = crate::forward::shown(&sent).unwrap();
+    let MessageType::Text(text) = with_text(&typed, &shown).unwrap() else { panic!("text") };
+    assert_eq!((text.body.as_str(), text.formatted.map(|f| f.body)), ("the real text", Some("the <b>real</b> text".to_owned())));
+    // A picture: the source stays the echo's own, the caption is the true one.
+    let image = msgtype_of(serde_json::json!({"msgtype": "m.image", "body": "Forwarded from @bob:t - view original message: matrix:x\nlook", "filename": "a.png", "url": "mxc://t/own"}));
+    let shown = serde_json::json!({"msgtype": "m.image", "body": "look"});
+    let MessageType::Image(img) = with_text(&image, &shown).unwrap() else { panic!("image") };
+    assert_eq!((img.caption(), img.filename(), matches!(img.source, matrix_sdk::ruma::events::room::MediaSource::Plain(ref u) if u.as_str() == "mxc://t/own")), (Some("look"), "a.png", true));
+}

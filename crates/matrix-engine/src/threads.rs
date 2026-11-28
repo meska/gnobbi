@@ -326,24 +326,33 @@ pub(crate) async fn mark_main(room: &matrix_sdk::Room, timeline: &matrix_sdk_ui:
     room.send_single_receipt(kind, ReceiptThread::Main, id.to_owned()).await.map(|()| true)
 }
 
-fn body(event: &ThreadListItemEvent) -> Option<String> {
-    event.content.as_ref()?.as_message().map(|m| m.body().to_owned())
+/// The line of a thread's root or latest reply: a forwarded message shows its true text, not the fallback with the `matrix:` link.
+async fn body(room: &matrix_sdk::Room, event: &ThreadListItemEvent) -> Option<String> {
+    let typed = event.content.as_ref()?.as_message()?;
+    Some(match crate::room_sync::forwarded_text(room, &event.event_id, None, typed, None).await {
+        Some(shown) => shown.body().to_owned(),
+        None => typed.body().to_owned(),
+    })
 }
 
 pub(crate) async fn list(room: matrix_sdk::Room) -> Result<Vec<ThreadSummary>, HistoryError> {
     // shortcut: one page and no live updates; the list view subscribes to the service.
-    let service = ThreadListService::new(room);
+    let service = ThreadListService::new(room.clone());
     service.paginate().await.map_err(|_| HistoryError::Transport)?;
-    Ok(service
-        .items()
-        .iter()
-        .map(|i| ThreadSummary {
+    let mut out = Vec::new();
+    for i in service.items().iter() {
+        let latest_body = match &i.latest_event {
+            Some(e) => body(&room, e).await,
+            None => None,
+        };
+        out.push(ThreadSummary {
             root: EventId::new(i.root_event.event_id.as_str()),
             root_sender: i.root_event.sender.to_string(),
-            root_body: body(&i.root_event),
+            root_body: body(&room, &i.root_event).await,
             latest_sender: i.latest_event.as_ref().map(|e| e.sender.to_string()),
-            latest_body: i.latest_event.as_ref().and_then(body),
+            latest_body,
             num_replies: i.num_replies,
-        })
-        .collect())
+        });
+    }
+    Ok(out)
 }

@@ -69,6 +69,12 @@ fn excerpt_of(line: &str, term: &str) -> String {
     if skip > 0 { format!("…{body}") } else { body }
 }
 
+/// The text of a message as it reads: a forwarded message shows its true text, not the fallback with the `matrix:` link.
+fn text_of(content: &Value) -> Option<String> {
+    let shown = crate::forward::shown(content);
+    shown.as_ref().unwrap_or(content)["body"].as_str().map(str::to_owned)
+}
+
 fn hit_of(event: &Value, body: &str, term: &str, ts: u64) -> Option<MessageHit> {
     let line = one_line(body);
     let excerpt = excerpt_of(&line, term);
@@ -98,7 +104,7 @@ pub fn server_hits(results: &[Value], term: &str) -> Vec<MessageHit> {
     results
         .iter()
         .filter(|e| e["type"] == "m.room.message" && !is_edit(e))
-        .filter_map(|e| hit_of(e, e["content"]["body"].as_str()?, term, e["origin_server_ts"].as_u64()?))
+        .filter_map(|e| hit_of(e, &text_of(&e["content"])?, term, e["origin_server_ts"].as_u64()?))
         .filter(|h| seen.insert(h.event_id.clone()))
         .collect()
 }
@@ -116,12 +122,12 @@ pub fn local_hits(events: &[Value], term: &str) -> Vec<MessageHit> {
         .filter_map(|e| Some((e["event_id"].as_str()?, e["sender"].as_str()?)))
         .collect();
     // Newest edit per original, by the original's sender only (anything else is not an edit).
-    let mut edits: HashMap<&str, (u64, &str)> = HashMap::new();
+    let mut edits: HashMap<&str, (u64, String)> = HashMap::new();
     for e in events.iter().filter(|e| e["type"] == "m.room.message" && is_edit(e)) {
         let (Some(of), Some(ts), Some(body)) = (
             e["content"]["m.relates_to"]["event_id"].as_str(),
             e["origin_server_ts"].as_u64(),
-            e["content"]["m.new_content"]["body"].as_str(),
+            text_of(&e["content"]["m.new_content"]),
         ) else {
             continue;
         };
@@ -137,13 +143,13 @@ pub fn local_hits(events: &[Value], term: &str) -> Vec<MessageHit> {
         .filter(|e| e["unsigned"]["redacted_because"].is_null())
         .filter_map(|e| {
             let body = match edits.get(e["event_id"].as_str()?) {
-                Some((_, edited)) => edited,
-                None => e["content"]["body"].as_str()?,
+                Some((_, edited)) => edited.clone(),
+                None => text_of(&e["content"])?,
             };
-            if !has_all_words(&one_line(body), term) {
+            if !has_all_words(&one_line(&body), term) {
                 return None;
             }
-            hit_of(e, body, term, e["origin_server_ts"].as_u64()?)
+            hit_of(e, &body, term, e["origin_server_ts"].as_u64()?)
         })
         .filter(|h| seen.insert(h.event_id.clone()))
         .collect();

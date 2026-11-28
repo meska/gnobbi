@@ -230,17 +230,22 @@ pub struct Open {
     event: matrix_domain::EventId,
     picker: Picker,
     finished: bool,
+    /// The chats of the request in flight: the answer of an earlier one is not this picker's.
+    sent: Vec<String>,
     /// Key and name of every chat that can be chosen, whatever the search says: the error names the ones that failed.
     names: Vec<(String, String)>,
 }
 
 impl Open {
     pub fn new(scope: matrix_domain::RoomScope, event: matrix_domain::EventId) -> Self {
-        Self { scope, event, picker: Picker { query: String::new(), chats: Vec::new(), selected: Vec::new(), phase: Phase::Loading }, finished: false, names: Vec::new() }
+        Self { scope, event, picker: Picker { query: String::new(), chats: Vec::new(), selected: Vec::new(), phase: Phase::Loading }, finished: false, sent: Vec::new(), names: Vec::new() }
     }
 
     /// The engine's answer, one result per chat: the ones that took it leave the choice, the others stay ticked for a retry.
-    pub fn done(&mut self, results: &[(String, Result<(), matrix_engine::forward::ForwardError>)]) {
+    pub fn done(&mut self, scope: &matrix_domain::RoomScope, event: &matrix_domain::EventId, results: &[(String, Result<(), matrix_engine::forward::ForwardError>)]) {
+        if *scope != self.scope || *event != self.event || !results.iter().map(|(room, _)| room).eq(self.sent.iter()) {
+            return;
+        }
         self.picker.selected.retain(|key| results.iter().any(|(room, r)| room == key && r.is_err()));
         self.finished = self.picker.selected.is_empty();
         self.picker.phase = Phase::Failed(failure(&self.picker.selected, &self.names));
@@ -270,6 +275,7 @@ pub fn drive(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTok
         Some(Action::Cancel) => s.forward = None,
         Some(Action::Forward) => {
             open.picker.phase = Phase::Sending;
+            open.sent = open.picker.selected.clone();
             let (scope, event, rooms) = (open.scope.clone(), open.event.clone(), open.picker.selected.clone());
             s.forward_send(scope, event, rooms);
         }

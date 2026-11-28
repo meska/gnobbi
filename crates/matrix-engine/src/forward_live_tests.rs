@@ -315,7 +315,7 @@ fn disposable_forward_edge_cases_reply_thread_edit_location_sticker() {
             let timeline = timelines.get(&plain_room).await.expect("timeline");
             let rows = crate::room_sync::loaded(&plain_room, &timeline).await.rows;
             row_ok = rows.iter().any(|r| r.forwarded && r.body == "the reply text");
-            preview_ok = crate::room_sync::forwarded_latest(&plain_room).as_deref() == Some("the reply text");
+            preview_ok = crate::room_sync::forwarded_latest(&plain_room.latest_event()).as_deref() == Some("the reply text");
             if row_ok && preview_ok { break; }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }

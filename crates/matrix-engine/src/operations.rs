@@ -565,6 +565,8 @@ pub enum OperationResult {
     },
     /// One result per destination room, in the order asked; a message that is queued appears in that room's timeline as any sent one.
     Forwarded {
+        scope: RoomScope,
+        target: EventId,
         results: Vec<(String, Result<(), crate::forward::ForwardError>)>,
     },
     UserSearch {
