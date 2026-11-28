@@ -1,4 +1,4 @@
-//! «About Gnobbi» page, opened from the settings: app icon, name, version, build line, copyright, site link, licence.
+//! «About Gnobbi» page, opened from the settings: app icon, name, version, build line, copyright, site and GitHub links, licence.
 //! Only the look: the caller gives the values and opens the link.
 use crate::list::rgb;
 use eframe::egui::{self, RichText, Vec2};
@@ -13,6 +13,8 @@ pub struct Info<'a> {
     pub copyright: &'a str,
     /// The link as written on screen («gnobbi.chat»); the address is the caller's.
     pub site: &'a str,
+    /// The GitHub link's address; it is written on screen as «GitHub».
+    pub github: &'a str,
     pub license: &'a str,
 }
 
@@ -22,23 +24,24 @@ pub struct Out {
     pub closed: bool,
     pub back: bool,
     pub open_site: bool,
+    pub open_github: bool,
 }
 
 /// The page as a drawer beside the rail (`panel`), with «‹» back to the settings.
 pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &Info, t: &DesignTokens) -> Out {
-    let (mut back, mut open_site) = (false, false);
+    let (mut back, mut links) = (false, [false; 2]);
     let closed = crate::rail::drawer_back(ctx, panel, "about-drawer", i18n::t_ctx("menu", "About Gnobbi"), shown, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| open_site = body(ui, info, t).clicked());
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| links = body(ui, info, t).map(|r| r.clicked()));
             });
         });
     });
-    Out { closed, back, open_site }
+    Out { closed, back, open_site: links[0], open_github: links[1] }
 }
 
-/// The content alone, centred in the width it gets; the response is the site link's.
-pub fn body(ui: &mut egui::Ui, info: &Info, t: &DesignTokens) -> egui::Response {
+/// The content alone, centred in the width it gets; the responses are the site link's and the GitHub link's.
+pub fn body(ui: &mut egui::Ui, info: &Info, t: &DesignTokens) -> [egui::Response; 2] {
     let m = crate::metrics::get();
     let small = m.body - 1.; // as the settings section titles
     let id = egui::Id::new(format!("about-icon-{:?}", info.icon));
@@ -65,19 +68,23 @@ pub fn body(ui: &mut egui::Ui, info: &Info, t: &DesignTokens) -> egui::Response 
         }
     });
     ui.add_space(8.);
-    // The link: accent text in a target as tall as a settings row, lit the same way.
-    let site = ui.vertical_centered(|ui| {
-        let text = ui.painter().layout_no_wrap(info.site.to_owned(), egui::FontId::proportional(m.body), rgb(t.accent));
+    // The links: accent text in a target as tall as a settings row, lit the same way.
+    let link = |ui: &mut egui::Ui, label: &str| {
+        let text = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(m.body), rgb(t.accent));
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(text.size().x + 32., crate::metrics::button() + 8.), egui::Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         crate::rail::lit(ui, &resp, rect, 8., t);
         ui.painter().galley(rect.center() - text.size() / 2., text, rgb(t.accent));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, info.site));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, label));
+        resp
+    };
+    ui.vertical_centered(|ui| {
+        let site = link(ui, info.site);
+        let github = link(ui, "GitHub");
         ui.add_space(4.);
         ui.label(RichText::new(info.license).size(small).color(rgb(t.secondary)));
-        resp
-    }).inner;
-    site
+        [site, github]
+    }).inner
 }
 
 /// Test hook, debug builds only: GNOBBI_EGUI_VIEW=about shows the page alone on the sign-in screen, with sample values.
@@ -94,7 +101,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 
 #[cfg(any(debug_assertions, test))]
 fn sample() -> Info<'static> {
-    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", license: "MIT OR Apache-2.0" }
+    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" }
 }
 
 #[cfg(test)]
@@ -103,11 +110,11 @@ mod tests {
     use eframe::egui::{self, Event, Modifiers, PointerButton};
 
     /// Lays the page out in a `width` wide window, clicks the link; gives the link's rect and whether the click arrived.
-    fn run(width: f32, touch: bool) -> (egui::Rect, bool, f32) {
+    fn run(width: f32, touch: bool) -> (egui::Rect, bool, f32, egui::Rect) {
         crate::mobile::FORCE_TOUCH.set(touch);
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
-        let (mut link, mut clicked, mut bottom) = (egui::Rect::NOTHING, false, 0.);
+        let (mut link, mut clicked, mut bottom, mut github) = (egui::Rect::NOTHING, false, 0., egui::Rect::NOTHING);
         for step in 0..4 {
             let pos = link.center();
             let events = match step {
@@ -117,24 +124,26 @@ mod tests {
             };
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), events, ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
-                let r = super::body(ui, &super::sample(), &matrix_desktop::LIGHT);
+                let [r, g] = super::body(ui, &super::sample(), &matrix_desktop::LIGHT);
                 (link, bottom) = (r.rect, ui.min_rect().bottom());
                 clicked |= r.clicked();
+                github = g.rect;
             });
             output.textures_delta.clear();
         }
         crate::mobile::FORCE_TOUCH.set(false);
-        (link, clicked, bottom)
+        (link, clicked, bottom, github)
     }
 
     #[test]
     fn the_link_is_a_44pt_target_on_a_phone_and_the_page_fits_both_widths() {
-        let (link, clicked, bottom) = run(436., true);
+        let (link, clicked, bottom, github) = run(436., true);
         assert!(clicked);
-        assert!(link.height() >= 44., "{link:?}");
+        assert!(link.height() >= 44. && github.height() >= 44., "{link:?} {github:?}");
+        assert!(github.top() >= link.bottom() && github.left() >= 0. && github.right() <= 436., "GitHub below gnobbi.chat: {link:?} {github:?}");
         assert!(link.left() >= 0. && link.right() <= 436., "{link:?}");
         assert!(bottom < 800., "{bottom}");
-        let (link, clicked, _) = run(1280., false);
+        let (link, clicked, _, _) = run(1280., false);
         assert!(clicked);
         assert!(link.right() <= 1280., "{link:?}");
     }
@@ -154,6 +163,7 @@ mod tests {
     }
 
     /// The Settings → About → back flow on the real settings and about drawers, in a `width` wide window, dark theme.
+    /// 1300 high: the settings list is long (Linux adds a row), and a click below the window would miss the About row at its end.
     /// Frames are 0.5 s apart so the slide animations finish. `click` is the next pointer click, made at the end of the frame before.
     struct Flow {
         ctx: egui::Context,
@@ -171,7 +181,7 @@ mod tests {
             let ctx = crate::icons::test_context();
             crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
             // No rail on a phone; a 72 wide one on desktop.
-            let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 800.));
+            let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 1300.));
             let rail = crate::rail::State { panel: Some(panel), ..Default::default() };
             Flow { ctx, rail, width, frame: 0, click: None, seen: vec![] }
         }
@@ -183,7 +193,7 @@ mod tests {
             events.extend(button(true));
             events.extend(button(false));
             self.frame += 1;
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 800.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 1300.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
             let (rail, mut back) = (&mut self.rail, false);
             let mut out = self.ctx.run_ui(input, |ui| {
                 let ctx = ui.ctx().clone();
@@ -211,7 +221,8 @@ mod tests {
     /// What `App::about_page` gives the page: the compiled-in build data.
     fn from_build() -> Info<'static> {
         let b = &matrix_desktop::build_info::BUILD_INFO;
-        Info { icon: IconChoice::default(), version: b.version, sha: b.git_sha, date: b.build_date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", license: "MIT OR Apache-2.0" }
+        let date: &'static str = Box::leak(b.built().into_boxed_str()); // a test: the leak is a few bytes
+        Info { icon: IconChoice::default(), version: b.version, sha: b.shown_sha(), date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" }
     }
 
     /// Settings has the row, a click opens the page with the build version and gnobbi.chat, «‹» returns to the Settings.
@@ -225,9 +236,11 @@ mod tests {
         // The row is wide: a click on its label hits it.
         f.click = Some(f.at(label) + egui::vec2(10., 6.));
         f.settle(&info);
-        assert!(f.rail.about, "the row did not open the page");
+        assert!(f.rail.about, "the row did not open the page ({width}, {lang}); {:?}", f.seen);
         assert!(f.has(&info.version.to_owned()) && !info.version.is_empty(), "version {:?} not on the page: {:?}", info.version, f.seen);
-        assert!(f.has("gnobbi.chat"), "link missing: {:?}", f.seen);
+        assert!(f.has("gnobbi.chat") && f.has("GitHub"), "links missing: {:?}", f.seen);
+        assert!(f.seen.iter().all(|(t, _)| !t.contains("sconosciuto")), "a fallback value is on screen: {:?}", f.seen);
+        assert!(f.at("GitHub").y > f.at("gnobbi.chat").y);
         assert!(f.has(matrix_desktop::build_info::COPYRIGHT));
         let build = [info.sha, info.date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         assert!(build.is_empty() || f.has(&build), "build line {build:?} missing: {:?}", f.seen);

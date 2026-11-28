@@ -7,8 +7,9 @@ fn git(args: &[&str]) -> Option<String> {
     (out.status.success() && !s.is_empty()).then_some(s)
 }
 
-// Civil date from days since 1970-01-01 (Hinnant); avoids a date crate for one line of output.
-fn ymd(secs: u64) -> String {
+// UTC instant as RFC 3339; the civil date from days since 1970-01-01 is Hinnant's (avoids a date crate for one line of output).
+// Shown in the user's zone and locale at run time (build_info.rs), so nothing is formatted for display here.
+fn rfc3339(secs: u64) -> String {
     let z = (secs / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -17,7 +18,8 @@ fn ymd(secs: u64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{:04}-{:02}-{:02}", yoe + era * 400 + i64::from(m <= 2), m, d)
+    let t = secs % 86_400;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", yoe + era * 400 + i64::from(m <= 2), m, d, t / 3_600, t % 3_600 / 60, t % 60)
 }
 
 fn main() {
@@ -33,14 +35,15 @@ fn main() {
         .filter(|c| !c.is_empty())
         .or_else(|| git(&["rev-parse", "--short", "HEAD"]))
         .unwrap_or_else(|| "sconosciuto".into());
-    let secs = std::env::var("SOURCE_DATE_EPOCH")
+    let built = std::env::var("SOURCE_DATE_EPOCH")
         .ok()
         .and_then(|s| s.parse().ok())
         .or_else(|| {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
             t.ok().map(|d| d.as_secs())
         })
-        .unwrap_or(0);
+        .map(rfc3339)
+        .unwrap_or_default();
     let lock = std::fs::read_to_string("../../Cargo.lock").unwrap_or_default();
     let sdk = lock
         .split("[[package]]")
@@ -55,7 +58,7 @@ fn main() {
     }
     println!("cargo:rustc-env=GNOBBI_BUILD_NUMBER={build}");
     println!("cargo:rustc-env=GNOBBI_GIT_SHA={sha}");
-    println!("cargo:rustc-env=GNOBBI_BUILD_DATE={}", ymd(secs));
+    println!("cargo:rustc-env=GNOBBI_BUILD_DATE={built}");
     println!("cargo:rustc-env=GNOBBI_MATRIX_SDK_VERSION={sdk}");
     println!("cargo:rerun-if-env-changed=GNOBBI_BUILD");
     println!("cargo:rerun-if-env-changed=GNOBBI_COMMIT");

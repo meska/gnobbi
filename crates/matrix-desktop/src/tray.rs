@@ -448,9 +448,10 @@ mod tests {
         let html = about_credits("abc1234", "01/02/2026 03:04", "© 2026 A & B");
         assert!(html.is_ascii());
         let (build, copyright, link) = (html.find(">abc1234 &#183; 01/02/2026 03:04<").unwrap(), html.find("color:#6e6e73\">&#169; 2026 A &#38; B<").unwrap(), html.find("<a href=\"https://gnobbi.chat\">gnobbi.chat</a>").unwrap());
-        assert!(build < copyright && copyright < link);
+        let github = html.find(&format!("<a href=\"{}\">GitHub</a>", crate::build_info::GITHUB_URL)).expect("GitHub link");
+        assert!(build < copyright && copyright < link && link < github);
         // Outside a bundle there is no plist value: only the link is left.
-        assert_eq!(about_credits("", "", "").matches("<p").count(), 1);
+        assert_eq!(about_credits("", "", "").matches("<p").count(), 2); // the two links stay
     }
 
     #[test]
@@ -584,7 +585,7 @@ mod tests {
     }
 }
 
-/// Credits of the macOS About panel, under the version: build line, dimmed copyright, site link; an empty value drops its line.
+/// Credits of the macOS About panel, under the version: build line, dimmed copyright, site and GitHub links; an empty value drops its line.
 /// ASCII only (entities), since the HTML reader assumes no charset.
 #[cfg(any(target_os = "macos", test))]
 fn about_credits(commit: &str, built: &str, copyright: &str) -> String {
@@ -596,11 +597,11 @@ fn about_credits(commit: &str, built: &str, copyright: &str) -> String {
             html.push_str(&format!(r#"<p style="margin:0 0 4px{color}">{text}</p>"#));
         }
     }
-    html + r#"<p style="margin:0 0 8px"><a href="https://gnobbi.chat">gnobbi.chat</a></p></div>"#
+    html + format!(r#"<p style="margin:0 0 4px"><a href="https://gnobbi.chat">gnobbi.chat</a></p><p style="margin:0 0 8px"><a href="{}">GitHub</a></p></div>"#, crate::build_info::GITHUB_URL).as_str()
 }
 
-/// macOS: the standard About panel with our credits. Everything is read from the bundle's Info.plist (packaging/macos/info-plist.sh),
-/// so a bundle needs no other file; NSHumanReadableCopyright is shown inside the credits, dimmed and above the link.
+/// macOS: the standard About panel with our credits. Commit and build date come from BUILD_INFO, as on the About screen (the date in
+/// the device's zone and locale); the copyright is read from the bundle's Info.plist (NSHumanReadableCopyright) and shown dimmed above the links.
 #[cfg(target_os = "macos")]
 #[allow(unexpected_cfgs)] // objc 0.2 macros test a `cargo-clippy` feature
 fn about_panel() {
@@ -621,7 +622,7 @@ fn about_panel() {
             std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned()
         };
         let b = &crate::build_info::BUILD_INFO; // same source as the About screen and the updater
-        let html = about_credits(b.git_sha, b.build_date, &info("NSHumanReadableCopyright"));
+        let html = about_credits(b.shown_sha(), &b.built(), &info("NSHumanReadableCopyright"));
         let data: id = msg_send![class!(NSData), dataWithBytes: html.as_ptr() length: html.len()];
         let credits: id = msg_send![class!(NSAttributedString), alloc];
         let credits: id = msg_send![credits, initWithHTML: data documentAttributes: nil];

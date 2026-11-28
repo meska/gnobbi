@@ -7,11 +7,18 @@ pub const LICENSE_APACHE: &str = include_str!("../../../LICENSE-APACHE");
 /// The one copyright line; packaging/macos/Info.plist.in repeats it for the system panel (a test keeps them equal).
 pub const COPYRIGHT: &str = "© 2026 Meskatech";
 
+/// The public repository, shown on the About screens.
+pub const GITHUB_URL: &str = "https://github.com/meska/gnobbi";
+
+/// What build.rs puts in a value it could not find (no git, no GNOBBI_COMMIT); never shown on screen.
+const UNKNOWN: &str = "sconosciuto";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildInfo {
     pub version: &'static str,
     pub build: &'static str,
     pub git_sha: &'static str,
+    /// UTC instant of the build, RFC 3339; empty when build.rs had no clock.
     pub build_date: &'static str,
     pub matrix_sdk: &'static str,
 }
@@ -57,6 +64,24 @@ pub fn system_version() -> String {
 }
 
 impl BuildInfo {
+    /// The commit for the screens: empty (its part of the line drops) when it is only build.rs's fallback.
+    pub fn shown_sha(&self) -> &str {
+        if self.git_sha == UNKNOWN { "" } else { self.git_sha }
+    }
+
+    /// The build instant in `tz`, as the app shows every date and time; empty when there is none.
+    pub fn built_in<Tz: chrono::TimeZone>(&self, tz: &Tz, p: &crate::time_fmt::Patterns) -> String {
+        chrono::DateTime::parse_from_rfc3339(self.build_date)
+            .ok()
+            .and_then(|t| u64::try_from(t.timestamp_millis()).ok())
+            .map_or_else(String::new, |ms| crate::time_fmt::date_time_in(ms, tz, p))
+    }
+
+    /// `built_in` for this device: its zone and its locale.
+    pub fn built(&self) -> String {
+        self.built_in(&chrono::Local, crate::time_fmt::active())
+    }
+
     /// Plain text for «Copia informazioni». No account, user, path or host data.
     pub fn copy_text(&self, system: &str) -> String {
         format!(
@@ -77,7 +102,41 @@ mod tests {
         assert_eq!(BUILD_INFO.git_sha, env!("GNOBBI_GIT_SHA"));
         assert_eq!(BUILD_INFO.build_date, env!("GNOBBI_BUILD_DATE"));
         assert_eq!(BUILD_INFO.matrix_sdk, env!("GNOBBI_MATRIX_SDK_VERSION"));
-        assert!(BUILD_INFO.build_date.len() == 10 || BUILD_INFO.build_date == "sconosciuto");
+        assert!(BUILD_INFO.build_date.is_empty() || chrono::DateTime::parse_from_rfc3339(BUILD_INFO.build_date).is_ok(), "{}", BUILD_INFO.build_date);
+    }
+
+    fn info(git_sha: &'static str, build_date: &'static str) -> BuildInfo {
+        BuildInfo { version: "0.0.0", build: "1", git_sha, build_date, matrix_sdk: "0" }
+    }
+
+    #[test]
+    fn the_fallback_sha_build_rs_really_produces_is_not_shown() {
+        assert_eq!(info(UNKNOWN, "").shown_sha(), "");
+        assert_eq!(info("abc1234", "").shown_sha(), "abc1234");
+        // build.rs: no git and no GNOBBI_COMMIT gives exactly this value.
+        let src = include_str!("../build.rs");
+        assert!(src.contains(&format!("unwrap_or_else(|| \"{UNKNOWN}\".into())")));
+    }
+
+    #[test]
+    fn the_build_instant_is_shown_in_the_zone_and_locale_of_the_device() {
+        let cet = chrono::FixedOffset::east_opt(3600).unwrap();
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        let it = crate::time_fmt::Patterns::fallback();
+        assert_eq!(info("a", "2026-11-27T17:55:09Z").built_in(&cet, &it), "27/11/26 18:55");
+        assert_eq!(info("a", "2026-11-27T17:55:09Z").built_in(&utc, &it), "27/11/26 17:55");
+        // A locale with another order and a 12 h clock follows its patterns.
+        let us = crate::time_fmt::Patterns { date: "M/d/yy".into(), time: "h:mm a".into(), ..it.clone() };
+        assert_eq!(info("a", "2026-11-27T17:55:09Z").built_in(&utc, &us), "11/27/26 5:55 PM");
+        // No instant, or one that is not RFC 3339: the date part is dropped, as for the commit.
+        assert_eq!(info("a", "").built_in(&cet, &it), "");
+        assert_eq!(info("a", "2026-11-27").built_in(&cet, &it), "");
+    }
+
+    #[test]
+    fn the_github_link_is_the_public_repository() {
+        assert_eq!(GITHUB_URL, "https://github.com/meska/gnobbi");
+        assert!(crate::SafeWebUrl::parse(GITHUB_URL).is_some());
     }
 
     #[test]

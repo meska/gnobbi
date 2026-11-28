@@ -150,13 +150,11 @@ impl SafeWebUrl {
 }
 
 /// Openers tried in order until one exits 0. egui's own `ctx.open_url` does nothing here: eframe is built without the `links`
-/// feature (no webbrowser crate), so it only logs a warning. shortcut: no Windows opener beyond `explorer`; iOS has its own `open_url`.
+/// feature (no webbrowser crate), so it only logs a warning. shortcut: no Windows opener beyond `explorer`; iOS and Android have their own `open_url`.
 const OPENERS: &[&[&str]] = if cfg!(target_os = "macos") {
     &[&["open"]]
 } else if cfg!(windows) {
     &[&["explorer"]]
-} else if cfg!(target_os = "android") {
-    &[&["am", "start", "-a", "android.intent.action.VIEW", "-d"]]
 } else {
     &[&["xdg-open"], &["gio", "open"], &["sensible-browser"]]
 };
@@ -190,8 +188,47 @@ pub fn open_url(url: &SafeWebUrl) -> std::sync::mpsc::Receiver<bool> {
     rx
 }
 
+/// Android: `startActivity(ACTION_VIEW)` through JNI on the app's own context. An `am start` child would run as the app's uid and be
+/// refused (SecurityException), so it is not an opener. False when no app takes the link (ActivityNotFoundException).
+#[cfg(target_os = "android")]
+pub fn open_url(url: &SafeWebUrl) -> std::sync::mpsc::Receiver<bool> {
+    use jni::{jni_sig, jni_str, objects::JObject, Env, JValue};
+    fn view(env: &mut Env, context: &JObject, url: &str) -> Result<(), jni::errors::Error> {
+        let url = env.new_string(url)?;
+        let uri = env.call_static_method(jni_str!("android/net/Uri"), jni_str!("parse"), jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"), &[JValue::from(&url)])?.l()?;
+        let action = env.new_string("android.intent.action.VIEW")?;
+        let intent = env.new_object(jni_str!("android/content/Intent"), jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"), &[JValue::from(&action), JValue::from(&uri)])?;
+        // FLAG_ACTIVITY_NEW_TASK: the context is the Application, not an Activity.
+        env.call_method(&intent, jni_str!("addFlags"), jni_sig!("(I)Landroid/content/Intent;"), &[JValue::Int(0x1000_0000)])?;
+        env.call_method(context, jni_str!("startActivity"), jni_sig!("(Landroid/content/Intent;)V"), &[JValue::from(&intent)]).map(|_| ())
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let url = url.clone();
+    std::thread::spawn(move || {
+        let ok = std::panic::catch_unwind(ndk_context::android_context).is_ok_and(|ctx| {
+            // SAFETY: the VM pointer comes from android-activity; from_raw is idempotent.
+            let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+            let res = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+                // SAFETY: a global ref owned by android-activity; JObject has no Drop and is not kept.
+                let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+                let r = view(env, &context, url.as_str());
+                if r.is_err() {
+                    env.exception_clear();
+                }
+                r
+            });
+            if let Err(e) = &res {
+                log::warn!("gnobbi open link: {e:?}");
+            }
+            res.is_ok()
+        });
+        let _ = tx.send(ok);
+    });
+    rx
+}
+
 /// Opens in the system browser off the UI thread; the receiver yields the outcome once.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn open_url(url: &SafeWebUrl) -> std::sync::mpsc::Receiver<bool> {
     let (tx, rx) = std::sync::mpsc::channel();
     let url = url.clone();

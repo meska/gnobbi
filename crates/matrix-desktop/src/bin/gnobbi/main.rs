@@ -361,14 +361,17 @@ impl App {
         }
     }
 
-    /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
     /// The About page over the settings: real build data; «‹» returns to the settings, the link opens in the system browser.
     fn about_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         let b = &matrix_desktop::build_info::BUILD_INFO;
-        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.git_sha, date: b.build_date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", license: "MIT OR Apache-2.0" };
+        let built = b.built();
+        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" };
         let out = about::show(ctx, self.rail.panel, self.rail.about, &info, t);
-        if out.open_site && let Some(url) = matrix_desktop::SafeWebUrl::parse("https://gnobbi.chat") {
-            let _ = matrix_desktop::open_url(&url);
+        // Same path as a link in a message: a refusal shows «Could not open the link.».
+        for (clicked, address) in [(out.open_site, "https://gnobbi.chat"), (out.open_github, matrix_desktop::build_info::GITHUB_URL)] {
+            if clicked && let Some(url) = matrix_desktop::SafeWebUrl::parse(address) {
+                self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
+            }
         }
         if out.back {
             self.rail.set_settings(true);
@@ -377,6 +380,7 @@ impl App {
         }
     }
 
+    /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
     fn sign_out_step(&mut self, ctx: &egui::Context) {
         let Some(so) = &mut self.sign_out else { return };
         let dir = so.dir.clone();

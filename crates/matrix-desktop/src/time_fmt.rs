@@ -147,6 +147,11 @@ pub fn clock_time_in<Tz: TimeZone>(ms: u64, tz: &Tz, p: &Patterns) -> String {
     local(ms, tz).map_or_else(|| "--:--".to_owned(), |t| render(&p.time, &t, p))
 }
 
+/// Short date and time of `ms` in `tz`, always both (a build stamp, not a chat stamp); empty when out of range.
+pub fn date_time_in<Tz: TimeZone>(ms: u64, tz: &Tz, p: &Patterns) -> String {
+    local(ms, tz).map_or_else(String::new, |t| format!("{} {}", render(&p.date, &t, p), render(&p.time, &t, p)))
+}
+
 /// Day separator: «Today», «Yesterday», abbreviated weekday (2..=6 days back) or short date; empty when out of range.
 pub fn day_label_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -> String {
     let (Some(t), Some(now)) = (local(ms, tz), local(now_ms, tz)) else {
