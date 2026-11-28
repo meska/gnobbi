@@ -167,6 +167,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= switch(ui, tr("Link previews"), &mut p.link_previews, t);
                     if several_accounts {
                         changed |= switch(ui, tr("One list for all accounts"), &mut p.unified_list, t);
+                        // Only meaningful with the merged list: greyed out (not hidden) while it is off.
+                        ui.add_enabled_ui(p.unified_list, |ui| changed |= switch(ui, tr("Show rooms of all accounts"), &mut p.unified_all, t));
                     }
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
@@ -272,6 +274,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.message_preview = new.message_preview;
             saved.link_previews = new.link_previews;
             saved.unified_list = new.unified_list;
+            saved.unified_all = new.unified_all;
             saved.notifications = new.notifications;
             saved.close_to_tray = new.close_to_tray;
             saved.update_check_enabled = new.update_check_enabled;

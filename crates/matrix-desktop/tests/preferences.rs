@@ -86,6 +86,7 @@ fn roundtrip_keeps_values() {
         message_preview: false,
         link_previews: false,
         unified_list: false,
+        unified_all: true,
         update_check_enabled: false,
         last_check: Some(1_700_000_000),
         max_build_seen: 812,
@@ -650,4 +651,21 @@ fn unified_list_is_on_by_default_also_for_files_saved_before_it_existed() {
     assert!(Preferences::load(&d).unified_list, "old file without the key");
     let saved = Preferences::update(&d, |p| p.unified_list = false).unwrap();
     assert!(!saved.unified_list && !Preferences::load(&d).unified_list, "off survives a reload");
+}
+
+#[test]
+fn unified_all_is_off_by_default_also_for_files_saved_before_it_existed() {
+    let _gate = no_spawn();
+    assert!(!Preferences::default().unified_all);
+    let d = dirs(&tmp("unified-all-legacy"));
+    assert!(!Preferences::load(&d).unified_all, "no file");
+    std::fs::create_dir_all(&d.config).unwrap();
+    std::fs::write(d.config.join("settings.json"), r#"{"unified_list": true, "message_preview": false}"#).unwrap();
+    assert!(!Preferences::load(&d).unified_all, "old file without the key");
+    std::fs::write(d.config.join("settings.json"), r#"{"unified_all": "yes"}"#).unwrap();
+    assert!(!Preferences::load(&d).unified_all, "not a boolean");
+    let saved = Preferences::update(&d, |p| p.unified_all = true).unwrap();
+    assert!(saved.unified_all && Preferences::load(&d).unified_all, "on survives a reload");
+    let saved = Preferences::update(&d, |p| p.unified_all = false).unwrap();
+    assert!(!saved.unified_all && !Preferences::load(&d).unified_all, "off survives a reload");
 }

@@ -1655,7 +1655,7 @@ impl App {
                 pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &others, (&active_label, &active_id), t);
             }
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
-            let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
+            let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
             let unified = merged.then(|| list::Unified { parked: &mut self.parked, cache: &mut self.merged, open: &mut self.merged_open });
             if !narrow || show_list {
                 // Narrow: the list takes the whole width left of the rail and the chat is not drawn; a tap on a row, the open one too, goes to the chat.

@@ -15,9 +15,9 @@ pub struct UnifiedList {
 }
 
 /// Whether the list holds the rooms of every account: the setting is on, more than one account runs, and neither an account
-/// (picked in the menu) nor a space was picked. Off or not, the single-account list is the one the shown account always had.
-pub fn unified_applies(enabled: bool, one_account: bool, other_accounts: usize, in_space: bool) -> bool {
-    enabled && !one_account && other_accounts > 0 && !in_space
+/// (picked in the menu, unless `keep_all`: «Mostra le stanze di tutti gli account») nor a space was picked. Off or not, the single-account list is the one the shown account always had.
+pub fn unified_applies(enabled: bool, keep_all: bool, one_account: bool, other_accounts: usize, in_space: bool) -> bool {
+    enabled && (keep_all || !one_account) && other_accounts > 0 && !in_space
 }
 
 /// Whether a merged row carries the mini avatar of its account: only rows of the accounts that are not the shown one (slot 0), so
@@ -87,9 +87,23 @@ mod tests {
         assert_eq!(badge_totals(true, counts), (3, 12));
         assert_eq!(badge_totals(false, counts), (1, 5));
         assert_eq!(badge_totals(false, []), (0, 0));
-        assert!(unified_applies(true, false, 1, false));
-        assert!(!unified_applies(false, false, 1, false));
-        assert!(!unified_applies(true, true, 1, false) && !unified_applies(true, false, 0, false) && !unified_applies(true, false, 1, true));
+        // keep_all off: as before.
+        assert!(unified_applies(true, false, false, 1, false));
+        assert!(!unified_applies(false, false, false, 1, false));
+        assert!(!unified_applies(true, false, true, 1, false) && !unified_applies(true, false, false, 0, false) && !unified_applies(true, false, false, 1, true));
+    }
+
+    #[test]
+    fn keep_all_keeps_the_merged_list_after_an_account_was_picked() {
+        // Account picked (one_account): merged only with keep_all.
+        assert!(unified_applies(true, true, true, 1, false));
+        assert!(unified_applies(true, true, true, 2, false), "parked accounts");
+        // Still needs «Lista unica», another account, and no space.
+        assert!(!unified_applies(false, true, true, 1, false), "unified off");
+        assert!(!unified_applies(true, true, true, 0, false), "one account");
+        assert!(!unified_applies(true, true, true, 1, true) && !unified_applies(true, true, false, 1, true), "space open");
+        // Nothing picked: same as without keep_all.
+        assert!(unified_applies(true, true, false, 1, false));
     }
 
     #[test]
