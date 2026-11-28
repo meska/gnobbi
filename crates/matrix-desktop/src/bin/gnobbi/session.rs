@@ -855,20 +855,7 @@ impl Session {
     /// A transient failure is asked again after 30 s (like the GPUI timeline); initials stay meanwhile.
     fn drive_avatars(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
-        while let Ok(p) = self.avatar_chan.1.try_recv() {
-            if let Some(frames) = p.anim { crate::animation::insert(p.mxc.clone(), frames); }
-            // A member picture dropped by `trim_members` while loading: nobody waits for it, so it must not re-enter the map.
-            if !self.avatars.contains_key(&p.mxc) { continue; }
-            let tex = p.rgba.map(|(w, h, rgba)| ctx.load_texture(&p.mxc, egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), Default::default()));
-            changed |= tex.is_some();
-            if tex.is_none() && p.retry {
-                // Missing (initials) until the retry after 30 s.
-                self.avatar_failed.insert(p.mxc.clone(), std::time::Instant::now());
-            } else {
-                self.avatar_failed.remove(&p.mxc);
-            }
-            self.avatars.insert(p.mxc, tex.map_or(Avatar::Missing, Avatar::Ready));
-        }
+        changed |= crate::avatar::drain(&self.avatar_chan.1, ctx, &mut self.avatars, &mut self.avatar_failed);
         let Ok(slot) = self.avatar_slot.try_lock() else { return changed };
         let Some(source) = slot.as_ref() else { return changed };
         // Room, DM and space pictures of the list and the rail: a few per tick, so a long list does not burst the media worker.

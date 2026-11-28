@@ -196,7 +196,7 @@ fn invite(ui: &mut egui::Ui, perms: MemberPermissions) -> Option<Act> {
             ui.add_space(14.);
             let invite = ui.button(crate::icons::with_label(crate::icons::Icon::UserPlus, i18n::t("Invite"))).on_hover_text(i18n::t("Invite"));
             invite.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Invite")));
-            if invite.clicked() {
+            if crate::touch_list::tapped(&invite) {
                 act = Some(Act::Invite);
             }
         });
@@ -393,7 +393,7 @@ pub fn banned(ui: &mut egui::Ui, admin: Option<&Admin>, avatars: &crate::avatar:
                 let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(28.), egui::Sense::hover());
                 crate::avatar::paint(ui, r.center(), 28., rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(avatars, b.avatar.as_deref()), &matrix_desktop::initials(&b.name), 12., rgb(t.on_accent));
             }, &lines, |ui| {
-                if perms.can_kick && ui.add_enabled(!busy, egui::Button::new(i18n::t("Unban"))).clicked() { act = Some(Act::Unban(b.user_id.clone())); }
+                if perms.can_kick && crate::touch_list::tapped(&ui.add_enabled(!busy, egui::Button::new(i18n::t("Unban")))) { act = Some(Act::Unban(b.user_id.clone())); }
             });
             continue;
         }
@@ -404,7 +404,7 @@ pub fn banned(ui: &mut egui::Ui, admin: Option<&Admin>, avatars: &crate::avatar:
                 ui.add_space(8.);
                 // Unban needs the kick level on top of the ban level.
                 if perms.can_kick {
-                    if ui.add_enabled(!busy, egui::Button::new(i18n::t("Unban"))).clicked() {
+                    if crate::touch_list::tapped(&ui.add_enabled(!busy, egui::Button::new(i18n::t("Unban")))) {
                         act = Some(Act::Unban(b.user_id.clone()));
                     }
                 }
@@ -593,8 +593,8 @@ mod tests {
         let from = egui::pos2(100., 300.);
         f.touch(egui::TouchPhase::Start, from, None); // hover first, as a real finger does
         f.touch(egui::TouchPhase::Start, from, Some(true));
-        for k in 1..=8 { f.touch(egui::TouchPhase::Move, from - egui::vec2(0., 30. * k as f32), None); }
-        f.touch(egui::TouchPhase::End, from - egui::vec2(0., 240.), Some(false));
+        for k in 1..=8 { f.touch(egui::TouchPhase::Move, from - egui::vec2(0., 3. * k as f32), None); }
+        f.touch(egui::TouchPhase::End, from - egui::vec2(0., 24.), Some(false));
         f.frame(vec![egui::Event::PointerGone]);
         let q = egui::pos2(100., 150.);
         assert!(f.tap(q, 0.).is_none(), "the finger that stops the fling is not a tap");
@@ -874,6 +874,70 @@ mod tests {
         assert!(matches!(&act, Some(Act::Unban(u)) if u == "@bad:x"), "no Unban");
         admin.banned = Ok(vec![]);
         assert!(!has_banned(Some(&admin)));
+    }
+
+    #[test]
+    fn touch_that_catches_a_fling_unbans_nobody() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        crate::touch_list::apply_touch(&ctx);
+        let mut admin = Admin::new(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:x") });
+        admin.perms = MemberPermissions { can_kick: true, can_ban: true, ..Default::default() };
+        admin.banned = Ok((0..40).map(|i| BannedMember { user_id: format!("@bad{i}:x"), name: format!("Bad {i}"), avatar: None, reason: None }).collect());
+        let mut time = 1.;
+        let mut run = |events: Vec<egui::Event>| {
+            time += 0.016;
+            let input = egui::RawInput { time: Some(time), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), events, ..Default::default() };
+            let mut act = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                let area = egui::ScrollArea::vertical().max_height(400.).show(ui, |ui| act = banned(ui, Some(&admin), &Default::default(), &matrix_desktop::LIGHT));
+                crate::touch_list::after(ui.ctx(), &area);
+            });
+            out.textures_delta.clear();
+            (act, out.shapes)
+        };
+        fn unbans(s: &egui::Shape, out: &mut Vec<egui::Pos2>) {
+            match s {
+                egui::Shape::Text(t) if t.galley.text() == i18n::t("Unban") => out.push(t.pos),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| unbans(s, out)),
+                _ => {}
+            }
+        }
+        let mut shapes = vec![];
+        for _ in 0..12 { shapes = run(vec![]).1; }
+        let touch = |phase, p: egui::Pos2, pressed: Option<bool>| {
+            let mut ev = vec![egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos: p, force: None }, egui::Event::PointerMoved(p)];
+            ev.extend(pressed.map(|pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }));
+            ev
+        };
+        // Fling the list by dragging over the buttons' column.
+        let x = { let mut v = vec![]; shapes.iter().for_each(|c| unbans(&c.shape, &mut v)); v[0].x + 8. };
+        let from = egui::pos2(x, 380.);
+        run(touch(egui::TouchPhase::Start, from, None));
+        run(touch(egui::TouchPhase::Start, from, Some(true)));
+        for k in 1..=8 { shapes = run(touch(egui::TouchPhase::Move, from - egui::vec2(0., 3. * k as f32), None)).1; }
+        run(touch(egui::TouchPhase::End, from - egui::vec2(0., 24.), Some(false)));
+        // A finger lands on a button while the list still runs.
+        let mut at = |shapes: &[egui::epaint::ClippedShape]| {
+            let mut v = vec![];
+            shapes.iter().for_each(|c| unbans(&c.shape, &mut v));
+            egui::pos2(x, v.iter().map(|p| p.y).find(|y| (150. ..250.).contains(y)).unwrap() + 6.)
+        };
+        shapes = run(vec![egui::Event::PointerGone]).1;
+        let q = at(&shapes);
+        shapes = run(touch(egui::TouchPhase::Start, q, None)).1; // hover first, as a real finger does
+        let q = at(&shapes);
+        let mut act = run(touch(egui::TouchPhase::Start, q, Some(true))).0;
+        act = run(touch(egui::TouchPhase::End, q, Some(false))).0.or(act);
+        assert!(act.is_none(), "the finger that stops the fling does not unban");
+        for _ in 0..300 { shapes = run(vec![]).1; }
+        let q = at(&shapes);
+        let mut act = run(touch(egui::TouchPhase::Start, q, None)).0;
+        act = run(touch(egui::TouchPhase::Start, q, Some(true))).0.or(act);
+        act = run(touch(egui::TouchPhase::End, q, Some(false))).0.or(act);
+        for _ in 0..3 { act = run(vec![]).0.or(act); }
+        assert!(matches!(act, Some(Act::Unban(_))), "the same tap on a still list unbans");
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     fn receipt(event: &str, users: &[&str]) -> matrix_engine::receipts::PublicReadReceipt {

@@ -22,7 +22,8 @@ pub type Avatars = std::collections::HashMap<String, Avatar>;
 
 /// Above this many member pictures the oldest ones that are not on screen are dropped (a room of 8000 would hold ~300 MB of textures);
 /// the engine's byte cache makes asking for them again cheap. `queue` lists the member pictures asked for, oldest first;
-/// pictures of other things (rooms, stickers, timeline senders) are never counted nor dropped here. shortcut: no LRU, a picture is not refreshed when seen again.
+/// pictures of other things (rooms, stickers, timeline senders) are never counted here, but the map is keyed by mxc: one that is also a member's
+/// is dropped with it and comes back when its other screen asks again (a flash of initials). shortcut: no LRU, a picture is not refreshed when seen again.
 pub const MEMBER_CAP: usize = 300;
 
 /// A dropped picture still downloading loses its `Loading` mark too: `Session::drive_avatars` discards an answer nobody waits for.
@@ -38,6 +39,26 @@ pub fn trim_members(avatars: &mut Avatars, queue: &mut Vec<String>, keep: &[Stri
         }
         false
     });
+}
+
+/// Turns the answers waiting on `rx` into textures; true when a picture arrived.
+pub fn drain(rx: &std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>, ctx: &egui::Context, avatars: &mut Avatars, failed: &mut std::collections::HashMap<String, std::time::Instant>) -> bool {
+    let mut changed = false;
+    while let Ok(p) = rx.try_recv() {
+        if let Some(frames) = p.anim { crate::animation::insert(p.mxc.clone(), frames); }
+        // A member picture dropped by `trim_members` while loading: nobody waits for it, so it must not re-enter the map.
+        if !avatars.contains_key(&p.mxc) { continue; }
+        let tex = p.rgba.map(|(w, h, rgba)| ctx.load_texture(&p.mxc, egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), Default::default()));
+        changed |= tex.is_some();
+        if tex.is_none() && p.retry {
+            // Missing (initials) until the retry after 30 s.
+            failed.insert(p.mxc.clone(), std::time::Instant::now());
+        } else {
+            failed.remove(&p.mxc);
+        }
+        avatars.insert(p.mxc, tex.map_or(Avatar::Missing, Avatar::Ready));
+    }
+    changed
 }
 
 impl Avatar {
@@ -107,8 +128,13 @@ mod tests {
         let mut queue = names.clone();
         trim_members(&mut map, &mut queue, &[]);
         assert_eq!((queue.len(), map.len()), (MEMBER_CAP, MEMBER_CAP));
-        // The answer of an evicted one finds no entry: the session drops it (`contains_key`), so the map stays at the cap.
-        assert!(!map.contains_key(&names[0]) && map.contains_key(&names[MEMBER_CAP + 4]));
+        // The answer of an evicted one finds no entry: `drain` drops it, so the map stays at the cap.
+        let (tx, rx) = std::sync::mpsc::channel();
+        for n in [&names[0], &names[MEMBER_CAP + 4]] {
+            tx.send(matrix_engine::avatar::AvatarPicture { mxc: n.clone(), rgba: Some((1, 1, vec![255; 4])), retry: false, anim: None }).unwrap();
+        }
+        assert!(drain(&rx, &egui::Context::default(), &mut map, &mut Default::default()));
+        assert!(!map.contains_key(&names[0]) && matches!(map.get(&names[MEMBER_CAP + 4]), Some(Avatar::Ready(_))) && map.len() == MEMBER_CAP);
     }
 
     #[test]
