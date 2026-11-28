@@ -805,6 +805,8 @@ message	Unpin	Sgancia
 # Poll results
 	selected	selezionata
 	Based on {votes}	Basato su {votes}
+	Anonymous poll	Sondaggio anonimo
+	Closed	Chiuso
 @plural	{n} vote	{n} voto|{n} voti
 	Generate gnome	Genera gnomo
 	Generate female gnome	Genera gnoma
