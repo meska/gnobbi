@@ -275,6 +275,10 @@ pub mod detect {
         pub exec: Option<String>,
         /// DISPLAY or WAYLAND_DISPLAY present.
         pub graphical: bool,
+        /// `$DESKTOPINTEGRATION` is set (Gear Lever, AppImageLauncher).
+        pub desktop_integration: bool,
+        /// `$APPIMAGE`, as set by the AppImage runtime.
+        pub appimage: Option<String>,
     }
 
     impl Env {
@@ -292,6 +296,8 @@ pub mod detect {
                             .map(|p| p.to_string_lossy().into_owned())
                     }),
                 graphical: var("DISPLAY").is_some() || var("WAYLAND_DISPLAY").is_some(),
+                desktop_integration: var("DESKTOPINTEGRATION").is_some(),
+                appimage: var("APPIMAGE").and_then(|v| v.into_string().ok()),
             }
         }
 
@@ -407,9 +413,41 @@ pub mod detect {
         }
     }
 
-    /// Offer installation only for Missing/Stale, with a graphical session and no opt-out.
+    /// An AppImage manager already integrated the app: `$DESKTOPINTEGRATION` is set, or a user
+    /// `.desktop` other than ours has an `Exec` line containing `$APPIMAGE`.
+    pub fn managed_externally(env: &Env) -> bool {
+        if env.desktop_integration {
+            return true;
+        }
+        let (Some(share), Some(appimage)) = (env.user_share(), env.appimage.as_deref()) else {
+            return false;
+        };
+        let own = format!("{APP_ID}.desktop");
+        let Ok(dir) = std::fs::read_dir(share.join("applications")) else {
+            return false;
+        };
+        dir.flatten().any(|e| {
+            let path = e.path();
+            path.extension().is_some_and(|x| x == "desktop")
+                && path.file_name().is_some_and(|n| *n != *own)
+                && std::fs::read_to_string(&path).is_ok_and(|t| {
+                    t.lines().any(|l| l.starts_with("Exec=") && l.contains(appimage))
+                })
+        })
+    }
+
+    /// Removes only our own `.desktop` (never the manager's); a missing file is fine.
+    pub fn remove_own_entry(env: &Env) {
+        if let Some(share) = env.user_share() {
+            let _ = std::fs::remove_file(entry_file(&share));
+        }
+    }
+
+    /// Offer installation only for Missing/Stale, with a graphical session, no opt-out and no
+    /// external AppImage manager.
     pub fn should_prompt(env: &Env, dont_ask_again: bool) -> bool {
         !dont_ask_again
+            && !managed_externally(env)
             && env.graphical
             && matches!(entry_status(env), EntryStatus::Missing | EntryStatus::Stale)
     }
@@ -447,6 +485,62 @@ pub mod detect {
                 &mut |_, _| {},
             )
             .unwrap();
+        }
+
+        fn manager_entry(root: &Path, env: &Env, exec: &str) -> PathBuf {
+            let dir = root.join("home/.local/share/applications");
+            fs::create_dir_all(&dir).unwrap();
+            let f = dir.join("gnobbi.desktop");
+            fs::write(&f, format!("[Desktop Entry]\nExec={exec} %u\n")).unwrap();
+            let _ = env;
+            f
+        }
+
+        #[test]
+        fn desktopintegration_env_does_not_prompt() {
+            let (mut env, _) = setup("di");
+            env.desktop_integration = true;
+            assert!(managed_externally(&env));
+            assert!(!should_prompt(&env, false));
+        }
+
+        #[test]
+        fn external_desktop_pointing_at_appimage_does_not_prompt() {
+            let (mut env, root) = setup("ext");
+            env.appimage = env.exec.clone();
+            let app = env.appimage.clone().unwrap();
+            manager_entry(&root, &env, &format!("env DESKTOPINTEGRATION=1 {app}"));
+            assert!(managed_externally(&env));
+            assert!(!should_prompt(&env, false));
+        }
+
+        #[test]
+        fn no_manager_behaves_as_before() {
+            let (mut env, root) = setup("nomgr");
+            env.appimage = env.exec.clone();
+            // our own entry, an unrelated entry and a non-Exec mention do not count
+            install(&env, env.exec.as_deref().unwrap());
+            manager_entry(&root, &env, "/usr/bin/other");
+            fs::write(
+                root.join("home/.local/share/applications/note.desktop"),
+                format!("[Desktop Entry]\nComment={}\n", env.appimage.as_deref().unwrap()),
+            )
+            .unwrap();
+            assert!(!managed_externally(&env));
+            assert_eq!(entry_status(&env), EntryStatus::Ok);
+            fs::remove_file(root.join(format!("home/.local/share/applications/{APP_ID}.desktop"))).unwrap();
+            assert!(should_prompt(&env, false));
+        }
+
+        #[test]
+        fn remove_own_entry_leaves_manager_entry() {
+            let (mut env, root) = setup("rm");
+            env.appimage = env.exec.clone();
+            install(&env, env.exec.as_deref().unwrap());
+            let theirs = manager_entry(&root, &env, env.appimage.as_deref().unwrap());
+            remove_own_entry(&env);
+            assert!(!root.join(format!("home/.local/share/applications/{APP_ID}.desktop")).exists());
+            assert!(theirs.exists());
         }
 
         #[test]

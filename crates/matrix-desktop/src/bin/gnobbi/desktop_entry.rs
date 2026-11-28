@@ -1,4 +1,4 @@
-use matrix_desktop::desktop_entry::detect::Env;
+use matrix_desktop::desktop_entry::detect::{Env, managed_externally, remove_own_entry};
 
 fn should_install(env: &Env, dont_ask: bool) -> bool {
     matrix_desktop::desktop_entry::detect::should_prompt(env, dont_ask)
@@ -7,6 +7,9 @@ fn should_install(env: &Env, dont_ask: bool) -> bool {
 pub fn install(icon: matrix_desktop::IconChoice) -> std::io::Result<()> {
     use std::{io, path::Path, process::{Command, Stdio}};
     let env = Env::from_process();
+    if managed_externally(&env) {
+        return Ok(());
+    }
     let home = env.home.ok_or_else(|| io::Error::other("HOME unavailable"))?;
     let share = env.xdg_data_home.filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share"));
     let exec = env.exec.ok_or_else(|| io::Error::other("Executable unavailable"))?;
@@ -19,7 +22,10 @@ pub fn install(icon: matrix_desktop::IconChoice) -> std::io::Result<()> {
 
 pub fn install_at_start(icon: matrix_desktop::IconChoice, dont_ask: bool) {
     let _ = std::thread::Builder::new().name("desktop-entry".into()).spawn(move || {
-        if should_install(&Env::from_process(), dont_ask) {
+        let env = Env::from_process();
+        if managed_externally(&env) {
+            remove_own_entry(&env);
+        } else if should_install(&env, dont_ask) {
             let _ = install(icon);
         }
     });
@@ -40,7 +46,7 @@ mod tests {
         fs::write(&exe, "test").unwrap();
         let home = root.join("home");
         let system = root.join("system");
-        let env = Env { home: Some(home.clone()), xdg_data_home: None, xdg_data_dirs: Some(system.to_string_lossy().into()), exec: Some(exe.to_string_lossy().into()), graphical: true };
+        let env = Env { home: Some(home.clone()), xdg_data_home: None, xdg_data_dirs: Some(system.to_string_lossy().into()), exec: Some(exe.to_string_lossy().into()), graphical: true, ..Env::default() };
         assert!(should_install(&env, false));
         assert!(!should_install(&env, true));
         install_desktop_entry_with(&home.join(".local/share"), exe.to_str().unwrap(), IconChoice::default(), &mut |_, _| {}).unwrap();
