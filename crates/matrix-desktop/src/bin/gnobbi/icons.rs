@@ -79,6 +79,10 @@ icons! {
     FolderSimpleMinus = 0xe25c "folder-simple-minus",
     QrCode = 0xe3e6 "qr-code",
     Camera = 0xe10e "camera",
+    Circle = 0xe18a "circle",
+    Square = 0xe45e "square",
+    CheckCircle = 0xe184 "check-circle",
+    CheckSquare = 0xe186 "check-square",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");
