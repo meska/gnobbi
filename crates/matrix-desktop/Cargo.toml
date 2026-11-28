@@ -13,6 +13,8 @@ serde_json = "=1.0.154"
 sha2 = "=0.10.9"
 # Seed of the gnome picture (md5 of the account id); tiny, no dependencies.
 md5 = "=0.8.1"
+# Rasterizes the gnome SVG locally; no text/fonts/raster images (the gnome SVG has only shapes).
+resvg = { version = "=0.45.1", default-features = false }
 unicode-normalization = "=0.1.26"
 url = "=2.5.9"
 zeroize = "=1.9.2"

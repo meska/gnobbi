@@ -253,9 +253,29 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
     b
 }
 
+/// Gnome avatar as a straight-alpha `side`×`side` image (the SVG viewBox is 256×256).
+pub fn render_gnome(seed: &str, female: bool, side: u32) -> Result<image::RgbaImage, String> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(&gnome_svg(seed, female), &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let mut pm = tiny_skia::Pixmap::new(side, side).ok_or("empty size")?;
+    let k = side as f32 / tree.size().width();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
+    let raw = pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
+    image::RgbaImage::from_raw(side, side, raw).ok_or_else(|| "bad buffer".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renders_non_empty_square() {
+        for (seed, female) in [("alice", false), ("bob", true)] {
+            let img = render_gnome(seed, female, 512).unwrap();
+            assert_eq!(img.dimensions(), (512, 512));
+            assert!(img.pixels().any(|p| p.0[3] == 255) && img.pixels().map(|p| p.0).collect::<std::collections::HashSet<_>>().len() > 5);
+        }
+    }
 
     #[test]
     fn deterministic_and_well_formed() {
