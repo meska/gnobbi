@@ -60,6 +60,12 @@ async fn cancellable<T>(
 
 const VIDEO_THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMBNAIL_MAX_BYTES: usize = 1_048_576;
+const THUMB_SIZE: (u32, u32) = (320, 240);
+
+/// Memory-cache key of an image thumbnail: source, size and method (`MediaThumbnailSettings::new` scales).
+pub fn thumb_key(mxc: &str) -> String {
+    format!("{mxc}|{}x{}|scale", THUMB_SIZE.0, THUMB_SIZE.1)
+}
 
 impl AccountSession {
     /// Fetch only the thumbnail of an exact scoped video event. SDK decryption
@@ -262,7 +268,7 @@ pub(crate) async fn download_png(
             let request = matrix_sdk::media::MediaRequestParameters {
                 source: matrix_sdk::ruma::events::room::MediaSource::Plain(uri.clone()),
                 format: matrix_sdk::media::MediaFormat::Thumbnail(
-                    matrix_sdk::media::MediaThumbnailSettings::new(320u32.into(), 240u32.into()),
+                    matrix_sdk::media::MediaThumbnailSettings::new(THUMB_SIZE.0.into(), THUMB_SIZE.1.into()),
                 ),
             };
             let config = client

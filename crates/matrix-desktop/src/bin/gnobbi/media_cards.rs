@@ -468,6 +468,7 @@ mod tests {
                 kind: MediaKind::Image,
                 label: "Image".into(),
                 animated: false,
+                thumb: None,
                 dims: Some((400, 300)),
                 album: album.map(|id| matrix_engine::sending::Album { id: id.into(), index, count: 3 }),
             }),

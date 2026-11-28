@@ -387,6 +387,8 @@ pub struct Session {
     media_route: Option<(matrix_engine::Sender<MediaCommand>, Receiver<MediaEvent>)>,
     /// Thumbnails of the open room's pictures and videos, by event.
     pub pictures: std::collections::HashMap<EventId, egui::TextureHandle>,
+    /// Decoded thumbnails of chats seen before, by MXC + size + method: coming back needs no network and no decoding. Emptied at logout.
+    pub thumbs: matrix_desktop::thumb_cache::ThumbCache<egui::TextureHandle>,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -598,6 +600,7 @@ impl Session {
             chat_profile: None,
             media_route,
             pictures: Default::default(),
+            thumbs: matrix_desktop::thumb_cache::ThumbCache::new(matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch())),
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
@@ -967,6 +970,16 @@ impl Session {
             let on_screen: std::collections::HashSet<&EventId> = self.heights.on_screen.iter().chain(self.thread.iter().flat_map(|th| th.heights.on_screen.iter())).collect();
             let media = &self.media;
             let MediaPick { mut videos, mut wanted, files } = pick_media(messages.events().iter().chain(thread).rev(), &on_screen, policy, net, |id| media.fetched(id));
+            // A picture seen before comes back from memory: no request, no decoding.
+            for e in messages.events() {
+                if let (Some(key), TimelineId::Server(id)) = (e.media.as_ref().and_then(|m| m.thumb.as_deref()), &e.id.id)
+                    && !self.pictures.contains_key(id)
+                    && let Some(tex) = self.thumbs.get(key)
+                {
+                    self.pictures.insert(id.clone(), tex);
+                    changed = true;
+                }
+            }
             wanted.retain(|id| !self.pictures.contains_key(id));
             for (id, kind) in files {
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
@@ -1060,7 +1073,12 @@ impl Session {
                     if let (Some(p), Some(id)) = (self.media.take_preview(), self.media.event().cloned()) {
                         let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
                         // shortcut: no cap on thumbnails, freed only on room change (as in the chat); cap when long grids show memory growth.
-                        self.pictures.insert(id.clone(), ctx.load_texture(id.as_str(), image, Default::default()));
+                        let tex = ctx.load_texture(id.as_str(), image, Default::default());
+                        let key = self.messages.as_ref().and_then(|m| m.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id))).and_then(|e| e.media.as_ref()?.thumb.clone());
+                        if let (Some(key), None) = (key, &p.anim) {
+                            self.thumbs.insert(key, tex.clone(), matrix_desktop::thumb_cache::rgba_bytes(p.width as usize, p.height as usize));
+                        }
+                        self.pictures.insert(id.clone(), tex);
                         if let Some(frames) = p.anim { crate::animation::insert(id.as_str().to_owned(), frames); }
                     }
                 }

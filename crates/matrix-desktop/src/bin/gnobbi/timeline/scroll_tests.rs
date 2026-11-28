@@ -170,6 +170,7 @@ fn album_item(index: u8) -> DemoEvent {
         label: "Image".into(),
         animated: false,
         dims: Some((400, 300)),
+        thumb: None,
         album: Some(matrix_engine::sending::Album { id: "a".into(), index, count: 3 }),
     });
     e

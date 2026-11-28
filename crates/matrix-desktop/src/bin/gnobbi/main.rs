@@ -396,6 +396,8 @@ impl App {
                 if let Some(session) = session {
                     let control = session.control();
                     control.logout_and_stop();
+                    // The pictures of this account must not outlive its session.
+                    if dir == self.root { if let Some(s) = self.session.as_mut() { s.thumbs.clear(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.thumbs.clear(); }
                     so.wait_for(control);
                 } else {
                     so.local_only();
