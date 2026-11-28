@@ -195,17 +195,53 @@ pub fn start(ctx: &eframe::egui::Context, title: &str, images_only: bool) {
 }
 
 /// iOS: picked copies (robius `into_path` drops their cleanup) and shared files stay in tmp until iOS purges it;
-/// delete them at the next pick/save and at launch. shortcut: not right after upload/share, upgrade with a per-file guard.
+/// delete them at the next pick/save and at launch. The share sheet also empties the share folder when it closes.
 #[cfg(target_os = "ios")]
 pub fn purge_temp() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    purge_in(&std::env::temp_dir());
+}
+
+/// Removes from `tmp` the share folder and the picker copies.
+#[cfg(any(target_os = "ios", test))]
+pub fn purge_in(tmp: &Path) {
+    let Ok(entries) = std::fs::read_dir(tmp) else { return };
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if name == "gnobbi-share" || name.starts_with("robius-file-picker-") {
+        if name == SHARE_DIR || name.starts_with("robius-file-picker-") {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
+}
+
+const SHARE_DIR: &str = "gnobbi-share";
+
+/// Where files wait for the share sheet: nothing in it outlives the sheet (decrypted attachments land here).
+pub fn share_root() -> PathBuf {
+    std::env::temp_dir().join(SHARE_DIR)
+}
+
+/// Empties `root` (the share folder), subfolders included.
+#[cfg(any(target_os = "ios", test))]
+pub fn clear_share_root(root: &Path) {
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Puts `src` under its original name (cleaned) in a new folder of its own under `root`; the path to hand to the share sheet.
+/// A hard link when possible (no second plaintext copy), else a copy.
+#[cfg(any(target_os = "ios", test))]
+pub fn stage_share(root: &Path, src: &Path, name: &str) -> std::io::Result<PathBuf> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir)?;
+    let dest = dir.join(safe_name(name));
+    if std::fs::hard_link(src, &dest).is_err() {
+        if let Err(e) = std::fs::copy(src, &dest) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    }
+    Ok(with_extension(&dest))
 }
 
 /// Where a file to save goes: the file the user picks on desktop, a private temp file on iOS (shared afterwards).
@@ -227,7 +263,7 @@ pub fn save_dir() -> PathBuf {
     if cfg!(target_os = "ios") {
         #[cfg(target_os = "ios")]
         purge_temp();
-        let dir = std::env::temp_dir().join("gnobbi-share");
+        let dir = share_root();
         let _ = std::fs::create_dir_all(&dir);
         dir
     } else {
@@ -235,11 +271,25 @@ pub fn save_dir() -> PathBuf {
     }
 }
 
-/// Only the last component of what the sender wrote, never a path; never empty or hidden.
+/// Longest file name offered, in bytes (APFS and most filesystems cap a component at 255).
+const MAX_NAME: usize = 120;
+
+/// Only the last component of what the sender wrote, never a path; no control characters, never empty or hidden,
+/// at most `MAX_NAME` bytes with the extension kept, cut on a character boundary.
 pub fn safe_name(name: &str) -> String {
-    let base = Path::new(name).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let base = base.trim_start_matches('.');
-    if base.is_empty() { "file".to_owned() } else { base.to_owned() }
+    let last = name.rsplit(['/', '\\']).find(|c| !c.trim().is_empty()).unwrap_or("");
+    let clean: String = last.chars().filter(|c| !c.is_control()).collect();
+    let base = clean.trim().trim_start_matches('.');
+    if base.is_empty() { return "file".to_owned(); }
+    if base.len() <= MAX_NAME { return base.to_owned(); }
+    // shortcut: an "extension" is what follows the last dot when it is short; upgrade if odd names matter.
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, &base[s.len()..]),
+        _ => (base, ""),
+    };
+    let mut end = MAX_NAME - ext.len();
+    while !stem.is_char_boundary(end) { end -= 1; }
+    format!("{}{ext}", &stem[..end])
 }
 
 /// How the last share sheet ended: None while open, then Some(Some(true)) an action finished, Some(Some(false)) it failed, Some(None) cancelled.
@@ -259,7 +309,7 @@ pub fn share(path: &Path) {
     use objc2_foundation::{NSArray, NSError, NSString, NSURL};
     use objc2_ui_kit::{UIActivityType, UIActivityViewController, UIApplication, UIDevice, UIUserInterfaceIdiom};
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { return };
+    let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { clear_share_root(&share_root()); return };
     let mut top = root;
     while let Some(next) = top.presentedViewController() { top = next; }
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
@@ -267,6 +317,8 @@ pub fn share(path: &Path) {
     let sheet = unsafe { UIActivityViewController::initWithActivityItems_applicationActivities(UIActivityViewController::alloc(mtm), &items, None) };
     *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let done = RcBlock::new(|_: *mut UIActivityType, completed: Bool, _: *mut NSArray, error: *mut NSError| {
+        // Completed, cancelled or failed: no copy of the file stays on disk (it may be a decrypted attachment).
+        clear_share_root(&share_root());
         *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(if !error.is_null() { Some(false) } else { completed.as_bool().then_some(true) });
     });
     unsafe { sheet.setCompletionWithItemsHandler(&*done as *const _ as *mut _) };
@@ -385,5 +437,64 @@ mod tests {
         assert_eq!(safe_name("..."), "file");
         assert_eq!(safe_name("a/b/c.txt"), "c.txt");
         assert_eq!(safe_name("résumé 日本語.pdf"), "résumé 日本語.pdf");
+    }
+
+    #[test]
+    fn share_names_are_clean_and_bounded() {
+        assert_eq!(safe_name("../x.pdf"), "x.pdf");
+        assert_eq!(safe_name(r"..\..\evil\x.pdf"), "x.pdf");
+        assert_eq!(safe_name("a/../b.txt"), "b.txt");
+        assert_eq!(safe_name("a\u{0}b\u{7}\n.txt"), "ab.txt");
+        assert_eq!(safe_name(""), "file");
+        assert_eq!(safe_name("   "), "file");
+        assert_eq!(safe_name("../"), "file");
+        assert_eq!(safe_name("Makefile"), "Makefile");
+        assert_eq!(safe_name("日本語のファイル.pdf"), "日本語のファイル.pdf");
+        let long = format!("{}.pdf", "é".repeat(300));
+        let cut = safe_name(&long);
+        assert!(cut.len() <= MAX_NAME && cut.ends_with(".pdf") && cut.starts_with('é'));
+        let long = "日".repeat(200);
+        let cut = safe_name(&long);
+        assert!(cut.len() <= MAX_NAME && cut.chars().all(|c| c == '日'));
+        let long = format!("{}.{}", "a".repeat(200), "b".repeat(50)); // not an extension: cut as a whole
+        assert_eq!(safe_name(&long).len(), MAX_NAME);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gnobbi-pick-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_staged_file_has_its_own_folder_and_original_name_and_leaves_nothing_after_the_sheet() {
+        let tmp = scratch("stage");
+        let src = tmp.join("tmpAbC123");
+        std::fs::write(&src, b"secret").unwrap();
+        let root = tmp.join(SHARE_DIR);
+        let a = stage_share(&root, &src, "../relazione 1.pdf").unwrap();
+        let b = stage_share(&root, &src, "relazione 1.pdf").unwrap();
+        assert_eq!(a.file_name().unwrap(), "relazione 1.pdf");
+        assert_eq!(std::fs::read(&a).unwrap(), b"secret");
+        assert_ne!(a.parent(), b.parent(), "one folder per share");
+        assert!(a.starts_with(&root));
+        clear_share_root(&root); // what the sheet's completion does, also when cancelled
+        assert!(!root.exists());
+        assert!(src.exists(), "the source belongs to its owner");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn launch_purge_removes_shares_and_picker_copies_only() {
+        let tmp = scratch("purge");
+        for d in [SHARE_DIR, "robius-file-picker-1", "other"] {
+            std::fs::create_dir_all(tmp.join(d).join("sub")).unwrap();
+            std::fs::write(tmp.join(d).join("sub/f"), b"x").unwrap();
+        }
+        purge_in(&tmp);
+        assert!(!tmp.join(SHARE_DIR).exists() && !tmp.join("robius-file-picker-1").exists());
+        assert!(tmp.join("other").exists());
+        let _ = std::fs::remove_dir_all(tmp);
     }
 }

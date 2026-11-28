@@ -210,12 +210,14 @@ impl Viewer {
 /// iOS has no external opener process (and UIKit wants the main thread): the share sheet offers the file to other apps.
 /// Android does the same through `Intent.ACTION_SEND`.
 pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<bool> {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = name;
     let (tx, rx) = std::sync::mpsc::channel();
     #[cfg(target_os = "ios")]
     {
-        crate::pick::share(&path);
+        // The sheet gets the file under its original name, in a folder the sheet empties when it closes.
+        let staged = crate::pick::stage_share(&crate::pick::share_root(), &path, name).unwrap_or(path);
+        crate::pick::share(&staged);
         let _ = tx.send(true);
         return rx;
     }
