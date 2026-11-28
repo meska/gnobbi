@@ -33,7 +33,7 @@ use matrix_engine::{
     },
     sdk_ui::{sync_service::SyncService, timeline::{RoomExt, Timeline}},
 };
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 async fn until<T>(secs: u64, mut f: impl AsyncFnMut() -> Option<T>) -> Option<T> {
     let start = Instant::now();
@@ -70,8 +70,8 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
     c
 }
 
-async fn open(room: &Room) -> Timeline {
-    let tl = room.timeline_builder().build().await.unwrap();
+async fn open(room: &Room) -> Arc<Timeline> {
+    let tl = Arc::new(room.timeline_builder().build().await.unwrap());
     for _ in 0..10 {
         if tl.paginate_backwards(50).await.unwrap() {
             break;
@@ -86,7 +86,7 @@ fn row<'a>(rows: &'a [HistoryEvent], body: &str) -> Option<&'a HistoryEvent> {
 }
 
 /// Rows of the live timeline now; waits until `done` holds or `secs` pass.
-async fn rows_until(room: &Room, tl: &Timeline, secs: u64, done: impl Fn(&[HistoryEvent]) -> bool) -> Vec<HistoryEvent> {
+async fn rows_until(room: &Room, tl: &Arc<Timeline>, secs: u64, done: impl Fn(&[HistoryEvent]) -> bool) -> Vec<HistoryEvent> {
     let start = Instant::now();
     loop {
         let rows = rows_for_test(room, tl).await;
