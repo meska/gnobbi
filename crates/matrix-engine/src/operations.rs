@@ -860,7 +860,9 @@ pub(crate) async fn details(
         let item = item.ok_or(OperationError::Unavailable)?;
         // A poll start is acted on like a message (EndPoll needs its redact right).
         let body = match (item.content().as_message(), item.content().as_poll(), item.content().as_sticker()) {
-            (Some(message), ..) => message.body().to_owned(),
+            (Some(message), ..) => crate::room_sync::own_content(&item)
+                .and_then(|own| crate::room_sync::shown_text(&own, crate::room_sync::edit_content(&item).as_ref(), message.is_edited()))
+                .unwrap_or_else(|| message.body().to_owned()),
             (None, Some(poll), _) => poll.results().question,
             // A sticker is replied to, reacted to and deleted like a message (never edited: `is_editable` is false for it).
             (None, None, Some(sticker)) => sticker.content().body.clone(),

@@ -2265,8 +2265,8 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         // The sender's own content: the typed one has lost the forward mark and its true text.
         let own = matches!(content.kind, MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_)).then(|| own_content(event)).flatten();
         // The mark counts on the content the message shows now: after an edit, the edit's.
-        let edit = edit_content(event);
-        let marked = own.as_ref().map(|o| crate::forward::current(o, edit.as_ref()));
+        let marked = own.as_ref().and_then(|o| current_content(o, edit_content(event).as_ref(), matches!(&content.kind, MsgLikeKind::Message(m) if m.is_edited())));
+        let marked = marked.as_ref();
         let forwarded = marked.is_some_and(crate::forward::is_forwarded);
         let body = match &content.kind {
             MsgLikeKind::Message(message) => {
@@ -2378,7 +2378,7 @@ fn raw_content(raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnyS
 
 /// The sender's own content of a timeline item (the typed one has lost the forward mark). A local echo has no raw JSON: a
 /// forward this run queued is remembered by its transaction id.
-fn own_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
+pub(crate) fn own_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
     match event.original_json() {
         Some(raw) => raw_content(raw),
         None => event.transaction_id().and_then(|t| crate::forward::queued_content(t.as_str())),
@@ -2386,8 +2386,20 @@ fn own_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<ser
 }
 
 /// The content of the latest edit of a timeline item.
-fn edit_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
+pub(crate) fn edit_content(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<serde_json::Value> {
     event.latest_edit_json().and_then(raw_content)
+}
+
+/// The content a message shows now (see `forward::current`). `None` when it was edited here and the edit has no JSON yet
+/// (a local echo of an edit): the typed content is the new text and carries no mark, so the message is attributed anew.
+pub(crate) fn current_content(own: &serde_json::Value, edit: Option<&serde_json::Value>, edited: bool) -> Option<serde_json::Value> {
+    (edit.is_some() || !edited).then(|| crate::forward::current(own, edit).clone())
+}
+
+/// The true text of a forwarded message (`None` when it is not forwarded: the typed body is the text).
+pub(crate) fn shown_text(own: &serde_json::Value, edit: Option<&serde_json::Value>, edited: bool) -> Option<String> {
+    let shown = crate::forward::shown(&current_content(own, edit, edited)?)?;
+    shown.get("body").and_then(serde_json::Value::as_str).map(str::to_owned)
 }
 
 /// The content of an event the event cache holds (never asks the server: this runs on every read of the timeline).
@@ -2406,7 +2418,7 @@ pub(crate) async fn forwarded_text(
     fetched: Option<&serde_json::Value>,
 ) -> Option<MessageType> {
     let shown = match (in_timeline, fetched) {
-        (Some(item), _) => crate::forward::shown(crate::forward::current(&own_content(item)?, edit_content(item).as_ref())),
+        (Some(item), _) => crate::forward::shown(&current_content(&own_content(item)?, edit_content(item).as_ref(), typed.is_edited())?),
         (None, _) if typed.is_edited() => None,
         (None, Some(shown)) => Some(shown.clone()),
         (None, None) => crate::forward::shown(&cached_content(room, id).await?),

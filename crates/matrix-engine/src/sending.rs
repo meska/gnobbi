@@ -629,7 +629,9 @@ pub(crate) fn queued_text(content: matrix_sdk::store::SerializableEventContent) 
     }
     let value: serde_json::Value = serde_json::from_str(raw.json().get()).ok()?;
     let plain = value["msgtype"] == "m.text" && value["m.relates_to"]["rel_type"] != "m.replace";
-    Some((value["body"].as_str()?.to_owned(), plain))
+    // A forward queues the fallback as body: the text shown is the true one.
+    let shown = crate::forward::shown(&value);
+    Some((shown.as_ref().unwrap_or(&value)["body"].as_str()?.to_owned(), plain))
 }
 
 #[cfg(feature = "sdk")]

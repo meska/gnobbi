@@ -55,6 +55,8 @@ pub enum Forward {
 /// The content of the forwards this run queued, by transaction id: until the server echoes the event the timeline holds a
 /// local item with no raw JSON to read the mark from (same idea as `sending::sent_album`). Bounded: an older entry only
 /// costs the label of a message that is already gone from the queue.
+/// shortcut: in memory, so after a restart the bubble of a queued forward shows the fallback until the server echoes it (the
+/// row is right, see `sending::queued_text`); read `send_queue().local_echoes()` to fix.
 #[cfg(feature = "sdk")]
 static QUEUED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
 
@@ -733,5 +735,23 @@ mod tests {
         }
         assert!(queued_content("q0").is_none() && queued_content("zz").is_none());
         assert_eq!(queued_content("q69"), Some(json!({"n": 69})));
+    }
+
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn forward_texts_follow_a_local_edit_and_a_restored_queue() {
+        use crate::room_sync::{current_content, shown_text};
+        let first = json!({"msgtype": "m.text", "body": "fallback", "m.forwarded": {"sender": "@bob:hs.org", "room_id": "!o:hs.org", "event_id": "$o", "content": {"msgtype": "m.text", "body": "hi"}}});
+        // Not edited: the true text. Edited here (a local echo has no edit JSON): no mark, the typed text stands.
+        assert_eq!(shown_text(&first, None, false).as_deref(), Some("hi"));
+        assert!(current_content(&first, None, true).is_none() && shown_text(&first, None, true).is_none());
+        // The edit's JSON, when there is one, decides.
+        let edit = json!({"m.new_content": {"msgtype": "m.text", "body": "carol wrote this"}});
+        assert_eq!(current_content(&first, Some(&edit), true).unwrap()["body"], "carol wrote this");
+        assert!(shown_text(&first, Some(&edit), true).is_none());
+        // A queue restored after a restart: the row text is the true one, not the fallback with the `matrix:` link.
+        let raw = matrix_sdk::ruma::serde::Raw::from_json_string(first.to_string()).unwrap();
+        let queued = matrix_sdk::store::SerializableEventContent::from_raw(raw, "m.room.message".to_owned());
+        assert_eq!(crate::sending::queued_text(queued), Some(("hi".to_owned(), true)));
     }
 }
