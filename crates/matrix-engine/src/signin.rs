@@ -155,6 +155,65 @@ pub enum SignInError {
     Authentication(AuthError),
 }
 
+/// What the sign-in form can tell the user; derived from `SignInError`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInFailure {
+    ServerNotFound,
+    NotAMatrixServer,
+    InvalidCredentials,
+    NoConnection,
+}
+
+impl SignInError {
+    pub fn failure(&self) -> Option<SignInFailure> {
+        match self {
+            Self::InvalidHomeserver | Self::Discovery => Some(SignInFailure::ServerNotFound),
+            Self::ServerStatus | Self::UnsupportedLogin | Self::NoSlidingSync => {
+                Some(SignInFailure::NotAMatrixServer)
+            }
+            Self::Authentication(AuthError::CredentialsRejected) => Some(SignInFailure::InvalidCredentials),
+            Self::Tls | Self::Authentication(AuthError::Transport) => Some(SignInFailure::NoConnection),
+            _ => None,
+        }
+    }
+}
+
+pub const DEFAULT_SERVER: &str = "gnobbi.chat";
+
+/// Trims, collapses repeated `https://`, drops trailing slashes; lowercases a bare name.
+fn normalize_homeserver(typed: &str) -> String {
+    let mut rest = typed.trim();
+    let https = |s: &str| s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    while https(rest) && https(&rest[8..]) {
+        rest = &rest[8..];
+    }
+    let rest = rest.trim_end_matches('/');
+    if rest.contains("://") { rest.to_owned() } else { rest.to_lowercase() }
+}
+
+/// Server part of `@user:server` or `user:server`.
+pub fn server_of_id(id: &str) -> Option<&str> {
+    let (_, server) = id.trim().split_once(':')?;
+    Some(server.trim()).filter(|s| !s.is_empty())
+}
+
+/// Value for the Server field: the typed one, else the one in the full ID, else the default.
+/// `discover` maps a server name to the homeserver URL found for it.
+pub async fn server_for_form<F, Fut>(server: &str, id: &str, discover: F) -> Result<String, SignInError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, DiscoveryError>>,
+{
+    let typed = normalize_homeserver(server);
+    let name = if !typed.is_empty() {
+        return Ok(typed);
+    } else {
+        server_of_id(id).map_or_else(|| DEFAULT_SERVER.to_owned(), |s| s.to_lowercase())
+    };
+    matrix_sdk::ruma::ServerName::parse(&name).map_err(|_| SignInError::InvalidHomeserver)?;
+    discover(name).await.map_err(|_| SignInError::Discovery)
+}
+
 pub struct PasswordSignIn {
     root: PathBuf,
     account: AccountId,
@@ -179,7 +238,7 @@ impl PasswordSignIn {
         trust_root: Option<Vec<u8>>,
     ) -> Result<Self, SignInError> {
         validate_store(&root, &phrase, trust_root.as_deref())?;
-        let homeserver = homeserver.trim().to_owned();
+        let homeserver = normalize_homeserver(&homeserver);
         // No scheme: a server name (delegation via .well-known); anything else must be a valid HTTPS URL.
         let bare_name = !homeserver.contains("://");
         if bare_name {
@@ -1295,5 +1354,40 @@ mod homeserver_input_tests {
         assert_eq!(homeserver_of(" matrix.example.org ").unwrap(), "https://matrix.example.org/");
         assert!(matches!(homeserver_of("http://matrix.example.org"), Err(SignInError::InvalidHomeserver)));
         assert!(matches!(homeserver_of("Https://"), Err(SignInError::InvalidHomeserver)));
+    }
+
+    #[test]
+    fn normalization_table() {
+        for typed in ["esempio.it", "https://esempio.it/", "  Esempio.IT ", "https://https://esempio.it"] {
+            assert_eq!(homeserver_of(typed).unwrap(), "https://esempio.it/", "{typed:?}");
+        }
+        assert!(matches!(homeserver_of("http://esempio.it"), Err(SignInError::InvalidHomeserver)));
+    }
+
+    #[test]
+    fn server_comes_from_the_full_id_through_discovery() {
+        let fake = |name: String| async move { Ok(format!("https://matrix.{name}/")) };
+        let run = |s: &str, id: &str| {
+            let fake = fake.clone();
+            futures_lite_block(server_for_form(s, id, fake))
+        };
+        assert_eq!(run("", "@marco:Esempio.it").unwrap(), "https://matrix.esempio.it/");
+        assert_eq!(run("", "marco:esempio.it").unwrap(), "https://matrix.esempio.it/");
+        assert_eq!(run("", "marco").unwrap(), "https://matrix.gnobbi.chat/");
+        assert_eq!(run(" Altro.it/ ", "@marco:esempio.it").unwrap(), "altro.it");
+    }
+
+    fn futures_lite_block<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn sdk_errors_map_to_failures() {
+        use SignInFailure::*;
+        assert_eq!(SignInError::Discovery.failure(), Some(ServerNotFound));
+        assert_eq!(SignInError::ServerStatus.failure(), Some(NotAMatrixServer));
+        assert_eq!(SignInError::Authentication(AuthError::CredentialsRejected).failure(), Some(InvalidCredentials));
+        assert_eq!(SignInError::Authentication(AuthError::Transport).failure(), Some(NoConnection));
+        assert_eq!(SignInError::Storage.failure(), None);
     }
 }
