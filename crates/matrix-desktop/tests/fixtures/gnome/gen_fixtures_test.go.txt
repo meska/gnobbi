@@ -1,0 +1,43 @@
+package main
+
+import (
+	"crypto/md5"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"testing"
+)
+
+// Fixture generator (temporaneo, non committato): FIXDIR=<dir> go test -run TestGenFixtures .
+func TestGenFixtures(t *testing.T) {
+	dir := os.Getenv("FIXDIR")
+	idx := "seed\ttag\tfile_m\tfile_f\n"
+	exc, plain := 0, 0
+	for i := 0; i < 100000 && (exc < 8 || plain < 16); i++ {
+		seed := fmt.Sprintf("%x", md5.Sum([]byte(fmt.Sprintf("@fixture%d:example.org", i/3))))
+		if i%3 != 0 {
+			seed += fmt.Sprintf("-%d", i%3)
+		}
+		h := sha256.Sum256([]byte(seed))
+		bp, mu := pick(h, 6, len(beardPaths)), pick(h, 9, len(mustaches))
+		tag := fmt.Sprintf("female-%d", pick(h, 27, 3))
+		if bp == 4 && (mu == 0 || mu == 3) {
+			if exc >= 8 {
+				continue
+			}
+			exc++
+			tag = "bp4-mu-exception," + tag
+		} else {
+			if plain >= 16 {
+				continue
+			}
+			plain++
+		}
+		fm, ff := "seed_"+seed+"_m.svg", "seed_"+seed+"_f.svg"
+		os.WriteFile(dir+"/"+fm, []byte(gnomeSVG(seed, false)), 0o644)
+		os.WriteFile(dir+"/"+ff, []byte(gnomeSVG(seed, true)), 0o644)
+		idx += fmt.Sprintf("%s\t%s\t%s\t%s\n", seed, tag, fm, ff)
+	}
+	os.WriteFile(dir+"/index.tsv", []byte(idx), 0o644)
+	t.Log(exc, plain)
+}
