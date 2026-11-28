@@ -354,6 +354,11 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Could not open the link.	Der Link konnte nicht geöffnet werden.
 	Copy link	Link kopieren
 	Server	Server
+	example.org	example.org
+	Server not found	Server nicht gefunden
+	This address is not a Matrix server	Diese Adresse ist kein Matrix-Server
+	Incorrect username or password	Benutzername oder Passwort falsch
+	No connection	Keine Verbindung
 	Matrix ID	Matrix-ID
 	Password	Passwort
 	Local passphrase	Lokale Passphrase

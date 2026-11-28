@@ -354,6 +354,11 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Could not open the link.	Không thể mở liên kết.
 	Copy link	Sao chép liên kết
 	Server	Máy chủ
+	example.org	example.org
+	Server not found	Không tìm thấy máy chủ
+	This address is not a Matrix server	Địa chỉ này không phải máy chủ Matrix
+	Incorrect username or password	Tên người dùng hoặc mật khẩu không đúng
+	No connection	Không có kết nối
 	Matrix ID	Matrix ID
 	Password	Mật khẩu
 	Local passphrase	Cụm mật khẩu cục bộ

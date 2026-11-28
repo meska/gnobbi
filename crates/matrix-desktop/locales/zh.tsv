@@ -354,6 +354,11 @@ menu	Bring All to Front	全部置于前面
 	Could not open the link.	无法打开链接。
 	Copy link	复制链接
 	Server	服务器
+	example.org	example.org
+	Server not found	找不到服务器
+	This address is not a Matrix server	此地址不是 Matrix 服务器
+	Incorrect username or password	用户名或密码错误
+	No connection	无连接
 	Matrix ID	Matrix ID
 	Password	密码
 	Local passphrase	本地口令

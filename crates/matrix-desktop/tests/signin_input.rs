@@ -1,8 +1,8 @@
 use matrix_desktop::SignInForm;
 
 #[test]
-fn new_signin_prefills_https() {
-    assert_eq!(SignInForm::default().homeserver, "https://");
+fn new_signin_starts_without_a_server() {
+    assert_eq!(SignInForm::default().homeserver, "");
     assert!(!SignInForm::server_entered("https://"));
     assert!(!SignInForm::server_entered(" HTTPS://  "));
     assert!(!SignInForm::server_entered("  "));

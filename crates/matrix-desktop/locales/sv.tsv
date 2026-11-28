@@ -354,6 +354,11 @@ menu	Bring All to Front	Lägg alla överst
 	Could not open the link.	Det gick inte att öppna länken.
 	Copy link	Kopiera länk
 	Server	Server
+	example.org	example.org
+	Server not found	Servern hittades inte
+	This address is not a Matrix server	Den här adressen är ingen Matrix-server
+	Incorrect username or password	Fel användarnamn eller lösenord
+	No connection	Ingen anslutning
 	Matrix ID	Matrix-ID
 	Password	Lösenord
 	Local passphrase	Lokal lösenfras

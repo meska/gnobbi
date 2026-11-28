@@ -354,6 +354,11 @@ menu	Bring All to Front	ყველა წინ
 	Could not open the link.	ბმულის გახსნა ვერ მოხერხდა.
 	Copy link	ბმულის კოპირება
 	Server	სერვერი
+	example.org	example.org
+	Server not found	სერვერი ვერ მოიძებნა
+	This address is not a Matrix server	ეს მისამართი Matrix სერვერი არ არის
+	Incorrect username or password	მომხმარებლის სახელი ან პაროლი არასწორია
+	No connection	კავშირი არ არის
 	Matrix ID	Matrix ID
 	Password	პაროლი
 	Local passphrase	ლოკალური საკვანძო ფრაზა

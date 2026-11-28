@@ -327,6 +327,11 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Could not open the link.	Nije moguće otvoriti link.
 	Copy link	Kopiraj link
 	Server	Server
+	example.org	example.org
+	Server not found	Server nije pronađen
+	This address is not a Matrix server	Ova adresa nije Matrix server
+	Incorrect username or password	Pogrešno korisničko ime ili lozinka
+	No connection	Nema veze
 	Matrix ID	Matrix ID
 	Password	Lozinka
 	Local passphrase	Lokalna lozinka

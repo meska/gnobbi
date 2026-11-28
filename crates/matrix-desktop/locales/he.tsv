@@ -292,6 +292,11 @@ menu	Bring All to Front	העברת הכול לחזית
 	Could not open the link.	לא ניתן לפתוח את הקישור.
 	Copy link	העתקת קישור
 	Server	שרת
+	example.org	example.org
+	Server not found	השרת לא נמצא
+	This address is not a Matrix server	כתובת זו אינה שרת Matrix
+	Incorrect username or password	שם משתמש או סיסמה שגויים
+	No connection	אין חיבור
 	Matrix ID	מזהה Matrix
 	Password	סיסמה
 	Local passphrase	ביטוי סיסמה מקומי

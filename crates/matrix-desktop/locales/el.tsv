@@ -354,6 +354,11 @@ menu	Bring All to Front	Όλα μπροστά
 	Could not open the link.	Δεν ήταν δυνατό το άνοιγμα του συνδέσμου.
 	Copy link	Αντιγραφή συνδέσμου
 	Server	Διακομιστής
+	example.org	example.org
+	Server not found	Ο διακομιστής δεν βρέθηκε
+	This address is not a Matrix server	Αυτή η διεύθυνση δεν είναι διακομιστής Matrix
+	Incorrect username or password	Λάθος όνομα χρήστη ή κωδικός
+	No connection	Δεν υπάρχει σύνδεση
 	Matrix ID	Matrix ID
 	Password	Κωδικός πρόσβασης
 	Local passphrase	Τοπική φράση πρόσβασης

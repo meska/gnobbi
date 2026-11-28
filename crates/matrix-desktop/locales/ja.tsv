@@ -326,6 +326,11 @@ menu	Bring All to Front	すべてを手前に移動
 	Could not open the link.	リンクを開けませんでした。
 	Copy link	リンクをコピー
 	Server	サーバー
+	example.org	example.org
+	Server not found	サーバーが見つかりません
+	This address is not a Matrix server	このアドレスは Matrix サーバーではありません
+	Incorrect username or password	ユーザー名またはパスワードが正しくありません
+	No connection	接続がありません
 	Matrix ID	Matrix ID
 	Password	パスワード
 	Local passphrase	ローカルパスフレーズ

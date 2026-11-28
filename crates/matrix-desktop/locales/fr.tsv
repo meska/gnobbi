@@ -327,6 +327,11 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Could not open the link.	Impossible d’ouvrir le lien.
 	Copy link	Copier le lien
 	Server	Serveur
+	example.org	example.org
+	Server not found	Serveur introuvable
+	This address is not a Matrix server	Cette adresse n’est pas un serveur Matrix
+	Incorrect username or password	Nom d’utilisateur ou mot de passe incorrect
+	No connection	Pas de connexion
 	Matrix ID	Identifiant Matrix
 	Password	Mot de passe
 	Local passphrase	Phrase secrète locale

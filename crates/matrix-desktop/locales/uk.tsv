@@ -354,6 +354,11 @@ menu	Bring All to Front	Усі вікна на передній план
 	Could not open the link.	Не вдалося відкрити посилання.
 	Copy link	Копіювати посилання
 	Server	Сервер
+	example.org	example.org
+	Server not found	Сервер не знайдено
+	This address is not a Matrix server	Ця адреса не є сервером Matrix
+	Incorrect username or password	Неправильне ім’я користувача або пароль
+	No connection	Немає з’єднання
 	Matrix ID	Matrix ID
 	Password	Пароль
 	Local passphrase	Локальна парольна фраза

@@ -327,6 +327,11 @@ menu	Bring All to Front	Traer todo al frente
 	Could not open the link.	No se pudo abrir el enlace.
 	Copy link	Copiar enlace
 	Server	Servidor
+	example.org	example.org
+	Server not found	Servidor no encontrado
+	This address is not a Matrix server	Esta dirección no es un servidor Matrix
+	Incorrect username or password	Usuario o contraseña incorrectos
+	No connection	Sin conexión
 	Matrix ID	ID de Matrix
 	Password	Contraseña
 	Local passphrase	Frase de acceso local

@@ -327,6 +327,11 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Could not open the link.	A hivatkozás nem nyitható meg.
 	Copy link	Hivatkozás másolása
 	Server	Szerver
+	example.org	example.org
+	Server not found	A szerver nem található
+	This address is not a Matrix server	Ez a cím nem Matrix-szerver
+	Incorrect username or password	Hibás felhasználónév vagy jelszó
+	No connection	Nincs kapcsolat
 	Matrix ID	Matrix-azonosító
 	Password	Jelszó
 	Local passphrase	Helyi jelmondat

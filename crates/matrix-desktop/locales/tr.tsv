@@ -327,6 +327,11 @@ menu	Bring All to Front	Tümünü öne getir
 	Could not open the link.	Bağlantı açılamadı.
 	Copy link	Bağlantıyı kopyala
 	Server	Sunucu
+	example.org	example.org
+	Server not found	Sunucu bulunamadı
+	This address is not a Matrix server	Bu adres bir Matrix sunucusu değil
+	Incorrect username or password	Kullanıcı adı veya parola hatalı
+	No connection	Bağlantı yok
 	Matrix ID	Matrix kimliği
 	Password	Parola
 	Local passphrase	Yerel parola

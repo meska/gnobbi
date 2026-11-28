@@ -166,7 +166,7 @@ pub struct SignInForm {
 impl Default for SignInForm {
     fn default() -> Self {
         Self {
-            homeserver: "https://".to_owned(),
+            homeserver: String::new(),
             user: String::new(),
             password: LoginInput::secret(),
             phrase: LoginInput::secret(),

@@ -292,6 +292,11 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Could not open the link.	تعذر فتح الرابط.
 	Copy link	نسخ الرابط
 	Server	الخادم
+	example.org	example.org
+	Server not found	الخادم غير موجود
+	This address is not a Matrix server	هذا العنوان ليس خادم Matrix
+	Incorrect username or password	اسم المستخدم أو كلمة المرور غير صحيحة
+	No connection	لا يوجد اتصال
 	Matrix ID	معرّف Matrix
 	Password	كلمة المرور
 	Local passphrase	عبارة المرور المحلية

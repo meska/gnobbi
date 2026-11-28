@@ -2510,14 +2510,29 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
     }
     let mut enter = false;
     let mut focused = None;
-    let mut field = |ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool, purpose: egui::IMEPurpose| {
+    // A failed sign-in says which field it is about: one line under it, not a generic one at the bottom.
+    use matrix_engine::signin::{SignInError, SignInFailure};
+    let (server_label, user_label, password_label) = (i18n::t("Server"), i18n::t("Username or Matrix ID"), i18n::t("Password"));
+    let (mut server_error, mut user_error, mut password_error, mut targeted) = (None, None, None, false);
+    if !unlock && let Some(error) = prompt.and_then(|p| p.error) {
+        targeted = true;
+        match (error.failure(), error) {
+            (Some(SignInFailure::ServerNotFound), _) => server_error = Some(i18n::t("Server not found")),
+            (Some(SignInFailure::NotAMatrixServer), _) => server_error = Some(i18n::t("This address is not a Matrix server")),
+            (Some(SignInFailure::NoConnection), _) => server_error = Some(i18n::t("No connection")),
+            (Some(SignInFailure::InvalidCredentials), _) => password_error = Some(i18n::t("Incorrect username or password")),
+            (None, SignInError::InvalidUserId) => user_error = s.form.error_message(),
+            _ => targeted = false,
+        }
+    }
+    let mut field = |ui: &mut egui::Ui, text: &mut String, label: &str, secret: bool, purpose: egui::IMEPurpose, hint: &str, next: Option<&str>, error: Option<&str>| {
         ui.label(RichText::new(label).size(m.secondary).color(rgb(t.secondary)));
         ui.add_space(m.gap / 2.);
         let eye_id = egui::Id::new(("signin-eye", label));
         let shown = secret && ui.data(|d| d.get_temp::<bool>(eye_id)).unwrap_or(false);
         let (near, far) = (14, if secret { height as i8 } else { 14 });
         let margin = if dir::rtl() { egui::Margin { left: far, right: near, top: 0, bottom: 0 } } else { egui::Margin { left: near, right: far, top: 0, bottom: 0 } };
-        let r = ui.add_sized([width, height], crate::metrics::line(text).password(secret && !shown).ime_purpose(purpose).margin(margin));
+        let r = ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::NULL.with(("signin-field", label))).hint_text(hint).password(secret && !shown).ime_purpose(purpose).margin(margin));
         if secret {
             let rect = dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.right() - height / 2., r.rect.center().y), egui::vec2(height, height)));
             let (icon, name) = if shown { (icons::Icon::EyeSlash, i18n::t("Hide password")) } else { (icons::Icon::Eye, i18n::t("Show password")) };
@@ -2535,11 +2550,6 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
             }
         });
         if r.gained_focus() {
-            if matches!(purpose, egui::IMEPurpose::Url) && text == "https://" {
-                let mut state = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
-                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(text.chars().count()))));
-                state.store(ui.ctx(), r.id);
-            }
             r.scroll_to_me(None);
         }
         if r.has_focus() {
@@ -2547,26 +2557,48 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
             // A TextEdit that the keyboard pushed out of the scroll area stops asking for the IME: it closes, the area grows back, it opens again.
             if !ui.is_rect_visible(r.rect) { r.scroll_to_me(None); }
         }
-        enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        // «Next»/Enter: on to the following field, on the last one sign in.
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            match next {
+                Some(next) => ui.memory_mut(|mem| mem.request_focus(egui::Id::NULL.with(("signin-field", next)))),
+                None => enter = true,
+            }
+        }
+        if let Some(error) = error {
+            ui.add_space(m.gap / 2.);
+            ui.label(RichText::new(error).size(m.secondary).color(rgb(t.error)));
+        }
         ui.add_space(m.gap * 1.5);
     };
     if let Some(p) = prompt {
         match (p.mode, s.form.vault) {
             (SignInMode::Password, vault) => {
-                field(ui, &mut s.homeserver, i18n::t("Server"), false, egui::IMEPurpose::Url);
-                field(ui, &mut s.user, i18n::t("Username or Matrix ID"), false, egui::IMEPurpose::Username);
-                field(ui, &mut s.password, i18n::t("Password"), true, egui::IMEPurpose::LoginPassword);
+                // The server of a full ID fills the Server field (the engine resolves its .well-known at sign-in) until the user types there.
+                let (auto_id, focus_id) = (egui::Id::NULL.with("signin_auto_server"), egui::Id::NULL.with("signin_focused"));
+                let last = ui.data(|d| d.get_temp::<String>(auto_id)).unwrap_or_default();
+                if s.homeserver.is_empty() || s.homeserver == last {
+                    s.homeserver = matrix_engine::signin::server_of_id(&s.user).unwrap_or_default().to_owned();
+                    ui.data_mut(|d| d.insert_temp(auto_id, s.homeserver.clone()));
+                }
+                // The user name has the focus when the form opens.
+                if !ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false) {
+                    ui.memory_mut(|mem| mem.request_focus(egui::Id::NULL.with(("signin-field", user_label))));
+                    ui.data_mut(|d| d.insert_temp(focus_id, true));
+                }
+                field(ui, &mut s.user, user_label, false, egui::IMEPurpose::Username, "", Some(server_label), user_error);
+                field(ui, &mut s.homeserver, server_label, false, egui::IMEPurpose::Url, i18n::t("example.org"), Some(password_label), server_error);
+                field(ui, &mut s.password, password_label, true, egui::IMEPurpose::LoginPassword, "", (!vault).then_some(i18n::t("Local passphrase")), password_error);
                 if !vault {
-                    field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password);
+                    field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password, "", None, None);
                 }
             }
-            (SignInMode::Unlock, _) => field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password),
+            (SignInMode::Unlock, _) => field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password, "", None, None),
             (SignInMode::UnlockVault, _) => {}
         }
     }
     // The engine gives up on its own only after discovery succeeds: after 20 s of a sign-in (not an unlock) say what the form says for an unreachable server.
     let stalled = !unlock && waited.is_some_and(|w| w > std::time::Duration::from_secs(20));
-    let error = if stalled { FormStatus::Failed(matrix_engine::signin::SignInError::Discovery).error_message() } else { s.form.status().error_message() };
+    let error = if stalled { FormStatus::Failed(matrix_engine::signin::SignInError::Discovery).error_message() } else if targeted { None } else { s.form.status().error_message() };
     if let Some(message) = error {
         ui.label(RichText::new(message).color(rgb(t.error)));
         ui.add_space(m.gap * 1.5);
@@ -2580,7 +2612,7 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
     };
     let fill = if busy { rgb(t.accent).gamma_multiply(0.6) } else { rgb(t.accent) };
     let button = egui::Button::new(RichText::new(label).strong().color(rgb(t.on_accent))).fill(fill).corner_radius(radius);
-    let ready = !busy && (unlock || matrix_desktop::SignInForm::server_entered(&s.homeserver));
+    let ready = !busy;
     let r = ui.add_enabled_ui(ready, |ui| ui.add_sized([width, height + 4.], button)).inner;
     if busy {
         // Loading: a spinner at the left edge of the (inert) button.
