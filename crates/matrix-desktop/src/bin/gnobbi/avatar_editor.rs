@@ -487,10 +487,20 @@ impl Editor {
             // One row, icons only: Reset at the start, Cancel and Apply at the end; the words are tooltips and screen-reader names.
             let icon_button = |ui: &mut egui::Ui, icon: Icon, label: &str, color: Option<egui::Color32>, accent: bool, active: bool| {
                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+                let alpha = if active { 1. } else { 0.4 };
                 if accent {
-                    ui.painter().rect_filled(rect, 6., rgb(t.accent));
+                    // button_ink paints its hover fill over ours: on Apply that fill is a lighter accent, and the focus ring is the ink colour.
+                    let (base, ink) = (rgb(t.accent), rgb(t.on_accent));
+                    ui.painter().rect_filled(rect, 6., base.gamma_multiply(alpha));
+                    let v = ui.visuals_mut();
+                    v.widgets.hovered.weak_bg_fill = base.lerp_to_gamma(ink, 0.2);
+                    v.selection.stroke.color = ink;
                 }
-                icons::button_ink(ui, rect, ui.scope_id().with(label), icon, false, crate::metrics::get().icon, label, color, accent, active, if active { 1. } else { 0.4 }).on_hover_text(label).clicked()
+                let resp = icons::button_ink(ui, rect, ui.scope_id().with(label), icon, false, crate::metrics::get().icon, label, color, accent, active, alpha);
+                if !active {
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, label)); // still a (disabled) button for screen readers
+                }
+                resp.on_hover_text(label).clicked()
             };
             ui.horizontal(|ui| {
                 reset = icon_button(ui, Icon::ArrowUUpLeft, i18n::t("Reset"), None, false, ready);
@@ -1214,5 +1224,42 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
         for _ in 0..40 { desktop.frame(vec![]); }
         assert!(count(&mut desktop) >= 2);
+    }
+
+    #[test]
+    fn on_desktop_the_footer_is_one_row_inside_the_window_and_apply_keeps_its_accent_under_the_pointer() {
+        let mut rig = Rig::new(Vec2::new(1280., 800.));
+        crate::mobile::FORCE_TOUCH.set(false);
+        for _ in 0..3 { rig.frame(vec![]); }
+        let map = rig.frame(vec![]);
+        let [reset, cancel, apply] = ["Reset", "Cancel", "Apply"].map(|k| Rig::find(&map, k));
+        assert!(reset.center().y == cancel.center().y && cancel.center().y == apply.center().y, "not one row");
+        let window = rig.ctx.memory(|m| m.area_rect(egui::Id::new("avatar-editor"))).expect("the editor is drawn");
+        assert!(window.contains_rect(reset.union(apply)), "the buttons leave the window {window:?}");
+        let accent = rgb(matrix_desktop::LIGHT.accent);
+        let rects = |rig: &mut Rig, events: Vec<Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, rig.size)), events, ..Default::default() };
+            let ed = &mut rig.ed;
+            let out = rig.ctx.run_ui(input, |ui| { ed.show(ui.ctx(), &matrix_desktop::LIGHT); });
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some((r.rect, r.fill)) } else { None }).collect::<Vec<_>>()
+        };
+        let reddish = |c: egui::Color32| (c.r() as i32 - accent.r() as i32).abs() + (c.g() as i32 - accent.g() as i32).abs() + (c.b() as i32 - accent.b() as i32).abs();
+        for events in [vec![], vec![Event::PointerMoved(apply.center())]] {
+            let mut last = rects(&mut rig, events);
+            last = if last.is_empty() { rects(&mut rig, vec![]) } else { last };
+            let fill = last.iter().filter(|(r, c)| r.contains_rect(apply.shrink(1.)) && c.a() == 255).map(|(_, c)| *c).last().expect("a fill under Apply");
+            assert!(reddish(fill) < 120, "Apply is {fill:?}, not an accent");
+        }
+    }
+
+    #[test]
+    fn reset_and_apply_are_in_the_tree_while_not_ready() {
+        let mut rig = Rig::new(Vec2::new(436., 900.));
+        rig.ed.picture = None;
+        let map = rig.frame(vec![]);
+        for k in ["Reset", "Apply", "Cancel"] {
+            Rig::find(&map, k);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 }
