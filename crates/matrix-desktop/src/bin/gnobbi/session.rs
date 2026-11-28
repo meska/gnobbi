@@ -1234,9 +1234,9 @@ impl Session {
             self.pending = self.history.refresh();
         }
         if self.search_jump.is_none() { self.jump_pages = 0; }
-        if self.search_jump.is_some() && jump_gave_up(self.history.status(), self.jump_pages) {
-            let found = self.search_jump.as_ref().is_some_and(|(id, _)| self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone()))));
-            if !found {
+        if let Some((id, _)) = &self.search_jump {
+            let found = self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone())));
+            if jump_unavailable(self.history.status(), self.jump_pages, found) {
                 self.search_jump = None;
                 self.jump_term = None;
                 self.notice = Some(i18n::t("Message not available").to_owned());
@@ -3136,6 +3136,11 @@ fn jump_gave_up(status: matrix_desktop::HistoryStatus, pages: u8) -> bool {
     matches!(status, matrix_desktop::HistoryStatus::Start | matrix_desktop::HistoryStatus::Failed) || pages >= JUMP_MAX_PAGES
 }
 
+/// The one-line error: the paging is over and the target still is not in memory (a target already in memory never errors).
+fn jump_unavailable(status: matrix_desktop::HistoryStatus, pages: u8, found: bool) -> bool {
+    !found && jump_gave_up(status, pages)
+}
+
 /// A saved position whose row is not loaded: wait for the saved page and the full one (both can come after the first), page back up to a cap, give up when history ends or fails.
 fn restore_gave_up(status: matrix_desktop::HistoryStatus, pages: u8, waited: std::time::Duration) -> bool {
     use matrix_desktop::HistoryStatus::*;
@@ -3242,6 +3247,19 @@ mod members_block_tests {
 #[cfg(test)]
 mod stale_tests {
     use super::*;
+
+    #[test]
+    fn a_jump_to_a_message_out_of_memory_pages_then_lands_or_says_not_available() {
+        use matrix_desktop::HistoryStatus::*;
+        // «Last read» on a receipt not in memory: keep paging, no notice yet
+        assert!(!jump_unavailable(More, 0, false) && !jump_unavailable(Loading, 3, false));
+        // a page brought it in: the jump lands, no notice even if the paging is over
+        assert!(!jump_unavailable(More, 1, true) && !jump_unavailable(Start, 9, true));
+        // history ended, failed or hit the page cap without it: «Message not available»
+        assert!(jump_unavailable(Start, 9, false) && jump_unavailable(Failed, 1, false) && jump_unavailable(More, JUMP_MAX_PAGES, false));
+        // receipt already in memory: unchanged, never an error
+        assert!(!jump_unavailable(More, 0, true));
+    }
 
     #[test]
     fn a_jump_pages_until_the_start_a_failure_or_the_page_limit() {
