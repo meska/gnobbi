@@ -346,3 +346,32 @@ fn message_index_is_private_per_account_and_forgotten_at_logout() {
     assert!(!a.search_dir().exists(), "logout removes the index");
     assert!(b.search_dir().join("!room:example.org/meta.json").exists(), "another account keeps its own");
 }
+
+#[test]
+fn media_store_survives_restart_keeps_retention_and_is_forgotten_at_logout() {
+    use matrix_sdk::media::{MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
+    let root = TestRoot::new("media-store");
+    let store = AccountStore::create(&root.0, AccountId::new(280)).unwrap();
+    let url = crate::discovery::HomeserverUrl::parse("https://example.invalid").unwrap();
+    let request = MediaRequestParameters {
+        source: matrix_sdk::ruma::events::room::MediaSource::Plain("mxc://example.invalid/thumb".into()),
+        format: MediaFormat::File,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let first = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
+        let policy = first.media().media_retention_policy().await.unwrap();
+        assert_eq!(policy.max_cache_size, Some(500 * 1024 * 1024));
+        assert_eq!(policy.last_access_expiry, Some(std::time::Duration::from_secs(30 * 24 * 3600)));
+        first.media_store().lock().await.unwrap()
+            .add_media_content(&request, b"thumb-bytes".to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
+        drop(first);
+        // Restart: the host does not resolve, so a hit can only come from the disk store.
+        let second = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
+        assert_eq!(second.media().get_media_content(&request, true).await.unwrap(), b"thumb-bytes");
+        drop(second);
+        store.forget().unwrap();
+        let third = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
+        assert!(third.media_store().lock().await.unwrap().get_media_content(&request).await.unwrap().is_none(), "logout wipes the media store");
+    });
+}

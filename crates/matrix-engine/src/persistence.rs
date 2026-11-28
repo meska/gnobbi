@@ -228,6 +228,14 @@ impl AccountStore {
             .build()
             .await
             .map_err(|_| crate::auth::AuthError::Storage)?;
+        // Cached thumbnails/previews: 500 MB, 30 days since last access; the SDK cleans on the first cache call after
+        // `cleanup_frequency`, and `clean()` here covers a long-closed app at start.
+        let policy = matrix_sdk::media::MediaRetentionPolicy::new()
+            .with_max_cache_size(Some(500 * 1024 * 1024))
+            .with_last_access_expiry(Some(std::time::Duration::from_secs(30 * 24 * 3600)));
+        let media = client.media();
+        media.set_media_retention_policy(policy).await.map_err(|_| crate::auth::AuthError::Storage)?;
+        media.clean().await.map_err(|_| crate::auth::AuthError::Storage)?;
         Ok(client)
     }
 

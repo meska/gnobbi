@@ -113,7 +113,7 @@ fn video_thumbnail_receive_cap_precedes_mime_and_decode() {
 #[cfg(unix)]
 #[test]
 #[ignore = "requires disposable Synapse and a synthetic MP4 fixture"]
-fn disposable_video_thumbnail_decodes_without_persistent_cache() {
+fn disposable_video_thumbnail_decodes_and_lands_in_sealed_store() {
     runtime().block_on(async {
         use matrix_sdk::attachment::{AttachmentConfig, Thumbnail};
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
@@ -179,7 +179,7 @@ fn disposable_video_thumbnail_decodes_without_persistent_cache() {
                 }
                 if let Some(source) = source {
                     let request = MediaRequestParameters { source, format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(320u32.into(), 240u32.into())) };
-                    assert!(client.media_store().lock().await.unwrap().get_media_content(&request).await.unwrap().is_none(), "download must not persist decrypted media");
+                    assert!(client.media_store().lock().await.unwrap().get_media_content(&request).await.unwrap().is_some(), "download lands in the sealed SDK media store");
                 }
             }
             let wrong = requests.start(matrix_domain::RoomScope { account_id: AccountId::new(999), room_id: matrix_domain::RoomId::new(&room_id) }).unwrap();

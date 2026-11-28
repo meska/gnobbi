@@ -67,6 +67,29 @@ pub fn thumb_key(mxc: &str) -> String {
     format!("{mxc}|{}x{}|scale", THUMB_SIZE.0, THUMB_SIZE.1)
 }
 
+/// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
+/// Like `Media::get_media_content(use_cache=true)` but the network leg keeps the receive-time cap of `config`.
+/// A store error never fails the download: it only means a miss.
+async fn fetch_cached(
+    client: &matrix_sdk::Client,
+    request: &matrix_sdk::media::MediaRequestParameters,
+    config: matrix_sdk::config::RequestConfig,
+) -> matrix_sdk::Result<Vec<u8>> {
+    use matrix_sdk::media::store::IgnoreMediaRetentionPolicy;
+    if let Ok(store) = client.media_store().lock().await
+        && let Ok(Some(hit)) = store.get_media_content(request).await
+    {
+        return Ok(hit);
+    }
+    let bytes = matrix_sdk::media::DefaultMediaFetcher
+        .fetch_media_content_with_request_config(client, request, config)
+        .await?;
+    if let Ok(store) = client.media_store().lock().await {
+        let _ = store.add_media_content(request, bytes.clone(), IgnoreMediaRetentionPolicy::No).await;
+    }
+    Ok(bytes)
+}
+
 impl AccountSession {
     /// Fetch only the thumbnail of an exact scoped video event. SDK decryption
     /// and image decoding stay in memory; persistent media-store caching is disabled.
@@ -120,7 +143,7 @@ impl AccountSession {
 // The free functions also serve the session-owned backend worker.
 
 /// Fetch only the thumbnail of an exact scoped video event. SDK decryption
-/// and image decoding stay in memory; persistent media-store caching is disabled.
+/// and image decoding stay in memory; bytes persist only in the SDK media store (sealed with the store passphrase).
 /// A video without a thumbnail returns `None`, never its original MP4.
 pub(crate) async fn download_video_thumbnail(
     client: &matrix_sdk::Client,
@@ -160,7 +183,6 @@ pub(crate) async fn download_video_thumbnail(
         };
         let source = checked_source(source)?;
         // shortcut: server events use remote MXC URIs; revisit for local send-queue previews.
-        // Calling the fetcher directly bypasses all persistent media-store reads/writes.
         let request = MediaRequestParameters {
             source,
             format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(
@@ -172,8 +194,7 @@ pub(crate) async fn download_video_thumbnail(
             .request_config()
             .timeout(Some(Duration::MAX))
             .max_response_size(Some(VIDEO_THUMBNAIL_MAX_BYTES));
-        let bytes = matrix_sdk::media::DefaultMediaFetcher
-            .fetch_media_content_with_request_config(client, &request, config)
+        let bytes = fetch_cached(client, &request, config)
             .await
             .map_err(|error| match error {
                 matrix_sdk::Error::Http(error)
@@ -275,8 +296,7 @@ pub(crate) async fn download_png(
                 .request_config()
                 .timeout(Some(Duration::MAX))
                 .max_response_size(Some(THUMBNAIL_MAX_BYTES));
-            if let Ok(bytes) = matrix_sdk::media::DefaultMediaFetcher
-                .fetch_media_content_with_request_config(client, &request, config)
+            if let Ok(bytes) = fetch_cached(client, &request, config)
                 .await
                 && let Some(thumb_mime) = mime_of(&bytes)
                 && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
@@ -301,8 +321,7 @@ pub(crate) async fn download_png(
             .request_config()
             .timeout(Some(Duration::MAX))
             .max_response_size(Some(MAX_MEDIA_BYTES));
-        let bytes = matrix_sdk::media::DefaultMediaFetcher
-            .fetch_media_content_with_request_config(client, &request, config)
+        let bytes = fetch_cached(client, &request, config)
             .await
             .map_err(|error| match error {
                 matrix_sdk::Error::Http(error)
