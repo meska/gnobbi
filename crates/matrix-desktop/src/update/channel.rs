@@ -151,6 +151,26 @@ mod tests {
     }
 
     #[test]
+    fn appimage_target_is_never_the_stable_copy() {
+        // Gear Lever (DESKTOPINTEGRATION set) keeps the file in ~/AppImages; a copy in ~/Applications may also exist.
+        let stable = "/home/u/Applications/gnobbi.AppImage";
+        for exe in [stable, "/tmp/.mount_gnobbiXX/usr/bin/gnobbi"] {
+            let env = Env {
+                appimage: Some("/home/u/AppImages/gnobbi.appimage".into()),
+                current_exe: Some(exe.into()),
+                ..linux()
+            };
+            assert_eq!(
+                detect_channel(&env),
+                Channel::AppImage { target: "/home/u/AppImages/gnobbi.appimage".into() }
+            );
+        }
+        // no $APPIMAGE: no AppImage channel, so nothing is ever redirected to ~/Applications
+        let env = Env { current_exe: Some(stable.into()), ..linux() };
+        assert_eq!(detect_channel(&env), Channel::Unknown);
+    }
+
+    #[test]
     fn flatpak_wins_over_spurious_appimage() {
         for (info, id) in [(true, false), (false, true)] {
             let env = Env {
