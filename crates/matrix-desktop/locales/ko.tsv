@@ -412,6 +412,7 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Active	활성
 	Active account	활성 계정
 	Other accounts	다른 계정
+	Switch to this account	이 계정으로 전환
 	Last active {when}	마지막 활동 {when}
 	{text} in {path}	{path}의 {text}
 	This device	이 기기

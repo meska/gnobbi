@@ -514,6 +514,7 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Active	Attivo
 	Active account	Account attivo
 	Other accounts	Altri account
+	Switch to this account	Passa a questo account
 # devices
 	Last active {when}	Ultima attività {when}
 	{text} in {path}	{text} in {path}

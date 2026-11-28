@@ -86,6 +86,7 @@ icons! {
     Image = 0xe2ca "image",
     File = 0xe230 "file",
     MapPin = 0xe316 "map-pin",
+    UserSwitch = 0xe756 "user-switch",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

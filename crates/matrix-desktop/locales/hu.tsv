@@ -412,6 +412,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Active	Aktív
 	Active account	Aktív fiók
 	Other accounts	Más fiókok
+	Switch to this account	Váltás erre a fiókra
 	Last active {when}	Utoljára aktív: {when}
 	{text} in {path}	{text} itt: {path}
 	This device	Ez az eszköz

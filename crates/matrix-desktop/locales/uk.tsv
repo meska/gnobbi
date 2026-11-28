@@ -444,6 +444,7 @@ menu	Bring All to Front	Усі вікна на передній план
 	Active	Активний
 	Active account	Активний обліковий запис
 	Other accounts	Інші облікові записи
+	Switch to this account	Перемкнутися на цей обліковий запис
 # devices
 	Last active {when}	Остання активність: {when}
 	{text} in {path}	{text} у {path}

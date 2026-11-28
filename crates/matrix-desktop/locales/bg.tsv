@@ -444,6 +444,7 @@ menu	Bring All to Front	Всички най-отпред
 	Active	Активен
 	Active account	Активен профил
 	Other accounts	Други профили
+	Switch to this account	Превключване към този акаунт
 # devices
 	Last active {when}	Последна активност: {when}
 	{text} in {path}	{text} в {path}

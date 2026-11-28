@@ -412,6 +412,7 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Active	Aktivan
 	Active account	Aktivni račun
 	Other accounts	Ostali računi
+	Switch to this account	Prebaci na ovaj račun
 	Last active {when}	Zadnja aktivnost {when}
 	{text} in {path}	{text} u {path}
 	This device	Ovaj uređaj

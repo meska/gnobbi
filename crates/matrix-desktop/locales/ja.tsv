@@ -411,6 +411,7 @@ menu	Bring All to Front	すべてを手前に移動
 	Active	アクティブ
 	Active account	アクティブなアカウント
 	Other accounts	ほかのアカウント
+	Switch to this account	このアカウントに切り替える
 	Last active {when}	最終アクティブ {when}
 	{text} in {path}	{path} の {text}
 	This device	このデバイス

@@ -444,6 +444,7 @@ menu	Bring All to Front	ყველა წინ
 	Active	აქტიური
 	Active account	აქტიური ანგარიში
 	Other accounts	სხვა ანგარიშები
+	Switch to this account	ამ ანგარიშზე გადართვა
 # devices
 	Last active {when}	ბოლო აქტივობა: {when}
 	{text} in {path}	{text} აქ: {path}

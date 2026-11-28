@@ -444,6 +444,7 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Active	Aktiv
 	Active account	Aktives Konto
 	Other accounts	Andere Konten
+	Switch to this account	Zu diesem Konto wechseln
 # devices
 	Last active {when}	Zuletzt aktiv {when}
 	{text} in {path}	{text} in {path}

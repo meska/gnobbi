@@ -412,6 +412,7 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Active	Actif
 	Active account	Compte actif
 	Other accounts	Autres comptes
+	Switch to this account	Passer à ce compte
 	Last active {when}	Actif {when}
 	{text} in {path}	{text} dans {path}
 	This device	Cet appareil

@@ -412,6 +412,7 @@ menu	Bring All to Front	Tümünü öne getir
 	Active	Etkin
 	Active account	Etkin hesap
 	Other accounts	Diğer hesaplar
+	Switch to this account	Bu hesaba geç
 	Last active {when}	Son etkinlik {when}
 	{text} in {path}	{text}, {path} içinde
 	This device	Bu cihaz

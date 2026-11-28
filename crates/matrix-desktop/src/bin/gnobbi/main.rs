@@ -2323,7 +2323,12 @@ impl App {
         if let Some(dirs) = &self.dirs {
             let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();
             match accounts::show(ui.ctx(), &mut self.rail, dirs, &self.root, self.session.as_mut(), &running, &mut self.account_form, t) {
-                Some(accounts::Launch::Open(dir)) => self.open_account(dir),
+                Some(accounts::Launch::Open(dir)) => {
+                    // The switch closes every drawer; this one stays as it was, on the new account's card. Not when the account did not start: its error must show.
+                    let drawer = self.rail.accounts;
+                    self.open_account(dir);
+                    self.rail.accounts = drawer && self.start_error.is_none();
+                }
                 Some(accounts::Launch::Add) => {
                     let next = matrix_desktop::AccountCatalog::load(dirs).next_root(dirs);
                     let previous = self.root.clone();

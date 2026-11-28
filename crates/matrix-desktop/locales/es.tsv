@@ -412,6 +412,7 @@ menu	Bring All to Front	Traer todo al frente
 	Active	Activa
 	Active account	Cuenta activa
 	Other accounts	Otras cuentas
+	Switch to this account	Cambiar a esta cuenta
 	Last active {when}	Activo {when}
 	{text} in {path}	{text} en {path}
 	This device	Este dispositivo

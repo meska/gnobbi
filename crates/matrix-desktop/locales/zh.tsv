@@ -444,6 +444,7 @@ menu	Bring All to Front	全部置于前面
 	Active	当前
 	Active account	当前账户
 	Other accounts	其他账户
+	Switch to this account	切换到此账户
 # devices
 	Last active {when}	最后活跃于{when}
 	{text} in {path}	{path}中的{text}

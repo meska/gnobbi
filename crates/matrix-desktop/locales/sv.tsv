@@ -444,6 +444,7 @@ menu	Bring All to Front	Lägg alla överst
 	Active	Aktivt
 	Active account	Aktivt konto
 	Other accounts	Andra konton
+	Switch to this account	Byt till det här kontot
 # devices
 	Last active {when}	Senast aktiv {when}
 	{text} in {path}	{text} i {path}

@@ -377,6 +377,7 @@ menu	Bring All to Front	העברת הכול לחזית
 	Active	פעיל
 	Active account	חשבון פעיל
 	Other accounts	חשבונות אחרים
+	Switch to this account	מעבר לחשבון זה
 	Last active {when}	פעילות אחרונה {when}
 	{text} in {path}	{text} בתוך {path}
 	This device	המכשיר הזה

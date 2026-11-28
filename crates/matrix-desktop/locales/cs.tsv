@@ -411,6 +411,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	Active	Aktivní
 	Active account	Aktivní účet
 	Other accounts	Další účty
+	Switch to this account	Přepnout na tento účet
 	Last active {when}	Naposledy aktivní {when}
 	{text} in {path}	{text} v {path}
 	This device	Toto zařízení

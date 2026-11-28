@@ -444,6 +444,7 @@ menu	Bring All to Front	Όλα μπροστά
 	Active	Ενεργός
 	Active account	Ενεργός λογαριασμός
 	Other accounts	Άλλοι λογαριασμοί
+	Switch to this account	Εναλλαγή σε αυτόν τον λογαριασμό
 # devices
 	Last active {when}	Τελευταία δραστηριότητα {when}
 	{text} in {path}	{text} στο {path}

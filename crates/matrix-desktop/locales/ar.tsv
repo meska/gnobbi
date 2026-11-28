@@ -377,6 +377,7 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Active	نشط
 	Active account	الحساب النشط
 	Other accounts	حسابات أخرى
+	Switch to this account	التبديل إلى هذا الحساب
 	Last active {when}	آخر نشاط {when}
 	{text} in {path}	{text} في {path}
 	This device	هذا الجهاز

@@ -444,6 +444,7 @@ menu	Bring All to Front	Все окна — на передний план
 	Active	Активно
 	Active account	Активный аккаунт
 	Other accounts	Другие аккаунты
+	Switch to this account	Переключиться на этот аккаунт
 # devices
 	Last active {when}	Последняя активность: {when}
 	{text} in {path}	{text} в {path}

@@ -1,5 +1,5 @@
 //! «Account» drawer: the card of the account on screen (name and picture, editable where the server allows)
-//! and the other accounts of the catalog, all running in this app; i18n::t("Open") brings one on screen.
+//! and the other accounts of the catalog, all running in this app; the switch icon brings one on screen and leaves the drawer as it is.
 use matrix_desktop::i18n;
 use crate::list::rgb;
 use crate::avatar_editor::Editor;
@@ -286,7 +286,7 @@ pub struct Running {
     pub unread: u64,
 }
 
-/// One account: round picture, name, id and server in grey, then «Attivo» or the unread badge and «Apri».
+/// One account: round picture, name, id and server in grey, then «Attivo» or the unread badge and the «Passa a questo account» icon.
 fn row(ui: &mut egui::Ui, name: &str, line: &str, picture: &crate::avatar::Avatar, active: bool, unread: u64, t: &DesignTokens) -> (bool, bool) {
     let (mut open, mut logout) = (false, false);
     let m = crate::metrics::get();
@@ -302,7 +302,10 @@ fn row(ui: &mut egui::Ui, name: &str, line: &str, picture: &crate::avatar::Avata
             if active {
                 ui.label(RichText::new(i18n::t("Active")).size(m.secondary).color(rgb(t.accent)));
             } else {
-                open = ui.add(egui::Button::new(i18n::t("Open")).wrap_mode(egui::TextWrapMode::Extend)).clicked();
+                // Accent, as the one action of the row that is not «Esci»; the slot is the standard button side (44 on touch).
+                let label = i18n::t("Switch to this account");
+                let (slot, _) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+                open = crate::icons::button_at(ui, slot, ui.scope_id().with(label), crate::icons::Icon::UserSwitch, false, m.icon, label, Some(rgb(t.accent)), true, 1.).on_hover_text(label).clicked();
                 if unread > 0 {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(24., 20.), egui::Sense::hover());
                     crate::list::badge(ui, r.center(), unread, t);
@@ -365,7 +368,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
                         };
                         let other = running.iter().find(|r| Some(&r.dir) == dir.as_ref());
                         let picture = if active { &own } else { other.map_or(&crate::avatar::Avatar::Missing, |r| &r.picture) };
-                        let (open, logout) = row(ui, &entry.label, &line, picture, active, other.map_or(0, |r| r.unread), t);
+                        // A scope per row: the row's Sides child has no salt, so the buttons' ids would be the same in every row.
+                        let (open, logout) = ui.push_id(entry.id, |ui| row(ui, &entry.label, &line, picture, active, other.map_or(0, |r| r.unread), t)).inner;
                         if let Some(dir) = dir {
                             if logout {
                                 out = Some(Launch::SignOut(dir));
@@ -638,6 +642,73 @@ mod tests {
         assert!(f.editor.as_ref().is_some_and(crate::avatar_editor::Editor::busy));
         assert!(!super::save_offered(&f, true), "«Salva» stays off while the editor is busy");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Real clicks all over the rows of the drawer, on a phone and on a desktop: the switch icon hands out the other account and
+    /// leaves the drawer as it was (the shell then keeps it so); on touch the icon takes at least 44 pt each way.
+    #[test]
+    fn switch_icon_hands_out_the_account_and_leaves_the_drawer_open() {
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+        let base = std::env::temp_dir().join(format!("gnobbi-switch-icon-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        for d in [&dirs.config, &dirs.data, &dirs.cache] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mut catalog = matrix_desktop::AccountCatalog::load(&dirs);
+        let ids = [catalog.add("@a:example.org", "https://example.org", "A"), catalog.add("@b:example.org", "https://example.org", "B"), catalog.add("@c:example.org", "https://example.org", "C")];
+        catalog.save(&dirs).unwrap();
+        let [a, b, c] = ids.map(|id| catalog.data_dir(&dirs, id).unwrap());
+        for (width, touch) in [(436., true), (1280., false)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = crate::icons::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.));
+            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 800.))), ..Default::default() };
+            let mut form = super::Form::default();
+            let mut frame = |rail: &mut crate::rail::State, events: Vec<Event>| {
+                let mut launch = None;
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    launch = super::show(ui.ctx(), rail, &dirs, &a, None, &[], &mut form, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear(); // egui panics if a pass drops with textures unfreed
+                launch
+            };
+            for _ in 0..40 {
+                frame(&mut rail, vec![]); // the drawer slides out
+            }
+            let mut click = |pos: egui::Pos2| {
+                frame(&mut rail, vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+                let launch = frame(&mut rail, vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+                assert!(!matches!(launch, Some(super::Launch::Open(_))) || (rail.accounts && !rail.settings), "the drawer stays as it was after the switch is asked");
+                launch
+            };
+            // Below the title bar (56 pt) and inside the drawer (on a desktop it ends 380 pt after the rail): the rows only, so no click here closes the drawer by itself.
+            let grid: Vec<_> = (64..300).step_by(6).flat_map(|y| (0..width.min(450.) as i32).step_by(6).map(move |x| egui::pos2(x as f32, y as f32))).collect();
+            // Every row answers for itself: «Passa a questo account» for B and C (not A, the active one), «Esci» for all three.
+            let (mut opened, mut signed_out, mut hit) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), None);
+            for p in &grid {
+                match click(*p) {
+                    Some(super::Launch::Open(d)) => {
+                        hit = hit.or((d == b).then_some(*p));
+                        opened.insert(d);
+                    }
+                    Some(super::Launch::SignOut(d)) => {
+                        signed_out.insert(d);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(opened, [b.clone(), c.clone()].into(), "{width}: the switch icon must reach each of the other accounts");
+            assert_eq!(signed_out, [a.clone(), b.clone(), c.clone()].into(), "{width}: «Esci» must reach each row");
+            let hit = hit.unwrap();
+            // The target, point by point from that hit.
+            let mut reach = |d: egui::Vec2| (1..80).take_while(|k| matches!(click(hit + d * *k as f32), Some(super::Launch::Open(ref x)) if *x == b)).count() as f32;
+            let (wide, tall) = (reach(egui::vec2(-1., 0.)) + reach(egui::vec2(1., 0.)) + 1., reach(egui::vec2(0., -1.)) + reach(egui::vec2(0., 1.)) + 1.);
+            eprintln!("switch icon target at {width}: {wide}x{tall}");
+            assert!(!touch || (wide >= 44. && tall >= 44.), "touch target {wide}x{tall}");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
