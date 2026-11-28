@@ -1,10 +1,11 @@
 //! Forwarding a message to other rooms (MSC4553, unstable prefix `org.matrix.msc4553.forwarded`).
+//! The mark itself (`shown`, `is_forwarded`, `current`) lives in `gnobbi_nse::forwarded`, shared with the push text.
 //! `build` is the pure part (JSON in, JSON out); `forward` sends through the room's SDK send queue.
 use serde_json::{Map, Value, json};
 
 /// The unstable name of `m.forwarded`; the older MSC2723 and the stable name are only read.
-pub const FORWARDED: &str = "org.matrix.msc4553.forwarded";
-const FORWARDED_KEYS: [&str; 3] = ["m.forwarded", FORWARDED, "com.famedly.app.forwarded"];
+pub use gnobbi_nse::forwarded::{FORWARDED, FORWARDED_KEYS, current, is_forwarded, shown};
+use gnobbi_nse::forwarded::forwarded_ref;
 const MESSAGE: &str = "m.room.message";
 const STICKER: &str = "m.sticker";
 const MEDIA: [&str; 4] = ["m.image", "m.video", "m.audio", "m.file"];
@@ -51,6 +52,27 @@ pub enum Forward {
     Reupload { source: Origin, thumbnail: Option<(Origin, Value)>, mime: String, info: Value, content: Value },
 }
 
+/// The content of the forwards this run queued, by transaction id: until the server echoes the event the timeline holds a
+/// local item with no raw JSON to read the mark from (same idea as `sending::sent_album`). Bounded: an older entry only
+/// costs the label of a message that is already gone from the queue.
+#[cfg(feature = "sdk")]
+static QUEUED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "sdk")]
+fn remember(transaction_id: &str, content: &Value) {
+    let mut queued = QUEUED.lock().unwrap_or_else(|e| e.into_inner());
+    if queued.len() >= 64 {
+        queued.remove(0);
+    }
+    queued.push((transaction_id.to_owned(), content.clone()));
+}
+
+/// The content of a forward this run queued (see `QUEUED`).
+#[cfg(feature = "sdk")]
+pub fn queued_content(transaction_id: &str) -> Option<Value> {
+    QUEUED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| t == transaction_id).map(|(_, c)| c.clone())
+}
+
 /// What the UI asks before offering «Forward»: an `m.room.message` of a forwardable kind with its payload
 /// still readable, or an `m.sticker`.
 pub fn can_forward(event_type: &str, content: &Value) -> bool {
@@ -67,45 +89,6 @@ pub fn can_forward(event_type: &str, content: &Value) -> bool {
     }
 }
 
-/// The forward mark of a received message, when its three IDs are valid Matrix IDs: they come from the network and
-/// end up in a `matrix:` link, so anything else counts as no mark.
-fn forwarded_ref(content: &Value) -> Option<&Map<String, Value>> {
-    use matrix_sdk::ruma::{EventId, RoomId, UserId};
-    let old = FORWARDED_KEYS.iter().find_map(|k| content.get(*k))?.as_object()?;
-    let id = |k: &str| old.get(k).and_then(Value::as_str);
-    (UserId::parse(id("sender")?).is_ok() && RoomId::parse(id("room_id")?).is_ok() && EventId::parse(id("event_id")?).is_ok()).then_some(old)
-}
-
-const TEXT: [&str; 3] = ["m.text", "m.notice", "m.emote"];
-
-/// A forwarded message as the user sees it: `body` holds the fallback for old clients, the mark holds the true text.
-/// The mark's text replaces it when its content is of the same kind; the attachment, the geo URI and everything else
-/// stay the message's own, so nothing is shown or forwarded that the message did not carry. `None` when not forwarded.
-pub fn shown(content: &Value) -> Option<Value> {
-    let nested = forwarded_ref(content)?.get("content")?.as_object()?;
-    let (top, inner) = (text(content, "msgtype")?, nested.get("msgtype")?.as_str()?);
-    if !nested.get("body").is_some_and(Value::is_string) || !(top == inner || (TEXT.contains(&top) && TEXT.contains(&inner))) {
-        return None;
-    }
-    let mut out = content.clone();
-    let map = out.as_object_mut()?;
-    for key in ["body", "format", "formatted_body"] {
-        map.remove(key);
-        if let Some(v) = nested.get(key) {
-            map.insert(key.into(), v.clone());
-        }
-    }
-    if TEXT.contains(&inner) {
-        map.insert("msgtype".into(), json!(inner));
-    }
-    Some(out)
-}
-
-/// Whether the message carries a valid forward mark: it shows «Forwarded».
-pub fn is_forwarded(content: &Value) -> bool {
-    forwarded_ref(content).is_some()
-}
-
 /// The message type a forwarded message shows (see `shown`); `None` when it is not forwarded or its content does not read.
 pub fn shown_message(content: &Value) -> Option<matrix_sdk::ruma::events::room::message::MessageType> {
     serde_json::from_value::<matrix_sdk::ruma::events::room::message::RoomMessageEventContent>(shown(content)?).ok().map(|c| c.msgtype)
@@ -118,20 +101,21 @@ pub fn build(source: &Source, dest_encrypted: bool) -> Result<Forward, ForwardEr
         STICKER => STICKER,
         _ => return Err(ForwardError::NotForwardable),
     };
-    // A forward of a forward keeps the first attribution and the text it shows; an edit replaces both.
-    let edited = source.edit.and_then(|e| e.get("m.new_content"));
-    let shown_content = if edited.is_none() { shown(source.content) } else { None };
-    let latest = edited.or(shown_content.as_ref()).unwrap_or(source.content);
+    // A forward of a forward keeps the first attribution and the text it shows; an edit replaces both (its own mark counts, if it has one).
+    let current = current(source.content, source.edit);
+    let shown_content = shown(current);
+    let latest = shown_content.as_ref().unwrap_or(current);
     if !can_forward(source.event_type, latest) {
         return Err(ForwardError::NotForwardable);
     }
     let mut inner = original_content(source, latest, shown_content.is_none());
     let msgtype = inner.get("msgtype").and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut forwarded = Map::new();
-    match forwarded_ref(source.content) {
+    match forwarded_ref(current) {
         Some(old) => {
             for key in ["event_id", "room_id", "sender", "origin_server_ts"] {
-                forwarded.extend(old.get(key).map(|v| (key.to_owned(), v.clone())));
+                // The time is a number or nothing: whatever else a received mark holds does not travel on.
+                forwarded.extend(old.get(key).filter(|v| key != "origin_server_ts" || v.is_u64()).map(|v| (key.to_owned(), v.clone())));
             }
         }
         None => forwarded.extend([
@@ -159,7 +143,7 @@ pub fn build(source: &Source, dest_encrypted: bool) -> Result<Forward, ForwardEr
             info.retain(|k, _| !k.starts_with("thumbnail_"));
         }
     }
-    if msgtype == "m.location"
+    if (msgtype == "m.location" || event_type == STICKER)
         && let Some(info) = inner.get_mut("info").and_then(Value::as_object_mut)
     {
         // A thumbnail follows the room: a plain one never into an encrypted room, a file with its key never into a plain one.
@@ -402,7 +386,7 @@ async fn fetch(client: &matrix_sdk::Client, origin: &Origin, cap: usize) -> Resu
 
 /// The SDK's attachment metadata from the `info` of the original message.
 #[cfg(feature = "sdk")]
-fn attachment_info(msgtype: &str, voice: bool, info: &Value) -> Option<matrix_sdk::attachment::AttachmentInfo> {
+fn attachment_info(msgtype: &str, voice: bool, info: &Value, waveform: Option<Vec<f32>>) -> Option<matrix_sdk::attachment::AttachmentInfo> {
     use matrix_sdk::attachment::{AttachmentInfo as A, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
     let uint = |k: &str| info.get(k).and_then(Value::as_u64).and_then(matrix_sdk::ruma::UInt::new);
     let duration = info.get("duration").and_then(Value::as_u64).map(std::time::Duration::from_millis);
@@ -411,12 +395,19 @@ fn attachment_info(msgtype: &str, voice: bool, info: &Value) -> Option<matrix_sd
         "m.image" => A::Image(BaseImageInfo { height: uint("h"), width: uint("w"), size: uint("size"), blurhash: blurhash(), is_animated: info.get("is_animated").and_then(Value::as_bool) }),
         "m.video" => A::Video(BaseVideoInfo { duration, height: uint("h"), width: uint("w"), size: uint("size"), blurhash: blurhash() }),
         "m.audio" => {
-            let audio = BaseAudioInfo { duration, size: uint("size"), waveform: None };
+            let audio = BaseAudioInfo { duration, size: uint("size"), waveform };
             if voice { A::Voice(audio) } else { A::Audio(audio) }
         }
         "m.file" => A::File(BaseFileInfo { size: uint("size") }),
         _ => return None,
     })
+}
+
+/// The MSC1767 waveform of a voice message (amplitudes 0..=1024) as the SDK takes it (0..=1).
+#[cfg(feature = "sdk")]
+fn waveform(content: &Value) -> Option<Vec<f32>> {
+    let bars = content["org.matrix.msc1767.audio"]["waveform"].as_array()?;
+    bars.iter().map(|b| b.as_f64().map(|v| (v / 1024.0) as f32)).collect()
 }
 
 /// The attachment of a `Forward::Reupload`: its metadata, thumbnail, caption (the fallback text of the content), no mention,
@@ -430,7 +421,7 @@ fn attachment_config(content: &Value, info: &Value, thumbnail: Option<matrix_sdk
         None => TextMessageEventContent::plain(body),
     };
     matrix_sdk_ui::timeline::AttachmentConfig {
-        info: attachment_info(text(content, "msgtype").unwrap_or_default(), content.get("org.matrix.msc3245.voice").is_some(), info),
+        info: attachment_info(text(content, "msgtype").unwrap_or_default(), content.get("org.matrix.msc3245.voice").is_some(), info, waveform(content)),
         thumbnail,
         caption: Some(caption),
         mentions: Some(Mentions::new()),
@@ -441,7 +432,7 @@ fn attachment_config(content: &Value, info: &Value, thumbnail: Option<matrix_sdk
 
 #[cfg(feature = "sdk")]
 async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>) -> Result<(), ForwardError> {
-    use matrix_sdk::ruma::{OwnedRoomId, serde::Raw};
+    use matrix_sdk::{ruma::{OwnedRoomId, serde::Raw}, send_queue::{LocalEchoContent, RoomSendQueueUpdate}};
     use matrix_sdk_ui::timeline::RoomExt;
     let room = OwnedRoomId::try_from(room_id).ok().and_then(|id| client.get_room(&id)).ok_or(ForwardError::UnknownRoom)?;
     // When the state is unknown, assume encryption: a plain `url` is the thing that must never leak.
@@ -449,7 +440,19 @@ async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>
     match build(source, encrypted)? {
         Forward::Send { event_type, content } => {
             let raw = Raw::new(&content).map_err(|_| ForwardError::Transport)?.cast_unchecked();
-            room.send_queue().send_raw(raw, event_type.to_owned()).await.map_err(|_| ForwardError::Transport)?;
+            let mut updates = client.send_queue().subscribe();
+            room.send_queue().send_raw(raw.clone(), event_type.to_owned()).await.map_err(|_| ForwardError::Transport)?;
+            // The queue announces the local echo before `send_raw` returns; its transaction id is the key of the bubble's content.
+            while let Ok(update) = updates.try_recv() {
+                if update.room_id == room.room_id()
+                    && let RoomSendQueueUpdate::NewLocalEvent(echo) = update.update
+                    && let LocalEchoContent::Event { serialized_event, .. } = echo.content
+                    && serialized_event.into_raw().0.json().get() == raw.json().get()
+                {
+                    remember(echo.transaction_id.as_str(), &content);
+                    break;
+                }
+            }
             Ok(())
         }
         Forward::Reupload { source, thumbnail, mime, info, content } => {
@@ -464,7 +467,10 @@ async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>
             };
             let filename = text(&content, "filename").or_else(|| text(&content, "body")).unwrap_or("file").to_owned();
             let mime = mime.parse().unwrap_or(mime_guess::mime::APPLICATION_OCTET_STREAM);
-            let config = attachment_config(&content, &info, thumbnail);
+            let mut config = attachment_config(&content, &info, thumbnail);
+            let txn = matrix_sdk::ruma::TransactionId::new();
+            remember(txn.as_str(), &content);
+            config.txn_id = Some(txn);
             let timeline = room.timeline().await.map_err(|_| ForwardError::Transport)?;
             crate::sending::queue_attachment_waiting(client, &room, &timeline, (filename, bytes), mime, config, None).await.map(|_| ()).map_err(|_| ForwardError::Transport)
         }
@@ -679,5 +685,53 @@ mod tests {
         // Not forwarded, or a mark that is no mark: nothing to show.
         assert!(!is_forwarded(&json!({"msgtype": "m.text", "body": "x"})) && shown_message(&json!({"msgtype": "m.text", "body": "x"})).is_none());
         assert!(!is_forwarded(&json!({"msgtype": "m.text", "body": "x", "m.forwarded": {"sender": "", "room_id": "", "event_id": "", "content": {"msgtype": "m.text", "body": "y"}}})));
+    }
+
+    #[test]
+    fn an_edited_forward_is_attributed_anew_unless_the_edit_carries_a_mark() {
+        // Bob's «hi» forwarded to Carol; Carol edits it to «carol wrote this» and forwards it on.
+        let first = sent(build(&Source { sender: "@bob:hs.org", ..src(&json!({"msgtype": "m.text", "body": "hi"}), None) }, false).unwrap());
+        let edit = json!({"msgtype": "m.text", "body": "* carol wrote this", "m.new_content": {"msgtype": "m.text", "body": "carol wrote this"}, "m.relates_to": {"rel_type": "m.replace", "event_id": "$fw"}});
+        let carol = Source { sender: "@carol:hs.org", event_id: "$fw", room_id: "!mid:hs.org", ..src(&first, Some(&edit)) };
+        let out = sent(build(&carol, false).unwrap());
+        assert_eq!((out[FORWARDED]["sender"].as_str(), out[FORWARDED]["event_id"].as_str()), (Some("@carol:hs.org"), Some("$fw")));
+        assert!(out["body"].as_str().unwrap().starts_with("Forwarded from @carol:hs.org") && out["body"].as_str().unwrap().ends_with("\ncarol wrote this"), "{out}");
+        assert!(!out["body"].as_str().unwrap().contains("@bob"));
+        // The edit that keeps a valid mark of its own keeps that attribution and its text.
+        let marked = json!({"m.new_content": {"msgtype": "m.text", "body": "fallback", FORWARDED: first[FORWARDED]}});
+        let kept = sent(build(&Source { ..carol_with(&first, &marked) }, false).unwrap());
+        assert_eq!((kept[FORWARDED]["sender"].as_str(), kept[FORWARDED]["content"]["body"].as_str()), (Some("@bob:hs.org"), Some("hi")));
+        // What the message shows after the edit: no mark, so no label.
+        assert!(!is_forwarded(current(&first, Some(&edit))) && is_forwarded(current(&first, None)));
+    }
+
+    fn carol_with<'a>(first: &'a Value, edit: &'a Value) -> Source<'a> {
+        Source { sender: "@carol:hs.org", event_id: "$fw", room_id: "!mid:hs.org", ..src(first, Some(edit)) }
+    }
+
+    #[test]
+    fn the_received_mark_is_trusted_only_where_it_is_well_formed() {
+        // The time is a number or nothing.
+        let mark = |ts: Value| json!({"msgtype": "m.text", "body": "x", "m.forwarded": {"sender": "@bob:hs.org", "room_id": "!o:hs.org", "event_id": "$o", "origin_server_ts": ts}});
+        assert_eq!(sent(build(&src(&mark(json!({"a": 1})), None), false).unwrap())[FORWARDED].get("origin_server_ts"), None);
+        assert_eq!(sent(build(&src(&mark(json!(5)), None), false).unwrap())[FORWARDED]["origin_server_ts"], 5);
+        // A thumbnail key never stays in a plain room, on a sticker neither.
+        let sticker = json!({"body": "cat", "url": "mxc://hs.org/s", "info": {"thumbnail_file": {"url": "mxc://hs.org/t", "key": {"k": "K"}}, "thumbnail_info": {}}});
+        let s = Source { event_type: STICKER, ..src(&sticker, None) };
+        let Forward::Send { content, .. } = build(&s, false).unwrap() else { panic!() };
+        assert!(!content.to_string().contains("\"key\"") && !content.to_string().contains("thumbnail"), "{content}");
+        // The waveform of a voice message survives the reload.
+        let voice = json!({"org.matrix.msc1767.audio": {"duration": 3000, "waveform": [0, 512, 1024]}});
+        assert_eq!(waveform(&voice), Some(vec![0.0, 0.5, 1.0]));
+        assert_eq!(waveform(&json!({})), None);
+    }
+
+    #[test]
+    fn a_queued_forward_is_found_by_its_transaction_id_and_the_list_stays_bounded() {
+        for i in 0..70 {
+            remember(&format!("q{i}"), &json!({"n": i}));
+        }
+        assert!(queued_content("q0").is_none() && queued_content("zz").is_none());
+        assert_eq!(queued_content("q69"), Some(json!({"n": 69})));
     }
 }

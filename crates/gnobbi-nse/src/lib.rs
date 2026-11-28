@@ -23,6 +23,8 @@ use std::{
     time::Duration,
 };
 
+pub mod forwarded;
+
 /// Must differ from the app's holder name ("main", the SDK default): the cross-process lock is keyed by holder.
 const HOLDER: &str = "gnobbi-nse";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
@@ -148,6 +150,9 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
         Ok(Relation::Thread(t)) => Some(t.event_id.to_string()),
         _ => None,
     };
+    // A forwarded message notifies with its true text, not the fallback with the `matrix:` link.
+    let shown = forwarded::shown(content);
+    let content = shown.as_ref().unwrap_or(content);
     let sender_id = event["sender"].as_str().unwrap_or_default().to_owned();
     let sender = sender_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| sender_id.clone());
     let text = event["type"] == "m.room.message"
@@ -658,6 +663,16 @@ mod tests {
         // a non-text thread message (image) keeps its root on the generic path
         let img = json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.image", "body": "i.png", "m.relates_to": {"rel_type": "m.thread", "event_id": "$r"}}});
         assert!(matches!(classify(&img, None, None), Outcome::Other { thread_root: Some(r), .. } if r == "$r"));
+    }
+
+    #[test]
+    fn a_forwarded_message_notifies_with_its_true_text() {
+        let mark = json!({"sender": "@bob:h", "room_id": "!o:h", "event_id": "$o", "content": {"msgtype": "m.text", "body": "the real text"}});
+        let fwd = json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.text", "body": "Forwarded from @bob:h - view original message: matrix:roomid/o:h/e/o\nthe real text", "org.matrix.msc4553.forwarded": mark}});
+        match classify(&fwd, None, None) {
+            Outcome::Message { body, .. } => assert_eq!(body, "the real text"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
