@@ -401,6 +401,11 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Could not open the link.	Impossibile aprire il link.
 	Copy link	Copia link
 	Server	Server
+	example.org	esempio.it
+	Server not found	Server non trovato
+	This address is not a Matrix server	Questo indirizzo non è un server Matrix
+	Incorrect username or password	Nome utente o password errati
+	No connection	Nessuna connessione
 	Matrix ID	ID Matrix
 	Username or Matrix ID	Nome utente o ID Matrix
 	Password	Password
