@@ -738,6 +738,7 @@ menu	Bring All to Front	Porta tutto in primo piano
 
 # update
 	Update available · {version}	Aggiornamento disponibile · {version}
+	New version available · Update	Nuova versione disponibile · Aggiorna
 	Update available, version {version}	Aggiornamento disponibile, versione {version}
 	Updated to {version}	Aggiornato a {version}
 	Update failed: restored {version}	Aggiornamento non riuscito: ripristinata la {version}
