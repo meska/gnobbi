@@ -55,7 +55,7 @@ pub fn system_scale() -> f32 {
     #[cfg(target_os = "ios")]
     return ios_scale();
     #[cfg(not(target_os = "ios"))]
-    let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let run = |cmd: &str, args: &[&str]| matrix_desktop::no_console_window(std::process::Command::new(cmd).args(args)).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     #[cfg(target_os = "linux")]
     let read = run("gsettings", &["get", "org.gnome.desktop.interface", "text-scaling-factor"]).and_then(|o| matrix_desktop::parse_gsettings_scale(&o));
     #[cfg(target_os = "windows")]

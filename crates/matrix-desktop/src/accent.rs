@@ -80,7 +80,7 @@ impl Accent {
 /// The accent the OS uses, mapped onto our palette; `None` when it cannot be read.
 pub fn system_accent() -> Option<Accent> {
     let run = |cmd: &str, args: &[&str]| {
-        let out = std::process::Command::new(cmd).args(args).output().ok()?;
+        let out = crate::no_console_window(std::process::Command::new(cmd).args(args)).output().ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())

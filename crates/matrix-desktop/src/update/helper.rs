@@ -361,7 +361,7 @@ mod win {
             io::copy(&mut src, &mut dst)?;
             dst.sync_all()?;
             drop(dst);
-            let mut child = std::process::Command::new(&copy).args(req.to_args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            let mut child = crate::no_console_window(std::process::Command::new(&copy).args(req.to_args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).spawn()?;
             let out = child.stdout.take().ok_or_else(|| io::Error::other(crate::i18n::t("helper without channel")))?;
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
