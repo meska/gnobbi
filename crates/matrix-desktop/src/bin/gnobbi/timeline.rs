@@ -717,7 +717,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 {
                     let transfer = acts.transfer.as_ref().filter(|(t, ..)| t == id).map(|(_, got, total)| (*got, total.or(e.attachment_size)));
                     let held = acts.auto.as_ref().and_then(|a| a.button(e));
-                    let card = crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t);
+                    // One widget id per card: the icon buttons derive theirs from the scope.
+                    let card = ui.push_id(("file", id), |ui| crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t)).inner;
                     if card.fetch { acts.fetch = Some((id.clone(), matrix_desktop::auto_download::Kind::File)); }
                     if card.open { acts.open_file = Some((id.clone(), name.clone())); }
                     if card.reveal { acts.reveal_file = Some(id.clone()); }

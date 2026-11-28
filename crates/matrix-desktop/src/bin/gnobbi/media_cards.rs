@@ -368,18 +368,23 @@ pub struct CardOut {
     pub cancel: bool,
 }
 
-/// The card of a file attachment: glyph, name, size or download progress, and Open / Save (Cancel while it downloads).
-/// `transfer` is `(received, declared total)` of the download of this very file now running. `held` is `Some(size)` while the file is
-/// not in memory and the settings keep the app from fetching it: the card then offers the download button with the size, and Open and
-/// Save once it is here.
+/// The card of a file attachment: glyph, name, size or download progress, and at its end the actions as icons: Open / Save
+/// (Cancel while it downloads). `transfer` is `(received, declared total)` of the download of this very file now running.
+/// `held` is `Some(size)` while the file is not in memory and the settings keep the app from fetching it: the card then offers
+/// the download icon, and Open and Save once it is here.
 pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Option<(u64, Option<u64>)>, held: Option<Option<u64>>, saved: bool, t: &DesignTokens) -> CardOut {
+    use crate::icons::Icon;
     let mut out = CardOut::default();
-    let button = crate::mobile::target(0.);
+    // Only what the system may open without running anything; the rest is saved.
+    let open = matrix_engine::video_file::openable_name(name).is_some();
+    let icons = if transfer.is_some() || held.is_some() { 1 } else { 1 + usize::from(open) + usize::from(saved) };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.;
         let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
         file_glyph(ui, glyph, name, t);
         ui.vertical(|ui| {
+            // The text takes what the icons leave: a long name is cut before them, and they sit at the end of the card.
+            ui.set_width((ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.));
             ui.spacing_mut().item_spacing.y = 2.;
             ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(name)).strong()).truncate());
             match transfer {
@@ -393,26 +398,20 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
                 }
             }
         });
-    });
-    ui.add_space(6.);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.;
-        let size = Vec2::splat(button);
+        ui.spacing_mut().item_spacing.x = 0.;
+        let icon = |ui: &mut egui::Ui, icon, label: &str| crate::icons::button(ui, icon, false, label).on_hover_text(label).clicked();
         if transfer.is_some() {
-            out.cancel = ui.add(egui::Button::new(i18n::t("Cancel")).min_size(size)).clicked();
+            out.cancel = icon(ui, Icon::X, i18n::t("Cancel"));
+        } else if let Some(declared) = held {
+            out.fetch = icon(ui, Icon::DownloadSimple, &declared.map_or_else(|| i18n::t("Download").to_owned(), human_size));
         } else {
-            if let Some(declared) = held {
-                let label = declared.map_or_else(|| i18n::t("Download").to_owned(), human_size);
-                out.fetch = ui.add(egui::Button::new(crate::icons::with_label(crate::icons::Icon::DownloadSimple, &label)).min_size(size)).clicked();
-                return;
+            if open {
+                let share = cfg!(any(target_os = "ios", target_os = "android"));
+                out.open = icon(ui, if share { Icon::Export } else { Icon::ArrowSquareOut }, i18n::t(if share { "Share" } else { "Open" }));
             }
-            // Only what the system may open without running anything; the rest is saved.
-            if matrix_engine::video_file::openable_name(name).is_some() {
-                out.open = ui.add(egui::Button::new(i18n::t(if cfg!(any(target_os = "ios", target_os = "android")) { "Share" } else { "Open" })).min_size(size)).clicked();
-            }
-            out.save = ui.add(egui::Button::new(crate::icons::with_label(crate::icons::Icon::DownloadSimple, i18n::t("Save"))).min_size(size)).clicked();
+            out.save = icon(ui, Icon::DownloadSimple, i18n::t("Save"));
             if saved {
-                out.reveal = ui.add(egui::Button::new(i18n::t("Show in folder")).min_size(size)).clicked();
+                out.reveal = icon(ui, Icon::FolderSimple, i18n::t("Show in folder"));
             }
         }
     });
@@ -444,7 +443,7 @@ pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &Des
                     }
                 }
             });
-            cancel = crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Cancel")).clicked();
+            cancel = crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Cancel")).on_hover_text(i18n::t("Cancel")).clicked();
         });
     });
     cancel
@@ -587,6 +586,39 @@ mod tests {
         };
         assert!(frame(0) <= std::time::Duration::from_millis(33), "the card keeps repainting while it prepares");
         frame(1 << 20); // the determinate bar draws too
+    }
+
+    #[test]
+    fn the_file_card_actions_are_icons_at_its_end_with_names_and_touch_targets() {
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let name = "Relazione annuale con un nome davvero molto lungo che non sta nella card.pdf";
+        // (label, x0, x1, height) of every named node of the card, 260 pt wide.
+        let nodes = |transfer, held, saved| {
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let mut out = None;
+            for _ in 0..2 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(260., 200.))), ..Default::default() };
+                let mut frame = ctx.run_ui(raw, |ui| { file_card(ui, Some(5 << 20), name, transfer, held, saved, &tokens); });
+                frame.textures_delta.clear();
+                out = Some(frame);
+            }
+            let nodes = out.unwrap().platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+            nodes.filter_map(|(_, n)| Some((n.role() == egui::accesskit::Role::Button, n.label().or(n.value())?.to_owned(), n.bounds()?))).map(|(button, l, b)| (button, l, b.x0 as f32, b.x1 as f32, (b.y1 - b.y0) as f32)).collect::<Vec<_>>()
+        };
+        let labels = |n: &[(bool, String, f32, f32, f32)]| n.iter().filter(|n| n.0).map(|n| n.1.clone()).collect::<Vec<_>>();
+        crate::mobile::FORCE_TOUCH.set(true);
+        let (here, loading, held) = (nodes(None, None, true), nodes(Some((1 << 20, None)), None, false), nodes(None, Some(None), false));
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert_eq!(labels(&here), ["Open", "Save", "Show in folder"]);
+        assert_eq!(labels(&loading), ["Cancel"]);
+        assert_eq!(labels(&held), ["Download"]);
+        let text_end = here.iter().find(|n| n.1.contains("Relazione")).expect("the name").3;
+        for (_, label, x0, x1, h) in here.iter().filter(|n| n.0) {
+            assert!(x1 - x0 >= 44. && *h >= 44., "«{label}» is a 44 pt target on touch: {x0}..{x1} x {h}");
+            assert!(*x0 >= text_end, "«{label}» starts after the name: {x0} < {text_end}");
+        }
     }
 
     #[test]

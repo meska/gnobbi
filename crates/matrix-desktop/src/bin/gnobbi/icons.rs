@@ -88,6 +88,8 @@ icons! {
     File = 0xe230 "file",
     MapPin = 0xe316 "map-pin",
     UserSwitch = 0xe756 "user-switch",
+    ArrowSquareOut = 0xe5de "arrow-square-out",
+    Export = 0xeaf0 "export",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");
