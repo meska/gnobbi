@@ -484,26 +484,23 @@ impl Editor {
             if let Some(line) = self.error {
                 ui.add(egui::Label::new(RichText::new(i18n::t(line)).color(ui.visuals().error_fg_color)).wrap());
             }
-            // «Reset» keeps its icon and text; when it, «Cancel» and «Apply» do not fit side by side it takes its own line.
-            let reset_button = |ui: &mut egui::Ui| ui.add_enabled(ready, egui::Button::new(icons::with_label(Icon::ArrowUUpLeft, i18n::t("Reset")))).clicked();
-            let pad = 2. * ui.spacing().button_padding.x;
-            let text = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), egui::FontId::proportional(crate::metrics::get().body), egui::Color32::WHITE).size().x + pad;
-            let needed = ui.painter().layout_job(icons::with_label(Icon::ArrowUUpLeft, i18n::t("Reset"))).size().x + pad + text(i18n::t("Cancel")) + text(i18n::t("Apply")) + 2. * ui.spacing().item_spacing.x;
-            let alone = needed > ui.available_width();
-            if alone {
-                reset = reset_button(ui);
-            }
-            ui.horizontal(|ui| {
-                if !alone {
-                    reset = reset_button(ui);
+            // One row, icons only: Reset at the start, Cancel and Apply at the end; the words are tooltips and screen-reader names.
+            let icon_button = |ui: &mut egui::Ui, icon: Icon, label: &str, color: Option<egui::Color32>, accent: bool, active: bool| {
+                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+                if accent {
+                    ui.painter().rect_filled(rect, 6., rgb(t.accent));
                 }
+                icons::button_ink(ui, rect, ui.scope_id().with(label), icon, false, crate::metrics::get().icon, label, color, accent, active, if active { 1. } else { 0.4 }).on_hover_text(label).clicked()
+            };
+            ui.horizontal(|ui| {
+                reset = icon_button(ui, Icon::ArrowUUpLeft, i18n::t("Reset"), None, false, ready);
                 ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
                     if self.saving.is_some() {
                         ui.spinner();
                     } else {
-                        apply = ui.add_enabled(ready, egui::Button::new(RichText::new(i18n::t("Apply")).color(rgb(t.on_accent))).fill(rgb(t.accent))).clicked();
+                        apply = icon_button(ui, Icon::Check, i18n::t("Apply"), Some(rgb(t.on_accent)), true, ready);
                     }
-                    close |= ui.button(i18n::t("Cancel")).clicked();
+                    close |= icon_button(ui, Icon::X, i18n::t("Cancel"), None, false, true);
                 });
             });
         }));
@@ -1170,6 +1167,25 @@ mod tests {
             if key == "Brightness" {
                 assert_eq!(rig.ed.look.contrast, look.contrast);
             }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn the_footer_is_one_row_of_three_separate_touch_sized_buttons() {
+        for (w, scale) in [(320., 1.), (320., 1.5), (436., 1.), (436., 1.5)] {
+            let mut rig = Rig::new(Vec2::new(w, 900.));
+            crate::metrics::apply(&rig.ctx, &matrix_desktop::Preferences::default(), scale);
+            rig.frame(vec![]);
+            let map = rig.frame(vec![]);
+            let [reset, cancel, apply] = ["Reset", "Cancel", "Apply"].map(|k| Rig::find(&map, k));
+            for r in [reset, cancel, apply] {
+                assert!(r.width() >= 44. && r.height() >= 44., "{w}@{scale}: {r:?} is smaller than 44");
+            }
+            assert!(reset.center().y == cancel.center().y && cancel.center().y == apply.center().y, "{w}@{scale}: not one row");
+            assert!(reset.right() <= cancel.left() && cancel.right() <= apply.left(), "{w}@{scale}: buttons overlap or are out of order");
+            let window = rig.ctx.memory(|m| m.area_rect(egui::Id::new("avatar-editor"))).expect("the editor is drawn");
+            assert!(window.contains_rect(reset.union(apply)), "{w}@{scale}: the buttons leave the window {window:?}");
         }
         crate::mobile::FORCE_TOUCH.set(false);
     }
