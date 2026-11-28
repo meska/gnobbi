@@ -865,7 +865,7 @@ impl eframe::App for App {
         let ui = &mut mobile::safe_ui(ui, list_fill(&t));
         // macOS: the content runs under the transparent titlebar; paint that strip like the bars below it.
         #[cfg(target_os = "macos")]
-        egui::Panel::top("titlebar").exact_size(28.).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(rgb(t.surface))).show(ui, |ui| {
+        egui::Panel::top("titlebar").exact_size(viewer::TITLEBAR).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(rgb(t.surface))).show(ui, |ui| {
             // The strip covers the native titlebar, so the clicks land here: hand the drag and the double-click zoom back to the window.
             let bar = ui.interact(ui.max_rect(), ui.id().with("drag"), egui::Sense::click_and_drag());
             if bar.double_clicked() {

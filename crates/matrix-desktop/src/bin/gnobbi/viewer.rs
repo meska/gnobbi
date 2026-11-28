@@ -12,6 +12,26 @@ pub struct Item {
     pub name: String,
 }
 
+/// Height of the strip the macOS window keeps for the traffic lights (the content runs under the transparent titlebar).
+pub const TITLEBAR: f32 = 28.;
+
+/// The window area the viewer may cover: all of it, minus the macOS titlebar strip.
+fn frame(window: egui::Rect, titlebar: bool) -> egui::Rect {
+    egui::Rect::from_min_max(window.min + egui::vec2(0., if titlebar { TITLEBAR } else { 0. }), window.max)
+}
+
+/// Close (top right corner) and download (just left of it) over the picture, on a translucent dark disc; returns (close, save) clicks.
+fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool) {
+    let side = crate::metrics::button();
+    let at = |n: f32| egui::Rect::from_center_size(frame.right_top() + egui::vec2(-8. - side / 2. - n * (side + 8.), 8. + side / 2.), egui::Vec2::splat(side));
+    let one = |ui: &mut egui::Ui, rect: egui::Rect, icon, label: &str| {
+        ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(150));
+        crate::icons::button_ink(ui, rect, ui.id().with(label), icon, false, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).on_hover_text(label).clicked()
+    };
+    let close = one(ui, at(0.), crate::icons::Icon::X, i18n::t("Close"));
+    (close, download && one(ui, at(1.), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
+}
+
 pub enum Action { None, Close, Save(PathBuf), Open, Go(Item) }
 
 fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
@@ -117,8 +137,10 @@ impl Viewer {
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if key(egui::Key::ArrowLeft) && let Some(p) = previous { action = Action::Go(p.clone()); }
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
-        let screen = ctx.content_rect();
+        let screen = frame(ctx.content_rect(), cfg!(target_os = "macos"));
         let phone = crate::layout::compact(ctx);
+        // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
+        let floating = !crate::mobile::touch();
         // The whole window (on a phone the safe area), above everything, on the panel colour.
         let fill = ctx.global_style().visuals.panel_fill;
         egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
@@ -127,11 +149,9 @@ impl Viewer {
                 ui.set_min_size(screen.size());
                 ui.set_max_size(screen.size());
                 ui.horizontal(|ui| {
-                    let resp = crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close"));
-                    if resp.clicked() { action = Action::Close; }
-                    if !self.avatar && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
-                        let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
-                        crate::pick::save_start(ctx, i18n::t("Save as"), name);
+                    if !floating {
+                        if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
+                        if !self.avatar && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { self.save_dialog(ctx); }
                     }
                     if !self.avatar && let Some(path) = crate::pick::done(i18n::t("Save as")) { action = Action::Save(path); }
                     if (self.video || (cfg!(target_os = "android") && !self.avatar)) && ui.add_enabled(!self.opening, egui::Button::new(i18n::t(if cfg!(target_os = "android") { "Share" } else { "Open" })).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
@@ -163,9 +183,19 @@ impl Viewer {
                         }
                     }
                 }
+                if floating {
+                    let (close, save) = overlay(ui, screen, !self.avatar);
+                    if close { action = Action::Close; }
+                    if save { self.save_dialog(ctx); }
+                }
                 });
             });
         action
+    }
+
+    fn save_dialog(&self, ctx: &egui::Context) {
+        let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
+        crate::pick::save_start(ctx, i18n::t("Save as"), name);
     }
 
     /// The picture with zoom, pan and the drag that steps or closes.
@@ -310,6 +340,34 @@ mod tests {
         // The test hook gets the file path alone, on every platform.
         let (p, a) = reveal_command(Os::Linux, Some("hook".into()), file);
         assert_eq!((p.as_str(), a), ("hook", vec![file.into()]));
+    }
+
+    #[test]
+    fn viewer_starts_below_the_macos_titlebar() {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
+        let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., TITLEBAR));
+        assert!(frame(window, true).min.y >= bar.max.y, "the viewer rect must not overlap the titlebar strip");
+        assert_eq!(frame(window, true).max, window.max);
+        assert_eq!(frame(window, false), window);
+    }
+
+    #[test]
+    fn overlay_close_and_download_report_their_own_click() {
+        let ctx = crate::icons::test_context();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
+        let f = frame(window, true);
+        let side = crate::metrics::button();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for (n, expect) in [(0., (true, false)), (1., (false, true))] {
+            let at = f.right_top() + vec2(-8. - side / 2. - n * (side + 8.), 8. + side / 2.);
+            let mut got = (false, false);
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, true)], vec![button(at, false)]] {
+                let raw = egui::RawInput { screen_rect: Some(window), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| { let r = overlay(ui, f, true); got = (got.0 | r.0, got.1 | r.1); });
+                out.textures_delta.clear();
+            }
+            assert_eq!(got, expect);
+        }
     }
 
     #[test]
