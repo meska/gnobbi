@@ -183,6 +183,65 @@ mod tests {
         assert_eq!(view.button(&super::test_media("$f", Image, "Sticker", Some(1 << 20))), None);
     }
     use eframe::egui;
+    use matrix_desktop::i18n;
+
+    /// The real timeline row of a file message, one of its icons pressed: what the list reports, as `(acts, wants_save)`.
+    fn file_row(configure: impl Fn(&mut super::Acts, &mut super::DemoEvent), label: &str) -> (super::Acts, bool, Vec<String>) {
+        use matrix_engine::history::MediaKind::File;
+        let mut e = super::test_media("$f", File, "File", Some(1 << 20));
+        e.attachment_name = Some("a.pdf".into());
+        let mut acts = super::Acts::default();
+        configure(&mut acts, &mut e);
+        let (pictures, avatars, tokens) = (super::Pictures::default(), Default::default(), matrix_desktop::Theme::Dark.tokens());
+        let mut save = false;
+        let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 300.), Some(label), |ui| {
+            save |= super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens).1;
+        });
+        (acts, save, tip)
+    }
+
+    #[test]
+    fn the_timeline_file_card_icons_reach_the_same_handlers_as_before() {
+        use matrix_desktop::auto_download::{Kind, Limit, Network};
+        let id = || matrix_domain::EventId::new("$f");
+        let (acts, save, _) = file_row(|_, _| {}, i18n::t("Open"));
+        assert_eq!((acts.open_file, save, acts.reveal_file, acts.fetch, acts.cancel_transfer), (Some((id(), "a.pdf".into())), false, None, None, false));
+        let (acts, save, _) = file_row(|_, _| {}, i18n::t("Save"));
+        assert_eq!((acts.open_file, save, acts.reveal_file, acts.fetch, acts.cancel_transfer), (None, true, None, None, false));
+        let saved = |a: &mut super::Acts, _: &mut _| { a.saved.insert(matrix_domain::EventId::new("$f")); };
+        let (acts, save, _) = file_row(saved, i18n::t("Show in folder"));
+        assert_eq!((acts.open_file, save, acts.reveal_file, acts.fetch, acts.cancel_transfer), (None, false, Some(id()), None, false));
+        let (acts, save, _) = file_row(|a, _| a.transfer = Some((matrix_domain::EventId::new("$f"), 10, Some(100))), i18n::t("Cancel"));
+        assert_eq!((acts.open_file, save, acts.reveal_file, acts.fetch, acts.cancel_transfer), (None, false, None, None, true));
+        let held = |a: &mut super::Acts, e: &mut _| {
+            let e: &mut super::DemoEvent = e;
+            e.attachment_size = Some(8 << 20);
+            let mut view = super::AutoView { net: Network::Wifi, ..Default::default() };
+            view.policy.set(Kind::File, Network::Wifi, Limit::Mb5);
+            a.auto = Some(view);
+        };
+        let (acts, save, _) = file_row(held, &matrix_engine::history::human_size(8 << 20));
+        assert_eq!((acts.open_file, save, acts.reveal_file, acts.fetch, acts.cancel_transfer), (None, false, None, Some((id(), Kind::File)), false));
+    }
+
+    #[test]
+    fn the_timeline_file_card_icons_show_the_current_strings_as_tooltips() {
+        for label in [i18n::t("Open"), i18n::t("Save")] {
+            assert_eq!(file_row(|_, _| {}, label).2, [label]);
+        }
+    }
+
+    #[test]
+    fn a_picture_row_is_not_given_the_file_card_icons() {
+        use matrix_engine::history::MediaKind::Image;
+        let e = super::test_media("$p", Image, "Image", Some(1 << 20));
+        let (pictures, avatars, tokens) = (super::Pictures::default(), Default::default(), matrix_desktop::Theme::Dark.tokens());
+        let mut acts = super::Acts::default();
+        let (buttons, _) = crate::media_cards::probe::press(egui::vec2(360., 300.), None, |ui| { super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens); });
+        for own in [i18n::t("Open"), i18n::t("Save"), i18n::t("Show in folder"), i18n::t("Cancel"), i18n::t("Download")] {
+            assert!(!buttons.iter().any(|b| b == own), "a picture has no «{own}» icon: {buttons:?}");
+        }
+    }
 
     #[test]
     fn a_right_click_through_a_popup_does_not_open_the_message_menu() {

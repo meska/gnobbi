@@ -242,6 +242,35 @@ mod tests {
         found
     }
 
+    /// The «File» tab with one file, one of its icons pressed: what the panel reported.
+    fn files_pressed(running: Option<(EventId, u64, Option<u64>)>, label: &str) -> (Out, Vec<String>) {
+        let mut st = State::new(scope(), SharedTab::Files);
+        let mut file = picture("$f", SharedKind::File);
+        (file.name, file.size) = ("a.pdf".into(), Some(1 << 20));
+        st.set(SharedState { items: vec![file], more: MoreHits::None });
+        let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
+        let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 700.), Some(label), |ui| {
+            let o = show(ui, &mut st, &pictures, running.clone(), 3, &matrix_desktop::LIGHT);
+            (out.open, out.save, out.cancel) = (o.open.or(out.open.take()), o.save.or(out.save.take()), out.cancel | o.cancel);
+        });
+        (out, tip)
+    }
+
+    #[test]
+    fn the_file_tab_icons_reach_the_same_handlers_as_before() {
+        use matrix_desktop::i18n;
+        let id = EventId::new("$f");
+        let (out, tip) = files_pressed(None, i18n::t("Open"));
+        assert_eq!((out.open, out.save, out.cancel), (Some((id.clone(), "a.pdf".into())), None, false));
+        assert_eq!(tip, [i18n::t("Open")]);
+        let (out, tip) = files_pressed(None, i18n::t("Save"));
+        assert_eq!((out.open, out.save, out.cancel), (None, Some((id.clone(), "a.pdf".into())), false));
+        assert_eq!(tip, [i18n::t("Save")]);
+        let (out, tip) = files_pressed(Some((id, 10, Some(100))), i18n::t("Cancel"));
+        assert_eq!((out.open, out.save, out.cancel), (None, None, true));
+        assert_eq!(tip, [i18n::t("Cancel")]);
+    }
+
     #[test]
     fn a_tap_on_a_cell_opens_that_picture_and_a_tap_on_a_link_opens_the_link() {
         let mut st = State::new(scope(), SharedTab::Media);

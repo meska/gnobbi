@@ -449,6 +449,49 @@ pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &Des
     cancel
 }
 
+/// Test probe: draws a screen of the real code in an egui context and presses one of its named buttons the way a finger or a
+/// mouse does (pointer move, press, release), so the tests run what the user triggers and not a copy of it.
+#[cfg(test)]
+pub mod probe {
+    use super::*;
+
+    /// `(names of the buttons, texts that appear while the pointer rests on the pressed one, i.e. its tooltip)`. `press` is the screen-reader name of the
+    /// button to press; `draw` is called once per frame and keeps what the screen reports.
+    pub fn press(size: Vec2, press: Option<&str>, mut draw: impl FnMut(&mut egui::Ui)) -> (Vec<String>, Vec<String>) {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        ctx.style_mut_of(ctx.theme(), |s| { s.interaction.tooltip_delay = 0.; s.interaction.show_tooltips_only_when_still = false; });
+        let (mut buttons, mut shown, mut plain) = (Vec::new(), Vec::new(), Vec::<String>::new());
+        let mut at = None;
+        for step in 0..7 {
+            let pos = at.unwrap_or_default();
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let events = match step {
+                2 | 3 | 4 if at.is_some() => vec![egui::Event::PointerMoved(pos)],
+                5 if at.is_some() => vec![button(true)],
+                6 if at.is_some() => vec![button(false)],
+                _ => vec![],
+            };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)), time: Some(step as f64 * 0.05), events, ..Default::default() };
+            let mut frame = ctx.run_ui(raw, |ui| draw(ui));
+            frame.textures_delta.clear();
+            let nodes: Vec<_> = frame.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).collect();
+            if step == 1 {
+                let named = |n: &egui::accesskit::Node| n.label().or(n.value()).map(str::to_owned);
+                plain = nodes.iter().filter(|(_, n)| n.role() != egui::accesskit::Role::Button).filter_map(|(_, n)| named(n)).collect();
+                buttons = nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Button).filter_map(|(_, n)| named(n)).collect();
+                at = press.and_then(|l| nodes.iter().find(|(_, n)| n.role() == egui::accesskit::Role::Button && named(n).as_deref() == Some(l))).and_then(|(_, n)| n.bounds()).map(|b| pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32));
+                assert!(press.is_none() || at.is_some(), "no button named {press:?} among {buttons:?}");
+            }
+            if step == 4 {
+                shown = nodes.iter().filter(|(_, n)| n.role() != egui::accesskit::Role::Button).filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned)).filter(|t| !plain.contains(t)).collect();
+            }
+        }
+        (buttons, shown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,6 +662,69 @@ mod tests {
             assert!(x1 - x0 >= 44. && *h >= 44., "«{label}» is a 44 pt target on touch: {x0}..{x1} x {h}");
             assert!(*x0 >= text_end, "«{label}» starts after the name: {x0} < {text_end}");
         }
+    }
+
+    /// The card as the timeline and the shared panel call it: one of its icons pressed, what `CardOut` says came out.
+    fn pressed(name: &str, transfer: Option<(u64, Option<u64>)>, held: Option<Option<u64>>, saved: bool, label: &str) -> (CardOut, Vec<String>) {
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let mut out = CardOut::default();
+        let (_, tip) = probe::press(vec2(360., 120.), Some(label), |ui| {
+            let c = file_card(ui, Some(5 << 20), name, transfer, held, saved, &tokens);
+            (out.open, out.save, out.reveal, out.fetch, out.cancel) = (out.open | c.open, out.save | c.save, out.reveal | c.reveal, out.fetch | c.fetch, out.cancel | c.cancel);
+        });
+        (out, tip)
+    }
+
+    #[test]
+    fn every_icon_of_the_file_card_raises_its_own_action_and_only_that_one() {
+        let flags = |o: &CardOut| [o.open, o.save, o.reveal, o.fetch, o.cancel];
+        // (state, label of the icon pressed, index in [open, save, reveal, fetch, cancel])
+        let (a, b) = ("a.pdf", "a.exe");
+        let cases = [
+            ("here", pressed(a, None, None, false, i18n::t("Open")), 0),
+            ("here", pressed(a, None, None, false, i18n::t("Save")), 1),
+            ("saved", pressed(a, None, None, true, i18n::t("Show in folder")), 2),
+            ("saved", pressed(a, None, None, true, i18n::t("Open")), 0),
+            ("saved", pressed(a, None, None, true, i18n::t("Save")), 1),
+            ("not openable", pressed(b, None, None, false, i18n::t("Save")), 1),
+            ("held, size known", pressed(a, None, Some(Some(7 << 20)), false, &human_size(7 << 20)), 3),
+            ("held, size unknown", pressed(a, None, Some(None), false, i18n::t("Download")), 3),
+            ("downloading", pressed(a, Some((1 << 20, Some(5 << 20))), None, false, i18n::t("Cancel")), 4),
+            ("downloading, no total", pressed(a, Some((1 << 20, None)), None, false, i18n::t("Cancel")), 4),
+        ];
+        for (state, (out, tip), index) in cases {
+            let mut expected = [false; 5];
+            expected[index] = true;
+            assert_eq!(flags(&out), expected, "{state}");
+            assert_eq!(tip.len(), 1, "{state}: the tooltip is the name of the action and nothing else, got {tip:?}");
+        }
+    }
+
+    #[test]
+    fn the_file_card_names_and_tooltips_are_the_existing_strings_and_there_is_no_help_text() {
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let names = |transfer, held, saved, name| probe::press(vec2(360., 120.), None, |ui| { file_card(ui, Some(5 << 20), name, transfer, held, saved, &tokens); }).0;
+        assert_eq!(names(None, None, true, "a.pdf"), [i18n::t("Open"), i18n::t("Save"), i18n::t("Show in folder")]);
+        assert_eq!(names(None, None, false, "a.exe"), [i18n::t("Save")]);
+        assert_eq!(names(Some((1, None)), None, false, "a.pdf"), [i18n::t("Cancel")]);
+        assert_eq!(names(None, Some(None), false, "a.pdf"), [i18n::t("Download")]);
+        // The hover text of each icon is its own name: no sentence explaining it.
+        for label in [i18n::t("Open"), i18n::t("Save"), i18n::t("Show in folder")] {
+            assert_eq!(pressed("a.pdf", None, None, true, label).1, [label]);
+        }
+    }
+
+    #[test]
+    fn the_upload_card_cancel_icon_reports_the_cancel_and_has_the_cancel_tooltip() {
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let mut cancelled = false;
+        let (buttons, tip) = probe::press(vec2(360., 120.), Some(i18n::t("Cancel")), |ui| cancelled |= upload_card(ui, "grande.bin", 1 << 20, 30 << 20, &tokens));
+        assert_eq!(buttons, [i18n::t("Cancel")]);
+        assert_eq!(tip, [i18n::t("Cancel")]);
+        assert!(cancelled);
+        let mut idle = false;
+        probe::press(vec2(360., 120.), None, |ui| idle |= upload_card(ui, "grande.bin", 1 << 20, 30 << 20, &tokens));
+        assert!(!idle, "nothing pressed: no cancel");
     }
 
     #[test]
