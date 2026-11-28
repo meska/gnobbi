@@ -14,6 +14,8 @@ pub enum Channel {
     AndroidDirect,
     /// Mac App Store / TestFlight (Apple updates it).
     MacStore,
+    /// Windows MSIX / Microsoft Store (package identity present): the Store updates it.
+    WindowsStore,
     Flatpak,
     /// Distro package, `/usr`, `/opt` or Snap.
     SystemPackage,
@@ -47,6 +49,8 @@ pub struct Env {
     pub exe_dir_writable: bool,
     /// Android: `BuildConfig.SELF_UPDATE` (true only in the `direct` flavor, never in the Play build).
     pub android_direct: bool,
+    /// Windows: the process has a package identity (Store/MSIX install).
+    pub packaged: bool,
 }
 
 impl Env {
@@ -72,6 +76,7 @@ impl Env {
                     && std::fs::metadata(d).is_ok_and(|m| !m.permissions().readonly())
             }),
             android_direct: android_direct(),
+            packaged: has_package_identity(),
             home,
             current_exe,
         }
@@ -85,6 +90,7 @@ pub fn detect_channel(env: &Env) -> Channel {
         "linux" => detect_linux(env),
         "macos" if env.mas_receipt => Channel::MacStore,
         "android" if env.android_direct => Channel::AndroidDirect,
+        "windows" if env.packaged => Channel::WindowsStore,
         "windows" => match &env.current_exe {
             Some(exe) if env.exe_dir_writable && !in_target(exe) => {
                 Channel::WindowsPortable { exe: exe.clone() }
@@ -93,6 +99,24 @@ pub fn detect_channel(env: &Env) -> Channel {
         },
         _ => Channel::Unknown,
     }
+}
+
+/// True when running with a Windows package identity (Store/MSIX). The one seam to mock: tests set `Env::packaged`.
+#[cfg(windows)]
+fn has_package_identity() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentPackageFullName(len: *mut u32, name: *mut u16) -> i32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+    let mut len = 0u32;
+    // With a null buffer: NO_PACKAGE if unpackaged, INSUFFICIENT_BUFFER (122) if packaged.
+    unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+#[cfg(not(windows))]
+fn has_package_identity() -> bool {
+    false
 }
 
 /// `BuildConfig.SELF_UPDATE` through `Native.selfUpdate()`; any JNI failure counts as the Play build (no updater).
@@ -222,6 +246,23 @@ mod tests {
         assert_eq!(detect_channel(&Env { exe_dir_writable: false, ..win.clone() }), Channel::Unknown);
         let dev = Env { current_exe: Some("C:/dev/target/debug/gnobbi.exe".into()), ..win };
         assert_eq!(detect_channel(&dev), Channel::Unknown);
+    }
+
+    #[test]
+    fn windows_package_identity_disables_the_updater() {
+        let win = Env {
+            os: "windows".into(),
+            current_exe: Some(r"C:\Gnobbi\gnobbi.exe".into()),
+            exe_dir_writable: true,
+            ..Env::default()
+        };
+        let store = detect_channel(&Env { packaged: true, ..win.clone() });
+        assert_eq!(store, Channel::WindowsStore);
+        assert!(!store.self_updates());
+        assert!(detect_channel(&win).self_updates(), "no identity: portable as before");
+        // the flag means nothing outside Windows
+        assert_eq!(detect_channel(&Env { packaged: true, ..linux() }), Channel::Unknown);
+        assert!(detect_channel(&Env { packaged: true, appimage: Some("/x.AppImage".into()), ..linux() }).self_updates());
     }
 
     #[test]

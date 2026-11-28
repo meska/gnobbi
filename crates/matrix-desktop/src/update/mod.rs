@@ -37,6 +37,11 @@ pub fn self_updates() -> bool {
     *YES.get_or_init(|| channel::detect_channel(&channel::Env::from_process()).self_updates())
 }
 
+/// True when the Microsoft Store updates this build (Windows package identity); the in-app updater UI is hidden.
+pub fn store_managed() -> bool {
+    matches!(channel::detect_channel(&channel::Env::from_process()), channel::Channel::WindowsStore)
+}
+
 /// The one state shared by the scheduler (writes `ready`) and the UI (reads it).
 pub fn shared_state() -> Arc<Mutex<stage::UpdateState>> {
     static STATE: OnceLock<Arc<Mutex<stage::UpdateState>>> = OnceLock::new();

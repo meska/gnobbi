@@ -180,7 +180,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     }
                     // The updater engine exists on Linux, Windows and the Android `direct` build (the Play build has no updater).
                     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
-                    if cfg!(not(target_os = "android")) || matrix_desktop::update::self_updates() {
+                    if (cfg!(not(target_os = "android")) && !matrix_desktop::update::store_managed()) || matrix_desktop::update::self_updates() {
                         changed |= switch(ui, tr("Automatic updates"), &mut p.update_check_enabled, t);
                         update_row(ui, dirs);
                     }
