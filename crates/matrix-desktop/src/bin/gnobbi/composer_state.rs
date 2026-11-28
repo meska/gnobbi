@@ -108,4 +108,53 @@ mod tests {
         for _ in 0..3 { t.observe(0.); }
         assert!(t.open() && t.height() == DEFAULT_HEIGHT);
     }
+
+    #[test]
+    fn slot_edge_cases_spaces_deleting_and_multiline_paste() {
+        assert_eq!(slot_for(" \t\u{a0}\n\r\n ", false), Slot::Mic, "only blanks: still the microphone");
+        assert_eq!(slot_for("a\nb\nc\nd\ne\nf\ng", false), Slot::Send, "multi-line paste");
+        assert_eq!(slot_for("\n\nx\n", false), Slot::Send);
+        let mut text = String::from("hi");
+        let mut seen = vec![];
+        while !text.is_empty() { seen.push(slot_for(&text, false)); text.pop(); }
+        seen.push(slot_for(&text, false));
+        assert_eq!(seen, [Slot::Send, Slot::Send, Slot::Mic], "deleting back to empty returns to the microphone");
+        assert_eq!(slot_for("", true), Slot::Send, "attachment alone sends");
+    }
+
+    #[test]
+    fn opening_and_closing_the_panel_many_times_never_gets_stuck() {
+        let mut t = Tray::default();
+        t.observe(336.);
+        for i in 0..20 {
+            let kb = if i % 2 == 0 { 336. } else { 0. };
+            let first = t.toggle(kb);
+            assert_eq!(first, Handover::ToPanel, "round {i}");
+            t.observe(0.);
+            assert!(t.open() && t.height() == 336., "round {i}");
+            assert_eq!(t.toggle(0.), Handover::ToKeyboard);
+            t.observe(336.);
+            assert!(!t.open() && t.height() == 0., "round {i}");
+        }
+    }
+
+    #[test]
+    fn rotation_with_the_panel_open_keeps_it_open() {
+        let mut t = Tray::default();
+        t.observe(336.);
+        t.toggle(336.);
+        t.observe(0.);
+        // Rotation: iOS reports no keyboard while the panel is up; the panel must not close or lose its height.
+        for _ in 0..5 { t.observe(0.); }
+        assert!(t.open() && t.height() == 336.);
+    }
+
+    #[test]
+    fn rotation_with_the_keyboard_open_updates_the_height_the_panel_will_take() {
+        let mut t = Tray::default();
+        t.observe(336.);
+        t.observe(200.); // landscape keyboard
+        t.toggle(200.);
+        assert_eq!(t.height(), 200.);
+    }
 }
