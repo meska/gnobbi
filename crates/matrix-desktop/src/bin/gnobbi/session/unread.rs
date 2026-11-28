@@ -397,4 +397,34 @@ mod tests {
         assert!(s.read_dirty);
         assert!(s.read_after.is_some_and(|at| at > Instant::now() + RETRY - Duration::from_millis(500)));
     }
+
+    #[test]
+    fn failed_receipt_that_is_not_a_network_error_is_not_retried() {
+        let (mut s, scope) = open_room("nojoin", 0, 2);
+        new_event(&mut s);
+        quiet(&mut s);
+        s.queue_read_marker();
+        assert!(sent(&mut s).is_some());
+        for e in [matrix_engine::operations::OperationError::WrongScope, matrix_engine::operations::OperationError::Unavailable] {
+            let failed = OperationResult::RoomMarked { scope: scope.clone(), result: Err(e) };
+            assert_eq!(s.result_room_and_space(&failed), Some(true));
+            assert!(!s.read_dirty && s.read_after.is_none());
+        }
+    }
+
+    #[test]
+    fn receipt_retry_that_succeeds_clears_the_error_line_but_not_other_errors() {
+        let (mut s, scope) = open_room("heal", 0, 2);
+        let failed = OperationResult::RoomMarked { scope: scope.clone(), result: Err(matrix_engine::operations::OperationError::Transport) };
+        let ok = OperationResult::RoomMarked { scope, result: Ok(()) };
+        s.result_room_and_space(&failed);
+        assert!(s.room_error.is_some());
+        assert_eq!(s.result_room_and_space(&ok), Some(true));
+        assert!(s.room_error.is_none());
+        // An error of another operation that replaced the line stays.
+        s.result_room_and_space(&failed);
+        s.room_error = Some("Sticker not sent".into());
+        s.result_room_and_space(&ok);
+        assert_eq!(s.room_error.as_deref(), Some("Sticker not sent"));
+    }
 }

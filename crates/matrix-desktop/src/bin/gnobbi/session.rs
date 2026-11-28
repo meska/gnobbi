@@ -193,6 +193,8 @@ pub struct Session {
     /// The open chat was just left: the shell goes back to the list (one column), then clears it.
     pub left_open: bool,
     pub room_error: Option<String>,
+    /// `room_error` shows a failed read receipt: a later receipt that gets through clears it, errors of other operations stay.
+    receipt_error: bool,
     pub stickers: crate::stickers::Panel,
     /// The message whose picture is being fetched for the sticker editor.
     pub sticker_from: Option<EventId>,
@@ -613,6 +615,7 @@ impl Session {
             leave_ask: None,
             left_open: false,
             room_error: None,
+            receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
             space_choices: None,
@@ -1309,7 +1312,7 @@ impl Session {
             && let Some(scope) = self.sidebar.selected().map(|r| r.scope.clone())
             && self.messages.is_some()
         {
-            // A burst of messages sends one receipt: wait until it has been quiet for the debounce (the next frame is asked for).
+            // A burst of messages sends one receipt: wait until it has been quiet for the debounce (`poll` asks for the wake-up).
             if self.read_after.is_some_and(|at| std::time::Instant::now() < at) {
                 return;
             }
@@ -1490,13 +1493,22 @@ impl Session {
                 }
                 return Some(true);
             }
-            OperationResult::RoomMarked { scope, result: Err(_) } => {
-                // The receipt did not get through: owed again, or the badge stays off here while the room is unread elsewhere.
-                if self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
+            OperationResult::RoomMarked { scope, result: Err(e) } => {
+                // Only a network error can heal: the other errors (room not joined, wrong scope) would be retried every 2 s for ever.
+                // shortcut: fixed delay, no backoff; upgrade if a flaky network makes the 2 s retries noisy.
+                if matches!(e, matrix_engine::operations::OperationError::Transport) && self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
                     self.read_dirty = true;
                     self.read_after = Some(std::time::Instant::now() + unread::RETRY);
                 }
+                self.receipt_error = true;
                 self.room_error = Some(i18n::t("Operation failed").into());
+                return Some(true);
+            }
+            OperationResult::RoomMarked { result: Ok(_), .. } if self.receipt_error => {
+                self.receipt_error = false;
+                // Another operation may have replaced the line since: clear only the receipt's own.
+                if self.room_error.as_deref() != Some(&*i18n::t("Operation failed")) { return None; }
+                self.room_error = None;
                 return Some(true);
             }
             _ => {}
