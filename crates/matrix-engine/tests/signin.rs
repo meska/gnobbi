@@ -316,6 +316,18 @@ fn selector_of_a_missing_account_is_set_aside_and_the_profile_opens_empty() {
 }
 
 #[test]
+fn a_working_profile_is_left_untouched() {
+    let root = PrivateRoot::new();
+    std::fs::DirBuilder::new().mode(0o700).create(root.0.join("account-2")).unwrap();
+    private_file(&root.0, "active-account", "2");
+    private_file(&root.0, "protection-mode", "vault-v1");
+    matrix_engine::signin::set_aside_orphans(&root.0);
+    assert!(orphans(&root.0).is_empty(), "{:?}", orphans(&root.0));
+    assert_eq!(std::fs::read_to_string(root.0.join("active-account")).unwrap(), "2");
+    assert!(root.0.join("protection-mode").exists() && root.0.join("account-2").is_dir());
+}
+
+#[test]
 fn damaged_selector_and_mode_without_any_store_are_set_aside() {
     for selector in ["", "0", "129", "01", "1\n", "x"] {
         let root = PrivateRoot::new();
@@ -341,4 +353,44 @@ fn set_aside_never_touches_a_store_a_sealed_session_or_a_pending_selector() {
     assert!(set_aside.len() == 1 && set_aside[0].starts_with("active-account.orphan-"), "{set_aside:?}");
     assert!(root.0.join("account-2").is_dir() && root.0.join("protection-mode").exists());
     assert!(root.0.join("active-account.pending").exists());
+}
+
+#[test]
+fn fresh_empty_root_with_an_empty_catalog_opens_with_no_account() {
+    // The state seen on mac-studio: `accounts/3` created 0700 by the app, nothing in it.
+    let root = PrivateRoot::new();
+    let fresh = root.0.join("accounts").join("3");
+    std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&fresh).unwrap();
+    matrix_engine::signin::set_aside_orphans(&fresh);
+    assert!(orphans(&fresh).is_empty());
+    let profile = SignInProfile::open(fresh.clone()).unwrap();
+    assert!(profile.active_account().is_none());
+    assert!(fresh.join(".profile-lock").exists(), "open reached the lock");
+}
+
+#[test]
+fn damaged_or_unreadable_selector_with_a_store_present_is_left_alone() {
+    for selector in ["", "0", "129", "x"] {
+        let root = PrivateRoot::new();
+        std::fs::DirBuilder::new().mode(0o700).create(root.0.join("account-2")).unwrap();
+        private_file(&root.0, "active-account", selector);
+        matrix_engine::signin::set_aside_orphans(&root.0);
+        assert!(orphans(&root.0).is_empty() && root.0.join("active-account").exists(), "{selector:?}");
+    }
+    // Not valid UTF-8: unreadable as text.
+    let root = PrivateRoot::new();
+    std::fs::DirBuilder::new().mode(0o700).create(root.0.join("account-2")).unwrap();
+    std::fs::write(root.0.join("active-account"), [0xff, 0xfe]).unwrap();
+    matrix_engine::signin::set_aside_orphans(&root.0);
+    assert!(orphans(&root.0).is_empty());
+}
+
+#[test]
+fn a_symlink_selector_is_not_touched() {
+    let root = PrivateRoot::new();
+    private_file(&root.0, "target", "1");
+    std::os::unix::fs::symlink(root.0.join("target"), root.0.join("active-account")).unwrap();
+    matrix_engine::signin::set_aside_orphans(&root.0);
+    assert!(orphans(&root.0).is_empty());
+    assert!(std::fs::symlink_metadata(root.0.join("active-account")).unwrap().file_type().is_symlink());
 }

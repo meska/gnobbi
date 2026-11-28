@@ -703,6 +703,7 @@ impl PendingSignIn {
     }
 
     pub async fn run(mut self) -> Result<AccountSession, SignInError> {
+        // Safe before the lock: it only renames a selector that provably points to no store, and a second process would find the same.
         set_aside_orphans(&self.root);
         let mut profile = match SignInProfile::open(self.root.clone()) {
             Ok(profile) => profile,
@@ -853,7 +854,22 @@ impl SignInProfile {
             Err(_) => return Err(fail(line!())),
             Ok(_) => (),
         }
-        AccountStore::private_directory(&root).map_err(|_| fail_path(line!()))?;
+        AccountStore::private_directory(&root).map_err(|_| {
+            // No path or name: only which of the three checks failed (directory, mode 0700, canonical path).
+            let (dir, mode) = match std::fs::symlink_metadata(&root) {
+                #[cfg(unix)]
+                Ok(meta) => (meta.is_dir().to_string(), format!("{:o}", std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777)),
+                #[cfg(not(unix))]
+                Ok(meta) => (meta.is_dir().to_string(), "n/a".to_owned()),
+                Err(error) => (format!("{:?}", error.kind()), "?".to_owned()),
+            };
+            let canonical = match std::fs::canonicalize(&root) {
+                Ok(real) => if real == root { "same".to_owned() } else { "differs".to_owned() },
+                Err(error) => format!("{:?}", error.kind()),
+            };
+            matrix_domain::qeprintln!("Gnobbi: profile root check: dir={dir} mode={mode} canonicalize={canonical}");
+            fail_path(line!())
+        })?;
         let lock_path = root.join(".profile-lock");
         match std::fs::symlink_metadata(&lock_path) {
             Ok(_) => profile_regular_file(&lock_path, 0)?,
@@ -1095,34 +1111,74 @@ impl SignInProfile {
 
 /// A selector that points to no store (leftover of an app-container reset: the App Group outlives it) blocks every
 /// start with «profile unavailable». Provable orphans are renamed `*.orphan-<ts>`, never deleted; a store, a sealed
-/// session or a pending selector is never touched. Failures are only logged: `open` then reports what it finds.
+/// session or a pending selector is never touched. A path that cannot be read counts as present, never as absent
+/// (like `app_group::migrate`): on any such error nothing is set aside. Failures are only logged: `open` then reports what it finds.
 pub fn set_aside_orphans(root: &std::path::Path) {
-    let exists = |name: String| std::fs::symlink_metadata(root.join(name)).is_ok();
-    let stores = (1..=128).any(|id| exists(format!("account-{id}")));
+    let meta = |path: &std::path::Path| std::fs::symlink_metadata(path);
+    let read = |path: &std::path::Path| std::fs::read(path);
+    let (orphan_selector, orphan_mode) = find_orphans(root, &meta, &read);
+    let present = |path: &std::path::Path| presence(&meta(path));
     let selector = root.join("active-account");
-    let orphan_selector = match std::fs::symlink_metadata(&selector) {
-        Ok(meta) if meta.is_file() => match std::fs::read_to_string(&selector).ok().and_then(|t| t.parse::<u64>().ok()) {
-            Some(id) if (1..=128).contains(&id) => !exists(format!("account-{id}")),
-            _ => !stores,
-        },
-        _ => false,
-    };
     let mode = root.join("protection-mode");
-    let orphan_mode = !stores
-        && std::fs::symlink_metadata(&mode).is_ok()
-        && (profile_regular_file(&mode, 8).is_err() || std::fs::read(&mode).ok().as_deref() != Some(b"vault-v1"));
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     for (orphan, path) in [(orphan_selector, selector), (orphan_mode, mode)] {
         if !orphan {
             continue;
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let target = (0..).map(|n| root.join(format!("{name}.orphan-{ts}{}", if n == 0 { String::new() } else { format!("-{n}") }))).find(|t| std::fs::symlink_metadata(t).is_err()).unwrap();
-        match std::fs::rename(&path, &target) {
-            Ok(()) => matrix_domain::qeprintln!("Gnobbi: set aside orphan {name}"),
-            Err(_) => matrix_domain::qeprintln!("Gnobbi: could not set aside orphan {name}"),
+        let free = (0..100).map(|n| root.join(format!("{name}.orphan-{ts}{}", if n == 0 { String::new() } else { format!("-{n}") }))).find(|t| present(t) == Some(false));
+        match free.map(|target| std::fs::rename(&path, target)) {
+            Some(Ok(())) => matrix_domain::qeprintln!("Gnobbi: set aside orphan {name}"),
+            _ => matrix_domain::qeprintln!("Gnobbi: could not set aside orphan {name}"),
         }
     }
+}
+
+/// Only NotFound is absent; any other error is «unknown» (`None`), never absent.
+fn presence(result: &std::io::Result<std::fs::Metadata>) -> Option<bool> {
+    match result {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+type MetaFn<'a> = &'a dyn Fn(&std::path::Path) -> std::io::Result<std::fs::Metadata>;
+type ReadFn<'a> = &'a dyn Fn(&std::path::Path) -> std::io::Result<Vec<u8>>;
+
+/// Which of (`active-account`, `protection-mode`) are provable orphans. Filesystem access is injected so a test can
+/// fail one path. A path or content that cannot be read is «unknown»: never an orphan.
+fn find_orphans(root: &std::path::Path, meta: MetaFn, read: ReadFn) -> (bool, bool) {
+    let store = |id: u64| presence(&meta(&root.join(format!("account-{id}"))));
+    let mut stores = false;
+    for id in 1..=128 {
+        match store(id) {
+            Some(found) => stores |= found,
+            None => return (false, false),
+        }
+    }
+    let selector = root.join("active-account");
+    let orphan_selector = match meta(&selector) {
+        Ok(m) if m.is_file() => match read(&selector) {
+            Err(_) => return (false, false),
+            Ok(bytes) => match String::from_utf8(bytes).ok().and_then(|t| t.parse::<u64>().ok()) {
+                Some(id) if (1..=128).contains(&id) => match store(id) {
+                    Some(found) => !found,
+                    None => return (false, false),
+                },
+                _ => !stores,
+            },
+        },
+        _ => false,
+    };
+    let mode = root.join("protection-mode");
+    let orphan_mode = !stores
+        && match meta(&mode) {
+            Ok(m) if !private_file_ok(&m, 8) => true,
+            Ok(_) => read(&mode).map_or(false, |bytes| bytes != b"vault-v1"),
+            Err(_) => false,
+        };
+    (orphan_selector, orphan_mode)
 }
 
 fn ensure_no_sealed_attempt(root: &std::path::Path) -> Result<(), SignInError> {
@@ -1145,13 +1201,14 @@ fn fail_path(line: u32) -> SignInError {
     SignInError::InvalidStorePath
 }
 
+/// Quiet form of the checks of `profile_regular_file`, for classifying without a «profile open failed» log line.
+fn private_file_ok(meta: &std::fs::Metadata, max_len: u64) -> bool {
+    meta.is_file() && crate::fsx::mode_is(meta, 0o600) && crate::fsx::single_link(meta) && meta.len() <= max_len
+}
+
 fn profile_regular_file(path: &std::path::Path, max_len: u64) -> Result<(), SignInError> {
     let meta = std::fs::symlink_metadata(path).map_err(|_| fail(line!()))?;
-    if !meta.is_file()
-        || !crate::fsx::mode_is(&meta, 0o600)
-        || !crate::fsx::single_link(&meta)
-        || meta.len() > max_len
-    {
+    if !private_file_ok(&meta, max_len) {
         return Err(fail(line!()));
     }
     Ok(())
@@ -1387,5 +1444,97 @@ mod homeserver_input_tests {
         assert_eq!(SignInError::Authentication(AuthError::CredentialsRejected).failure(), Some(InvalidCredentials));
         assert_eq!(SignInError::Authentication(AuthError::Transport).failure(), Some(NoConnection));
         assert_eq!(SignInError::Storage.failure(), None);
+    }
+}
+
+#[cfg(test)]
+mod orphan_rule_tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+    use std::path::Path;
+
+    struct Dir(std::path::PathBuf);
+    impl Dir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("signin-orphan-{}-{n}", std::process::id()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A root with a selector «1» (account-1 absent) and no store: the selector is a provable orphan.
+    fn root() -> Dir {
+        let dir = Dir::new();
+        std::fs::write(dir.path().join("active-account"), "1").unwrap();
+        dir
+    }
+
+    fn run(root: &Path, deny_meta: Option<&str>, deny_read: Option<&str>) -> (bool, bool) {
+        let hit = |path: &Path, name: Option<&str>| name.is_some_and(|n| path.file_name().is_some_and(|f| f == n));
+        let meta = |path: &Path| if hit(path, deny_meta) { Err(Error::from(ErrorKind::PermissionDenied)) } else { std::fs::symlink_metadata(path) };
+        let read = |path: &Path| if hit(path, deny_read) { Err(Error::from(ErrorKind::PermissionDenied)) } else { std::fs::read(path) };
+        find_orphans(root, &meta, &read)
+    }
+
+    #[test]
+    fn baseline_missing_store_is_an_orphan_selector() {
+        assert_eq!(run(root().path(), None, None), (true, false));
+    }
+
+    #[test]
+    fn only_notfound_is_absent() {
+        assert_eq!(presence(&Err(Error::from(ErrorKind::NotFound))), Some(false));
+        assert_eq!(presence(&Err(Error::from(ErrorKind::PermissionDenied))), None);
+    }
+
+    #[test]
+    fn an_unknown_store_sets_nothing_aside() {
+        let dir = root();
+        assert_eq!(run(dir.path(), Some("account-77"), None), (false, false));
+    }
+
+    #[test]
+    fn an_unknown_store_named_by_the_selector_sets_nothing_aside() {
+        // The 1..=128 scan reads account-1 first; the selector lookup is the second read, and only that one fails.
+        let dir = root();
+        let calls = std::cell::Cell::new(0);
+        let meta = |path: &Path| {
+            if path.file_name().is_some_and(|f| f == "account-1") {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    return Err(Error::from(ErrorKind::PermissionDenied));
+                }
+            }
+            std::fs::symlink_metadata(path)
+        };
+        assert_eq!(find_orphans(dir.path(), &meta, &|p| std::fs::read(p)), (false, false));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn an_unreadable_selector_without_stores_sets_nothing_aside() {
+        let dir = root();
+        assert_eq!(run(dir.path(), None, Some("active-account")), (false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_protection_mode_without_stores_sets_nothing_aside() {
+        let dir = Dir::new();
+        let mode = dir.path().join("protection-mode");
+        std::fs::write(&mode, "x").unwrap();
+        std::fs::set_permissions(&mode, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        assert_eq!(run(dir.path(), None, None), (false, true));
+        assert_eq!(run(dir.path(), None, Some("protection-mode")), (false, false));
     }
 }
