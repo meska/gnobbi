@@ -71,6 +71,7 @@ pub use account_catalog::{AccountCatalog, AccountEntry};
 pub use account_list::{AccountRow, account_rows, initials};
 pub use app_dirs::{AppDirs, Platform, app_dirs};
 mod accent;
+pub mod gnome;
 pub use accent::{Accent, current_accent, set_accent, system_accent};
 mod preferences;
 pub mod quick_search;

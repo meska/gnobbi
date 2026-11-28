@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Gnome avatar generator: pure port of the Go `gnomeSVG(seed, female)`; same seed, same SVG, byte for byte.
+use sha2::{Digest, Sha256};
+
+const BGS: [&str; 16] = [
+    "#cfe8ff",
+    "#ffe3b8",
+    "#d9f2c4",
+    "#f6cfe6",
+    "#e3d7ff",
+    "#ffd6d0",
+    "#c9f1ee",
+    "#f3efb0",
+    "#b8c6ff",
+    "#ffc9a8",
+    "#d0f0e0",
+    "#e8e8e8",
+    "#ffd9ec",
+    "#c7f0a8",
+    "#a8d8f0",
+    "#fff0c2",
+];
+
+const HATS: [&str; 18] = [
+    "#d62828",
+    "#2a6fdb",
+    "#2e9e4f",
+    "#8e44ad",
+    "#f07f13",
+    "#e6b800",
+    "#d6336c",
+    "#16a5a5",
+    "#1d3557",
+    "#6a994e",
+    "#9b2226",
+    "#7b5e3b",
+    "#0b7285",
+    "#c2255c",
+    "#5f3dc4",
+    "#e8590c",
+    "#495057",
+    "#82c91e",
+];
+
+const BANDS: [&str; 6] = [
+    "#f5d142",
+    "#ffffff",
+    "#222222",
+    "#d62828",
+    "#2a6fdb",
+    "#e0e0e0",
+];
+
+const SKINS: [&str; 8] = [
+    "#f6c9a4",
+    "#eab08a",
+    "#d99a6c",
+    "#fbd9c0",
+    "#c68642",
+    "#8d5524",
+    "#a5d6a7",
+    "#b39ddb",
+];
+
+const BEARDS: [&str; 12] = [
+    "#f5f5f5",
+    "#c9ccd1",
+    "#8a5a33",
+    "#e07a1f",
+    "#4a3b32",
+    "#e8d9a0",
+    "#a33b20",
+    "#222222",
+    "#6d6d6d",
+    "#d4a373",
+    "#ff8fab",
+    "#74c0fc",
+];
+
+const TUNICS: [&str; 12] = [
+    "#3b7a3b",
+    "#7a4a2b",
+    "#35508f",
+    "#8f3535",
+    "#5a5a5a",
+    "#6b3f8f",
+    "#2f6f73",
+    "#a0742c",
+    "#c0392b",
+    "#2c3e50",
+    "#1e8449",
+    "#d68910",
+];
+
+const NOSES: [&str; 4] = [
+    "#e58a7d",
+    "#d9776a",
+    "#e8a090",
+    "#c9645a",
+];
+
+const BEARD_PATHS: [&str; 10] = [
+    "M76 122 Q78 238 128 238 Q178 238 180 122 Q128 160 76 122Z",
+    "M78 122 Q88 205 128 248 Q168 205 178 122 Q128 164 78 122Z",
+    "M78 122 Q84 192 128 196 Q172 192 178 122 Q128 158 78 122Z",
+    "M78 122 Q78 205 102 236 L128 196 L154 236 Q178 205 178 122 Q128 160 78 122Z",
+    "",
+    "M104 160 Q128 172 152 160 Q150 210 128 218 Q106 210 104 160Z",
+    "M76 122 Q70 170 92 196 Q100 222 128 232 Q156 222 164 196 Q186 170 180 122 Q128 160 76 122Z",
+    "M80 130 Q70 200 92 240 Q104 200 112 150 Q128 165 144 150 Q152 200 164 240 Q186 200 176 130 Q128 160 80 130Z",
+    "M76 122 Q74 170 100 176 Q128 164 156 176 Q182 170 180 122 Q128 156 76 122Z",
+    "M76 122 Q70 160 90 180 Q76 210 110 236 Q128 226 146 236 Q180 210 166 180 Q186 160 180 122 Q128 160 76 122Z",
+];
+
+const MUSTACHES: [&str; 6] = [
+    "",
+    "M128 152 Q100 144 84 164 Q104 160 128 160 Q152 160 172 164 Q156 144 128 152Z",
+    "M128 148 Q92 142 88 170 Q110 166 128 160 Q146 166 168 170 Q164 142 128 148Z",
+    "",
+    "M128 152 Q110 146 94 158 Q86 150 80 158 Q90 176 104 168 Q118 162 128 162 Q138 162 152 168 Q166 176 176 158 Q170 150 162 158 Q146 146 128 152Z",
+    "M128 146 Q84 140 80 178 Q104 170 128 162 Q152 170 176 178 Q172 140 128 146Z",
+];
+
+const HAT_PATHS: [&str; 11] = [
+    "M66 110 Q128 88 190 110 L136 10 Q128 0 120 10Z",
+    "M66 110 Q128 88 190 110 Q176 60 140 44 Q170 30 214 62 Q160 0 118 34 Q84 62 66 110Z",
+    "M66 110 Q128 88 190 110 Q180 52 128 46 Q76 52 66 110Z",
+    "M66 110 Q128 88 190 110 L140 14 Q128 2 116 14Z",
+    "M190 110 Q128 88 66 110 Q80 60 116 44 Q86 30 42 62 Q96 0 138 34 Q172 62 190 110Z",
+    "M66 110 Q128 88 190 110 Q150 56 128 40 Q106 56 66 110Z",
+    "M66 110 Q128 88 190 110 Q170 50 160 6 Q100 40 66 110Z",
+    "M190 110 Q128 88 66 110 Q86 50 96 6 Q156 40 190 110Z",
+    "M70 110 Q128 90 186 110 L130 4 Q128 0 126 4Z",
+    "M66 110 Q128 88 190 110 Q192 62 128 56 Q64 62 66 110Z",
+    "M66 110 Q128 88 190 110 Q172 56 150 36 Q176 44 196 78 Q180 30 134 8 Q120 30 66 110Z",
+];
+
+fn pick(h: &[u8; 32], i: usize, n: usize) -> usize {
+    h[i] as usize % n
+}
+
+pub fn gnome_svg(seed: &str, female: bool) -> String {
+    let h: [u8; 32] = Sha256::digest(seed.as_bytes()).into();
+    let (hp, mut bp) = (pick(&h, 5, HAT_PATHS.len()) as i32, pick(&h, 6, BEARD_PATHS.len()) as i32);
+    let (eye, mut nose) = (pick(&h, 7, 11), 13 + pick(&h, 8, 9));
+    let mut mu = pick(&h, 9, MUSTACHES.len());
+    if bp == 4 && (mu == 0 || mu == 3) {
+        mu = 1 + pick(&h, 10, 2);
+    }
+    let skin = SKINS[pick(&h, 2, SKINS.len())];
+    let beard = BEARDS[pick(&h, 3, BEARDS.len())];
+    if female {
+        bp = -1;
+        mu = 0;
+        nose = 10 + pick(&h, 8, 5);
+    }
+    let mut b = String::new();
+    macro_rules! f {
+        ($($a:tt)*) => { b.push_str(&format!($($a)*)) };
+    }
+    f!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 0 208 208"><rect width="256" height="256" fill="{}"/>"#, BGS[pick(&h, 0, BGS.len())]);
+    f!(r#"<path d="M52 256 Q54 188 128 184 Q202 188 204 256Z" fill="{}"/>"#, TUNICS[pick(&h, 4, TUNICS.len())]);
+    match pick(&h, 23, 4) {
+        1 => f!(r##"<circle cx="128" cy="110" r="92" fill="#fff" fill-opacity="0.35"/>"##),
+        2 => f!(r##"<circle cx="52" cy="40" r="26" fill="#fff" fill-opacity="0.35"/><circle cx="215" cy="60" r="16" fill="#fff" fill-opacity="0.35"/><circle cx="205" cy="170" r="22" fill="#fff" fill-opacity="0.35"/>"##),
+        3 => f!(r##"<rect x="0" y="150" width="256" height="106" fill="#000" fill-opacity="0.08"/>"##),
+        _ => {}
+    }
+    if female {
+        match pick(&h, 27, 3) {
+            0 => f!(r#"<path d="M74 104 Q52 200 82 236 Q100 210 98 150Z M182 104 Q204 200 174 236 Q156 210 158 150Z" fill="{}"/>"#, beard),
+            1 => f!(r##"<path d="M76 110 Q66 170 84 206 L98 150Z M180 110 Q190 170 172 206 L158 150Z" fill="{0}"/><circle cx="84" cy="214" r="10" fill="{0}"/><circle cx="172" cy="214" r="10" fill="{0}"/><circle cx="84" cy="200" r="4" fill="#ff5c8a"/><circle cx="172" cy="200" r="4" fill="#ff5c8a"/>"##, beard),
+            _ => f!(r#"<ellipse cx="128" cy="130" rx="64" ry="62" fill="{}"/>"#, beard),
+        }
+    }
+    if pick(&h, 21, 2) == 0 {
+        f!(r#"<path d="M80 116 L52 102 L82 144Z M176 116 L204 102 L174 144Z" fill="{}"/>"#, skin);
+    } else {
+        f!(r#"<ellipse cx="80" cy="130" rx="9" ry="14" fill="{0}"/><ellipse cx="176" cy="130" rx="9" ry="14" fill="{0}"/>"#, skin);
+    }
+    if pick(&h, 22, 4) == 0 {
+        f!(r##"<circle cx="78" cy="148" r="5" fill="#f5c518"/>"##);
+    }
+    f!(r#"<ellipse cx="128" cy="124" rx="{}" ry="{}" fill="{}"/>"#, 46 + 4 * pick(&h, 20, 3), 44 + 4 * pick(&h, 24, 3), skin);
+    if pick(&h, 11, 3) == 0 {
+        f!(r##"<circle cx="94" cy="136" r="9" fill="#f28b82"/><circle cx="162" cy="136" r="9" fill="#f28b82"/>"##);
+    }
+    if bp >= 0 && !BEARD_PATHS[bp as usize].is_empty() {
+        f!(r#"<path d="{}" fill="{}"/>"#, BEARD_PATHS[bp as usize], beard);
+    }
+    if !female && !MUSTACHES[mu].is_empty() {
+        f!(r#"<path d="{}" fill="{}"/>"#, MUSTACHES[mu], beard);
+    }
+    let nc = NOSES[pick(&h, 12, NOSES.len())];
+    f!(r#"<circle cx="128" cy="140" r="{}" fill="{}"/>"#, nose, nc);
+    match pick(&h, 25, 3) {
+        0 => f!(r#"<circle cx="{}" cy="144" r="{}" fill="{}"/>"#, 128 + nose / 2, nose / 2 + 2, nc),
+        1 => f!(r##"<circle cx="122" cy="134" r="3" fill="#fff" fill-opacity="0.6"/>"##),
+        _ => {}
+    }
+    match eye {
+        0 => f!(r##"<circle cx="106" cy="114" r="5" fill="#222"/><circle cx="150" cy="114" r="5" fill="#222"/>"##),
+        1 => f!(r##"<circle cx="106" cy="114" r="12" fill="#fff"/><circle cx="150" cy="112" r="15" fill="#fff"/><circle cx="108" cy="116" r="5" fill="#222"/><circle cx="147" cy="114" r="6" fill="#222"/>"##),
+        2 => f!(r##"<circle cx="106" cy="116" r="5" fill="#222"/><circle cx="150" cy="116" r="5" fill="#222"/><path d="M92 100 L120 108 M164 100 L136 108" stroke="#222" stroke-width="5" fill="none"/>"##),
+        3 => f!(r##"<path d="M96 116 Q106 124 116 116 M140 116 Q150 124 160 116" stroke="#222" stroke-width="4" fill="none"/>"##),
+        4 => f!(r##"<circle cx="106" cy="114" r="11" fill="#fff"/><circle cx="150" cy="114" r="11" fill="#fff"/><circle cx="106" cy="114" r="3" fill="#222"/><circle cx="150" cy="114" r="3" fill="#222"/>"##),
+        5 => f!(r##"<circle cx="106" cy="114" r="5" fill="#222"/><path d="M140 116 Q150 108 160 116" stroke="#222" stroke-width="4" fill="none"/>"##),
+        6 => f!(r##"<path d="M96 118 Q106 106 116 118 M140 118 Q150 106 160 118" stroke="#222" stroke-width="4" fill="none"/>"##),
+        7 => f!(r##"<circle cx="106" cy="114" r="5" fill="#222"/><path d="M84 98 L172 130" stroke="#222" stroke-width="3" fill="none"/><circle cx="150" cy="116" r="13" fill="#222"/>"##),
+        8 => f!(r##"<circle cx="108" cy="116" r="4" fill="#222"/><circle cx="150" cy="112" r="18" fill="#fff"/><circle cx="154" cy="114" r="4" fill="#222"/>"##),
+        9 => f!(r##"<circle cx="106" cy="114" r="11" fill="#222"/><circle cx="150" cy="114" r="11" fill="#222"/><circle cx="110" cy="110" r="4" fill="#fff"/><circle cx="154" cy="110" r="4" fill="#fff"/>"##),
+        _ => f!(r##"<circle cx="106" cy="114" r="11" fill="#fff"/><circle cx="150" cy="114" r="11" fill="#fff"/><circle cx="111" cy="117" r="4" fill="#222"/><circle cx="145" cy="117" r="4" fill="#222"/>"##),
+    }
+    if female {
+        f!(r##"<circle cx="94" cy="136" r="9" fill="#f28b82" fill-opacity="0.7"/><circle cx="162" cy="136" r="9" fill="#f28b82" fill-opacity="0.7"/>"##);
+        f!(r##"<path d="M94 110 L87 104 M98 104 L94 97 M162 110 L169 104 M158 104 L162 97" stroke="#222" stroke-width="3" stroke-linecap="round" fill="none"/>"##);
+        f!(r##"<path d="M114 162 Q128 175 142 162" stroke="#c0392b" stroke-width="5" stroke-linecap="round" fill="none"/>"##);
+    }
+    if !female && eye != 2 && eye != 7 && pick(&h, 26, 3) == 0 {
+        f!(r#"<path d="M92 98 Q106 88 120 98 M136 98 Q150 88 164 98" stroke="{}" stroke-width="7" stroke-linecap="round" fill="none"/>"#, beard);
+    }
+    match pick(&h, 13, 6) {
+        0 => f!(r##"<circle cx="106" cy="114" r="17" fill="none" stroke="#333" stroke-width="4"/><circle cx="150" cy="114" r="17" fill="none" stroke="#333" stroke-width="4"/><path d="M123 114 L133 114" stroke="#333" stroke-width="4"/>"##),
+        1 => f!(r##"<rect x="88" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><rect x="132" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><path d="M124 112 L132 112" stroke="#333" stroke-width="4"/>"##),
+        _ => {}
+    }
+    match pick(&h, 19, 7) {
+        0 => f!(r##"<circle cx="92" cy="138" r="2" fill="#a0522d"/><circle cx="100" cy="142" r="2" fill="#a0522d"/><circle cx="98" cy="134" r="2" fill="#a0522d"/><circle cx="164" cy="138" r="2" fill="#a0522d"/><circle cx="156" cy="142" r="2" fill="#a0522d"/><circle cx="158" cy="134" r="2" fill="#a0522d"/>"##),
+        1 => f!(r##"<circle cx="160" cy="146" r="3" fill="#5a3a22"/>"##),
+        2 => f!(r##"<path d="M150 90 L166 128" stroke="#b5483a" stroke-width="3" fill="none"/>"##),
+        _ => {}
+    }
+    f!(r#"<path d="{}" fill="{}"/>"#, HAT_PATHS[hp as usize], HATS[pick(&h, 1, HATS.len())]);
+    if pick(&h, 14, 2) == 0 {
+        f!(r#"<path d="M70 102 Q128 82 186 102 L182 114 Q128 94 74 114Z" fill="{}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
+    }
+    if hp == 10 {
+        f!(r#"<circle cx="128" cy="54" r="11" fill="{}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
+    }
+    match pick(&h, 16, 6) {
+        0 => f!(r##"<circle cx="100" cy="100" r="4" fill="#fff"/><circle cx="128" cy="95" r="4" fill="#fff"/><circle cx="156" cy="100" r="4" fill="#fff"/>"##),
+        1 => f!(r##"<circle cx="164" cy="98" r="6" fill="#fff"/><circle cx="170" cy="94" r="5" fill="#ff8fab"/><circle cx="158" cy="94" r="5" fill="#ff8fab"/><circle cx="164" cy="90" r="5" fill="#ff8fab"/><circle cx="164" cy="98" r="3" fill="#f5c518"/>"##),
+        2 => f!(r##"<path d="M168 100 Q196 70 188 40 Q172 70 160 100Z" fill="#e63946"/>"##),
+        _ => {}
+    }
+    if hp == 2 {
+        f!(r##"<circle cx="128" cy="46" r="12" fill="#fff"/>"##);
+    }
+    if hp == 5 {
+        f!(r##"<circle cx="128" cy="40" r="10" fill="#fff"/>"##);
+    }
+    f!("</svg>");
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deterministic_and_well_formed() {
+        for female in [false, true] {
+            let s = gnome_svg("alice", female);
+            assert_eq!(s, gnome_svg("alice", female));
+            assert!(s.starts_with("<svg ") && s.ends_with("</svg>"));
+        }
+        assert_ne!(gnome_svg("alice", false), gnome_svg("alice", true));
+    }
+}
