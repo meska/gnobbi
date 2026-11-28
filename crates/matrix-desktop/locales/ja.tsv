@@ -600,6 +600,7 @@ menu	Bring All to Front	すべてを手前に移動
 	helper without channel	チャンネルのないヘルパー
 	helper not ready	ヘルパーの準備ができていません
 	Update available · {version}	アップデートがあります · {version}
+	New version available · Update	新しいバージョンがあります · 更新
 	Update available, version {version}	アップデートがあります（バージョン {version}）
 	Updated to {version}	{version} に更新しました
 	Update failed: restored {version}	アップデートに失敗しました: {version} に復元しました

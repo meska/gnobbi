@@ -676,6 +676,7 @@ menu	Bring All to Front	Lägg alla överst
 
 # update
 	Update available · {version}	Uppdatering tillgänglig · {version}
+	New version available · Update	Ny version tillgänglig · Uppdatera
 	Update available, version {version}	Uppdatering tillgänglig, version {version}
 	Updated to {version}	Uppdaterad till {version}
 	Update failed: restored {version}	Uppdateringen misslyckades: {version} återställdes

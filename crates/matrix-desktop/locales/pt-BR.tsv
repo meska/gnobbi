@@ -601,6 +601,7 @@ menu	Bring All to Front	Trazer tudo para a frente
 	helper without channel	helper sem canal
 	helper not ready	helper não pronto
 	Update available · {version}	Atualização disponível · {version}
+	New version available · Update	Nova versão disponível · Atualizar
 	Update available, version {version}	Atualização disponível, versão {version}
 	Updated to {version}	Atualizado para {version}
 	Update failed: restored {version}	Falha na atualização: {version} restaurada

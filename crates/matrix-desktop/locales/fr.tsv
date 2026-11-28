@@ -601,6 +601,7 @@ menu	Bring All to Front	Tout ramener au premier plan
 	helper without channel	assistant sans canal
 	helper not ready	assistant non prêt
 	Update available · {version}	Mise à jour disponible · {version}
+	New version available · Update	Nouvelle version disponible · Mettre à jour
 	Update available, version {version}	Mise à jour disponible, version {version}
 	Updated to {version}	Mis à jour vers {version}
 	Update failed: restored {version}	Échec de la mise à jour : {version} restaurée

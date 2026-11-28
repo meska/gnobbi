@@ -676,6 +676,7 @@ menu	Bring All to Front	Đưa tất cả lên trước
 
 # update
 	Update available · {version}	Có bản cập nhật · {version}
+	New version available · Update	Có phiên bản mới · Cập nhật
 	Update available, version {version}	Có bản cập nhật, phiên bản {version}
 	Updated to {version}	Đã cập nhật lên {version}
 	Update failed: restored {version}	Cập nhật thất bại: đã khôi phục {version}

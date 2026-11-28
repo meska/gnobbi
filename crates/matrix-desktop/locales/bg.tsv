@@ -676,6 +676,7 @@ menu	Bring All to Front	Всички най-отпред
 
 # update
 	Update available · {version}	Налична е актуализация · {version}
+	New version available · Update	Налична е нова версия · Обновяване
 	Update available, version {version}	Налична е актуализация, версия {version}
 	Updated to {version}	Актуализирано до {version}
 	Update failed: restored {version}	Актуализацията не успя: възстановена е {version}

@@ -676,6 +676,7 @@ menu	Bring All to Front	Alle nach vorne bringen
 
 # update
 	Update available · {version}	Update verfügbar · {version}
+	New version available · Update	Neue Version verfügbar · Aktualisieren
 	Update available, version {version}	Update verfügbar, Version {version}
 	Updated to {version}	Auf {version} aktualisiert
 	Update failed: restored {version}	Update fehlgeschlagen: {version} wiederhergestellt

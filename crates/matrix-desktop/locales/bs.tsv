@@ -601,6 +601,7 @@ menu	Bring All to Front	Prebaci sve naprijed
 	helper without channel	pomoćnik bez kanala
 	helper not ready	pomoćnik nije spreman
 	Update available · {version}	Dostupno ažuriranje · {version}
+	New version available · Update	Dostupna nova verzija · Ažuriraj
 	Update available, version {version}	Dostupno ažuriranje, verzija {version}
 	Updated to {version}	Ažurirano na {version}
 	Update failed: restored {version}	Ažuriranje nije uspjelo: vraćena verzija {version}

@@ -568,6 +568,7 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Image.png	Image.png
 	[Message deleted]	[حُذفت الرسالة]
 	Update available · {version}	يتوفر تحديث · {version}
+	New version available · Update	يتوفر إصدار جديد · تحديث
 	Update available, version {version}	يتوفر تحديث، الإصدار {version}
 	Update failed: error	فشل التحديث: خطأ
 	Update failed: restored {version}	فشل التحديث: تمت استعادة {version}

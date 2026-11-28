@@ -600,6 +600,7 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	helper without channel	pomocnik bez kanału
 	helper not ready	pomocnik nie jest gotowy
 	Update available · {version}	Dostępna aktualizacja · {version}
+	New version available · Update	Dostępna nowa wersja · Aktualizuj
 	Update available, version {version}	Dostępna aktualizacja, wersja {version}
 	Updated to {version}	Zaktualizowano do {version}
 	Update failed: restored {version}	Aktualizacja nie powiodła się: przywrócono {version}

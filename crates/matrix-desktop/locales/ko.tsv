@@ -601,6 +601,7 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	helper without channel	채널 없는 도우미
 	helper not ready	도우미가 준비되지 않음
 	Update available · {version}	업데이트 가능 · {version}
+	New version available · Update	새 버전 사용 가능 · 업데이트
 	Update available, version {version}	업데이트 가능, 버전 {version}
 	Updated to {version}	{version}(으)로 업데이트됨
 	Update failed: restored {version}	업데이트 실패: {version} 복원됨

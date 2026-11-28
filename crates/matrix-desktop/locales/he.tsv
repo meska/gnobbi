@@ -568,6 +568,7 @@ menu	Bring All to Front	העברת הכול לחזית
 	Image.png	Image.png
 	[Message deleted]	[ההודעה נמחקה]
 	Update available · {version}	קיים עדכון · {version}
+	New version available · Update	גרסה חדשה זמינה · עדכון
 	Update available, version {version}	קיים עדכון, גרסה {version}
 	Update failed: error	העדכון נכשל: שגיאה
 	Update failed: restored {version}	העדכון נכשל: גרסה {version} שוחזרה

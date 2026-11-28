@@ -600,6 +600,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	helper without channel	pomocník bez kanálu
 	helper not ready	pomocník není připraven
 	Update available · {version}	Dostupná aktualizace · {version}
+	New version available · Update	Je dostupná nová verze · Aktualizovat
 	Update available, version {version}	Dostupná aktualizace, verze {version}
 	Updated to {version}	Aktualizováno na {version}
 	Update failed: restored {version}	Aktualizace se nezdařila: obnovena verze {version}

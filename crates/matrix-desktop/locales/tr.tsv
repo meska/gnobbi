@@ -601,6 +601,7 @@ menu	Bring All to Front	Tümünü öne getir
 	helper without channel	kanalsız yardımcı
 	helper not ready	yardımcı hazır değil
 	Update available · {version}	Güncelleme var · {version}
+	New version available · Update	Yeni sürüm mevcut · Güncelle
 	Update available, version {version}	Güncelleme var, sürüm {version}
 	Updated to {version}	{version} sürümüne güncellendi
 	Update failed: restored {version}	Güncelleme başarısız: {version} geri yüklendi

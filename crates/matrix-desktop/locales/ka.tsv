@@ -676,6 +676,7 @@ menu	Bring All to Front	ყველა წინ
 
 # update
 	Update available · {version}	ხელმისაწვდომია განახლება · {version}
+	New version available · Update	ხელმისაწვდომია ახალი ვერსია · განახლება
 	Update available, version {version}	ხელმისაწვდომია განახლება, ვერსია {version}
 	Updated to {version}	განახლდა ვერსიამდე {version}
 	Update failed: restored {version}	განახლება ვერ მოხერხდა: აღდგა {version}

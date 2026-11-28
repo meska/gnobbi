@@ -676,6 +676,7 @@ menu	Bring All to Front	Усі вікна на передній план
 
 # update
 	Update available · {version}	Доступне оновлення · {version}
+	New version available · Update	Доступна нова версія · Оновити
 	Update available, version {version}	Доступне оновлення, версія {version}
 	Updated to {version}	Оновлено до {version}
 	Update failed: restored {version}	Не вдалося оновити: відновлено {version}

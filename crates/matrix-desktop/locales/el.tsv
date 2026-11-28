@@ -676,6 +676,7 @@ menu	Bring All to Front	Όλα μπροστά
 
 # update
 	Update available · {version}	Διαθέσιμη ενημέρωση · {version}
+	New version available · Update	Νέα έκδοση διαθέσιμη · Ενημέρωση
 	Update available, version {version}	Διαθέσιμη ενημέρωση, έκδοση {version}
 	Updated to {version}	Ενημερώθηκε στην {version}
 	Update failed: restored {version}	Η ενημέρωση απέτυχε: επαναφέρθηκε η {version}

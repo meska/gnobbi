@@ -601,6 +601,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	helper without channel	segéd csatorna nélkül
 	helper not ready	a segéd nem áll készen
 	Update available · {version}	Frissítés érhető el · {version}
+	New version available · Update	Új verzió érhető el · Frissítés
 	Update available, version {version}	Frissítés érhető el, verzió: {version}
 	Updated to {version}	Frissítve erre: {version}
 	Update failed: restored {version}	A frissítés sikertelen: visszaállítva: {version}
