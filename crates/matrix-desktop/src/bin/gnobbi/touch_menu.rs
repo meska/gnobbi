@@ -989,6 +989,86 @@ mod tests {
         }
     }
 
+    /// Phone 436 wide (safe area 436x874, timeline viewport 100..780), bubbles of every height at the four edges, own (far side) and
+    /// someone else's (near side), entries and grid: what the real `phone_area` and `phone_block` must keep for all of them.
+    #[test]
+    fn phone_block_keeps_its_rules_at_the_four_edges_for_short_and_tall_bubbles() {
+        let (safe, view) = (bubble(0., 0., 436., 874.), bubble(0., 100., 436., 780.));
+        let margin = 2. * PAD;
+        let items = [Action::Reply, Action::Thread, Action::Copy, Action::Edit, Action::Delete].map(|a| (a, false));
+        let w = (COLS as f32 * CELL + margin).min(safe.width() - 2. * MARGIN);
+        // Taller of entries and grid, as `show` reserves it; a card with fewer entries is shorter.
+        for set in [&items[..], &items[..1], &[]] {
+            let (menu, grid) = heights(true, set, 0, ROW, CELL, margin, 0.);
+            let h_ris = menu.max(grid);
+            let h_min = margin + CELL + if set.is_empty() { 0. } else { ROW + DIVIDER };
+            let a = phone_area(view, safe, h_ris);
+            assert!(safe.contains_rect(a), "{a:?}");
+            // (left, top, right, bottom): top, middle, bottom of the view; left, right; short text, picture, a bubble taller than the view.
+            let (top, bot) = (a.top(), a.bottom());
+            for b in [
+                bubble(a.left(), top, a.left() + 160., top + 40.), bubble(a.right() - 160., top, a.right(), top + 40.), // top, left and right edges
+                bubble(a.left(), bot - 40., a.left() + 160., bot), bubble(a.right() - 160., bot - 40., a.right(), bot), // bottom
+                bubble(a.left(), 400., a.left() + 160., 440.), bubble(a.right() - 160., 400., a.right(), 440.),
+                bubble(a.left(), top, a.left() + 300., top + 420.), bubble(a.right() - 300., bot - 420., a.right(), bot),
+                bubble(a.left(), top - 300., a.right(), bot + 300.), // taller than the view
+                bubble(a.left() - 20., 300., a.left() + 100., 340.), bubble(a.right() - 100., 300., a.right() + 20., 340.), // half out sideways
+            ] {
+                let (block, dy) = phone_block(a, b, w, h_ris, h_min);
+                let ctx = format!("{} entries, bubble {b:?}", set.len());
+                // Inside the screen and the room, fixed distance under what is seen of the bubble, which never goes up and out of view.
+                assert!(a.contains_rect(block) && safe.contains_rect(block), "{ctx}: {block:?} in {a:?}");
+                let seen_bottom = b.bottom().max(a.top()).min(a.bottom());
+                assert_eq!(block.top() - (seen_bottom - dy), GAP, "{ctx}");
+                assert!(seen_bottom - dy >= a.top(), "{ctx}: the bubble rose out of view by {dy}");
+                // Visible part of the bubble (as lifted) not covered by the block.
+                assert!(seen_bottom - dy <= block.top() - GAP + 0.01 && block.top() >= a.top(), "{ctx}: the block covers the visible part of the bubble");
+                // Same edge as the bubble (the far one for own messages), unless the margin pushes it in.
+                let far = b.center().x > a.center().x;
+                let edge = if far { block.right() - b.right().min(a.right()) } else { block.left() - b.left().max(a.left()) };
+                assert!(edge.abs() < 0.01, "{ctx}: edge off by {edge}");
+                // The grid takes the place of the entries and moves nothing: it fits what was reserved, and the height shown starts at the same top.
+                assert!(grid <= block.height() || block.height() < h_ris, "{ctx}");
+                assert_eq!(phone_block(a, b, w, h_ris, h_min).0.min, block.min, "{ctx}");
+            }
+        }
+    }
+
+    /// Desktop 1280x800 (8 pt window margin, conversation list 430 wide): the real `desktop_block` for text and picture bubbles of both
+    /// sides, at the four edges, with clicks at the edges of the bubble: the block stays in the window and the timeline and never covers
+    /// a bubble that has room beside, under or over it.
+    #[test]
+    fn desktop_block_keeps_its_rules_at_the_four_edges_for_short_and_tall_bubbles() {
+        let f = bubble(8., 8., 1272., 792.);
+        let v = bubble(438., 8., 1272., 792.);
+        let w = 292.;
+        for h_ris in [259., 310.] {
+            let bubbles = [
+                bubble(442., 8., 742., 48.), bubble(1000., 8., 1268., 48.), // top: short text, theirs and own
+                bubble(442., 752., 742., 792.), bubble(1000., 752., 1268., 792.), // bottom
+                bubble(442., 300., 742., 340.), bubble(1000., 300., 1268., 340.), // left and right edge of the timeline
+                bubble(442., 8., 742., 420.), bubble(968., 380., 1268., 792.), bubble(442., 8., 742., 792.), // pictures, up to the window's height
+            ];
+            for b in bubbles {
+                for click in [b.left_top() + vec2(4., 4.), b.right_bottom() - vec2(4., 4.), b.center()] {
+                    let at = desktop_block(f, v, b, click, w, h_ris);
+                    let block = Rect::from_min_size(at, vec2(w, h_ris));
+                    assert!(f.contains_rect(block) && v.contains_rect(block), "{b:?} {click:?}: {block:?}");
+                    assert!(!block.intersects(b), "the block covers the bubble: {b:?} {click:?}: {block:?}");
+                    // Beside the bubble, `GAP` away, at the click's height unless the window is in the way.
+                    assert!((block.left() - b.right() - GAP).abs() < 0.01 || (b.left() - GAP - block.right()).abs() < 0.01, "{b:?} {block:?}");
+                    assert_eq!(block.top(), click.y.min(f.bottom() - h_ris).max(f.top()), "{b:?} {click:?}");
+                }
+            }
+            // Wider than the room beside: under or over it, still clear of it, still inside.
+            for b in [bubble(442., 300., 1268., 340.), bubble(442., 8., 1268., 48.), bubble(442., 752., 1268., 792.)] {
+                let at = desktop_block(f, v, b, b.center(), w, h_ris);
+                let block = Rect::from_min_size(at, vec2(w, h_ris));
+                assert!(f.contains_rect(block) && v.contains_rect(block) && !block.intersects(b), "{b:?}: {block:?}");
+            }
+        }
+    }
+
     #[test]
     fn entries_follow_permissions_and_message_type() {
         use Action::*;
@@ -1271,6 +1351,25 @@ mod tests {
             assert!(o.card.height() > closed_card.height(), "the card did not grow into the grid at {at:?}: {:?} (was {closed_card:?}, open {})", o.card, more_open(&ctx));
             assert_eq!(o.card.min, closed_card.min, "the grid moved the block at {at:?}");
             assert!(window.expand(0.5).contains_rect(o.card), "the open grid leaves the window at {at:?}: {:?}", o.card);
+        }
+    }
+
+    /// Desktop 1280x800 at the left and top edges too: one card holds the quick row (the arrow is inside it, no gap to the entries), the arrow
+    /// near the bottom edge keeps the menu open and the grid opens in place.
+    #[test]
+    fn the_arrow_keeps_the_menu_at_all_four_edges_of_a_1280_window() {
+        let size = vec2(1280., 800.);
+        let window = Rect::from_min_size(Pos2::ZERO, size).shrink(8.);
+        for at in [pos2(3., 400.), pos2(1277., 400.), pos2(640., 3.), pos2(640., 797.), pos2(3., 3.), pos2(1277., 797.)] {
+            let (ctx, Out { card, .. }) = open_at(size, at);
+            assert!(window.expand(0.5).contains_rect(card), "{at:?}: {card:?}");
+            assert!(card.contains(arrow(card)) && card.contains(first_emoji(card)), "quick row not in the one card at {at:?}: {card:?}");
+            let (closed, reached) = click(&ctx, size, at, arrow(card));
+            assert!(!closed && !reached && more_open(&ctx), "arrow at {at:?}: closed {closed}, reached {reached}, grid {}", more_open(&ctx));
+            let mut o = frame(&ctx, size, vec![], at);
+            for _ in 0..5 { o = frame(&ctx, size, vec![], at); }
+            assert_eq!(o.card.min, card.min, "the grid moved the block at {at:?}");
+            assert!(window.expand(0.5).contains_rect(o.card), "{at:?}: {:?}", o.card);
         }
     }
 
