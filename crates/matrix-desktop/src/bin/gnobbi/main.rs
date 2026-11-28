@@ -1,4 +1,5 @@
 #![recursion_limit = "256"]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Gnobbi, egui frontend. S1: shell with the saved theme and accent, window identity and the
 //! single-instance gate (same profile, never two processes on it).
 use list::rgb;
