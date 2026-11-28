@@ -855,6 +855,9 @@ mod tests {
 
     #[test]
     fn landscape_notch_becomes_a_side_inset() {
+        // The keyboard height is folded into the bottom inset: another test's value must not leak in.
+        let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        set_keyboard(0.);
         let mut insets = Insets::default();
         let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(852., 393.))), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 62., bottom: 34., ..Default::default() })), ..Default::default() };
         insets.apply(&mut raw, 1.);
