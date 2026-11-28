@@ -358,7 +358,8 @@ fn the_wheel_right_after_a_jump_lets_go_of_the_target() {
     rig.jump = None;
     rig.frame(vec![egui::Event::PointerMoved(egui::pos2(200., 200.))]);
     rig.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., 300.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
+    // Before settle(): without the release the pin lives on for several frames, then lets go by itself.
+    assert!(rig.heights.pin.is_none(), "the wheel did not release the pin");
     rig.settle();
-    let top = rig.heights.visible.first().map(|(i, _)| *i).unwrap();
-    assert!(top < 100 && rig.heights.pin.is_none(), "the pin held after the wheel: top row {top}");
+    assert!(!rig.heights.visible.iter().any(|(i, _)| *i == 100), "the view went back to the target after the wheel");
 }
