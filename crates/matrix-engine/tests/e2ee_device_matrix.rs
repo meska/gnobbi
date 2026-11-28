@@ -65,15 +65,12 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
     let c = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .sqlite_store(dir, None)
         .with_encryption_settings(EncryptionSettings { backup_download_strategy: strategy, ..Default::default() })
         .build()
         .await
         .unwrap();
-    if app_old() {
-        c.event_cache().subscribe().unwrap();
-    }
     c.matrix_auth()
         .login_username(
             config[format!("{who}_mxid")].as_str().unwrap(),
@@ -83,9 +80,6 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
         .send()
         .await
         .unwrap();
-    if !app_old() {
-        c.event_cache().subscribe().unwrap();
-    }
     c
 }
 
@@ -268,10 +262,10 @@ async fn run_case(config: &serde_json::Value, srv: &str, case: &str, recv: &str,
                 Some(matrix_engine::sdk_ui::timeline::EncryptedMessage::MegolmV1AesSha2 { session_id, .. }) => Some(session_id.as_str().into()),
                 _ => None,
             }).collect();
-            b2.event_cache().request_decryption(DecryptionRetryRequest { room_id: id.clone(), utd_session_ids: utd_sessions, refresh_info_session_ids: Default::default() });
+            b2.event_cache().unwrap().request_decryption(DecryptionRetryRequest { room_id: id.clone(), utd_session_ids: utd_sessions, refresh_info_session_ids: Default::default() });
             watch(srv, case, "B2 old timeline after request_decryption", &t2, &sent, 15).await;
             // Workaround probe: dropping the cached (still undecrypted) events forces a re-fetch + decrypt.
-            b2.event_cache().clear_all_rooms().await.unwrap();
+            b2.event_cache().unwrap().clear_all_rooms().await.unwrap();
             let t2c = open(&rb2).await;
             watch(srv, case, "B2 NEW timeline after event_cache.clear_all_rooms()", &t2c, &sent, 10).await;
             // Does a timeline opened now (cache already holds the keys) show the messages?
@@ -286,14 +280,13 @@ async fn run_case(config: &serde_json::Value, srv: &str, case: &str, recv: &str,
             let b2r = Client::builder()
                 .homeserver_url(config["url"].as_str().unwrap())
                 .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                 .sqlite_store(home.join("b2"), None)
                 .with_encryption_settings(EncryptionSettings { backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure, ..Default::default() })
                 .build()
                 .await
                 .unwrap();
             b2r.matrix_auth().restore_session(session, matrix_engine::sdk::store::RoomLoadSettings::default()).await.unwrap();
-            b2r.event_cache().subscribe().unwrap();
             let sbr = SyncService::builder(b2r.clone()).build().await.unwrap();
             sbr.start().await;
             let rbr = until(40, async || b2r.get_room(&id)).await.expect("room after restart");

@@ -35,7 +35,7 @@ async fn build(url: &str, ca: &[u8], store: &Path) -> Client {
         .homeserver_url(url)
         .add_root_certificates(vec![Certificate::from_pem(ca).unwrap()])
         .sqlite_store(store, None)
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .build()
         .await
         .unwrap()

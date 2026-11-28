@@ -36,7 +36,7 @@ async fn plain(config: &serde_json::Value, who: &str, url: &str) -> Client {
         .homeserver_url(url)
         .request_config(matrix_engine::sdk::config::RequestConfig::new().retry_limit(0).timeout(Duration::from_secs(2)))
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .build()
         .await
         .unwrap();

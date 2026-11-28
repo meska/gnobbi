@@ -121,12 +121,11 @@ fn shared_media_scenarios() {
         let a = Client::builder()
             .homeserver_url(config["url"].as_str().unwrap())
             .add_root_certificates(vec![ca])
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .sqlite_store(&store, Some(PASS))
             .build()
             .await
             .unwrap();
-        a.event_cache().subscribe().unwrap();
         a.matrix_auth().login_username(config["alice_mxid"].as_str().unwrap(), config["alice_password"].as_str().unwrap()).send().await.unwrap();
         // Both rooms exist before the sync starts, as in the other scenarios: a busy sync starves the server of time for createRoom.
         let mut ids = Vec::new();

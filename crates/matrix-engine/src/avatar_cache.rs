@@ -2,6 +2,7 @@
 //! private on-disk cache (dir 0700, files 0600) that is deleted at logout.
 //! Avatars are public `mxc` images, so the cache holds exactly what the server sent.
 //! A missing, refused or broken avatar is `Ok(None)`: the caller shows the initials.
+use matrix_sdk::media::MediaFetcher as _;
 use crate::auth::AccountSession;
 use crate::media::MediaError;
 use matrix_sdk::media::{
@@ -100,7 +101,6 @@ impl AvatarCache {
 
     async fn try_get_sized(&self, client: &matrix_sdk::Client, mxc: &str, px: u32, max_bytes: usize, suffix: &str) -> Result<Vec<u8>, bool> {
         let uri = <&MxcUri>::from(mxc);
-        crate::media_sdk::checked_source(MediaSource::Plain(uri.to_owned())).map_err(|_| false)?;
         // The file name comes from the validated URI: media id is [A-Za-z0-9_-], server name is sanitised.
         let (server, id) = uri.parts().map_err(|_| false)?;
         let name = format!("{}-{id}{suffix}", server.as_str().replace([':', '[', ']'], "_"));
@@ -140,7 +140,6 @@ impl AvatarCache {
 
     pub async fn original_capped(&self, client: &matrix_sdk::Client, mxc: &str, max_bytes: usize) -> Result<Vec<u8>, bool> {
         let uri = <&MxcUri>::from(mxc);
-        crate::media_sdk::checked_source(MediaSource::Plain(uri.to_owned())).map_err(|_| false)?;
         let _permit = self.permits.acquire().await.map_err(|_| false)?;
         self.fetch(client, uri, MediaFormat::File, max_bytes).await
     }
@@ -156,7 +155,7 @@ impl AvatarCache {
             .max_response_size(Some(max_bytes));
         // Calling the fetcher directly skips the SDK media store: only our private cache holds it.
         let bytes = DefaultMediaFetcher
-            .fetch_media_content_with_request_config(client, &request, config)
+            .fetch_media_content_with_config(client, &request, config)
             .await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         let bytes = bytes.map_err(|e| is_transient(&e))?;

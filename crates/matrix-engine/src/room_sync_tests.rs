@@ -425,7 +425,7 @@ mod poll_mapping {
     fn poll(disclosed: bool, max: u64, ended: bool, own_event: bool, votes: &[(&str, &[&str])]) -> Poll {
         let votes = votes
             .iter()
-            .map(|(a, u)| (a.to_string(), u.iter().map(|u| u.to_string()).collect()))
+            .map(|(a, u)| (a.to_string(), u.iter().map(|u| matrix_sdk::ruma::UserId::parse(*u).unwrap()).collect()))
             .collect();
         poll_from_parts("Q", disclosed, max, [("a", "A"), ("b", "B"), ("c", "C")].into_iter(), &votes, ended, "@me:x", own_event)
     }

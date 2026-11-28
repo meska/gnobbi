@@ -1,6 +1,6 @@
 //! Mentions, formatted text and emoji probe against a disposable homeserver
 //! (read-only verification). Driven by the mentions_format_probe script inside
-//! a private namespace. Uses only official matrix-sdk 0.19.1 APIs: `Room::send`
+//! a private namespace. Uses only official matrix-sdk 0.20.0 APIs: `Room::send`
 //! for an m.room.message with `formatted_body` (org.matrix.custom.html) and
 //! intentional `m.mentions`, for an @room mention and for an m.reaction with a
 //! unicode emoji key; raw read-back via `get_room_event` (servers must store

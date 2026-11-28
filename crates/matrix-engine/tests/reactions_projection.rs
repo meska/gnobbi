@@ -47,7 +47,7 @@ fn reactions_are_projected_and_taken_back() {
                 Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap()
@@ -194,7 +194,7 @@ fn reactions_work_on_own_messages_and_stickers() {
         let build = || {
             let (url, ca) = (url.clone(), ca.clone());
             async move {
-                Client::builder().homeserver_url(url).add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()]).sliding_sync_version_builder(VersionBuilder::DiscoverNative).build().await.unwrap()
+                Client::builder().homeserver_url(url).add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()]).sliding_sync_version_builder(VersionBuilder::DiscoverUnstable).build().await.unwrap()
             }
         };
         let (a, b) = (build().await, build().await);

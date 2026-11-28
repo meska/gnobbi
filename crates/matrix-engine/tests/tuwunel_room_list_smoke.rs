@@ -33,7 +33,7 @@ fn login_starts_sync_and_lists_the_provisioned_room() {
     rt.block_on(async {
         let client = Client::builder()
             .homeserver_url(config["url"].as_str().unwrap())
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();

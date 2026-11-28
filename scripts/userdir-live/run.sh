@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Probe usa e getta della user directory (POST /_matrix/client/v3/user_directory/search)
-# via matrix-sdk 0.19.1 (Client::search_users) su Synapse e Tuwunel in container.
+# via matrix-sdk 0.20.0 (Client::search_users) su Synapse e Tuwunel in container.
 #
 # Uso:
 #   ./run.sh build     # compila probe/ dentro un container rust:1 (cache nel volume userdir-cargo)

@@ -20,7 +20,7 @@ async fn login() -> Client {
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
         .respect_login_well_known(false)
         .request_config(matrix_engine::sdk::config::RequestConfig::new().timeout(Duration::from_secs(120)))
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .build()
         .await
         .unwrap();

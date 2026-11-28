@@ -54,7 +54,7 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
     let c = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .sqlite_store(dir, None)
         .with_encryption_settings(EncryptionSettings { backup_download_strategy: BackupDownloadStrategy::Manual, ..Default::default() })
         .build()
@@ -66,7 +66,6 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
         .send()
         .await
         .unwrap();
-    c.event_cache().subscribe().unwrap();
     c
 }
 
@@ -215,7 +214,7 @@ async fn run(config: &serde_json::Value) {
     // Same timeline (SDK retry), then a timeline rebuilt from a cleared cache.
     let (ok1, utd1) = wait_readable(&tb, &bodies, 20).await;
     eprintln!("KEYRT {srv} B after import, open timeline readable={ok1}/{} utd={utd1}", bodies.len());
-    b.event_cache().clear_all_rooms().await.unwrap();
+    b.event_cache().unwrap().clear_all_rooms().await.unwrap();
     let tb2 = open(&rb).await;
     let (ok2, utd2) = wait_readable(&tb2, &bodies, 20).await;
     eprintln!("KEYRT {srv} B after import, new timeline readable={ok2}/{} utd={utd2}", bodies.len());

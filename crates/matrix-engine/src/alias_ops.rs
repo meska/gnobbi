@@ -1,5 +1,5 @@
 //! Alias di una stanza esistente: aggiunta, rimozione, cambio del principale, lettura.
-//! Solo API SDK 0.19.1. Ordine: alias sul server, poi stato `m.room.canonical_alias`;
+//! Solo API SDK 0.20.0. Ordine: alias sul server, poi stato `m.room.canonical_alias`;
 //! in rimozione l'inverso. Mai un alias creato e dimenticato: vedi `AliasOpError::Orphaned`.
 pub use crate::alias::{AliasAction, AliasOpError, RoomAliases};
 use crate::alias::{compose_alias, normalize_alias_local, Canonical};

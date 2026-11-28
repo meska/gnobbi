@@ -1,6 +1,7 @@
 //! Video download for the system player: capped while received, with progress and
 //! cancellation, then written as plaintext to a private temp file (dir 0700, file
 //! 0600) that is deleted when `VideoFile` is dropped or on the next open of the dir.
+use matrix_sdk::media::MediaFetcher as _;
 use crate::auth::AccountSession;
 use crate::{RequestTag, media::MediaError};
 use matrix_domain::EventId;
@@ -90,7 +91,7 @@ pub(crate) async fn fetch_bytes(
     // shortcut: one leaked 8-byte counter per download, `RequestConfig` is `Copy`; replace if the SDK gains a progress hook.
     let received: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
     let request = MediaRequestParameters {
-        source: crate::media_sdk::checked_source(source)?,
+        source,
         format: MediaFormat::File,
     };
     let config = client
@@ -99,7 +100,7 @@ pub(crate) async fn fetch_bytes(
         .max_response_size(Some(max_bytes))
         .response_progress(Some(received));
     let fetch =
-        DefaultMediaFetcher.fetch_media_content_with_request_config(client, &request, config);
+        DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config);
     let mut fetch = std::pin::pin!(fetch);
     let mut reported = 0;
     let bytes = loop {

@@ -104,7 +104,7 @@ fn encrypted_thumbnail_over_cap_returns_typed_error_before_decrypt() {
         let (done, completion) = oneshot::channel();
         let server = tokio::spawn(serve(listener, ciphertext, completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
-            DefaultMediaFetcher.fetch_media_content_with_request_config(
+            DefaultMediaFetcher.fetch_media_content_with_config(
                 &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)),
             )).await.unwrap();
         done.send(()).unwrap();
@@ -126,7 +126,7 @@ fn encrypted_thumbnail_corrupt_hash_within_cap_returns_no_plaintext() {
         let (done, completion) = oneshot::channel();
         let server = tokio::spawn(serve(listener, ciphertext, completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
-            DefaultMediaFetcher.fetch_media_content_with_request_config(
+            DefaultMediaFetcher.fetch_media_content_with_config(
                 &client, &request, RequestConfig::new().max_response_size(Some(9)),
             )).await.unwrap();
         done.send(()).unwrap();
@@ -159,7 +159,7 @@ fn default_trait_and_explicit_config_preserve_plain_and_encrypted_bytes() {
                         fetcher.fetch_media_content(&client, &request).await
                     } else {
                         DefaultMediaFetcher
-                            .fetch_media_content_with_request_config(
+                            .fetch_media_content_with_config(
                                 &client,
                                 &request,
                                 RequestConfig::new().max_response_size(cap),
@@ -186,7 +186,7 @@ fn plain_thumbnail_over_cap_returns_typed_error_without_retry() {
         let (done, completion) = oneshot::channel();
         let server = tokio::spawn(serve(listener, vec![7; 9], completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
-            DefaultMediaFetcher.fetch_media_content_with_request_config(
+            DefaultMediaFetcher.fetch_media_content_with_config(
                 &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)),
             )).await.unwrap();
         done.send(()).unwrap();

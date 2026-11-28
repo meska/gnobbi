@@ -35,7 +35,7 @@ fn observe_status_through_the_proxy() {
             .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
             // Synapse's login well-known would send the client around the proxy.
             .respect_login_well_known(false)
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();

@@ -39,7 +39,7 @@ async fn sdk_only_detection_of_a_mute_server() {
         .send()
         .await
         .unwrap();
-    client.set_sliding_sync_version(Version::Native);
+    client.set_sliding_sync_version(Version::Unstable);
 
     let service = SyncService::builder(client)
         .with_offline_mode()

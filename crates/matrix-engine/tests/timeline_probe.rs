@@ -76,7 +76,7 @@ fn timeline_reads_and_acts_on_disposable_server() {
                 Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap()
@@ -161,20 +161,16 @@ fn timeline_reads_and_acts_on_disposable_server() {
         assert!(tb.toggle_reaction(&id1, "👍").await.unwrap());
         let e = until("alice sees reaction", async || {
             item(&ta, &m1).await.filter(|e| {
-                e.content()
-                    .reactions()
-                    .is_some_and(|r| r.contains_key("👍"))
+                e.reactions().contains_key("👍")
             })
         })
         .await;
-        assert!(e.content().reactions().unwrap()["👍"].contains_key(&bob));
+        assert!(e.reactions()["👍"].contains_key(&bob));
         // Toggling again removes it (redaction of the reaction).
         assert!(!tb.toggle_reaction(&id1, "👍").await.unwrap());
         until("alice sees reaction gone", async || {
             item(&ta, &m1).await.filter(|e| {
-                e.content()
-                    .reactions()
-                    .is_none_or(|r| !r.contains_key("👍"))
+                !e.reactions().contains_key("👍")
             })
         })
         .await;

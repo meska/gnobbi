@@ -2,7 +2,7 @@
 
 Script usa e getta per verificare dal vivo cosa restituisce la ricerca utenti
 (`POST /_matrix/client/v3/user_directory/search`, via `Client::search_users`
-di matrix-sdk 0.19.1 vendored) su un Synapse e un Tuwunel in container, senza
+di matrix-sdk 0.20.0 vendored) su un Synapse e un Tuwunel in container, senza
 API admin. Serve ai test live del dialogo «Nuova chat». Risultati documentati in `the user-directory-search notes`.
 
 ## Uso
@@ -31,6 +31,6 @@ serve proprio a verificare che la ricerca non esce dall'istanza.
 - `docker-compose.yml` — i due homeserver usa e getta.
 - `run.sh` — build + scenari `default`/`all` + teardown.
 - `tuwunel-runtime.toml` — generato da `run.sh` (non committato).
-- `probe/` — binario Rust standalone che dipende dal matrix-sdk 0.19.1
+- `probe/` — binario Rust standalone che dipende dal matrix-sdk 0.20.0
   vendored nel repo; è il mezzo con cui si chiamano le API, non un client
   HTTP scritto a mano.

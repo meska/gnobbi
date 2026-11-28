@@ -69,7 +69,7 @@ async fn build(config: &serde_json::Value, store: &Path, url: Option<&str>) -> C
     let mut b = Client::builder()
         .homeserver_url(url.unwrap_or(config["url"].as_str().unwrap()))
         .add_root_certificates(vec![ca])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         // The disposable server shares a busy machine: a join can take longer than the default 30 s.
         .request_config(matrix_engine::sdk::config::RequestConfig::new().timeout(Duration::from_secs(180)))
         .sqlite_store(store, Some(PASS))
@@ -78,7 +78,6 @@ async fn build(config: &serde_json::Value, store: &Path, url: Option<&str>) -> C
         b = b.server_versions([matrix_engine::sdk::ruma::api::MatrixVersion::V1_11]).sliding_sync_version_builder(VersionBuilder::None);
     }
     let c = b.build().await.unwrap();
-    c.event_cache().subscribe().unwrap();
     c
 }
 

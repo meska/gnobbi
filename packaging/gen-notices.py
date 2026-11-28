@@ -15,11 +15,18 @@ import sys
 
 ANNOTATIONS = {
     # matrix-sdk is vendored and patched; see GNOBBI-PATCH.md in the vendor dir.
-    ("matrix-sdk", "0.19.1"):
+    ("matrix-sdk", "0.20.0"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
-        "modifications (optional receive-time response body limit; offline thread pagination across gaps); provenance, "
-        "modified files and license in vendor/matrix-sdk-0.19.1/GNOBBI-PATCH.md, "
-        "LICENSE and vendor/matrix-sdk-0.19.1.patch.",
+        "modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; "
+        "thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; "
+        "link preview without retries; login keeps the client's request config); provenance, "
+        "modified files and license in vendor/matrix-sdk-0.20.0/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-0.20.0.patch.",
+    ("matrix-sdk-search", "0.20.0"):
+        "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
+        "modifications (word-start and accent-insensitive plain-text search, newest first); provenance, "
+        "modified file and license in vendor/matrix-sdk-search-0.20.0/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-search-0.20.0.patch.",
 }
 
 HEADER = """# Third-party notices

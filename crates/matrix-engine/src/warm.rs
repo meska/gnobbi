@@ -21,7 +21,8 @@ pub(crate) async fn prune(client: &matrix_sdk::Client, limit: usize) -> bool {
     if size.is_none_or(|size| size <= limit) {
         return false;
     }
-    client.event_cache().clear_all_rooms().await.is_ok()
+    let Some(events) = client.event_cache() else { return false };
+    events.clear_all_rooms().await.is_ok()
 }
 
 /// Rooms to warm: those with unread (newest first, at most `recent`), then the `recent` newest.
@@ -76,7 +77,7 @@ pub(crate) async fn warm(
             continue;
         }
         let fill = async {
-            let (events, _drop) = room.event_cache().await.ok()?;
+            let (events, _drop) = client.event_cache()?.room(room.room_id()).await.ok()?;
             events.pagination().run_backwards_once(PAGE).await.ok()
         };
         if matches!(

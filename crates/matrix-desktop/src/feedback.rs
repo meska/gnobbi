@@ -47,7 +47,7 @@ mod tests {
 
     #[test]
     fn line_has_version_build_commit_system_and_model() {
-        let b = BuildInfo { version: "0.1.0", build: "1234", git_sha: "abc1234", build_date: "2026-11-23", matrix_sdk: "0.19.1" };
+        let b = BuildInfo { version: "0.1.0", build: "1234", git_sha: "abc1234", build_date: "2026-11-23", matrix_sdk: "0.20.0" };
         assert_eq!(b.feedback_line("macOS 15.1 (aarch64)", Some("Mac14,2")), "Gnobbi 0.1.0 (1234) · abc1234 · macOS 15.1 (aarch64) · Mac14,2");
         assert_eq!(b.feedback_line("Debian (x86_64)", None), "Gnobbi 0.1.0 (1234) · abc1234 · Debian (x86_64)");
     }

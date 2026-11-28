@@ -1,6 +1,6 @@
 //! Attachment probe against a disposable homeserver (read-only verification).
 //! Driven by the attachment_probe script inside a private namespace. Exercises
-//! the official matrix-sdk 0.19.1 attachment path for: image with caption and
+//! the official matrix-sdk 0.20.0 attachment path for: image with caption and
 //! thumbnail, generic file with caption, voice note (MSC3245/MSC1767 blocks),
 //! the queued send (RoomSendQueue) and the encrypted-room behaviour (encrypted
 //! media + encrypted thumbnail, metadata inside the Megolm event). Two
@@ -99,7 +99,7 @@ fn attachment_probe_covers_image_file_voice_captions_encrypted_room() {
                 Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap()
@@ -153,7 +153,7 @@ fn attachment_probe_covers_image_file_voice_captions_encrypted_room() {
         .await;
         b.get_room(&dm_id).unwrap().join().await.unwrap();
         let dm_b = b.get_room(&dm_id).unwrap();
-        let (dm_events, _dm_drop) = dm_b.event_cache().await.unwrap();
+        let (dm_events, _dm_drop) = dm_b.client().event_cache().unwrap().room(dm_b.room_id()).await.unwrap();
         println!("[probe] dm {dm_id} joined by bob");
 
         // Image with caption (MSC2530: the caption becomes the body, the name
@@ -278,7 +278,7 @@ fn attachment_probe_covers_image_file_voice_captions_encrypted_room() {
             assert!(start.elapsed() < Duration::from_secs(90), "timeout: room encryption state");
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        let (enc_events, _enc_drop) = enc_b.event_cache().await.unwrap();
+        let (enc_events, _enc_drop) = enc_b.client().event_cache().unwrap().room(enc_b.room_id()).await.unwrap();
         println!("[probe] encrypted room {enc_id} ready");
 
         /// Direct send with bounded retry: the encrypted room may reject the

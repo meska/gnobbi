@@ -299,7 +299,6 @@ fn qa_profile_filled_by_classic_loop_opens_on_sliding() {
                 b = b.add_root_certificates(vec![Certificate::from_pem(&std::fs::read(ca).unwrap()).unwrap()]);
             }
             let c = b.build().await.unwrap();
-            c.event_cache().subscribe().unwrap(); // as AccountStore::client does
             c
         };
         let bob = login(&config, "bob").await;

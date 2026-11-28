@@ -65,7 +65,7 @@ async fn open(config: &serde_json::Value, who: &str, dir: &Path, restore: Option
     let client = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .sqlite_store(dir, None)
         .build()
         .await

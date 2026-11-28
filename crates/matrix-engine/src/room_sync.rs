@@ -454,7 +454,7 @@ impl RoomListWorker {
                         let mut everywhere = crate::message_search::MessageSearch::everywhere(operation_client.clone());
                         let mut everywhere_rx = everywhere.subscribe();
                         // The index grows with every event of the cache (sync, backfill): one refresh of the answer once the events pause (at most REFRESH_MAX after the first).
-                        let mut cache_updates = operation_client.event_cache().subscribe_to_room_generic_updates();
+                        let mut cache_updates = operation_client.event_cache().map(|c| c.subscribe_to_room_generic_updates());
                         let (mut refresh_at, mut refresh_since): (Option<tokio::time::Instant>, Option<tokio::time::Instant>) = (None, None);
                         let rooms_client = operation_client.clone();
                         let mut rooms = crate::search::Search::<(Option<String>, Option<crate::operations::DirectoryKind>), crate::operations::DirectoryRoom>::new(
@@ -554,7 +554,7 @@ impl RoomListWorker {
                                     }
                                     continue;
                                 }
-                                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) = cache_updates.recv() => {
+                                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) = async { match cache_updates.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
                                     let now = tokio::time::Instant::now();
                                     let since = *refresh_since.get_or_insert(now);
                                     refresh_at = Some((now + crate::message_search::REFRESH).min(since + crate::message_search::REFRESH_MAX));
@@ -971,7 +971,7 @@ impl RoomListWorker {
                                         async {
                                             let result = crate::operations::public_rooms(&operation_client, "", Some(&server), None, 1, None).await.map(|_| ());
                                             if result == Err(crate::search::SearchError::Unreachable) {
-                                                let discovery = crate::discovery::Discovery::with_http(operation_client.http_client().clone());
+                                                let discovery = crate::discovery::Discovery::with_http(operation_client.http_client().raw().clone());
                                                 return match discovery.probe_federation(&server).await {
                                                     Ok(()) => Err(crate::search::SearchError::OurServerBlocked),
                                                     Err(e @ (crate::search::SearchError::NotMatrix | crate::search::SearchError::Tls)) => Err(e),
@@ -1779,11 +1779,9 @@ impl RoomSync {
             let id = room.room_id().as_str().to_owned();
             // Once per room: the SDK computes a missing latest event from the event cache.
             if room.state() == RoomState::Joined && self.latest_watched.insert(id.clone()) {
-                let _ = client
-                    .latest_events()
-                    .await
-                    .listen_to_room(room.room_id())
-                    .await;
+                if let Some(latest) = client.latest_events().await {
+                    let _ = latest.listen_to_room(room.room_id()).await;
+                }
             }
             // Peer markers are drawn in small rooms only (cost: every item is scanned); the Timeline reads them from the SDK store and receipt events.
             let peer_receipts = if room.state() == RoomState::Joined && room.joined_members_count() <= crate::receipts::MAX_RECEIPT_ROOM {
@@ -2328,7 +2326,7 @@ impl Timelines {
         }
         let builder = room.timeline_builder();
         let builder = match root {
-            Some(root_event_id) => builder.with_focus(TimelineFocus::Thread { root_event_id }),
+            Some(root_event_id) => builder.with_focus(TimelineFocus::Thread { thread_id: root_event_id }),
             // Replies live in the thread panel only; the root stays with its summary.
             None => builder.with_focus(TimelineFocus::Live { hide_threaded_events: true }),
         };
@@ -2393,12 +2391,11 @@ fn utd_cause_text(cause: matrix_sdk_crypto::types::events::UtdCause) -> &'static
 /// The reactions of one message with the names of who reacted (looked up once per `loaded`).
 async fn reactions_of(
     room: &matrix_sdk::Room,
-    content: &matrix_sdk_ui::timeline::MsgLikeContent,
+    reactions: &matrix_sdk_ui::timeline::ReactionsByKeyBySender,
     names: &mut std::collections::HashMap<String, Option<String>>,
 ) -> Vec<crate::history::Reaction> {
     use matrix_sdk_ui::timeline::EventSendState;
-    let groups = content
-        .reactions
+    let groups = reactions
         .iter()
         .map(|(key, by)| {
             let who = by
@@ -2541,8 +2538,8 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             _ => continue,
         };
         out.reactions.extend(
-            content
-                .reactions
+            event
+                .reactions()
                 .iter()
                 .map(|(key, senders)| ReactionCount {
                     target: matrix_domain::EventId::new(id.as_str()),
@@ -2550,7 +2547,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
                     count: senders.len(),
                 }),
         );
-        let reactions = reactions_of(room, content, &mut names).await;
+        let reactions = reactions_of(room, event.reactions(), &mut names).await;
         let row = HistoryEvent {
             event_id: matrix_domain::EventId::new(id.as_str()),
             body,
@@ -2623,7 +2620,7 @@ pub(crate) fn shown_text(own: &serde_json::Value, edit: Option<&serde_json::Valu
 
 /// The content of an event the event cache holds (never asks the server: this runs on every read of the timeline).
 async fn cached_content(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::EventId) -> Option<serde_json::Value> {
-    let (cache, _drop) = room.event_cache().await.ok()?;
+    let (cache, _drop) = room.client().event_cache()?.room(room.room_id()).await.ok()?;
     raw_content(cache.find_event(id).await.ok()??.raw())
 }
 
@@ -2806,7 +2803,7 @@ pub(crate) fn poll_from_parts<'a>(
     disclosed: bool,
     max_selections: u64,
     answers: impl Iterator<Item = (&'a str, &'a str)>,
-    votes: &std::collections::HashMap<String, Vec<String>>,
+    votes: &std::collections::HashMap<String, Vec<matrix_sdk::ruma::OwnedUserId>>,
     ended: bool,
     own_user: &str,
     is_own_event: bool,
@@ -2815,12 +2812,12 @@ pub(crate) fn poll_from_parts<'a>(
     let answers: Vec<_> = answers
         .map(|(id, text)| {
             let who = votes.get(id).map(Vec::as_slice).unwrap_or_default();
-            voters.extend(who.iter().map(String::as_str));
+            voters.extend(who.iter().map(|u| u.as_str()));
             matrix_domain::PollAnswer {
                 id: id.to_owned(),
                 text: text.to_owned(),
                 votes: who.len() as u32,
-                own: who.iter().any(|u| u == own_user),
+                own: who.iter().any(|u| u.as_str() == own_user),
             }
         })
         .collect();

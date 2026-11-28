@@ -103,7 +103,7 @@ fn seen_room_opens_from_the_cache_after_restart_with_the_homeserver_unreachable(
         invited.join().await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("history in cache", || async {
             events
                 .pagination()
@@ -264,7 +264,7 @@ fn reopened_room_asks_the_server_only_for_the_messages_it_missed() {
         invited.join().await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("history in cache", || async {
             events
                 .pagination()
@@ -313,7 +313,6 @@ fn reopened_room_asks_the_server_only_for_the_messages_it_missed() {
             .await
             .unwrap();
         client.restore_session(sdk_session).await.unwrap();
-        client.event_cache().subscribe().unwrap();
         // The app's running sync service delivers what was missed. A sliding round answers with
         // whatever window the server has ready (Tuwunel under load stopped at m44), so keep
         // syncing, as the service does, until the newest sent message is stored.
@@ -474,7 +473,7 @@ fn restart_with_the_server_down_then_online_shows_cache_then_only_the_missing_me
         invited.join().await.unwrap();
         alice.sync_once(Default::default()).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("history in cache", || async {
             events
                 .pagination()
@@ -560,7 +559,6 @@ fn restart_with_the_server_down_then_online_shows_cache_then_only_the_missing_me
             .await
             .unwrap();
         client.restore_session(sdk_session).await.unwrap();
-        client.event_cache().subscribe().unwrap();
         client.sync_once(Default::default()).await.unwrap();
         let timelines = crate::room_sync::Timelines::default();
         let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
@@ -691,7 +689,7 @@ fn reopened_room_shows_edit_redaction_and_reaction_that_arrived_while_away() {
         invited.join().await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("history in cache", || async {
             events
                 .pagination()
@@ -739,7 +737,6 @@ fn reopened_room_shows_edit_redaction_and_reaction_that_arrived_while_away() {
             .await
             .unwrap();
         client.restore_session(sdk_session).await.unwrap();
-        client.event_cache().subscribe().unwrap();
         // The app's running sync service delivers what was missed; here one sync does.
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let sync = RoomSync::new(AccountSession {
@@ -860,7 +857,7 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
         bob_room.send(RoomMessageEventContent::text_plain(format!("m{TOTAL}"))).await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("some history in cache", || async {
             events.pagination().run_backwards_until(20).await.ok()?;
             (events.events().await.ok()?.len() >= 20).then_some(())
@@ -879,7 +876,6 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             .await
             .unwrap();
         client.restore_session(sdk_session).await.unwrap();
-        client.event_cache().subscribe().unwrap();
         let scope = RoomScope {
             account_id: AccountId::new(296),
             room_id: RoomId::new(room_id.as_str()),
@@ -967,7 +963,6 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             .await
             .unwrap();
         client.restore_session(sdk_session).await.unwrap();
-        client.event_cache().subscribe().unwrap();
         let scope = RoomScope {
             account_id: AccountId::new(296),
             room_id: RoomId::new(room_id.as_str()),
@@ -1105,7 +1100,7 @@ fn offline_first_page(id: u64, plan: &[(usize, usize)]) -> (Vec<String>, u128) {
         invited.join().await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let room = alice.get_room(&room_id).unwrap();
-        let (events, _drop) = room.event_cache().await.unwrap();
+        let (events, _drop) = room.client().event_cache().unwrap().room(room.room_id()).await.unwrap();
         eventually("visible messages in cache", || async {
             events.pagination().run_backwards_until(100).await.ok()?;
             let all = events.events().await.ok()?;
@@ -1553,7 +1548,6 @@ fn big_room_reopens_from_the_cache_before_any_network_answer() {
             let client =
                 store.client(&HomeserverUrl::parse(server).unwrap(), PASSPHRASE, http()).await.unwrap();
             client.restore_session(sdk_session).await.unwrap();
-            client.event_cache().subscribe().unwrap();
             if sync {
                 crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             }

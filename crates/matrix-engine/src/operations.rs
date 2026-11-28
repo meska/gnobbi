@@ -1320,7 +1320,7 @@ pub async fn public_rooms(
 
 /// Leave a joined room (`Room::leave`). No `forget`: the room stays in the store as Left (history kept) and the
 /// list projection skips Left rooms, also after a restart.
-/// SDK 0.19.1 `leave_impl` treats M_FORBIDDEN as a successful leave, so a refused leave would look done:
+/// A leave the server refuses comes back as `Forbidden` (vendored SDK, patch to `Room::leave`);
 /// after `Ok` the server is asked for our own membership: `join` or an unreadable answer becomes `Forbidden`.
 #[cfg(feature = "sdk")]
 pub async fn leave_room(
@@ -2599,10 +2599,7 @@ async fn perform_uncached(
         }
         Operation::React { key } => {
             let item = item.ok_or(OperationError::Unavailable)?;
-            let reacted = item
-                .content()
-                .reactions()
-                .is_some_and(|r| r.get(key.as_str()).is_some_and(|by| by.contains_key(user)));
+            let reacted = item.reactions().get(key.as_str()).is_some_and(|by| by.contains_key(user));
             if retry {
                 // The SDK shows no event ID for a reaction it already confirmed.
                 if let Ok(id) = own_reaction(&room, user, &target, key).await {
@@ -2614,9 +2611,12 @@ async fn perform_uncached(
             let mut updates = client.send_queue().subscribe();
             let id = item.identifier();
             // One reaction per user: the SDK takes back every other of ours first (the new one replaces it).
-            let others: Vec<String> = item.content().reactions().map_or_else(Vec::new, |r| {
-                r.iter().filter(|(k, by)| k.as_str() != key && by.contains_key(user)).map(|(k, _)| k.clone()).collect()
-            });
+            let others: Vec<String> = item
+                .reactions()
+                .iter()
+                .filter(|(k, by)| k.as_str() != key && by.contains_key(user))
+                .map(|(k, _)| k.clone())
+                .collect();
             for other in others {
                 timeline.toggle_reaction(&id, &other).await.map_err(|_| OperationError::Transport)?;
             }

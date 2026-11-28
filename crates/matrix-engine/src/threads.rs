@@ -50,12 +50,16 @@ pub(crate) async fn open(
     let mut main = loaded(room, &main_timeline).await;
     let thread = timelines.thread(room, &root_id).await?;
     let mut now = loaded(room, &thread).await;
+    let replies_before = now.rows.len();
     let mut offline = false;
     // A root the room shows without a thread summary has no replies: the SDK would wait 3 s for a first
     // pagination token that never comes, so a thread cache with no events is not paged then.
     let no_replies = main.rows.iter().find(|r| r.event_id == *root).is_some_and(|r| r.thread.is_none());
     // `want == 0`: the cache only, no network (the panel's first paint).
-    let guard = if want > 0 { room.client().event_cache().thread(room.room_id(), &root_id).await.ok() } else { None };
+    let guard = match room.client().event_cache() {
+        Some(events) if want > 0 => events.thread(room.room_id(), &root_id).await.ok(),
+        _ => None,
+    };
     let cache = guard.as_ref().map(|(cache, _)| cache);
     if want > 0 && now.rows.is_empty() {
         if !no_replies {
@@ -96,6 +100,11 @@ pub(crate) async fn open(
         if !matches!(step, Ok(Ok(_))) {
             break;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        main = loaded(room, &main_timeline).await;
+    }
+    // The SDK sends the new reply count of the thread to the room's timeline after a page: read the root again.
+    if now.rows.len() != replies_before && !offline {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         main = loaded(room, &main_timeline).await;
     }
@@ -246,7 +255,7 @@ pub(crate) async fn send_scoped(
     .await
 }
 
-/// Fills `ThreadInfo.unread` of the rows that are thread roots. The SDK (sliding sync, 0.19.1) has no
+/// Fills `ThreadInfo.unread` of the rows that are thread roots. The SDK (sliding sync, 0.20.0) has no
 /// per-thread counter, so it is read from the thread's own `Timeline`: replies by others after our
 /// read marker there (implicit receipts included). Servers do send per-thread counts, but only in
 /// classic sync, which the app does not use.
@@ -409,7 +418,6 @@ mod follow_tests {
             seen.push(follow(&client, account, &scope, &root, set).await);
         }
         // After «Unfollow» a plain reply of someone else must not follow again; a mention does.
-        client.event_cache().subscribe().unwrap();
         let other = matrix_sdk::Client::builder().homeserver_url(url).build().await.unwrap();
         let other_name = format!("o{}", std::process::id());
         other.matrix_auth().register(assign!(Register::new(), { username: Some(other_name), password: Some("pw-1234567890".into()), auth: Some(AuthData::Dummy(Dummy::new())) })).await.unwrap();

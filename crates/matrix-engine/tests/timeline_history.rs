@@ -53,7 +53,7 @@ fn history_rows_come_from_the_timeline() {
                 Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap()

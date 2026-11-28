@@ -61,7 +61,7 @@ async fn build(config: &serde_json::Value, store: Option<&std::path::Path>, url:
     let mut b = Client::builder()
         .homeserver_url(url.unwrap_or(config["url"].as_str().unwrap()))
         .add_root_certificates(vec![ca])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative);
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable);
     if let Some(path) = store {
         // As the engine does it: the index sits next to the store, encrypted with the store's passphrase.
         let index = path.with_file_name(format!("{}-search", path.file_name().unwrap().to_str().unwrap()));
@@ -75,7 +75,6 @@ async fn build(config: &serde_json::Value, store: Option<&std::path::Path>, url:
             .sliding_sync_version_builder(VersionBuilder::None);
     }
     let c = b.build().await.unwrap();
-    c.event_cache().subscribe().unwrap();
     c
 }
 

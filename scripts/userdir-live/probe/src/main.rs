@@ -1,5 +1,5 @@
 //! Probe usa e getta per documentare `POST /_matrix/client/v3/user_directory/search`
-//! tramite matrix-sdk 0.19.1 (`Client::search_users`) su Synapse e Tuwunel di test.
+//! tramite matrix-sdk 0.20.0 (`Client::search_users`) su Synapse e Tuwunel di test.
 //! Non fa parte dell'applicazione: serve ai test live.
 //!
 //! Comandi:

@@ -43,7 +43,7 @@ fn b_asks_withdraws_asks_again_is_accepted_and_is_refused() {
                 let client = Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap();

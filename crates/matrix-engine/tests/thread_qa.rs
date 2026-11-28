@@ -8,7 +8,7 @@
 mod thread_timeline {
     use matrix_engine::{sdk::{Room, ruma::OwnedEventId}, sdk_ui::timeline::{Error, RoomExt, Timeline, TimelineFocus}};
     pub async fn open(room: &Room, root: OwnedEventId) -> Result<Timeline, Error> {
-        room.timeline_builder().with_focus(TimelineFocus::Thread { root_event_id: root }).build().await
+        room.timeline_builder().with_focus(TimelineFocus::Thread { thread_id: root }).build().await
     }
 }
 use matrix_engine::{
@@ -58,7 +58,7 @@ fn report(failed: &mut Vec<String>, name: &str, ok: bool, detail: String) {
     }
 }
 
-/// A confirmed matrix-sdk(-ui) 0.19.1 limitation: never fails the run, but flips to PASS once fixed.
+/// A confirmed matrix-sdk(-ui) 0.20.0 limitation: never fails the run, but flips to PASS once fixed.
 fn known(name: &str, ok: bool, detail: String) {
     eprintln!(
         "QA {name} {} {detail}",
@@ -92,12 +92,11 @@ async fn build(
     let mut b = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative);
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable);
     if let Some((path, pass)) = store {
         b = b.sqlite_store(path, Some(pass));
     }
     let c = b.build().await?;
-    c.event_cache().subscribe().unwrap();
     Ok(c)
 }
 

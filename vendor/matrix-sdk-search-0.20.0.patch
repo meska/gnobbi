@@ -1,0 +1,152 @@
+diff -ruN a/src/index/mod.rs b/src/index/mod.rs
+--- a/src/index/mod.rs	2006-07-24 03:21:28
++++ b/src/index/mod.rs	2026-11-30 04:23:55
+@@ -29,8 +29,10 @@
+     collector::{Count, MultiCollector, TopDocs},
+     directory::error::OpenDirectoryError,
+     merge_policy::LogMergePolicy,
+-    query::QueryParser,
+-    schema::Value,
++    query::{BooleanQuery, Occur, Query, QueryParser, RegexQuery, TermQuery},
++    schema::{IndexRecordOption, Value},
++    tokenizer::{AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer},
++    Term,
+ };
+ use tracing::{debug, error, warn};
+ 
+@@ -172,6 +174,16 @@
+ 
+ impl RoomIndex {
+     pub(crate) fn new_with(index: Index, schema: RoomMessageSchema, room_id: &RoomId) -> RoomIndex {
++        // Gnobbi: the body is matched without case and accents («citta» finds «Città»); the same
++        // analyzer runs when indexing and when searching, so it is registered before either.
++        index.tokenizers().register(
++            "default",
++            TextAnalyzer::builder(SimpleTokenizer::default())
++                .filter(RemoveLongFilter::limit(40))
++                .filter(LowerCaser)
++                .filter(AsciiFoldingFilter)
++                .build(),
++        );
+         let query_parser = QueryParser::for_index(&index, schema.default_search_fields());
+         Self {
+             index,
+@@ -255,13 +267,52 @@
+     ///
+     /// if `max_number_of_results = 3` and `pagination_offset = 10` (and there
+     /// are a surplus of results) then this will return results `11, 12, 13`
+-    pub fn search(
++    pub fn search_query(
+         &self,
+         query: &str,
+         max_number_of_results: usize,
+         pagination_offset: Option<usize>,
+     ) -> Result<SearchResult, IndexError> {
+         let query = self.query_parser.parse_query(query)?;
++        self.search_with(&query, max_number_of_results, pagination_offset)
++    }
++
++    /// Gnobbi: search the body for what the user typed, as plain text: every word must be in the
++    /// message and the last one may be unfinished («ciao mo» finds «ciao mondo»). No query syntax.
++    pub fn search(
++        &self,
++        text: &str,
++        max_number_of_results: usize,
++        pagination_offset: Option<usize>,
++    ) -> Result<SearchResult, IndexError> {
++        let body = self.schema.default_search_fields()[0];
++        let mut analyzer = self.index.tokenizer_for_field(body)?;
++        let mut stream = analyzer.token_stream(text);
++        let mut words = Vec::new();
++        while stream.advance() {
++            words.push(stream.token().text.clone());
++        }
++        let Some((last, whole)) = words.split_last() else {
++            return Ok(SearchResult { total_count: 0, events: Vec::new() });
++        };
++        let mut clauses: Vec<(Occur, Box<dyn Query>)> = whole
++            .iter()
++            .map(|w| -> (Occur, Box<dyn Query>) {
++                let term = Term::from_field_text(body, w);
++                (Occur::Must, Box::new(TermQuery::new(term, IndexRecordOption::Basic)))
++            })
++            .collect();
++        // The tokenizer keeps letters and digits only: nothing in `last` is a regex operator.
++        clauses.push((Occur::Must, Box::new(RegexQuery::from_pattern(&format!("{last}.*"), body)?)));
++        self.search_with(&BooleanQuery::new(clauses), max_number_of_results, pagination_offset)
++    }
++
++    fn search_with(
++        &self,
++        query: &dyn Query,
++        max_number_of_results: usize,
++        pagination_offset: Option<usize>,
++    ) -> Result<SearchResult, IndexError> {
+         let searcher = self.reader()?.searcher();
+ 
+         let offset = pagination_offset.unwrap_or(0);
+@@ -274,7 +325,7 @@
+         let count_handle = multi.add_collector(Count);
+         let top_docs_handle = multi.add_collector(top_docs);
+ 
+-        let mut results = searcher.search(&query, &multi)?;
++        let mut results = searcher.search(query, &multi)?;
+         let mut ret: Vec<(MilliSecondsSinceUnixEpoch, OwnedEventId)> = Vec::new();
+         let pk = self.schema.primary_key();
+ 
+@@ -301,7 +352,7 @@
+ 
+     fn events_to_be_removed(&self, event_id: &EventId) -> Result<Vec<OwnedEventId>, IndexError> {
+         Ok(self
+-            .search(
++            .search_query(
+                 format!(
+                     "{}:\"{event_id}\"",
+                     self.schema.get_field_name(self.schema.deletion_key())
+@@ -468,7 +519,7 @@
+     }
+ 
+     fn contains(&self, event_id: &EventId) -> bool {
+-        let search_result = self.search(
++        let search_result = self.search_query(
+             format!("{}:\"{event_id}\"", self.schema.get_field_name(self.schema.primary_key()))
+                 .as_str(),
+             1,
+@@ -849,6 +900,37 @@
+         assert!(!index.contains(event_id), "Index should not contain event");
+ 
+         Ok(())
++    }
++
++    #[test]
++    fn plain_text_search_matches_prefixes_and_accents() {
++        let mut index = RoomIndexBuilder::new_in_memory(room_id!("!r:x")).build();
++        for (n, body) in ["Ciao mondo, come stai?", "Una città bellissima", "ciao a tutti"].iter().enumerate() {
++            let id = ruma::OwnedEventId::try_from(format!("$e{n}:x")).unwrap();
++            index
++                .execute(RoomIndexOperation::Add(IndexableEvent::new(
++                    id.clone(),
++                    id,
++                    user_id!("@u:x").to_owned(),
++                    Some(MilliSecondsSinceUnixEpoch(UInt::new(10_000 * (n as u64 + 1)).unwrap())),
++                    body.to_string(),
++                )))
++                .unwrap();
++        }
++        let ids = |q: &str| -> Vec<String> {
++            let mut v: Vec<String> = index.search(q, 10, None).unwrap().events.into_iter().map(|(_, e)| e.to_string()).collect();
++            v.sort();
++            v
++        };
++        assert_eq!(ids("mon"), ["$e0:x"]);
++        assert_eq!(ids("ciao mo"), ["$e0:x"]);
++        assert_eq!(ids("CITTA"), ["$e1:x"]);
++        assert_eq!(ids("citt"), ["$e1:x"]);
++        assert_eq!(ids("ciao"), ["$e0:x", "$e2:x"]);
++        let order: Vec<String> = index.search("ciao", 10, None).unwrap().events.into_iter().map(|(_, e)| e.to_string()).collect();
++        assert_eq!(order, ["$e2:x", "$e0:x"]);
++        assert!(ids("(\"a:b").is_empty());
++        assert!(ids("   ").is_empty());
+     }
+ 
+     #[test]

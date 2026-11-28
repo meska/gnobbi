@@ -14,7 +14,7 @@ async fn login() -> Option<(Client, Value)> {
     let client = Client::builder()
         .homeserver_url(cfg["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .build()
         .await
         .unwrap();

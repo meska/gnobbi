@@ -22,7 +22,7 @@ fn federated_invite_is_listed_and_can_be_accepted_or_rejected() {
         let client = Client::builder()
             .homeserver_url(c["url"].as_str().unwrap())
             .add_root_certificates(vec![Certificate::from_pem(&std::fs::read(c["ca"].as_str().unwrap()).unwrap()).unwrap()])
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();
@@ -81,7 +81,7 @@ fn federated_invite_is_listed_as_invited() {
         let client = Client::builder()
             .homeserver_url(c["url"].as_str().unwrap())
             .add_root_certificates(vec![Certificate::from_pem(&std::fs::read(c["ca"].as_str().unwrap()).unwrap()).unwrap()])
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();

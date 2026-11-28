@@ -57,7 +57,10 @@ pub async fn index_events(client: &Client, room_id: &RoomId, events: Vec<Timelin
     if events.is_empty() {
         return true;
     }
-    let (Some(room), Ok((cache, _keep))) = (client.get_room(room_id), client.event_cache().room(room_id).await) else {
+    let (Some(room), Some(event_cache)) = (client.get_room(room_id), client.event_cache()) else {
+        return false;
+    };
+    let Ok((cache, _keep)) = event_cache.room(room_id).await else {
         return false;
     };
     let rules = room.clone_info().room_version_rules_or_default().redaction;
@@ -76,9 +79,11 @@ async fn index_saved(client: &Client, room_id: &RoomId) -> bool {
 /// (at most `timeout`), indexing them. True only when the room start was reached. Offline or
 /// failing: false.
 pub async fn fill(client: &Client, room_id: &RoomId, events: u16, timeout: Duration) -> bool {
-    let Some(room) = client.get_room(room_id) else { return false };
+    if client.get_room(room_id).is_none() {
+        return false;
+    }
     let fetch = async {
-        let (cache, _keep) = room.event_cache().await.ok()?;
+        let (cache, _keep) = client.event_cache()?.room(room_id).await.ok()?;
         cache.pagination().run_backwards_until(events).await.ok()
     };
     let Ok(Some(outcome)) = tokio::time::timeout(timeout, fetch).await else { return false };

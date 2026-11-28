@@ -72,7 +72,7 @@ async fn login(url: &str, ca: &[u8], mxid: &str, password: &str) -> Client {
     let c = Client::builder()
         .homeserver_url(url)
         .add_root_certificates(vec![Certificate::from_pem(ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .build()
         .await
         .unwrap();
@@ -144,7 +144,7 @@ fn upload_progress_plain_and_encrypted() {
                 Client::builder()
                     .homeserver_url(homeserver)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .sqlite_store(store, Some("probe-store-passphrase"))
                     .build()
                     .await

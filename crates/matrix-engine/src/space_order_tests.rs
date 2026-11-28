@@ -28,7 +28,7 @@ fn disposable_space_order_room_account_data_reaches_the_sliding_client() {
         let a = sdk::Client::builder()
             .homeserver_url(config["url"].as_str().unwrap())
             .add_root_certificates(vec![reqwest::Certificate::from_pem(&ca).unwrap()])
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();

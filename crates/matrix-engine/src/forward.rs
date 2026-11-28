@@ -389,16 +389,15 @@ pub(crate) async fn forward_event(
 #[cfg(feature = "sdk")]
 async fn fetch(client: &matrix_sdk::Client, origin: &Origin, cap: usize) -> Result<Vec<u8>, ForwardError> {
     use matrix_sdk::{
-        media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters},
+        media::{DefaultMediaFetcher, MediaFetcher as _, MediaFormat, MediaRequestParameters},
         ruma::events::room::MediaSource,
     };
     let source = match origin {
         Origin::Plain(mxc) => MediaSource::Plain(mxc.as_str().into()),
         Origin::Encrypted(file) => MediaSource::Encrypted(Box::new(serde_json::from_value(file.clone()).map_err(|_| ForwardError::Transport)?)),
     };
-    let source = crate::media_sdk::checked_source(source).map_err(|_| ForwardError::Transport)?;
     let config = client.request_config().timeout(Some(std::time::Duration::MAX)).max_response_size(Some(cap));
-    DefaultMediaFetcher.fetch_media_content_with_request_config(client, &MediaRequestParameters { source, format: MediaFormat::File }, config).await.map_err(|_| ForwardError::Transport)
+    DefaultMediaFetcher.fetch_media_content_with_config(client, &MediaRequestParameters { source, format: MediaFormat::File }, config).await.map_err(|_| ForwardError::Transport)
 }
 
 /// The SDK's attachment metadata from the `info` of the original message.

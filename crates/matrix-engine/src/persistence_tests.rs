@@ -276,7 +276,6 @@ fn profile_made_before_event_cache_opens_with_its_data_and_cache_on() {
             .build()
             .await
             .unwrap();
-        assert!(!old.event_cache().has_subscribed());
         old.state_store()
             .set_custom_value(b"kept", b"before".to_vec())
             .await

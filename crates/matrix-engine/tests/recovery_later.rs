@@ -54,7 +54,7 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
     let c = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .sqlite_store(dir, None)
         .with_encryption_settings(EncryptionSettings { backup_download_strategy: strategy, ..Default::default() })
         .build()
@@ -66,7 +66,6 @@ async fn login(config: &serde_json::Value, who: &str, name: &str, dir: &std::pat
         .send()
         .await
         .unwrap();
-    c.event_cache().subscribe().unwrap();
     c
 }
 

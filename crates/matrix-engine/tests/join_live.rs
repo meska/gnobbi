@@ -42,7 +42,7 @@ fn join_slow_and_failures_end_to_end() {
         let client = Client::builder()
             .homeserver_url(s("url"))
             .add_root_certificates(vec![Certificate::from_pem(&std::fs::read(s("ca")).unwrap()).unwrap()])
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
             .build()
             .await
             .unwrap();

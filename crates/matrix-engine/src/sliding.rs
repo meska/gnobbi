@@ -181,11 +181,10 @@ pub async fn run(
         return;
     };
     // The session store may predate sliding sync: the version is not persisted with it.
-    client.set_sliding_sync_version(Version::Native);
+    client.set_sliding_sync_version(Version::Unstable);
     // Before start, so no delivery is missed; the broadcast carries what classic /sync returned.
     let mut updates = client.subscribe_to_all_room_updates();
     let mut session_changes = client.subscribe_to_session_changes();
-    let _ = client.event_cache().subscribe();
     let service = match SyncService::builder(client.clone())
         // The SDK itself pings /versions while offline and restarts: no restart of ours for it.
         .with_offline_mode()
@@ -354,7 +353,7 @@ pub async fn run(
 /// One bounded sliding-sync round for callers that run before the room worker (key recovery on
 /// a fresh sign-in): start, wait until the room list is loaded, stop. Never beside `run`.
 pub(crate) async fn first_sync(client: &matrix_sdk::Client) -> Result<(), ()> {
-    client.set_sliding_sync_version(Version::Native);
+    client.set_sliding_sync_version(Version::Unstable);
     let service = SyncService::builder(client.clone())
         .build()
         .await

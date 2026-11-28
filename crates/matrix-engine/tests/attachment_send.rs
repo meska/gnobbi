@@ -129,7 +129,7 @@ fn app_sends_image_file_and_voice_note_plain_and_encrypted() {
                 let client = Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap();
@@ -183,7 +183,7 @@ fn app_sends_image_file_and_voice_note_plain_and_encrypted() {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
-            let (events, _keep) = room_b.event_cache().await.unwrap();
+            let (events, _keep) = room_b.client().event_cache().unwrap().room(room_b.room_id()).await.unwrap();
             // Send only once B's sync has delivered the room: an event racing the first limited sync can be lost to the cache.
             let start = Instant::now();
             while events.events().await.map_or(true, |list| list.is_empty()) {

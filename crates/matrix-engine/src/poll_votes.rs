@@ -108,12 +108,13 @@ pub async fn view_model(room: &matrix_sdk::Room, r: &PollResult) -> PollVotesVie
             }
         }
     }
+    let votes: HashMap<String, Vec<String>> = r.votes.iter().map(|(k, v)| (k.clone(), v.iter().map(ToString::to_string).collect())).collect();
     view_model_from_parts(
         &r.question,
         &r.kind,
         r.max_selections,
         r.answers.iter().map(|a| (a.id.as_str(), a.text.as_str())),
-        &r.votes,
+        &votes,
         |u| profiles.get(u).cloned().unwrap_or_default(),
     )
 }

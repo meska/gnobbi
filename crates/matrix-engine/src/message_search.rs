@@ -441,11 +441,12 @@ async fn indexed(client: &Client, room_id: Option<&RoomId>, term: &str) -> Resul
     let mut seen = HashSet::new();
     for room in rooms {
         let found = room.search(term, per_room, None).await.map_err(|_| ())?;
-        if found.is_empty() {
+        if found.events.is_empty() {
             continue;
         }
-        let Ok((cache, _keep)) = client.event_cache().room(room.room_id()).await else { continue };
-        for (_, event_id) in found {
+        let Some(events) = client.event_cache() else { continue };
+        let Ok((cache, _keep)) = events.room(room.room_id()).await else { continue };
+        for (_, event_id) in found.events {
             let load = async |id: &matrix_sdk::ruma::EventId| {
                 let (event, related) = cache.find_event_with_relations(id, Some(vec![RelationType::Replacement])).await.ok()??;
                 Some(std::iter::once(&event).chain(&related).filter_map(|e| serde_json::from_str::<Value>(e.raw().json().get()).ok()).collect::<Vec<_>>())

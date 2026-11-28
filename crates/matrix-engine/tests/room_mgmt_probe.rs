@@ -1,6 +1,6 @@
 //! Room-management probe against a disposable homeserver (read-only
 //! verification). Driven by the room_mgmt_probe script inside a private
-//! namespace. Exercises the official matrix-sdk 0.19.1 / matrix-sdk-ui APIs
+//! namespace. Exercises the official matrix-sdk 0.20.0 / matrix-sdk-ui APIs
 //! for: DM creation, room creation (public, with alias), invites (list,
 //! accept, decline), join by alias, public directory search, leave, forget,
 //! member list and user profile. Two synthetic accounts only; no secrets here
@@ -59,7 +59,7 @@ fn room_management_covers_dm_invite_join_directory_leave_members_profile() {
                 Client::builder()
                     .homeserver_url(url)
                     .add_root_certificates(vec![Certificate::from_pem(&ca).unwrap()])
-                    .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+                    .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
                     .build()
                     .await
                     .unwrap()
