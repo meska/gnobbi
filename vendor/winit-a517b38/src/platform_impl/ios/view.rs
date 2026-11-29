@@ -33,11 +33,12 @@ fn nslog(message: &str) {
 }
 use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
 use super::ime_document::ImeDocument;
+use super::ime_floating_cursor::{FloatingCursor, Step};
 use super::ime_traits::{split_autofill, traits, Credential, Traits};
 use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
 use super::window::WinitUIWindow;
 use crate::dpi::PhysicalPosition;
-use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Modifiers, MouseButton, Touch, TouchPhase, WindowEvent};
+use crate::event::{ElementState, Event, Force, Ime, ImeFloatingCursor, KeyEvent, Modifiers, MouseButton, Touch, TouchPhase, WindowEvent};
 use crate::keyboard::ModifiersState;
 use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey};
 use crate::platform_impl::platform::DEVICE_ID;
@@ -58,6 +59,8 @@ pub struct WinitViewState {
     // `UITextInput`: the text the keyboard sees, driven by its callbacks.
     ime: RefCell<ImeDocument>,
     ime_allowed: Cell<bool>,
+    // The keyboard's floating cursor (space-bar trackpad): forwarded to the app, see `emit_floating_cursor`.
+    floating_cursor: RefCell<FloatingCursor>,
     image_insertions: RefCell<ImageInsertions>,
     #[cfg(debug_assertions)]
     debug_paste_image_attempted: Cell<bool>,
@@ -935,7 +938,33 @@ declare_class!(
         unsafe fn set_selected_text_range(&self, range: Option<&UITextRange>) {
             let Some(range) = range.and_then(|r| downcast_range(r)) else { return };
             let (start, end) = (range.start_offset().max(0) as usize, range.end_offset().max(0) as usize);
-            self.ivars().ime.borrow_mut().select((start, end.saturating_sub(start)));
+            // UIKit moved the selection (the app never calls this): tell the app when it lands in
+            // the composition. Positions outside the known document can't be mapped to app text.
+            let moved = self.ivars().ime.borrow_mut().select((start, end.saturating_sub(start)));
+            if moved {
+                self.emit_preedit();
+            }
+        }
+
+        // --- floating cursor (space-bar trackpad) -------------------------
+        // winit can't map a point to a character: the app gets the points and places its caret.
+
+        #[method(beginFloatingCursorAtPoint:)]
+        unsafe fn begin_floating_cursor(&self, point: CGPoint) {
+            let step = self.ivars().floating_cursor.borrow_mut().begin(point.x, point.y);
+            self.emit_floating_cursor(step);
+        }
+
+        #[method(updateFloatingCursorAtPoint:)]
+        unsafe fn update_floating_cursor(&self, point: CGPoint) {
+            let step = self.ivars().floating_cursor.borrow_mut().update(point.x, point.y);
+            self.emit_floating_cursor(step);
+        }
+
+        #[method(endFloatingCursor)]
+        unsafe fn end_floating_cursor(&self) {
+            let step = self.ivars().floating_cursor.borrow_mut().end();
+            self.emit_floating_cursor(step);
         }
 
         // --- document boundaries -----------------------------------------
@@ -1250,6 +1279,7 @@ impl WinitView {
 
             ime: RefCell::new(ImeDocument::default()),
             ime_allowed: Cell::new(false),
+            floating_cursor: RefCell::new(FloatingCursor::default()),
             image_insertions: RefCell::new(ImageInsertions::default()),
             #[cfg(debug_assertions)]
             debug_paste_image_attempted: Cell::new(false),
@@ -1648,6 +1678,21 @@ impl WinitView {
                 event,
             }),
         );
+    }
+
+    fn emit_floating_cursor(&self, step: Option<Step>) {
+        if !self.ivars().ime_allowed.get() {
+            return;
+        }
+        let scale = self.contentScaleFactor() as f64;
+        let physical = |x: f64, y: f64| PhysicalPosition::new(x * scale, y * scale);
+        let event = match step {
+            Some(Step::Begin(x, y)) => ImeFloatingCursor::Begin(physical(x, y)),
+            Some(Step::Update(x, y)) => ImeFloatingCursor::Update(physical(x, y)),
+            Some(Step::End) => ImeFloatingCursor::End,
+            None => return,
+        };
+        self.emit_window_event(WindowEvent::ImeFloatingCursor(event));
     }
 
     fn emit_preedit(&self) {

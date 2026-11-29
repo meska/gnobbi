@@ -115,11 +115,14 @@ impl ImeDocument {
     }
 
     /// Move the selection inside the marked text. Anything else would need the app's own text.
-    pub fn select(&mut self, (location, length): (usize, usize)) {
+    /// Returns whether the selection changed, so the app can be told (`Ime::Preedit`).
+    pub fn select(&mut self, (location, length): (usize, usize)) -> bool {
         let caret = self.caret();
         if !self.marked.is_empty() && location >= caret && location + length <= self.end() {
-            self.marked_selection = (location - caret, length);
+            let selection = (location - caret, length);
+            return std::mem::replace(&mut self.marked_selection, selection) != selection;
         }
+        false
     }
 
     /// The known text (typed, then marked) in `range`, with the range it actually covers.
@@ -248,6 +251,17 @@ mod tests {
         // A range starting inside the surrogate pair takes the whole character.
         assert_eq!(document.replace((2, 2)), Some("😀b".len()));
         assert_eq!(document.caret(), 1);
+    }
+
+    #[test]
+    fn select_reports_only_changes_inside_the_marked_text() {
+        let mut document = typed("ab");
+        document.set_marked("xyz".into(), (0, 0));
+        assert!(document.select((3, 1)), "moved by UIKit");
+        assert_eq!(document.selected_range(), (3, 1));
+        assert!(!document.select((3, 1)), "same selection: nothing to tell the app");
+        assert!(!document.select((0, 1)), "outside the marked text: ignored");
+        assert_eq!(document.selected_range(), (3, 1));
     }
 
     #[test]

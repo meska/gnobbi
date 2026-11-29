@@ -2238,6 +2238,12 @@ impl State {
                 }
             }
 
+            // winit's iOS floating cursor (space-bar trackpad): not yet mapped to an egui event.
+            WindowEvent::ImeFloatingCursor(_) => EventResponse {
+                repaint: false,
+                consumed: false,
+            },
+
             WindowEvent::ImeResetCompleted { .. } => {
                 let forwarded = self.ime_reset.on_event(
                     window.id(),
@@ -5181,6 +5187,7 @@ pub fn short_window_event_description(event: &winit::event::WindowEvent) -> &'st
         WindowEvent::ModifiersChanged { .. } => "WindowEvent::ModifiersChanged",
         WindowEvent::Ime { .. } => "WindowEvent::Ime",
         WindowEvent::ImeResetCompleted { .. } => "WindowEvent::ImeResetCompleted",
+        WindowEvent::ImeFloatingCursor { .. } => "WindowEvent::ImeFloatingCursor",
         WindowEvent::CursorMoved { .. } => "WindowEvent::CursorMoved",
         WindowEvent::CursorEntered { .. } => "WindowEvent::CursorEntered",
         WindowEvent::CursorLeft { .. } => "WindowEvent::CursorLeft",

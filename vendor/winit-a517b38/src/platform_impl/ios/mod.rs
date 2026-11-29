@@ -4,6 +4,7 @@ mod app_state;
 mod event_loop;
 mod ime;
 mod ime_document;
+mod ime_floating_cursor;
 mod ime_traits;
 mod image_insertion;
 mod image_source;

@@ -238,6 +238,18 @@ pub enum WindowEvent {
     /// preedit was visible, but not for unsupported, disallowed or failed resets.
     ImeResetCompleted { request_id: u64 },
 
+    /// The keyboard's floating cursor (space-bar trackpad) began, moved or ended.
+    ///
+    /// winit doesn't see the app's text: the app maps the point to a character and places its
+    /// caret there. Positions are in the window's physical coordinates.
+    ///
+    /// ## Platform-specific
+    ///
+    /// - **iOS:** `beginFloatingCursorAtPoint:` / `updateFloatingCursorAtPoint:` /
+    ///   `endFloatingCursor` of `UITextInput`. Only sent while the IME is allowed.
+    /// - **Others:** Unsupported.
+    ImeFloatingCursor(ImeFloatingCursor),
+
     /// The cursor has moved on the window.
     ///
     /// ## Platform-specific
@@ -808,6 +820,14 @@ pub enum Ime {
     /// also stop issuing IME related requests like [`Window::set_ime_cursor_area`] and clear
     /// pending preedit text.
     Disabled,
+}
+
+/// A step of the keyboard's floating cursor, see [`WindowEvent::ImeFloatingCursor`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ImeFloatingCursor {
+    Begin(PhysicalPosition<f64>),
+    Update(PhysicalPosition<f64>),
+    End,
 }
 
 /// Describes touch-screen input state.
