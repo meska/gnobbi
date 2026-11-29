@@ -3629,6 +3629,7 @@ dependencies = [
  "eframe",
  "egui_system_font_provider",
  "embed-resource",
+ "emojis",
  "image",
  "jni 0.22.4",
  "libc",

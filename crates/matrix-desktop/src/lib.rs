@@ -118,6 +118,7 @@ pub use history::{
     DemoEvent, DemoHistory, DemoSendState, StampMark, bubble_stamp, stamp_mark, debug_room_line, opens_message_menu,
 };
 pub mod big_emoji;
+pub mod emoji_catalog;
 pub mod row_text;
 pub mod time_fmt;
 pub mod poll_text;
