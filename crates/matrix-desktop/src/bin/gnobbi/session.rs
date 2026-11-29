@@ -363,6 +363,9 @@ pub struct Session {
     /// Our own typing notices, and who types where (for the room line and the chat list).
     typing_sender: matrix_desktop::typing::Sender,
     pub typers: matrix_desktop::typing::Typers,
+    /// DM peers' presence; `presence_shared` is what we published.
+    pub presence: Presences,
+    presence_shared: Option<bool>,
     /// Member whose card is open and what the engine answered about them.
     pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
@@ -593,6 +596,8 @@ impl Session {
             op_queue: Vec::new(),
             typing_sender: Default::default(),
             typers: Default::default(),
+            presence: Default::default(),
+            presence_shared: None,
             space_placed: None,
             profile: None,
             rights: None,
@@ -828,6 +833,7 @@ impl Session {
         if let Some(left) = self.typing_sender.wake(now) {
             ctx.request_repaint_after(left);
         }
+        changed |= self.drive_presence(ctx, now);
         // The debounced receipt wakes the app once when it falls due (no frame is otherwise asked for).
         if self.read_dirty && let Some(left) = self.read_after.and_then(|at| at.checked_duration_since(std::time::Instant::now())) {
             ctx.request_repaint_after(left);
@@ -1579,6 +1585,39 @@ impl Session {
         }
     }
 
+    /// Publishes our presence when the option changes and asks for the DM peers' one, a single read at a time (the selected chat first).
+    /// shortcut: every DM peer is polled each `PRESENCE_EVERY`, fine for a few dozen chats; upgrade to visible rows only if lists grow.
+    fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
+        const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+        let mut changed = false;
+        if self.presence_shared != Some(self.reading.2) {
+            self.presence_shared = Some(self.reading.2);
+            self.op_queue.push(OperationCommand::PublishPresence { share_online: self.reading.2 });
+            changed = true;
+        }
+        let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });
+        if !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
+            let selected = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
+            let stale = |u: &&str| self.presence.get(*u).is_none_or(|(at, _)| now.duration_since(*at) >= PRESENCE_EVERY);
+            let user = selected.into_iter().chain(self.sidebar.rooms().iter().filter_map(|r| r.info.dm_user_id.as_deref())).find(stale).map(str::to_owned);
+            if let Some(user) = user {
+                self.presence.insert(user.clone(), (now, None));
+                self.op_queue.push(OperationCommand::ReadPresence { user });
+            }
+        }
+        ctx.request_repaint_after(PRESENCE_EVERY);
+        changed
+    }
+
+    /// Second line of the room header: who is typing, else a DM peer's «online» / «last seen»; None = nothing.
+    pub fn header_status(&self) -> Option<String> {
+        let room = self.sidebar.selected()?;
+        self.typers.line(&room.scope).or_else(|| {
+            let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
+            matrix_desktop::time_fmt::presence_line(*presence)
+        })
+    }
+
     /// Hands the next command to the engine; a full route keeps it for the next turn.
     fn send_next_command(&mut self) {
         if self.op_pending.is_none() && !self.op_queue.is_empty() {
@@ -1956,6 +1995,10 @@ impl Session {
                 changed = true;
             }
             return changed;
+        }
+        if let OperationResult::PresenceRead { user, presence } = &result {
+            self.presence.insert(user.clone(), (std::time::Instant::now(), *presence));
+            return true;
         }
         if let OperationResult::ReadMarkers { scope, markers } = result {
             self.unread_markers(&scope, markers);
@@ -3219,6 +3262,14 @@ fn profile_mention_preserves_draft_and_user() {
     assert_eq!(draft, "Ciao @Àlice ");
     assert_eq!(mentions[0].user_id, "@alice:example.org");
     assert_eq!(mentions[0].label, "@Àlice");
+}
+
+/// DM peers' presence: when it was asked and what the server said (None = nothing to show).
+pub type Presences = std::collections::HashMap<String, (std::time::Instant, Option<matrix_engine::presence::Presence>)>;
+
+/// The peer is online right now (a dot on the avatar); a free function so the list can borrow the field next to the sidebar.
+pub fn is_online(presence: &Presences, user: Option<&str>) -> bool {
+    user.and_then(|u| presence.get(u)).is_some_and(|(_, p)| *p == Some(matrix_engine::presence::Presence::Online))
 }
 
 /// Room-directory answers name their term (engine `SearchState`): one for a term no longer typed is stale.

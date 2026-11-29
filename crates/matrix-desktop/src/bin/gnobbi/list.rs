@@ -171,9 +171,12 @@ pub fn badge(ui: &egui::Ui, center: egui::Pos2, n: u64, t: &DesignTokens) -> egu
     r
 }
 
+/// Presence dot of a direct chat.
+const ONLINE: u32 = 0x3fb950;
+
 /// The look of one room row (avatar, name, stamp, preview, badge, mark), the same in a single account's list and in the merged one;
 /// `account` adds the small picture of the account over the room avatar (merged list with more than one account).
-fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &matrix_desktop::SidebarRoom, mark_id: egui::Id, avatars: &crate::avatar::Avatars, selected: bool, account: Option<&AccountMark>, t: &DesignTokens) {
+fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &matrix_desktop::SidebarRoom, mark_id: egui::Id, avatars: &crate::avatar::Avatars, selected: bool, account: Option<&AccountMark>, live: (Option<String>, bool), t: &DesignTokens) {
     let row_color = if selected { rgb(t.selected) } else if crate::touch_list::pressed(ui, resp) { rgb(t.input) } else { crate::list_fill(t) };
     if selected || crate::touch_list::pressed(ui, resp) {
         ui.painter().rect_filled(rect, 0., row_color);
@@ -182,6 +185,12 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
     let (flip, place) = (|p: egui::Pos2| crate::dir::flip_pos(rect, p), |p: egui::Pos2, g: &egui::Galley| crate::dir::place(rect, p, g.size().x));
     let c = flip(egui::pos2(rect.left() + 36., rect.center().y));
     crate::avatar::paint(ui, c, 40., rgb(room.color), &crate::avatar::lookup(avatars, room.info.avatar.as_deref()), &room.initials, 15., rgb(t.avatar_text));
+    if live.1 {
+        // The same ring as the account mark keeps the dot apart from the picture.
+        let o = flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.));
+        ui.painter().circle_filled(o, 7., row_color);
+        ui.painter().circle_filled(o, 5., rgb(ONLINE));
+    }
     if let Some(m) = account {
         // A ring in the list colour keeps the small picture apart from the room's.
         let o = flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.));
@@ -200,8 +209,9 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
     let row_mark = mark(room.pinned(), room.low_priority());
     let said = matrix_desktop::row_text::engine_placeholder(&room.preview);
     let said = if room.info.forwarded { format!("{} · {said}", i18n::t("Forwarded")) } else { said.to_owned() };
-    let preview = one_line(ui, &said, 13., rgb(t.secondary), (rect.right() - 12. - text_left - right_reserved(room.unread > 0, row_mark)).max(20.));
-    ui.painter().galley(place(egui::pos2(text_left, rect.top() + 29.), &preview), preview, rgb(t.secondary));
+    let (said, said_color) = match &live.0 { Some(typing) => (typing.as_str(), rgb(t.accent)), None => (said.as_str(), rgb(t.secondary)) };
+    let preview = one_line(ui, said, 13., said_color, (rect.right() - 12. - text_left - right_reserved(room.unread > 0, row_mark)).max(20.));
+    ui.painter().galley(place(egui::pos2(text_left, rect.top() + 29.), &preview), preview, said_color);
     let mut mark_right = rect.right() - 12.;
     if room.unread > 0 {
         let b = badge(ui, flip(egui::pos2(rect.right() - 24., rect.top() + 38.)), room.unread, t);
@@ -394,7 +404,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             let mark = AccountMark { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() };
             let spoken = format!("{}, {}", room.name, mark.name);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
-            paint_row(ui, rect, &resp, room, egui::Id::new(("row-mark", slot, i)), &owner.avatars, slot == 0 && shown.as_ref() == Some(&room.scope), matrix_desktop::shows_account_mark(slot).then_some(&mark), t);
+            paint_row(ui, rect, &resp, room, egui::Id::new(("row-mark", slot, i)), &owner.avatars, slot == 0 && shown.as_ref() == Some(&room.scope), matrix_desktop::shows_account_mark(slot).then_some(&mark), (owner.typers.line(&room.scope), crate::session::is_online(&owner.presence, room.info.dm_user_id.as_deref())), t);
             dim_leaving(ui, rect, owner.sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {
@@ -445,7 +455,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             let room = &sidebar.rooms()[index];
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
             let resp = crate::metrics::clickable(resp);
-            paint_row(ui, rect, &resp, room, egui::Id::new(("row-mark", index)), &session.avatars, selected.as_ref() == Some(&room.scope), None, t);
+            paint_row(ui, rect, &resp, room, egui::Id::new(("row-mark", index)), &session.avatars, selected.as_ref() == Some(&room.scope), None, (session.typers.line(&room.scope), crate::session::is_online(&session.presence, room.info.dm_user_id.as_deref())), t);
             dim_leaving(ui, rect, sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {

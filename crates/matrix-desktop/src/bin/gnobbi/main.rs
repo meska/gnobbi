@@ -1679,6 +1679,7 @@ impl App {
         let has_room = self.session.as_ref().is_some_and(|s| s.messages.is_some());
         let (info_on, search_on) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
         let title = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| r.name.clone()));
+        let status = self.session.as_ref().and_then(|s| s.header_status());
         let badge = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| (r.initials.clone(), r.color)));
         let head_pic = self.session.as_ref().map(|s| avatar::lookup(&s.avatars, s.sidebar.selected().and_then(|r| r.info.avatar.as_deref())));
         // A phone turned on its side with the keyboard up: the header would take what is left of the height (the composer needs it).
@@ -1713,7 +1714,12 @@ impl App {
                     }
                     // Last, so the title gets what the buttons leave and is cut with an ellipsis instead of running under them.
                     ui.with_layout(dir::row(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(crate::list::clean_single_line(title.as_deref().unwrap_or(state))).truncate());
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(crate::list::clean_single_line(title.as_deref().unwrap_or(state))).truncate());
+                            if let Some(status) = &status {
+                                ui.add(egui::Label::new(egui::RichText::new(status).size(12.).color(rgb(t.secondary))).truncate());
+                            }
+                        });
                     });
                 });
             });
