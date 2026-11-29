@@ -1030,6 +1030,45 @@ mod tests {
         assert!(ed.open && ed.error.is_some() && !ed.busy());
     }
 
+    #[test]
+    fn gnome_render_is_a_square_of_real_pixels_and_deterministic() {
+        for female in [false, true] {
+            let a = matrix_desktop::gnome::render_gnome("seed-a", female, OUT_SIDE).unwrap();
+            assert_eq!(a.dimensions(), (OUT_SIDE, OUT_SIDE));
+            let opaque = a.pixels().filter(|p| p.0[3] > 0).count();
+            assert!(opaque * 4 > (OUT_SIDE * OUT_SIDE) as usize, "only {opaque} visible pixels");
+            assert!(a.pixels().map(|p| p.0).collect::<std::collections::HashSet<_>>().len() > 1);
+            assert_eq!(a.as_raw(), matrix_desktop::gnome::render_gnome("seed-a", female, OUT_SIDE).unwrap().as_raw());
+        }
+    }
+
+    #[test]
+    fn avatar_gnome_seed_is_stable_per_id_and_counter() {
+        assert_eq!(gnome_seed("@a:x.org", 3), gnome_seed("@a:x.org", 3));
+        let svg = |c| matrix_desktop::gnome::gnome_svg(&gnome_seed("@a:x.org", c), false);
+        assert_eq!(svg(2), svg(2));
+        let distinct: std::collections::HashSet<_> = (0..10).map(svg).collect();
+        assert!(distinct.len() >= 8, "only {} different gnomes in 10 counters", distinct.len());
+    }
+
+    /// The real «Genera gnomo» path (from_gnome) ends by itself: no socket, no server, no env var is needed.
+    #[test]
+    fn avatar_from_gnome_works_offline() {
+        let ctx = crate::icons::test_context();
+        let out = std::env::temp_dir().join(format!("gnome-offline-{}.png", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let mut ed = Editor::from_gnome("@offline:example.org", 0, true, out.clone(), &ctx);
+        let mut done = None;
+        for _ in 0..1000 {
+            ctx.run_ui(Default::default(), |ui| done = done.take().or(ed.show(ui.ctx(), &matrix_desktop::LIGHT))).textures_delta.clear();
+            if done.is_some() || ed.open { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(done.is_some() && !ed.open && ed.error.is_none(), "gnome not drawn locally (open={}, error={:?})", ed.open, ed.error);
+        assert_eq!(image::open(&out).unwrap().to_rgba8().dimensions(), (OUT_SIDE, OUT_SIDE));
+        let _ = std::fs::remove_file(&out);
+    }
+
     /// Headless egui with forced touch: real touch and pointer events, positions read from the accessibility tree.
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, TouchDeviceId, TouchId, TouchPhase};
     use std::collections::HashMap;
