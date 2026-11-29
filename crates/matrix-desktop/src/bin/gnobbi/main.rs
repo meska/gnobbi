@@ -25,6 +25,7 @@ mod customize;
 mod devices;
 mod dir;
 mod explore;
+mod emoji_picker;
 mod forward_picker;
 mod pinned;
 #[cfg(target_os = "linux")]
@@ -927,6 +928,8 @@ impl eframe::App for App {
         link_card::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         verify::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        emoji_picker::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
