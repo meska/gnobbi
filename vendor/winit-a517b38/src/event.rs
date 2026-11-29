@@ -825,8 +825,11 @@ pub enum Ime {
 /// A step of the keyboard's floating cursor, see [`WindowEvent::ImeFloatingCursor`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ImeFloatingCursor {
+    /// The gesture starts at this point (physical, window coordinates).
     Begin(PhysicalPosition<f64>),
+    /// The finger moved to this point.
     Update(PhysicalPosition<f64>),
+    /// The finger was released.
     End,
 }
 

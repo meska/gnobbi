@@ -951,7 +951,11 @@ declare_class!(
 
         #[method(beginFloatingCursorAtPoint:)]
         unsafe fn begin_floating_cursor(&self, point: CGPoint) {
-            let step = self.ivars().floating_cursor.borrow_mut().begin(point.x, point.y);
+            let allowed = self.ivars().ime_allowed.get();
+            let step = self.ivars().floating_cursor.borrow_mut().begin(point.x, point.y, allowed);
+            if step.is_some() {
+                nslog(&format!("gnobbi floating cursor begin: {:.1},{:.1}", point.x, point.y));
+            }
             self.emit_floating_cursor(step);
         }
 
@@ -964,6 +968,9 @@ declare_class!(
         #[method(endFloatingCursor)]
         unsafe fn end_floating_cursor(&self) {
             let step = self.ivars().floating_cursor.borrow_mut().end();
+            if step.is_some() {
+                nslog("gnobbi floating cursor end");
+            }
             self.emit_floating_cursor(step);
         }
 
@@ -1681,9 +1688,6 @@ impl WinitView {
     }
 
     fn emit_floating_cursor(&self, step: Option<Step>) {
-        if !self.ivars().ime_allowed.get() {
-            return;
-        }
         let scale = self.contentScaleFactor() as f64;
         let physical = |x: f64, y: f64| PhysicalPosition::new(x * scale, y * scale);
         let event = match step {

@@ -5,16 +5,16 @@ use epaint::text::{Galley, LayoutJob, TextWrapMode, cursor::CCursor};
 
 use crate::{
     Align, Align2, AsIdSalt, AtomExt as _, AtomKind, Atoms, Color32, Context, CursorIcon, Event,
-    EventFilter, FontSelection, Frame, IMEPurpose, Id, IdSalt, ImeEvent, IntoAtoms,
+    EventFilter, FloatingCursor, FontSelection, Frame, IMEPurpose, Id, IdSalt, ImeEvent, IntoAtoms,
     IntoSizedResult, Key, KeyboardShortcut, Margin, Modifiers, NumExt as _, Response, Sense,
-    SizedAtomKind, TextBuffer, TextStyle, Ui, Vec2, Widget, WidgetAtom, WidgetInfo,
+    SizedAtomKind, Stroke, TextBuffer, TextStyle, Ui, Vec2, Widget, WidgetAtom, WidgetInfo,
     WidgetWithState,
     class::{ClassName, Classes, HasClasses},
     epaint,
     os::OperatingSystem,
     output::OutputEvent,
     response,
-    text_edit::state::TextEditCursorPurpose,
+    text_edit::state::{FloatingCursorGesture, TextEditCursorPurpose},
     text_selection::{
         self, CCursorRange, text_cursor_state::cursor_rect, visuals::paint_text_selection,
     },
@@ -666,6 +666,7 @@ impl<'t> TextEdit<'t> {
             ui.ctx().cumulative_pass_nr(),
         );
         if !owns_ime_events {
+            state.floating_cursor = None;
             state.cursor_purpose = TextEditCursorPurpose::Selection;
             if !state.cursor.is_empty() {
                 state.cursor.set_char_range(
@@ -1096,12 +1097,25 @@ impl<'t> TextEdit<'t> {
                         };
                         match cursor_purpose {
                             TextEditCursorPurpose::Selection => {
+                                // Dim the real caret while the floating one is shown.
+                                let mut caret_painter = painter.clone();
+                                if state.floating_cursor.is_some() {
+                                    caret_painter.multiply_opacity(0.3);
+                                }
                                 text_selection::visuals::paint_text_cursor(
                                     ui,
-                                    &painter,
+                                    &caret_painter,
                                     primary_cursor_rect,
                                     time_since_last_interaction,
                                 );
+                                if let Some(g) = &state.floating_cursor {
+                                    let rect = cursor_rect(&galley, &g.target, row_height)
+                                        .translate(galley_pos.to_vec2() - vec2(galley.rect.left(), 0.0));
+                                    painter.line_segment(
+                                        [rect.center_top(), rect.center_bottom()],
+                                        Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                                    );
+                                }
                             }
                             TextEditCursorPurpose::ImeComposition { active_range, .. } => {
                                 text_selection::visuals::paint_ime_preedit_text_visuals(
@@ -1283,6 +1297,38 @@ struct EventsOptions {
 }
 
 /// Check for (keyboard) events to edit the cursor and/or text.
+/// One step of the floating-cursor gesture; `End` returns the character to place the caret on.
+///
+/// Maps by displacement, not by absolute point: UIKit's point isn't anchored to our text, so the
+/// caret at `Begin` plus the finger's movement since then is looked up in the galley.
+fn floating_cursor_step(
+    gesture: &mut Option<FloatingCursorGesture>,
+    step: FloatingCursor,
+    galley: &Galley,
+    cursor_range: &CCursorRange,
+) -> Option<CCursor> {
+    match step {
+        FloatingCursor::Begin(begin) => {
+            *gesture = Some(FloatingCursorGesture {
+                caret: galley.pos_from_cursor(cursor_range.primary).center(),
+                begin,
+                target: cursor_range.primary,
+            });
+            None
+        }
+        FloatingCursor::Update(p) => {
+            if let Some(g) = gesture {
+                let pos = galley.rect.clamp(g.caret + (p - g.begin));
+                g.target = galley.cursor_from_pos(pos.to_vec2());
+            }
+            None
+        }
+        FloatingCursor::End => gesture
+            .take()
+            .map(|g| CCursor::new(g.target.index.min(galley.end().index))),
+    }
+}
+
 fn events(
     ui: &crate::Ui,
     state: &mut TextEditState,
@@ -1336,6 +1382,18 @@ fn events(
     }
 
     for event in &events {
+        // Gnobbi: iOS floating cursor (space-bar trackpad); only the focused editor gets here.
+        if let Event::FloatingCursor(step) = event {
+            if let Some(ccursor) =
+                floating_cursor_step(&mut state.floating_cursor, *step, galley, &cursor_range)
+            {
+                cursor_range = CCursorRange::one(ccursor);
+                state.cursor_purpose = TextEditCursorPurpose::Selection;
+                state.note_ime_application_change(frame_nr);
+            }
+            continue;
+        }
+
         // Set only by IME mutations that can change committed text. The matching `after`
         // snapshot is captured after the mutation has been applied. Pre-edit changes never
         // produce a receipt, so a composition and a pre-edit clear cannot poison the cause.

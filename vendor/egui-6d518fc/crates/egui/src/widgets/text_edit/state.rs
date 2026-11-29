@@ -6,10 +6,19 @@ use epaint::text::cursor::CCursor;
 use crate::mutex::Mutex;
 
 use crate::{
-    Context, IMEPurpose, Id, Vec2,
+    Context, IMEPurpose, Id, Pos2, Vec2,
     output::{IMESurroundingText, ImeChangeCause},
     text_selection::{CCursorRange, TextCursorState},
 };
+
+/// Anchor of a floating-cursor gesture: the caret (galley coordinates) and the touch point at
+/// `Begin`, and the character the caret would land on now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FloatingCursorGesture {
+    pub caret: Pos2,
+    pub begin: Pos2,
+    pub target: CCursor,
+}
 
 pub type TextEditUndoer = crate::util::undoer::Undoer<(CCursorRange, String)>;
 
@@ -40,6 +49,10 @@ pub type TextEditUndoer = crate::util::undoer::Undoer<(CCursorRange, String)>;
 pub struct TextEditState {
     /// Controls the text selection.
     pub cursor: TextCursorState,
+
+    /// Floating-cursor gesture in progress (iOS space-bar trackpad). Never persisted.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) floating_cursor: Option<FloatingCursorGesture>,
 
     /// The purpose of the cursor.
     #[cfg_attr(feature = "serde", serde(skip))]

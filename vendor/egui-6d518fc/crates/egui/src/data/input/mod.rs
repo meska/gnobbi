@@ -18,7 +18,7 @@ mod viewport_info;
 
 pub use self::{
     dropped_file::{DroppedFile, DroppedFileHandle},
-    event::Event,
+    event::{Event, FloatingCursor},
     event_filter::EventFilter,
     hovered_file::HoveredFile,
     ime_event::ImeEvent,

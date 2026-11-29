@@ -18,8 +18,10 @@ pub(super) struct FloatingCursor {
 }
 
 impl FloatingCursor {
-    pub fn begin(&mut self, x: f64, y: f64) -> Option<Step> {
-        (x.is_finite() && y.is_finite()).then(|| {
+    /// Only a gesture can be refused for a disabled IME, here: once begun, `update`/`end` always
+    /// pass, so the app never misses the `End` if the IME is disabled mid-gesture.
+    pub fn begin(&mut self, x: f64, y: f64, ime_allowed: bool) -> Option<Step> {
+        (ime_allowed && x.is_finite() && y.is_finite()).then(|| {
             self.active = true;
             Step::Begin(x, y)
         })
@@ -42,7 +44,7 @@ mod tests {
     #[test]
     fn a_gesture_is_begin_updates_end() {
         let mut cursor = FloatingCursor::default();
-        assert_eq!(cursor.begin(1.0, 2.0), Some(Step::Begin(1.0, 2.0)));
+        assert_eq!(cursor.begin(1.0, 2.0, true), Some(Step::Begin(1.0, 2.0)));
         assert_eq!(cursor.update(5.0, 2.0), Some(Step::Update(5.0, 2.0)));
         assert_eq!(cursor.end(), Some(Step::End));
     }
@@ -50,7 +52,7 @@ mod tests {
     #[test]
     fn nothing_is_left_pending_after_end() {
         let mut cursor = FloatingCursor::default();
-        cursor.begin(0.0, 0.0);
+        cursor.begin(0.0, 0.0, true);
         cursor.end();
         assert_eq!(cursor.update(3.0, 3.0), None);
         assert_eq!(cursor.end(), None);
@@ -61,9 +63,26 @@ mod tests {
         let mut cursor = FloatingCursor::default();
         assert_eq!(cursor.update(1.0, 1.0), None);
         assert_eq!(cursor.end(), None);
-        assert_eq!(cursor.begin(f64::NAN, 0.0), None);
+        assert_eq!(cursor.begin(f64::NAN, 0.0, true), None);
         assert_eq!(cursor.update(1.0, 1.0), None);
-        cursor.begin(0.0, 0.0);
+        cursor.begin(0.0, 0.0, true);
         assert_eq!(cursor.update(f64::INFINITY, 0.0), None);
+    }
+
+    #[test]
+    fn a_disabled_ime_refuses_begin_only() {
+        let mut cursor = FloatingCursor::default();
+        assert_eq!(cursor.begin(1.0, 1.0, false), None);
+        assert_eq!(cursor.update(2.0, 1.0), None, "update without begin");
+        assert_eq!(cursor.end(), None);
+    }
+
+    #[test]
+    fn update_and_end_pass_when_the_ime_is_disabled_mid_gesture() {
+        let mut cursor = FloatingCursor::default();
+        cursor.begin(1.0, 1.0, true);
+        // The view's `ime_allowed` is not consulted any more: the gesture still ends.
+        assert_eq!(cursor.update(4.0, 1.0), Some(Step::Update(4.0, 1.0)));
+        assert_eq!(cursor.end(), Some(Step::End));
     }
 }

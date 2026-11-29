@@ -2238,11 +2238,25 @@ impl State {
                 }
             }
 
-            // winit's iOS floating cursor (space-bar trackpad): not yet mapped to an egui event.
-            WindowEvent::ImeFloatingCursor(_) => EventResponse {
-                repaint: false,
-                consumed: false,
-            },
+            // winit's iOS floating cursor (space-bar trackpad): physical -> logical points.
+            WindowEvent::ImeFloatingCursor(step) => {
+                use winit::event::ImeFloatingCursor as Step;
+                let ppp = pixels_per_point(&self.egui_ctx, window);
+                let point = |p: &winit::dpi::PhysicalPosition<f64>| {
+                    egui::pos2(p.x as f32 / ppp, p.y as f32 / ppp)
+                };
+                self.egui_input
+                    .events
+                    .push(egui::Event::FloatingCursor(match step {
+                        Step::Begin(p) => egui::FloatingCursor::Begin(point(p)),
+                        Step::Update(p) => egui::FloatingCursor::Update(point(p)),
+                        Step::End => egui::FloatingCursor::End,
+                    }));
+                EventResponse {
+                    repaint: true,
+                    consumed: true,
+                }
+            }
 
             WindowEvent::ImeResetCompleted { .. } => {
                 let forwarded = self.ime_reset.on_event(
