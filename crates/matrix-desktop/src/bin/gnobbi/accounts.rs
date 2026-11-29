@@ -54,6 +54,15 @@ impl Form {
     #[cfg(debug_assertions)]
     pub fn demo(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         if let (None, Ok(path)) = (&self.editor, matrix_desktop::hooks::var("GNOBBI_EGUI_PHOTO")) {
+            // GNOBBI_EGUI_PHOTO=gnome:<seed> | gnome-f:<seed> shows that gnome's real render in the retouch window.
+            let path = match path.split_once(':') {
+                Some((kind @ ("gnome" | "gnome-f"), seed)) => {
+                    let png = std::env::temp_dir().join("gnobbi-demo-gnome.png");
+                    let _ = matrix_desktop::gnome::render_gnome(seed, kind == "gnome-f", 512).map(|i| i.save(&png));
+                    png.to_string_lossy().into_owned()
+                }
+                _ => path,
+            };
             self.pick(path.into(), &std::env::temp_dir(), ctx);
         }
         if let Some(e) = &mut self.editor {
