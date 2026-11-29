@@ -5,7 +5,7 @@ use matrix_engine::history::{HistoryEvent, HistorySender, ThreadInfo};
 fn root(replies: Option<u32>, latest: &str) -> HistoryEvent {
     HistoryEvent {
         forwarded: false,
-        poll: None,
+        poll: None, location: None,
         redacted: false,
         event_id: EventId::new("$root"),
         body: "radice".into(),

@@ -24,7 +24,7 @@ fn request(n: usize, attachment: bool) -> SendRequest {
         transaction_id: TransactionId::new(format!("t{n}")),
         body: String::new(),
         attachment: attachment.then(|| Attachment { filename: "a.png".into(), data: vec![1, 2, 3], ..Default::default() }),
-        poll: None,
+        poll: None, 
         mentions: Vec::new(),
     }
 }

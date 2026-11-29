@@ -98,7 +98,7 @@ impl RoomListWorker {
         let (operation_commands, mut operations) =
             crate::bounded_writes::<crate::operations::OperationCommand>(
                 std::num::NonZeroUsize::new(8).unwrap(),
-                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. }),
+                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. } | crate::operations::OperationCommand::SendLocation { .. }),
             );
         let (mut operation_results, operation_events) =
             crate::bounded(std::num::NonZeroUsize::new(8).unwrap());
@@ -970,6 +970,10 @@ impl RoomListWorker {
                                 OperationCommand::SendSticker { scope, sticker } => {
                                     let result = crate::stickers::send(&operation_client, account, &scope, &sticker).await;
                                     OperationResult::StickerSent { scope, result }
+                                }
+                                OperationCommand::SendLocation { scope, fix } => {
+                                    let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix).await;
+                                    OperationResult::LocationSent { scope, result }
                                 }
                                 OperationCommand::StickerEdit { edit } => {
                                     // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait; the edits wait for each other.
@@ -2261,6 +2265,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         let (mut video, mut audio, mut styles, mut attachment_name, mut attachment_size) = (None, None, Vec::new(), None, None);
         let mut mentions = Vec::new();
         let mut poll = None;
+        let mut location = None;
         let mut media = None;
         // The sender's own content: the typed one has lost the forward mark and its true text.
         let own = matches!(content.kind, MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_)).then(|| own_content(event)).flatten();
@@ -2311,7 +2316,18 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
                     message_rich(room, msgtype, at_room).await
                 };
                 (styles, mentions) = (spans, pills);
-                body
+                // A location that parses is drawn as a map: its body is only the place's name. One that does not keeps the body as text.
+                match msgtype {
+                    MessageType::Location(l) => match place(&l.geo_uri, &l.body) {
+                        Some((fix, name)) => {
+                            location = Some(fix);
+                            name
+                        }
+                        None if l.body.trim().is_empty() => body,
+                        None => l.body.clone(),
+                    },
+                    _ => body,
+                }
             }
             // Shown as an inline image; the alt text stays in the accessible label, never as caption.
             MsgLikeKind::Sticker(sticker) => {
@@ -2367,6 +2383,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             attachment_size,
             poll,
             forwarded,
+            location,
         });
     }
     out
@@ -2690,7 +2707,7 @@ async fn status_row(
     let for_me = matches!(status, Status::Invited) && shown.id == room.own_user_id().as_str();
     Some(crate::history::HistoryEvent {
         forwarded: false,
-        poll: None,
+        poll: None, location: None,
         event_id: matrix_domain::EventId::new(id.as_str()),
         body: String::new(),
         outgoing: false,
@@ -3046,6 +3063,15 @@ async fn message_rich(
     (label, Vec::new(), pills)
 }
 
+/// The point of an `m.location` and its name: the body unless it only repeats the coordinates or the `geo:` URI
+/// (clients that send no description put one of those there). None when the `geo_uri` is not a valid point.
+pub(crate) fn place(geo_uri: &str, body: &str) -> Option<(matrix_domain::Fix, String)> {
+    let fix = matrix_domain::Fix::parse(geo_uri)?;
+    let body = body.trim();
+    let bare = body.is_empty() || body == fix.body() || body.contains(geo_uri.trim()) || body.to_ascii_lowercase().starts_with("geo:");
+    Some((fix, if bare { String::new() } else { body.to_owned() }))
+}
+
 /// Kind and label of an attachment message; None for every other msgtype.
 fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
     use crate::history::{Media, MediaKind};
@@ -3286,5 +3312,26 @@ mod reply_key_tests {
         assert_ne!(base, key(user_id!("@b:x"), room_id!("!r:x"), event_id!("$e")));
         assert_ne!(base, key(user_id!("@a:x"), room_id!("!s:x"), event_id!("$e")));
         assert_ne!(base, key(user_id!("@a:x"), room_id!("!r:x"), event_id!("$f")));
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::place;
+
+    #[test]
+    fn a_description_is_the_name_and_coordinates_are_not() {
+        let (fix, name) = place("geo:45.4642,9.19;u=12", "Duomo di Milano").unwrap();
+        assert_eq!((fix.lat, fix.lon, fix.accuracy, name.as_str()), (45.4642, 9.19, Some(12.), "Duomo di Milano"));
+        for echo in ["", "  ", "45.464200, 9.190000", "Geo URI: geo:45.4642,9.19", "geo:45.4642,9.19", "GEO:1,2"] {
+            assert_eq!(place("geo:45.4642,9.19", echo).unwrap().1, "", "{echo:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_point_is_none_and_never_panics() {
+        for bad in ["", "geo:", "geo:abc,def", "geo:91,0", "geo:0,181", "geo:1,2;crs=other", "https://x/1,2", "geo:1", "geo:NaN,1", "geo:1e3,1", "\u{0}\u{ffff}"] {
+            assert!(place(bad, "x").is_none(), "{bad:?}");
+        }
     }
 }

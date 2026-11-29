@@ -75,7 +75,7 @@ pub(crate) const DEVICE_NAME: &str = if cfg!(target_os = "macos") {
     "Gnobbi (Linux)"
 };
 
-pub(crate) fn secure_http_builder() -> reqwest::ClientBuilder {
+pub fn secure_http_builder() -> reqwest::ClientBuilder {
     let http = reqwest::Client::builder()
         // Plain HTTP is allowed only because `HomeserverUrl::parse` admits it for loopback hosts; every request goes to a validated homeserver URL.
         .redirect(reqwest::redirect::Policy::none())

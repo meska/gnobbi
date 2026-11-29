@@ -11,6 +11,11 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.database.Cursor;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -30,6 +35,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 public class MainActivity extends NativeActivity {
     /** True between onResume and onPause: after onPause no frame runs, so the engine's «room visible» flag would stay stale. */
@@ -102,6 +108,12 @@ public class MainActivity extends NativeActivity {
             Native.onMicPermission(results[0] == PackageManager.PERMISSION_GRANTED);
             return;
         }
+        if (code == LOCATION_PERMISSION) {
+            boolean granted = false;
+            for (int r : results) granted |= r == PackageManager.PERMISSION_GRANTED; // fine or approximate: either one reads a position
+            if (granted) readLocation(); else Native.onLocation(LOCATION_DENIED, 0, 0, -1);
+            return;
+        }
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) Native.onPermission();
         // Refusal needs no handling here: Notifier.show() re-checks the permission and drops the push silently.
     }
@@ -113,6 +125,94 @@ public class MainActivity extends NativeActivity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIC));
         return false;
+    }
+
+    private static final int LOCATION_PERMISSION = 3; // MIC is 2
+    private static final int LOCATION_DENIED = 1;
+    private static final int LOCATION_NONE = 2;
+    private static final long LOCATION_TIMEOUT_MS = 20_000;
+
+    /**
+     * Called by the engine over JNI: ONE position reading for «Location» in the attach sheet. The permission is asked here, at the
+     * moment of use (fine and approximate together, as Android 12+ requires); the answer is Native.onLocation, once. System
+     * LocationManager only, no Play Services.
+     */
+    public boolean requestLocation() {
+        runOnUiThread(() -> {
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) readLocation();
+            else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_PERMISSION);
+        });
+        return true;
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * The fused provider from Android 12 (it picks GPS or network by itself and answers indoors), else GPS when the precise
+     * permission is given, then the network provider: a provider that answers nothing hands over to the next one. One fix or a
+     * failure, never both.
+     */
+    private void readLocation() {
+        LocationManager manager = getSystemService(LocationManager.class);
+        List<String> providers = new ArrayList<>();
+        if (manager != null) {
+            if (Build.VERSION.SDK_INT >= 31 && manager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                providers.add(LocationManager.FUSED_PROVIDER);
+            } else {
+                if (granted(Manifest.permission.ACCESS_FINE_LOCATION) && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) providers.add(LocationManager.GPS_PROVIDER);
+                if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) providers.add(LocationManager.NETWORK_PROVIDER);
+            }
+        }
+        readFrom(manager, providers, 0);
+    }
+
+    private void readFrom(LocationManager manager, List<String> providers, int i) {
+        if (i >= providers.size()) {
+            Native.onLocation(LOCATION_NONE, 0, 0, -1);
+            return;
+        }
+        Consumer<Location> done = l -> {
+            if (l != null) deliver(l);
+            else readFrom(manager, providers, i + 1);
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                manager.getCurrentLocation(providers.get(i), null, getMainExecutor(), done); // null on its own timeout
+            } else {
+                readLocationLegacy(manager, providers.get(i), done);
+            }
+        } catch (SecurityException e) { // revoked between the check and the call
+            Native.onLocation(LOCATION_DENIED, 0, 0, -1);
+        }
+    }
+
+    /** minSdk 26: no getCurrentLocation; a single update with a timeout of our own. */
+    @SuppressWarnings("deprecation")
+    private static void readLocationLegacy(LocationManager manager, String provider, Consumer<Location> done) {
+        Handler handler = new Handler(Looper.getMainLooper());
+        LocationListener[] listener = new LocationListener[1];
+        Runnable timeout = () -> {
+            manager.removeUpdates(listener[0]);
+            done.accept(null);
+        };
+        listener[0] = new LocationListener() {
+            @Override public void onLocationChanged(Location l) {
+                handler.removeCallbacks(timeout);
+                done.accept(l);
+            }
+            @Override public void onStatusChanged(String p, int status, android.os.Bundle extras) {}
+            @Override public void onProviderEnabled(String p) {}
+            @Override public void onProviderDisabled(String p) {}
+        };
+        manager.requestSingleUpdate(provider, listener[0], Looper.getMainLooper());
+        handler.postDelayed(timeout, LOCATION_TIMEOUT_MS);
+    }
+
+    private static void deliver(Location l) {
+        if (l == null) Native.onLocation(LOCATION_NONE, 0, 0, -1);
+        else Native.onLocation(0, l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : -1);
     }
 
     /** Called by the engine over JNI with the app theme: dark status/navigation icons on a light theme, light icons on a dark one. */
@@ -129,6 +229,18 @@ public class MainActivity extends NativeActivity {
                 d.setSystemUiVisibility(lightTheme ? d.getSystemUiVisibility() | mask : d.getSystemUiVisibility() & ~mask);
             }
         });
+    }
+
+    /** Called by the engine over JNI: a received location opens in the system maps app (a `geo:` intent with a pin on the point). */
+    public boolean openMap(double lat, double lon) {
+        try {
+            String point = String.format(Locale.ROOT, "%.6f,%.6f", lat, lon);
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + point + "?q=" + point)));
+            return true;
+        } catch (RuntimeException e) { // no app answers geo:
+            Log.w("Gnobbi", "open map failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     /** Called by the engine over JNI: the received file (with the attachment's name) goes to the system chooser. */

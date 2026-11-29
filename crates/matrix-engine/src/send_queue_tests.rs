@@ -9,7 +9,7 @@ fn queued(room: &str, id: &str, body: &str) -> crate::sending::SendRequest {
         },
         transaction_id: matrix_domain::TransactionId::new(id),
         body: body.into(),
-        attachment: None, poll: None,
+        attachment: None, poll: None, 
         mentions: Vec::new(),
     }
 }
@@ -239,6 +239,43 @@ fn disposable_send_queue_message_left_in_the_queue_restarts_at_relaunch() {
         let sent = sent_all(&mut results, &[id.as_str()], 30).await;
         assert_eq!(sent.len(), 1);
         assert_eq!(room_bodies(&config, &room).await, ["left behind"]);
+    });
+    worker.shutdown().unwrap();
+}
+
+/// Bodies of the `m.location` events the room still shows. A request that was already on the wire when the send was withdrawn
+/// still reaches the server, where the SDK redacts it at once: that event has no content left and is not counted.
+async fn room_locations(config: &serde_json::Value, room: &str) -> Vec<String> {
+    let messages = room_request(config, "alice", reqwest::Method::GET, &format!("rooms/{room}/messages?dir=f&limit=100"), serde_json::json!({})).await;
+    messages["chunk"].as_array().unwrap().iter().filter(|e| e["content"]["msgtype"] == "m.location")
+        .map(|e| e["content"]["body"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_location_not_confirmed_is_withdrawn_and_never_arrives() {
+    use crate::operations::{OperationCommand, OperationError, OperationResult};
+    let config = fixture();
+    let relay = Relay::start(&config);
+    let (mut worker, _events, room) = relayed_worker(&config, &relay);
+    let (mut commands, mut results) = worker.take_operation_route().unwrap();
+    let scope = matrix_domain::RoomScope { account_id: AccountId::new(22), room_id: matrix_domain::RoomId::new(room.as_str()) };
+    let fix = matrix_domain::Fix::new(45.4642, 9.19, Some(12.)).unwrap();
+    runtime().block_on(async {
+        // The network is gone: after the wait the user is told «not sent» ...
+        relay.go_offline();
+        assert!(commands.send(OperationCommand::SendLocation { scope: scope.clone(), fix }).await.is_ok());
+        let result = tokio::time::timeout(Duration::from_secs(30), results.recv()).await.expect("answer").expect("route open");
+        assert!(matches!(result, OperationResult::LocationSent { result: Err(OperationError::Transport), .. }));
+        // ... and when the network is back the position must not leave afterwards.
+        relay.go_online();
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(room_locations(&config, &room).await, Vec::<String>::new());
+        // The same send with the network present arrives, once.
+        assert!(commands.send(OperationCommand::SendLocation { scope, fix }).await.is_ok());
+        let result = tokio::time::timeout(Duration::from_secs(30), results.recv()).await.expect("answer").expect("route open");
+        assert!(matches!(result, OperationResult::LocationSent { result: Ok(()), .. }));
+        assert_eq!(room_locations(&config, &room).await, [fix.body()]);
     });
     worker.shutdown().unwrap();
 }

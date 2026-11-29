@@ -38,6 +38,7 @@ mod layout;
 mod link_card;
 mod list;
 mod loading;
+mod location;
 mod members;
 mod report;
 mod media_cards;
@@ -48,6 +49,8 @@ mod metrics;
 mod mobile;
 mod network;
 mod newchat;
+mod place;
+mod tiles;
 mod poll;
 mod rail;
 mod reactions;
@@ -1320,6 +1323,8 @@ impl App {
                     self.new_form.open_space(view == "space-public");
                 }
                 "poll" => s.poll_open = true,
+                "location" => location::seed(ctx, location::sample()),
+                "location-denied" => location::seed(ctx, location::Outcome::Denied),
                 // «reply»: the reply banner over the composer; «message-menu»: the menu of the last message.
                 "reply" | "message-menu" if s.target.is_none() && s.menu.is_none() => {
                     if let Some(id) = s.messages.as_ref().and_then(|m| m.events().last().map(|e| e.id.clone())) {
@@ -1706,6 +1711,9 @@ impl App {
         }));
         if single && let Some(error) = self.session.as_ref().and_then(|s| s.room_error.as_deref()) {
             egui::Panel::top("room-error").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| { ui.colored_label(rgb(t.error), error); }));
+        }
+        if single && self.session.as_ref().is_some_and(|s| s.location_pending) {
+            egui::Panel::top("location-pending").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| { ui.colored_label(rgb(t.secondary), i18n::t("Sending location…")); }));
         }
         }
     }
@@ -2204,6 +2212,11 @@ impl App {
             && s.poll_open
         {
             poll::show(ui.ctx(), s, &mut self.poll_form, t);
+        }
+        if let Some(s) = &mut self.session
+            && let Some(url) = location::show(ui.ctx(), s, t)
+        {
+            self.pending_web = Some(url);
         }
         if let Some(s) = &mut self.session
             && s.edit.is_some()

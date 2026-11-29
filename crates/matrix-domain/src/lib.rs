@@ -1,10 +1,12 @@
 //! UI-, transport- and SDK-independent domain contracts.
 
 pub mod design;
+mod geo;
 pub mod notifications;
 mod poll;
 pub mod role;
 pub mod space_order;
+pub use geo::Fix;
 pub use poll::{Poll, PollAnswer, PollDraft, PollDraftError};
 mod sender_label;
 mod timeline;

@@ -444,6 +444,8 @@ pub enum OperationCommand {
     StickerPacks { scope: RoomScope },
     /// Send an `m.sticker` with the pack's plain `url`; answered with `OperationResult::StickerSent`.
     SendSticker { scope: RoomScope, sticker: crate::stickers::Sticker },
+    /// Send an `m.location` (the SDK's `send_location`); answered with `OperationResult::LocationSent`.
+    SendLocation { scope: RoomScope, fix: matrix_domain::Fix },
     /// One change of the sticker packs; answered with `OperationResult::StickerEdited`.
     StickerEdit { edit: crate::stickers::PackEdit },
     /// A text into the thread: a plain thread message, or a reply to `reply_to` (a thread event).
@@ -476,6 +478,10 @@ pub enum OperationResult {
         result: Result<EventId, OperationError>,
     },
     StickerEdited {
+        result: Result<(), OperationError>,
+    },
+    LocationSent {
+        scope: RoomScope,
         result: Result<(), OperationError>,
     },
     SharedMedia {

@@ -183,6 +183,8 @@ pub enum SheetRow {
     Media,
     File,
     Poll,
+    /// The phone's position (one reading, then a preview with «Send»).
+    Location,
     Emoji,
 }
 

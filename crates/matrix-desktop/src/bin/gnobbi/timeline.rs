@@ -95,7 +95,7 @@ impl AutoView {
 pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str, size: Option<u64>) -> DemoEvent {
     let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fixture.invalid") };
     DemoEvent {
-        forwarded: false,
+        forwarded: false, location: None,
         server_confirmed: true, redacted: false, annotation: String::new(), reactions: Vec::new(), transaction_id: None,
         id: matrix_domain::ScopedTimelineId { scope, id: matrix_domain::TimelineId::Server(matrix_domain::EventId::new(id)) },
         text: String::new(), outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
@@ -541,12 +541,12 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         let frame = egui::Frame::NONE.fill(fill).corner_radius(radius).inner_margin(margin).shadow(shadow).show(ui, |ui| {
             // Shrink-wrap: as wide as the longest of text, sender and time (at most `max`), not the whole column.
             let preview = (!e.redacted && e.poll.is_none()).then(|| matrix_engine::link_preview::first_url(&e.text)).flatten().and_then(|u| acts.previews.get(u).map(|p| (u, p.clone())));
-            let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.thread.is_some() || e.attachment_name.is_some();
+            let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.location.is_some() || e.thread.is_some() || e.attachment_name.is_some();
             let inner = max - 2. * PAD_X;
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
             let foot_w = foot_width(ui, e, readers.len(), inner);
-            let body = (!e.text.is_empty() && e.poll.is_none()).then(|| {
+            let body = (!e.text.is_empty() && e.poll.is_none() && e.location.is_none()).then(|| {
                 let size = BODY * big.unwrap_or(1.);
                 let mut job = egui::text::LayoutJob::simple(if big.is_some() { e.text.trim().to_owned() } else { e.text.clone() }, egui::FontId::proportional(size), ui.visuals().text_color(), inner);
                 job.sections[0].format.line_height = Some(if big.is_some() { size * 1.25 } else { LINE_H });
@@ -724,7 +724,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 {
                     save = true;
                 }
-                if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
+                if let (Some(fix), matrix_domain::TimelineId::Server(id)) = (&e.location, &e.id.id)
+                    && !e.redacted
+                {
+                    crate::place::show(ui, id.as_str(), fix, &e.text, inner, &mut acts.open_link, t);
+                } else if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
                     && !e.redacted
                 {
                     if let Some(ix) = crate::poll::bubble(ui, poll, t) {
@@ -862,7 +866,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
 
 /// Text of 1-3 emoji alone: drawn big, with no bubble (its reactions stay on the row under it).
 fn big_scale(e: &DemoEvent) -> Option<f32> {
-    (e.media.is_none() && e.poll.is_none() && e.thread.is_none() && e.attachment_name.is_none() && !e.utd && e.styles.is_empty() && e.mentions.is_empty())
+    (e.media.is_none() && e.poll.is_none() && e.location.is_none() && e.thread.is_none() && e.attachment_name.is_none() && !e.utd && e.styles.is_empty() && e.mentions.is_empty())
         .then(|| matrix_desktop::big_emoji::scale(&e.text)).flatten()
 }
 
@@ -870,7 +874,7 @@ fn big_scale(e: &DemoEvent) -> Option<f32> {
 /// straddling the media's edge; polls, threads, big emoji and captionless files keep the row under the bubble.
 fn pills_inside(e: &DemoEvent, shown: &[matrix_engine::history::Reaction]) -> bool {
     !shown.is_empty() && matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && !pills_over_media(e) && !e.redacted
-        && e.poll.is_none() && e.thread.is_none() && !e.text.is_empty() && big_scale(e).is_none()
+        && e.poll.is_none() && e.location.is_none() && e.thread.is_none() && !e.text.is_empty() && big_scale(e).is_none()
 }
 
 /// Width of time, delivery mark and read circles: the foot of a bubble.

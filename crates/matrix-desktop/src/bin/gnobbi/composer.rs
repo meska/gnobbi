@@ -198,10 +198,10 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let touch = crate::mobile::touch();
         let mut row = None;
         let mut rows = vec![(crate::attach::SheetRow::Media, i18n::t("Photo or video")), (crate::attach::SheetRow::File, i18n::t("File"))];
-        if extra == 0 {
-            if !thread { rows.push((crate::attach::SheetRow::Poll, i18n::t("Poll"))); }
-            rows.push((crate::attach::SheetRow::Emoji, i18n::t("Emoji")));
-        }
+        if extra == 0 && !thread { rows.push((crate::attach::SheetRow::Poll, i18n::t("Poll"))); }
+        // A thread has no position message (the send goes to the room).
+        if crate::location::ENABLED && !thread { rows.push((crate::attach::SheetRow::Location, i18n::t("Location"))); }
+        if extra == 0 { rows.push((crate::attach::SheetRow::Emoji, i18n::t("Emoji"))); }
         if touch {
             let mut open = ui.data(|d| d.get_temp::<bool>(sheet_id)).unwrap_or(false);
             if attach.clicked() { open = !open; }
@@ -230,6 +230,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
                     crate::pick::start_many(ui.ctx(), i18n::t(if media { "Photo or video" } else { "Attach a file" }), media);
                 }
                 crate::attach::SheetRow::Poll => *poll = true,
+                crate::attach::SheetRow::Location => crate::location::start(ui.ctx()),
                 crate::attach::SheetRow::Emoji => {
                     open_popup(ui.ctx(), Popup::Emoji);
                     egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&emoji));

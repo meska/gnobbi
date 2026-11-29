@@ -193,6 +193,8 @@ pub struct Session {
     /// The open chat was just left: the shell goes back to the list (one column), then clears it.
     pub left_open: bool,
     pub room_error: Option<String>,
+    /// A position was sent and the server has not answered yet (up to the engine's wait): the room shows «Sending location…».
+    pub location_pending: bool,
     /// `room_error` shows a failed read receipt: a later receipt that gets through clears it, errors of other operations stay.
     receipt_error: bool,
     pub stickers: crate::stickers::Panel,
@@ -639,6 +641,7 @@ impl Session {
             leave_ask: None,
             left_open: false,
             room_error: None,
+            location_pending: false,
             receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
@@ -863,6 +866,15 @@ impl Session {
     pub fn send_sticker(&mut self, sticker: matrix_engine::stickers::Sticker) {
         if let Some(scope) = self.draft_scope.clone() {
             self.op_queue.push(OperationCommand::SendSticker { scope, sticker });
+        }
+    }
+
+    /// The preview's «Send»: the position goes to the open room.
+    pub fn send_location(&mut self, fix: matrix_domain::Fix) {
+        if let Some(scope) = self.draft_scope.clone() {
+            self.location_pending = true;
+            self.room_error = None;
+            self.op_queue.push(OperationCommand::SendLocation { scope, fix });
         }
     }
 
@@ -1711,6 +1723,11 @@ impl Session {
             }
             OperationResult::StickerEdited { result } => {
                 self.stickers.edited(result);
+                return Some(true);
+            }
+            OperationResult::LocationSent { result, .. } => {
+                self.location_pending = false;
+                if result.is_err() { self.room_error = Some(i18n::t("Location not sent").into()); }
                 return Some(true);
             }
             OperationResult::StickerSent { result, .. } => {

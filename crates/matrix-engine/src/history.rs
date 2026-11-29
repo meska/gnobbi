@@ -155,6 +155,8 @@ pub struct HistoryEvent {
     pub status_row: Option<crate::status_line::StatusRow>,
     /// Set on a poll start: `body` is its question. Private user data: never log.
     pub poll: Option<matrix_domain::Poll>,
+    /// Set on an `m.location` whose `geo_uri` parses: `body` is then its name or description, empty when it has none.
+    pub location: Option<matrix_domain::Fix>,
     /// The event could not be decrypted (no keys): the only rows a key recovery can fix.
     pub utd: bool,
     /// The reactions under the message, in order of first appearance.

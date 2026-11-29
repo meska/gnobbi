@@ -14,7 +14,7 @@ fn live_server_message_stamp_has_no_event_id() {
     );
     rows.prepend_server(vec![HistoryEvent {
         forwarded: false,
-        poll: None,
+        poll: None, location: None,
         redacted: false,
         event_id: EventId::new("$secretid"),
         body: "ciao".into(),

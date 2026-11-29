@@ -18,7 +18,7 @@ fn root_row() -> DemoEvent {
         id: ScopedTimelineId { scope: scope(), id: TimelineId::Server(EventId::new("$root:fixture.invalid")) },
         text: ROOT_TEXT.into(), outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
         highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
-        video: None, audio: None, poll: None, attachment_name: None, attachment_size: None, media: None, sender: None,
+        video: None, audio: None, poll: None, location: None, attachment_name: None, attachment_size: None, media: None, sender: None,
         time: String::new(),
     }
 }
@@ -139,7 +139,7 @@ fn root_event(replies: Option<u32>) -> HistoryEvent {
 fn event(id: &str, body: &str, thread: Option<ThreadInfo>) -> HistoryEvent {
     HistoryEvent {
         forwarded: false,
-        poll: None, redacted: false, event_id: EventId::new(id), body: body.into(), outgoing: false, timestamp_ms: 0,
+        poll: None, location: None, redacted: false, event_id: EventId::new(id), body: body.into(), outgoing: false, timestamp_ms: 0,
         sender: HistorySender::new("@anna:fixture.invalid", Some("Anna")), video: None, audio: None,
         styles: Vec::new(), mentions: Vec::new(), highlighted: false, thread, thread_root: None, reply_to: None,
         status: false, status_row: None, reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,

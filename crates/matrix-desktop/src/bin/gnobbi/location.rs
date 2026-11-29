@@ -1,0 +1,252 @@
+//! «Location» of the phone's attach sheet: ONE reading of the position (CoreLocation on iOS, the system `LocationManager`
+//! on Android), then a confirmation window with the point and «Send». Nothing is sent without the tap. Desktop opens the
+//! map dialog instead (`map`), starting from the system's position when it gives one. The URI, the body and the
+//! validation are `matrix_domain::Fix`.
+use crate::session::Session;
+use eframe::egui;
+use matrix_desktop::i18n;
+use matrix_domain::Fix;
+use std::sync::Mutex;
+
+/// Whether the attach sheet offers «Location»: the whole path (permission, one reading, preview, send) is in place.
+pub const ENABLED: bool = true;
+
+/// What one reading ended with.
+#[cfg_attr(all(not(target_os = "windows"), not(any(target_os = "ios", target_os = "android"))), allow(dead_code))] // the desktop reads only on Windows; the hooks build the rest
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    Fix(Fix),
+    /// The user refused, or the system has location off for the app.
+    Denied,
+    /// No fix: no provider, no signal, timeout.
+    Unavailable,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Idle,
+    Reading,
+    Done(Outcome),
+}
+
+static STATE: Mutex<State> = Mutex::new(State::Idle);
+/// The context to wake when the system answers from its own thread.
+static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The system answered. Dropped when the window was closed meanwhile, so a late answer never reopens it.
+fn finish(outcome: Outcome) {
+    let mut state = lock(&STATE);
+    if *state == State::Reading {
+        *state = State::Done(outcome);
+    }
+    drop(state);
+    if let Some(ctx) = lock(&CTX).as_ref() {
+        ctx.request_repaint();
+    }
+}
+
+/// Test hook (GNOBBI_EGUI_VIEW=location / location-denied): the window with a fixed answer, no reading. Runs every frame, so only while closed.
+pub fn seed(ctx: &egui::Context, outcome: Outcome) {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if map::active() {
+        return;
+    }
+    let mut state = lock(&STATE);
+    if *state == State::Idle {
+        *state = State::Done(outcome);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        map::open();
+    }
+    let _ = ctx;
+}
+
+/// The point of the `location` hook.
+pub fn sample() -> Outcome {
+    Outcome::Fix(Fix { lat: 45.4642, lon: 9.19, accuracy: Some(12.) })
+}
+
+/// Starts the one reading (asks for the permission first, if the system has not been asked yet) and opens the window.
+pub fn start(ctx: &egui::Context) {
+    *lock(&CTX) = Some(ctx.clone());
+    *lock(&STATE) = State::Reading;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    map::open();
+    platform::request();
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod map;
+
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+use ios as platform;
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::{Outcome, finish};
+    use jni::{jni_sig, jni_str, objects::JObject};
+
+    /// `MainActivity.requestLocation`: permission at run time, then one `LocationManager` reading; the answer is `nativeOnLocation`.
+    pub fn request() {
+        let (Ok(vm_ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return finish(Outcome::Unavailable) };
+        // SAFETY: as in pick::ask_android.
+        let vm = unsafe { jni::JavaVM::from_raw(vm_ctx.vm().cast()) };
+        let res = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+            // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
+            let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+            env.call_method(&activity, jni_str!("requestLocation"), jni_sig!("()Z"), &[])?.z()
+        });
+        if !matches!(res, Ok(true)) {
+            log::warn!("gnobbi location: {res:?}");
+            finish(Outcome::Unavailable);
+        }
+    }
+
+    /// `Native.onLocation` (see `MainActivity`): status 0 = fix, 1 = permission refused, anything else = no fix; `accuracy` < 0 = unknown.
+    pub fn outcome(status: i32, lat: f64, lon: f64, accuracy: f64) -> Outcome {
+        match status {
+            0 => matrix_domain::Fix::new(lat, lon, (accuracy >= 0.).then_some(accuracy)).map_or(Outcome::Unavailable, Outcome::Fix),
+            1 => Outcome::Denied,
+            _ => Outcome::Unavailable,
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnLocation<'l>(_env: jni::EnvUnowned<'l>, _: jni::objects::JClass<'l>, status: jni::sys::jint, lat: jni::sys::jdouble, lon: jni::sys::jdouble, accuracy: jni::sys::jdouble) {
+        finish(outcome(status, lat, lon, accuracy));
+    }
+}
+
+/// Windows: `Geolocator`, one reading on a worker thread (the call blocks).
+#[cfg(target_os = "windows")]
+mod platform {
+    use super::{Outcome, finish};
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+
+    fn read() -> Outcome {
+        let Ok(access) = Geolocator::RequestAccessAsync().and_then(|a| a.get()) else { return Outcome::Unavailable };
+        if access != GeolocationAccessStatus::Allowed {
+            return Outcome::Denied;
+        }
+        let fix = Geolocator::new().and_then(|g| g.GetGeopositionAsync()?.get()).and_then(|p| p.Coordinate()).and_then(|c| Ok((c.Point()?.Position()?, c.Accuracy()?)));
+        fix.ok().and_then(|(p, u)| matrix_domain::Fix::new(p.Latitude, p.Longitude, Some(u))).map_or(Outcome::Unavailable, Outcome::Fix)
+    }
+
+    pub fn request() {
+        std::thread::spawn(|| finish(read()));
+    }
+}
+
+/// macOS and Linux desktop: no position source here, the map starts from a neutral view.
+#[cfg(all(not(any(target_os = "ios", target_os = "android")), not(target_os = "windows")))]
+mod platform {
+    pub fn request() {
+        super::finish(super::Outcome::Unavailable);
+    }
+}
+
+/// The accuracy as the preview shows it: «±12 m».
+fn accuracy_label(metres: f64) -> String {
+    i18n::t("±{n} m").replace("{n}", &format!("{}", metres.ceil()))
+}
+
+/// The point on a plain panel: the map tiles belong to the receiving bubble and the desktop dialog, not to a screen that
+/// must work without the network.
+fn point(ui: &mut egui::Ui, fix: &Fix, t: &matrix_desktop::DesignTokens) {
+    let side = ui.available_width().min(crate::dir::fit(ui, 320.));
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
+    let label = format!("{}, {}", i18n::t("Location"), fix.body());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 8., crate::list::rgb(t.selected));
+    let grid = egui::Stroke::new(1., crate::list::rgb(t.border));
+    painter.hline(rect.x_range(), rect.center().y, grid);
+    painter.vline(rect.center().x, rect.y_range(), grid);
+    painter.circle_filled(rect.center(), 9., crate::list::rgb(t.accent));
+    painter.circle_stroke(rect.center(), 9., egui::Stroke::new(2., crate::list::rgb(t.on_accent)));
+}
+
+/// The window: spinner while reading, then the point with «Send», or the one line that says what went wrong.
+pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if map::active() {
+        return map::show(ctx, s, t);
+    }
+    let state = *lock(&STATE);
+    if state == State::Idle {
+        return None;
+    }
+    let mut send = None;
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::new("location-preview")).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+        ui.set_max_width(crate::dir::fit(ui, 320.));
+        ui.heading(i18n::t("Location"));
+        let tall = egui::vec2(0., crate::metrics::button());
+        match state {
+            State::Reading => {
+                ui.spinner();
+            }
+            State::Done(Outcome::Fix(fix)) => {
+                point(ui, &fix, t);
+                ui.label(fix.body());
+                if let Some(u) = fix.accuracy {
+                    ui.label(accuracy_label(u));
+                }
+            }
+            State::Done(Outcome::Denied) => {
+                ui.colored_label(crate::list::rgb(t.error), i18n::t("Location access is off: allow it in Settings"));
+            }
+            State::Done(Outcome::Unavailable) => {
+                ui.colored_label(crate::list::rgb(t.error), i18n::t("Location not available"));
+            }
+            State::Idle => {}
+        }
+        ui.horizontal_wrapped(|ui| {
+            close |= ui.add(egui::Button::new(i18n::t("Cancel")).min_size(tall)).clicked();
+            if let State::Done(Outcome::Fix(fix)) = state {
+                let go = egui::Button::new(egui::RichText::new(i18n::t("Send")).color(crate::list::rgb(t.on_accent))).fill(crate::list::rgb(t.accent)).min_size(tall);
+                if ui.add(go).clicked() {
+                    send = Some(fix);
+                }
+            }
+        });
+    }));
+    if let Some(fix) = send {
+        s.send_location(fix);
+    }
+    if send.is_some() || close || modal.should_close() {
+        *lock(&STATE) = State::Idle;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tests share the statics: one at a time.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn an_answer_is_kept_only_while_reading() {
+        let _one = lock(&ONE);
+        *lock(&STATE) = State::Idle;
+        finish(Outcome::Denied);
+        assert!(*lock(&STATE) == State::Idle, "a late answer must not reopen the window");
+        *lock(&STATE) = State::Reading;
+        finish(Outcome::Unavailable);
+        assert!(*lock(&STATE) == State::Done(Outcome::Unavailable));
+        *lock(&STATE) = State::Idle;
+    }
+
+    #[test]
+    fn accuracy_is_rounded_up_to_whole_metres() {
+        assert_eq!(accuracy_label(4.2), "±5 m");
+        assert_eq!(accuracy_label(0.), "±0 m");
+    }
+}

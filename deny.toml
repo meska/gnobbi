@@ -32,6 +32,8 @@ deny = []
 [advisories]
 version = 2
 yanked = "warn"
+# memmap2 0.5.10 (unsound) is walkers' HTTP cache (cacache, runs only when given a folder); Gnobbi never enables it, the tile cache is tiles.rs.
+ignore = [{ id = "RUSTSEC-2026-0186", reason = "memmap2 0.5.10 only through walkers' disk cache, which is never switched on" }]
 
 [sources]
 unknown-registry = "deny"

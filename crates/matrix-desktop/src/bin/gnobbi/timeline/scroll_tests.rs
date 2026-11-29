@@ -24,7 +24,7 @@ fn msg(name: &str, lines: usize) -> DemoEvent {
         id: ScopedTimelineId { scope: scope(), id: TimelineId::Server(EventId::new(format!("${name}:fixture.invalid"))) },
         text, outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
         highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
-        video: None, audio: None, poll: None, attachment_name: None, attachment_size: None, media: None, sender: None,
+        video: None, audio: None, poll: None, location: None, attachment_name: None, attachment_size: None, media: None, sender: None,
         time: String::new(),
     }
 }

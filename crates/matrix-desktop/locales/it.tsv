@@ -301,6 +301,12 @@ banner	Reply	Risposta
 	Server unreachable	Server non raggiungibile
 	Sign-in failed	Accesso non riuscito
 	Sticker not sent	Sticker non inviato
+	Location not sent	Posizione non inviata
+	Sending location…	Invio posizione…
+	Location not available	Posizione non disponibile
+	Location access is off: allow it in Settings	Accesso alla posizione disattivato: consentilo da Impostazioni
+	Show map	Mostra mappa
+	Open in Maps	Apri in Mappe
 	Still joining…	Ancora in corso…
 	Sync interrupted	Sincronizzazione interrotta
 	Voice message cannot be played	Messaggio vocale non riproducibile

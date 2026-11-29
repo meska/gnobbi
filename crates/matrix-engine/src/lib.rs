@@ -50,6 +50,8 @@ pub mod notify;
 #[cfg(feature = "sdk")]
 pub mod push;
 #[cfg(feature = "sdk")]
+mod location;
+#[cfg(feature = "sdk")]
 pub mod room_tags;
 pub mod search;
 #[cfg(feature = "sdk")]

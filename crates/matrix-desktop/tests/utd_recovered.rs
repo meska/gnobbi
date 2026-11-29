@@ -13,7 +13,7 @@ fn ev(body: &str, utd: bool) -> HistoryEvent {
         sender: HistorySender::new("@a:test", Some("a")),
         video: None,
         audio: None,
-        styles: Vec::new(), mentions: Vec::new(), highlighted: false, poll: None, media: None,
+        styles: Vec::new(), mentions: Vec::new(), highlighted: false, poll: None, location: None, media: None,
         thread: None,
         thread_root: None, reply_to: None,
         status: false, status_row: None,

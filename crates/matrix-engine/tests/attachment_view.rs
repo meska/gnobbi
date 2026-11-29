@@ -112,7 +112,7 @@ fn request(scope: &RoomScope, body: &str, name: &str, data: Vec<u8>, album: Opti
         transaction_id: fresh_transaction_id(),
         body: body.into(),
         attachment: Some(Attachment { filename: name.into(), data, album, ..Default::default() }),
-        poll: None,
+        poll: None, 
         mentions: Vec::new(),
     }
 }

@@ -123,7 +123,7 @@ fn disposable_lifecycle_shutdown_drains_accepted_send_before_join() {
                     },
                     transaction_id: TransactionId::new("p022-drain"),
                     body: "Shutdown città".into(),
-                    attachment: None, poll: None,
+                    attachment: None, poll: None, 
                     mentions: Vec::new()
                 })
                 .await
@@ -714,7 +714,7 @@ fn disposable_send_reads_actual_event() {
             },
             transaction_id: TransactionId::new("p020-stable-transaction"),
             body: "città · prima riga\nseconda riga".into(),
-            attachment: None, poll: None,
+            attachment: None, poll: None, 
             mentions: Vec::new(),
         };
         let first = sync.send_text(&request).await.expect("SDK send accepted");
@@ -770,7 +770,7 @@ fn disposable_send_worker_survives_offline_retry() {
             },
             transaction_id: TransactionId::new("p020-offline-retry"),
             body: "Offline retry preserves città\nsecond line".into(),
-            attachment: None, poll: None,
+            attachment: None, poll: None, 
             mentions: Vec::new(),
         };
         relay.go_offline();

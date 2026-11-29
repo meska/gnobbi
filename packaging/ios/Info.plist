@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleLocalizations</key><array><string>en</string><string>it</string></array>
 <key>CFBundleName</key><string>Gnobbi</string><key>CFBundleDisplayName</key><string>Gnobbi</string>
 <key>CFBundleIdentifier</key><string>net.meskatech.gnobbi.egui.ios</string><key>CFBundleExecutable</key><string>gnobbi</string>
 <key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.2.0</string>
@@ -10,6 +11,6 @@
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
-<key>NSMicrophoneUsageDescription</key><string>Gnobbi usa il microfono per registrare le messaggi vocali.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Gnobbi uses your location once, only when you choose to send it in a chat.</string><key>NSMicrophoneUsageDescription</key><string>Gnobbi usa il microfono per registrare le messaggi vocali.</string>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/><key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneConfigurationName</key><string>Default Configuration</string></dict></array></dict></dict>
 </dict></plist>

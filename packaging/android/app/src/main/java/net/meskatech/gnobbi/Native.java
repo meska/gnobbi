@@ -23,6 +23,8 @@ final class Native {
 
     private static native void nativeOnPicked(String paths);
 
+    private static native void nativeOnLocation(int status, double lat, double lon, double accuracy);
+
     private static native void nativeOnToken(String token);
 
     private static native void nativeOnOpen(String account, String room);
@@ -141,6 +143,16 @@ final class Native {
             nativeOnUiMode(uiMode);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "ui mode not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The one position reading of «Location»: status 0 = fix, 1 = permission refused, 2 = no fix; accuracy in metres, -1 unknown. */
+    static void onLocation(int status, double lat, double lon, double accuracy) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnLocation(status, lat, lon, accuracy);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "location not delivered to the engine: native side unavailable");
         }
     }
 }

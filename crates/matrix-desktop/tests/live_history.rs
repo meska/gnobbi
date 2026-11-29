@@ -10,7 +10,7 @@ fn scope(room: &str) -> RoomScope {
 fn event(id: &str) -> HistoryEvent {
     HistoryEvent {
         forwarded: false,
-        poll: None,
+        poll: None, location: None,
         redacted: false,
         event_id: EventId::new(id),
         body: "same text".into(),

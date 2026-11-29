@@ -23,6 +23,8 @@ cpal = "=0.18.2"
 minisign-verify = "=0.3.0"
 # Update check only (same version and features as matrix-engine).
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
+# Expires of the map tile cache (bin gnobbi, tiles.rs); already in the tree through hyper.
+httpdate = "=1.0.3"
 # Update scheduler runtime (check + download); same version as the dev-dependency.
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time"] }
 sys-locale = "=0.3.2"
@@ -40,6 +42,8 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit"] 
 
 # Desktop only: file dialogs and Wayland/X11. iOS and Android have none of them.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+# Map dialog of «Location» (MIT). No default features: the rustls provider is the one reqwest already has.
+walkers = { version = "=0.66.0", default-features = false }
 # Windows update zip: reads only gnobbi.exe from it (flate2 is already in the tree).
 zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 # Password prompt without echo for `gnobbi account` (MIT/Apache-2.0).
@@ -77,6 +81,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 objc2-user-notifications = { version = "0.3", features = ["block2"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes"] }
 block2 = "0.6"
+# One position reading (CLLocationManager) for «Location» in the attach sheet.
+objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIActivityViewController", "UIActivity", "block2", "UIApplication", "UIPopoverPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow", "UIScene", "UIWindowScene", "UIScreen", "UIDevice", "UIDocumentPickerViewController", "UIPresentationController", "objc2-uniform-type-identifiers"] }
 # PHPicker and UTType for the multiple selection (already in the tree through robius-file-picker).
 objc2-photos-ui = { version = "0.3", default-features = false, features = ["std", "PHPicker"] }
@@ -98,7 +104,7 @@ block2 = "=0.6.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "=0.27.0", default-features = false }
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Devices_Geolocation", "Foundation"] }
 
 # Exe icon (packaging/windows/gnobbi.ico).
 [target.'cfg(target_os = "windows")'.build-dependencies]

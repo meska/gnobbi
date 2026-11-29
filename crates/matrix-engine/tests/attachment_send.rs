@@ -96,7 +96,7 @@ async fn send_as(
             data: data.to_vec(),
             ..extra
         }),
-        poll: None,
+        poll: None, 
         mentions: Vec::new(),
     };
     // An encrypted room may reject the first attempts until the Megolm session reaches B.

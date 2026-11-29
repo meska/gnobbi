@@ -9,7 +9,7 @@ build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI
 # deployment target = MinimumOSVersion: the rustc default (10.0) lacks ___chkstk_darwin for aws-lc
 IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profile dist-ios -p matrix-desktop --bin gnobbi --target $triple --features ios-vault
 app=$t/ios-device/Gnobbi.app; rm -rf "$app" "$t/ios-device/work"; mkdir -p "$app" "$t/ios-device/work/Assets.xcassets/AppIcon.appiconset"
-cp "$t/$triple/dist-ios/gnobbi" "$app/gnobbi"; cp "$here/Info-device.plist" "$app/Info.plist"
+cp "$t/$triple/dist-ios/gnobbi" "$app/gnobbi"; cp "$here/Info-device.plist" "$app/Info.plist"; cp -R "$here/en.lproj" "$here/it.lproj" "$app/" # localized InfoPlist.strings (location prompt)
 w=$t/ios-device/work
 # One 1024 opaque icon: Xcode 15+ derives every size from it (single-size AppIcon).
 cp "$root/packaging/store/apple-1024.png" "$w/Assets.xcassets/AppIcon.appiconset/icon.png"

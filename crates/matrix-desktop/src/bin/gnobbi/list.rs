@@ -359,6 +359,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
     let mut pick = None;
     let mut action = None;
     if let Some(error) = &session.room_error { ui.colored_label(rgb(t.error), error); }
+    if session.location_pending { ui.colored_label(rgb(t.secondary), i18n::t("Sending location…")); }
     // Merged list: a failed leave of another account's chat reports here too (its error sits in that session).
     if let Some(u) = &unified { for e in u.parked.iter().filter_map(|p| p.session.room_error.as_deref()) { ui.colored_label(rgb(t.error), e); } }
     // Before the first sync answered an empty list is a list on its way: ghost rows instead of nothing.

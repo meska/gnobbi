@@ -341,6 +341,7 @@ impl LiveOperations {
             | OperationResult::ThreadSent { .. }
             | OperationResult::StickerPacks { .. }
             | OperationResult::StickerSent { .. }
+            | OperationResult::LocationSent { .. }
             | OperationResult::StickerEdited { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }

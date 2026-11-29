@@ -522,6 +522,7 @@ impl SignOut {
 /// Deletes everything one account left on this device: vault items, profile folder (the `-video` sibling and the media cache too).
 /// Blocking. Vault and file errors are ignored: nothing here may stop the removal of the others' data being untouched.
 pub fn wipe(dir: &std::path::Path, cache: Option<PathBuf>) {
+    crate::tiles::clear();
     wipe_with(dir, cache, |id, stores| {
         // iOS forget_secrets preserves legacy worker-ID items and deletes only these profile stores.
         let _ = matrix_engine::signin::forget_secrets(id, stores);

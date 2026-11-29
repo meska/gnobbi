@@ -462,7 +462,7 @@ mod tests {
             id: matrix_domain::ScopedTimelineId { scope, id: TimelineId::Server(matrix_domain::EventId::new(format!("$e{index}{who}{}", album.unwrap_or("-")))) },
             text: String::new(), outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
             highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
-            video: None, audio: None, poll: None, attachment_name: None, attachment_size: None, sender: Some(matrix_engine::history::HistorySender::new(who, None)),
+            video: None, audio: None, poll: None, location: None, attachment_name: None, attachment_size: None, sender: Some(matrix_engine::history::HistorySender::new(who, None)),
             time: String::new(),
             media: Some(matrix_engine::history::Media {
                 kind: MediaKind::Image,

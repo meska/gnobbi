@@ -59,7 +59,7 @@ async fn send(client: &Client, room_id: &OwnedRoomId, body: &str, attachment: Op
         transaction_id: fresh_transaction_id(),
         body: body.to_owned(),
         attachment,
-        poll: None,
+        poll: None, 
         mentions: Vec::new(),
     };
     for _ in 0..5 {

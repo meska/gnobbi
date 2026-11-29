@@ -63,6 +63,8 @@ pub struct DemoEvent {
     pub media: Option<matrix_engine::history::Media>,
     /// Set on a poll start: the bubble paints the poll instead of `text`. Private user data: never log.
     pub poll: Option<matrix_domain::Poll>,
+    /// Set on an `m.location`: the bubble paints the map preview and the coordinates; `text` is the place's name.
+    pub location: Option<matrix_domain::Fix>,
     /// File name of a received attachment (any kind): the bubble offers «Scarica».
     pub attachment_name: Option<String>,
     pub attachment_size: Option<u64>,
@@ -217,7 +219,7 @@ impl DemoHistory {
                     utd: false,
                     video: None,
                     audio: None,
-                    poll: None,
+                    poll: None, location: None,
                     attachment_name: None,
                     attachment_size: None, media: None,
                     sender: (index % 3 != 1).then(|| {
@@ -302,7 +304,7 @@ impl DemoHistory {
             utd: false,
             video: None,
             audio: None,
-            poll: None,
+            poll: None, location: None,
             attachment_name: None,
             attachment_size: None, media: None,
         });
@@ -370,6 +372,7 @@ impl DemoHistory {
                     || row.mentions != event.mentions
                     || row.highlighted != event.highlighted
                     || row.poll != event.poll
+                    || row.location != event.location
                     || row.media != event.media
                     || row.redacted != event.redacted
                     || row.reactions != event.reactions)
@@ -377,6 +380,7 @@ impl DemoHistory {
                 row.reactions.clone_from(&event.reactions);
                 row.media.clone_from(&event.media);
                 row.poll.clone_from(&event.poll);
+                row.location = event.location;
                 row.redacted = event.redacted;
                 row.utd = event.utd;
                 row.text.clone_from(&event.body);
@@ -462,6 +466,7 @@ impl DemoHistory {
                 video: event.video.map(video_facts),
                 audio: event.audio,
                 poll: event.poll,
+                location: event.location,
             })
             .collect::<Vec<_>>();
         let count = rows
@@ -595,7 +600,7 @@ impl DemoHistory {
                     utd: false,
                     video: None,
                     audio: None,
-                    poll: None,
+                    poll: None, location: None,
                     attachment_name: None,
                     attachment_size: None, media: None,
                 });
@@ -685,7 +690,7 @@ impl DemoHistory {
                     utd: false,
                     video: None,
                     audio: None,
-                    poll: None,
+                    poll: None, location: None,
                     attachment_name: None,
                     attachment_size: None, media: None,
                 });
