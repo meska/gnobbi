@@ -295,9 +295,9 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
         }
         // Replies by others after the marker; a reply of ours reads everything before it.
         let from = position(&now).map_or(0, |i| i + 1);
-        info.unread = 0;
+        (info.unread, info.mentions) = (0, 0);
         for r in now.rows.iter().skip(from).filter(|r| r.event_id != row.event_id) {
-            info.unread = if r.outgoing { 0 } else { info.unread + 1 };
+            (info.unread, info.mentions) = if r.outgoing { (0, 0) } else { (info.unread + 1, info.mentions + u32::from(r.highlighted)) };
         }
     }
 }

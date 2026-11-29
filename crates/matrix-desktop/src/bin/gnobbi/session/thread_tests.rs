@@ -133,7 +133,7 @@ fn thread_pages_back_only_after_the_first_page() {
 }
 
 fn root_event(replies: Option<u32>) -> HistoryEvent {
-    event("$root:fixture.invalid", ROOT_TEXT, replies.map(|num_replies| ThreadInfo { num_replies, latest_sender: None, unread: 0 }))
+    event("$root:fixture.invalid", ROOT_TEXT, replies.map(|num_replies| ThreadInfo { num_replies, latest_sender: None, unread: 0, mentions: 0 }))
 }
 
 fn event(id: &str, body: &str, thread: Option<ThreadInfo>) -> HistoryEvent {

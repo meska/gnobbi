@@ -106,14 +106,15 @@ impl DemoEvent {
         }
     }
 
+    /// Badges next to the reply count: (mentions, unread replies), each as text (see `thread_badges`).
+    pub fn thread_badges(&self) -> (Option<String>, Option<String>) {
+        self.thread.as_ref().map_or((None, None), |t| crate::thread_badges::badges(t.unread, t.mentions))
+    }
+
     /// «N risposte» under a thread root, with the initials for the latest author's avatar.
     pub fn thread_label(&self) -> Option<(String, String, Option<&str>)> {
         let t = self.thread.as_ref()?;
         let mut label = crate::i18n::plural(t.num_replies as u64, "{n} reply", "{n} replies");
-        if t.unread > 0 {
-            label.push_str(" · ");
-            label.push_str(&crate::i18n::plural(t.unread as u64, "{n} unread", "{n} unread"));
-        }
         let who = t.latest_sender.as_ref().map(|s| s.name.as_deref().unwrap_or(&s.id));
         let initials = who.unwrap_or("").trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
         Some((label, initials, t.latest_sender.as_ref().and_then(|s| s.avatar.as_deref())))
@@ -153,7 +154,7 @@ impl DemoHistory {
     /// The thread was read in its panel: its root shows no unread replies until the engine says otherwise.
     pub fn clear_thread_unread(&mut self, root: &EventId) -> bool {
         let row = self.events.iter_mut().find(|row| row.id.id == TimelineId::Server(root.clone()));
-        row.and_then(|r| r.thread.as_mut()).is_some_and(|t| std::mem::take(&mut t.unread) > 0)
+        row.and_then(|r| r.thread.as_mut()).is_some_and(|t| std::mem::take(&mut t.mentions) + std::mem::take(&mut t.unread) > 0)
     }
 
     pub fn row(&self, id: &EventId) -> Option<&DemoEvent> {

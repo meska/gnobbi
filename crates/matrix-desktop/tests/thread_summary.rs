@@ -18,7 +18,7 @@ fn root(replies: Option<u32>, latest: &str) -> HistoryEvent {
         thread: replies.map(|num_replies| ThreadInfo {
             num_replies,
             latest_sender: Some(HistorySender::new(latest, None)),
-            unread: 0,
+            unread: 0, mentions: 0,
         }),
         thread_root: None, reply_to: None,
         status: false, status_row: None,
@@ -51,9 +51,9 @@ fn unread_replies_show_next_to_the_count_and_clear_when_the_thread_is_read() {
         event
     };
     rows.prepend_server(vec![with(2)]);
-    assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies · 2 unread");
+    assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");
     assert!(rows.refresh_server(vec![with(1)]), "a changed unread count repaints");
-    assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies · 1 unread");
+    assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");
     assert!(rows.clear_thread_unread(&EventId::new("$root")));
     assert!(!rows.clear_thread_unread(&EventId::new("$root")), "nothing left to clear");
     assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");

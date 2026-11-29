@@ -29,10 +29,10 @@ impl HistoryStatus {
 /// How long after new rows a room with threads is read once more.
 pub const SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
-type SeenEvent = (String, Option<(u32, u32)>, Option<matrix_domain::Poll>, Option<matrix_engine::history::ReplyRef>, Vec<matrix_engine::history::Reaction>);
+type SeenEvent = (String, Option<(u32, u32, u32)>, Option<matrix_domain::Poll>, Option<matrix_engine::history::ReplyRef>, Vec<matrix_engine::history::Reaction>);
 
 fn seen_of(event: &HistoryEvent) -> SeenEvent {
-    (event.body.clone(), event.thread.as_ref().map(|t| (t.num_replies, t.unread)), event.poll.clone(), event.reply_to.clone(), event.reactions.clone())
+    (event.body.clone(), event.thread.as_ref().map(|t| (t.num_replies, t.unread, t.mentions)), event.poll.clone(), event.reply_to.clone(), event.reactions.clone())
 }
 
 /// A quote still waiting for its original: the room is read again shortly.

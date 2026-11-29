@@ -2298,7 +2298,7 @@ async fn thread_info(
         TimelineDetails::Ready(e) => Some(history_sender(room, &e.sender).await),
         _ => None,
     };
-    Some(crate::history::ThreadInfo { num_replies: summary.num_replies, latest_sender, unread: 0 })
+    Some(crate::history::ThreadInfo { num_replies: summary.num_replies, latest_sender, unread: 0, mentions: 0 })
 }
 
 /// The rows of `loaded`, for the disposable-server tests in `tests/`.

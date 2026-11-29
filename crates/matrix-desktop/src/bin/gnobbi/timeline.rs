@@ -799,6 +799,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         if ui.link(i18n::plural(th.num_replies as u64, "{n} reply", "{n} replies")).clicked() {
                             thread = true;
                         }
+                        // Mentions in the accent, the other unread replies muted; nothing once the thread is read.
+                        let (mentions, unread) = e.thread_badges();
+                        for (text, fill, ink) in [(mentions.map(|m| format!("@{m}")), rgb(t.accent), rgb(t.on_accent)), (unread, rgb(t.secondary), rgb(t.surface))] {
+                            if let Some(text) = text {
+                                super::list::pill_inline(ui, &text, fill, ink);
+                            }
+                        }
                     });
                 }
                 // The real last line decides again (links and mentions are laid out here): pills after it, or a row of their own.

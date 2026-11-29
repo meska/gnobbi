@@ -446,6 +446,8 @@ pub struct ThreadInfo {
     pub latest_sender: Option<HistorySender>,
     /// Replies by others after our own read marker of the thread (0 while the thread is unknown).
     pub unread: u32,
+    /// Of those, the ones the push rules say are for us.
+    pub mentions: u32,
 }
 
 /// One thread opened: `root` is None when the room's own timeline does not hold it (the thread
