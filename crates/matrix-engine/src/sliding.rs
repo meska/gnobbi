@@ -114,10 +114,14 @@ async fn publish(
     sync: &mut RoomSync,
     sender: &mut Sender<RoomListEvent>,
     listed: &Vector<RoomListItem>,
+    typing: &mut crate::typing::Watch,
     last_order: &mut Vec<matrix_domain::RoomScope>,
     heads: Vec<(String, matrix_domain::EventId)>,
 ) -> bool {
-    let rooms = listed.iter().map(|item| (**item).clone()).collect();
+    let rooms: Vec<_> = listed.iter().map(|item| (**item).clone()).collect();
+    for room in &rooms {
+        typing.ensure(room);
+    }
     let Ok(changes) = sync.summarize_rooms(rooms).await else {
         return true;
     };
@@ -203,6 +207,7 @@ pub async fn run(
         return;
     };
     let (alert_tx, mut alert_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut typing = crate::typing::Watch::new(sync.account_id(), alert_tx.clone());
     crate::notify::watch(&client, sync.account_id(), alert_tx).await;
     let mut loading = list.loading_state();
     let (entries, controller) = list.entries_with_dynamic_adapters(usize::from(u16::MAX));
@@ -263,7 +268,7 @@ pub async fn run(
                     }
                     Err(RecvError::Closed) => return,
                 };
-                if !publish(sync, sender, &listed, &mut last_order, heads).await {
+                if !publish(sync, sender, &listed, &mut typing, &mut last_order, heads).await {
                     return;
                 }
             }
@@ -271,7 +276,7 @@ pub async fn run(
                 for diff in diffs {
                     diff.apply(&mut listed);
                 }
-                if !publish(sync, sender, &listed, &mut last_order, Vec::new()).await {
+                if !publish(sync, sender, &listed, &mut typing, &mut last_order, Vec::new()).await {
                     return;
                 }
             }
@@ -313,7 +318,7 @@ pub async fn run(
             Some(next) = loading.next() => {
                 loaded = matches!(next, RoomListLoadingState::Loaded { .. });
                 if loaded
-                    && !publish(sync, sender, &listed, &mut last_order, Vec::new()).await
+                    && !publish(sync, sender, &listed, &mut typing, &mut last_order, Vec::new()).await
                 {
                     return;
                 }

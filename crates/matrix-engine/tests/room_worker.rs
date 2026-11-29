@@ -18,7 +18,8 @@ fn failed_restore_reports_fixed_status_then_closes_the_route() {
                 RoomListEvent::Diff(_)
                 | RoomListEvent::TimelineActivity(_)
                 | RoomListEvent::Order(_)
-                | RoomListEvent::Alert(..),
+                | RoomListEvent::Alert(..)
+                | RoomListEvent::Typing(..),
             ) => {
                 panic!("failed restore must not invent room activity")
             }

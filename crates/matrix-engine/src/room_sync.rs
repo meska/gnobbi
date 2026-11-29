@@ -778,6 +778,10 @@ impl RoomListWorker {
                                     let markers = crate::read_progress::markers(&operation_client, &operation_timelines, account, &scope).await;
                                     OperationResult::ReadMarkers { scope, markers }
                                 }
+                                OperationCommand::Typing { scope, typing } => {
+                                    let result = crate::typing::notice(&operation_client, account, &scope, typing).await;
+                                    OperationResult::Typed { scope, result }
+                                }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
                                     let result = crate::read_progress::advance(&operation_client, &operation_timelines, account, &scope, &target, public).await;
                                     OperationResult::ReadAdvanced { scope, result }

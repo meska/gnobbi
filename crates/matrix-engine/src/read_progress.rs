@@ -3,7 +3,7 @@ use crate::operations::OperationError;
 use matrix_domain::{EventId, RoomScope};
 use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType as Stored};
 
-fn room_of(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope) -> Result<matrix_sdk::Room, OperationError> {
+pub(crate) fn room_of(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope) -> Result<matrix_sdk::Room, OperationError> {
     if scope.account_id != account {
         return Err(OperationError::WrongScope);
     }

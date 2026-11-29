@@ -129,6 +129,7 @@ pub mod poll_text;
 mod sidebar;
 mod unified;
 pub mod tray_menu;
+pub mod typing;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod tray; // tray-icon does not exist on iOS or Android
 pub use unified::{UnifiedList, badge_totals, shows_account_mark, unified_applies};

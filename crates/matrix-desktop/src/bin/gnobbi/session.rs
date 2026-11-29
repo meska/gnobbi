@@ -360,6 +360,9 @@ pub struct Session {
     restore_from: Option<(u64, Option<std::time::Instant>)>,
     /// Commands from the UI waiting for the single send slot.
     op_queue: Vec<OperationCommand>,
+    /// Our own typing notices, and who types where (for the room line and the chat list).
+    typing_sender: matrix_desktop::typing::Sender,
+    pub typers: matrix_desktop::typing::Typers,
     /// Member whose card is open and what the engine answered about them.
     pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
@@ -588,6 +591,8 @@ impl Session {
             last_room,
             restore_from: None,
             op_queue: Vec::new(),
+            typing_sender: Default::default(),
+            typers: Default::default(),
             space_placed: None,
             profile: None,
             rights: None,
@@ -754,6 +759,7 @@ impl Session {
                     self.history.activity(&scope)
                 }
                 RoomListEvent::Order(order) => self.sidebar.set_order(order),
+                RoomListEvent::Typing(scope, names) => self.typers.set(scope, names),
                 RoomListEvent::Alert(scope, message) => {
                     self.notifications.set_enabled(notifications);
                     self.notifications.set_message_preview(preview);
@@ -813,6 +819,15 @@ impl Session {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         changed |= self.drive_history();
+        // The privacy option is the read-receipts one (`reading.2`).
+        let now = std::time::Instant::now();
+        for (scope, typing) in self.typing_sender.observe(now, self.draft_scope.as_ref(), &self.draft, self.reading.2) {
+            self.op_queue.push(OperationCommand::Typing { scope, typing });
+            changed = true;
+        }
+        if let Some(left) = self.typing_sender.wake(now) {
+            ctx.request_repaint_after(left);
+        }
         // The debounced receipt wakes the app once when it falls due (no frame is otherwise asked for).
         if self.read_dirty && let Some(left) = self.read_after.and_then(|at| at.checked_duration_since(std::time::Instant::now())) {
             ctx.request_repaint_after(left);

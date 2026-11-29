@@ -60,6 +60,8 @@ pub mod sliding;
 #[cfg(feature = "sdk")]
 mod read_progress;
 #[cfg(feature = "sdk")]
+mod typing;
+#[cfg(feature = "sdk")]
 pub mod threads;
 #[cfg(feature = "sdk")]
 pub mod user_search;
@@ -184,6 +186,8 @@ pub enum RoomListEvent {
     /// The push rules say a new message in this room notifies. The preview is None only when the
     /// engine could not read the event; the policy decides what of it the OS may show.
     Alert(RoomScope, Option<matrix_domain::notifications::MessagePreview>),
+    /// Who is typing in the room now (display names, own user excluded); empty = nobody.
+    Typing(RoomScope, Vec<String>),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RoomSyncStatus {

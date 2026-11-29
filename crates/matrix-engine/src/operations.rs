@@ -243,6 +243,11 @@ pub fn space_error_line(error: OperationError) -> &'static str {
 }
 
 pub enum OperationCommand {
+    /// Our own typing notice for `scope` (the SDK limits the resend rate); answered with `OperationResult::Typed`.
+    Typing {
+        scope: RoomScope,
+        typing: bool,
+    },
     /// Spaces that can take / already hold `scope`; answered with `OperationResult::SpaceChoices`.
     SpaceChoices {
         scope: RoomScope,
@@ -671,6 +676,10 @@ pub enum OperationResult {
     ReadAdvanced {
         scope: RoomScope,
         result: Result<bool, OperationError>,
+    },
+    Typed {
+        scope: RoomScope,
+        result: Result<(), OperationError>,
     },
     NotificationModeSet {
         scope: RoomScope,
