@@ -48,6 +48,7 @@ async fn client(config: &serde_json::Value, who: &str) -> Client {
     let c = Client::builder()
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![ca])
+        .request_config(matrix_engine::sdk::config::RequestConfig::new().timeout(Duration::from_secs(180)))
         .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
         .sqlite_store(&store, Some("synthetic-passphrase-pinned-1"))
         .build()
@@ -67,6 +68,7 @@ async fn next_pinned(rx: &mut UnboundedReceiver<OperationResult>, secs: u64, ok:
             let mut list = PinnedList::default();
             list.set(entries);
             let hit = ok(&list);
+            eprintln!("QA trace pinned update: {} entries {:?}", list.count(), list.entries().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
             last = Some((list, may_pin));
             if hit {
                 return last;
@@ -96,6 +98,11 @@ fn pinned_scenarios() {
         let (sa, sb) = (SyncService::builder(a.clone()).build().await.unwrap(), SyncService::builder(b.clone()).build().await.unwrap());
         sa.start().await;
         sb.start().await;
+        // PINNED_SUBSCRIBE=1: subscribe both clients to the room as a room opened with the SDK list service would be (adds m.room.pinned_events to the sliding-sync required state).
+        if std::env::var("PINNED_SUBSCRIBE").is_ok() {
+            sa.room_list_service().set_room_subscriptions(&[&id]).await;
+            sb.room_list_service().set_room_subscriptions(&[&id]).await;
+        }
         let ra = until("alice room", 40, async || a.get_room(&id)).await;
         let rb = until("bob room", 40, async || b.get_room(&id)).await;
         let mut ev: Vec<OwnedEventId> = Vec::new();
