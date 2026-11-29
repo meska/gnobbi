@@ -128,24 +128,22 @@ pub struct InBubbleLayout {
     pub mode: InBubble,
     /// Final bubble width, padding included, never above `max_w`.
     pub width: f32,
-    /// Height the bubble grows by.
-    pub extra_h: f32,
 }
 
 /// Layout of the pills inside a text bubble. All widths are in points: `last_line` and `text` of the laid-out text, `pills` from
 /// `row_width`, `meta` of time plus ticks, `max_w` the widest the bubble may be (padding included), `pad` the horizontal padding.
-/// `row_h` is the height of the extra row. Pills wider than the room are cut by the drawing code, so the width is capped here.
-pub fn in_bubble(last_line: f32, text: f32, pills: f32, meta: f32, max_w: f32, pad: f32, row_h: f32) -> InBubbleLayout {
+/// Pills wider than the room are cut by the drawing code, so the width is capped here.
+pub fn in_bubble(last_line: f32, text: f32, pills: f32, meta: f32, max_w: f32, pad: f32) -> InBubbleLayout {
     let room = (max_w - 2. * pad).max(0.);
     if pills <= 0. {
-        return InBubbleLayout { mode: InBubble::LastLine, width: text.min(room) + 2. * pad, extra_h: 0. };
+        return InBubbleLayout { mode: InBubble::LastLine, width: text.min(room) + 2. * pad };
     }
     let same_line = last_line + GAP_X + pills + GAP_X + meta;
     if same_line <= room {
-        return InBubbleLayout { mode: InBubble::LastLine, width: text.max(same_line) + 2. * pad, extra_h: 0. };
+        return InBubbleLayout { mode: InBubble::LastLine, width: text.max(same_line) + 2. * pad };
     }
     let own_row = pills + GAP_X + meta;
-    InBubbleLayout { mode: InBubble::OwnRow, width: text.max(own_row).min(room) + 2. * pad, extra_h: row_h + GAP_Y }
+    InBubbleLayout { mode: InBubble::OwnRow, width: text.max(own_row).min(room) + 2. * pad }
 }
 
 /// Height the pills take below a bubble in a column `width` wide (0 without reactions).
@@ -154,7 +152,7 @@ pub fn height(ui: &egui::Ui, rs: &[Reaction], outgoing: bool, group: bool, width
         return 0.;
     }
     let (l, r) = span(0., width, outgoing, group, over);
-    block_height(flow(&widths(ui, rs), r - l, GAP_X).lines.len(), PILL_H * scale(), over)
+    block_height(flow(&widths(ui, rs), r - l, GAP_X).lines.len(), pill_h(), over)
 }
 
 /// What a pill asked for this frame.
@@ -171,15 +169,25 @@ fn suppress_id() -> egui::Id {
     egui::Id::new("reaction-suppress-click")
 }
 
+fn target(e: &DemoEvent) -> Option<matrix_domain::EventId> {
+    match &e.id.id {
+        matrix_domain::TimelineId::Server(id) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// A new press starts a new gesture: the last long press no longer swallows a tap.
+fn forget_suppress(ui: &egui::Ui) {
+    if ui.input(|i| i.pointer.any_pressed()) {
+        ui.data_mut(|d| d.remove_temp::<bool>(suppress_id()));
+    }
+}
+
 /// Draws the pills of `e` at the column's current cursor: below its bubble, or (`over`, media inside the bubble) straddling the media's
 /// bottom edge, the cursor being just under it. `rs` already has the pending taps laid over.
 pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over: bool, bubble: Rect, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
-    let target = match &e.id.id {
-        matrix_domain::TimelineId::Server(id) => Some(id.clone()),
-        _ => None,
-    };
-    let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    let pill_h = PILL_H * scale();
+    let target = target(e);
+    let pill_h = pill_h();
     let (left, width) = (ui.cursor().left(), ui.available_width());
     let (l, r) = span(left, left + width, e.outgoing, group, over);
     let widths = widths(ui, rs);
@@ -189,9 +197,7 @@ pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over
     let sp = if over { ui.spacing().item_spacing.y } else { 0. };
     let (block, _) = ui.allocate_exact_size(vec2(width, (h - sp).max(0.)), Sense::hover());
     let block = block.translate(vec2(0., -sp));
-    if ui.input(|i| i.pointer.any_pressed()) {
-        ui.data_mut(|d| d.remove_temp::<bool>(suppress_id()));
-    }
+    forget_suppress(ui);
     let column = Rect::from_min_size(block.min, vec2(width, h));
     #[cfg(debug_assertions)]
     let log = matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_FIXTURE").is_some();
@@ -209,12 +215,12 @@ pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over
         let start = if e.outgoing { r - f.lines[*line] } else { l };
         let min = pos2(start + x, block.top() + lead(over, pill_h) + *line as f32 * (pill_h + GAP_Y));
         let pill = crate::dir::flip(column, Rect::from_min_size(min, vec2(w, pill_h)));
-        paint(ui, &target, r_, pill, press, out, t);
+        paint(ui, &target, r_, pill, None, press, out, t);
     }
 }
 
-/// One pill at `pill`: fill, content, and what a tap, a long press or a right click on it asks for.
-fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reaction, pill: Rect, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
+/// One pill at `pill` (`inside`: in a bubble, with the fill of the pills that are not ours): fill, content, and what a tap, a long press or a right click on it asks for.
+fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reaction, pill: Rect, inside: Option<u32>, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
     let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let pill_h = pill_h();
     let ink = if r_.mine { rgb(t.on_accent) } else { rgb(t.text) };
@@ -222,11 +228,12 @@ fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reacti
     if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_FIXTURE").is_some() {
         eprintln!("reaction-pill frame {} zoom {:.2} pill {:.1},{:.1},{:.1},{:.1} mine {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), pill.left(), pill.top(), pill.right(), pill.bottom(), u8::from(r_.mine));
     }
-    let hit = Rect::from_center_size(pill.center(), vec2(pill.width().max(HIT), HIT));
+    // Inside a bubble the text is right above and beside the pill: the touch target stops at its edge.
+    let hit = if inside.is_some() { pill } else { Rect::from_center_size(pill.center(), vec2(pill.width().max(HIT), HIT)) };
     let resp = target.as_ref().map(|id| ui.interact(hit, ui.id().with(("reaction", id, &r_.key)), Sense::click()));
     let hot = resp.as_ref().is_some_and(|r| r.hovered() || r.is_pointer_button_down_on());
     let dim = |c: Color32| if r_.pending { c.gamma_multiply(0.6) } else { c };
-    let fill = if r_.mine { rgb(t.accent) } else if hot { rgb(t.selected) } else { rgb(t.surface) };
+    let fill = if r_.mine { rgb(t.accent) } else if hot { rgb(t.selected) } else { rgb(inside.unwrap_or(t.surface)) };
     let painter = ui.painter().with_clip_rect(pill);
     painter.rect_filled(pill, CornerRadius::same((pill_h / 2.) as u8), dim(fill));
     let (emoji, count) = galleys(ui, r_, dim(ink));
@@ -260,7 +267,6 @@ fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reacti
 /// Pills of a text bubble that got a row of their own, wrapped onto lines `room` wide: the lines, the height of the block, and
 /// whether the time (`meta` wide) does not fit after the last line and takes a line below.
 pub struct OwnRows {
-    pub flow: Flow,
     pub block: f32,
     pub apart: bool,
 }
@@ -268,26 +274,23 @@ pub struct OwnRows {
 pub fn own_rows(ui: &egui::Ui, rs: &[Reaction], room: f32, meta: f32) -> OwnRows {
     let flow = flow(&widths(ui, rs), room, GAP_X);
     let n = flow.lines.len();
-    OwnRows { block: n as f32 * pill_h() + n.saturating_sub(1) as f32 * GAP_Y, apart: flow.lines.last().is_some_and(|l| l + GAP_X + meta > room), flow }
+    OwnRows { block: n as f32 * pill_h() + n.saturating_sub(1) as f32 * GAP_Y, apart: flow.lines.last().is_some_and(|l| l + GAP_X + meta > room) }
 }
 
 /// Draws the pills of `e` inside the bubble, from the top left of `area` (its top right when `rtl`, text that reads right to left):
 /// wrapped onto lines as wide as `area` (`wrap`), or all on one line, cutting the one that does not fit.
 pub fn show_in(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], area: Rect, rtl: bool, wrap: bool, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
-    let target = match &e.id.id {
-        matrix_domain::TimelineId::Server(id) => Some(id.clone()),
-        _ => None,
-    };
-    if ui.input(|i| i.pointer.any_pressed()) {
-        ui.data_mut(|d| d.remove_temp::<bool>(suppress_id()));
-    }
+    let target = target(e);
+    forget_suppress(ui);
     let h = pill_h();
+    // The bubble's own colour would swallow the pill: the chat background shows on an incoming bubble, the incoming bubble's colour on ours.
+    let rest = if e.outgoing { t.surface } else { t.timeline };
     let widths = widths(ui, rs);
     let f = flow(&widths, if wrap { area.width() } else { f32::MAX }, GAP_X);
     for ((r_, w), (line, x)) in rs.iter().zip(&widths).zip(&f.at) {
         let w = w.min(area.width());
         let x = if rtl { area.right() - x - w } else { area.left() + x };
-        paint(ui, &target, r_, Rect::from_min_size(pos2(x, area.top() + *line as f32 * (h + GAP_Y)), vec2(w, h)), press, out, t);
+        paint(ui, &target, r_, Rect::from_min_size(pos2(x, area.top() + *line as f32 * (h + GAP_Y)), vec2(w, h)), Some(rest), press, out, t);
     }
 }
 
@@ -390,44 +393,50 @@ mod tests {
 
     #[test]
     fn pills_stay_on_the_last_line_when_they_fit() {
-        let l = in_bubble(60., 200., 50., 40., 400., 10., 24.);
-        assert_eq!(l, InBubbleLayout { mode: InBubble::LastLine, width: 220., extra_h: 0. });
+        let l = in_bubble(60., 200., 50., 40., 400., 10.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::LastLine, width: 220. });
     }
 
     #[test]
     fn pills_take_their_own_row_when_they_do_not_fit() {
         // 180 + 4 + 50 + 4 + 40 = 278 > 180 of room.
-        let l = in_bubble(180., 180., 50., 40., 200., 10., 24.);
-        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 200., extra_h: 28. });
+        let l = in_bubble(180., 180., 50., 40., 200., 10.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 200. });
     }
 
     #[test]
     fn the_bubble_grows_to_the_pills_up_to_the_maximum() {
         // Short text, wide pills: the bubble widens to line, pills and time; past the maximum they take their own row.
-        let l = in_bubble(50., 50., 120., 40., 400., 10., 24.);
+        let l = in_bubble(50., 50., 120., 40., 400., 10.);
         assert_eq!((l.mode, l.width), (InBubble::LastLine, 50. + 4. + 120. + 4. + 40. + 20.));
-        let l = in_bubble(50., 50., 300., 40., 200., 10., 24.);
+        let l = in_bubble(50., 50., 300., 40., 200., 10.);
         assert_eq!((l.mode, l.width), (InBubble::OwnRow, 200.));
-        let l = in_bubble(50., 50., 120., 40., 220., 10., 24.);
-        assert_eq!((l.mode, l.width, l.extra_h), (InBubble::OwnRow, 120. + 4. + 40. + 20., 28.));
+        let l = in_bubble(50., 50., 120., 40., 220., 10.);
+        assert_eq!((l.mode, l.width), (InBubble::OwnRow, 120. + 4. + 40. + 20.));
+    }
+
+    #[test]
+    fn the_line_may_fill_the_room_exactly() {
+        // 100 + 4 + 50 + 4 + 40 = 198 = 218 - 2 * 10: it fits; a hair less room and it does not.
+        assert_eq!(in_bubble(100., 100., 50., 40., 218., 10.), InBubbleLayout { mode: InBubble::LastLine, width: 218. });
+        assert_eq!(in_bubble(100., 100., 50., 40., 217.9, 10.).mode, InBubble::OwnRow);
     }
 
     #[test]
     fn no_reactions_leave_the_bubble_alone() {
-        assert_eq!(in_bubble(80., 120., 0., 40., 400., 10., 24.), InBubbleLayout { mode: InBubble::LastLine, width: 140., extra_h: 0. });
+        assert_eq!(in_bubble(80., 120., 0., 40., 400., 10.), InBubbleLayout { mode: InBubble::LastLine, width: 140. });
     }
 
     #[test]
     fn text_at_the_maximum_width_puts_pills_on_their_own_row() {
-        let l = in_bubble(380., 380., 50., 40., 400., 10., 24.);
-        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 400., extra_h: 28. });
+        let l = in_bubble(380., 380., 50., 40., 400., 10.);
+        assert_eq!(l, InBubbleLayout { mode: InBubble::OwnRow, width: 400. });
     }
 
     #[test]
     fn an_outgoing_message_with_ticks_needs_more_room_for_the_time() {
         // Same text and pills: with ticks (meta 56) the line no longer holds them, without (meta 36) it does.
-        assert_eq!(in_bubble(100., 100., 60., 36., 230., 10., 24.).mode, InBubble::LastLine);
-        let l = in_bubble(100., 100., 60., 56., 230., 10., 24.);
-        assert_eq!((l.mode, l.extra_h), (InBubble::OwnRow, 28.));
+        assert_eq!(in_bubble(100., 100., 60., 36., 230., 10.).mode, InBubble::LastLine);
+        assert_eq!(in_bubble(100., 100., 60., 56., 230., 10.).mode, InBubble::OwnRow);
     }
 }

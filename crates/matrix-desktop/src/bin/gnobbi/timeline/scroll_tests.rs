@@ -40,6 +40,14 @@ fn pill() -> matrix_engine::history::Reaction {
     matrix_engine::history::Reaction { key: "👍".into(), count: 2, senders: Vec::new(), mine: false, pending: false }
 }
 
+fn collect_texts(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_texts(s, into)),
+        egui::Shape::Text(t) => into.push((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
+        _ => {}
+    }
+}
+
 struct Rig {
     ctx: egui::Context,
     events: Vec<DemoEvent>,
@@ -51,11 +59,14 @@ struct Rig {
     /// egui asked for another frame soon (what the real event loop obeys).
     wants_frame: bool,
     size: egui::Vec2,
+    /// What the last frame asked for, and the texts it painted with their rectangles.
+    acts: Acts,
+    texts: Vec<(String, egui::Rect)>,
 }
 
 impl Rig {
     fn new(rows: usize) -> Self {
-        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.) };
+        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.), acts: Acts::default(), texts: Vec::new() };
         rig.settle();
         assert!(rig.heights.ready, "the room never finished opening");
         rig
@@ -68,9 +79,15 @@ impl Rig {
         self.time += 0.05;
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events: input, time: Some(self.time), ..Default::default() };
         let (events, heights, pictures, avatars, jump) = (&self.events, &mut self.heights, &self.pictures, &self.avatars, self.jump);
+        let mut acts = Acts::default();
         let mut out = self.ctx.run_ui(raw, |ui| {
-            show(ui, 0, events, &history, heights, pictures, avatars, &mut Acts::default(), 3, &Default::default(), &tokens, jump, None);
+            show(ui, 0, events, &history, heights, pictures, avatars, &mut acts, 3, &Default::default(), &tokens, jump, None);
         });
+        self.acts = acts;
+        self.texts.clear();
+        for clipped in &out.shapes {
+            collect_texts(&clipped.shape, &mut self.texts);
+        }
         out.textures_delta.clear();
         self.wants_frame = out.viewport_output.values().any(|v| v.repaint_delay < std::time::Duration::from_millis(200));
     }
@@ -87,6 +104,20 @@ impl Rig {
         for _ in 0..12 {
             self.frame(vec![]);
         }
+    }
+
+    /// A press and release at `at`; what the release frame asked for.
+    fn click(&mut self, at: egui::Pos2) -> &Acts {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        &self.acts
+    }
+
+    /// The rectangle of the last painted text that contains `needle`.
+    fn text_rect(&self, needle: &str) -> egui::Rect {
+        self.texts.iter().rev().find(|(t, _)| t.contains(needle)).unwrap_or_else(|| panic!("{needle} was not painted")).1
     }
 
     /// Wheel over the list: positive `dy` moves the content down, i.e. the reader goes up.
@@ -226,8 +257,10 @@ fn at_the_bottom_a_reaction_keeps_the_view_at_the_bottom() {
     }
 }
 
+/// `n` pills (at most 12), one per key: a message has one reaction per key, and the key is the pill's widget id.
 fn many_pills(n: usize) -> Vec<matrix_engine::history::Reaction> {
-    (0..n).map(|i| matrix_engine::history::Reaction { key: ["👍", "❤️", "😂", "😮", "😢", "🙏"][i % 6].into(), ..pill() }).collect()
+    const KEYS: [&str; 12] = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🎉", "🔥", "👀", "💯", "🤔", "👏"];
+    (0..n).map(|i| matrix_engine::history::Reaction { key: KEYS[i].into(), ..pill() }).collect()
 }
 
 #[test]
@@ -248,6 +281,65 @@ fn a_reaction_on_a_row_out_of_view_moves_its_cached_height_to_the_drawn_one() {
         assert!(rig.last_in_view());
         assert!((rig.heights.rows[last] - guessed).abs() <= 1., "{pills} pills: cached {guessed}, drawn {}", rig.heights.rows[last]);
     }
+}
+
+#[test]
+fn a_reaction_on_a_row_with_a_time_moves_its_cached_height_to_the_drawn_one() {
+    // The time shares the text's last line, takes the pills' last line or a line below them, by the words and pills: every case
+    // must leave the cached height where the drawing puts it, for incoming and own messages.
+    let word = "parola ";
+    for outgoing in [false, true] {
+        for words in [1, 4, 8, 11, 14] {
+            for pills in [1, 3, 5, 8, 12] {
+                let mut rig = Rig::new(ROWS);
+                let last = rig.events.len() - 1;
+                rig.events[last].text = word.repeat(words).trim_end().to_owned();
+                rig.events[last].time = "19:59".into();
+                rig.events[last].outgoing = outgoing;
+                // Drawn once as it is, so the cache holds this row's height; then out of view, with the reactions.
+                rig.settle();
+                rig.wheel(1200.);
+                rig.events[last].reactions.extend(many_pills(pills));
+                rig.settle();
+                let guessed = rig.heights.rows[last];
+                rig.wheel(-4000.);
+                rig.settle();
+                assert!(rig.last_in_view());
+                assert!((rig.heights.rows[last] - guessed).abs() <= 1., "{words} words, {pills} pills, outgoing {outgoing}: cached {guessed}, drawn {}", rig.heights.rows[last]);
+            }
+        }
+    }
+}
+
+/// A tap on the lower half of the link of the last text line, and on its pill, in a bubble: `text`, `pills` reactions.
+fn link_and_pills(text: &str, pills: usize) {
+    let mut rig = Rig::new(ROWS);
+    let last = rig.events.len() - 1;
+    rig.events[last].text = text.into();
+    rig.events[last].reactions.extend(many_pills(pills));
+    rig.settle();
+    let link = rig.text_rect("example.com");
+    let pill = rig.text_rect("👍");
+    // From the middle to the bottom edge, at the link's start, middle and end (the pills may sit under any of them).
+    for x in [0.1, 0.5, 0.9] {
+        let mut y = link.center().y;
+        while y < link.bottom() {
+            let acts = rig.click(egui::pos2(link.left() + x * link.width(), y));
+            assert!(acts.react.toggle.is_none(), "{text:?}, {pills} pills: a tap on the link at y {y} toggled a reaction");
+            assert!(acts.open_link.is_some(), "{text:?}, {pills} pills: a tap on the link at y {y} did not open it");
+            y += 2.;
+        }
+    }
+    let acts = rig.click(pill.center());
+    assert!(acts.react.toggle.is_some() && acts.open_link.is_none(), "{text:?}, {pills} pills: a tap on the pill");
+}
+
+#[test]
+fn a_tap_on_a_link_above_the_pills_opens_it_and_a_tap_on_a_pill_toggles() {
+    // Pills on a row of their own under the link; one pill after the link; one pill on the line under it.
+    link_and_pills("https://example.com", 12);
+    link_and_pills("https://example.com", 1);
+    link_and_pills("https://example.com\nok", 1);
 }
 
 #[test]

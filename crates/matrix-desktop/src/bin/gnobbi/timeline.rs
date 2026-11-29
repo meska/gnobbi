@@ -586,7 +586,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let pill_h = crate::reactions::pill_h();
             let pills_w = if inside { crate::reactions::row_width(ui, &shown) } else { 0. };
             if inside {
-                let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, max, PAD_X, pill_h);
+                let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, max, PAD_X);
                 w = w.max(l.width - 2. * PAD_X);
                 inline = l.mode == crate::reactions::InBubble::LastLine;
             }
@@ -770,7 +770,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                             acts.open_link = Some(url);
                                         }
                                     } else {
-                                        ui.label(RichText::new(text).size(BODY).line_height(Some(20.)));
+                                        ui.label(RichText::new(text).size(BODY).line_height(Some(LINE_H)));
                                     }
                                 }
                             }
@@ -796,7 +796,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     });
                 }
                 // The real last line decides again (links and mentions are laid out here): pills after it, or a row of their own.
-                let own_row = inside && crate::reactions::in_bubble(last, 0., pills_w, foot_w, ui.available_width() + 2. * PAD_X, PAD_X, pill_h).mode == crate::reactions::InBubble::OwnRow;
+                let own_row = inside && crate::reactions::in_bubble(last, 0., pills_w, foot_w, ui.available_width() + 2. * PAD_X, PAD_X).mode == crate::reactions::InBubble::OwnRow;
                 // Bottom right of the bubble (the bubble is shrink-wrapped to its widest line, so this is its right edge).
                 let foot = |ui: &mut egui::Ui| {
                     ui.spacing_mut().item_spacing.x = READER_GAP;
@@ -886,8 +886,7 @@ fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::
     job.sections[0].format.line_height = Some(LINE_H);
     let text = ui.painter().layout_job(job);
     let (tail, foot) = (text.rows.last().map_or(0., |r| r.rect().width()), foot_width(ui, e, readers, inner));
-    let pill_h = crate::reactions::pill_h();
-    let l = crate::reactions::in_bubble(tail, text.size().x, crate::reactions::row_width(ui, shown), foot, max, PAD_X, pill_h);
+    let l = crate::reactions::in_bubble(tail, text.size().x, crate::reactions::row_width(ui, shown), foot, max, PAD_X);
     if l.mode == crate::reactions::InBubble::LastLine {
         return 0.;
     }
