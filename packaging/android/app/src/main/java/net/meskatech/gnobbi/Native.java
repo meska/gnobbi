@@ -54,6 +54,8 @@ final class Native {
             return false;
         }
     }
+    private static native void nativeOnUiMode(int uiMode);
+
     private static native void nativeOnText(String text);
 
     private static native void nativeOnKey(int keyCode);
@@ -125,6 +127,20 @@ final class Native {
             nativeOnKey(keyCode);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "key not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** `Configuration.uiMode`: its night bits tell the engine whether the phone is in dark mode (winit does not report it). */
+    static int uiMode(Context ctx) {
+        return ctx.getResources().getConfiguration().uiMode;
+    }
+
+    static void onUiMode(Context ctx) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnUiMode(uiMode(ctx));
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "ui mode not delivered to the engine: native side unavailable");
         }
     }
 }

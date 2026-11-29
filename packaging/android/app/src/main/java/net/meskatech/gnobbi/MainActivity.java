@@ -39,6 +39,13 @@ public class MainActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        Native.onUiMode(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Native.onUiMode(this); // uiMode is in configChanges: no recreation, so this is the only signal
     }
 
     @Override
