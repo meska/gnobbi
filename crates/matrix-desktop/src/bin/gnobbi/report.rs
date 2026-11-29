@@ -1,6 +1,6 @@
 //! «Report» on someone else's message (reason optional, «ignore this user too») or on a whole room (`event` is `None`, reason required).
 use crate::list::rgb;
-use eframe::egui::{self, Align2};
+use eframe::egui;
 use matrix_desktop::{DesignTokens, i18n};
 use matrix_domain::RoomScope;
 
@@ -27,33 +27,74 @@ impl Dialog {
 
 pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTokens) {
     let Some(d) = &mut s.report else { return };
-    let (mut send, mut cancel) = (false, false);
-    egui::Window::new(i18n::t(if d.event.is_some() { "Report" } else { "Report room" })).id(egui::Id::new("report-dialog")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_width(crate::dir::fit(ui, 340.));
-        ui.add_enabled_ui(!d.busy, |ui| {
-            ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut d.reason).hint_text(i18n::t("Reason")));
-            if d.event.is_some() {
-                ui.checkbox(&mut d.ignore, i18n::t("Also ignore this user"));
-            }
-        });
-        if let Some(e) = d.error {
-            ui.colored_label(rgb(t.error), e);
-        }
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            if d.busy {
-                ui.spinner();
-                return;
-            }
-            send = ui.add_enabled(d.can_send(), egui::Button::new(i18n::t("Send"))).clicked();
-            cancel = ui.button(i18n::t("Cancel")).clicked();
-        });
-    }));
+    let (send, cancel) = body(ctx, d, t);
     if cancel {
         s.report = None;
     } else if send {
         s.send_report();
     }
+}
+
+/// The dialog alone: (send, cancel). A modal card like the confirmations: title, reason, the «ignore» switch, one error line, then
+/// «Cancel» and the accent «Send» at the end edge. While sending everything is disabled and the buttons keep their place.
+fn body(ctx: &egui::Context, d: &mut Dialog, t: &DesignTokens) -> (bool, bool) {
+    let (mut send, mut cancel) = (false, false);
+    let modal = egui::Modal::new(egui::Id::new("report-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+        ui.set_width(crate::dir::fit(ui, 340.) - 20.);
+        ui.spacing_mut().item_spacing.y = 12.;
+        ui.heading(i18n::t(if d.event.is_some() { "Report" } else { "Report room" }));
+        ui.add_enabled_ui(!d.busy, |ui| {
+            // A long reason wraps and scrolls inside the field: the card never outgrows a phone.
+            let rows = ui.text_style_height(&egui::TextStyle::Body) * 5. + 16.;
+            egui::ScrollArea::vertical().max_height(rows).show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut d.reason).hint_text(i18n::t("Reason")).desired_rows(2).desired_width(f32::INFINITY).horizontal_align(crate::dir::start()).margin(egui::Margin::symmetric(10, 8)));
+            });
+            if d.event.is_some() {
+                crate::settings::switch(ui, i18n::t("Also ignore this user"), &mut d.ignore, t);
+            }
+        });
+        if let Some(e) = d.error {
+            ui.colored_label(rgb(t.error), e);
+        }
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            let size = egui::vec2(96., crate::metrics::button());
+            let go = egui::Button::new(egui::RichText::new(i18n::t("Send")).color(rgb(t.on_accent))).fill(rgb(t.accent)).min_size(size);
+            send = ui.add_enabled(d.can_send(), go).clicked();
+            cancel = ui.add_enabled(!d.busy, egui::Button::new(i18n::t("Cancel")).min_size(size)).clicked();
+            if d.busy {
+                ui.spinner();
+            }
+        });
+    }));
+    // Esc cancels; a click outside does not (it would throw away a typed reason).
+    if modal.should_close() && !modal.backdrop_response.clicked() && !d.busy {
+        cancel = true;
+    }
+    (send, cancel)
+}
+
+/// Debug builds, GNOBBI_EGUI_VIEW=report[-room][-text|-long|-busy|-error] or report-toast: the dialog (or the notice) alone, for screenshots without an account.
+#[cfg(debug_assertions)]
+pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
+    thread_local!(static DEMO: std::cell::RefCell<Option<Dialog>> = const { std::cell::RefCell::new(None) });
+    let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
+    let Some(state) = view.strip_prefix("report") else { return };
+    if state == "-toast" {
+        return crate::notice_toast(ctx, i18n::t("Report sent, user not ignored"));
+    }
+    DEMO.with_borrow_mut(|d| {
+        let d = d.get_or_insert_with(|| {
+            let scope = RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x") };
+            let mut d = Dialog::new(scope, (!state.contains("room")).then(|| "$e".to_owned()), "@u:x".to_owned());
+            if !state.is_empty() && state != "-room" { d.reason = "Spam".to_owned(); }
+            if state.ends_with("long") { d.reason = "Pubblicità ripetuta dello stesso negozio in ogni stanza, anche dopo due richiami degli amministratori".to_owned(); }
+            d.ignore = state.ends_with("long");
+            d.busy = state.ends_with("busy");
+            if state.ends_with("error") { d.error = Some(i18n::t("Reporting is not supported by this server")); }
+            d
+        });
+        body(ctx, d, t);
+    });
 }
 
 #[cfg(test)]

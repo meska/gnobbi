@@ -535,6 +535,16 @@ impl App {
     }
 }
 
+/// The short notice over the chat. Above everything (the phone viewer covers the chat) and inside the safe area, never at the screen edge.
+fn notice_toast(ctx: &egui::Context, notice: &str) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::new("notice-toast")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(screen.center().x, screen.bottom() - 88.)).show(ctx, |ui| {
+            ui.set_max_width(screen.width() - 32.);
+            egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(notice));
+        });
+}
+
 fn chat_background(t: &DesignTokens) -> Color32 {
     if t.timeline == matrix_desktop::NIGHT.timeline { rgb(0x050a07) } else { rgb(t.timeline) }
 }
@@ -906,6 +916,8 @@ impl eframe::App for App {
         forward_picker::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         pinned::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        report::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
@@ -1924,15 +1936,7 @@ impl App {
                 let mut pasted_image = None;
                 let mut voice_act = None;
                 if let Some(remaining) = status_pill::expire_line(&mut s.notice, &mut s.notice_shown, i18n::t("Saved"), std::time::Instant::now()) {
-                    if let Some(notice) = &s.notice {
-                        // Above everything (the phone viewer covers the chat) and inside the safe area, never at the screen edge.
-                        let screen = ui.ctx().content_rect();
-                        egui::Area::new(egui::Id::new("notice-toast")).order(egui::Order::Foreground).interactable(false).pivot(egui::Align2::CENTER_BOTTOM)
-                            .fixed_pos(egui::pos2(screen.center().x, screen.bottom() - 88.)).show(ui.ctx(), |ui| {
-                                ui.set_max_width(screen.width() - 32.);
-                                egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(notice));
-                            });
-                    }
+                    if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
                     ui.ctx().request_repaint_after(remaining);
                 }
                 let members = s.members.as_ref().map_or(&[][..], |l| l.rows());
