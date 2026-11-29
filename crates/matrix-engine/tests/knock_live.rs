@@ -128,7 +128,8 @@ fn b_asks_withdraws_asks_again_is_accepted_and_is_refused() {
             wait_for(&mut rx, |s| s.scope == s2 && s.info.knocked).await;
             second.kick_user(&me, Some("no")).await.unwrap();
             let note = tokio::time::timeout(Duration::from_secs(60), declined).await.expect("no answer in 60 s").unwrap();
-            assert!(matches!(note, Some(OperationResult::KnockDeclined { scope }) if scope == s2), "wrong note");
+            let some = note.is_some();
+            assert!(matches!(note, Some(OperationResult::KnockDeclined { scope }) if scope == s2), "wrong note: some={some}");
             println!("[knock] withdrawn {} accepted {} refused {}", s1.room_id.as_str(), s1.room_id.as_str(), s2.room_id.as_str());
         };
         tokio::select! {
