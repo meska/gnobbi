@@ -144,6 +144,11 @@ pub struct RoomEdit {
     /// The room or space being edited.
     pub scope: matrix_domain::RoomScope,
     original: (String, String),
+    /// Access rule as the server has it, and the one picked in the form.
+    pub access: Option<matrix_engine::operations::AccessInfo>,
+    pub join: String,
+    /// Only the access rule is being saved: its answer closes the form.
+    rule_only: bool,
 }
 
 pub enum RoomAction {
@@ -1835,6 +1840,28 @@ impl Session {
         None
     }
 
+    /// Access rule results for the «Modifica stanza» form; `Some` (changed) when settled here.
+    fn result_access(&mut self, result: &OperationResult) -> Option<bool> {
+        let OperationResult::Access { scope, result } = result else { return None };
+        let Some(e) = self.edit.as_mut().filter(|e| &e.scope == scope) else { return Some(false) };
+        match result {
+            Ok(_) if e.rule_only && e.busy => self.edit = None,
+            Ok(info) => {
+                // The first answer fills the picker; later ones must not undo a pick.
+                if e.access.is_none() {
+                    e.join = info.current.clone();
+                }
+                e.access = Some(info.clone());
+            }
+            Err(_) if e.busy => {
+                e.failed = true;
+                e.busy = false;
+            }
+            Err(_) => {}
+        }
+        Some(true)
+    }
+
     /// Sticker results; `Some` (changed) when settled here.
     fn result_stickers(&mut self, result: &OperationResult) -> Option<bool> {
         match result {
@@ -2017,6 +2044,9 @@ impl Session {
             return changed;
         }
         if let Some(changed) = self.result_aliases(&result) {
+            return changed;
+        }
+        if let Some(changed) = self.result_access(&result) {
             return changed;
         }
         if let Some(changed) = self.result_members_and_moderation(&result) {
@@ -2359,7 +2389,8 @@ impl Session {
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
         let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
-        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic) });
+        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), rule_only: false });
+        self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
     }
 
     /// «⋮» of the space was opened: asks again what «Esci dallo spazio» depends on; the last answer for the same space stays meanwhile.
@@ -2408,13 +2439,21 @@ impl Session {
         let scope = e.scope.clone();
         let changed = |new: &str, old: &str| (new.trim() != old).then(|| new.trim().to_owned());
         let (name, topic) = (changed(&e.name, &e.original.0), changed(&e.topic, &e.original.1));
-        if name.is_none() && topic.is_none() && e.avatar.is_none() {
+        let rule = e.access.as_ref().filter(|a| a.can_change && a.current != e.join && !e.join.is_empty()).map(|_| e.join.clone());
+        let room_part = name.is_some() || topic.is_some() || e.avatar.is_some();
+        if !room_part && rule.is_none() {
             self.edit = None;
             return;
         }
         e.busy = true;
         e.failed = false;
-        self.op_queue.push(OperationCommand::EditRoom { scope, name, topic, avatar: e.avatar.take() });
+        e.rule_only = !room_part;
+        if let Some(set) = rule {
+            self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: Some(set) });
+        }
+        if room_part {
+            self.op_queue.push(OperationCommand::EditRoom { scope, name, topic, avatar: e.avatar.take() });
+        }
     }
 
     pub fn alias_action(&mut self, action: matrix_engine::alias::AliasAction) {

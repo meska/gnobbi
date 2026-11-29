@@ -892,3 +892,5 @@ message	Unpin	Sgancia
 
 # knock_requests
 	Join requests ({n})	Richieste di ingresso ({n})
+room_access	On request	Su richiesta
+room_access	Invite only	Solo su invito

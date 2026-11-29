@@ -854,6 +854,10 @@ impl RoomListWorker {
                                         crate::alias_ops::alias_action(&operation_client, account, &scope, &action).await;
                                     OperationResult::Aliases { scope, action, result, aliases }
                                 }
+                                OperationCommand::Access { scope, set } => {
+                                    let result = crate::access::access(&operation_client, account, &scope, set.as_deref()).await;
+                                    OperationResult::Access { scope, result }
+                                }
                                 OperationCommand::CreateRoom { name, topic, public } => {
                                     let result = crate::operations::create_room(
                                         &operation_client,

@@ -34,6 +34,8 @@ pub use outbox::TestOutbox;
 pub use outbox::{lock_for_update, unsent_messages};
 #[cfg(feature = "sdk")]
 pub mod room_sync;
+#[cfg(feature = "sdk")]
+pub mod access;
 pub mod alias;
 #[cfg(feature = "sdk")]
 pub mod alias_ops;

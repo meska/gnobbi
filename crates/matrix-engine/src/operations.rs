@@ -244,6 +244,14 @@ pub fn space_error_line(error: OperationError) -> &'static str {
     }
 }
 
+/// Regola di accesso attuale, quelle che la room version permette e se l'utente può cambiarla.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessInfo {
+    pub current: String,
+    pub offered: Vec<String>,
+    pub can_change: bool,
+}
+
 pub enum OperationCommand {
     /// Our own typing notice for `scope` (the SDK limits the resend rate); answered with `OperationResult::Typed`.
     Typing {
@@ -359,6 +367,11 @@ pub enum OperationCommand {
     Aliases {
         scope: RoomScope,
         action: crate::alias::AliasAction,
+    },
+    /// Regola di accesso di una stanza: `set` la cambia (`public`, `knock`, `invite`); risposta `OperationResult::Access`.
+    Access {
+        scope: RoomScope,
+        set: Option<String>,
     },
     /// Join by alias (`#a:server`) or room ID (`!id:server`), typed or taken from the directory.
     JoinRoom {
@@ -700,6 +713,10 @@ pub enum OperationResult {
         action: crate::alias::AliasAction,
         result: Result<(), crate::alias::AliasOpError>,
         aliases: Option<crate::alias::RoomAliases>,
+    },
+    Access {
+        scope: RoomScope,
+        result: Result<AccessInfo, OperationError>,
     },
     Members {
         scope: RoomScope,

@@ -21,6 +21,18 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                 e.avatar = Some(p);
             }
         }
+        if let Some(a) = e.access.as_ref().filter(|a| a.can_change) {
+            ui.horizontal_wrapped(|ui| {
+                for rule in &a.offered {
+                    let label = match rule.as_str() {
+                        "public" => i18n::t_ctx("room_access", "Public"),
+                        "knock" => i18n::t_ctx("room_access", "On request"),
+                        _ => i18n::t_ctx("room_access", "Invite only"),
+                    };
+                    ui.selectable_value(&mut e.join, rule.clone(), label);
+                }
+            });
+        }
         if e.failed {
             ui.colored_label(ui.visuals().error_fg_color, i18n::t("Failed"));
         }

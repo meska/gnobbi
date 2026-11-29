@@ -66,6 +66,10 @@ ndk-context = { version = "=0.1.1", optional = true }
 getrandom = { version = "=0.4.3", optional = true }
 
 [[test]]
+name = "access_rules"
+required-features = ["sdk"]
+
+[[test]]
 name = "sdk_smoke"
 required-features = ["sdk"]
 

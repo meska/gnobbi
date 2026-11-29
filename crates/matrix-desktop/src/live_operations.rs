@@ -331,6 +331,7 @@ impl LiveOperations {
             | OperationResult::KnockDeclined { .. }
             | OperationResult::RoomEdited { .. }
             | OperationResult::Aliases { .. }
+            | OperationResult::Access { .. }
             | OperationResult::InviteAnswered { .. }
             | OperationResult::RoomSearch { .. }
             | OperationResult::ServerProbed { .. }
