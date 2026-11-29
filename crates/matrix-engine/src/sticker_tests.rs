@@ -307,18 +307,26 @@ fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers(
         }
         // Two «add to my stickers» on a first use, handed over together exactly as the worker does (spawned, not awaited in turn).
         let mut queue = EditQueue::default();
-        let jobs: Vec<_> = events.into_iter().map(|event| {
+        // QA_STICKER_GAP_MS spaces the two presses (default 0: together; 300 reproduces the review's timing).
+        let gap = std::time::Duration::from_millis(std::env::var("QA_STICKER_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        let mut jobs = Vec::new();
+        for (i, event) in events.into_iter().enumerate() {
+            if i > 0 { tokio::time::sleep(gap).await; }
             let (client, room) = (client.clone(), room.clone());
             let job = queue.push(async move { edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room, event }).await });
-            tokio::spawn(job)
-        }).collect();
+            jobs.push(tokio::spawn(job));
+        }
         for job in jobs { job.await.unwrap().expect("edit ok"); }
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let listed = packs(&client, account, &scope).await.unwrap();
         let rooms = room_request(&config, "alice", reqwest::Method::GET, rooms_path, serde_json::json!({})).await;
         let libraries = rooms["rooms"].as_object().map_or(0, |m| m.len());
         let stickers: usize = listed.iter().map(|p| p.stickers.len()).sum();
-        println!("QUEUE libraries={libraries} packs={} stickers={stickers}", listed.len());
-        assert_eq!((libraries, stickers), (1, 2), "{rooms}");
+        // The server's own state, not the client's view: the library room's image-pack events carry both images.
+        let library = rooms["rooms"].as_object().and_then(|m| m.keys().next().cloned()).unwrap_or_default();
+        let state = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{library}/state"), serde_json::json!({})).await;
+        let on_server: usize = state.as_array().map_or(0, |a| a.iter().filter(|e| e["type"] == "m.room.image_pack").map(|e| e["content"]["images"].as_object().map_or(0, |i| i.len())).sum());
+        println!("QUEUE gap_ms={} libraries={libraries} packs={} stickers={stickers} on_server={on_server}", gap.as_millis(), listed.len());
+        assert_eq!((libraries, stickers, on_server), (1, 2, 2), "{rooms}");
     });
 }
