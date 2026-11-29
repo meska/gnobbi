@@ -630,6 +630,13 @@ message	Unpin	Sgancia
 	Verification cancelled	Verifica annullata
 	The emoji don't match	Gli emoji non corrispondono
 	Verification	Verifica
+	Scan the code	Inquadra il codice
+	Show the code	Mostra il codice
+	Compare emoji	Confronta emoji
+	Did the other device read the code?	L'altro dispositivo ha letto il codice?
+	Waiting for the other device	In attesa dell'altro dispositivo
+	QR code	Codice QR
+	Camera	Fotocamera
 
 # key export
 @plural	{n} key exported	Esportata {n} chiave|Esportate {n} chiavi

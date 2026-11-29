@@ -61,6 +61,7 @@ mod settings;
 mod status_pill;
 mod timeline;
 mod update_button;
+mod verify;
 mod touch_list;
 mod touch_menu;
 mod viewer;
@@ -918,6 +919,8 @@ impl eframe::App for App {
         pinned::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         report::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        verify::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
@@ -2166,7 +2169,7 @@ impl App {
             }
             devices::show(ui.ctx(), v, &mut self.rail, &mut self.device_fields, t);
             devices::dialogs(ui.ctx(), v, &mut self.device_fields);
-            devices::popup(ui.ctx(), v);
+            verify::popup(ui.ctx(), v, t);
             devices::new_key(ui.ctx(), v);
             // Test hook: GNOBBI_EGUI_NO_OFFER keeps the recovery-key offer out of a screenshot.
             let suppressed = account.is_some_and(|a| self.prefs.no_recovery_offer_accounts.contains(&a.as_u64())) || matrix_desktop::hooks::var_os("GNOBBI_EGUI_NO_OFFER").is_some();

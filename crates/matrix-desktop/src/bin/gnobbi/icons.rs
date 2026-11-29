@@ -77,6 +77,8 @@ icons! {
     PushPinSlash = 0xe3e4 "push-pin-slash",
     Archive = 0xe00c "archive",
     FolderSimpleMinus = 0xe25c "folder-simple-minus",
+    QrCode = 0xe3e6 "qr-code",
+    Camera = 0xe10e "camera",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

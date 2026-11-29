@@ -1,8 +1,8 @@
-//! «Dispositivi» drawer, its dialogs and the verification popup, driven by the toolkit-free `DeviceVerification`.
+//! «Dispositivi» drawer, and its dialogs, driven by the toolkit-free `DeviceVerification`.
 use crate::list::rgb;
 use matrix_desktop::i18n;
 use eframe::egui::{self, RichText};
-use matrix_desktop::{DesignTokens, DeviceVerification, PopupBody, PopupButton, device_detail, device_title};
+use matrix_desktop::{DesignTokens, DeviceVerification, device_detail, device_title};
 
 /// Text the user is typing in the dialogs of this window; the secrets are wiped as soon as they are handed over.
 #[derive(Default)]
@@ -179,53 +179,6 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
         rail.set_settings(true);
     } else if closed {
         rail.devices = false;
-    }
-}
-
-/// The verification popup while a flow is open.
-pub fn popup(ctx: &egui::Context, v: &mut DeviceVerification) {
-    let Some(view) = v.popup_view() else { return };
-    let mut pressed = None;
-    egui::Window::new(view.title).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_min_width(crate::dir::fit(ui, 320.));
-        match &view.body {
-            PopupBody::Waiting => {
-                ui.spinner();
-            }
-            PopupBody::Empty => {}
-            PopupBody::Request(who) => {
-                ui.label(who);
-            }
-            PopupBody::Emoji(list) => {
-                ui.horizontal_wrapped(|ui| {
-                    for (symbol, name) in list {
-                        ui.with_layout(crate::dir::col(), |ui| {
-                            ui.label(RichText::new(symbol).size(30.));
-                            ui.label(RichText::new(name).size(11.));
-                        });
-                    }
-                });
-            }
-            PopupBody::Decimals((a, b, c)) => {
-                ui.label(RichText::new(format!("{a}  {b}  {c}")).size(26.));
-            }
-            PopupBody::Outcome(text) => {
-                ui.label(*text);
-            }
-        }
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            for button in &view.buttons {
-                if ui.button(button.label()).clicked() {
-                    pressed = Some(*button);
-                }
-            }
-        });
-    }));
-    if let Some(button) = pressed {
-        v.popup_press(button);
-    } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        v.popup_press(PopupButton::Close);
     }
 }
 
