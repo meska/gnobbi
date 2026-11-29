@@ -27,9 +27,8 @@ pub struct Form {
     photo: Photo,
     /// The retouch window; kept (closed) after «Applica» so the same picture can be adjusted again.
     editor: Option<Editor>,
-    /// «Genera gnomo» / «Genera gnoma»: how many gnomes were asked of each gender [male, female] (the first is the account's own, each next one is another), and which button is working.
+    /// «Genera gnomo» / «Genera gnoma»: how many gnomes were asked of each gender [male, female] (the first is the account's own, each next one is another).
     gnomes: [u32; 2],
-    gnome_female: bool,
     /// A «Salva» is on its way: a good answer drops the chosen picture (the server's one is shown again).
     sent: bool,
     /// Test hook state (see `card`).
@@ -86,7 +85,7 @@ fn save_offered(f: &Form, dirty: bool) -> bool {
     dirty && !f.editor.as_ref().is_some_and(Editor::busy)
 }
 
-/// «Genera gnomo» / «Genera gnoma»: both off while a picture is on its way, the spinner only beside the one that was pressed. Returns the pressed gender (true = female).
+/// «Genera gnomo» / «Genera gnoma»: both off while a picture is on its way. Returns the pressed gender (true = female).
 fn gnome_buttons(ui: &mut egui::Ui, f: &Form) -> Option<bool> {
     let mut asked = None;
     ui.add_enabled_ui(!f.editor.as_ref().is_some_and(Editor::busy), |ui| {
@@ -95,18 +94,14 @@ fn gnome_buttons(ui: &mut egui::Ui, f: &Form) -> Option<bool> {
                 if ui.button(i18n::t(label)).clicked() {
                     asked = Some(female);
                 }
-                if f.gnome_female == female && f.editor.as_ref().is_some_and(Editor::busy) {
-                    ui.spinner();
-                }
             }
         });
     });
     asked
 }
 
-/// A gnome of this gender was asked: it takes that gender's next counter and its button gets the spinner.
+/// A gnome of this gender was asked: it takes that gender's next counter.
 fn ask_gnome(f: &mut Form, female: bool, make: impl FnOnce(u32) -> Editor) {
-    f.gnome_female = female;
     f.editor = Some(make(f.next_gnome(female)));
 }
 
@@ -604,14 +599,16 @@ mod tests {
             super::ask_gnome(&mut f, female, |n| { seen.push((female, n)); crate::avatar_editor::Editor::from_file(dir.join("none.png"), dir.join("draft.png"), &ctx) });
         }
         assert_eq!(seen, [(false, 0), (false, 1), (true, 0)]);
-        assert!(f.gnome_female, "the button that asked last is the one that works");
     }
 
     #[test]
-    fn busy_gnome_turns_both_buttons_off_and_spins_only_beside_the_pressed_one() {
+    fn busy_gnome_keeps_layout_stable_without_spinner_and_rejects_clicks() {
         let ctx = crate::icons::test_context();
         ctx.enable_accesskit();
         let dir = std::env::temp_dir().join(format!("gnobbi-gnome-busy-{}", std::process::id()));
+        let idle = super::Form::default();
+        frame(&ctx, &idle, vec![]);
+        let (_, _, idle_spans, _) = frame(&ctx, &idle, vec![]);
         for female in [false, true] {
             let mut f = super::Form::default();
             super::ask_gnome(&mut f, female, |_| crate::avatar_editor::Editor::from_file(dir.join("none.png"), dir.join("draft.png"), &ctx));
@@ -619,10 +616,9 @@ mod tests {
             frame(&ctx, &f, vec![]);
             let (asked, enabled, spans, spinners) = frame(&ctx, &f, vec![]);
             assert_eq!((asked, enabled), (None, [false, false]), "both buttons off while busy (female={female})");
-            assert_eq!(spinners.len(), 1, "exactly one spinner (female={female}): {spinners:?}");
-            let (m, w, sp) = (spans[0], spans[1], spinners[0]);
-            // Male: between the buttons; female: after the second one.
-            assert!(if female { sp.0 >= w.1 - 1. } else { sp.0 >= m.1 - 1. && sp.1 <= w.0 + 1. }, "spinner beside the wrong button (female={female}): {sp:?} {spans:?}");
+            assert!(spinners.is_empty(), "no spinner while busy (female={female}): {spinners:?}");
+            assert_eq!(spans, idle_spans, "button positions stay fixed (female={female})");
+            let (m, w) = (spans[0], spans[1]);
             // A click on the off buttons asks nothing.
             assert_eq!(click(&ctx, &f, (m.0 + m.1) / 2.), None);
             assert_eq!(click(&ctx, &f, (w.0 + w.1) / 2.), None);
