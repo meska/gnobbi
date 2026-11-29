@@ -470,6 +470,14 @@ pub enum OperationCommand {
         body: String,
         attachment: Option<crate::sending::Attachment>,
     },
+    /// Presence of a direct-chat peer (`@user:server`); answered with `OperationResult::PresenceRead`.
+    ReadPresence {
+        user: String,
+    },
+    /// Publish our own presence: online only with `share_online`; answered with `OperationResult::PresencePublished`.
+    PublishPresence {
+        share_online: bool,
+    },
 }
 /// One explicit change of the personal groups. `tag` is the full tag name (`m.favourite`,
 /// `m.lowpriority` or `u.<name>`); a group exists as long as one room carries its tag.
@@ -694,6 +702,12 @@ pub enum OperationResult {
         request: OperationRequest,
         result: Result<EventId, OperationError>,
     },
+    /// `None`: nothing to show (presence off on the server, unknown user, any failure).
+    PresenceRead {
+        user: String,
+        presence: Option<crate::presence::Presence>,
+    },
+    PresencePublished,
 }
 
 /// What a directory search lists: rooms (`room_types: [null]`) or spaces (`["m.space"]`).

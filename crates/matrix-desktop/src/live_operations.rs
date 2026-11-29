@@ -312,6 +312,8 @@ impl LiveOperations {
             | OperationResult::ReadMarkers { .. }
             | OperationResult::ReadAdvanced { .. }
             | OperationResult::Typed { .. }
+            | OperationResult::PresencePublished
+            | OperationResult::PresenceRead { .. }
             | OperationResult::NotificationModeSet { .. }
             | OperationResult::TagsEdited { .. }
             | OperationResult::RoomStarted { .. }

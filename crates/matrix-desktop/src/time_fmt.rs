@@ -205,6 +205,22 @@ pub fn last_message_spoken_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &P
     spoken(&list_stamp_in(ms, now_ms, tz, p), today)
 }
 
+/// Header line of a direct chat whose peer is offline: «last seen at 14:27» today, «last seen Thu» / «last seen 30/10/26» before.
+pub fn last_seen_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -> String {
+    use crate::i18n::t;
+    let today = matches!((local(ms, tz), local(now_ms, tz)), (Some(t), Some(now)) if days_ago(&t, &now) <= 0);
+    t(if today { "last seen at {when}" } else { "last seen {when}" }).replace("{when}", &list_stamp_in(ms, now_ms, tz, p))
+}
+
+/// What the header says of a peer: «online», the last-seen line, or nothing (presence off on the server).
+pub fn presence_line(presence: Option<matrix_engine::presence::Presence>) -> Option<String> {
+    use matrix_engine::presence::Presence;
+    Some(match presence? {
+        Presence::Online => crate::i18n::t("online").to_owned(),
+        Presence::LastSeen(ms) => last_seen_in(ms, now_ms(), &Local, active()),
+    })
+}
+
 /// Spoken form of a stamp known only as text (offline fixtures): a time is taken to contain «:».
 pub fn last_message_spoken(stamp: &str) -> String {
     spoken(stamp, stamp.contains(':'))

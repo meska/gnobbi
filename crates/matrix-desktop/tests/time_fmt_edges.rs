@@ -112,3 +112,13 @@ fn spoken_form_of_a_time_without_colon() {
     assert_eq!(last_message_spoken_in(at, now, &zone(0), &p), "last message at 14時05分");
     assert_eq!(last_message_spoken_in(at - 8 * 86_400_000, now, &zone(0), &p), "last message on 29/10/26");
 }
+
+#[test]
+fn last_seen_line_and_presence_off() {
+    let p = Patterns::fallback();
+    let (at, now) = (ms(2026, 11, 6, 14, 5, 0, 0), ms(2026, 11, 6, 18, 0, 0, 0));
+    assert_eq!(last_seen_in(at, now, &zone(0), &p), "last seen at 14:05");
+    assert_eq!(last_seen_in(at - 8 * 86_400_000, now, &zone(0), &p), "last seen 29/10/26");
+    assert_eq!(presence_line(None), None, "presence off on the server: nothing is shown");
+    assert_eq!(presence_line(Some(matrix_engine::presence::Presence::Online)).as_deref(), Some("online"));
+}

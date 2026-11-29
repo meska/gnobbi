@@ -782,6 +782,14 @@ impl RoomListWorker {
                                     let result = crate::typing::notice(&operation_client, account, &scope, typing).await;
                                     OperationResult::Typed { scope, result }
                                 }
+                                OperationCommand::ReadPresence { user } => {
+                                    let presence = crate::presence::read(&operation_client, &user).await;
+                                    OperationResult::PresenceRead { user, presence }
+                                }
+                                OperationCommand::PublishPresence { share_online } => {
+                                    crate::presence::publish(&operation_client, share_online).await;
+                                    OperationResult::PresencePublished
+                                }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
                                     let result = crate::read_progress::advance(&operation_client, &operation_timelines, account, &scope, &target, public).await;
                                     OperationResult::ReadAdvanced { scope, result }
