@@ -146,6 +146,31 @@ const HAT_PATHS: [&str; 11] = [
     "M66 110 Q128 88 190 110 Q172 56 150 36 Q176 44 196 78 Q180 30 134 8 Q120 30 66 110Z",
 ];
 
+/// Hats added after the Go port, in order: crooked point, cuffed, pom-pom, patched, short cone, star.
+/// Not in `HAT_PATHS` so the Go-parity selection of the original hats stays untouched (see `new_hat`).
+pub const NEW_HAT_PATHS: [&str; 6] = [
+    "M66 110 Q128 88 190 110 Q168 72 158 48 Q152 26 180 14 Q130 8 112 44 Q84 70 66 110Z",
+    "M72 100 Q128 86 184 100 Q176 50 128 36 Q80 50 72 100Z",
+    "M66 110 Q128 88 190 110 Q180 56 128 44 Q76 56 66 110Z",
+    "M66 110 Q128 88 190 110 L138 12 Q128 0 118 12Z",
+    "M66 110 Q128 88 190 110 Q160 70 140 50 Q128 42 116 50 Q96 70 66 110Z",
+    "M66 110 Q128 88 190 110 Q180 52 128 46 Q76 52 66 110Z",
+];
+/// Accent layer drawn over each new hat in a BANDS colour (cuff, pom-pom, patch, star); None = nothing.
+const NEW_HAT_ACCENTS: [&str; 6] = [
+    "",
+    "M64 112 Q128 90 192 112 L188 94 Q128 74 68 94Z",
+    "M128 42 m-13 0 a13 13 0 1 0 26 0 a13 13 0 1 0 -26 0Z",
+    "M110 64 L136 60 L140 82 L114 88Z",
+    "",
+    "M128 53 L133 66 L146 66 L136 74 L139 87 L128 80 L117 87 L120 74 L110 66 L123 66Z",
+];
+
+/// 1 seed in 3 gets one of the new hats (own hash bytes 30/31 (28/29 are the new beards), so every other seed keeps its Go hat).
+fn new_hat(h: &[u8; 32]) -> Option<usize> {
+    (pick(h, 30, 3) == 0).then(|| pick(h, 31, NEW_HAT_PATHS.len()))
+}
+
 fn pick(h: &[u8; 32], i: usize, n: usize) -> usize {
     h[i] as usize % n
 }
@@ -244,23 +269,32 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
         2 => f!(r##"<path d="M150 90 L166 128" stroke="#b5483a" stroke-width="3" fill="none"/>"##),
         _ => {}
     }
-    f!(r#"<path d="{}" fill="{}"/>"#, HAT_PATHS[hp as usize], HATS[pick(&h, 1, HATS.len())]);
-    if pick(&h, 14, 2) == 0 {
-        f!(r#"<path d="M70 102 Q128 82 186 102 L182 114 Q128 94 74 114Z" fill="{}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
+    let nh = new_hat(&h);
+    let hat = HATS[pick(&h, 1, HATS.len())];
+    let band = BANDS[pick(&h, 15, BANDS.len())];
+    // an accent equal to the hat colour would vanish: take the next band colour
+    let accent = if band == hat { BANDS[(pick(&h, 15, BANDS.len()) + 1) % BANDS.len()] } else { band };
+    f!(r#"<path d="{}" fill="{}"/>"#, nh.map_or(HAT_PATHS[hp as usize], |n| NEW_HAT_PATHS[n]), hat);
+    if pick(&h, 14, 2) == 0 && !matches!(nh, Some(1)) {
+        f!(r#"<path d="M70 102 Q128 82 186 102 L182 114 Q128 94 74 114Z" fill="{}"/>"#, band);
     }
-    if hp == 10 {
+    if let Some(n) = nh.filter(|&n| !NEW_HAT_ACCENTS[n].is_empty()) {
+        f!(r#"<path d="{}" fill="{}"/>"#, NEW_HAT_ACCENTS[n], accent);
+    }
+    if nh.is_none() && hp == 10 {
         f!(r#"<circle cx="128" cy="54" r="11" fill="{}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
     }
-    match pick(&h, 16, 6) {
+    // patch and star sit where the hat decorations go: skip those two
+    match if matches!(nh, Some(3 | 5)) { 5 } else { pick(&h, 16, 6) } {
         0 => f!(r##"<circle cx="100" cy="100" r="4" fill="#fff"/><circle cx="128" cy="95" r="4" fill="#fff"/><circle cx="156" cy="100" r="4" fill="#fff"/>"##),
         1 => f!(r##"<circle cx="164" cy="98" r="6" fill="#fff"/><circle cx="170" cy="94" r="5" fill="#ff8fab"/><circle cx="158" cy="94" r="5" fill="#ff8fab"/><circle cx="164" cy="90" r="5" fill="#ff8fab"/><circle cx="164" cy="98" r="3" fill="#f5c518"/>"##),
         2 => f!(r##"<path d="M168 100 Q196 70 188 40 Q172 70 160 100Z" fill="#e63946"/>"##),
         _ => {}
     }
-    if hp == 2 {
+    if nh.is_none() && hp == 2 {
         f!(r##"<circle cx="128" cy="46" r="12" fill="#fff"/>"##);
     }
-    if hp == 5 {
+    if nh.is_none() && hp == 5 {
         f!(r##"<circle cx="128" cy="40" r="10" fill="#fff"/>"##);
     }
     f!("</svg>");
@@ -289,6 +323,19 @@ mod tests {
             assert_eq!(img.dimensions(), (512, 512));
             assert!(img.pixels().any(|p| p.0[3] == 255) && img.pixels().map(|p| p.0).collect::<std::collections::HashSet<_>>().len() > 5);
         }
+    }
+
+    #[test]
+    fn every_new_hat_is_drawn_by_some_seed_and_renders() {
+        let mut seen = [false; NEW_HAT_PATHS.len()];
+        for i in 0..400 {
+            let svg = gnome_svg(&format!("seed-{i}"), i % 2 == 0);
+            if let Some(n) = NEW_HAT_PATHS.iter().position(|p| svg.contains(p)) {
+                seen[n] = true;
+            }
+            assert!(render_gnome(&format!("seed-{i}"), i % 2 == 0, 64).is_ok());
+        }
+        assert!(seen.iter().all(|&x| x), "{seen:?}");
     }
 
     #[test]
