@@ -1945,6 +1945,7 @@ impl App {
                 Some(composer::VoiceAct::Cancel) => s.stop_recording(false),
                 None => {}
             }
+            if let Some(follow) = out.follow { s.follow_thread(follow); }
             if let Some(body) = out.send { s.send_thread(body); }
             if let Some((id, name)) = out.save { s.save(id, &name); }
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }

@@ -457,6 +457,8 @@ pub enum OperationCommand {
         /// «Conferme di lettura»: `m.read` when public, `m.read.private` otherwise. Never no receipt.
         public: bool,
     },
+    /// Follow state of a thread (`set` None = just ask); answered with `OperationResult::ThreadFollow`.
+    ThreadFollow { scope: RoomScope, root: EventId, set: Option<bool> },
     /// Account-wide ignore (`ignore`) or unignore of `user_id`.
     Ignore { user_id: String, ignore: bool },
     /// Report `event` of `scope` (`report_message`); `ignore_sender` = the user to ignore too. Answered with `OperationResult::Reported`.
@@ -582,6 +584,8 @@ pub enum OperationResult {
         target: EventId,
         result: Result<bool, OperationError>,
     },
+    /// `None` = the server has no thread subscriptions.
+    ThreadFollow { scope: RoomScope, root: EventId, following: Option<bool> },
     Profile {
         user_id: String,
         result: Result<UserProfile, OperationError>,

@@ -502,6 +502,7 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
 /// What the thread drawer asks of the session this frame.
 #[derive(Default)]
 pub struct ThreadOut {
+    pub follow: Option<bool>,
     pub send: Option<String>,
     pub voice: Option<crate::composer::VoiceAct>,
     pub picked: Vec<std::path::PathBuf>,
@@ -521,6 +522,9 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
             ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
                 if close_icon(ui, i18n::t("Close thread")).clicked() {
                     *close = true;
+                }
+                if let Some(on) = th.following && ui.button(i18n::t(if on { "Unfollow thread" } else { "Follow thread" })).clicked() {
+                    out.follow = Some(!on);
                 }
             });
         });

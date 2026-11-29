@@ -45,6 +45,9 @@ pub struct ThreadState {
     pub next_read: std::time::Instant,
     /// The read in flight: when it left and the `want` it asked for.
     pending: Option<(std::time::Instant, usize)>,
+    /// Followed or not; `None` until the server answers, and for good when it has no thread subscriptions (no entry then).
+    pub following: Option<bool>,
+    follow_asked: bool,
 }
 
 /// Older replies are asked for when the reader is near the top: one request at a time, never once the thread is whole
@@ -68,7 +71,7 @@ impl ThreadState {
     /// A panel just opened: `seed` is the root as the room's timeline holds it (shown at once), the first
     /// read asks the cache alone (`want` 0).
     pub fn open(root: EventId, seed: Option<matrix_desktop::DemoHistory>) -> Self {
-        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None }
+        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None, following: None, follow_asked: false }
     }
 
     /// Time for a read. One in flight is not cancelled by the next (its answer would be thrown away): the next waits for it,
@@ -1574,6 +1577,11 @@ impl Session {
             th.pending = Some((std::time::Instant::now(), th.want));
             self.op_queue.push(OperationCommand::Thread { tag, root: th.root.clone(), want: th.want });
         }
+        if let (Some(th), Some(scope)) = (&mut self.thread, &self.draft_scope)
+            && !std::mem::replace(&mut th.follow_asked, true)
+        {
+            self.op_queue.push(OperationCommand::ThreadFollow { scope: scope.clone(), root: th.root.clone(), set: None });
+        }
         if let (Some(th), Some(scope)) = (&mut self.thread, &self.draft_scope) {
             if !focused || !th.tail_visible || th.read_public.is_some_and(|previous| previous != public) {
                 th.read_views.cancel();
@@ -2092,6 +2100,10 @@ impl Session {
             changed = true;
             return changed;
         }
+        if let OperationResult::ThreadFollow { root, following, .. } = &result {
+            if let Some(th) = &mut self.thread && th.root == *root { th.following = *following; }
+            return true;
+        }
         if let OperationResult::ThreadRead { tag, root, target, result } = &result {
             if let Some(th) = &mut self.thread && th.root == *root && th.read_views.accepts(tag) {
                 th.read_pending = false;
@@ -2358,6 +2370,12 @@ impl Session {
         self.thread = Some(ThreadState::open(root, seed));
         self.info_open = false;
         self.search_open = false;
+    }
+
+    pub fn follow_thread(&mut self, follow: bool) {
+        if let (Some(th), Some(scope)) = (&self.thread, self.draft_scope.clone()) {
+            self.op_queue.push(OperationCommand::ThreadFollow { scope, root: th.root.clone(), set: Some(follow) });
+        }
     }
 
     pub fn send_thread(&mut self, mut body: String) {

@@ -858,6 +858,8 @@ message	Unpin	Sgancia
 	Report room	Segnala stanza
 	Reporting is not supported by this server	Il server non supporta le segnalazioni
 	User not found	Utente non trovato
+	Follow thread	Segui thread
+	Unfollow thread	Non seguire
 
 # live location
 	Send current location	Invia posizione attuale

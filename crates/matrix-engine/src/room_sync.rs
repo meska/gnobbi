@@ -1098,6 +1098,10 @@ impl RoomListWorker {
                                     let result = crate::threads::send_scoped(&operation_client, &operation_timelines, account, &scope, &root, reply_to.as_ref(), &body, attachment.as_ref()).await;
                                     OperationResult::ThreadSent { scope, root, result }
                                 }
+                                OperationCommand::ThreadFollow { scope, root, set } => {
+                                    let following = crate::threads::follow(&operation_client, account, &scope, &root, set).await;
+                                    OperationResult::ThreadFollow { scope, root, following }
+                                }
                                 OperationCommand::SetNotificationMode { scope, mode } => {
                                     let result = crate::notify::set_notification_mode(&operation_client, account, &scope, mode).await;
                                     OperationResult::NotificationModeSet { scope, result }

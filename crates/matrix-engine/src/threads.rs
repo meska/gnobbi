@@ -16,6 +16,28 @@ pub struct ThreadSummary {
     pub num_replies: u32,
 }
 
+/// Follows (`set` = Some(true)) or unfollows a thread, then reports whether it is followed now; `None` when the
+/// server has no thread subscriptions (or anything fails): the UI then shows no entry and nothing is logged.
+pub(crate) async fn follow(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    scope: &matrix_domain::RoomScope,
+    root: &EventId,
+    set: Option<bool>,
+) -> Option<bool> {
+    if scope.account_id != account || !client.enabled_thread_subscriptions().await.ok()? {
+        return None;
+    }
+    let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok()?)?;
+    let root = matrix_sdk::ruma::EventId::parse(root.as_str()).ok()?;
+    match set {
+        Some(true) => room.subscribe_thread(root.clone(), None).await.ok()?,
+        Some(false) => room.unsubscribe_thread(root.clone()).await.ok()?,
+        None => {}
+    }
+    Some(room.load_or_fetch_thread_subscription(&root).await.ok()?.is_some())
+}
+
 /// `want` is the number of replies to try to hold; 0 answers from the cache only.
 pub(crate) async fn open(
     timelines: &Timelines,
@@ -355,4 +377,44 @@ pub(crate) async fn list(room: matrix_sdk::Room) -> Result<Vec<ThreadSummary>, H
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+    use matrix_sdk::ruma::{
+        api::client::{account::register::v3::Request as Register, uiaa::{AuthData, Dummy}},
+        api::client::room::create_room::v3::Request as CreateRoom,
+        events::room::message::RoomMessageEventContent,
+        assign,
+    };
+
+    /// `THREAD_FOLLOW_ON` / `THREAD_FOLLOW_OFF`: disposable Synapse URLs with and without `msc4306_enabled`.
+    async fn run(url: &str) -> Vec<Option<bool>> {
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(url)
+            .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: true })
+            .build()
+            .await
+            .unwrap();
+        let name = format!("u{}", std::process::id());
+        client.matrix_auth().register(assign!(Register::new(), { username: Some(name), password: Some("pw-1234567890".into()), auth: Some(AuthData::Dummy(Dummy::new())) })).await.unwrap();
+        let room = client.create_room(CreateRoom::new()).await.unwrap();
+        let root = room.send(RoomMessageEventContent::text_plain("root")).await.unwrap().response.event_id;
+        room.send_raw("m.room.message", serde_json::json!({"msgtype":"m.text","body":"reply","m.relates_to":{"rel_type":"m.thread","event_id":root,"is_falling_back":true,"m.in_reply_to":{"event_id":root}}})).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let (account, scope, root) = (matrix_domain::AccountId::new(1), matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new(room.room_id().as_str()) }, EventId::new(root.as_str()));
+        let mut seen = vec![];
+        for set in [None, Some(true), None, Some(false)] {
+            seen.push(follow(&client, account, &scope, &root, set).await);
+        }
+        seen
+    }
+
+    #[tokio::test]
+    #[ignore = "needs THREAD_FOLLOW_ON and THREAD_FOLLOW_OFF"]
+    async fn follow_state_with_and_without_server_support() {
+        assert_eq!(run(&std::env::var("THREAD_FOLLOW_ON").unwrap()).await, [Some(false), Some(true), Some(true), Some(false)]);
+        assert_eq!(run(&std::env::var("THREAD_FOLLOW_OFF").unwrap()).await, [None, None, None, None]);
+    }
 }
