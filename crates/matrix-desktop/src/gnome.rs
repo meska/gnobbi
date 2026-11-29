@@ -99,7 +99,8 @@ const NOSES: [&str; 4] = [
     "#c9645a",
 ];
 
-const BEARD_PATHS: [&str; 10] = [
+/// 0..10 are the Go originals; 10..15 (short, forked, braided, very long, brush) are Rust-only, see `NEW_BEARDS`.
+const BEARD_PATHS: [&str; 15] = [
     "M76 122 Q78 238 128 238 Q178 238 180 122 Q128 160 76 122Z",
     "M78 122 Q88 205 128 248 Q168 205 178 122 Q128 164 78 122Z",
     "M78 122 Q84 192 128 196 Q172 192 178 122 Q128 158 78 122Z",
@@ -110,7 +111,17 @@ const BEARD_PATHS: [&str; 10] = [
     "M80 130 Q70 200 92 240 Q104 200 112 150 Q128 165 144 150 Q152 200 164 240 Q186 200 176 130 Q128 160 80 130Z",
     "M76 122 Q74 170 100 176 Q128 164 156 176 Q182 170 180 122 Q128 156 76 122Z",
     "M76 122 Q70 160 90 180 Q76 210 110 236 Q128 226 146 236 Q180 210 166 180 Q186 160 180 122 Q128 160 76 122Z",
+    "M78 124 Q80 176 128 184 Q176 176 178 124 Q128 160 78 124Z",
+    "M78 122 Q70 180 96 238 Q116 200 124 176 L128 172 L132 176 Q140 200 160 238 Q186 180 178 122 Q128 160 78 122Z",
+    "M104 160 Q128 172 152 160 Q158 176 150 186 Q162 198 148 210 Q160 224 146 236 Q128 252 110 236 Q96 224 108 210 Q94 198 106 186 Q98 176 104 160Z",
+    "M76 122 Q64 200 84 256 L172 256 Q192 200 180 122 Q128 160 76 122Z",
+    "M78 122 Q76 160 84 190 L172 190 Q180 160 178 122 Q128 160 78 122Z",
 ];
+
+/// Seeds with `h[28] % 4 == 0` swap their beard for one of the Rust-only ones (`h[29]`); the rest stay identical to the Go output.
+pub fn has_new_beard(seed: &str) -> bool {
+    Sha256::digest(seed.as_bytes())[28] % 4 == 0
+}
 
 const MUSTACHES: [&str; 6] = [
     "",
@@ -141,11 +152,14 @@ fn pick(h: &[u8; 32], i: usize, n: usize) -> usize {
 
 pub fn gnome_svg(seed: &str, female: bool) -> String {
     let h: [u8; 32] = Sha256::digest(seed.as_bytes()).into();
-    let (hp, mut bp) = (pick(&h, 5, HAT_PATHS.len()) as i32, pick(&h, 6, BEARD_PATHS.len()) as i32);
+    let (hp, mut bp) = (pick(&h, 5, HAT_PATHS.len()) as i32, pick(&h, 6, 10) as i32);
     let (eye, mut nose) = (pick(&h, 7, 11), 13 + pick(&h, 8, 9));
     let mut mu = pick(&h, 9, MUSTACHES.len());
     if bp == 4 && (mu == 0 || mu == 3) {
         mu = 1 + pick(&h, 10, 2);
+    }
+    if has_new_beard(seed) {
+        bp = 10 + pick(&h, 29, BEARD_PATHS.len() - 10) as i32;
     }
     let skin = SKINS[pick(&h, 2, SKINS.len())];
     let beard = BEARDS[pick(&h, 3, BEARDS.len())];
@@ -285,5 +299,15 @@ mod tests {
             assert!(s.starts_with("<svg ") && s.ends_with("</svg>"));
         }
         assert_ne!(gnome_svg("alice", false), gnome_svg("alice", true));
+    }
+
+    #[test]
+    fn every_new_beard_is_reachable() {
+        let used: std::collections::HashSet<_> = (0..500).filter_map(|i| {
+            let s = format!("s{i}");
+            let svg = gnome_svg(&s, false);
+            (10..BEARD_PATHS.len()).find(|&b| svg.contains(BEARD_PATHS[b]))
+        }).collect();
+        assert_eq!(used.len(), BEARD_PATHS.len() - 10);
     }
 }
