@@ -120,7 +120,7 @@ mod sys {
         let Ok(exe) = std::env::current_exe() else { return };
         for entry in stale(&exe, read) {
             if let Err(code) = write(&entry) {
-                eprintln!("Gnobbi: matrix: registration failed (error {code})");
+                matrix_domain::qeprintln!("Gnobbi: matrix: registration failed (error {code})");
                 return;
             }
         }

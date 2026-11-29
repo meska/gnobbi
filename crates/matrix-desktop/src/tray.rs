@@ -355,7 +355,7 @@ impl Tray {
                 lang: crate::i18n::current(),
             }),
             Err(error) => {
-                eprintln!("Gnobbi: no tray icon: {error}");
+                matrix_domain::qeprintln!("Gnobbi: no tray icon: {error}");
                 None
             }
         }

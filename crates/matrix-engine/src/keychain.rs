@@ -216,7 +216,7 @@ impl AccountKeychain {
         #[cfg(target_abi = "sim")]
         let _ = shared;
         generic_password(options).map(zeroize::Zeroizing::new).map_err(|e| {
-            eprintln!("Gnobbi: keychain lookup group={} result=code:{}", if shared { "shared" } else { "default" }, e.code());
+            matrix_domain::qeprintln!("Gnobbi: keychain lookup group={} result=code:{}", if shared { "shared" } else { "default" }, e.code());
             classify(&e)
         })
     }
@@ -411,18 +411,18 @@ impl ProtectionSource for IosKeychain {
     fn read(&self, store: &crate::persistence::AccountStore) -> Result<Secret, VaultError> {
         let name = crate::signin::ios_profile_item(&store.path).ok_or(VaultError::Unavailable)?;
         let keychain = AccountKeychain::new();
-        eprintln!("Gnobbi: unlock profile={name} attempt");
+        matrix_domain::qeprintln!("Gnobbi: unlock profile={name} attempt");
         let legacy = AccountKeychain::name(store.account_id());
         let order = crate::signin::ios_lookup_order(&name, &legacy);
         match keychain.find_group(order[0].0, order[0].1) {
             Ok(value) => {
                 let secret = crate::signin::secret_from_item(&value)?;
                 if store.unseal(&secret.0).is_ok() {
-                    eprintln!("Gnobbi: unlock profile={name} group=shared result=Ok");
+                    matrix_domain::qeprintln!("Gnobbi: unlock profile={name} group=shared result=Ok");
                     return Ok(secret);
                 }
                 // Never replace an existing profile-specific item with an ambiguous legacy value.
-                eprintln!("Gnobbi: unlock profile={name} group=shared result=Error");
+                matrix_domain::qeprintln!("Gnobbi: unlock profile={name} group=shared result=Error");
                 return Err(VaultError::InvalidItem);
             }
             Err(VaultError::Missing) => (),
@@ -445,11 +445,11 @@ impl ProtectionSource for IosKeychain {
                 let copied = keychain.find_group(&name, true)?;
                 let verified = crate::signin::secret_from_item(&copied)?;
                 if store.unseal(&verified.0).is_err() { return Err(VaultError::InvalidItem); }
-                eprintln!("Gnobbi: unlock profile={name} group={} result=Ok migration=copied", if shared { "shared" } else { "accessible" });
+                matrix_domain::qeprintln!("Gnobbi: unlock profile={name} group={} result=Ok migration=copied", if shared { "shared" } else { "accessible" });
                 return Ok(verified);
             }
         }
-        eprintln!("Gnobbi: unlock profile={name} result=Missing");
+        matrix_domain::qeprintln!("Gnobbi: unlock profile={name} result=Missing");
         Err(VaultError::Missing)
     }
 }

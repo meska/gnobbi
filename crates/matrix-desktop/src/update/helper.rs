@@ -237,7 +237,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     Some(match run_helper(args) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("update: {e}");
+            matrix_domain::qeprintln!("update: {e}");
             1
         }
     })
@@ -267,7 +267,7 @@ fn run_helper(args: &[String]) -> Result<(), String> {
     let lock = install::Lock::acquire(&early.target)?;
     let parent = win::Parent::open(req.parent).map_err(|e| install::message(&e))?;
     // The parent leaves only after this line; from here on it is a waiting handle, not a pid.
-    println!("{READY}");
+    matrix_domain::qprintln!("{READY}");
     std::io::stdout().flush().map_err(|e| install::message(&e))?;
     let result = parent.wait(60_000).map_err(|e| install::message(&e)).and_then(|()| {
         // No argv: ours are the helper's, not the app's.
@@ -277,7 +277,7 @@ fn run_helper(args: &[String]) -> Result<(), String> {
     if let (Err(e), Job::Install { ready }) = (&result, &req.job) {
         // The app is gone: the next start shows why nothing happened.
         if let Err(io) = startup::save_outcome(&dirs, startup::OUTCOME_FAILED, ready.build) {
-            eprintln!("update: outcome not saved: {io} ({e})");
+            matrix_domain::qeprintln!("update: outcome not saved: {io} ({e})");
         }
     }
     result

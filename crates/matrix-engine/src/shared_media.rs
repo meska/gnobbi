@@ -150,7 +150,7 @@ impl SharedMedia {
         tx.send_replace(loading);
         self.task = Some(tokio::spawn(async move {
             let Some(room) = client.get_room(&room_id) else {
-                eprintln!("Gnobbi: shared media: room not found");
+                matrix_domain::qeprintln!("Gnobbi: shared media: room not found");
                 let failed = state(&paging.lock().unwrap(), MoreHits::Failed);
                 tx.send_replace(failed);
                 return;
@@ -165,7 +165,7 @@ impl SharedMedia {
                     options.from = from;
                     options.limit = PAGE_EVENTS.into();
                     options.filter = filter(tab, encrypted);
-                    let page = room.messages(options).await.map_err(|e| eprintln!("Gnobbi: shared media: page failed: {}", error_kind(&e)))?;
+                    let page = room.messages(options).await.map_err(|e| matrix_domain::qeprintln!("Gnobbi: shared media: page failed: {}", error_kind(&e)))?;
                     let events = page.chunk.iter().filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
                     Ok((events, page.end))
                 }

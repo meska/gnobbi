@@ -245,7 +245,7 @@ fn read_secret_file(path: &Path) -> Result<Zeroizing<String>, CliError> {
     }
     #[cfg(unix)]
     if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o077 != 0 {
-        eprintln!("gnobbi: warning: the password file is readable by other users");
+        matrix_domain::qeprintln!("gnobbi: warning: the password file is readable by other users");
     }
     read_limited(std::fs::File::open(path).map_err(|_| usage("cannot read the password file"))?)
 }
@@ -670,9 +670,9 @@ fn finish(json: bool, command: &str, result: Result<Outcome, CliError>) -> i32 {
         exit: e.exit,
     });
     match (json, out.exit, out.json["error"]["message"].as_str()) {
-        (true, ..) => println!("{}", out.json),
-        (false, _, Some(message)) => eprintln!("gnobbi: {message}"),
-        (false, _, None) => println!("{}", out.text),
+        (true, ..) => matrix_domain::qprintln!("{}", out.json),
+        (false, _, Some(message)) => matrix_domain::qeprintln!("gnobbi: {message}"),
+        (false, _, None) => matrix_domain::qprintln!("{}", out.text),
     }
     out.exit
 }

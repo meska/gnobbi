@@ -433,7 +433,7 @@ pub(crate) async fn run_service(
                             if let Some(mut flow) = active.take()
                                 && flow.snapshot().await.is_ok_and(|s| !matches!(s.state, VerificationState::Verified | VerificationState::Cancelled | VerificationState::Mismatched | VerificationState::Failed))
                                 && let Err(error) = flow.perform(VerificationAction::Cancel).await {
-                                eprintln!("Failed to cancel a closed verification request: {error:?}");
+                                matrix_domain::qeprintln!("Failed to cancel a closed verification request: {error:?}");
                             }
                             previous = None;
                         }
@@ -558,7 +558,7 @@ pub(crate) async fn run_service(
                         if unsent_rejects.iter().any(|(f, _)| f.user_id == sender && f.request.flow_id() == flow_id) {
                             // Duplicate delivery of a request we are already rejecting.
                         } else if let Err(error) = flow.perform(VerificationAction::Cancel).await {
-                            eprintln!("Failed to reject a concurrent verification request, will retry: {error:?}");
+                            matrix_domain::qeprintln!("Failed to reject a concurrent verification request, will retry: {error:?}");
                             unsent_rejects.push((flow, 0));
                         }
                         Ok(())

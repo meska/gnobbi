@@ -32,7 +32,7 @@ pub fn install(dir: &Path) {
 pub fn report_previous(dir: &Path) -> Option<PathBuf> {
     let last = dir.join(LAST);
     let text = std::fs::read_to_string(&last).ok()?;
-    eprintln!("Gnobbi: previous run panicked:\n{}", text.lines().take(12).collect::<Vec<_>>().join("\n"));
+    matrix_domain::qeprintln!("Gnobbi: previous run panicked:\n{}", text.lines().take(12).collect::<Vec<_>>().join("\n"));
     let prev = dir.join(PREV);
     std::fs::rename(&last, &prev).ok().map(|_| prev)
 }

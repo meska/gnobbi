@@ -146,7 +146,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             action == Action::Release
         });
         if !do_release { return; }
-        eprintln!("Gnobbi lifecycle: release");
+        matrix_domain::qeprintln!("Gnobbi lifecycle: release");
         crate::suspend::stop_all();
         released(generation, Instant::now() + Duration::from_secs(8), mtm);
     }
@@ -162,7 +162,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             return;
         }
         // Keeping the task open lets iOS terminate rather than suspend with a shared-store lock.
-        eprintln!("Gnobbi lifecycle: worker did not release its lock");
+        matrix_domain::qeprintln!("Gnobbi lifecycle: worker did not release its lock");
         if LIFE.with(|l| l.borrow().2 == Some(unsafe { UIBackgroundTaskInvalid })) {
             std::process::abort();
         }
@@ -197,7 +197,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             return;
         }
         let delay = (app.backgroundTimeRemaining() - 10.0).clamp(0.0, 20.0);
-        eprintln!("Gnobbi lifecycle: grace {delay:.1}s");
+        matrix_domain::qeprintln!("Gnobbi lifecycle: grace {delay:.1}s");
         unsafe { dispatch_after_f(dispatch_time(0, (delay * 1_000_000_000.0) as i64), &raw const _dispatch_main_q as *const c_void, generation as *mut c_void, timer); }
     });
     let ctx = ctx.clone();
@@ -209,8 +209,8 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
             action
         });
         match action {
-            Action::Cancel => { eprintln!("Gnobbi lifecycle: cancel grace"); crate::suspend::resume(); end(mtm); }
-            Action::Restart => { eprintln!("Gnobbi lifecycle: restart"); crate::suspend::resume(); end(mtm); }
+            Action::Cancel => { matrix_domain::qeprintln!("Gnobbi lifecycle: cancel grace"); crate::suspend::resume(); end(mtm); }
+            Action::Restart => { matrix_domain::qeprintln!("Gnobbi lifecycle: restart"); crate::suspend::resume(); end(mtm); }
             _ => {}
         }
         ctx.request_repaint();

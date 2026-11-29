@@ -200,7 +200,7 @@ where
         use std::os::unix::fs::PermissionsExt;
         // The staging was already 0755 and a rename keeps the mode: re-asserted, not trusted.
         if let Err(e) = std::fs::set_permissions(&paths.target, std::fs::Permissions::from_mode(0o755)) {
-            eprintln!("update: chmod not applied: {e}");
+            matrix_domain::qeprintln!("update: chmod not applied: {e}");
         }
     }
     sync_dir(&paths.target);
@@ -255,7 +255,7 @@ pub(super) fn cleanup(dirs: &AppDirs, paths: &Paths, to_build: u64, remove: &imp
     match drop_backup(paths, remove).and_then(|()| startup::abort_pending(dirs, to_build, remove)) {
         Ok(()) => base,
         Err(e) => {
-            eprintln!("update: cleanup incomplete: {e}");
+            matrix_domain::qeprintln!("update: cleanup incomplete: {e}");
             base
         }
     }

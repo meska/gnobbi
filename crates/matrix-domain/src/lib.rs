@@ -126,3 +126,15 @@ pub enum MatrixLink {
 pub enum LinkError {
     Invalid,
 }
+
+/// `eprintln!` that ignores a closed stderr: the std print macros panic on EPIPE, and a log line must never end the app.
+#[macro_export]
+macro_rules! qeprintln {
+    ($($t:tt)*) => {{ use ::std::io::Write as _; let _ = writeln!(::std::io::stderr(), $($t)*); }};
+}
+
+/// `println!` that ignores a closed stdout (same reason as `qeprintln!`).
+#[macro_export]
+macro_rules! qprintln {
+    ($($t:tt)*) => {{ use ::std::io::Write as _; let _ = writeln!(::std::io::stdout(), $($t)*); }};
+}

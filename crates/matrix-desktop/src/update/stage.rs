@@ -72,11 +72,11 @@ pub fn stage_candidate(dirs: &AppDirs, state: &Mutex<UpdateState>, c: &Candidate
 pub(super) fn stage_with_timeout(dirs: &AppDirs, state: &Mutex<UpdateState>, c: &Candidate, body: impl Read, staging: &Path, timeout: Duration) -> Result<Ready, StageError> {
     let res = run(c, body, staging, timeout);
     if let Err(e) = &res {
-        eprintln!("update: build {} not staged: {e:?}", c.build);
+        matrix_domain::qeprintln!("update: build {} not staged: {e:?}", c.build);
         if matches!(e, StageError::SelfTestFailed)
             && let Err(e) = startup::add_bad_build(dirs, c.build)
         {
-            eprintln!("update: bad_builds not saved: {e}");
+            matrix_domain::qeprintln!("update: bad_builds not saved: {e}");
         }
         state.lock().unwrap_or_else(|p| p.into_inner()).bad_session.insert(c.build);
     }

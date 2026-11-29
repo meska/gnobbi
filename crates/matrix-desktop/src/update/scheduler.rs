@@ -74,7 +74,7 @@ pub fn start(dirs: AppDirs, state: Arc<Mutex<UpdateState>>, cfg: Config) -> Opti
             if rt.is_none() {
                 match tokio::runtime::Builder::new_current_thread().enable_time().enable_all().build() {
                     Ok(r) => rt = Some(r),
-                    Err(e) => return eprintln!("update: runtime: {e}"),
+                    Err(e) => return matrix_domain::qeprintln!("update: runtime: {e}"),
                 }
             }
             if let Some(rt) = &rt {
@@ -134,7 +134,7 @@ mod online {
 
     /// Production check: records the offer (if any) in the shared state, downloads nothing.
     pub fn check(rt: &tokio::runtime::Runtime, dirs: &AppDirs, state: &Mutex<UpdateState>, channel: &Channel, prefs: &mut Preferences) {
-        let Ok(keys) = UpdateKeys::parse(KEYS) else { return eprintln!("update: bad embedded keys") };
+        let Ok(keys) = UpdateKeys::parse(KEYS) else { return matrix_domain::qeprintln!("update: bad embedded keys") };
         let seam = Seam { keys: &keys, build: crate::build_info::BUILD_INFO.build, host: check::UPDATE_HOST, now: SystemTime::now() };
         // A panic (e.g. TLS not initialised) must not silently end the thread: the row shows an error.
         let Ok(offer) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_offer(rt, dirs, state, channel, prefs, &seam))) else {
@@ -179,14 +179,14 @@ mod online {
             Channel::AndroidDirect => {
                 let dir = dirs.cache.join(UPDATES_DIR);
                 let _ = std::fs::remove_dir_all(&dir);
-                if let Err(e) = std::fs::create_dir_all(&dir) { eprintln!("update: {e}"); return None; }
+                if let Err(e) = std::fs::create_dir_all(&dir) { matrix_domain::qeprintln!("update: {e}"); return None; }
                 dir.join(format!("gnobbi-{}.apk", c.build))
             }
             _ => target(channel).with_file_name(format!(".gnobbi.{}.{}.{}.new", c.build, std::process::id(), id)),
         };
         let client = match crate::http::client_builder().user_agent("Gnobbi").connect_timeout(READ_TIMEOUT).read_timeout(READ_TIMEOUT).redirect(crate::update::github::redirect_policy()).build() {
             Ok(c) => c,
-            Err(e) => { eprintln!("update: client: {e}"); return None; }
+            Err(e) => { matrix_domain::qeprintln!("update: client: {e}"); return None; }
         };
         gate();
         if !download_allowed(dirs, channel, prefs) { return None; }
@@ -195,8 +195,8 @@ mod online {
             Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
                 super::super::stage::stage_candidate(dirs, state, &c, Body { rt, resp, buf: Vec::new(), pos: 0 }, &staging).ok()
             }
-            Ok(resp) => { eprintln!("update: download status {}", resp.status()); None }
-            Err(e) => { eprintln!("update: download: {e}"); None }
+            Ok(resp) => { matrix_domain::qeprintln!("update: download status {}", resp.status()); None }
+            Err(e) => { matrix_domain::qeprintln!("update: download: {e}"); None }
         }
     }
 

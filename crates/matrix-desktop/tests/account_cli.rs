@@ -291,6 +291,25 @@ fn no_home_is_a_storage_error() {
     assert_eq!(j["error"]["code"], "storage");
 }
 
+/// A reader that is gone (EPIPE on stdout and stderr) must not turn the command into a panic (exit 101).
+#[test]
+fn closed_stdout_and_stderr_do_not_panic() {
+    for args in [&["account", "status", "--json"][..], &["account", "status"][..]] {
+        // The shell waits so the pipes are closed before the binary writes.
+        let mut c = Command::new("sh")
+            .args(["-c", "sleep 0.5; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_gnobbi")])
+            .args(args)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop((c.stdout.take(), c.stderr.take()));
+        assert_eq!(c.wait().unwrap().code(), Some(9), "{args:?}");
+    }
+}
+
 #[test]
 fn status_of_a_catalog_entry_without_a_profile_is_a_clean_nonzero_json() {
     let h = Home::new();

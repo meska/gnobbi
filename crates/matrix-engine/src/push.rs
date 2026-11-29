@@ -160,7 +160,7 @@ pub(crate) async fn keep_registered(client: Client, device_name: &'static str, r
             // No saved pushkey (build that never wrote the file, failed save): remove the current ids anyway, deleting a missing pusher is a server no-op.
             Some((s, _)) if !s.enabled => match registered.take().or_else(|| Some(ids_of(&s))) {
                 Some(old) if !matches!(tokio::time::timeout(Duration::from_secs(10), client.pusher().delete(old.clone())).await, Ok(Ok(()))) => {
-                    eprintln!("Gnobbi: push removal failed");
+                    matrix_domain::qeprintln!("Gnobbi: push removal failed");
                     registered = Some(old);
                     true
                 }
@@ -182,7 +182,7 @@ pub(crate) async fn keep_registered(client: Client, device_name: &'static str, r
                         false
                     }
                     Err(_) => {
-                        eprintln!("Gnobbi: push registration failed");
+                        matrix_domain::qeprintln!("Gnobbi: push registration failed");
                         true
                     }
                 }
@@ -239,7 +239,7 @@ pub(crate) async fn remove(client: &Client) {
         let pusher = client.pusher();
         let gone = pusher.delete(ids);
         if !matches!(tokio::time::timeout(Duration::from_secs(10), gone).await, Ok(Ok(()))) {
-            eprintln!("Gnobbi: push removal failed");
+            matrix_domain::qeprintln!("Gnobbi: push removal failed");
         }
     }
 }

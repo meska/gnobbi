@@ -255,7 +255,7 @@ impl App {
     fn switch_to(&mut self, i: usize) {
         if i >= self.parked.len() { return; }
         let target = self.dirs.as_ref().and_then(|d| matrix_desktop::AccountCatalog::load(d).id_for_root(d, &self.parked[i].root)).map(|id| id.as_u64());
-        eprintln!("Gnobbi: switch request catalog={target:?}");
+        matrix_domain::qeprintln!("Gnobbi: switch request catalog={target:?}");
         self.wake = None;
         self.add_from = None;
         let p = self.parked.remove(i);
@@ -319,7 +319,7 @@ impl App {
             && remember_open_account(&d.data.join(LAST_ACCOUNT), &self.root, opened).is_ok()
         {
             let id = self.catalog_entry().map(|e| e.id.as_u64());
-            eprintln!("Gnobbi: switch result catalog={id:?} result=Ok");
+            matrix_domain::qeprintln!("Gnobbi: switch result catalog={id:?} result=Ok");
             self.remembered_root = Some(self.root.clone());
         }
     }
@@ -333,7 +333,7 @@ impl App {
                 self.start_error = None;
                 if let Some(line) = self.startup_notice.take() {
                     let id = self.catalog_entry().map(|e| e.id.as_u64());
-                    eprintln!("Gnobbi: fallback chosen catalog={id:?} result=Ok");
+                    matrix_domain::qeprintln!("Gnobbi: fallback chosen catalog={id:?} result=Ok");
                     self.account_notice = Some(line);
                 }
                 self.remember_current();
@@ -355,12 +355,12 @@ impl App {
         let Some(d) = self.dirs.clone() else { return };
         if let Some(session) = &mut self.session {
             if let Err(error) = session.reconnect(&d, self.root.clone(), self.trust.clone()) {
-                eprintln!("Gnobbi: reconnect failed: {error}");
+                matrix_domain::qeprintln!("Gnobbi: reconnect failed: {error}");
             }
         }
         for p in &mut self.parked {
             if let Err(error) = p.session.reconnect(&d, p.root.clone(), self.trust.clone()) {
-                eprintln!("Gnobbi: reconnect failed: {error}");
+                matrix_domain::qeprintln!("Gnobbi: reconnect failed: {error}");
             }
         }
     }
@@ -473,11 +473,11 @@ impl App {
             return self.switch_to(i);
         }
         if crate::suspend::is_suspended() {
-            eprintln!("Gnobbi: account switch request result=suspended");
+            matrix_domain::qeprintln!("Gnobbi: account switch request result=suspended");
             return;
         }
         let Some(d) = &self.dirs else {
-            eprintln!("Gnobbi: account switch request result=no-data-directory");
+            matrix_domain::qeprintln!("Gnobbi: account switch request result=no-data-directory");
             return;
         };
         match Session::start(d, dir.clone(), self.trust.clone()) {
@@ -1021,7 +1021,7 @@ impl App {
                 }
             }
             for p in pick::done_many("hook") {
-                eprintln!("gnobbi: picked {} ({} bytes)", p.display(), std::fs::metadata(&p).map_or(0, |m| m.len()));
+                matrix_domain::qeprintln!("gnobbi: picked {} ({} bytes)", p.display(), std::fs::metadata(&p).map_or(0, |m| m.len()));
             }
         }
         // GNOBBI_EGUI_ADD=1: once the first account is in the catalog, add a second one (signed in by GNOBBI_EGUI_LOGIN2).
@@ -1888,7 +1888,7 @@ impl App {
             let now = shown.response.rect.width().round() as u32;
             if !single && !ui.input(|i| i.pointer.any_down()) && self.prefs.thread_width.unwrap_or(320) != now && let Some(dirs) = &self.dirs {
                 self.prefs.thread_width = Some(now);
-                if let Err(e) = Preferences::update(dirs, |p| p.thread_width = Some(now)) { eprintln!("thread width not saved: {e}"); }
+                if let Err(e) = Preferences::update(dirs, |p| p.thread_width = Some(now)) { matrix_domain::qeprintln!("thread width not saved: {e}"); }
             }
             if !close {
                 s.thread = Some(th);
@@ -1980,13 +1980,13 @@ impl App {
         let now = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(dock);
         if now != self.prefs.emoji_dock && let Some(dirs) = &self.dirs {
             self.prefs.emoji_dock = now;
-            if let Err(e) = Preferences::update(dirs, |p| p.emoji_dock = now) { eprintln!("emoji drawer state not saved: {e}"); }
+            if let Err(e) = Preferences::update(dirs, |p| p.emoji_dock = now) { matrix_domain::qeprintln!("emoji drawer state not saved: {e}"); }
             ui.ctx().request_repaint();
         }
         let tab_now = ui.data(|d| d.get_temp::<bool>(tab_id)).unwrap_or(tab);
         if tab_now != self.prefs.emoji_sticker_tab && let Some(dirs) = &self.dirs {
             self.prefs.emoji_sticker_tab = tab_now;
-            if let Err(e) = Preferences::update(dirs, |p| p.emoji_sticker_tab = tab_now) { eprintln!("emoji drawer tab not saved: {e}"); }
+            if let Err(e) = Preferences::update(dirs, |p| p.emoji_sticker_tab = tab_now) { matrix_domain::qeprintln!("emoji drawer tab not saved: {e}"); }
         }
         if let (Some(body), Some(s)) = (to_send, &mut self.session) {
             s.submit_draft(body);
@@ -2758,12 +2758,12 @@ fn recovery_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens) {
 fn single_instance_gate(link: Option<String>) {
     use matrix_desktop::single_instance::{Claim, claim, default_socket_path, outgoing, serve};
     let Some(path) = default_socket_path() else {
-        return eprintln!("Gnobbi: single instance off (no private state directory)");
+        return matrix_domain::qeprintln!("Gnobbi: single instance off (no private state directory)");
     };
     match claim(&path, &outgoing(link)) {
         Ok(Claim::First(listener)) => serve(listener),
         Ok(Claim::Delivered) => std::process::exit(0),
-        Err(error) => eprintln!("Gnobbi: single instance off ({error})"),
+        Err(error) => matrix_domain::qeprintln!("Gnobbi: single instance off ({error})"),
     }
 }
 
@@ -2773,7 +2773,7 @@ fn single_instance_gate(_link: Option<String>) {
     match claim("") {
         Ok(Claim::First) => {}
         Ok(Claim::Delivered) => std::process::exit(0),
-        Err(error) => eprintln!("Gnobbi: single instance off ({error})"),
+        Err(error) => matrix_domain::qeprintln!("Gnobbi: single instance off ({error})"),
     }
 }
 
@@ -2827,7 +2827,7 @@ fn mac_dock_icon(choice: matrix_desktop::IconChoice) {
         let image: id = msg_send![image, initWithData: data];
         if image != nil {
             let _: () = msg_send![NSApp(), setApplicationIconImage: image];
-            eprintln!("Gnobbi: Dock icon set to {choice:?}");
+            matrix_domain::qeprintln!("Gnobbi: Dock icon set to {choice:?}");
         }
     }
 }
@@ -2946,7 +2946,7 @@ fn main() -> eframe::Result {
     matrix_desktop::notifications::init();
     // A `matrix:` link is not an option: taken out first, validated by the engine, carried out once the rooms are there.
     let (args, raw_link) = matrix_desktop::take_matrix_link(std::env::args().skip(1).collect());
-    let link = raw_link.clone().and_then(|raw| matrix_engine::matrix_link::parse_matrix_link(&raw).map_err(|_| eprintln!("Gnobbi: ignored matrix link")).ok());
+    let link = raw_link.clone().and_then(|raw| matrix_engine::matrix_link::parse_matrix_link(&raw).map_err(|_| matrix_domain::qeprintln!("Gnobbi: ignored matrix link")).ok());
     #[allow(unused_mut)]
     let mut dirs = matrix_desktop::app_dirs(Platform::CURRENT, |k| std::env::var(k).ok());
     if let Some(d) = &dirs {
@@ -2963,11 +2963,11 @@ fn main() -> eframe::Result {
         match matrix_desktop::app_group::migrate(&d.config, &d.data) {
             Ok(()) => (),
             Err(e @ matrix_desktop::app_group::MigrationError::Ambiguous { .. }) => {
-                eprintln!("Gnobbi: {e}");
+                matrix_domain::qeprintln!("Gnobbi: {e}");
                 std::process::exit(1);
             }
             Err(matrix_desktop::app_group::MigrationError::Io(e)) => {
-                eprintln!("Gnobbi: store migration failed: {e}");
+                matrix_domain::qeprintln!("Gnobbi: store migration failed: {e}");
                 d.data = d.config.clone();
             }
         }
@@ -2986,7 +2986,7 @@ fn main() -> eframe::Result {
                 use std::io::Read;
                 let mut pem = Vec::new();
                 std::fs::File::open(p).and_then(|f| f.take(1 << 20).read_to_end(&mut pem)).unwrap_or_else(|_| {
-                    eprintln!("Could not read explicit trust root");
+                    matrix_domain::qeprintln!("Could not read explicit trust root");
                     std::process::exit(2);
                 });
                 pem
@@ -2995,7 +2995,7 @@ fn main() -> eframe::Result {
         }
         Ok(None) => default_root.clone().unwrap_or_default(),
         Err(e) => {
-            eprintln!("{e}");
+            matrix_domain::qeprintln!("{e}");
             std::process::exit(2);
         }
     };
@@ -3230,7 +3230,7 @@ fn wide_list(ui: &mut egui::Ui, session: &mut Session, prefs: &mut Preferences, 
             if let Some(dirs) = dirs
                 && let Err(error) = Preferences::update(dirs, |p| p.list_width = Some(width))
             {
-                eprintln!("Gnobbi: list_width {:?}", error.kind());
+                matrix_domain::qeprintln!("Gnobbi: list_width {:?}", error.kind());
             }
         }
 }

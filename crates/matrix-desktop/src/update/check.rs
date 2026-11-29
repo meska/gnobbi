@@ -86,7 +86,7 @@ pub(super) async fn check_with(
     )
     .await;
     if let Err(e) = &result {
-        eprintln!("update check failed: {e:?}");
+        matrix_domain::qeprintln!("update check failed: {e:?}");
     }
     result
 }
@@ -133,7 +133,7 @@ pub(super) async fn run(
                 let candidate = Some(f.candidate).filter(|c| c.build > running_build);
                 return commit(dirs, &base, build, candidate, Some(url));
             }
-            Err(CheckError::Network | CheckError::Status(500..=599)) => eprintln!("update: GitHub unavailable, trying the site"),
+            Err(CheckError::Network | CheckError::Status(500..=599)) => matrix_domain::qeprintln!("update: GitHub unavailable, trying the site"),
             Err(e) => return Err(e),
         }
     }

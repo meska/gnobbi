@@ -207,7 +207,7 @@ pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over
     if log {
         // Test hook: the geometry in points, for the scripts that measure the screenshots.
         let g = |r: Rect| format!("{:.1},{:.1},{:.1},{:.1}", r.left(), r.top(), r.right(), r.bottom());
-        eprintln!("reaction-block frame {} zoom {:.2} col {} bubble {} block {} out {} clip {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), g(Rect::from_min_max(pos2(l, block.top()), pos2(r, block.bottom()))), g(bubble), g(block), u8::from(e.outgoing), g(ui.clip_rect()));
+        matrix_domain::qeprintln!("reaction-block frame {} zoom {:.2} col {} bubble {} block {} out {} clip {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), g(Rect::from_min_max(pos2(l, block.top()), pos2(r, block.bottom()))), g(bubble), g(block), u8::from(e.outgoing), g(ui.clip_rect()));
     }
     for ((r_, w), (line, x)) in rs.iter().zip(&widths).zip(&f.at) {
         let w = w.min(r - l);
@@ -226,7 +226,7 @@ fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reacti
     let ink = if r_.mine { rgb(t.on_accent) } else { rgb(t.text) };
     #[cfg(debug_assertions)]
     if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_FIXTURE").is_some() {
-        eprintln!("reaction-pill frame {} zoom {:.2} pill {:.1},{:.1},{:.1},{:.1} mine {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), pill.left(), pill.top(), pill.right(), pill.bottom(), u8::from(r_.mine));
+        matrix_domain::qeprintln!("reaction-pill frame {} zoom {:.2} pill {:.1},{:.1},{:.1},{:.1} mine {}", ui.ctx().cumulative_pass_nr(), ui.ctx().zoom_factor(), pill.left(), pill.top(), pill.right(), pill.bottom(), u8::from(r_.mine));
     }
     // Inside a bubble the text is right above and beside the pill: the touch target stops at its edge.
     let hit = if inside.is_some() { pill } else { Rect::from_center_size(pill.center(), vec2(pill.width().max(HIT), HIT)) };

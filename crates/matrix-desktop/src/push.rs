@@ -162,7 +162,7 @@ mod android {
             }
             let (files_dir, account, room, event) = (text(env, &files_dir)?, text(env, &account)?, text(env, &room)?, text(env, &event)?);
             let alert = alert_for(&files_dir, &account, &room, &event);
-            eprintln!("Gnobbi: push alert kind={}", alert.wire().chars().next().unwrap_or('G'));
+            matrix_domain::qeprintln!("Gnobbi: push alert kind={}", alert.wire().chars().next().unwrap_or('G'));
             env.new_string(alert.wire())
         })
         .resolve::<LogErrorAndDefault>()
@@ -181,7 +181,7 @@ mod android {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnToken<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, token: JString<'l>) {
         env.with_env(|env| -> jni::errors::Result<()> {
             let token = text(env, &token)?;
-            eprintln!("Gnobbi: FCM token received ({} chars)", token.len());
+            matrix_domain::qeprintln!("Gnobbi: FCM token received ({} chars)", token.len());
             super::received(token);
             Ok(())
         })
@@ -204,7 +204,7 @@ mod android {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnOpen<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>) {
         env.with_env(|env| -> jni::errors::Result<()> {
             let (account, room) = (text(env, &account)?, text(env, &room)?);
-            eprintln!("Gnobbi: notification tap accepted={}", crate::notifications::open_from_push(&account, &room));
+            matrix_domain::qeprintln!("Gnobbi: notification tap accepted={}", crate::notifications::open_from_push(&account, &room));
             Ok(())
         })
         .resolve::<LogErrorAndDefault>()
@@ -231,13 +231,13 @@ mod ios {
                 if !bytes.is_null() {
                     // SAFETY: NSData owns `len` bytes at `bytes` for the duration of this call.
                     let raw = unsafe { std::slice::from_raw_parts(bytes, len) };
-                    eprintln!("Gnobbi: APNs token received ({})", super::token_class(raw));
+                    matrix_domain::qeprintln!("Gnobbi: APNs token received ({})", super::token_class(raw));
                     super::received(super::token_hex(raw));
                 }
             }
             #[unsafe(method(application:didFailToRegisterForRemoteNotificationsWithError:))]
             fn did_fail(&self, _: &AnyObject, _: &AnyObject) {
-                eprintln!("Gnobbi: APNs registration failed");
+                matrix_domain::qeprintln!("Gnobbi: APNs registration failed");
             }
         }
     );

@@ -492,7 +492,7 @@ impl Preferences {
             return Self::from_map(&map);
         }
         if let Err(error) = prepare_settings(dirs, None) {
-            eprintln!("{}", diag("settings_migrate", &error));
+            matrix_domain::qeprintln!("{}", diag("settings_migrate", &error));
         }
         match read() {
             Ok(Some(map)) => Self::from_map(&map),

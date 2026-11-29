@@ -1122,8 +1122,8 @@ pub fn set_aside_orphans(root: &std::path::Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let target = (0..).map(|n| root.join(format!("{name}.orphan-{ts}{}", if n == 0 { String::new() } else { format!("-{n}") }))).find(|t| std::fs::symlink_metadata(t).is_err()).unwrap();
         match std::fs::rename(&path, &target) {
-            Ok(()) => eprintln!("Gnobbi: set aside orphan {name}"),
-            Err(_) => eprintln!("Gnobbi: could not set aside orphan {name}"),
+            Ok(()) => matrix_domain::qeprintln!("Gnobbi: set aside orphan {name}"),
+            Err(_) => matrix_domain::qeprintln!("Gnobbi: could not set aside orphan {name}"),
         }
     }
 }
@@ -1140,11 +1140,11 @@ fn ensure_no_sealed_attempt(root: &std::path::Path) -> Result<(), SignInError> {
 
 /// The failing check goes to the log (no path, no secret): the screen only says "local profile unavailable".
 fn fail(line: u32) -> SignInError {
-    eprintln!("Gnobbi: profile open failed (signin.rs:{line}, Storage)");
+    matrix_domain::qeprintln!("Gnobbi: profile open failed (signin.rs:{line}, Storage)");
     SignInError::Storage
 }
 fn fail_path(line: u32) -> SignInError {
-    eprintln!("Gnobbi: profile open failed (signin.rs:{line}, InvalidStorePath)");
+    matrix_domain::qeprintln!("Gnobbi: profile open failed (signin.rs:{line}, InvalidStorePath)");
     SignInError::InvalidStorePath
 }
 

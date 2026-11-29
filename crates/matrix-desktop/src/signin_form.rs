@@ -329,7 +329,7 @@ impl SignInForm {
             SignInEvent::Failed(error) => {
                 self.password.take();
                 self.phrase.take();
-                eprintln!("Gnobbi: sign-in/unlock failed: {error:?}");
+                matrix_domain::qeprintln!("Gnobbi: sign-in/unlock failed: {error:?}");
                 self.status = FormStatus::Failed(error);
             }
         }

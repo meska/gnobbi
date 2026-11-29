@@ -102,7 +102,7 @@ pub fn take_outcome(dirs: &AppDirs) -> Option<(String, u64)> {
     if let Err(e) = update_settings(dirs, |m| {
         m.remove("update_outcome");
     }) {
-        eprintln!("update: outcome not cleared: {e}");
+        matrix_domain::qeprintln!("update: outcome not cleared: {e}");
     }
     Some(o)
 }
@@ -132,7 +132,7 @@ pub(super) fn handle_marker_with(dirs: &AppDirs, build: u64, target: &Path, prev
         // Provably obsolete: this build is newer than the one the marker waits for.
         Some(Some(p)) if p.to_build < build => {
             if let Err(e) = std::fs::remove_file(marker_path(dirs)) {
-                eprintln!("update: obsolete marker not removed: {e}");
+                matrix_domain::qeprintln!("update: obsolete marker not removed: {e}");
             }
             return StartupAction::Ignored;
         }
@@ -143,7 +143,7 @@ pub(super) fn handle_marker_with(dirs: &AppDirs, build: u64, target: &Path, prev
     let attempts = pending.attempts.saturating_add(1);
     if attempts <= 2 {
         if let Err(e) = write_pending(dirs, &Pending { attempts, ..pending }) {
-            eprintln!("update: marker not updated: {e}");
+            matrix_domain::qeprintln!("update: marker not updated: {e}");
         }
         return StartupAction::Continue;
     }
@@ -153,11 +153,11 @@ pub(super) fn handle_marker_with(dirs: &AppDirs, build: u64, target: &Path, prev
     }
     // Revalidated under the lock: restoring needs both files to be plain files.
     if !matches!((install::regular(target), install::regular(prev)), (Ok(true), Ok(true))) {
-        eprintln!("update: restore skipped: target or backup missing");
+        matrix_domain::qeprintln!("update: restore skipped: target or backup missing");
         return StartupAction::Continue;
     }
     if let Err(e) = restore(target, prev) {
-        eprintln!("update: restore failed: {e}");
+        matrix_domain::qeprintln!("update: restore failed: {e}");
         return StartupAction::Continue;
     }
     finish_restore(dirs, &pending);
@@ -167,7 +167,7 @@ pub(super) fn handle_marker_with(dirs: &AppDirs, build: u64, target: &Path, prev
 /// Bookkeeping after the old binary is back; the marker goes last.
 pub(super) fn finish_restore(dirs: &AppDirs, pending: &Pending) {
     if let Err(e) = add_bad_build(dirs, pending.to_build).and_then(|()| save_outcome(dirs, OUTCOME_RESTORED, pending.from_build)) {
-        eprintln!("update: state not saved: {e}");
+        matrix_domain::qeprintln!("update: state not saved: {e}");
     }
     let _ = std::fs::remove_file(marker_path(dirs));
 }
@@ -214,20 +214,20 @@ pub fn confirm_update_for(dirs: &AppDirs, build: u64, target: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(50));
         lock = Lock::acquire(target);
     }
-    let Ok(_lock) = lock else { return eprintln!("update: confirm skipped, install lock busy") };
+    let Ok(_lock) = lock else { return matrix_domain::qeprintln!("update: confirm skipped, install lock busy") };
     let Some(Some(pending)) = read_pending(dirs) else { return };
     if pending.to_build != build {
         return;
     }
     if let Err(e) = save_outcome(dirs, OUTCOME_UPDATED, build) {
-        eprintln!("update: outcome not saved: {e}");
+        matrix_domain::qeprintln!("update: outcome not saved: {e}");
     }
     if let Err(e) = std::fs::remove_file(marker_path(dirs)) {
-        return eprintln!("update: marker not removed, backup kept: {e}");
+        return matrix_domain::qeprintln!("update: marker not removed, backup kept: {e}");
     }
     let prev = install::prev_of(target);
     if let Err(e) = std::fs::remove_file(&prev).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-        eprintln!("update: backup not removed: {e}");
+        matrix_domain::qeprintln!("update: backup not removed: {e}");
     }
 }
 
@@ -267,7 +267,7 @@ pub(super) fn leave_after_restore(target: &Path, spawn: impl Fn(&Path) -> std::i
     match spawn(target) {
         Ok(()) => Some(0),
         Err(e) => {
-            eprintln!("update: relaunch failed: {e}");
+            matrix_domain::qeprintln!("update: relaunch failed: {e}");
             None
         }
     }
@@ -277,7 +277,7 @@ pub(super) fn leave_after_restore(target: &Path, spawn: impl Fn(&Path) -> std::i
 pub fn run_at_start() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(line) = self_test_line(&args, crate::build_info::BUILD_INFO.build) {
-        println!("{line}");
+        matrix_domain::qprintln!("{line}");
         std::process::exit(0);
     }
     // Non-numeric build = development build: no action.
@@ -296,7 +296,7 @@ pub fn run_at_start() {
         // The helper restores after this process is gone; if it cannot start, keep running.
         StartupAction::RestoreViaHelper { .. } => match super::helper::start(&super::helper::Request::restore(target.clone())) {
             Ok(()) => std::process::exit(0),
-            Err(e) => eprintln!("update: {e}"),
+            Err(e) => matrix_domain::qeprintln!("update: {e}"),
         },
         _ => {}
     }
