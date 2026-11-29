@@ -171,11 +171,35 @@ fn new_hat(h: &[u8; 32]) -> Option<usize> {
     (pick(h, 30, 3) == 0).then(|| pick(h, 31, NEW_HAT_PATHS.len()))
 }
 
+// Optional accessories (Rust-only): colour tables, indexed by `h[17] / 3`.
+const FRAMES: [&str; 5] = ["#333333", "#7b5e3b", "#d6336c", "#1971c2", "#e6b800"];
+const FRECKLES: [&str; 4] = ["#a0522d", "#b5651d", "#8d5524", "#c4723a"];
+const PETALS: [&str; 6] = ["#ffffff", "#ff8fab", "#fcc2d7", "#d0bfff", "#ffd8a8", "#b2f2bb"];
+const SCARVES: [&str; 7] = ["#e03131", "#f08c00", "#1c7ed6", "#2f9e44", "#ae3ec9", "#f783ac", "#fff3bf"];
+const EARRINGS: [&str; 4] = ["#f5c518", "#c9ccd1", "#ff8fab", "#74c0fc"];
+const ROSY: [&str; 3] = ["#e5484d", "#e03131", "#f03e3e"];
+
+const GLASSES: u8 = 1;
+const FRECKLED: u8 = 2;
+const FLOWER: u8 = 4;
+const SCARF: u8 = 8;
+const EARRING: u8 = 16;
+const RED_CHEEKS: u8 = 32;
+
+/// Bitmask of the optional accessories a seed draws: 1 seed in 3 has any (`h[17] % 3`), `h[18]` bits 0..6 say which.
+pub fn accessories(seed: &str, female: bool) -> u8 {
+    build(seed, female).1
+}
+
 fn pick(h: &[u8; 32], i: usize, n: usize) -> usize {
     h[i] as usize % n
 }
 
 pub fn gnome_svg(seed: &str, female: bool) -> String {
+    build(seed, female).0
+}
+
+fn build(seed: &str, female: bool) -> (String, u8) {
     let h: [u8; 32] = Sha256::digest(seed.as_bytes()).into();
     let (hp, mut bp) = (pick(&h, 5, HAT_PATHS.len()) as i32, pick(&h, 6, 10) as i32);
     let (eye, mut nose) = (pick(&h, 7, 11), 13 + pick(&h, 8, 9));
@@ -193,12 +217,31 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
         mu = 0;
         nose = 10 + pick(&h, 8, 5);
     }
+    let nh = new_hat(&h);
+    // hat decoration (patch and star sit where the decorations go: skip those two)
+    let deco = if matches!(nh, Some(3 | 5)) { 5 } else { pick(&h, 16, 6) };
+    let blush = female || pick(&h, 11, 3) == 0;
+    let mut acc = if h[17] % 3 == 0 { h[18] & 63 } else { 0 };
+    // eyes 7/8 are lopsided and the Go glasses already sit there: no second pair
+    if pick(&h, 13, 6) < 2 || eye == 7 || eye == 8 { acc &= !GLASSES; }
+    // red cheeks only where there is no blush yet
+    if blush { acc &= !RED_CHEEKS; }
+    // freckles would clash with blush, red cheeks, lenses or the Go freckles
+    if blush || acc & (RED_CHEEKS | GLASSES) != 0 || pick(&h, 19, 7) == 0 { acc &= !FRECKLED; }
+    // no flower on pom-poms, stars or a hat that already has a flower
+    if matches!(nh, Some(2 | 5)) || (nh.is_none() && matches!(hp, 2 | 5 | 10)) || deco == 1 { acc &= !FLOWER; }
+    // the scarf sits at the neck: beards reaching below it (long, forked, braided, very long...) would bury it
+    if !(female || matches!(bp, 2 | 4 | 8 | 10 | 14)) { acc &= !SCARF; }
+    let ci = h[17] as usize / 3;
     let mut b = String::new();
     macro_rules! f {
         ($($a:tt)*) => { b.push_str(&format!($($a)*)) };
     }
     f!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 0 208 208"><rect width="256" height="256" fill="{}"/>"#, BGS[pick(&h, 0, BGS.len())]);
     f!(r#"<path d="M52 256 Q54 188 128 184 Q202 188 204 256Z" fill="{}"/>"#, TUNICS[pick(&h, 4, TUNICS.len())]);
+    if acc & SCARF != 0 {
+        f!(r#"<path d="M86 188 Q128 176 170 188 L172 204 Q128 216 84 204Z" fill="{}"/>"#, SCARVES[ci % SCARVES.len()]);
+    }
     match pick(&h, 23, 4) {
         1 => f!(r##"<circle cx="128" cy="110" r="92" fill="#fff" fill-opacity="0.35"/>"##),
         2 => f!(r##"<circle cx="52" cy="40" r="26" fill="#fff" fill-opacity="0.35"/><circle cx="215" cy="60" r="16" fill="#fff" fill-opacity="0.35"/><circle cx="205" cy="170" r="22" fill="#fff" fill-opacity="0.35"/>"##),
@@ -223,6 +266,15 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
     f!(r#"<ellipse cx="128" cy="124" rx="{}" ry="{}" fill="{}"/>"#, 46 + 4 * pick(&h, 20, 3), 44 + 4 * pick(&h, 24, 3), skin);
     if pick(&h, 11, 3) == 0 {
         f!(r##"<circle cx="94" cy="136" r="9" fill="#f28b82"/><circle cx="162" cy="136" r="9" fill="#f28b82"/>"##);
+    }
+    if acc & RED_CHEEKS != 0 {
+        f!(r#"<circle cx="92" cy="134" r="11" fill="{0}"/><circle cx="164" cy="134" r="11" fill="{0}"/>"#, ROSY[ci % ROSY.len()]);
+    }
+    if acc & FRECKLED != 0 {
+        let c = FRECKLES[ci % FRECKLES.len()];
+        for (x, y) in [(86, 126), (93, 130), (94, 122)] {
+            f!(r#"<circle cx="{x}" cy="{y}" r="2" fill="{c}"/><circle cx="{}" cy="{y}" r="2" fill="{c}"/>"#, 256 - x);
+        }
     }
     if bp >= 0 && !BEARD_PATHS[bp as usize].is_empty() {
         f!(r#"<path d="{}" fill="{}"/>"#, BEARD_PATHS[bp as usize], beard);
@@ -263,13 +315,18 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
         1 => f!(r##"<rect x="88" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><rect x="132" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><path d="M124 112 L132 112" stroke="#333" stroke-width="4"/>"##),
         _ => {}
     }
+    if acc & GLASSES != 0 {
+        f!(r#"<circle cx="106" cy="114" r="16" fill="none" stroke="{0}" stroke-width="3"/><circle cx="150" cy="114" r="16" fill="none" stroke="{0}" stroke-width="3"/><path d="M122 112 Q128 108 134 112" stroke="{0}" stroke-width="3" fill="none"/>"#, FRAMES[ci % FRAMES.len()]);
+    }
+    if acc & EARRING != 0 {
+        f!(r#"<circle cx="176" cy="148" r="5" fill="none" stroke="{}" stroke-width="3"/>"#, EARRINGS[ci % EARRINGS.len()]);
+    }
     match pick(&h, 19, 7) {
         0 => f!(r##"<circle cx="92" cy="138" r="2" fill="#a0522d"/><circle cx="100" cy="142" r="2" fill="#a0522d"/><circle cx="98" cy="134" r="2" fill="#a0522d"/><circle cx="164" cy="138" r="2" fill="#a0522d"/><circle cx="156" cy="142" r="2" fill="#a0522d"/><circle cx="158" cy="134" r="2" fill="#a0522d"/>"##),
         1 => f!(r##"<circle cx="160" cy="146" r="3" fill="#5a3a22"/>"##),
         2 => f!(r##"<path d="M150 90 L166 128" stroke="#b5483a" stroke-width="3" fill="none"/>"##),
         _ => {}
     }
-    let nh = new_hat(&h);
     let hat = HATS[pick(&h, 1, HATS.len())];
     let band = BANDS[pick(&h, 15, BANDS.len())];
     // an accent equal to the hat colour would vanish: take the next band colour
@@ -284,8 +341,7 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
     if nh.is_none() && hp == 10 {
         f!(r#"<circle cx="128" cy="54" r="11" fill="{}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
     }
-    // patch and star sit where the hat decorations go: skip those two
-    match if matches!(nh, Some(3 | 5)) { 5 } else { pick(&h, 16, 6) } {
+    match deco {
         0 => f!(r##"<circle cx="100" cy="100" r="4" fill="#fff"/><circle cx="128" cy="95" r="4" fill="#fff"/><circle cx="156" cy="100" r="4" fill="#fff"/>"##),
         1 => f!(r##"<circle cx="164" cy="98" r="6" fill="#fff"/><circle cx="170" cy="94" r="5" fill="#ff8fab"/><circle cx="158" cy="94" r="5" fill="#ff8fab"/><circle cx="164" cy="90" r="5" fill="#ff8fab"/><circle cx="164" cy="98" r="3" fill="#f5c518"/>"##),
         2 => f!(r##"<path d="M168 100 Q196 70 188 40 Q172 70 160 100Z" fill="#e63946"/>"##),
@@ -297,8 +353,14 @@ pub fn gnome_svg(seed: &str, female: bool) -> String {
     if nh.is_none() && hp == 5 {
         f!(r##"<circle cx="128" cy="40" r="10" fill="#fff"/>"##);
     }
+    if acc & FLOWER != 0 {
+        let p = PETALS[ci % PETALS.len()];
+        // a petal the colour of the hat would vanish: take the next one
+        let p = if p == hat { PETALS[(ci + 1) % PETALS.len()] } else { p };
+        f!(r#"<circle cx="96" cy="86" r="5" fill="{p}"/><circle cx="103" cy="92" r="5" fill="{p}"/><circle cx="96" cy="98" r="5" fill="{p}"/><circle cx="89" cy="92" r="5" fill="{p}"/><circle cx="96" cy="92" r="3.5" fill="{}"/>"#, BANDS[0]);
+    }
     f!("</svg>");
-    b
+    (b, acc)
 }
 
 /// Gnome avatar as a straight-alpha `side`×`side` image (the SVG viewBox is 256×256).
@@ -346,6 +408,19 @@ mod tests {
             assert!(s.starts_with("<svg ") && s.ends_with("</svg>"));
         }
         assert_ne!(gnome_svg("alice", false), gnome_svg("alice", true));
+    }
+
+    #[test]
+    fn accessories_are_optional_and_each_one_is_reachable() {
+        let (mut seen, mut any) = (0u8, 0);
+        for i in 0..600 {
+            let a = accessories(&format!("acc-{i}"), i % 2 == 0);
+            seen |= a;
+            any += (a != 0) as u32;
+            assert!(render_gnome(&format!("acc-{i}"), i % 2 == 0, 64).is_ok());
+        }
+        assert_eq!(seen, 63);
+        assert!((100..400).contains(&any), "{any}/600 gnomes have an accessory");
     }
 
     #[test]

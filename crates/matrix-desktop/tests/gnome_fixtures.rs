@@ -1,5 +1,5 @@
 //! The Rust gnome must equal, byte for byte, the SVG the Go `gnomeSVG` drew (fixtures in tests/fixtures/gnome).
-use matrix_desktop::gnome::{gnome_svg, has_new_beard, NEW_HAT_PATHS};
+use matrix_desktop::gnome::{accessories, gnome_svg, has_new_beard, NEW_HAT_PATHS};
 use std::path::Path;
 
 fn first_diff(a: &str, b: &str) -> usize {
@@ -10,7 +10,7 @@ fn first_diff(a: &str, b: &str) -> usize {
 fn gnome_svg_equals_the_go_fixtures_byte_for_byte() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gnome");
     let index = std::fs::read_to_string(dir.join("index.tsv")).unwrap();
-    let (mut checked, mut new_hats) = (0, 0);
+    let (mut checked, mut compared) = (0, 0);
     for row in index.lines().skip(1) {
         let cols: Vec<&str> = row.split('\t').collect();
         for (female, file) in [(false, cols[2]), (true, cols[3])] {
@@ -18,14 +18,12 @@ fn gnome_svg_equals_the_go_fixtures_byte_for_byte() {
             let want = std::fs::read_to_string(dir.join(file)).unwrap();
             let got = gnome_svg(cols[0], female);
             checked += 1;
-            // a seed that drew one of the hats added after the port legitimately differs from Go
-            if NEW_HAT_PATHS.iter().any(|p| got.contains(p)) {
-                new_hats += 1;
-                continue;
-            }
+            // a seed that drew a hat or an accessory added after the port legitimately differs from Go
+            if NEW_HAT_PATHS.iter().any(|p| got.contains(p)) || accessories(cols[0], female) != 0 { continue; }
+            compared += 1;
             assert!(got == want, "seed {} ({}): differs from {file} at byte {} (got {} bytes, want {})", cols[0], if female { "f" } else { "m" }, first_diff(&got, &want), got.len(), want.len());
         }
     }
-    assert!(new_hats * 2 < checked, "every fixture drew a new hat: parity is no longer tested");
+    assert!(compared >= 10, "only {compared} fixtures equal to Go: parity is no longer tested");
     assert!(checked >= 36, "only {checked} fixtures checked: index.tsv shrank?");
 }
