@@ -18,6 +18,8 @@ pub struct Out {
     pub members_page: bool,
     /// «Retry» on a members read that failed.
     pub retry_members: bool,
+    /// What the join requests block asked for.
+    pub knock: Option<crate::knocks::Act>,
 }
 
 /// What the members block shows: the list, the error with «Retry», or the spinner while a read is really in flight.
@@ -28,7 +30,7 @@ pub fn members_block(have_list: bool, failed: bool) -> MembersBlock {
     if have_list { MembersBlock::List } else if failed { MembersBlock::Failed } else { MembersBlock::Loading }
 }
 
-pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
+pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
@@ -89,6 +91,10 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                 out.report = true;
             }
         });
+        if room.info.knock_admin && let Some(k) = knocks {
+            ui.add_space(8.);
+            out.knock = crate::knocks::show(ui, k, avatars, t);
+        }
         let Some(members) = members else {
             ui.add_space(12.);
             ui.vertical_centered(|ui| match members_block(false, members_failed) {

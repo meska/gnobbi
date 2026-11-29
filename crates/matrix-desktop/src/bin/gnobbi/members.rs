@@ -253,7 +253,7 @@ fn menu_hook() -> bool {
 }
 
 /// Tells `drive_avatars` which pictures are on screen: only those are requested.
-fn publish_avatars(ui: &egui::Ui, rows: impl Iterator<Item = Option<String>>) {
+pub fn publish_avatars(ui: &egui::Ui, rows: impl Iterator<Item = Option<String>>) {
     let visible: Vec<String> = rows.flatten().collect();
     // Added to, not replaced: a space window over a room with the info open draws two lists in one frame.
     ui.data_mut(|d| {

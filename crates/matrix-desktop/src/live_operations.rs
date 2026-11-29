@@ -324,6 +324,7 @@ impl LiveOperations {
             | OperationResult::SpaceChildren { .. }
             | OperationResult::BannedMembers { .. }
             | OperationResult::MemberPermissions { .. }
+            | OperationResult::KnockRequests { .. }
             | OperationResult::Join { .. }
             | OperationResult::Knocked { .. }
             | OperationResult::RoomPreview { .. }

@@ -34,6 +34,7 @@ mod desktop_entry;
 mod highlight;
 mod icons;
 mod info;
+mod knocks;
 mod join;
 mod layout;
 mod link_card;
@@ -1741,6 +1742,7 @@ impl App {
     /// The room info panel (right).
     fn info_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool, side: Option<Side>) {
         if let Some(s) = &mut self.session {
+            s.watch_knocks();
             if s.info_open && s.sidebar.selected().is_some() {
                 s.refresh_member_order();
             } else {
@@ -1772,7 +1774,7 @@ impl App {
                     let p = members::page(ui, list, &mut s.member_query, None, admin, &s.user, &s.avatars, t);
                     (out.member, page_back) = (p.act, p.back);
                 } else {
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, &s.user, &mut view, (&mut status, hidden_status), &s.avatars, t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), &s.avatars, t);
                 }
             }));
             alias_action = view.action.take();
@@ -1792,6 +1794,9 @@ impl App {
             }
             if let (Some(act), Some(s)) = (out.member, &mut self.session) {
                 s.member_act(act);
+            }
+            if let (Some(act), Some(s)) = (out.knock, &mut self.session) {
+                s.knock_act(act);
             }
             if out.edit && let Some(s) = &mut self.session {
                 s.open_edit();

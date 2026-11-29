@@ -40,6 +40,7 @@ pub mod alias_ops;
 pub mod join;
 #[cfg(feature = "sdk")]
 pub mod knock;
+pub mod knock_requests;
 pub mod message_match;
 #[cfg(feature = "sdk")]
 pub mod link_preview;
@@ -116,6 +117,8 @@ pub struct RoomInfo {
     pub edit_rights: EditRights,
     /// A space whose children the user may change (`m.space.child` power level); false when unknown.
     pub child_rights: bool,
+    /// The user may review the join requests of this room: joined, knock rule, and the rights to invite and to kick.
+    pub knock_admin: bool,
     /// The power levels say the user cannot send messages here; false when unknown.
     pub read_only: bool,
     /// Observed public peer markers only; empty means no known marker, not unread.

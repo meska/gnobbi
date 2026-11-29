@@ -224,6 +224,8 @@ pub struct Session {
     pub space_report: Option<(String, Result<matrix_engine::operations::SpaceDeleted, matrix_engine::operations::OperationError>)>,
     /// Rights and banned users of the member list on screen.
     pub admin: Option<crate::members::Admin>,
+    /// Join requests of the room whose info is open, when the user may review them.
+    pub knocks: Option<crate::knocks::State>,
     history: HistorySession,
     pending: Option<matrix_engine::history::HistoryRequest>,
     route: Option<(matrix_engine::Sender<matrix_engine::history::HistoryRequest>, Receiver<matrix_engine::history::HistoryResult>)>,
@@ -676,6 +678,7 @@ impl Session {
             space_deleting: false,
             space_report: None,
             admin: None,
+            knocks: None,
             sync: None,
             list_wait: Default::default(),
             homeserver: SignInForm::default().homeserver,
@@ -1765,7 +1768,20 @@ impl Session {
                 }
                 return Some(changed);
             }
+            OperationResult::KnockRequests { scope, requests } => {
+                if let Some(k) = self.knocks.as_mut().filter(|k| &k.scope == scope) {
+                    if k.set(requests.clone()) {
+                        let user_ids = k.unseen_users();
+                        self.op_queue.push(OperationCommand::MarkKnocksSeen { scope: scope.clone(), user_ids });
+                    }
+                    changed = true;
+                }
+                return Some(changed);
+            }
             OperationResult::Moderated { scope, user_id, action, result } => {
+                if result.is_err() && let Some(k) = self.knocks.as_mut().filter(|k| &k.scope == scope) {
+                    k.failed(user_id);
+                }
                 if let Some(a) = &mut self.admin && &a.scope == scope && a.done(user_id, action, result.is_ok()) {
                     if let Some(list) = self.members.as_mut().filter(|l| &l.scope == scope) { list.retain(|m| &m.user_id != user_id); }
                     if let Some(list) = self.space_view.as_mut().filter(|v| &v.scope == scope).and_then(|v| v.members.as_mut()) { list.retain(|m| &m.user_id != user_id); }
@@ -2475,6 +2491,40 @@ impl Session {
 
     pub fn moderate_in(&mut self, scope: matrix_domain::RoomScope, user_id: String, action: matrix_engine::operations::Moderation) {
         self.op_queue.push(OperationCommand::Moderate { scope, user_id, action });
+    }
+
+    /// Keeps one watch on the join requests of the room whose info is open, while the user may review them.
+    pub fn watch_knocks(&mut self) {
+        let want = self.sidebar.selected().filter(|r| self.info_open && r.info.knock_admin).map(|r| r.scope.clone());
+        if self.knocks.as_ref().map(|k| &k.scope) != want.as_ref() {
+            self.op_queue.push(OperationCommand::WatchKnocks { scope: want.clone() });
+            self.knocks = want.map(crate::knocks::State::new);
+        }
+    }
+
+    pub fn knock_act(&mut self, act: crate::knocks::Act) {
+        use crate::knocks::Act;
+        use matrix_engine::operations::Moderation;
+        let Some(k) = self.knocks.as_mut() else { return };
+        let scope = k.scope.clone();
+        match act {
+            Act::Toggle => {
+                k.open = !k.open;
+                // Opening the list is what marks the requests as seen.
+                if k.open && !k.unseen_users().is_empty() {
+                    let user_ids = k.unseen_users();
+                    self.op_queue.push(OperationCommand::MarkKnocksSeen { scope, user_ids });
+                }
+            }
+            Act::Accept(user_id) => {
+                k.sent(&user_id);
+                self.moderate_in(scope, user_id, Moderation::Invite);
+            }
+            Act::Decline(user_id, reason) => {
+                k.sent(&user_id);
+                self.moderate_in(scope, user_id, if reason.is_empty() { Moderation::Kick } else { Moderation::KickWith(reason) });
+            }
+        }
     }
 
     /// What was clicked in a member list.

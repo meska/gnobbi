@@ -889,3 +889,6 @@ message	Unpin	Sgancia
 	Requesting…	Richiesta in corso…
 	Request declined	Richiesta rifiutata
 	Request not allowed	Richiesta non consentita
+
+# knock_requests
+	Join requests ({n})	Richieste di ingresso ({n})

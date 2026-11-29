@@ -458,6 +458,11 @@ pub enum OperationCommand {
     BannedMembers { scope: RoomScope },
     /// What the current user may do with members of the room or space; answered with `OperationResult::MemberPermissions`.
     MemberPermissions { scope: RoomScope },
+    /// Watches the join requests of `scope` (one watch at a time, the previous closes); `None` closes it. Answered with
+    /// `OperationResult::KnockRequests` on every change.
+    WatchKnocks { scope: Option<RoomScope> },
+    /// The moderator saw the requests of these users; the watch answers again with `seen` set.
+    MarkKnocksSeen { scope: RoomScope, user_ids: Vec<String> },
     /// Sticker packs usable in `scope` (account packs + the room's own); answered with `OperationResult::StickerPacks`.
     StickerPacks { scope: RoomScope },
     /// Send an `m.sticker` with the pack's plain `url`; answered with `OperationResult::StickerSent`.
@@ -589,6 +594,10 @@ pub enum OperationResult {
     MemberPermissions {
         scope: RoomScope,
         result: Result<MemberPermissions, OperationError>,
+    },
+    KnockRequests {
+        scope: RoomScope,
+        requests: Vec<KnockRequestItem>,
     },
     Moderated {
         scope: RoomScope,
@@ -791,6 +800,21 @@ pub struct Member {
     pub avatar: Option<String>,
     /// Role from the power level (v12 creators count as `Admin`), read with the list.
     pub role: matrix_domain::role::MemberRole,
+}
+
+/// A request to join a room with a knock rule, as shown to the moderators.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnockRequestItem {
+    pub event_id: String,
+    pub user_id: String,
+    /// Display name, or the user id when there is none.
+    pub name: String,
+    /// `mxc://` avatar (an empty string counts as none).
+    pub avatar: Option<String>,
+    pub reason: Option<String>,
+    /// Milliseconds since the epoch.
+    pub ts: Option<u64>,
+    pub seen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

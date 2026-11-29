@@ -476,6 +476,8 @@ impl RoomListWorker {
                         // Live location: the shares of the open room, and the user's own running shares by room.
                         let mut live_seen: Option<(RoomScope, crate::live_location::Shares)> = None;
                         let mut live_own = std::collections::HashMap::<String, crate::live_location::LiveShare>::new();
+                        // Join requests of the room whose info panel is open: one watch, replaced or closed by `WatchKnocks`.
+                        let mut knocks: Option<(RoomScope, crate::knock_requests::Watch)> = None;
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
                         loop {
                             let command = tokio::select! {
@@ -578,6 +580,18 @@ impl RoomListWorker {
                                     clean &= matches!(sent, Some(Ok(())) | None);
                                     continue;
                                 }
+                                Some(requests) = async {
+                                    match &mut knocks {
+                                        Some((_, watch)) => watch.rx.recv().await,
+                                        None => std::future::pending().await,
+                                    }
+                                } => {
+                                    if let Some((scope, _)) = &knocks {
+                                        let sent = until_stopped(&operation_stop, operation_results.send(OperationResult::KnockRequests { scope: scope.clone(), requests })).await;
+                                        clean &= matches!(sent, Some(Ok(())) | None);
+                                    }
+                                    continue;
+                                }
                                 Some(progress) = join_progress.recv() => {
                                     let _ = until_stopped(&operation_stop, operation_results.send(progress)).await;
                                     continue;
@@ -627,6 +641,26 @@ impl RoomListWorker {
                                         .zip(matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok())
                                         .map(|(tab, id)| (scope.clone(), tab, crate::shared_media::SharedMedia::open(operation_client.clone(), id, tab)));
                                     shared_rx = shared.as_ref().map(|(_, _, m)| m.subscribe());
+                                    continue;
+                                }
+                                OperationCommand::WatchKnocks { scope } => {
+                                    // The old watch is dropped first: both SDK tasks stop before the next one starts.
+                                    knocks = None;
+                                    if let Some(scope) = scope
+                                        && scope.account_id == account
+                                        && let Some(room) = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| operation_client.get_room(&id))
+                                        && let Some(watch) = crate::knock_requests::open(&room).await
+                                    {
+                                        knocks = Some((scope, watch));
+                                    }
+                                    continue;
+                                }
+                                OperationCommand::MarkKnocksSeen { scope, user_ids } => {
+                                    if scope.account_id == account
+                                        && let Some(room) = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| operation_client.get_room(&id))
+                                    {
+                                        crate::knock_requests::mark_seen(&room, &user_ids).await;
+                                    }
                                     continue;
                                 }
                                 OperationCommand::MoreSharedMedia => {
@@ -1729,13 +1763,19 @@ impl RoomSync {
                 _ => (Vec::new(), None),
             };
             // Unknown levels (not synced yet) or no own user id: no rights.
-            let (edit_rights, child_rights, read_only) = match (room.power_levels().await, client.user_id()) {
+            let (edit_rights, child_rights, read_only, knock_admin) = match (room.power_levels().await, client.user_id()) {
                 (Ok(levels), Some(me)) if room.state() == RoomState::Joined => (
                     crate::EditRights::from_levels(&levels, me),
                     room.is_space() && levels.user_can_send_state(me, matrix_sdk::ruma::events::StateEventType::SpaceChild),
                     !levels.user_can_send_message(me, matrix_sdk::ruma::events::MessageLikeEventType::RoomMessage),
+                    crate::knock_requests::may_review(
+                        true,
+                        matches!(room.join_rule(), Some(matrix_sdk::ruma::events::room::join_rules::JoinRule::Knock | matrix_sdk::ruma::events::room::join_rules::JoinRule::KnockRestricted(_))),
+                        levels.user_can_invite(me),
+                        levels.user_can_kick(me),
+                    ),
                 ),
-                _ => (crate::EditRights::default(), false, false),
+                _ => (crate::EditRights::default(), false, false, false),
             };
             current.insert(
                 id.clone(),
@@ -1749,6 +1789,7 @@ impl RoomSync {
                     info: crate::RoomInfo {
                         edit_rights,
                         child_rights,
+                        knock_admin,
                         read_only,
                         public_read_receipts: peer_receipts,
                         preview,
