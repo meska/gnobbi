@@ -62,6 +62,8 @@ pub mod push;
 mod location;
 pub mod live_location;
 #[cfg(feature = "sdk")]
+pub mod pinned;
+#[cfg(feature = "sdk")]
 pub mod room_tags;
 pub mod search;
 #[cfg(feature = "sdk")]

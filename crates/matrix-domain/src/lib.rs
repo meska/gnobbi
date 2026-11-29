@@ -3,6 +3,7 @@
 pub mod design;
 mod geo;
 pub mod notifications;
+pub mod pinned;
 mod poll;
 pub mod role;
 pub mod space_order;
