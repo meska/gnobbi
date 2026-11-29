@@ -38,6 +38,8 @@ pub mod alias_ops;
 pub mod join;
 pub mod message_match;
 #[cfg(feature = "sdk")]
+pub mod link_preview;
+#[cfg(feature = "sdk")]
 pub mod message_search;
 #[cfg(feature = "sdk")]
 pub mod search_index;
