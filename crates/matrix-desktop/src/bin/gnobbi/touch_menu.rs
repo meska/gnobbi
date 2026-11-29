@@ -489,8 +489,8 @@ pub fn hull_id() -> egui::Id {
 
 /// The area of the right-click menu at `pos`, pushed back inside the window, with the cards `add` pushes into the Vec.
 /// Over the cards it puts a blocking widget (no focus: it must not take a Tab) so a click on the gap or the margin never reaches the timeline;
-/// the hull is saved for the next frame. Also returns the area's response (hit-tests the rect it had before the push, see `in_menu`).
-pub fn desktop_menu(ctx: &egui::Context, pos: Pos2, add: impl FnOnce(&mut egui::Ui, &mut Vec<Rect>)) -> (Vec<Rect>, Response) {
+/// the hull is saved for the next frame. Also returns the area's response (hit-tests the rect it had before the push, see `in_menu`) and whether a press landed outside the cards: the one close rule, for the app and the tests.
+pub fn desktop_menu(ctx: &egui::Context, pos: Pos2, add: impl FnOnce(&mut egui::Ui, &mut Vec<Rect>)) -> (Vec<Rect>, Response, bool) {
     let mut cards = vec![];
     let area = egui::Area::new(egui::Id::new("message-menu")).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(ctx.content_rect().shrink(8.)).show(ctx, |ui| crate::dir::popup(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.;
@@ -498,7 +498,8 @@ pub fn desktop_menu(ctx: &egui::Context, pos: Pos2, add: impl FnOnce(&mut egui::
         add(ui, &mut cards);
     }));
     ctx.data_mut(|d| d.insert_temp(hull_id(), hull(&cards)));
-    (cards, area.response)
+    let outside = pressed_outside(ctx, &cards);
+    (cards, area.response, outside)
 }
 
 /// The round chevron that unfolds the full emoji grid: down, up once it is open.
@@ -917,7 +918,7 @@ mod tests {
     struct Out { pill: Rect, list: Rect, timeline_clicked: bool, closed: bool, closed_by_old_rule: bool }
 
     /// Draws the right-click menu through `desktop_menu`, the function `message_menu` uses (stand-in cards), over a clickable background,
-    /// with the same close rule (`pressed_outside`); `closed_by_old_rule` is the rule before the fix (`area.response.contains_pointer()`).
+    /// with the close rule `desktop_menu` returns; `closed_by_old_rule` is the rule before the fix (`area.response.contains_pointer()`).
     fn frame(ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>, at: Pos2) -> Out {
         frame_with(ctx, size, events, at, 0.)
     }
@@ -930,12 +931,12 @@ mod tests {
         let mut full = ctx.run_ui(input, |ui| {
             out.timeline_clicked = ui.interact(ui.max_rect(), egui::Id::new("timeline"), Sense::click()).clicked();
             let ctx = ui.ctx().clone();
-            let (rects, area) = desktop_menu(&ctx, at, |ui, rects| {
+            let (rects, area, outside) = desktop_menu(&ctx, at, |ui, rects| {
                 let card = egui::Frame::menu(ui.style());
                 rects.push(card.show(ui, |ui| reaction_rows(ui, &|_| false, &t)).response.rect);
                 rects.push(card.show(ui, |ui| { ui.set_width(200.); ui.set_min_height(list_h); }).response.rect);
             });
-            out.closed = pressed_outside(&ctx, &rects);
+            out.closed = outside;
             out.closed_by_old_rule = ctx.input(|i| i.pointer.any_pressed()) && !area.contains_pointer();
             (out.pill, out.list) = (rects[0], rects[1]);
         });
@@ -1052,7 +1053,7 @@ mod tests {
     fn the_arrow_opens_the_grid_inside_the_window_at_the_bottom_and_the_corner() {
         let size = vec2(1280., 800.);
         let window = Rect::from_min_size(Pos2::ZERO, size).shrink(8.);
-        for at in [pos2(600., 722.), pos2(600., 795.), pos2(1270., 400.), pos2(1270., 722.), pos2(1275., 795.)] {
+        for at in [pos2(600., 480.), pos2(600., 722.), pos2(600., 795.), pos2(1270., 400.), pos2(1270., 722.), pos2(1275., 795.)] {
             let ctx = egui::Context::default();
             let run = |events: Vec<egui::Event>| frame_with(&ctx, size, events, at, 200.);
             let mut o = run(vec![]);

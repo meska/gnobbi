@@ -2499,7 +2499,7 @@ fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let own = |key: &str| s.reacted(key);
     let mut picked = None;
     // Two cards with the look of the room list's menu: the reactions as a pill, the entries under it. Opens at the click, pushed back inside the window.
-    let (cards, _) = touch_menu::desktop_menu(ctx, pos, |ui, cards| {
+    let (cards, _, outside) = touch_menu::desktop_menu(ctx, pos, |ui, cards| {
         let card = egui::Frame::menu(ui.style()).fill(rgb(t.surface));
         // Both shadows go under both cards: the second one's would darken the first.
         let shadows = [ui.painter().add(egui::Shape::Noop), ui.painter().add(egui::Shape::Noop)];
@@ -2532,7 +2532,7 @@ fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         (None, None) => {
             // The cards as drawn, not `area.response`: an area pushed inside the window keeps the rect it had before the push for hit-testing.
             // A press in the gap between the cards counts as inside (`in_menu`).
-            let outside = !fresh && touch_menu::pressed_outside(ctx, &cards);
+            let outside = !fresh && outside;
             if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 s.close_menu();
             }
