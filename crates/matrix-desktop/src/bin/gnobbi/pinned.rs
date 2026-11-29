@@ -259,6 +259,59 @@ fn row(ui: &mut egui::Ui, i: usize, pin: &Pin, can_unpin: bool, t: &DesignTokens
     if unpin { Some(ListAction::Unpin(i)) } else if crate::touch_list::tapped(&resp) { Some(ListAction::Open(i)) } else { None }
 }
 
+/// The pins of the open room as the bar and the list draw them. The SDK cache gives sender id and text; name and photo come from
+/// the messages already on screen when that sender wrote one (else the user id's name part, with initials).
+fn pins(s: &crate::session::Session) -> Vec<Pin> {
+    let known: Vec<&matrix_engine::history::HistorySender> = s.messages.as_ref().map_or(&[][..], |m| m.events()).iter().filter_map(|e| e.sender.as_ref()).collect();
+    s.pins.entries().iter().map(|e| {
+        let who = known.iter().find(|h| h.id == e.sender);
+        let sender = who.and_then(|h| h.name.clone()).unwrap_or_else(|| e.sender.trim_start_matches('@').split(':').next().unwrap_or_default().to_owned());
+        Pin {
+            key: e.event_id.clone(),
+            initials: sender.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(),
+            sender,
+            color: matrix_desktop::AVATAR_FALLBACK,
+            avatar: crate::avatar::lookup(&s.avatars, who.and_then(|h| h.avatar.as_deref())),
+            text: e.text.clone(),
+            kind: match e.kind {
+                matrix_domain::pinned::PinKind::Text => Kind::Text,
+                matrix_domain::pinned::PinKind::Image => Kind::Image(None),
+                matrix_domain::pinned::PinKind::File => Kind::File,
+            },
+            time: matrix_desktop::time_fmt::day_or_time(e.ts),
+        }
+    }).collect()
+}
+
+/// The bar under the room header of the open room (call right after the header). A tap goes to the pin on show and moves on to the next.
+pub fn show_bar(ui: &mut egui::Ui, s: &mut crate::session::Session, t: &DesignTokens) {
+    let shown = s.pins.position().map_or(0, |(n, _)| n - 1);
+    match bar(ui, &pins(s), shown, t) {
+        Some(BarAction::Next) => {
+            if let Some(id) = s.pins.current_event().map(str::to_owned) { s.jump_to(&id); }
+            s.pins.advance();
+        }
+        Some(BarAction::OpenList) => s.pins_open = true,
+        None => {}
+    }
+}
+
+/// The list of pins, when open.
+pub fn show_list(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTokens) {
+    if !s.pins_open { return; }
+    let list = pins(s);
+    match self::list(ctx, &list, s.pins_may, t) {
+        Some(ListAction::Close) => s.pins_open = false,
+        Some(ListAction::Open(i)) => {
+            s.pins_open = false;
+            s.pins.select(&list[i].key);
+            s.jump_to(&list[i].key);
+        }
+        Some(ListAction::Unpin(i)) => s.set_pin(matrix_domain::EventId::new(list[i].key.clone()), false),
+        None => {}
+    }
+}
+
 /// Debug builds, GNOBBI_EGUI_VIEW=pinned[-one|-long|-image|-file|-none|-list|-list-long|-list-reader|-list-empty|-menu|-menu-unpin]:
 /// a made-up room with its bar (and the list or the message menu over it), for screenshots without an account. The bar and the list answer taps.
 #[cfg(debug_assertions)]

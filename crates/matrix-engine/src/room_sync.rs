@@ -483,6 +483,7 @@ impl RoomListWorker {
                         let mut live_own = std::collections::HashMap::<String, crate::live_location::LiveShare>::new();
                         // Join requests of the room whose info panel is open: one watch, replaced or closed by `WatchKnocks`.
                         let mut knocks: Option<(RoomScope, crate::knock_requests::Watch)> = None;
+                        let mut _pinned: Option<crate::pinned::Following> = None;
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
                         loop {
                             let command = tokio::select! {
@@ -1124,6 +1125,18 @@ impl RoomListWorker {
                                 OperationCommand::PackPreview { room } => {
                                     let result = crate::stickers::preview(&operation_client, &room).await;
                                     OperationResult::PackPreview { room, result }
+                                }
+                                OperationCommand::WatchPinned { scope } => {
+                                    _pinned = scope.map(|scope| crate::pinned::follow(operation_client.clone(), account, scope, join_progress_tx.clone()));
+                                    continue;
+                                }
+                                OperationCommand::SetPinned { scope, event, on } => {
+                                    let client = operation_client.clone();
+                                    joins.spawn(async move {
+                                        let result = crate::pinned::set(&client, account, &scope, event.as_str(), on).await;
+                                        OperationResult::PinSet { scope, on, result }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::StickerEdit { edit } => {
                                     // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait; the edits wait for each other.

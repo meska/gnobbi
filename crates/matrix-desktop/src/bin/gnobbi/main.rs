@@ -1638,6 +1638,7 @@ impl App {
         });
         let ui: &mut egui::Ui = match &mut over { Some(layer) => layer, None => ui };
         self.header(ui, t, state, single);
+        if let Some(s) = &mut self.session { pinned::show_bar(ui, s, t); }
         self.info_panel(ui, t, single, side);
         self.member_panel(ui, t, single);
         self.search_panel(ui, t, single, side);
@@ -2319,6 +2320,7 @@ impl App {
         if let Some(s) = &mut self.session {
             message_menu(ui.ctx(), s, t);
             touch_menu::show(ui.ctx(), s, t);
+            pinned::show_list(ui.ctx(), s, t);
         }
         if let Some(s) = &mut self.session
             && s.new_open

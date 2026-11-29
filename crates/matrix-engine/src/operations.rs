@@ -503,6 +503,10 @@ pub enum OperationCommand {
     SendSticker { scope: RoomScope, sticker: crate::stickers::Sticker },
     /// Send an `m.location` (the SDK's `send_location`); answered with `OperationResult::LocationSent`.
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix },
+    /// Follow the pinned events of this room (None: of no room); answered, now and on every change, with `OperationResult::Pinned`.
+    WatchPinned { scope: Option<RoomScope> },
+    /// Pin or unpin an event; answered with `OperationResult::PinSet`.
+    SetPinned { scope: RoomScope, event: EventId, on: bool },
     /// One change of the sticker packs; answered with `OperationResult::StickerEdited`.
     StickerEdit { edit: crate::stickers::PackEdit },
     /// The pack a link (`room`, as for `PackEdit::Import`) leads to; answered with `OperationResult::PackPreview`.
@@ -580,6 +584,17 @@ pub enum OperationResult {
     },
     LiveStopped {
         scope: RoomScope,
+        result: Result<(), OperationError>,
+    },
+    /// The SDK's pinned events of the watched room, with whether the user may change them.
+    Pinned {
+        scope: RoomScope,
+        entries: Vec<matrix_domain::pinned::PinnedEntry>,
+        may_pin: bool,
+    },
+    PinSet {
+        scope: RoomScope,
+        on: bool,
         result: Result<(), OperationError>,
     },
     SharedMedia {

@@ -168,9 +168,13 @@ fn picture(s: &Session) -> Option<matrix_domain::EventId> {
 }
 
 /// «Pin»/«Unpin» for the selected message (see `actions`).
-/// shortcut: no pinned events behind it yet, so the entry is hidden outside the test hook GNOBBI_DEBUG_PIN_ENTRY=pin|unpin; the wiring fills it.
-fn pin() -> Option<bool> {
-    matrix_desktop::hooks::var("GNOBBI_DEBUG_PIN_ENTRY").ok().map(|v| v == "unpin")
+/// Hidden without the right on `m.room.pinned_events` and for a message the server does not know yet; the test hook GNOBBI_DEBUG_PIN_ENTRY=pin|unpin forces it.
+fn pin(s: &Session) -> Option<bool> {
+    if let Ok(v) = matrix_desktop::hooks::var("GNOBBI_DEBUG_PIN_ENTRY") { return Some(v == "unpin"); }
+    match &s.ops.selection()?.id {
+        matrix_domain::TimelineId::Server(id) => matrix_domain::pinned::pin_action(s.pins_may, s.pins.is_pinned(id.as_str())).map(|a| a == matrix_domain::pinned::PinAction::Unpin),
+        _ => None,
+    }
 }
 
 /// The room, event and sender of the selected message when it is someone else's, sent and not deleted: the only kind that can be reported.
@@ -187,7 +191,7 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     let p = s.ops.details()?.permissions;
     let e = selected(s);
     let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
-    let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin());
+    let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s));
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
     }
@@ -355,8 +359,16 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
                 s.sticker_from_message(id, animated, encrypted);
             }
         }
-        // Only the entry so far: the wiring pins and unpins.
-        Action::Pin | Action::Unpin => s.close_menu(),
+        Action::Pin | Action::Unpin => {
+            let id = s.ops.selection().and_then(|id| match &id.id {
+                matrix_domain::TimelineId::Server(id) => Some(id.clone()),
+                _ => None,
+            });
+            s.close_menu();
+            if let Some(id) = id {
+                s.set_pin(id, action == Action::Pin);
+            }
+        }
         Action::EndPoll if s.confirm_end_poll => s.end_poll(),
         Action::EndPoll => s.confirm_end_poll = true,
         Action::Cancel => s.confirm_end_poll = false,

@@ -46,9 +46,27 @@ impl PinnedWatch {
 }
 
 fn entries(events: &[matrix_sdk::deserialized_responses::TimelineEvent]) -> Vec<PinnedEntry> {
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T, room::message::MessageType as K};
     events
         .iter()
-        .filter_map(|e| Some(PinnedEntry { event_id: e.event_id()?.to_string(), ts: e.timestamp().map_or(0, |t| t.get().into()) }))
+        .filter_map(|e| {
+            let mut entry = PinnedEntry { event_id: e.event_id()?.to_string(), ts: e.timestamp().map_or(0, |t| t.get().into()), ..Default::default() };
+            // shortcut: the original content (an edit shows after the next sync of the cache); an encrypted event pins without text.
+            if let Ok(T::MessageLike(M::RoomMessage(m))) = e.raw().deserialize() && let Some(m) = m.as_original() {
+                entry.sender = m.sender.to_string();
+                entry.text = match &m.content.msgtype {
+                    K::Image(c) => c.caption().unwrap_or_default().to_owned(),
+                    K::File(c) => c.filename().to_owned(),
+                    other => other.body().to_owned(),
+                };
+                entry.kind = match &m.content.msgtype {
+                    K::Image(_) => matrix_domain::pinned::PinKind::Image,
+                    K::File(_) => matrix_domain::pinned::PinKind::File,
+                    _ => matrix_domain::pinned::PinKind::Text,
+                };
+            }
+            Some(entry)
+        })
         .collect()
 }
 
@@ -63,6 +81,44 @@ pub async fn may_pin(client: &Client, room: &Room) -> bool {
         (Ok(levels), Some(me)) => can_pin(&levels, me),
         _ => false,
     }
+}
+
+/// The watching task of `follow`; dropping it stops the task.
+pub struct Following(tokio::task::JoinHandle<()>);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Follows the pinned events of `scope` and sends the list (with the pin right) once and after every change,
+/// as `OperationResult::Pinned`; abort the handle to stop. Ends by itself when the room or its cache is gone.
+pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_domain::RoomScope, out: tokio::sync::mpsc::UnboundedSender<crate::operations::OperationResult>) -> Following {
+    Following(tokio::spawn(async move {
+        let Some(room) = (scope.account_id == account).then(|| RoomId::parse(scope.room_id.as_str()).ok()).flatten().and_then(|id| client.get_room(&id)) else { return };
+        let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, room.room_id()).await else { return };
+        loop {
+            let may_pin = may_pin(&client, &room).await;
+            if out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries, may_pin }).is_err() {
+                return;
+            }
+            match watch.changed().await {
+                Some(next) => entries = next,
+                None => return,
+            }
+        }
+    }))
+}
+
+/// Pin (`on`) or unpin one event, with the usual 20 s limit. Already in the wanted state is success.
+pub async fn set(client: &Client, account: matrix_domain::AccountId, scope: &matrix_domain::RoomScope, event_id: &str, on: bool) -> Result<(), crate::operations::OperationError> {
+    use crate::operations::OperationError as E;
+    let room = (scope.account_id == account).then(|| RoomId::parse(scope.room_id.as_str()).ok()).flatten().ok_or(E::WrongScope)?;
+    let room = client.get_room(&room).ok_or(E::Unavailable)?;
+    let event = EventId::parse(event_id).map_err(|_| E::InvalidInput)?;
+    let call = async { if on { pin(&room, &event).await } else { unpin(&room, &event).await } };
+    tokio::time::timeout(std::time::Duration::from_secs(20), call).await.map_err(|_| E::Transport)?.map(drop).map_err(|e| crate::operations::classify(&e))
 }
 
 /// Pin; Ok(false) when it already was pinned.

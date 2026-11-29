@@ -362,6 +362,8 @@ impl LiveOperations {
             | OperationResult::LiveStopped { .. }
             | OperationResult::StickerEdited { .. }
             | OperationResult::PackPreview { .. }
+            | OperationResult::Pinned { .. }
+            | OperationResult::PinSet { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }
             | OperationResult::MessageSearch { .. }

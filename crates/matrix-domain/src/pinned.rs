@@ -3,11 +3,23 @@
 //! (see `matrix_engine::pinned`); nothing here stores or fetches them.
 
 /// One pinned event as the SDK cache reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PinnedEntry {
     pub event_id: String,
     /// `origin_server_ts` in ms; 0 when the SDK has none.
     pub ts: u64,
+    /// Sender user id and what the message says (body, caption or file name), as the SDK cache has it.
+    pub sender: String,
+    pub text: String,
+    pub kind: PinKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PinKind {
+    #[default]
+    Text,
+    Image,
+    File,
 }
 
 /// The pinned events of a room, newest first, plus the one the banner currently shows.
@@ -101,7 +113,7 @@ mod tests {
     use super::*;
 
     fn e(id: &str, ts: u64) -> PinnedEntry {
-        PinnedEntry { event_id: id.into(), ts }
+        PinnedEntry { event_id: id.into(), ts, ..Default::default() }
     }
     fn list(items: &[(&str, u64)]) -> PinnedList {
         let mut l = PinnedList::default();

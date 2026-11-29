@@ -427,6 +427,10 @@ pub struct Session {
     search_sent: String,
     pub search: matrix_engine::operations::MessageSearchState,
     pub search_jump: Option<(EventId, bool)>,
+    /// Pinned events of the open room as the SDK reports them, whether the user may change them, and the list window.
+    pub pins: matrix_domain::pinned::PinnedList,
+    pub pins_may: bool,
+    pub pins_open: bool,
     /// Pages of history loaded since the current jump began (see `jump_gave_up`).
     jump_pages: u8,
     /// The jump `jump_pages` counts for: another one starts again from 0.
@@ -683,6 +687,9 @@ impl Session {
             search_sent: String::new(),
             search: matrix_engine::operations::MessageSearchState::Idle,
             search_jump: None,
+            pins: Default::default(),
+            pins_may: false,
+            pins_open: false,
             jump_pages: 0,
             jump_counted: None,
             all_search: matrix_engine::operations::MessageSearchState::Idle,
@@ -1004,6 +1011,20 @@ impl Session {
         self.media.cancel_original();
         self.media.request_original(scope, id.clone());
         self.sticker_from = Some(id);
+    }
+
+    /// Pins or unpins a message of the open room; the bar and the list change when the SDK cache does.
+    pub fn set_pin(&mut self, event: EventId, on: bool) {
+        if let Some(scope) = self.draft_scope.clone() {
+            self.room_error = None;
+            self.op_queue.push(OperationCommand::SetPinned { scope, event, on });
+        }
+    }
+
+    /// Goes to a message of the open room, loading history until it is there (as a reply's quote does).
+    pub fn jump_to(&mut self, event: &str) {
+        self.search_jump = Some((EventId::new(event), false));
+        self.jump_term = None;
     }
 
     pub fn send_sticker(&mut self, sticker: matrix_engine::stickers::Sticker) {
@@ -1422,6 +1443,8 @@ impl Session {
                 self.drafts.insert(old, std::mem::take(&mut self.draft));
             }
             self.draft = scope.as_ref().and_then(|s| self.drafts.remove(s)).unwrap_or_default();
+            (self.pins, self.pins_may, self.pins_open) = Default::default();
+            self.op_queue.push(OperationCommand::WatchPinned { scope: scope.clone() });
             self.draft_scope = scope;
         }
         changed |= self.drive_operations();
@@ -2114,6 +2137,21 @@ impl Session {
             }
             OperationResult::PackPreview { room, result } => {
                 self.stickers.previewed(room, result);
+                return Some(true);
+            }
+            OperationResult::Pinned { scope, entries, may_pin } => {
+                if self.draft_scope.as_ref() == Some(scope) {
+                    self.pins.set(entries.iter().cloned());
+                    self.pins_may = *may_pin;
+                    self.pins_open &= self.pins.count() > 0;
+                }
+                return Some(true);
+            }
+            OperationResult::PinSet { result, .. } => {
+                // The list itself follows the SDK cache; only a failure needs a word.
+                if let Err(e) = result {
+                    self.room_error = Some(i18n::t(if matches!(e, matrix_engine::operations::OperationError::Forbidden) { "Not allowed by the server" } else { "Operation failed, try again" }).into());
+                }
                 return Some(true);
             }
             OperationResult::StickerEdited { result } => {
