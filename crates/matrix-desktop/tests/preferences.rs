@@ -84,6 +84,7 @@ fn roundtrip_keeps_values() {
         notifications: true,
         desktop_entry_dont_ask: true,
         message_preview: false,
+        link_previews: false,
         unified_list: false,
         update_check_enabled: false,
         last_check: Some(1_700_000_000),
@@ -615,6 +616,7 @@ fn list_width_survives_restart_and_odd_values_fall_back_to_default() {
 fn message_preview_is_on_by_default_also_for_files_saved_before_it_existed() {
     let _gate = no_spawn();
     assert!(Preferences::default().message_preview);
+    assert!(Preferences::default().link_previews);
     let d = dirs(&tmp("message-preview-legacy"));
     std::fs::create_dir_all(&d.config).unwrap();
     std::fs::write(d.config.join("settings.json"), r#"{"read_receipts": false, "message_preview": "x"}"#).unwrap();

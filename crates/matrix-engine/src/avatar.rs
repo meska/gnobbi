@@ -21,6 +21,9 @@ pub trait AvatarSource: Send + Sync {
     fn request_original(&self, mxc: String, out: std::sync::mpsc::Sender<AvatarPicture>);
     /// The picture as uploaded with all its frames, when it is a small animated GIF/WebP/APNG; nothing is sent otherwise. Not cached.
     fn request_animated(&self, mxc: String, out: std::sync::mpsc::Sender<AvatarPicture>);
+    /// The homeserver's preview of `url`, asked away from the caller; the answer carries the URL, `None` is «no preview».
+    #[cfg(feature = "sdk")]
+    fn request_link_preview(&self, url: String, out: std::sync::mpsc::Sender<(String, Option<crate::link_preview::LinkPreview>)>);
 }
 
 /// Key of the big thumbnail of `mxc` in the window's picture map.

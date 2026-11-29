@@ -391,6 +391,12 @@ pub struct Session {
     /// Member pictures asked for through `MEMBER_AVATARS`, oldest first (see `avatar::trim_members`).
     member_avatars: Vec<String>,
     avatar_slot: matrix_engine::avatar::AvatarSlot,
+    /// The «Link previews» setting (set by the app every frame); the engine's rule adds the room's encryption.
+    pub link_previews: bool,
+    /// Previews the server returned, by URL; the cards read it through `Acts`. A URL with none is only in `previews_asked`.
+    previews: std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>>,
+    previews_asked: std::collections::HashSet<String>,
+    previews_chan: (std::sync::mpsc::Sender<(String, Option<matrix_engine::link_preview::LinkPreview>)>, std::sync::mpsc::Receiver<(String, Option<matrix_engine::link_preview::LinkPreview>)>),
     avatar_chan: (std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>, std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>),
     op_route: Option<(matrix_engine::Sender<OperationCommand>, Receiver<OperationResult>)>,
     op_pending: Option<OperationCommand>,
@@ -593,6 +599,10 @@ impl Session {
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
             avatar_slot,
+            link_previews: true,
+            previews: Default::default(),
+            previews_asked: Default::default(),
+            previews_chan: std::sync::mpsc::channel(),
             avatar_chan: std::sync::mpsc::channel(),
             op_route,
             op_pending: None,
@@ -859,7 +869,8 @@ impl Session {
     fn drive_avatars(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
         changed |= crate::avatar::drain(&self.avatar_chan.1, ctx, &mut self.avatars, &mut self.avatar_failed);
-        let Ok(slot) = self.avatar_slot.try_lock() else { return changed };
+        let slot_arc = self.avatar_slot.clone(); // not a borrow of `self`: `drive_previews` takes it whole
+        let Ok(slot) = slot_arc.try_lock() else { return changed };
         let Some(source) = slot.as_ref() else { return changed };
         // Room, DM and space pictures of the list and the rail: a few per tick, so a long list does not burst the media worker.
         let mut budget = 6;
@@ -889,12 +900,56 @@ impl Session {
             source.request_large(mxc.clone(), self.avatar_chan.0.clone());
         }
         if let Some(mxc) = crate::animation::take_wanted() { source.request_animated(mxc, self.avatar_chan.0.clone()); }
+        changed |= self.drive_previews(source.as_ref());
         let Some(messages) = &self.messages else { return changed };
         let thread = self.thread.iter().filter_map(|th| th.history.as_ref());
         for mxc in messages.sender_avatar_mxcs().chain(thread.flat_map(|h| h.sender_avatar_mxcs())) {
             if self.avatar_wanted(mxc) {
                 self.avatars.insert(mxc.to_owned(), Avatar::Loading);
                 source.request(mxc.to_owned(), self.avatar_chan.0.clone());
+            }
+        }
+        changed
+    }
+
+    /// Whether the open room gets link previews: the setting and the engine's rule (encrypted rooms are off by default).
+    fn previews_allowed(&self) -> bool {
+        let opts = matrix_engine::link_preview::LinkPreviewOptions { enabled: self.link_previews, ..Default::default() };
+        self.sidebar.selected().is_some_and(|r| matrix_engine::link_preview::should_preview(opts, r.info.encrypted, None))
+    }
+
+    /// What the cards of the open room may show: nothing when previews are off here.
+    pub fn previews_view(&self) -> std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>> {
+        if self.previews_allowed() { self.previews.clone() } else { Default::default() }
+    }
+
+    /// Asks the server for the first link of the messages on screen (once per URL) and for the picture of what comes back.
+    fn drive_previews(&mut self, source: &dyn matrix_engine::avatar::AvatarSource) -> bool {
+        let mut changed = false;
+        while let Ok((url, got)) = self.previews_chan.1.try_recv() {
+            if let Some(p) = got {
+                std::sync::Arc::make_mut(&mut self.previews).insert(url, p);
+                changed = true;
+            }
+        }
+        if self.previews_allowed() && let Some(messages) = &self.messages {
+            let thread = self.thread.iter().filter_map(|th| th.history.as_ref()).flat_map(|h| h.events());
+            let shown: std::collections::HashSet<&EventId> = self.heights.on_screen.iter().chain(self.thread.iter().flat_map(|th| th.heights.on_screen.iter())).collect();
+            for e in messages.events().iter().chain(thread) {
+                if let (TimelineId::Server(id), Some(url)) = (&e.id.id, matrix_engine::link_preview::first_url(&e.text))
+                    && shown.contains(id)
+                    && matrix_desktop::SafeWebUrl::parse(url).is_some() // the same check as for a click: nothing unsafe leaves for the server
+                    && self.previews_asked.insert(url.to_owned())
+                {
+                    source.request_link_preview(url.to_owned(), self.previews_chan.0.clone());
+                }
+            }
+            let images: Vec<String> = self.previews.values().filter_map(|p| p.image.clone()).collect();
+            for mxc in images {
+                if self.avatar_wanted(&mxc) {
+                    self.avatars.insert(mxc.clone(), Avatar::Loading);
+                    source.request(mxc, self.avatar_chan.0.clone());
+                }
             }
         }
         changed

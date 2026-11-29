@@ -629,6 +629,7 @@ impl eframe::App for App {
         }
         #[cfg(any(target_os = "ios", target_os = "android"))]
         matrix_desktop::push::set_enabled(self.prefs.notifications);
+        session.link_previews = self.prefs.link_previews;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
@@ -1867,7 +1868,7 @@ impl App {
             && let Some(mut th) = s.thread.take()
         {
             let (mut close, mut out) = (false, info::ThreadOut::default());
-            let mut acts = timeline::Acts { now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), ..Default::default() };
+            let mut acts = timeline::Acts { now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), ..Default::default() };
             let members = s.sidebar.selected().map_or(3, |r| r.info.joined_members);
             let recording = s.recording(true);
             let w = self.prefs.thread_width.map_or(320., |w| w as f32);
@@ -2031,7 +2032,7 @@ impl App {
                 s.flash.clear_if_over(now, still);
                 if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }
                 let flash = s.flash.lit(now, still).cloned();
-                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), ..Default::default() };
+                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), ..Default::default() };
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);

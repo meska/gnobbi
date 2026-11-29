@@ -52,6 +52,8 @@ pub struct Acts {
     pub saved: std::collections::HashSet<matrix_domain::EventId>,
     /// The cancel of a running download was pressed.
     pub cancel_transfer: bool,
+    /// Set by the app before drawing: the link previews the open room may show, by URL (empty when off or the room is encrypted).
+    pub previews: std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>>,
     /// Set by the app before drawing: the download running now, `(file, bytes received, declared size)`.
     pub transfer: Option<(matrix_domain::EventId, u64, Option<u64>)>,
     /// Set by the app before drawing: the auto download settings, the network and what is already in memory. None = no buttons.
@@ -538,7 +540,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         let shadow = egui::Shadow { offset: [0, 4], blur: 20, spread: 0, color: Color32::from_black_alpha((64. * lifted) as u8) };
         let frame = egui::Frame::NONE.fill(fill).corner_radius(radius).inner_margin(margin).shadow(shadow).show(ui, |ui| {
             // Shrink-wrap: as wide as the longest of text, sender and time (at most `max`), not the whole column.
-            let wide = e.media.is_some() || e.poll.is_some() || e.thread.is_some() || e.attachment_name.is_some();
+            let preview = (!e.redacted && e.poll.is_none()).then(|| matrix_engine::link_preview::first_url(&e.text)).flatten().and_then(|u| acts.previews.get(u).map(|p| (u, p.clone())));
+            let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.thread.is_some() || e.attachment_name.is_some();
             let inner = max - 2. * PAD_X;
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
@@ -781,6 +784,14 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         last = tail;
                     } else if let Some(body) = body {
                         ui.label(body);
+                    }
+                }
+                if let Some((url, p)) = &preview {
+                    ui.add_space(4.);
+                    let image = p.image.as_deref().and_then(|m| match avatars.get(m) { Some(crate::avatar::Avatar::Ready(tex)) => Some(tex), _ => None });
+                    let card = crate::link_card::show(ui, &crate::link_card::Preview { title: p.title.as_deref().unwrap_or(""), description: p.description.as_deref().unwrap_or(""), image }, t);
+                    if card.clicked() && let Some(url) = matrix_desktop::SafeWebUrl::parse(url) {
+                        acts.open_link = Some(url);
                     }
                 }
                 if let Some(th) = &e.thread {

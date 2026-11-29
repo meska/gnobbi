@@ -229,6 +229,8 @@ pub struct AvatarFetcher {
     client: matrix_sdk::Client,
     cache: Arc<AvatarCache>,
     runtime: tokio::runtime::Handle,
+    /// Link previews share this client; their answers are cached per URL.
+    previews: Arc<crate::link_preview::LinkPreviews>,
 }
 
 impl AvatarFetcher {
@@ -237,11 +239,20 @@ impl AvatarFetcher {
             client: session.client.clone()?,
             cache: session.store.as_ref()?.avatars.clone(),
             runtime,
+            previews: Default::default(),
         })
     }
 }
 
 impl crate::avatar::AvatarSource for AvatarFetcher {
+    fn request_link_preview(&self, url: String, out: std::sync::mpsc::Sender<(String, Option<crate::link_preview::LinkPreview>)>) {
+        let me = self.clone();
+        self.runtime.spawn(async move {
+            let got = me.previews.get(&me.client, &url).await;
+            let _ = out.send((url, got));
+        });
+    }
+
     fn request(&self, mxc: String, out: std::sync::mpsc::Sender<crate::avatar::AvatarPicture>) {
         let me = self.clone();
         self.runtime.spawn(async move {

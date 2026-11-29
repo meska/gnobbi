@@ -164,6 +164,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
                     changed |= switch(ui, tr("Show status messages"), &mut p.show_status, t);
                     changed |= switch(ui, tr("Message preview"), &mut p.message_preview, t);
+                    changed |= switch(ui, tr("Link previews"), &mut p.link_previews, t);
                     if several_accounts {
                         changed |= switch(ui, tr("One list for all accounts"), &mut p.unified_list, t);
                     }
@@ -242,6 +243,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.hide_redacted = new.hide_redacted;
             saved.show_status = new.show_status;
             saved.message_preview = new.message_preview;
+            saved.link_previews = new.link_previews;
             saved.unified_list = new.unified_list;
             saved.notifications = new.notifications;
             saved.close_to_tray = new.close_to_tray;
