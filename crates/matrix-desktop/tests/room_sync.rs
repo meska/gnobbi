@@ -107,7 +107,9 @@ fn search_reacts_to_live_diffs_without_changing_hidden_selection() {
     assert_eq!(sidebar.visible_indices(), &[1]);
     assert_eq!(sidebar.selected().unwrap().name, "Renamed");
     sidebar.apply_diff(upsert("!one:fixture.invalid", "Beta two", 2));
-    assert_eq!(sidebar.visible_indices(), &[0, 1]);
+    // Search uses the same name fallback as the unfiltered list.
+    assert_eq!(sidebar.visible_indices(), &[1, 0]);
+    assert_eq!(sidebar.selected().unwrap().scope, scope("!one:fixture.invalid"));
     assert_eq!(sidebar.rooms().len(), 2);
     sidebar.set_query("");
     // Plain list: idle rooms by name, so Beta (index 1) precedes Beta two (index 0).
