@@ -1,12 +1,12 @@
 //! Notifications through the SDK: push rules decide what notifies (`register_notification_handler`),
 //! the per-room mode is the SDK push rule (`NotificationSettings`), written only on an explicit user action.
 use crate::{RoomListEvent, operations::OperationError};
-use matrix_domain::notifications::{MessagePreview, NotifyKind, PreviewContent, RoomNotifyMode, should_notify};
+use matrix_domain::notifications::{MessagePreview, NotifyKind, PreviewContent, RoomNotifyMode, should_notify, thread_follow_allows};
 use matrix_domain::{RoomId, RoomScope};
 use matrix_sdk::{
     Client, deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
     notification_settings::RoomNotificationMode,
-    ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, UserId},
+    ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, UserId},
 };
 use std::{collections::HashSet, sync::{Arc, Mutex}};
 use tokio::sync::mpsc::UnboundedSender;
@@ -50,6 +50,13 @@ fn notify_kind(event: &RawAnySyncOrStrippedTimelineEvent, highlight: bool, own: 
     }
 }
 
+/// The root of the thread an event replies in (`m.relates_to` of type `m.thread`).
+fn thread_root(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+    let content = event.get_field::<serde_json::Value>("content").ok().flatten()?;
+    let relation = &content["m.relates_to"];
+    (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str()?.parse().ok()).flatten()
+}
+
 /// Sends the room of every notifying event of someone else sent after this call. The SDK replays
 /// history through the same handler (the first sync, rooms entering the list later), so older events
 /// are dropped; the cutoff is fixed at the start, so a clock skew only costs the first seconds.
@@ -63,7 +70,7 @@ pub(crate) async fn watch(client: &Client, account: matrix_domain::AccountId, al
     let invited: Arc<Mutex<HashSet<OwnedRoomId>>> =
         Arc::new(Mutex::new(client.invited_rooms().iter().map(|r| r.room_id().to_owned()).collect()));
     client
-        .register_notification_handler(move |notification, room, _| {
+        .register_notification_handler(move |notification, room, client| {
             let (alerts, own, invited) = (alerts.clone(), own.clone(), invited.clone());
             async move {
                 let Some(kind) = notify_kind(&notification.event, notification.actions.iter().any(|a| a.is_highlight()), own.as_deref())
@@ -72,6 +79,19 @@ pub(crate) async fn watch(client: &Client, account: matrix_domain::AccountId, al
                 };
                 let mode = mode_from_sdk(room.cached_user_defined_notification_mode());
                 if !should_notify(mode, room.is_low_priority(), kind) {
+                    return;
+                }
+                // Only the thread reply of a server with subscriptions is gated; anything unknown keeps the old behaviour.
+                let followed = match (&notification.event, kind) {
+                    (RawAnySyncOrStrippedTimelineEvent::Sync(event), NotifyKind::Normal) => match thread_root(event) {
+                        Some(root) if client.enabled_thread_subscriptions().await.unwrap_or(false) => {
+                            room.load_or_fetch_thread_subscription(&root).await.ok().map(|s| s.is_some())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if !thread_follow_allows(kind, followed) {
                     return;
                 }
                 let notify = match &notification.event {
@@ -209,6 +229,18 @@ mod tests {
         assert_eq!(notify_kind(&stripped("@me:x", "invite"), false, me), Some(NotifyKind::Invite));
         assert_eq!(notify_kind(&stripped("@you:x", "invite"), false, me), None);
         assert_eq!(notify_kind(&stripped("@me:x", "join"), false, me), None);
+    }
+
+    #[test]
+    fn the_thread_root_comes_from_the_relation() {
+        let raw = |c: &str| match sync(c) {
+            RawAnySyncOrStrippedTimelineEvent::Sync(r) => r,
+            _ => unreachable!(),
+        };
+        let reply = r#"{"body":"x","m.relates_to":{"rel_type":"m.thread","event_id":"$root:x"}}"#;
+        assert_eq!(thread_root(&raw(reply)).as_deref().map(|e| e.as_str()), Some("$root:x"));
+        assert_eq!(thread_root(&raw(r#"{"body":"x","m.relates_to":{"rel_type":"m.replace","event_id":"$a:x"}}"#)), None);
+        assert_eq!(thread_root(&raw(r#"{"body":"x"}"#)), None);
     }
 
     fn of(json: serde_json::Value) -> PreviewContent {

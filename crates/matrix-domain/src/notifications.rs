@@ -159,6 +159,13 @@ pub fn should_notify(mode: RoomNotifyMode, low_priority: bool, kind: NotifyKind)
     }
 }
 
+/// A plain message in a thread notifies only when the user follows it (`Some(true)`); mentions,
+/// keywords and invites keep their own rules, and `None` (not a thread reply, or no server
+/// support for subscriptions) leaves the decision unchanged.
+pub fn thread_follow_allows(kind: NotifyKind, followed: Option<bool>) -> bool {
+    kind != NotifyKind::Normal || followed != Some(false)
+}
+
 /// What the OS may show; which messages notify (and which rooms are muted) is decided by the
 /// account's push rules, through the SDK.
 pub struct NotificationPolicy {
@@ -283,6 +290,22 @@ mod title_tests {
 #[cfg(test)]
 mod decision_tests {
     use super::{NotifyKind::*, RoomNotifyMode::*, *};
+
+    #[test]
+    fn thread_replies_follow_the_subscription() {
+        for (kind, followed, want) in [
+            (Normal, Some(true), true),
+            (Normal, Some(false), false),
+            (Normal, None, true),
+            (Mention, Some(false), true),
+            (Keyword, Some(false), true),
+            (Invite, Some(false), true),
+        ] {
+            assert_eq!(thread_follow_allows(kind, followed), want, "{kind:?} {followed:?}");
+        }
+        // The room mode still applies on top of a followed thread.
+        assert!(!should_notify(Mute, false, Normal) && !should_notify(MentionsAndKeywordsOnly, false, Normal));
+    }
 
     #[test]
     fn decision_table() {
