@@ -34,6 +34,7 @@ mod icons;
 mod info;
 mod join;
 mod layout;
+mod link_card;
 mod list;
 mod loading;
 mod members;
@@ -919,6 +920,8 @@ impl eframe::App for App {
         pinned::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         report::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        link_card::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         verify::demo(&ctx, &t);
         #[cfg(debug_assertions)]

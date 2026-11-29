@@ -104,7 +104,7 @@ pub fn grid(aspects: &[f32], width: f32, gap: f32) -> (Vec<Rect>, f32) {
 }
 
 /// The part of a `tex` x `tex` picture a cell of `cell` shape shows: the centre, as the cell is filled (uv rectangle).
-fn cover(tex: Vec2, cell: Vec2) -> Rect {
+pub fn cover(tex: Vec2, cell: Vec2) -> Rect {
     let (ta, ca) = (tex.x / tex.y, cell.x / cell.y);
     let full = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
     if !ta.is_finite() || !ca.is_finite() || ta <= 0. || ca <= 0. {
