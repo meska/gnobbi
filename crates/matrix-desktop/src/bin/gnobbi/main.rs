@@ -37,6 +37,7 @@ mod layout;
 mod list;
 mod loading;
 mod members;
+mod report;
 mod media_cards;
 #[cfg(test)]
 mod members_bench;
@@ -2114,6 +2115,7 @@ impl App {
             list::leave_modal(ui.ctx(), s);
             space::delete_window(ui.ctx(), s, t);
             members::windows(ui.ctx(), s, t);
+            report::window(ui.ctx(), s, t);
         }
         for p in &mut self.parked {
             list::leave_modal(ui.ctx(), &mut p.session);

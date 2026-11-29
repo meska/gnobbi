@@ -407,6 +407,8 @@ pub struct Session {
     pub notice: Option<String>,
     pub notice_shown: Option<(String, std::time::Instant)>,
     pub confirm_delete: bool,
+    /// The «Report» dialog.
+    pub report: Option<crate::report::Dialog>,
     pub confirm_end_poll: bool,
     /// The menu opened this frame: the click that opened it must not close it.
     pub menu_fresh: bool,
@@ -602,6 +604,7 @@ impl Session {
             notice: None,
             notice_shown: None,
             confirm_delete: false,
+            report: None,
             confirm_end_poll: false,
             menu_fresh: false,
             draft_scope: None,
@@ -1693,6 +1696,18 @@ impl Session {
                 return Some(changed);
             }
             OperationResult::Ignored { .. } => return Some(changed),
+            OperationResult::Reported { result } => {
+                match result {
+                    Ok(true) => (self.report, self.notice) = (None, Some(i18n::t("Report sent").to_owned())),
+                    Ok(false) => (self.report, self.notice) = (None, Some(i18n::t("Report sent, user not ignored").to_owned())),
+                    Err(e) => {
+                        if let Some(d) = &mut self.report {
+                            (d.busy, d.error) = (false, Some(i18n::t(matrix_engine::operations::report_error_line(*e))));
+                        }
+                    }
+                }
+                return Some(true);
+            }
             OperationResult::Join { target, phase } => {
                 // shortcut: «offline» is read from our own sync being down, use a system network probe if the two get confused.
                 let online = self.sync != Some(RoomSyncStatus::SyncFailed);
@@ -2174,6 +2189,13 @@ impl Session {
             }
             Act::Profile(_) => {}
         }
+    }
+
+    /// Sends the open dialog's report; the answer comes back as `OperationResult::Reported`.
+    pub fn send_report(&mut self) {
+        let Some(d) = self.report.as_mut().filter(|d| !d.busy) else { return };
+        (d.busy, d.error) = (true, None);
+        self.op_queue.push(OperationCommand::Report { scope: d.scope.clone(), event: d.event.clone(), reason: d.reason.clone(), ignore_sender: d.ignore.then(|| d.sender.clone()) });
     }
 
     pub fn set_ignored(&mut self, user_id: String, ignore: bool) {

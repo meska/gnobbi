@@ -333,6 +333,7 @@ impl LiveOperations {
             | OperationResult::Forwarded { .. }
             | OperationResult::Profile { .. }
             | OperationResult::Ignored { .. }
+            | OperationResult::Reported { .. }
             | OperationResult::MemberRights { .. }
             | OperationResult::Moderated { .. }
             | OperationResult::Thread { .. }

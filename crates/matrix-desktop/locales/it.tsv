@@ -825,3 +825,8 @@ message	Unpin	Sgancia
 	Download failed	Download non riuscito
 	Add ({n})	Aggiungi ({n})
 	Not added: {n}	Non aggiunte: {n}
+	Report	Segnala
+	Also ignore this user	Ignora anche questo utente
+	Report sent	Segnalazione inviata
+	Report sent, user not ignored	Segnalazione inviata, utente non ignorato
+	Reporting is not supported by this server	Il server non supporta le segnalazioni

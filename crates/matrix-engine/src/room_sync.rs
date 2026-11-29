@@ -699,6 +699,10 @@ impl RoomListWorker {
                                     let result = crate::operations::set_ignored(&operation_client, &user_id, ignore).await;
                                     OperationResult::Ignored { user_id, ignore, result }
                                 }
+                                OperationCommand::Report { scope, event, reason, ignore_sender } => {
+                                    let result = crate::operations::report_message(&operation_client, account, &scope, &event, &reason, ignore_sender.as_deref()).await;
+                                    OperationResult::Reported { result }
+                                }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
                                         &operation_client,

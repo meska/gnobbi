@@ -101,6 +101,7 @@ pub enum Action {
     EndPoll,
     /// Takes back the first tap on «Close poll».
     Cancel,
+    Report,
     Delete,
 }
 
@@ -117,6 +118,7 @@ impl Action {
             Action::Sticker => Icon::Sticker,
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
+            Action::Report => Icon::WarningCircle,
             Action::Delete => Icon::Trash,
         }
     }
@@ -135,6 +137,7 @@ impl Action {
             (Action::EndPoll, false) => i18n::t("Close poll"),
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
+            (Action::Report, _) => i18n::t("Report"),
             (Action::Delete, false) => i18n::t("Delete"),
             (Action::Delete, true) => i18n::t("Confirm deletion"),
         }
@@ -168,12 +171,24 @@ fn pin() -> Option<bool> {
     matrix_desktop::hooks::var("GNOBBI_DEBUG_PIN_ENTRY").ok().map(|v| v == "unpin")
 }
 
+/// The room, event and sender of the selected message when it is someone else's, sent and not deleted: the only kind that can be reported.
+pub fn reportable(s: &Session) -> Option<(matrix_domain::RoomScope, String, String)> {
+    let e = selected(s).filter(|e| !e.outgoing && !e.redacted)?;
+    match (&e.id.id, &e.sender) {
+        (matrix_domain::TimelineId::Server(event), Some(from)) => Some((e.id.scope.clone(), event.as_str().to_owned(), from.id.clone())),
+        _ => None,
+    }
+}
+
 /// The entries for the selected message, with their «waiting for the second tap» state; `None` until the engine has answered.
 pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)> {
     let p = s.ops.details()?.permissions;
     let e = selected(s);
     let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
-    let list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin());
+    let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin());
+    if reportable(s).is_some() {
+        list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
+    }
     Some((p, with_state(list, s.confirm_delete, s.confirm_end_poll)))
 }
 
@@ -339,6 +354,11 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
         Action::EndPoll if s.confirm_end_poll => s.end_poll(),
         Action::EndPoll => s.confirm_end_poll = true,
         Action::Cancel => s.confirm_end_poll = false,
+        Action::Report => {
+            let found = reportable(s);
+            s.close_menu();
+            s.report = found.map(|(scope, event, sender)| crate::report::Dialog::new(scope, event, sender));
+        }
         Action::Delete if s.confirm_delete => s.delete(),
         Action::Delete => s.confirm_delete = true,
     }
