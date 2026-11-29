@@ -253,7 +253,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
             let send_file = |name: &str, data: Vec<u8>| {
-                let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data, voice: None }), poll: None, mentions: Vec::new() };
+                let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data, voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
                 let client = client.clone();
                 async move { send_text(&client, account, &request).await.expect("sent") }
             };
@@ -283,4 +283,42 @@ fn a_big_noise_gif_keeps_its_animation_for_a_sticker() {
     assert!(verdict.starts_with("Animated"), "{verdict}");
     let crate::sticker_anim::StickerPrep::Animated(a) = crate::sticker_anim::prepare(&gif) else { unreachable!() };
     assert!(a.bytes.len() <= crate::stickers::MAX_BYTES && a.reencoded, "a few MB is shrunk to the pack limit: {} bytes", a.bytes.len());
+}
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers() {
+    use crate::{sending::{Attachment, SendRequest, fresh_transaction_id, send_text, tests::two_frame_gif}, stickers::{EditQueue, PackEdit, edit, packs}};
+    runtime().block_on(async {
+        let config = fixture();
+        let rooms_path = "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms";
+        room_request(&config, "alice", reqwest::Method::PUT, rooms_path, serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 303).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "queue-room", "visibility": "private"})).await;
+        let room = made["room_id"].as_str().unwrap().to_owned();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
+        let mut events = Vec::new();
+        for name in ["uno.gif", "due.gif"] {
+            let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data: two_frame_gif(40, 30), voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
+            events.push(send_text(&client, account, &request).await.expect("gif sent").as_str().to_owned());
+        }
+        // Two «add to my stickers» on a first use, handed over together exactly as the worker does (spawned, not awaited in turn).
+        let mut queue = EditQueue::default();
+        let jobs: Vec<_> = events.into_iter().map(|event| {
+            let (client, room) = (client.clone(), room.clone());
+            let job = queue.push(async move { edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room, event }).await });
+            tokio::spawn(job)
+        }).collect();
+        for job in jobs { job.await.unwrap().expect("edit ok"); }
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let listed = packs(&client, account, &scope).await.unwrap();
+        let rooms = room_request(&config, "alice", reqwest::Method::GET, rooms_path, serde_json::json!({})).await;
+        let libraries = rooms["rooms"].as_object().map_or(0, |m| m.len());
+        let stickers: usize = listed.iter().map(|p| p.stickers.len()).sum();
+        println!("QUEUE libraries={libraries} packs={} stickers={stickers}", listed.len());
+        assert_eq!((libraries, stickers), (1, 2), "{rooms}");
+    });
 }

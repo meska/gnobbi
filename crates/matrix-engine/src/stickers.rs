@@ -395,7 +395,12 @@ mod sdk {
 
     /// The library: the enabled room this account created; the lowest id when there are several.
     async fn library(client: &matrix_sdk::Client) -> Result<Option<OwnedRoomId>, OperationError> {
-        Ok(library_in(client, &read_rooms(client).await?))
+        let data = read_rooms(client).await?;
+        // A library made here a moment ago is ours even before the sync brings its create event.
+        Ok(library_in(client, &data).or_else(|| {
+            let made = MADE.lock().ok()?;
+            enabled_pairs(&data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).filter(|id| made.contains(id) && client.get_room(id).is_some()).min()
+        }))
     }
 
     fn library_in(client: &matrix_sdk::Client, data: &Value) -> Option<OwnedRoomId> {
@@ -532,6 +537,28 @@ mod sdk {
         let url = timed(async { client.media().upload(&mime, bytes, None).await }).await?.content_uri;
         let sticker = Sticker { body: shortcode.clone(), shortcode, url: url.to_string(), mimetype: Some(mimetype), width: Some(width), height: Some(height), size };
         change_pack(client, &pack, |content| with_sticker(content, &sticker)).await
+    }
+
+    /// Pack edits are read-modify-write on account data (no compare-and-set) and `create` relies on the second
+    /// request arriving after the first: they run one at a time, in arrival order, but off the operation loop.
+    #[derive(Default)]
+    pub struct EditQueue(Option<tokio::sync::oneshot::Receiver<()>>);
+
+    impl EditQueue {
+        /// The returned future waits for the previously pushed one (finished, failed or dropped), then runs `job`.
+        pub fn push<T, F: std::future::Future<Output = T>>(&mut self, job: F) -> impl std::future::Future<Output = T> + use<T, F> {
+            let previous = self.0.take();
+            let (done, next) = tokio::sync::oneshot::channel();
+            self.0 = Some(next);
+            async move {
+                if let Some(previous) = previous {
+                    let _ = previous.await;
+                }
+                let result = job.await;
+                let _ = done.send(());
+                result
+            }
+        }
     }
 
     pub async fn edit(client: &matrix_sdk::Client, edit: PackEdit) -> Result<(), OperationError> {
@@ -944,6 +971,6 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{edit, hidden_library, packs, send};
+pub(crate) use sdk::{EditQueue, edit, hidden_library, packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;

@@ -469,6 +469,7 @@ impl RoomListWorker {
                         // Joins in flight (key = command target) and their `Slow` notices; dropped with the loop on stop.
                         let mut joins = tokio::task::JoinSet::<OperationResult>::new();
                         let mut joining = std::collections::HashSet::<String>::new();
+                        let mut sticker_edits = crate::stickers::EditQueue::default();
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
                         loop {
                             let command = tokio::select! {
@@ -957,9 +958,9 @@ impl RoomListWorker {
                                     OperationResult::StickerSent { scope, result }
                                 }
                                 OperationCommand::StickerEdit { edit } => {
-                                    // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait.
+                                    // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait; the edits wait for each other.
                                     let client = operation_client.clone();
-                                    joins.spawn(async move { OperationResult::StickerEdited { result: crate::stickers::edit(&client, edit).await } });
+                                    joins.spawn(sticker_edits.push(async move { OperationResult::StickerEdited { result: crate::stickers::edit(&client, edit).await } }));
                                     continue;
                                 }
                                 OperationCommand::ThreadSend { scope, root, reply_to, body, attachment } => {
