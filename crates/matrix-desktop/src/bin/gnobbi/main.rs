@@ -26,6 +26,7 @@ mod devices;
 mod dir;
 mod explore;
 mod forward_picker;
+mod pinned;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod highlight;
@@ -902,6 +903,8 @@ impl eframe::App for App {
         mention_popup::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         forward_picker::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        pinned::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]

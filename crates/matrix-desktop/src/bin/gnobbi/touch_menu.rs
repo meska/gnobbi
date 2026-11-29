@@ -93,6 +93,8 @@ pub enum Action {
     Reply,
     Thread,
     Forward,
+    Pin,
+    Unpin,
     Copy,
     Edit,
     Sticker,
@@ -108,6 +110,8 @@ impl Action {
             Action::Reply => Icon::ArrowUUpLeft,
             Action::Thread => Icon::Chats,
             Action::Forward => Icon::PaperPlaneRight,
+            Action::Pin => Icon::PushPin,
+            Action::Unpin => Icon::PushPinSlash,
             Action::Copy => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
             Action::Sticker => Icon::Sticker,
@@ -123,6 +127,8 @@ impl Action {
             (Action::Reply, _) => i18n::t("Reply"),
             (Action::Thread, _) => i18n::t("Reply in thread"),
             (Action::Forward, _) => i18n::t("Forward"),
+            (Action::Pin, _) => i18n::t("Pin"),
+            (Action::Unpin, _) => i18n::t_ctx("message", "Unpin"),
             (Action::Copy, _) => i18n::t("Copy"),
             (Action::Edit, _) => i18n::t("Edit"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
@@ -136,9 +142,10 @@ impl Action {
 }
 
 /// What the menu offers for a message, right-click and long press alike: the engine's permissions, `text` = it has text to copy,
-/// `picture` = a picture or sticker that can join the own stickers, `end_poll` = `LiveOperations::can_end_poll`.
-pub fn actions(p: MessagePermissions, text: bool, picture: bool, end_poll: bool) -> Vec<Action> {
-    [(p.reply, Action::Reply), (p.reply, Action::Thread), (p.forward, Action::Forward), (text, Action::Copy), (p.edit, Action::Edit), (picture, Action::Sticker), (end_poll, Action::EndPoll), (p.redact, Action::Delete)].into_iter().filter_map(|(on, a)| on.then_some(a)).collect()
+/// `picture` = a picture or sticker that can join the own stickers, `end_poll` = `LiveOperations::can_end_poll`,
+/// `pin` = `None` when the user may not pin in this room, else whether the message is pinned now.
+pub fn actions(p: MessagePermissions, text: bool, picture: bool, end_poll: bool, pin: Option<bool>) -> Vec<Action> {
+    [(p.reply, Action::Reply), (p.reply, Action::Thread), (p.forward, Action::Forward), (pin == Some(false), Action::Pin), (pin == Some(true), Action::Unpin), (text, Action::Copy), (p.edit, Action::Edit), (picture, Action::Sticker), (end_poll, Action::EndPoll), (p.redact, Action::Delete)].into_iter().filter_map(|(on, a)| on.then_some(a)).collect()
 }
 
 /// The message the menu is open on.
@@ -155,12 +162,18 @@ fn picture(s: &Session) -> Option<matrix_domain::EventId> {
     }
 }
 
+/// «Pin»/«Unpin» for the selected message (see `actions`).
+/// shortcut: no pinned events behind it yet, so the entry is hidden outside the test hook GNOBBI_DEBUG_PIN_ENTRY=pin|unpin; the wiring fills it.
+fn pin() -> Option<bool> {
+    matrix_desktop::hooks::var("GNOBBI_DEBUG_PIN_ENTRY").ok().map(|v| v == "unpin")
+}
+
 /// The entries for the selected message, with their «waiting for the second tap» state; `None` until the engine has answered.
 pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)> {
     let p = s.ops.details()?.permissions;
     let e = selected(s);
     let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
-    let list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())));
+    let list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin());
     Some((p, with_state(list, s.confirm_delete, s.confirm_end_poll)))
 }
 
@@ -321,6 +334,8 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
                 s.sticker_from_message(id, animated);
             }
         }
+        // Only the entry so far: the wiring pins and unpins.
+        Action::Pin | Action::Unpin => s.close_menu(),
         Action::EndPoll if s.confirm_end_poll => s.end_poll(),
         Action::EndPoll => s.confirm_end_poll = true,
         Action::Cancel => s.confirm_end_poll = false,
@@ -788,23 +803,26 @@ mod tests {
         let none = MessagePermissions::default();
         let all = MessagePermissions { reply: true, edit: true, redact: true, react: true, forward: false };
         // Own text message.
-        assert_eq!(actions(all, true, false, false), [Reply, Thread, Copy, Edit, Delete]);
+        assert_eq!(actions(all, true, false, false, None), [Reply, Thread, Copy, Edit, Delete]);
         // A forwardable message gets «Forward» right after the replies.
-        assert_eq!(actions(MessagePermissions { forward: true, ..all }, true, false, false), [Reply, Thread, Forward, Copy, Edit, Delete]);
+        assert_eq!(actions(MessagePermissions { forward: true, ..all }, true, false, false, None), [Reply, Thread, Forward, Copy, Edit, Delete]);
         // Someone else's text: no edit, no delete; a moderator may delete it.
         let theirs = MessagePermissions { reply: true, react: true, ..none };
-        assert_eq!(actions(theirs, true, false, false), [Reply, Thread, Copy]);
-        assert_eq!(actions(MessagePermissions { redact: true, ..theirs }, true, false, false), [Reply, Thread, Copy, Delete]);
+        assert_eq!(actions(theirs, true, false, false, None), [Reply, Thread, Copy]);
+        assert_eq!(actions(MessagePermissions { redact: true, ..theirs }, true, false, false, None), [Reply, Thread, Copy, Delete]);
         // A file without a caption: nothing to copy.
-        assert_eq!(actions(theirs, false, false, false), [Reply, Thread]);
+        assert_eq!(actions(theirs, false, false, false, None), [Reply, Thread]);
         // A picture or a sticker: it can join the own stickers; with a caption the caption can be copied.
-        assert_eq!(actions(theirs, false, true, false), [Reply, Thread, Sticker]);
-        assert_eq!(actions(MessagePermissions { edit: false, ..all }, true, true, false), [Reply, Thread, Copy, Sticker, Delete]);
+        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Sticker]);
+        assert_eq!(actions(MessagePermissions { edit: false, ..all }, true, true, false, None), [Reply, Thread, Copy, Sticker, Delete]);
         // Own open poll.
-        assert_eq!(actions(MessagePermissions { edit: false, ..all }, false, false, true), [Reply, Thread, EndPoll, Delete]);
+        assert_eq!(actions(MessagePermissions { edit: false, ..all }, false, false, true, None), [Reply, Thread, EndPoll, Delete]);
         // Read-only room, deleted message.
-        assert_eq!(actions(none, false, false, false), []);
-        assert_eq!(actions(none, true, false, false), [Copy]);
+        // Pinning: no entry without the right, else «Pin» or «Unpin» right after «Forward».
+        assert_eq!(actions(MessagePermissions { forward: true, ..all }, true, false, false, Some(false)), [Reply, Thread, Forward, Pin, Copy, Edit, Delete]);
+        assert_eq!(actions(theirs, false, false, false, Some(true)), [Reply, Thread, Unpin]);
+        assert_eq!(actions(none, false, false, false, None), []);
+        assert_eq!(actions(none, true, false, false, None), [Copy]);
     }
 
     #[test]
@@ -813,7 +831,7 @@ mod tests {
         for bits in 0..128u32 {
             let on = |n: u32| bits & (1 << n) != 0;
             let p = MessagePermissions { reply: on(0), edit: on(1), redact: on(2), react: on(3), forward: false };
-            let list = actions(p, on(4), on(5), on(6));
+            let list = actions(p, on(4), on(5), on(6), None);
             assert_eq!(list.contains(&Action::Delete), p.redact);
             assert!(list.iter().position(|a| *a == Action::Delete).is_none_or(|i| i == list.len() - 1), "{list:?}");
             assert!(list.iter().all(|a| list.iter().filter(|b| *b == a).count() == 1), "{list:?}");
@@ -835,10 +853,10 @@ mod tests {
         let own = MessagePermissions { reply: true, edit: true, redact: true, react: true, forward: false };
         let theirs = MessagePermissions { reply: true, edit: false, redact: false, react: true, forward: false };
         // (permissions, text to copy, picture or sticker) as `entries` reads them from the message.
-        assert_eq!(actions(own, true, false, false), [Reply, Thread, Copy, Edit, Delete], "own text");
-        assert_eq!(actions(theirs, true, false, false), [Reply, Thread, Copy], "someone else's text");
-        assert_eq!(actions(MessagePermissions { edit: false, ..own }, false, true, false), [Reply, Thread, Sticker, Delete], "own sticker");
-        assert_eq!(actions(theirs, false, true, false), [Reply, Thread, Sticker], "someone else's sticker");
+        assert_eq!(actions(own, true, false, false, None), [Reply, Thread, Copy, Edit, Delete], "own text");
+        assert_eq!(actions(theirs, true, false, false, None), [Reply, Thread, Copy], "someone else's text");
+        assert_eq!(actions(MessagePermissions { edit: false, ..own }, false, true, false, None), [Reply, Thread, Sticker, Delete], "own sticker");
+        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Sticker], "someone else's sticker");
     }
 
     #[test]

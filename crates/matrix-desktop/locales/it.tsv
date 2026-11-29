@@ -526,6 +526,14 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Sending…	Invio…
 	Forwarded	Inoltrato
 	Not forwarded to {name}	Non inoltrato a {name}
+# pinned
+	Pinned message	Messaggio fissato
+	Pinned messages	Messaggi fissati
+	Pinned message {i} of {n}: {text}	Messaggio fissato {i} di {n}: {text}
+	Pinned message: {text}	Messaggio fissato: {text}
+	No pinned messages	Nessun messaggio fissato
+	Pin	Fissa
+message	Unpin	Sgancia
 # pick
 	Images	Immagini
 # time_fmt
