@@ -148,6 +148,7 @@ fn load_picture(data: &[u8]) -> Loaded {
 }
 
 const ANIM_KEY: &str = "sticker-editor";
+const LOADING_ID: &str = "sticker-loading";
 
 /// State of the «Stickers» window.
 #[derive(Default)]
@@ -219,6 +220,10 @@ impl Panel {
     /// Opens the editor on an encoded picture (a file, a pasted or inserted image). The decoding, shrinking and
     /// re-encoding of an animation take up to seconds: they run on a thread and `windows` opens the editor when done.
     pub fn add_picture(&mut self, data: &[u8], name: &str) {
+        // One preparation at a time (each peaks at ~120 MB): a picture chosen meanwhile is dropped.
+        if self.loading.is_some() {
+            return;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let data = data.to_vec();
         std::thread::spawn(move || drop(tx.send(load_picture(&data))));
@@ -653,6 +658,9 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
     } else if close || modal.should_close() {
         panel.editor = None;
     }
+    if panel.editor.is_none() {
+        crate::animation::remove(ANIM_KEY);
+    }
 }
 
 fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &DesignTokens) {
@@ -787,6 +795,11 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
     }
     manage(ctx, panel, textures, t);
     editor(ctx, panel, t);
+    if panel.loading.is_some() {
+        egui::Area::new(egui::Id::new(LOADING_ID)).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| ui.spinner());
+        });
+    }
     // An error with no surface of its own (a failed pick or save after the windows closed) still has to be seen.
     if panel.error.is_some() && panel.manage.is_none() && panel.editor.is_none() && !panel.open {
         egui::Area::new(egui::Id::new("sticker-error")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -96.]).show(ctx, |ui| {
@@ -1027,6 +1040,21 @@ mod tests {
             panel.poll_loading(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn while_a_picture_is_prepared_the_spinner_is_drawn_and_a_second_pick_starts_nothing() {
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let mut panel = Panel::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        panel.loading = Some((rx, "a".into()));
+        panel.add_picture(b"second", "b");
+        assert_eq!(panel.loading.as_ref().unwrap().1, "a");
+        let tex = Avatars::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| windows(ui.ctx(), &mut panel, &tex, &t)).textures_delta.clear();
+        assert!(ctx.memory(|m| m.area_rect(egui::Id::new(LOADING_ID))).is_some());
+        drop(tx);
     }
 
     #[test]

@@ -53,13 +53,19 @@ pub enum NoAnim {
 /// All frames of an animated GIF, WebP or APNG; `None` when it is not animated, is over a limit or is broken.
 #[cfg(feature = "sdk")]
 pub fn decode(data: &[u8]) -> Option<Frames> {
-    decode_up_to(data, MAX_SIDE, MAX_SIDE).ok()
+    probe(data, MAX_SIDE, MAX_SIDE, false).ok()
 }
 
 /// Like [`decode`] but accepts frames up to `max_side` and shrinks each one, as soon as it is decoded, to fit `fit` px
 /// (aspect kept, never enlarged). The frame count and memory limits count the shrunk frames. Tells why it gave up.
 #[cfg(feature = "sdk")]
 pub fn decode_up_to(data: &[u8], max_side: u32, fit: u32) -> Result<Frames, NoAnim> {
+    probe(data, max_side, fit, true)
+}
+
+/// `tell_why`: decode up to two full frames to tell a big still from a big animation (only the sticker path needs it).
+#[cfg(feature = "sdk")]
+fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames, NoAnim> {
     use image::{AnimationDecoder, ImageDecoder, ImageFormat, codecs};
     let cursor = std::io::Cursor::new(data);
     let broken = |_| NoAnim::Broken;
@@ -95,7 +101,7 @@ pub fn decode_up_to(data: &[u8], max_side: u32, fit: u32) -> Result<Frames, NoAn
     // A single big picture is not an animation: only a second frame makes the side limit a real over-limit.
     let mut frames = frames;
     if width > max_side || height > max_side {
-        let two = frames.next().is_some() && frames.next().is_some();
+        let two = !tell_why || (frames.next().is_some() && frames.next().is_some());
         return Err(if two { NoAnim::OverLimit } else { NoAnim::NotAnimated });
     }
     let scale = (f64::from(fit) / f64::from(width.max(height))).min(1.0);

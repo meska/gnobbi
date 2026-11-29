@@ -482,7 +482,7 @@ mod sdk {
     #[allow(clippy::too_many_arguments)]
     async fn upload(client: &matrix_sdk::Client, pack: Option<String>, default_name: &str, shortcode: String, bytes: Vec<u8>, mimetype: String, width: u32, height: u32) -> Result<(), OperationError> {
         let mime: mime_guess::mime::Mime = mimetype.parse().map_err(|_| OperationError::InvalidInput)?;
-        if bytes.len() > MAX_BYTES || !valid_shortcode(&shortcode) {
+        if bytes.len() > MAX_BYTES || mime.type_() != mime_guess::mime::IMAGE || !valid_shortcode(&shortcode) {
             return Err(OperationError::InvalidInput);
         }
         let pack = own_pack(client, pack, default_name).await?;

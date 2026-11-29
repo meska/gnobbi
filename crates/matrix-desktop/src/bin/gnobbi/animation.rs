@@ -45,6 +45,16 @@ pub fn insert(key: String, frames: Frames) {
     });
 }
 
+/// Forgets the animation of `key` (a closed editor does not keep up to 64 MiB until the room changes).
+pub fn remove(key: &str) {
+    STATE.with_borrow_mut(|s| {
+        if let Some(p) = s.players.remove(key) {
+            s.bytes -= p.frames.bytes();
+            s.order.retain(|k| k != key);
+        }
+    });
+}
+
 /// Forgets every animation (a room change drops the pictures too).
 pub fn clear() {
     STATE.with_borrow_mut(|s| *s = State::default());

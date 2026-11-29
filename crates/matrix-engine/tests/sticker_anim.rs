@@ -130,9 +130,21 @@ fn big_gif_with_many_frames_stays_animated_after_shrinking() {
 }
 
 #[test]
-fn memory_limit_still_stops_a_hostile_frame_count_after_shrinking() {
+fn memory_limit_counts_the_shrunk_frames() {
     // One 2048x2048 frame is 16 MiB: five of them are over 64 MiB at full size but 1.3 MiB each once shrunk, so they stay.
     assert!(matches!(prepare(&gif(2048, 2048, &[40; 5])), StickerPrep::Animated(_)));
+}
+
+#[test]
+fn memory_limit_edge_is_64_mib() {
+    // 512x512x4 = 1 MiB a frame: 64 frames are exactly 64 MiB and stay, the 65th goes over.
+    assert!(matches!(prepare(&gif(512, 512, &[40; 64])), StickerPrep::Animated(_)));
+    assert!(matches!(prepare(&gif(512, 512, &[40; 65])), StickerPrep::Static { warning: Some(_) }));
+}
+
+#[test]
+fn decode_refuses_a_big_picture_without_decoding_frames() {
+    assert!(anim::decode(&gif(4096, 4096, &[40, 40])).is_none());
 }
 
 // ---- I1: a big still GIF is not an animation, so no warning ----
