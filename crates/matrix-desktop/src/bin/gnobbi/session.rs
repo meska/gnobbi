@@ -280,6 +280,8 @@ pub struct Session {
     /// The recording was started from the thread's composer: its bar shows there and the note goes into the thread.
     record_thread: bool,
     /// Set by the app each frame: the window has focus, the newest message is in view, the «Conferme di lettura» setting.
+    /// That setting (`Preferences::read_receipts`, on by default) is also the privacy switch for «is typing» and online presence:
+    /// `reading.2` off = no typing notice and no presence is published.
     pub reading: (bool, bool, bool),
     /// The «Download automatico» settings and the network now in use, set by the app every frame.
     pub auto: (matrix_desktop::auto_download::AutoDownload, matrix_desktop::auto_download::Network),
