@@ -123,6 +123,19 @@ pub fn has_new_beard(seed: &str) -> bool {
     Sha256::digest(seed.as_bytes())[28] % 4 == 0
 }
 
+/// Rust-only female hairstyles (braids, bun, bangs, pigtails): back layer drawn behind the head, then the bangs overlay.
+const NEW_HAIR: [(&str, &str); 4] = [
+    ("M72 118 Q60 150 76 160 Q60 170 76 180 Q60 190 76 200 Q60 212 76 222 Q94 200 90 150Z M184 118 Q196 150 180 160 Q196 170 180 180 Q196 190 180 200 Q196 212 180 222 Q162 200 166 150Z", ""),
+    ("M70 120 Q62 170 98 182 L128 150 L158 182 Q194 170 186 120 Q128 160 70 120Z M186 150 Q214 150 212 176 Q210 202 184 198 Q166 190 170 170Q172 150 186 150Z", ""),
+    ("M76 118 Q60 160 80 200 Q100 190 98 140Z M180 118 Q196 160 176 200 Q156 190 158 140Z", "M82 124 Q80 94 128 90 Q176 94 174 124 Q166 108 152 120 Q140 106 128 122 Q116 106 104 120 Q90 108 82 124Z"),
+    ("M66 112 Q34 150 50 206 Q78 176 76 122Z M190 112 Q222 150 206 206 Q178 176 180 122Z", ""),
+];
+
+/// Female seeds with `h[28] % 3 == 0` use one of `NEW_HAIR` (`h[29]`, the males' beard bytes, free for females); the rest stay identical to the Go output.
+pub fn has_new_hair(seed: &str, female: bool) -> bool {
+    female && Sha256::digest(seed.as_bytes())[28] % 3 == 0
+}
+
 const MUSTACHES: [&str; 6] = [
     "",
     "M128 152 Q100 144 84 164 Q104 160 128 160 Q152 160 172 164 Q156 144 128 152Z",
@@ -248,7 +261,14 @@ fn build(seed: &str, female: bool) -> (String, u8) {
         3 => f!(r##"<rect x="0" y="150" width="256" height="106" fill="#000" fill-opacity="0.08"/>"##),
         _ => {}
     }
-    if female {
+    let nair = has_new_hair(seed, female).then(|| pick(&h, 29, NEW_HAIR.len()));
+    if let Some(n) = nair {
+        f!(r#"<path d="{}" fill="{}"/>"#, NEW_HAIR[n].0, beard);
+        if n == 3 {
+            // pigtail ties sit at the sides under the hat brim; the scrunchie reuses the hat-band palette
+            f!(r#"<circle cx="68" cy="122" r="7" fill="{0}"/><circle cx="188" cy="122" r="7" fill="{0}"/>"#, BANDS[pick(&h, 15, BANDS.len())]);
+        }
+    } else if female {
         match pick(&h, 27, 3) {
             0 => f!(r#"<path d="M74 104 Q52 200 82 236 Q100 210 98 150Z M182 104 Q204 200 174 236 Q156 210 158 150Z" fill="{}"/>"#, beard),
             1 => f!(r##"<path d="M76 110 Q66 170 84 206 L98 150Z M180 110 Q190 170 172 206 L158 150Z" fill="{0}"/><circle cx="84" cy="214" r="10" fill="{0}"/><circle cx="172" cy="214" r="10" fill="{0}"/><circle cx="84" cy="200" r="4" fill="#ff5c8a"/><circle cx="172" cy="200" r="4" fill="#ff5c8a"/>"##, beard),
@@ -275,6 +295,10 @@ fn build(seed: &str, female: bool) -> (String, u8) {
         for (x, y) in [(86, 126), (93, 130), (94, 122)] {
             f!(r#"<circle cx="{x}" cy="{y}" r="2" fill="{c}"/><circle cx="{}" cy="{y}" r="2" fill="{c}"/>"#, 256 - x);
         }
+    }
+    if let Some(n) = nair.filter(|&n| !NEW_HAIR[n].1.is_empty()) {
+        // bangs sit above the eyes, so every hat (bottom edge y~100) covers or meets them
+        f!(r#"<path d="{}" fill="{}"/>"#, NEW_HAIR[n].1, beard);
     }
     if bp >= 0 && !BEARD_PATHS[bp as usize].is_empty() {
         f!(r#"<path d="{}" fill="{}"/>"#, BEARD_PATHS[bp as usize], beard);
@@ -421,6 +445,16 @@ mod tests {
         }
         assert_eq!(seen, 63);
         assert!((100..400).contains(&any), "{any}/600 gnomes have an accessory");
+    }
+
+    #[test]
+    fn every_new_hairstyle_is_reachable_and_only_for_females() {
+        let used: std::collections::HashSet<_> = (0..500).filter_map(|i| {
+            let s = format!("s{i}");
+            assert!(!gnome_svg(&s, false).contains(NEW_HAIR[0].0));
+            (0..NEW_HAIR.len()).find(|&n| gnome_svg(&s, true).contains(NEW_HAIR[n].0))
+        }).collect();
+        assert_eq!(used.len(), NEW_HAIR.len());
     }
 
     #[test]

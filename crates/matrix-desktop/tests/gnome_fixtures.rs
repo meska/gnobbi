@@ -1,5 +1,5 @@
 //! The Rust gnome must equal, byte for byte, the SVG the Go `gnomeSVG` drew (fixtures in tests/fixtures/gnome).
-use matrix_desktop::gnome::{accessories, gnome_svg, has_new_beard, NEW_HAT_PATHS};
+use matrix_desktop::gnome::{accessories, gnome_svg, has_new_beard, has_new_hair, NEW_HAT_PATHS};
 use std::path::Path;
 
 fn first_diff(a: &str, b: &str) -> usize {
@@ -15,6 +15,7 @@ fn gnome_svg_equals_the_go_fixtures_byte_for_byte() {
         let cols: Vec<&str> = row.split('\t').collect();
         for (female, file) in [(false, cols[2]), (true, cols[3])] {
             if !female && has_new_beard(cols[0]) { continue; } // Rust-only beards differ from Go on purpose
+            if has_new_hair(cols[0], female) { continue; } // Rust-only hairstyles differ from Go on purpose
             let want = std::fs::read_to_string(dir.join(file)).unwrap();
             let got = gnome_svg(cols[0], female);
             checked += 1;
@@ -25,5 +26,5 @@ fn gnome_svg_equals_the_go_fixtures_byte_for_byte() {
         }
     }
     assert!(compared >= 10, "only {compared} fixtures equal to Go: parity is no longer tested");
-    assert!(checked >= 36, "only {checked} fixtures checked: index.tsv shrank?");
+    assert!(checked >= 30, "only {checked} fixtures checked: index.tsv shrank?");
 }
