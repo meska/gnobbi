@@ -562,6 +562,7 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Message without text	رسالة بلا نص
 	Audio playback not available	تشغيل الصوت غير متاح
 	Microphone not available	الميكروفون غير متاح
+	Microphone access was denied. Allow it in the system settings and try again.	تم رفض الوصول إلى الميكروفون. اسمح به في إعدادات النظام وحاول مرة أخرى.
 	Sign out inactive	تسجيل خروج الأجهزة غير النشطة
 	Server ack	تأكيد الخادم
 	Server ack · Reply	تأكيد الخادم · رد

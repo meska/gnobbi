@@ -632,6 +632,7 @@ menu	Bring All to Front	ყველა წინ
 
 # audio
 	Microphone not available	მიკროფონი მიუწვდომელია
+	Microphone access was denied. Allow it in the system settings and try again.	მიკროფონზე წვდომა უარყოფილია. დაუშვით სისტემის პარამეტრებში და სცადეთ ხელახლა.
 
 # audio
 	Audio playback not available	აუდიოს დაკვრა მიუწვდომელია

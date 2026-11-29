@@ -569,6 +569,7 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Server ack	서버 확인
 	local	로컬
 	Microphone not available	마이크를 사용할 수 없습니다
+	Microphone access was denied. Allow it in the system settings and try again.	마이크 접근이 거부되었습니다. 시스템 설정에서 허용한 후 다시 시도하세요.
 	Audio playback not available	오디오 재생을 사용할 수 없습니다
 	Public spaces	공개 스페이스
 	People	사람

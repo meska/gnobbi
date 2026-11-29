@@ -568,6 +568,7 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Server ack	Potwierdzenie serwera
 	local	lokalny
 	Microphone not available	Mikrofon niedostępny
+	Microphone access was denied. Allow it in the system settings and try again.	Odmówiono dostępu do mikrofonu. Zezwól na niego w ustawieniach systemu i spróbuj ponownie.
 	Audio playback not available	Odtwarzanie dźwięku niedostępne
 	Public spaces	Przestrzenie publiczne
 	People	Osoby

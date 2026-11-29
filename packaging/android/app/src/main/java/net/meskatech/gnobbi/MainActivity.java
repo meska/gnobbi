@@ -98,14 +98,15 @@ public class MainActivity extends NativeActivity {
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == MIC) {
-            Native.onMicPermission(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+            if (results.length == 0) return; // a request overlapping the open prompt, or a cancelled one, is no answer: the next tap asks again
+            Native.onMicPermission(results[0] == PackageManager.PERMISSION_GRANTED);
             return;
         }
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) Native.onPermission();
         // Refusal needs no handling here: Notifier.show() re-checks the permission and drops the push silently.
     }
 
-    private static final int MIC = 2;
+    static final int MIC = 2;
 
     /** Called by the engine over JNI on the first tap of the microphone: true when RECORD_AUDIO is granted, else the prompt is raised and the answer is Native.onMicPermission. */
     public boolean requestMic() {

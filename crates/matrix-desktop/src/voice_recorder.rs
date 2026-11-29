@@ -28,7 +28,7 @@ where
     }));
 }
 
-/// `start` error that is not an error: the system permission prompt is up; the app retries on `permission_granted`.
+/// `start` error that is not an error: the system permission prompt is up (raised by `start` on iOS, by `pick::mic_allowed` on Android); the app retries on `permission_granted`.
 pub const PERMISSION_PENDING: &str = "";
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -36,7 +36,7 @@ static GRANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 #[cfg(any(target_os = "ios", target_os = "android"))]
 static DENIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// True once, after the user taps «Consenti» on the prompt raised by `start`.
+/// True once, after the user taps «Consenti» on the system prompt.
 pub fn permission_granted() -> bool {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     return GRANTED.swap(false, std::sync::atomic::Ordering::Relaxed);
@@ -44,11 +44,11 @@ pub fn permission_granted() -> bool {
     false
 }
 
-/// The line to show, once, after the user refused the prompt raised by `start`.
+/// The line to show, once, after the user refused the system prompt.
 pub fn permission_denied() -> Option<&'static str> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     if DENIED.swap(false, std::sync::atomic::Ordering::Relaxed) {
-        return Some(crate::i18n::t("Microphone access was denied. Allow it in the system settings and try again."));
+        return Some(denied());
     }
     None
 }
@@ -87,9 +87,15 @@ fn prepare_session(repaint: impl Fn() + Send + 'static) -> Result<(), &'static s
                 }));
                 Err(PERMISSION_PENDING)
             }
+            P::Denied => Err(denied()), // same line as the first refusal
             _ => Err(no_mic()),
         }
     }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn denied() -> &'static str {
+    crate::i18n::t("Microphone access was denied. Allow it in the system settings and try again.")
 }
 
 fn no_mic() -> &'static str {

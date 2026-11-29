@@ -569,6 +569,7 @@ menu	Bring All to Front	Tümünü öne getir
 	Server ack	Sunucu onayı
 	local	yerel
 	Microphone not available	Mikrofon kullanılamıyor
+	Microphone access was denied. Allow it in the system settings and try again.	Mikrofon erişimi reddedildi. Sistem ayarlarından izin verin ve tekrar deneyin.
 	Audio playback not available	Ses oynatma kullanılamıyor
 	Public spaces	Herkese açık alanlar
 	People	Kişiler

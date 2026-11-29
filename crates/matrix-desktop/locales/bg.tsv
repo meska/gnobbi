@@ -632,6 +632,7 @@ menu	Bring All to Front	Всички най-отпред
 
 # audio
 	Microphone not available	Микрофонът не е наличен
+	Microphone access was denied. Allow it in the system settings and try again.	Достъпът до микрофона е отказан. Разрешете го в системните настройки и опитайте отново.
 
 # audio
 	Audio playback not available	Възпроизвеждането на звук не е налично

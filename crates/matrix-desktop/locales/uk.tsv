@@ -632,6 +632,7 @@ menu	Bring All to Front	Усі вікна на передній план
 
 # audio
 	Microphone not available	Мікрофон недоступний
+	Microphone access was denied. Allow it in the system settings and try again.	Доступ до мікрофона відхилено. Дозвольте його в налаштуваннях системи та спробуйте ще раз.
 
 # audio
 	Audio playback not available	Відтворення аудіо недоступне

@@ -632,6 +632,7 @@ menu	Bring All to Front	全部置于前面
 
 # audio
 	Microphone not available	麦克风不可用
+	Microphone access was denied. Allow it in the system settings and try again.	麦克风访问被拒绝。请在系统设置中允许后重试。
 
 # audio
 	Audio playback not available	音频播放不可用

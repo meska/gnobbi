@@ -569,6 +569,7 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Server ack	Potvrda servera
 	local	lokalno
 	Microphone not available	Mikrofon nije dostupan
+	Microphone access was denied. Allow it in the system settings and try again.	Pristup mikrofonu je odbijen. Dozvolite ga u postavkama sistema i pokušajte ponovo.
 	Audio playback not available	Reprodukcija zvuka nije dostupna
 	Public spaces	Javni prostori
 	People	Osobe

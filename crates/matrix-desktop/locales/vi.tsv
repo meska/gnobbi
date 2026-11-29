@@ -632,6 +632,7 @@ menu	Bring All to Front	Đưa tất cả lên trước
 
 # audio
 	Microphone not available	Không có micro
+	Microphone access was denied. Allow it in the system settings and try again.	Quyền truy cập micrô đã bị từ chối. Hãy cho phép trong cài đặt hệ thống và thử lại.
 
 # audio
 	Audio playback not available	Không thể phát âm thanh

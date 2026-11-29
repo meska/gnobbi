@@ -632,6 +632,7 @@ menu	Bring All to Front	Όλα μπροστά
 
 # audio
 	Microphone not available	Το μικρόφωνο δεν είναι διαθέσιμο
+	Microphone access was denied. Allow it in the system settings and try again.	Η πρόσβαση στο μικρόφωνο απορρίφθηκε. Επιτρέψτε την στις ρυθμίσεις του συστήματος και δοκιμάστε ξανά.
 
 # audio
 	Audio playback not available	Η αναπαραγωγή ήχου δεν είναι διαθέσιμη

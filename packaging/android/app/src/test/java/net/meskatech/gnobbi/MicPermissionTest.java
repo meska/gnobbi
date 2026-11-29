@@ -11,13 +11,15 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowLog;
 import org.robolectric.annotation.Config;
 
 /** RECORD_AUDIO: asked on the microphone tap (MainActivity.requestMic, called by the engine), never at start-up. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public class MicPermissionTest {
-    private static final int MIC = 2; // MainActivity.MIC
+    private static final int MIC = MainActivity.MIC;
+    private static final String LOST = "mic permission not delivered to the engine"; // Native.onMicPermission on the JVM (no native library)
 
     // get(), not create(): onCreate loads the native engine, which the JVM does not have.
     private final MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
@@ -50,18 +52,43 @@ public class MicPermissionTest {
     @Test public void everyTapWhileDeniedAsksAgainSoAPermanentDenialStaysAnswered() {
         // «Don't ask again» makes the system answer «denied» at once: the engine must get that answer on every tap.
         Shadows.shadowOf(activity.getApplication()).denyPermissions(Manifest.permission.RECORD_AUDIO);
+        ShadowActivity.PermissionsRequest previous = null;
         for (int i = 0; i < 3; i++) {
             assertFalse(activity.requestMic());
             idle();
-            assertNotNull(shadow.getLastRequestedPermission());
+            ShadowActivity.PermissionsRequest r = shadow.getLastRequestedPermission();
+            assertNotNull("tap " + i, r);
+            assertNotSame("tap " + i + " raised no new request", previous, r); // each request is a new object: a stale one would repeat
+            previous = r;
         }
     }
 
-    @Test public void answersOfThePromptDoNotThrowAndDoNotTouchTheNotificationPath() {
-        int[] granted = {PackageManager.PERMISSION_GRANTED}, denied = {PackageManager.PERMISSION_DENIED};
-        String[] p = {Manifest.permission.RECORD_AUDIO};
-        activity.onRequestPermissionsResult(MIC, p, granted);
-        activity.onRequestPermissionsResult(MIC, p, denied);
-        activity.onRequestPermissionsResult(MIC, new String[0], new int[0]); // prompt cancelled: empty arrays = denial
+    private boolean delivered() {
+        return ShadowLog.getLogsForTag("Gnobbi").stream().anyMatch(l -> l.msg.contains(LOST));
+    }
+
+    private void answer(int code, int... results) {
+        ShadowLog.clear();
+        activity.onRequestPermissionsResult(code, new String[] {Manifest.permission.RECORD_AUDIO}, results);
+    }
+
+    @Test public void grantAndDenialOfTheMicPromptReachTheEngine() {
+        answer(MIC, PackageManager.PERMISSION_GRANTED);
+        assertTrue(delivered());
+        answer(MIC, PackageManager.PERMISSION_DENIED);
+        assertTrue(delivered());
+    }
+
+    @Test public void otherRequestCodesNeverReachTheMicHandler() {
+        answer(MIC + 1, PackageManager.PERMISSION_GRANTED);
+        assertFalse(delivered());
+        answer(MIC + 1, PackageManager.PERMISSION_DENIED);
+        assertFalse(delivered());
+    }
+
+    @Test public void anEmptyAnswerIsNotADenial() {
+        // A second requestPermissions while the prompt is open (double tap) is answered with empty arrays at once; the prompt is still up.
+        answer(MIC);
+        assertFalse(delivered());
     }
 }

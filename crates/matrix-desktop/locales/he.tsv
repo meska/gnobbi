@@ -562,6 +562,7 @@ menu	Bring All to Front	העברת הכול לחזית
 	Message without text	הודעה ללא טקסט
 	Audio playback not available	ניגון שמע אינו זמין
 	Microphone not available	המיקרופון אינו זמין
+	Microphone access was denied. Allow it in the system settings and try again.	הגישה למיקרופון נדחתה. אפשרו אותה בהגדרות המערכת ונסו שוב.
 	Sign out inactive	ניתוק מכשירים לא פעילים
 	Server ack	אישור שרת
 	Server ack · Reply	אישור שרת · תגובה

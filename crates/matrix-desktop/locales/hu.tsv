@@ -569,6 +569,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Server ack	Szerver visszaigazolás
 	local	helyi
 	Microphone not available	A mikrofon nem érhető el
+	Microphone access was denied. Allow it in the system settings and try again.	A mikrofonhoz való hozzáférés megtagadva. Engedélyezd a rendszerbeállításokban, majd próbáld újra.
 	Audio playback not available	A hanglejátszás nem érhető el
 	Public spaces	Nyilvános terek
 	People	Személyek

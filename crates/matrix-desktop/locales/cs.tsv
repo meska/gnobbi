@@ -568,6 +568,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	Server ack	Potvrzení serveru
 	local	místní
 	Microphone not available	Mikrofon není dostupný
+	Microphone access was denied. Allow it in the system settings and try again.	Přístup k mikrofonu byl zamítnut. Povolte jej v nastavení systému a zkuste to znovu.
 	Audio playback not available	Přehrávání zvuku není dostupné
 	Public spaces	Veřejné prostory
 	People	Lidé

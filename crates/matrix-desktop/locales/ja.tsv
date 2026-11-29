@@ -568,6 +568,7 @@ menu	Bring All to Front	すべてを手前に移動
 	Server ack	サーバー確認済み
 	local	ローカル
 	Microphone not available	マイクを利用できません
+	Microphone access was denied. Allow it in the system settings and try again.	マイクへのアクセスが拒否されました。システム設定で許可してから、もう一度お試しください。
 	Audio playback not available	音声を再生できません
 	Public spaces	公開スペース
 	People	ユーザー
