@@ -2193,9 +2193,13 @@ impl Session {
 
     /// Sends the open dialog's report; the answer comes back as `OperationResult::Reported`.
     pub fn send_report(&mut self) {
-        let Some(d) = self.report.as_mut().filter(|d| !d.busy) else { return };
+        let Some(d) = self.report.as_mut().filter(|d| d.can_send()) else { return };
         (d.busy, d.error) = (true, None);
-        self.op_queue.push(OperationCommand::Report { scope: d.scope.clone(), event: d.event.clone(), reason: d.reason.clone(), ignore_sender: d.ignore.then(|| d.sender.clone()) });
+        let scope = d.scope.clone();
+        self.op_queue.push(match d.event.clone() {
+            Some(event) => OperationCommand::Report { scope, event, reason: d.reason.clone(), ignore_sender: d.ignore.then(|| d.sender.clone()) },
+            None => OperationCommand::ReportRoom { scope, reason: d.reason.clone() },
+        });
     }
 
     pub fn set_ignored(&mut self, user_id: String, ignore: bool) {

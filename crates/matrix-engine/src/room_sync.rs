@@ -703,6 +703,10 @@ impl RoomListWorker {
                                     let result = crate::operations::report_message(&operation_client, account, &scope, &event, &reason, ignore_sender.as_deref()).await;
                                     OperationResult::Reported { result }
                                 }
+                                OperationCommand::ReportRoom { scope, reason } => {
+                                    let result = crate::operations::report_room(&operation_client, account, &scope, &reason).await;
+                                    OperationResult::Reported { result }
+                                }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
                                         &operation_client,

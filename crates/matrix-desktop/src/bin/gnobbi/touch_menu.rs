@@ -357,7 +357,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
         Action::Report => {
             let found = reportable(s);
             s.close_menu();
-            s.report = found.map(|(scope, event, sender)| crate::report::Dialog::new(scope, event, sender));
+            s.report = found.map(|(scope, event, sender)| crate::report::Dialog::new(scope, Some(event), sender));
         }
         Action::Delete if s.confirm_delete => s.delete(),
         Action::Delete => s.confirm_delete = true,

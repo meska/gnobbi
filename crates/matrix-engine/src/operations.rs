@@ -430,6 +430,8 @@ pub enum OperationCommand {
     Ignore { user_id: String, ignore: bool },
     /// Report `event` of `scope` (`report_message`); `ignore_sender` = the user to ignore too. Answered with `OperationResult::Reported`.
     Report { scope: RoomScope, event: String, reason: String, ignore_sender: Option<String> },
+    /// Report the whole room (`report_room`), the reason is required. Answered with `OperationResult::Reported` (`Ok(true)`).
+    ReportRoom { scope: RoomScope, reason: String },
     /// What the current user may do to `user_id` in this room (moderation entries of the profile).
     MemberRights { scope: RoomScope, user_id: String },
     /// A moderation action on `user_id` in a room or space; answered with `OperationResult::Moderated`.
@@ -1844,6 +1846,11 @@ pub fn report_reason(reason: &str) -> Option<String> {
     Some(reason.trim()).filter(|r| !r.is_empty()).map(str::to_owned)
 }
 
+/// The reason of a room report: required, so blank is rejected before any request.
+pub fn room_report_reason(reason: &str) -> Result<String, OperationError> {
+    report_reason(reason).ok_or(OperationError::InvalidInput)
+}
+
 /// A failed report is the error; a sent one is `true` when the sender was ignored too (or not asked), `false` when only the ignore failed.
 pub fn report_outcome(report: Result<(), OperationError>, ignore: Option<Result<(), OperationError>>) -> Result<bool, OperationError> {
     report.map(|()| ignore.is_none_or(|i| i.is_ok()))
@@ -1880,6 +1887,18 @@ pub async fn report_message(
         _ => None,
     };
     report_outcome(sent, ignored)
+}
+
+/// Reports the whole room to the server administrators (`Room::report_room`); the reason is required.
+#[cfg(feature = "sdk")]
+pub async fn report_room(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, reason: &str) -> Result<bool, OperationError> {
+    let reason = room_report_reason(reason)?;
+    let room = client.get_room(&room_id_of(account, scope)?).ok_or(OperationError::Unavailable)?;
+    let sent = tokio::time::timeout(WAIT, room.report_room(reason))
+        .await
+        .map_err(|_| OperationError::Transport)
+        .and_then(|r| r.map(drop).map_err(|e| classify(&e)));
+    report_outcome(sent, None)
 }
 
 /// E2EE identity of `id`: the local store first, else one `/keys/query` (same on Synapse and Tuwunel).
@@ -2578,6 +2597,18 @@ mod tests {
         assert_eq!(report_reason(""), None);
         assert_eq!(report_reason("  \n "), None);
         assert_eq!(report_reason("  spam "), Some("spam".into()));
+    }
+    #[test]
+    fn a_room_report_without_a_reason_is_rejected() {
+        assert_eq!(room_report_reason(""), Err(OperationError::InvalidInput));
+        assert_eq!(room_report_reason("  \n"), Err(OperationError::InvalidInput));
+        assert_eq!(room_report_reason(" spam "), Ok("spam".into()));
+    }
+    #[test]
+    fn a_sent_room_report_is_ok_and_an_unsupported_endpoint_says_so() {
+        assert_eq!(report_outcome(Ok(()), None), Ok(true));
+        let failed = report_outcome(Err(OperationError::Unavailable), None);
+        assert_eq!(failed.map_err(report_error_line), Err("Reporting is not supported by this server"));
     }
     #[test]
     fn report_outcome_ignores_only_after_a_sent_report() {

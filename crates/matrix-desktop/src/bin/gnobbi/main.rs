@@ -1708,6 +1708,7 @@ impl App {
             let mut alias_input = std::mem::take(&mut self.alias_input);
             let mut alias_action = None;
             let room_id = room.scope.room_id.as_str().to_owned();
+            let room_scope = room.scope.clone();
             let mut status = s.status_choices.get(&room_id);
             let (status_was, hidden_status) = (status, s.messages.as_ref().filter(|m| m.scope() == &room.scope).map_or(0, |m| m.hidden_status_count()));
             let mut view = info::AliasView { data: s.aliases.as_ref(), error: s.alias_error, input: &mut alias_input, action: None };
@@ -1740,6 +1741,9 @@ impl App {
             }
             if out.edit && let Some(s) = &mut self.session {
                 s.open_edit();
+            }
+            if out.report && let Some(s) = &mut self.session {
+                s.report = Some(report::Dialog::new(room_scope, None, String::new()));
             }
             if out.shared && let Some(s) = &mut self.session {
                 s.open_shared(matrix_engine::operations::SharedTab::Media);

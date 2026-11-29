@@ -12,6 +12,8 @@ pub struct Out {
     pub edit: bool,
     /// «Media, files and links» was opened.
     pub shared: bool,
+    /// «Report room» was clicked.
+    pub report: bool,
     /// «Members · N» was clicked: the members page replaces the panel.
     pub members_page: bool,
     /// «Retry» on a members read that failed.
@@ -77,6 +79,14 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
             let width = (ui.available_width() - 16.).max(0.);
             if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::Paperclip, i18n::t("Media, files and links")))).clicked() {
                 out.shared = true;
+            }
+        });
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            ui.add_space(16.);
+            let width = (ui.available_width() - 16.).max(0.);
+            if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::WarningCircle, i18n::t("Report room")))).clicked() {
+                out.report = true;
             }
         });
         let Some(members) = members else {
