@@ -38,6 +38,8 @@ pub mod alias;
 #[cfg(feature = "sdk")]
 pub mod alias_ops;
 pub mod join;
+#[cfg(feature = "sdk")]
+pub mod knock;
 pub mod message_match;
 #[cfg(feature = "sdk")]
 pub mod link_preview;
@@ -132,6 +134,8 @@ pub struct RoomInfo {
     /// The user has an invitation to this room and has not answered it. Listed by the SDK
     /// filter; the other fields describe the room as the invite shows it.
     pub invited: bool,
+    /// The user asked to enter (knock) and nobody has answered yet; the room stays in the list.
+    pub knocked: bool,
     pub joined_members: u64,
     /// The user flagged the room unread by hand (SDK marker), independent of the counters.
     pub marked_unread: bool,
@@ -156,6 +160,10 @@ pub struct RoomInfo {
     pub dm_user_id: Option<String>,
 }
 impl RoomInfo {
+    /// An invitation or a request: a row the user is not inside of.
+    pub fn pending(&self) -> bool {
+        self.invited || self.knocked
+    }
     pub fn muted(&self) -> bool {
         self.notification_mode == matrix_domain::notifications::RoomNotifyMode::Mute
     }

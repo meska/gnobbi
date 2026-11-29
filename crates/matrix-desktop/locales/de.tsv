@@ -737,3 +737,9 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Add ({n})	Hinzufügen ({n})
 	Not added: {n}	Nicht hinzugefügt: {n}
 	Document	Dokument
+	Ask to enter	Beitritt anfragen
+	Request sent	Anfrage gesendet
+	Cancel request	Anfrage zurückziehen
+	Requesting…	Anfrage läuft…
+	Request declined	Anfrage abgelehnt
+	Request not allowed	Anfrage nicht erlaubt

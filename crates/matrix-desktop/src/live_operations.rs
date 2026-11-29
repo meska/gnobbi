@@ -325,6 +325,9 @@ impl LiveOperations {
             | OperationResult::BannedMembers { .. }
             | OperationResult::MemberPermissions { .. }
             | OperationResult::Join { .. }
+            | OperationResult::Knocked { .. }
+            | OperationResult::RoomPreview { .. }
+            | OperationResult::KnockDeclined { .. }
             | OperationResult::RoomEdited { .. }
             | OperationResult::Aliases { .. }
             | OperationResult::InviteAnswered { .. }

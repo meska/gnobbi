@@ -346,6 +346,8 @@ pub struct Session {
     feedback_focus: Option<matrix_domain::RoomScope>,
     /// Joins asked from the quick search or «Unisciti», by the command's target; a successful one is removed.
     pub joins: std::collections::HashMap<String, crate::join::JoinState>,
+    /// Typed addresses whose room asks for a request (`true`) or can be joined (`false`), from `PreviewRoom`.
+    pub previews: std::collections::HashMap<String, bool>,
     /// «Crea spazio» was sent and its answer is not in yet.
     pub new_busy: bool,
     pub pending_select: Option<matrix_domain::RoomScope>,
@@ -587,6 +589,7 @@ impl Session {
             feedback_pending: false,
             feedback_focus: None,
             joins: Default::default(),
+            previews: Default::default(),
             new_busy: false,
             pending_space: None,
             pending_select: None,
@@ -1947,6 +1950,29 @@ impl Session {
                 }
                 return Some(true);
             }
+            OperationResult::Knocked { target, result } => {
+                let online = self.sync != Some(RoomSyncStatus::SyncFailed);
+                if let Some(join) = self.joins.get_mut(target) {
+                    join.knocked(result.clone(), online);
+                }
+                return Some(true);
+            }
+            OperationResult::RoomPreview { target, result } => {
+                // The click that asked is waiting: a room that takes requests stops at its button, any other is joined now.
+                let knock = result.clone().unwrap_or(false);
+                self.previews.insert(target.clone(), knock);
+                if let Some(join) = self.joins.get_mut(target) {
+                    *join = crate::join::JoinState::Idle;
+                }
+                if !knock {
+                    self.start_join(target.clone(), Vec::new());
+                }
+                return Some(true);
+            }
+            OperationResult::KnockDeclined { .. } => {
+                self.room_error = Some(i18n::t("Request declined").to_owned());
+                return Some(true);
+            }
             OperationResult::Join { target, phase } => {
                 // shortcut: «offline» is read from our own sync being down, use a system network probe if the two get confused.
                 let online = self.sync != Some(RoomSyncStatus::SyncFailed);
@@ -2156,8 +2182,33 @@ impl Session {
         self.public_rooms = matrix_engine::search::SearchState::Idle;
     }
 
-    pub fn join(&mut self, target: &str) {
-        self.start_join(target.trim().to_owned(), Vec::new());
+    /// The typed address: the room's rule is looked up first, then it is joined, or (a room that takes
+    /// requests, asked again with the same address) the request goes out with its reason.
+    pub fn join(&mut self, target: &str, reason: &str) {
+        let target = target.trim().to_owned();
+        match self.previews.get(&target) {
+            Some(true) => self.start_knock(target, Vec::new(), reason),
+            Some(false) => self.start_join(target, Vec::new()),
+            None => {
+                if self.joins.entry(target.clone()).or_default().start() {
+                    self.op_queue.push(OperationCommand::PreviewRoom { target, via: Vec::new() });
+                }
+            }
+        }
+    }
+
+    /// A directory row of a room that takes requests.
+    pub fn knock_public(&mut self, room: &matrix_engine::operations::DirectoryRoom, reason: &str) {
+        self.start_knock(room.room_id.clone(), vec![room.origin.clone()], reason);
+    }
+
+    fn start_knock(&mut self, target: String, via: Vec<String>, reason: &str) {
+        self.new_failed = false;
+        let join = self.joins.entry(target.clone()).or_default();
+        if join.start() {
+            *join = crate::join::JoinState::Knocking;
+            self.op_queue.push(OperationCommand::Knock { target, via, reason: Some(reason.trim().to_owned()).filter(|r| !r.is_empty()) });
+        }
     }
 
     /// Nothing is sent while a join of the same target is running.
@@ -2186,7 +2237,7 @@ impl Session {
     /// Opens the room of a message found by the room list's search on that message (as a reply's jump does).
     /// The room may be hidden by the field's own filter: it is opened anyway. False when the room is gone.
     pub fn open_message_hit(&mut self, hit: &matrix_engine::operations::MessageHit) -> bool {
-        let Some(scope) = self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id && !r.info.invited).map(|r| r.scope.clone()) else {
+        let Some(scope) = self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id && !r.info.pending()).map(|r| r.scope.clone()) else {
             return false;
         };
         self.jump_term = hit.matches.first().and_then(|r| hit.excerpt.get(r.clone())).map(str::to_owned);

@@ -29,22 +29,33 @@ pub struct Explore {
     other: String,
     spaces: bool,
     fresh: bool,
+    /// Optional text that goes with a request to enter.
+    reason: String,
 }
 
-/// What a row offers: the room is ours, a join runs, or the user may start (or retry) one.
+/// What a row offers: the room is ours, a join or a request runs, the request waits for an answer
+/// (it can be withdrawn), or the user may start (or retry) one.
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     Open,
     Join,
+    Knock,
     Joining,
+    Knocking,
+    /// «Richiesta inviata»: the button withdraws it.
+    Requested,
     Retry(&'static str),
 }
 
-fn action(joined: bool, join: Option<&JoinState>) -> Action {
+/// `knocked`: the room is in the list as a pending request; `knock`: the room takes requests.
+fn action(joined: bool, knocked: bool, knock: bool, join: Option<&JoinState>) -> Action {
     match join {
         _ if joined => Action::Open,
+        _ if knocked => Action::Requested,
         Some(JoinState::Joining | JoinState::StillJoining | JoinState::Joined(_)) => Action::Joining,
+        Some(JoinState::Knocking) => Action::Knocking,
         Some(JoinState::Failed(c)) => Action::Retry(c.line()),
+        _ if knock => Action::Knock,
         _ => Action::Join,
     }
 }
@@ -81,7 +92,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         (Some((term, ..)), st) if st.term() == Some(term.as_str()) => st.clone(),
         _ => SearchState::Idle,
     };
-    let mut click: Option<(DirectoryRoom, bool)> = None;
+    let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 460.));
@@ -134,11 +145,14 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             SearchState::Results { hits, more: m, .. } => {
                 egui::ScrollArea::vertical().max_height(380.).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
+                    if hits.iter().any(DirectoryRoom::knock) {
+                        ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_width()));
+                    }
                     for room in hits {
-                        let joined = s.sidebar.rooms().iter().any(|r| !r.info.invited && r.scope.room_id.as_str() == room.room_id);
-                        let act = action(joined, s.joins.get(&room.room_id));
+                        let mine = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id);
+                        let act = action(mine.is_some_and(|r| !r.info.pending()), mine.is_some_and(|r| r.info.knocked), room.knock(), s.joins.get(&room.room_id));
                         if row(ui, s, room, &act, t) {
-                            click = Some((room.clone(), joined));
+                            click = Some((room.clone(), act));
                         }
                     }
                     match m {
@@ -155,14 +169,17 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             }
         }
     }));
-    if let Some((room, joined)) = click {
-        if joined {
-            if let Some(scope) = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone()) {
+    if let Some((room, act)) = click {
+        let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone());
+        match (act, scope) {
+            (Action::Open, Some(scope)) => {
                 s.sidebar.select(&scope);
                 open = false;
             }
-        } else {
-            s.join_public(&room);
+            (Action::Open, None) => {}
+            (Action::Requested, Some(scope)) => s.leave_room(scope),
+            (_, _) if room.knock() => s.knock_public(&room, &e.reason),
+            _ => s.join_public(&room),
         }
     }
     if more {
@@ -190,6 +207,7 @@ fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &D
     let (third, third_color) = match act {
         Action::Retry(why) => (*why, t.error),
         Action::Open => (i18n::t("Already in"), t.accent),
+        Action::Requested => (i18n::t("Request sent"), t.accent),
         _ => (topic, t.secondary),
     };
     for (text, size, color, y) in [(room.name.as_str(), 15., t.text, 10.), (&*room.detail(), 12., t.secondary, 30.), (third, 12., third_color, 48.)] {
@@ -201,7 +219,10 @@ fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &D
     let label = match act {
         Action::Open => i18n::t("Open"),
         Action::Join => i18n::t("Join"),
+        Action::Knock => i18n::t("Ask to enter"),
         Action::Joining => matrix_desktop::i18n::t("Joining…"),
+        Action::Knocking => i18n::t("Requesting…"),
+        Action::Requested => i18n::t("Cancel request"),
         Action::Retry(_) => i18n::t("Retry"),
     };
     let btn = crate::dir::flip(rect, btn);
@@ -221,7 +242,7 @@ fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &D
         visuals.widgets.active.weak_bg_fill = rgb(t.selected);
         ui.put(btn, egui::Button::new(egui::RichText::new(label).color(rgb(t.text))))
             .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-    }) && *act != Action::Joining
+    }) && !matches!(act, Action::Joining | Action::Knocking)
 }
 
 #[cfg(test)]
@@ -269,10 +290,20 @@ mod tests {
 
     #[test]
     fn action_by_membership_and_join_state() {
-        assert_eq!(action(true, Some(&JoinState::Failed(Cause::Generic))), Action::Open);
-        assert_eq!(action(false, None), Action::Join);
-        assert_eq!(action(false, Some(&JoinState::Joining)), Action::Joining);
-        assert_eq!(action(false, Some(&JoinState::StillJoining)), Action::Joining);
-        assert_eq!(action(false, Some(&JoinState::Failed(Cause::RoomMissing))), Action::Retry("Room not found"));
+        assert_eq!(action(true, false, false, Some(&JoinState::Failed(Cause::Generic))), Action::Open);
+        assert_eq!(action(false, false, false, None), Action::Join);
+        assert_eq!(action(false, false, false, Some(&JoinState::Joining)), Action::Joining);
+        assert_eq!(action(false, false, false, Some(&JoinState::StillJoining)), Action::Joining);
+        assert_eq!(action(false, false, false, Some(&JoinState::Failed(Cause::RoomMissing))), Action::Retry("Room not found"));
+    }
+
+    #[test]
+    fn a_room_that_takes_requests_asks_then_waits_then_cancels() {
+        assert_eq!(action(false, false, true, None), Action::Knock);
+        assert_eq!(action(false, false, true, Some(&JoinState::Knocking)), Action::Knocking);
+        assert_eq!(action(false, false, true, Some(&JoinState::Requested(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!k:x") }))), Action::Knock, "until the sync lists the room");
+        assert_eq!(action(false, true, true, Some(&JoinState::Requested(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!k:x") }))), Action::Requested);
+        assert_eq!(action(true, false, true, None), Action::Open, "accepted: a normal room");
+        assert_eq!(action(false, false, true, Some(&JoinState::Failed(Cause::NotAllowed))), Action::Retry("Request not allowed"));
     }
 }

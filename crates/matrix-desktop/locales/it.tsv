@@ -883,3 +883,9 @@ message	Unpin	Sgancia
 	online	online
 	last seen at {when}	ultimo accesso alle {when}
 	last seen {when}	ultimo accesso {when}
+	Ask to enter	Chiedi di entrare
+	Request sent	Richiesta inviata
+	Cancel request	Annulla richiesta
+	Requesting…	Richiesta in corso…
+	Request declined	Richiesta rifiutata
+	Request not allowed	Richiesta non consentita

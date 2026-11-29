@@ -239,7 +239,7 @@ pub fn leave_command(scope: RoomScope, forget: bool) -> matrix_engine::operation
 
 /// Rooms the user is in that can still go under the space: no spaces, no invitations, not already a child.
 fn candidates<'a>(rooms: &'a [SidebarRoom], children: &SpaceChildren) -> Vec<&'a SidebarRoom> {
-    rooms.iter().filter(|r| !r.info.is_space && !r.info.invited && !children.children.iter().any(|c| c.scope == r.scope)).collect()
+    rooms.iter().filter(|r| !r.info.is_space && !r.info.pending() && !children.children.iter().any(|c| c.scope == r.scope)).collect()
 }
 
 /// The Matrix ID shown after a room's name: the peer's MXID for a DM, else the canonical alias, else the room ID.

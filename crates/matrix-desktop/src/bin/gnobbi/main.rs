@@ -2045,20 +2045,27 @@ impl App {
             if stale {
                 ui.ctx().request_repaint();
             }
-            let invite = self.session.as_ref().and_then(|s| s.sidebar.selected_invite().map(|r| (r.scope.clone(), r.name.clone())));
-            if let (Some((scope, name)), Some(s)) = (invite, &mut self.session) {
+            let invite = self.session.as_ref().and_then(|s| s.sidebar.selected_invite().map(|r| (r.scope.clone(), r.name.clone(), r.info.knocked)));
+            if let (Some((scope, name, knocked)), Some(s)) = (invite, &mut self.session) {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() / 3.);
                     ui.heading(crate::list::clean_single_line(&name));
                     ui.add_space(12.);
-                    ui.horizontal(|ui| {
-                        if ui.button(i18n::t("Accept")).clicked() {
-                            s.answer_invite(scope.clone(), true);
+                    if knocked {
+                        ui.label(i18n::t("Request sent"));
+                        if ui.button(i18n::t("Cancel request")).clicked() {
+                            s.leave_room(scope);
                         }
-                        if ui.button(i18n::t("Decline")).clicked() {
-                            s.answer_invite(scope, false);
-                        }
-                    });
+                    } else {
+                        ui.horizontal(|ui| {
+                            if ui.button(i18n::t("Accept")).clicked() {
+                                s.answer_invite(scope.clone(), true);
+                            }
+                            if ui.button(i18n::t("Decline")).clicked() {
+                                s.answer_invite(scope, false);
+                            }
+                        });
+                    }
                 });
             } else if let Some(s) = &mut self.session
                 && let Some(messages) = &s.messages
@@ -2411,7 +2418,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     use matrix_engine::operations::SearchState;
     let rooms = s.sidebar.rooms();
     let count = rooms.len() as u64;
-    let index = Index::new(rooms.iter().enumerate().filter(|(_, r)| !r.info.is_space && !r.info.invited).map(|(i, r)| Entry::from_room(r, count - i as u64)));
+    let index = Index::new(rooms.iter().enumerate().filter(|(_, r)| !r.info.is_space && !r.info.pending()).map(|(i, r)| Entry::from_room(r, count - i as u64)));
     let hits = quick_hits(&index, &s.new_term);
     let typed = !s.new_term.trim().is_empty();
     let users: Vec<_> = match &s.users {
@@ -2475,7 +2482,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         } else if let Some(hit) = users.get(i - hits.len()) {
             s.start_dm(hit.user_id.clone());
         } else if let Some(hit) = public.get(i - hits.len() - users.len()) {
-            let joined = s.sidebar.rooms().iter().find(|r| !r.info.invited && r.scope.room_id.as_str() == hit.room_id).map(|r| r.scope.clone());
+            let joined = s.sidebar.rooms().iter().find(|r| !r.info.pending() && r.scope.room_id.as_str() == hit.room_id).map(|r| r.scope.clone());
             match joined {
                 Some(scope) => { s.sidebar.select(&scope); }
                 // The search stays open on the row until the join's real outcome.

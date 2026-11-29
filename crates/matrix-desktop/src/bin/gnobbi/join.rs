@@ -11,6 +11,8 @@ pub enum Cause {
     Offline,
     ServerUnreachable,
     RoomMissing,
+    /// The server refuses the request (the room no longer takes them, or we are barred).
+    NotAllowed,
     Generic,
 }
 
@@ -20,6 +22,7 @@ impl Cause {
             Self::Offline => i18n::t("You are offline"),
             Self::ServerUnreachable => i18n::t("Server unreachable"),
             Self::RoomMissing => i18n::t("Room not found"),
+            Self::NotAllowed => i18n::t("Request not allowed"),
             Self::Generic => i18n::t("Connection failed"),
         }
     }
@@ -33,6 +36,10 @@ pub enum JoinState {
     /// Client timeout reached, server still joining: not an error.
     StillJoining,
     Joined(RoomScope),
+    /// A request to enter (knock) is on its way.
+    Knocking,
+    /// The request went out; the room is in the list as «Richiesta inviata».
+    Requested(RoomScope),
     Failed(Cause),
 }
 
@@ -45,7 +52,7 @@ impl Default for JoinState {
 impl JoinState {
     /// «Riprova» / first click: allowed unless a join is already running (double click is a no-op).
     pub fn start(&mut self) -> bool {
-        if matches!(self, Self::Joining | Self::StillJoining | Self::Joined(_)) {
+        if matches!(self, Self::Joining | Self::StillJoining | Self::Knocking | Self::Joined(_)) {
             return false;
         }
         *self = Self::Joining;
@@ -67,6 +74,18 @@ impl JoinState {
         }
     }
 
+    /// The request is sent: `Knocking`, or a late answer, folds into the outcome.
+    pub fn knocked(&mut self, result: Result<RoomScope, OperationError>, online: bool) {
+        if *self != Self::Knocking {
+            return;
+        }
+        *self = match result {
+            Ok(scope) => Self::Requested(scope),
+            Err(OperationError::Forbidden) => Self::Failed(Cause::NotAllowed),
+            Err(e) => Self::Failed(refusal_cause(&e, online)),
+        };
+    }
+
     /// The single row the UI shows; `None` for `Idle`.
     pub fn line(&self) -> Option<&'static str> {
         match self {
@@ -74,12 +93,14 @@ impl JoinState {
             Self::Joining => Some(i18n::t("Joining…")),
             Self::StillJoining => Some(i18n::t("Still joining…")),
             Self::Joined(_) => Some(i18n::t("Already joined")),
+            Self::Knocking => Some(i18n::t("Requesting…")),
+            Self::Requested(_) => Some(i18n::t("Request sent")),
             Self::Failed(c) => Some(c.line()),
         }
     }
 
     pub fn is_running(&self) -> bool {
-        matches!(self, Self::Joining | Self::StillJoining)
+        matches!(self, Self::Joining | Self::StillJoining | Self::Knocking)
     }
 
     pub fn error(&self) -> Option<Cause> {
@@ -183,5 +204,32 @@ mod tests {
         assert_eq!(s.error(), Some(Cause::ServerUnreachable));
         s.apply(JoinPhase::Joined(scope()), true); // the sync delivered the room anyway
         assert_eq!(s, JoinState::Joined(scope()));
+    }
+
+    #[test]
+    fn a_request_goes_sending_then_sent_or_failed() {
+        let mut s = JoinState::Knocking;
+        assert!(s.is_running() && !s.start(), "no second request while one is on its way");
+        s.knocked(Ok(scope()), true);
+        assert_eq!(s, JoinState::Requested(scope()));
+        assert_eq!(s.line(), Some("Request sent"));
+        assert!(!s.is_running() && s.start(), "after a refusal the user may ask again");
+
+        let mut no = JoinState::Knocking;
+        no.knocked(Err(OperationError::Forbidden), true);
+        assert_eq!(no, JoinState::Failed(Cause::NotAllowed));
+        let mut gone = JoinState::Knocking;
+        gone.knocked(Err(OperationError::Unavailable), true);
+        assert_eq!(gone.error(), Some(Cause::RoomMissing));
+        let mut off = JoinState::Knocking;
+        off.knocked(Err(OperationError::Transport), false);
+        assert_eq!(off.error(), Some(Cause::Offline));
+    }
+
+    #[test]
+    fn an_answer_without_a_request_changes_nothing() {
+        let mut s = JoinState::Idle;
+        s.knocked(Ok(scope()), true);
+        assert_eq!(s, JoinState::Idle);
     }
 }

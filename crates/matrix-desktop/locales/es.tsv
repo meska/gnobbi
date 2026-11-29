@@ -652,3 +652,9 @@ menu	Bring All to Front	Traer todo al frente
 	Add ({n})	Añadir ({n})
 	Not added: {n}	No añadidas: {n}
 	Document	Documento
+	Ask to enter	Pedir entrar
+	Request sent	Solicitud enviada
+	Cancel request	Cancelar solicitud
+	Requesting…	Solicitando…
+	Request declined	Solicitud rechazada
+	Request not allowed	Solicitud no permitida

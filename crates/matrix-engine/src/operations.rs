@@ -366,6 +366,17 @@ pub enum OperationCommand {
         /// Servers that can answer the join (`server_name`); empty = the target's own server.
         via: Vec<String>,
     },
+    /// «Chiedi di entrare»: a request to a `knock` room; `reason` is optional text for the moderators.
+    Knock {
+        target: String,
+        via: Vec<String>,
+        reason: Option<String>,
+    },
+    /// Whether the room behind a link or alias asks to be knocked on: `OperationResult::RoomPreview`.
+    PreviewRoom {
+        target: String,
+        via: Vec<String>,
+    },
     /// «Unisciti» search of a public room directory (`server` None = the account's own),
     /// answered with `OperationResult::RoomSearch` as it progresses. The term is never logged.
     SearchRooms {
@@ -652,6 +663,20 @@ pub enum OperationResult {
         target: String,
         phase: crate::join::JoinPhase,
     },
+    /// The request went out (the room is now `knocked`), or why not.
+    Knocked {
+        target: String,
+        result: Result<RoomScope, OperationError>,
+    },
+    /// `Ok(true)`: the room takes requests, the button says «Chiedi di entrare».
+    RoomPreview {
+        target: String,
+        result: Result<bool, OperationError>,
+    },
+    /// A request ended by somebody else (kick or ban).
+    KnockDeclined {
+        scope: RoomScope,
+    },
     InviteAnswered {
         scope: RoomScope,
         accept: bool,
@@ -747,6 +772,10 @@ pub struct DirectoryRoom {
     pub origin: String,
 }
 impl DirectoryRoom {
+    /// The room asks for a request instead of a join (`knock`, `knock_restricted`).
+    pub fn knock(&self) -> bool {
+        matches!(self.join_rule.as_str(), "knock" | "knock_restricted")
+    }
     /// What `JoinRoom` takes: the alias when the room has one, else the room ID.
     pub fn target(&self) -> &str {
         self.alias.as_deref().unwrap_or(&self.room_id)
@@ -1215,7 +1244,7 @@ pub async fn leave_room(
         .map_err(|_| OperationError::WrongScope)?;
     let room = client
         .get_room(&id)
-        .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
+        .filter(|r| matches!(r.state(), matrix_sdk::RoomState::Joined | matrix_sdk::RoomState::Knocked))
         .ok_or(OperationError::Unavailable)?;
     let left = tokio::time::timeout(std::time::Duration::from_secs(30), room.leave())
         .await

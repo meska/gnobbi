@@ -881,6 +881,26 @@ impl RoomListWorker {
                                     });
                                     continue;
                                 }
+                                OperationCommand::Knock { target, via, reason } => {
+                                    let result = crate::knock::knock(&operation_client, account, &target, &via, reason.as_deref()).await;
+                                    if let Ok(scope) = &result
+                                        && let (Ok(id), Some(me)) = (matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()), operation_client.user_id())
+                                        && let Some(room) = operation_client.get_room(&id)
+                                    {
+                                        // Detached: it ends with the request, or with the runtime.
+                                        let (me, progress) = (me.to_owned(), join_progress_tx.clone());
+                                        tokio::spawn(async move {
+                                            if let Some(note) = crate::knock::watch(room, me, account).await {
+                                                let _ = progress.send(note);
+                                            }
+                                        });
+                                    }
+                                    OperationResult::Knocked { target, result }
+                                }
+                                OperationCommand::PreviewRoom { target, via } => {
+                                    let result = crate::knock::takes_knock(&operation_client, &target, &via).await;
+                                    OperationResult::RoomPreview { target, result }
+                                }
                                 OperationCommand::SearchRooms { term, server, kind } => {
                                     // Spaces and rooms list their first page for an empty term.
                                     let min = if kind.is_some() && term.trim().is_empty() { 0 } else { crate::search::MIN_CHARS };
@@ -1672,7 +1692,7 @@ impl RoomSync {
         let mut current = BTreeMap::new();
         for room in rooms
             .into_iter()
-            .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited))
+            .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited | RoomState::Knocked))
         {
             let id = room.room_id().as_str().to_owned();
             // Once per room: the SDK computes a missing latest event from the event cache.
@@ -1735,6 +1755,7 @@ impl RoomSync {
                         forwarded: forwarded.is_some(),
                         last_event_ts,
                         invited: room.state() == RoomState::Invited,
+                        knocked: room.state() == RoomState::Knocked,
                         topic: room.topic(),
                         topic_view: room_topic_view(&room).await,
                         avatar: room_avatar(&room).await,

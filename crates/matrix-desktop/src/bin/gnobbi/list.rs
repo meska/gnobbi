@@ -208,6 +208,7 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
     }
     let row_mark = mark(room.pinned(), room.low_priority());
     let said = matrix_desktop::row_text::engine_placeholder(&room.preview);
+    let said = if room.info.knocked { i18n::t("Request sent") } else { said };
     let said = if room.info.forwarded { format!("{} · {said}", i18n::t("Forwarded")) } else { said.to_owned() };
     let (said, said_color) = match &live.0 { Some(typing) => (typing.as_str(), rgb(t.accent)), None => (said.as_str(), rgb(t.secondary)) };
     let preview = one_line(ui, said, 13., said_color, (rect.right() - 12. - text_left - right_reserved(room.unread > 0, row_mark)).max(20.));
@@ -411,7 +412,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                 *pick = Some((slot, room.scope.clone()));
             }
             // Another account's room: no space entries (the space window belongs to the shown account), the rest works on its own session.
-            if !room.info.invited && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, &owner.space_choices, &mut owner.space_pick, t) {
+            if !room.info.pending() && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, &owner.space_choices, &mut owner.space_pick, t) {
                 *menu_pick = Some((slot, room.scope.clone(), choice));
             }
         };
@@ -464,7 +465,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             if opens_menu(&resp, long) {
                 action = Some((room.scope.clone(), crate::session::RoomAction::Spaces));
             }
-            if !room.info.invited {
+            if !room.info.pending() {
                 // Test hook: GNOBBI_EGUI_VIEW=room-menu shows the menu of the open room without a click, room-space-pick the window behind «Aggiungi a uno spazio…».
                 let mut menu = row_popup(&resp, long, &room.scope);
                 if selected.as_ref() == Some(&room.scope) && let Ok(view) = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW") && view.starts_with("room-") {
@@ -590,7 +591,7 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Op
 
 /// «⋮» of the room header: the room menu of the list (right click, long press) for the open room, one body. Needs room for a 44 pt button.
 pub fn header_menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &DesignTokens) {
-    let Some(room) = session.sidebar.selected().filter(|r| !r.info.invited) else { return };
+    let Some(room) = session.sidebar.selected().filter(|r| !r.info.pending()) else { return };
     let scope = room.scope.clone();
     let (opened, choice) = header_button(ui, room, &session.space_choices, &mut session.space_pick, t);
     // Opening asks which spaces take the room, as the list does.

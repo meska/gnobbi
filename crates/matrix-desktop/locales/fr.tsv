@@ -652,3 +652,9 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Add ({n})	Ajouter ({n})
 	Not added: {n}	Non ajoutés : {n}
 	Document	Document
+	Ask to enter	Demander à entrer
+	Request sent	Demande envoyée
+	Cancel request	Annuler la demande
+	Requesting…	Demande en cours…
+	Request declined	Demande refusée
+	Request not allowed	Demande non autorisée

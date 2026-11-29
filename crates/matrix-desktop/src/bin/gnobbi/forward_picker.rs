@@ -257,7 +257,7 @@ pub fn drive(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTok
     let Some(open) = &mut s.forward else { return };
     let query = open.picker.query.trim().to_lowercase();
     // The chat the message comes from stays in the list, like on Telegram; a chat where the user cannot write does not.
-    let mut rooms: Vec<_> = s.sidebar.rooms().iter().filter(|r| !r.info.invited && !r.info.is_space && !r.info.read_only).collect();
+    let mut rooms: Vec<_> = s.sidebar.rooms().iter().filter(|r| !r.info.pending() && !r.info.is_space && !r.info.read_only).collect();
     open.picker.phase = match (&open.picker.phase, rooms.is_empty()) {
         (Phase::Loading | Phase::Pick, true) => Phase::Loading,
         (Phase::Loading, false) => Phase::Pick,

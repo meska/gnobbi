@@ -32,12 +32,12 @@ impl SidebarRoom {
 
     /// Pinned (`m.favourite`) row: it carries the pin where the unread badge goes.
     pub fn pinned(&self) -> bool {
-        !self.info.invited && self.info.tags.iter().any(|t| t == FAVOURITE)
+        !self.info.pending() && self.info.tags.iter().any(|t| t == FAVOURITE)
     }
 
     /// Low-priority row (never also pinned: pinned wins when another client set both).
     pub fn low_priority(&self) -> bool {
-        !self.info.invited && !self.pinned() && self.info.tags.iter().any(|t| t == LOW_PRIORITY)
+        !self.info.pending() && !self.pinned() && self.info.tags.iter().any(|t| t == LOW_PRIORITY)
     }
 }
 
@@ -211,7 +211,7 @@ impl Sidebar {
         if summary.scope.account_id != self.account_id {
             return false;
         }
-        if !summary.info.invited {
+        if !summary.info.pending() {
             self.answering.remove(&summary.scope);
             self.failed.remove(&summary.scope);
         }
@@ -227,7 +227,7 @@ impl Sidebar {
         };
         let visible = self.visible.clone();
         if let Some(index) = self.rooms.iter().position(|room| room.scope == row.scope) {
-            if self.rooms[index].info.is_space != row.info.is_space || self.rooms[index].info.invited != row.info.invited || self.rooms[index].info.children != row.info.children {
+            if self.rooms[index].info.is_space != row.info.is_space || self.rooms[index].info.pending() != row.info.pending() || self.rooms[index].info.children != row.info.children {
                 self.reach.take();
             }
             if self.rooms[index].info.is_space != row.info.is_space {
@@ -367,7 +367,7 @@ impl Sidebar {
     }
 
     pub fn spaces(&self) -> impl Iterator<Item = &SidebarRoom> {
-        self.rooms.iter().filter(|room| room.info.is_space && !room.info.invited)
+        self.rooms.iter().filter(|room| room.info.is_space && !room.info.pending())
     }
 
     pub fn invite_count(&self) -> usize {
@@ -568,13 +568,13 @@ impl Sidebar {
         }
     }
 
-    /// The invitation under the cursor, if the cursor is on one.
+    /// The invitation or request under the cursor, if the cursor is on one.
     pub fn selected_invite(&self) -> Option<&SidebarRoom> {
-        self.selected.map(|i| &self.rooms[i]).filter(|r| r.info.invited)
+        self.selected.map(|i| &self.rooms[i]).filter(|r| r.info.pending())
     }
 
     pub fn is_joined(&self, scope: &RoomScope) -> bool {
-        self.rooms.iter().any(|r| r.scope == *scope && !r.info.invited)
+        self.rooms.iter().any(|r| r.scope == *scope && !r.info.pending())
     }
 
     /// List header: name, initials and colour of the selected space; «Tutte» (no colour) otherwise.
@@ -692,7 +692,7 @@ impl Sidebar {
 
     /// A joined, unmuted room that counts for «Non lette» (same muted rule as the other badges).
     fn in_unread_view(room: &SidebarRoom) -> bool {
-        !room.info.invited && !room.info.is_space && !room.info.muted() && (room.unread > 0 || room.info.marked_unread)
+        !room.info.pending() && !room.info.is_space && !room.info.muted() && (room.unread > 0 || room.info.marked_unread)
     }
 
     /// How many rooms «Non lette» holds (rooms, not messages, like Telegram's chat counter).
@@ -718,7 +718,7 @@ impl Sidebar {
     /// in the multi-account list: the same filter as `set_query` without a space.
     pub fn unified_matches<'a>(&'a self, unread_view: bool, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.rooms.iter().enumerate().filter_map(move |(i, room)| {
-            let shown = (room.info.invited || !room.info.is_space) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
+            let shown = (room.info.pending() || !room.info.is_space) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
             shown.then_some(i)
         })
     }
@@ -768,7 +768,7 @@ impl Sidebar {
             .enumerate()
             .filter(|(_, room)| {
                 // Joined spaces live in the rail only; an invitation to one stays an invite row.
-                (room.info.invited || !room.info.is_space)
+                (room.info.pending() || !room.info.is_space)
                     && room.name.to_lowercase().contains(&needle)
                     && (room.info.invited || space.is_none_or(|s| s.is_some_and(|r| r.contains(&room.scope.room_id))))
                     && (!self.unread_view || Self::in_unread_view(room))
@@ -790,7 +790,7 @@ impl Sidebar {
             let r = &rooms[i];
             let has = |t: &str| r.info.tags.iter().any(|x| x == t);
             let (class, pin) = if has(FAVOURITE) { (0, r.info.favourite_order.unwrap_or(u64::MAX)) } else if has(LOW_PRIORITY) { (2, 0) } else { (1, 0) };
-            (!r.info.invited, class, pin)
+            (!r.info.pending(), class, pin)
         });
         if self.keyboard_focus.as_ref().is_some_and(|scope| self.position_of(scope).is_none()) {
             self.keyboard_focus = None;
@@ -853,7 +853,7 @@ impl Sidebar {
 
     /// Opens a joined room the active view (Unread, Space, search) hides: the restored room stays open.
     pub fn select_outside_view(&mut self, scope: &RoomScope) -> bool {
-        let Some(i) = self.rooms.iter().position(|r| r.scope == *scope && !r.info.invited) else {
+        let Some(i) = self.rooms.iter().position(|r| r.scope == *scope && !r.info.pending()) else {
             return false;
         };
         self.retire_navigation();
@@ -902,7 +902,7 @@ impl Sidebar {
     }
     /// The open conversation; an invitation under the cursor is not one (see `selected_invite`).
     pub fn selected(&self) -> Option<&SidebarRoom> {
-        self.selected.map(|i| &self.rooms[i]).filter(|r| !r.info.invited)
+        self.selected.map(|i| &self.rooms[i]).filter(|r| !r.info.pending())
     }
 }
 

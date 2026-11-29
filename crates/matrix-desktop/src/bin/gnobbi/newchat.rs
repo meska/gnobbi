@@ -11,6 +11,8 @@ pub struct Form {
     topic: String,
     public: bool,
     target: String,
+    /// Optional text that goes with a request to enter.
+    reason: String,
     /// «Spazio»: its own name and switch (private unless turned on), the picked picture with its preview.
     space: String,
     space_public: bool,
@@ -129,16 +131,21 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
             }
             _ => {
                 let join = s.joins.get(form.target.trim());
+                let knock = s.previews.get(form.target.trim()) == Some(&true);
                 let (running, line, failed) = (join.is_some_and(|j| j.is_running()), join.and_then(|j| j.line()), join.is_some_and(|j| j.error().is_some()));
                 ui.add_enabled_ui(!running, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut form.target).hint_text(i18n::t("#room:server or !id:server"))));
+                if knock {
+                    ui.add_space(4.);
+                    ui.add_enabled(!running, crate::metrics::line(&mut form.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_width()));
+                }
                 ui.add_space(8.);
                 // One row: the spinner takes the button's place for as long as the server is joining, then the outcome.
                 ui.horizontal_wrapped(|ui| {
                     if running {
                         ui.spinner();
-                    } else if ui.add_enabled(!form.target.trim().is_empty(), egui::Button::new(i18n::t("Join a room"))).clicked() {
+                    } else if ui.add_enabled(!form.target.trim().is_empty(), egui::Button::new(if knock { i18n::t("Ask to enter") } else { i18n::t("Join a room") })).clicked() {
                         form.joining = true;
-                        s.join(&form.target);
+                        s.join(&form.target, &form.reason);
                     }
                     if let Some(line) = line {
                         ui.colored_label(if failed { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }, line);

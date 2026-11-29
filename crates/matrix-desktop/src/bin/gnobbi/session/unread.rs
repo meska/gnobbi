@@ -48,7 +48,7 @@ impl Session {
 
     /// Unread messages of the account's unmuted rooms, for the app icon badge.
     pub(crate) fn unread_total(&self) -> u64 {
-        self.sidebar.rooms().iter().filter(|r| !r.info.invited && !r.info.is_space && !r.info.muted()).fold(0, |n, r| n.saturating_add(r.unread))
+        self.sidebar.rooms().iter().filter(|r| !r.info.pending() && !r.info.is_space && !r.info.muted()).fold(0, |n, r| n.saturating_add(r.unread))
     }
 
     /// While the first unread is being located nothing may mark the room read.

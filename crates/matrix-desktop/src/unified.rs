@@ -58,7 +58,7 @@ impl UnifiedList {
 
 /// The merged order of two rows (room, its sidebar, account key). Rooms without a stamp (nothing decryptable yet) follow the SDK order of their account. No allocation: it runs over every room of every account whenever one changes.
 fn order(a: (&SidebarRoom, &Sidebar, &str), b: (&SidebarRoom, &Sidebar, &str)) -> std::cmp::Ordering {
-    let rank = |r: &SidebarRoom| (!r.info.invited, if r.pinned() { 0 } else if r.low_priority() { 2 } else { 1 }, std::cmp::Reverse(r.info.last_event_ts.unwrap_or(0)));
+    let rank = |r: &SidebarRoom| (!r.info.pending(), if r.pinned() { 0 } else if r.low_priority() { 2 } else { 1 }, std::cmp::Reverse(r.info.last_event_ts.unwrap_or(0)));
     fn name(r: &SidebarRoom) -> impl Iterator<Item = char> + '_ {
         r.name.chars().flat_map(char::to_lowercase)
     }
