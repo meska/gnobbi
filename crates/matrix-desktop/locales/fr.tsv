@@ -632,6 +632,8 @@ menu	Bring All to Front	Tout ramener au premier plan
 # Poll results
 	selected	sélectionnée
 	Based on {votes}	Basé sur {votes}
+	Anonymous poll	Sondage anonyme
+	Closed	Clos
 @plural	{n} vote	{n} vote|{n} votes
 	Generate gnome	Générer un gnome
 	Generate female gnome	Générer une gnome

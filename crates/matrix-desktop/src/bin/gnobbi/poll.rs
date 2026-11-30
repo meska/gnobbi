@@ -22,7 +22,9 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
     let (text, secondary, accent) = (ui.visuals().text_color(), rgb(t.secondary), rgb(t.accent));
     // Icon and label in one job (a `horizontal` row would take the button height).
     let mut head = egui::text::LayoutJob::default();
-    if crate::dir::rtl() { head.direction = egui::epaint::text::TextDirection::RightToLeft; }
+    // One direction for the whole poll: the bubble's, which follows the question (the timeline decides it).
+    let rtl = ui.layout().horizontal_align() == egui::Align::Max;
+    if rtl { head.direction = egui::epaint::text::TextDirection::RightToLeft; }
     let part = |font| egui::TextFormat { font_id: font, color: secondary, valign: egui::Align::Center, ..Default::default() };
     head.append(&Icon::ChartBarHorizontal.ch().to_string(), 0., part(egui::FontId::new(13., crate::icons::family(false))));
     head.append(&poll_text::header(poll), 4., part(egui::FontId::proportional(11.5)));
@@ -36,15 +38,21 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
     // One percent column for every row, as wide as «100%», so the texts wrap at the same width.
     let pct_w = if shown { ui.painter().layout_no_wrap("100%".into(), font(12.5), text).size().x + GAP } else { 0. };
     let (mut vote, mut rects) = (None, Vec::new());
-    ui.spacing_mut().item_spacing.y = 0.;
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.);
     for (ix, o) in options.into_iter().enumerate() {
-        let galley = ui.painter().layout(o.text.clone(), font(crate::metrics::get().body), text, (width - MARK - GAP - pct_w).max(40.));
+        let mut job = egui::text::LayoutJob::simple(o.text.clone(), font(crate::metrics::get().body), text, (width - MARK - GAP - pct_w).max(40.));
+        // Wrapped lines line up on the side the text starts from; the galley is then anchored at that edge.
+        if rtl { job.halign = egui::Align::Max; }
+        let galley = ui.painter().layout_job(job);
         let line = galley.size().y.max(MARK);
-        let height = (line + 20.).max(crate::metrics::get().button);
+        let height = (line + 20.).max(crate::metrics::button());
         let (rect, r) = ui.allocate_exact_size(Vec2::new(width, height), if poll.ended { Sense::hover() } else { Sense::click() });
+        let r = crate::metrics::clickable(r);
+        let flip = |r: Rect| crate::dir::mirror(rect, r, rtl);
+        let flip_pos = |p: egui::Pos2| flip(Rect::from_min_max(p, p)).min;
         r.widget_info(|| egui::WidgetInfo::selected(if o.checkbox { egui::Role::CheckBox } else { egui::Role::RadioButton }, !poll.ended, o.own, o.accessible.clone()));
         let p = ui.painter();
-        if r.hovered() || r.has_focus() {
+        if (r.hovered() && !poll.ended) || r.has_focus() {
             p.rect_filled(rect.expand2(Vec2::new(4., 0.)), 6., text.gamma_multiply(0.07));
         }
         if r.has_focus() {
@@ -52,7 +60,7 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
         }
         let top = rect.top() + (height - line - 6. - BAR_H) / 2.;
         // My choices: filled check in accent. Others: empty radio / box while the poll is open, nothing once closed.
-        let mark = crate::dir::flip_pos(rect, egui::pos2(rect.left() + MARK / 2., top + line / 2.));
+        let mark = flip_pos(egui::pos2(rect.left() + MARK / 2., top + line / 2.));
         match (o.own, o.checkbox) {
             (true, true) => crate::icons::paint(p, mark, Icon::CheckSquare, true, MARK, accent),
             (true, false) => crate::icons::paint(p, mark, Icon::CheckCircle, true, MARK, accent),
@@ -61,22 +69,23 @@ fn draw(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> (Option<usize>, Vec
             (false, false) => crate::icons::paint(p, mark, Icon::Circle, false, MARK, secondary),
         }
         let at = egui::pos2(rect.left() + MARK + GAP, top + (line - galley.size().y) / 2.);
-        p.galley(crate::dir::place(rect, at, galley.size().x), galley, text);
+        p.galley(flip_pos(at), galley, text);
         if let Some(pct) = o.percent {
-            p.text(crate::dir::flip_pos(rect, egui::pos2(rect.right(), top + line / 2.)), crate::dir::align(egui::Align2::RIGHT_CENTER), format!("{pct}%"), font(12.5), if o.own { text } else { secondary });
+            p.text(flip_pos(egui::pos2(rect.right(), top + line / 2.)), if rtl { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER }, format!("{pct}%"), font(12.5), if o.own { text } else { secondary });
         }
         // Thin bar under the text: the track is always there (the row does not jump when the results appear), the fill is the share.
         let track = Rect::from_min_size(egui::pos2(rect.left() + MARK + GAP, top + line + 6.), Vec2::new(width - MARK - GAP, BAR_H));
-        p.rect_filled(crate::dir::flip(rect, track), BAR_H / 2., text.gamma_multiply(0.12));
+        p.rect_filled(flip(track), BAR_H / 2., text.gamma_multiply(0.12));
         if o.bar > 0. {
             let fill = Rect::from_min_size(track.min, Vec2::new((track.width() * o.bar).max(BAR_H), BAR_H));
-            p.rect_filled(crate::dir::flip(rect, fill), BAR_H / 2., if o.own { accent } else { text.gamma_multiply(0.4) });
+            p.rect_filled(flip(fill), BAR_H / 2., if o.own { accent } else { secondary });
         }
         if r.clicked() { vote = Some(ix); }
         rects.push(rect);
     }
     ui.add_space(2.);
     ui.label(RichText::new(poll_text::footer(poll)).size(11.).color(secondary));
+    ui.spacing_mut().item_spacing.y = gap;
     (vote, rects)
 }
 
@@ -89,9 +98,14 @@ pub fn demo(ctx: &egui::Context, pane_fill: egui::Color32, t: &DesignTokens) {
     let skip: usize = skip.trim_start_matches('-').parse().unwrap_or(0);
     use matrix_domain::PollAnswer;
     let answer = |text: &str, votes, own| PollAnswer { id: text.into(), text: text.into(), votes, own };
-    let poll = |question: &str, own: [bool; 3], multiple, disclosed, ended| Poll {
-        question: question.into(),
-        answers: vec![answer("Martedì sera", 5, own[0]), answer("Giovedì dopo le 18, se finiamo la riunione in tempo", 2, own[1]), answer("Sabato mattina", 1, own[2])],
+    // In an RTL interface the polls of the first column are Arabic, the others stay Italian: both directions in one shot.
+    let poll = |question: &str, own: [bool; 3], multiple, disclosed: bool, ended: bool| Poll {
+        question: if crate::dir::rtl() && (!disclosed || ended) { "متى نلتقي؟".into() } else { question.into() },
+        answers: if crate::dir::rtl() && (!disclosed || ended) {
+            vec![answer("مساء الثلاثاء", 5, own[0]), answer("الخميس بعد السادسة مساءً إذا انتهى الاجتماع في الوقت المحدد", 2, own[1]), answer("صباح السبت", 1, own[2])]
+        } else {
+            vec![answer("Martedì sera", 5, own[0]), answer("Giovedì dopo le 18, se finiamo la riunione in tempo", 2, own[1]), answer("Sabato mattina", 1, own[2])]
+        },
         max_selections: if multiple { 3 } else { 1 }, multiple, disclosed, ended, voters: if multiple { 6 } else { 8 }, can_end: false,
     };
     let polls = [
@@ -109,7 +123,7 @@ pub fn demo(ctx: &egui::Context, pane_fill: egui::Color32, t: &DesignTokens) {
             ui.horizontal_top(|ui| for (poll, outgoing) in row {
                 egui::Frame::NONE.fill(rgb(if *outgoing { t.outgoing } else { t.surface })).corner_radius(14).inner_margin(egui::Margin::symmetric(10, 6)).outer_margin(8).show(ui, |ui| {
                     ui.set_width(width);
-                    ui.vertical(|ui| bubble(ui, poll, t));
+                    ui.with_layout(crate::dir::col_of(crate::dir::content_rtl(&poll.question)), |ui| bubble(ui, poll, t));
                 });
             });
         }
@@ -218,6 +232,31 @@ mod tests {
         assert_eq!(click(&ctx, &poll(false, false), at), Some(1));
         assert_eq!(click(&ctx, &poll(true, false), at), Some(1), "the vote can be changed");
         assert_eq!(click(&ctx, &poll(false, true), at), None, "a closed poll takes no vote");
+    }
+
+    #[test]
+    fn touch_rows_are_at_least_one_target_high() {
+        let ctx = crate::icons::test_context();
+        crate::mobile::FORCE_TOUCH.set(true);
+        let (rows, target) = (frame(&ctx, &poll(false, false), vec![]).1, crate::metrics::button());
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(target >= 44. && rows.iter().all(|r| r.height() >= target), "target {target}: {rows:?}");
+    }
+
+    #[test]
+    fn the_poll_gives_the_bubble_its_spacing_back_and_mirrors_with_it() {
+        let ctx = crate::icons::test_context();
+        let mut seen = (0., 0., Vec::new(), Vec::new());
+        let mut full = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(280.);
+            seen.0 = ui.spacing().item_spacing.y;
+            seen.2 = draw(ui, &poll(true, false), &matrix_desktop::LIGHT).1;
+            seen.1 = ui.spacing().item_spacing.y;
+            ui.with_layout(crate::dir::col_of(true), |ui| seen.3 = draw(ui, &poll(true, false), &matrix_desktop::LIGHT).1);
+        });
+        full.textures_delta.clear();
+        assert!(seen.0 > 0. && seen.0 == seen.1, "item spacing {} -> {}", seen.0, seen.1);
+        assert!(seen.3.len() == 2 && seen.3.iter().zip(&seen.2).all(|(a, b)| a.x_range() == b.x_range()), "same rows in both directions: {:?} {:?}", seen.2, seen.3);
     }
 
     #[test]

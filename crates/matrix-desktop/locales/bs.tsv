@@ -632,6 +632,8 @@ menu	Bring All to Front	Prebaci sve naprijed
 # Poll results
 	selected	odabrano
 	Based on {votes}	Na osnovu {votes}
+	Anonymous poll	Anonimna anketa
+	Closed	Zatvorena
 @plural	{n} vote	{n} glas|{n} glasa|{n} glasova
 	Generate gnome	Generiši patuljka
 	Generate female gnome	Generiši patuljicu

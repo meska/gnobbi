@@ -717,6 +717,8 @@ menu	Bring All to Front	ყველა წინ
 # Poll results
 	selected	არჩეულია
 	Based on {votes}	დაფუძნებულია {votes}-ზე
+	Anonymous poll	ანონიმური გამოკითხვა
+	Closed	დახურულია
 @plural	{n} vote	{n} ხმა|{n} ხმა
 	Generate gnome	გნომის გენერაცია
 	Generate female gnome	გნომის (მდედრ.) გენერაცია

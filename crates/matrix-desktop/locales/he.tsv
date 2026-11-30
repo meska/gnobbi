@@ -632,6 +632,8 @@ menu	Bring All to Front	העברת הכול לחזית
 # Poll results
 	selected	נבחרה
 	Based on {votes}	על סמך {votes}
+	Anonymous poll	סקר אנונימי
+	Closed	סגור
 @plural	{n} vote	{n} קול|{n} קולות|{n} קולות
 	Generate gnome	צור גמד
 	Generate female gnome	צור גמדה

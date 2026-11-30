@@ -122,6 +122,18 @@ fn every_accent_dot_is_legible_on_green_backgrounds() {
     assert!(failures.is_empty(), "accento illeggibile:\n{}", failures.join("\n"));
 }
 
+/// The thin bar of a poll option is filled with `secondary` (accent for the user's own choice): a graphic, 3:1 on both bubbles.
+#[test]
+fn poll_bar_fill_keeps_3_to_1_on_both_bubbles() {
+    for theme in Theme::ALL {
+        let t = theme.tokens();
+        for (name, bubble) in [("surface", t.surface), ("outgoing", t.outgoing)] {
+            let r = contrast(t.secondary, bubble);
+            assert!(r >= 3., "{} secondary {:06x} / {name} {bubble:06x}: {r:.2} < 3", theme.label(), t.secondary);
+        }
+    }
+}
+
 /// Disabled is an inactive fill (WCAG 1.4.3 exempts inactive components), so the documented
 /// threshold is 3:1 for secondary text on it (the all-pairs test above already demands 4.5).
 #[test]

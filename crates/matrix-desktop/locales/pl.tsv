@@ -631,6 +631,8 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 # Poll results
 	selected	wybrano
 	Based on {votes}	Na podstawie {votes}
+	Anonymous poll	Anonimowa ankieta
+	Closed	Zamknięta
 @plural	{n} vote	{n} głos|{n} głosy|{n} głosów
 	Generate gnome	Wygeneruj gnoma
 	Generate female gnome	Wygeneruj gnomkę

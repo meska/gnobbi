@@ -632,6 +632,8 @@ menu	Bring All to Front	Összes előtérbe hozása
 # Poll results
 	selected	kiválasztva
 	Based on {votes}	Alapja: {votes}
+	Anonymous poll	Névtelen szavazás
+	Closed	Lezárva
 @plural	{n} vote	{n} szavazat|{n} szavazat
 	Generate gnome	Manó készítése
 	Generate female gnome	Mannó készítése

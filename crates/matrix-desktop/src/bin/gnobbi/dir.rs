@@ -90,7 +90,8 @@ pub fn panel_end(id: &'static str) -> egui::Panel {
     if rtl() { egui::Panel::left(id) } else { egui::Panel::right(id) }
 }
 
-fn mirror(outer: Rect, r: Rect, rtl: bool) -> Rect {
+/// `flip` for a direction that is not the interface's (see `content_rtl`).
+pub fn mirror(outer: Rect, r: Rect, rtl: bool) -> Rect {
     if !rtl {
         return r;
     }

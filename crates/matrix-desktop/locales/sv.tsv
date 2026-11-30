@@ -717,6 +717,8 @@ menu	Bring All to Front	Lägg alla överst
 # Poll results
 	selected	vald
 	Based on {votes}	Baserat på {votes}
+	Anonymous poll	Anonym omröstning
+	Closed	Avslutad
 @plural	{n} vote	{n} röst|{n} röster
 	Generate gnome	Skapa tomte
 	Generate female gnome	Skapa tomtekvinna

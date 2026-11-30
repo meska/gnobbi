@@ -632,6 +632,8 @@ menu	Bring All to Front	Traer todo al frente
 # Poll results
 	selected	seleccionada
 	Based on {votes}	Basado en {votes}
+	Anonymous poll	Encuesta anónima
+	Closed	Cerrada
 @plural	{n} vote	{n} voto|{n} votos
 	Generate gnome	Generar gnomo
 	Generate female gnome	Generar gnoma

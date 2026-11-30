@@ -717,6 +717,8 @@ menu	Bring All to Front	Всички най-отпред
 # Poll results
 	selected	избрана
 	Based on {votes}	Въз основа на {votes}
+	Anonymous poll	Анонимна анкета
+	Closed	Затворена
 @plural	{n} vote	{n} глас|{n} гласа
 	Generate gnome	Генерирай гном
 	Generate female gnome	Генерирай гномка

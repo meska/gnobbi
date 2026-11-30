@@ -632,6 +632,8 @@ menu	Bring All to Front	모두 앞으로 가져오기
 # Poll results
 	selected	선택됨
 	Based on {votes}	{votes} 기준
+	Anonymous poll	익명 투표
+	Closed	종료됨
 @plural	{n} vote	{n}표
 	Generate gnome	노움 생성
 	Generate female gnome	노움(여) 생성

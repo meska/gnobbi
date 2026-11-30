@@ -717,6 +717,8 @@ menu	Bring All to Front	Alle nach vorne bringen
 # Poll results
 	selected	ausgewählt
 	Based on {votes}	Basierend auf {votes}
+	Anonymous poll	Anonyme Umfrage
+	Closed	Beendet
 @plural	{n} vote	{n} Stimme|{n} Stimmen
 	Generate gnome	Gnom erzeugen
 	Generate female gnome	Gnomin erzeugen

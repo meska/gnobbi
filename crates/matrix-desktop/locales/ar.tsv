@@ -632,6 +632,8 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 # Poll results
 	selected	محدد
 	Based on {votes}	بناءً على {votes}
+	Anonymous poll	استطلاع مجهول
+	Closed	مغلق
 @plural	{n} vote	{n} صوت|{n} صوت|{n} صوتان|{n} أصوات|{n} صوتًا|{n} صوت
 	Generate gnome	إنشاء قزم
 	Generate female gnome	إنشاء قزمة

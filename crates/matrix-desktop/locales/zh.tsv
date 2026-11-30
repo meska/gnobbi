@@ -717,6 +717,8 @@ menu	Bring All to Front	全部置于前面
 # Poll results
 	selected	已选择
 	Based on {votes}	基于 {votes}
+	Anonymous poll	匿名投票
+	Closed	已结束
 @plural	{n} vote	{n} 票
 	Generate gnome	生成地精
 	Generate female gnome	生成女地精

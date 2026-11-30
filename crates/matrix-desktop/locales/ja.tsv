@@ -631,6 +631,8 @@ menu	Bring All to Front	すべてを手前に移動
 # Poll results
 	selected	選択済み
 	Based on {votes}	{votes}に基づく
+	Anonymous poll	匿名投票
+	Closed	終了
 @plural	{n} vote	{n}票
 	Generate gnome	ノームを生成
 	Generate female gnome	ノーム（女）を生成
