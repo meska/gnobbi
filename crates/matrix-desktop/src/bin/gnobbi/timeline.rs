@@ -942,7 +942,12 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 inline = l.mode == crate::reactions::InBubble::LastLine;
             }
             let mut last = tail_w;
-            ui.set_width(if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
+            // A single still picture: the bubble is as wide as the picture (or the text beside it), never the 320 pt column.
+            let pic_w = match (&e.media, &e.id.id) {
+                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, 320.).x),
+                _ => None,
+            };
+            ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner.min(320.)) } else if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
             ui.with_layout(crate::dir::col_of(inner_rtl), |ui| {
@@ -1131,6 +1136,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     acts.cancel_transfer |= card.cancel;
                 } else if let Some(name) = &e.attachment_name
                     && !e.redacted
+                    && e.media.as_ref().is_none_or(|m| m.kind != matrix_engine::history::MediaKind::Image) // a picture is saved from its viewer or the message menu
                     && album.is_empty() // an album is saved from the viewer, picture by picture
                     && !pills_over_media(e) // pictures and videos draw their own Save control
                     && ui.button(crate::icons::with_label(crate::icons::Icon::DownloadSimple, name)).clicked()

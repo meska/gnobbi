@@ -3325,10 +3325,15 @@ fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
         MessageType::Image(_) => MediaKind::Image,
         MessageType::Video(_) => MediaKind::Video,
         MessageType::Audio(_) => MediaKind::Audio,
+        MessageType::File(_) if file_is_picture(msgtype) => MediaKind::Image,
         MessageType::File(_) => MediaKind::File,
         _ => return None,
     };
-    let animated = matches!(msgtype, MessageType::Image(i) if crate::history::can_animate(i.info.as_ref().and_then(|i| i.mimetype.as_deref())));
+    let animated = match msgtype {
+        MessageType::Image(i) => crate::history::can_animate(i.info.as_ref().and_then(|i| i.mimetype.as_deref())),
+        MessageType::File(f) => kind == MediaKind::Image && crate::history::can_animate(f.info.as_ref().and_then(|i| i.mimetype.as_deref())),
+        _ => false,
+    };
     let dims = match msgtype {
         MessageType::Image(i) => i.info.as_deref().and_then(|i| Some((u32::try_from(u64::from(i.width?)).ok()?, u32::try_from(u64::from(i.height?)).ok()?))),
         MessageType::Video(v) => v.info.as_deref().and_then(|i| Some((u32::try_from(u64::from(i.width?)).ok()?, u32::try_from(u64::from(i.height?)).ok()?))),
@@ -3336,13 +3341,25 @@ fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
     };
     // Still pictures only: an animation keeps its frames elsewhere, a video's poster is another source.
     let thumb = match msgtype {
-        MessageType::Image(i) if !animated => Some(crate::media_sdk::thumb_key(match &i.source {
-            matrix_sdk::ruma::events::room::MediaSource::Plain(uri) => uri,
-            matrix_sdk::ruma::events::room::MediaSource::Encrypted(file) => &file.url,
-        }.as_str())),
+        MessageType::Image(i) if !animated => Some(thumb_key_of(&i.source)),
+        MessageType::File(f) if kind == MediaKind::Image && !animated => Some(thumb_key_of(&f.source)),
         _ => None,
     };
-    Some(Media { kind, label: message_label(msgtype), animated, encrypted: matches!(msgtype, MessageType::Image(i) if matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_))), dims, album: None, thumb })
+    // A file sent as a picture is labelled like one: its name is never shown.
+    let label = if kind == MediaKind::Image { "Image".into() } else { message_label(msgtype) };
+    Some(Media { kind, label, animated, encrypted: matches!(msgtype, MessageType::Image(i) if matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_))), dims, album: None, thumb })
+}
+
+fn thumb_key_of(source: &matrix_sdk::ruma::events::room::MediaSource) -> String {
+    crate::media_sdk::thumb_key(match source {
+        matrix_sdk::ruma::events::room::MediaSource::Plain(uri) => uri,
+        matrix_sdk::ruma::events::room::MediaSource::Encrypted(file) => &file.url,
+    }.as_str())
+}
+
+/// An `m.file` whose MIME the picture decoder knows (png, jpeg, webp, gif) is shown as a picture; any other file stays a card.
+fn file_is_picture(msgtype: &MessageType) -> bool {
+    matches!(msgtype, MessageType::File(f) if f.info.as_deref().and_then(|i| i.mimetype.as_deref()).is_some_and(crate::media_sdk::decodable_mime))
 }
 
 /// Caption of an attachment, from the SDK only (`caption()` is None when the body is the file name):

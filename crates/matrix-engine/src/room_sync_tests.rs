@@ -481,6 +481,14 @@ fn attachment_caption_comes_from_the_sdk_not_from_the_file_name() {
     assert!(caption_sources(&msgtype_of(serde_json::json!({"msgtype":"m.text","body":"ciao"}))).0.is_none());
     let image = media_of(&msgtype_of(serde_json::json!({"msgtype":"m.image","body":"x","filename":"a.png","url":"mxc://t/x"}))).unwrap();
     assert_eq!((image.kind, image.label.as_str()), (crate::history::MediaKind::Image, "Image"));
+    // A file with a picture MIME is a picture (no card, no name in the label); any other file stays a file.
+    let file = |mime: &str| media_of(&msgtype_of(serde_json::json!({"msgtype":"m.file","body":"Screenshot_1.jpg","filename":"Screenshot_1.jpg","url":"mxc://t/x","info":{"mimetype":mime}}))).unwrap();
+    let jpeg = file("image/jpeg");
+    assert_eq!((jpeg.kind, jpeg.label.as_str(), jpeg.thumb.is_some()), (crate::history::MediaKind::Image, "Image", true));
+    assert!(file("image/gif").animated && file("image/gif").thumb.is_none());
+    for other in ["image/tiff", "application/pdf"] {
+        assert_eq!(file(other).kind, crate::history::MediaKind::File, "{other}");
+    }
 }
 
 #[test]

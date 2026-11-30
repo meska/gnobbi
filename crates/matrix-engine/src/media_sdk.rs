@@ -225,7 +225,7 @@ fn image_source<T>(
         room::{MediaSource, message::{MessageType, RoomMessageEventContent}},
         sticker::{StickerEventContent, StickerMediaSource},
     };
-    let (info, source) = if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
+    let (mime, source) = if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
         let sticker = raw
             .get_field::<StickerEventContent>("content")
             .map_err(|_| MediaError::UnsupportedType)?
@@ -235,19 +235,20 @@ fn image_source<T>(
             StickerMediaSource::Encrypted(file) => MediaSource::Encrypted(file),
             _ => return Err(MediaError::UnsupportedType),
         };
-        (Some(sticker.info), source)
+        (sticker.info.mimetype, source)
     } else {
         let content = raw
             .get_field::<RoomMessageEventContent>("content")
             .map_err(|_| MediaError::UnsupportedType)?
             .ok_or(MediaError::UnsupportedType)?;
-        let MessageType::Image(image) = content.msgtype else {
-            return Err(MediaError::UnsupportedType);
-        };
-        (image.info.map(|i| *i), image.source)
+        match content.msgtype {
+            MessageType::Image(image) => (image.info.and_then(|i| i.mimetype), image.source),
+            // A file sent as a picture (another client): same pipeline, its MIME must be one we decode.
+            MessageType::File(file) => (file.info.and_then(|i| i.mimetype), file.source),
+            _ => return Err(MediaError::UnsupportedType),
+        }
     };
-    let mime = info.and_then(|i| i.mimetype).ok_or(MediaError::UnsupportedType)?;
-    Ok((mime, source))
+    Ok((mime.ok_or(MediaError::UnsupportedType)?, source))
 }
 
 /// Read an exact scoped server event, never an arbitrary caller URL. Media
@@ -408,6 +409,11 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
         image::ImageFormat::Gif => Some("image/gif"),
         _ => None,
     }
+}
+
+/// Whether the decoder knows `mime`: what decides that a file is shown as a picture.
+pub(crate) fn decodable_mime(mime: &str) -> bool {
+    format_for_mime(mime).is_some()
 }
 
 fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
