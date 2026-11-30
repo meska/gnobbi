@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSIX manifest per lo Store. Identita' da Partner Center:
+     Name/Publisher sono quelli riservati all'account Meskatech; PublisherDisplayName
+     non e' esposto dall'API Store Submission, "Meskatech" va verificato nella UI di
+     Partner Center prima della submission. __VERSION__ e' sostituito da make-msix.ps1
+     con la versione a 4 parti (X.Y.Z.0). Pacchetto non firmato: lo firma Microsoft. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="Meskatech.Gnobbi"
+    Publisher="CN=50AC4578-CD7A-470F-8C51-A3C1BC12F4A6"
+    Version="__VERSION__"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Gnobbi</DisplayName>
+    <PublisherDisplayName>Meskatech</PublisherDisplayName>
+    <Description>Open source Matrix client for desktop and mobile.</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Resources>
+    <Resource Language="it-IT" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Applications>
+    <Application Id="Gnobbi" Executable="gnobbi.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Gnobbi"
+        Description="Open source Matrix client for desktop and mobile."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
