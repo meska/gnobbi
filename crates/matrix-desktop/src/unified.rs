@@ -20,6 +20,18 @@ pub fn unified_applies(enabled: bool, keep_all: bool, one_account: bool, other_a
     enabled && (keep_all || !one_account) && other_accounts > 0 && !in_space
 }
 
+/// The view of the account that goes away (`unread_view`, `query`) carried to the one that comes forward, so the merged list stays
+/// as it was; a space open on the new one is closed (the merged list is not drawn inside a space).
+pub fn carry_view(to: &mut Sidebar, unread_view: bool, query: &str) {
+    if to.active_space().is_some() {
+        to.set_space(None);
+    }
+    to.set_unread_view(unread_view);
+    if to.query() != query {
+        to.set_query(query);
+    }
+}
+
 /// Whether a merged row carries the mini avatar of its account: only rows of the accounts that are not the shown one (slot 0), so
 /// switching the shown account swaps which rows have it.
 pub fn shows_account_mark(slot: usize) -> bool {
@@ -120,6 +132,33 @@ mod tests {
         // Account A shown: only B's chat is marked. After switching to B (B at slot 0) the result inverts.
         assert_eq!(marked("of-a", "of-b"), ["of-b"]);
         assert_eq!(marked("of-b", "of-a"), ["of-a"]);
+    }
+
+    #[test]
+    fn carried_view_keeps_the_merged_rows_when_the_shown_account_changes() {
+        let pair = || {
+            let (mut a, mut b) = (Sidebar::connected(AccountId::new(1)), Sidebar::connected(AccountId::new(1)));
+            upsert(&mut a, "alpha-1", 2, Some(10));
+            upsert(&mut a, "alpha-2", 0, Some(11));
+            upsert(&mut b, "alpha-3", 1, Some(12));
+            upsert(&mut b, "beta", 4, Some(13));
+            a.set_unread_view(true);
+            a.set_query("alpha");
+            [a, b]
+        };
+        // Rows as list.rs draws them: shown account first. Slots differ after the swap, so compare the names.
+        let rows = |list: [Sidebar; 2]| names(&mut UnifiedList::default(), &list, list[0].unread_view(), list[0].query()).into_iter().map(|r| r.1).collect::<Vec<_>>();
+        let before = rows(pair());
+        assert_eq!(before, ["alpha-3", "alpha-1"]);
+        let swap = |carry: bool| {
+            let [a, mut b] = pair();
+            if carry {
+                carry_view(&mut b, a.unread_view(), a.query());
+            }
+            rows([b, a])
+        };
+        assert_eq!(swap(true), before);
+        assert_ne!(swap(false), before, "B alone shows «Tutte le chat» without the search");
     }
 
     fn names(list: &mut UnifiedList, sidebars: &[Sidebar], unread: bool, query: &str) -> Vec<(usize, String)> {

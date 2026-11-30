@@ -289,14 +289,8 @@ impl App {
         let (unread_view, query) = self.session.as_ref().map(|s| (s.sidebar.unread_view(), s.query.clone())).unwrap_or_default();
         self.switch_to(parked);
         let Some(s) = &mut self.session else { return };
-        if s.sidebar.active_space().is_some() {
-            s.sidebar.set_space(None);
-        }
-        s.sidebar.set_unread_view(unread_view);
-        if s.query != query {
-            s.sidebar.set_query(&query);
-            s.query = query;
-        }
+        matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
+        s.query = query;
         if !s.sidebar.select(&scope) {
             s.sidebar.select_outside_view(&scope);
         }
@@ -1544,7 +1538,15 @@ impl App {
         let (pick, list_only) = account_switch_effect(pick_account, &self.root, list_only);
         if let Some(root) = pick {
             self.rail.one_account = true;
+            // Merged list kept after the pick: the new account shows the view and search the list had.
+            let view = self.session.as_ref()
+                .filter(|s| matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, true, self.parked.len(), s.sidebar.active_space().is_some()))
+                .map(|s| (s.sidebar.unread_view(), s.query.clone()));
             self.open_account(root);
+            if let (Some((unread_view, query)), Some(s)) = (view, &mut self.session) {
+                matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
+                s.query = query;
+            }
         }
         if list_only {
             self.overlays(ui, t);

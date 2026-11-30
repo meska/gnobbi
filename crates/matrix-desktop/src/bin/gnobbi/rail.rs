@@ -29,7 +29,7 @@ pub struct Move {
 #[derive(Default)]
 pub struct State {
     pub layouts: RailLayouts,
-    /// The list shows only the shown account (picked in the account menu); «Non lette» and «Tutte le chat» clear it and list every account.
+    /// The list shows only the shown account (picked in the account menu); «Non lette» and «Tutte le chat» clear it and list every account. With «Show rooms of all accounts» on it no longer narrows the list.
     pub one_account: bool,
     /// Parent spaces shown with their subspaces (room ids); this run only.
     pub open: HashSet<String>,
