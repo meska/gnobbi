@@ -448,6 +448,14 @@ pub enum OperationCommand {
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix },
     /// One change of the sticker packs; answered with `OperationResult::StickerEdited`.
     StickerEdit { edit: crate::stickers::PackEdit },
+    /// Follow the live shares of `scope` (the open room; `None` stops); answered with `OperationResult::LiveShares` now and at every change.
+    LiveObserve { scope: Option<RoomScope> },
+    /// Start sharing the position live in `scope`, read from `position`; answered with `OperationResult::LiveStarted`.
+    LiveStart { scope: RoomScope, duration: crate::live_location::ShareDuration, position: crate::live_location::LivePosition },
+    /// Stop the user's share in `scope`; answered with `OperationResult::LiveStopped`.
+    LiveStop { scope: RoomScope },
+    /// The app is in front (`true`) or not: a share that cannot run in the background pauses.
+    LiveApp { active: bool },
     /// A text into the thread: a plain thread message, or a reply to `reply_to` (a thread event).
     /// With `attachment` (file, image or voice note) `body` is its caption.
     ThreadSend {
@@ -481,6 +489,21 @@ pub enum OperationResult {
         result: Result<(), OperationError>,
     },
     LocationSent {
+        scope: RoomScope,
+        result: Result<(), OperationError>,
+    },
+    /// The live shares of the observed room; `can_share` = the power levels let the user start one, `own` = the user's ID.
+    LiveShares {
+        scope: RoomScope,
+        can_share: bool,
+        own: String,
+        shares: Vec<crate::live_location::Received>,
+    },
+    LiveStarted {
+        scope: RoomScope,
+        result: Result<(), OperationError>,
+    },
+    LiveStopped {
         scope: RoomScope,
         result: Result<(), OperationError>,
     },

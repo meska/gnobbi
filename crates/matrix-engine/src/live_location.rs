@@ -149,6 +149,23 @@ pub fn received_state(live: bool, expires_ms: u64, now_ms: u64) -> ShareState {
     if live && now_ms < expires_ms { ShareState::Active } else { ShareState::Ended }
 }
 
+/// The newest reading of the phone, shared between the window (which writes it) and the share's task (which reads it).
+/// A reading older than `LivePosition::FRESH_MS` counts as none, so a stale point is never sent as current.
+#[derive(Clone, Default)]
+pub struct LivePosition(std::sync::Arc<std::sync::Mutex<Option<(std::time::Instant, Fix)>>>);
+
+impl LivePosition {
+    pub const FRESH_MS: u128 = 60_000;
+
+    pub fn set(&self, fix: Fix) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((std::time::Instant::now(), fix));
+    }
+
+    pub fn get(&self) -> Option<Fix> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|(at, _)| at.elapsed().as_millis() < Self::FRESH_MS).map(|(_, f)| *f)
+    }
+}
+
 #[cfg(feature = "sdk")]
 pub use sdk::*;
 
@@ -279,6 +296,42 @@ mod sdk {
         }
     }
 
+    pub fn room_of(client: &matrix_sdk::Client, scope: &matrix_domain::RoomScope) -> Option<Room> {
+        client.get_room(<&matrix_sdk::ruma::RoomId>::try_from(scope.room_id.as_str()).ok()?)
+    }
+
+    /// The observed room's answer: its shares and what the user may do there.
+    pub async fn shares_result(client: &matrix_sdk::Client, scope: matrix_domain::RoomScope, shares: Vec<Received>) -> crate::operations::OperationResult {
+        let room = room_of(client, &scope);
+        let can_share = match &room {
+            Some(r) => can_share_in(r).await,
+            None => false,
+        };
+        let own = room.map(|r| r.own_user_id().to_string()).unwrap_or_default();
+        crate::operations::OperationResult::LiveShares { scope, can_share, own, shares }
+    }
+
+    pub async fn stop_unowned(client: &matrix_sdk::Client, scope: &matrix_domain::RoomScope) -> Result<(), OperationError> {
+        let room = room_of(client, scope).ok_or(OperationError::Unavailable)?;
+        room.stop_live_location_share().await.map(|_| ()).map_err(|_| OperationError::Transport)
+    }
+
+    /// `start` for a command: the room of the scope, the wall clock, and the share kept in `own` under its room.
+    pub async fn start_in(
+        client: &matrix_sdk::Client,
+        account: matrix_domain::AccountId,
+        scope: &matrix_domain::RoomScope,
+        duration: ShareDuration,
+        position: LivePosition,
+        own: &mut std::collections::HashMap<String, LiveShare>,
+    ) -> Result<(), OperationError> {
+        let room = room_of(client, scope).filter(|_| scope.account_id == account).ok_or(OperationError::Unavailable)?;
+        let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let share = start(&room, duration, PLATFORM_CAN_SEND, clock, move || position.get()).await?;
+        own.insert(scope.room_id.as_str().to_owned(), share);
+        Ok(())
+    }
+
     impl Shares {
         pub async fn new(room: &Room) -> Self {
             let observer = room.live_locations_observer().await;
@@ -302,6 +355,15 @@ mod sdk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shared_position_is_the_newest_one_and_none_before_the_first() {
+        let p = LivePosition::default();
+        assert_eq!(p.get(), None);
+        p.set(at(45., 9.));
+        p.set(at(46., 9.));
+        assert_eq!(p.clone().get(), Some(at(46., 9.)));
+    }
 
     fn at(lat: f64, lon: f64) -> Fix {
         Fix::new(lat, lon, None).unwrap()

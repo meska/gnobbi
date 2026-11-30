@@ -30,6 +30,9 @@ enum State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
+/// A reading asked by a running live share, not by the dialog: its answer waits here for the share.
+static LIVE_READING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LIVE_FIX: Mutex<Option<Fix>> = Mutex::new(None);
 /// The context to wake when the system answers from its own thread.
 static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
 
@@ -39,6 +42,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The system answered. Dropped when the window was closed meanwhile, so a late answer never reopens it.
 fn finish(outcome: Outcome) {
+    if LIVE_READING.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        if let Outcome::Fix(fix) = outcome {
+            *lock(&LIVE_FIX) = Some(fix);
+        }
+        return;
+    }
     let mut state = lock(&STATE);
     if *state == State::Reading {
         *state = State::Done(outcome);
@@ -71,11 +80,26 @@ pub fn sample() -> Outcome {
 
 /// Starts the one reading (asks for the permission first, if the system has not been asked yet) and opens the window.
 pub fn start(ctx: &egui::Context) {
+    LIVE_READING.store(false, std::sync::atomic::Ordering::Release); // a late live answer is the dialog's answer
     *lock(&CTX) = Some(ctx.clone());
     *lock(&STATE) = State::Reading;
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     map::open();
     platform::request();
+}
+
+/// One more reading for a running live share (the dialog is closed, nothing opens); the answer is `take_live`. Never on desktop: it does not send.
+pub fn poll(ctx: &egui::Context) {
+    if *lock(&STATE) != State::Idle || LIVE_READING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    *lock(&CTX) = Some(ctx.clone());
+    platform::request();
+}
+
+/// The newest reading `poll` brought, once.
+pub fn take_live() -> Option<Fix> {
+    lock(&LIVE_FIX).take()
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -184,10 +208,11 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
     if state == State::Idle {
         return None;
     }
-    // Live sharing is drawn but not offered yet: nothing starts one.
-    let press = window(ctx, state, false, t);
-    if let (Some(crate::live_location::Press::Send), State::Done(Outcome::Fix(fix))) = (press, state) {
-        s.send_location(fix);
+    let press = window(ctx, state, s.live.offer(crate::live_location::now_ms()), t);
+    match (press, state) {
+        (Some(crate::live_location::Press::Send), State::Done(Outcome::Fix(fix))) => s.send_location(fix),
+        (Some(crate::live_location::Press::Live(span)), State::Done(Outcome::Fix(fix))) => s.start_live(span, fix),
+        _ => {}
     }
     if press.is_some() {
         *lock(&STATE) = State::Idle;

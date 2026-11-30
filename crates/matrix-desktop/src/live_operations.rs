@@ -342,6 +342,9 @@ impl LiveOperations {
             | OperationResult::StickerPacks { .. }
             | OperationResult::StickerSent { .. }
             | OperationResult::LocationSent { .. }
+            | OperationResult::LiveShares { .. }
+            | OperationResult::LiveStarted { .. }
+            | OperationResult::LiveStopped { .. }
             | OperationResult::StickerEdited { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }

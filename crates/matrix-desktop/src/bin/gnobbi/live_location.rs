@@ -1,12 +1,117 @@
 //! Live location, only the look: the buttons of the position dialog with «Share live» and its duration (`actions`), the bar on
 //! top of a room while a share runs (`banner`) and the bubble of a share (`bubble`). The caller owns every state and acts on
 //! what is returned; nothing here reads a position, starts or stops a share. The map is the still preview of `place`.
-#![cfg_attr(not(debug_assertions), allow(dead_code))] // drawn before it is connected: only the dialog's buttons are in use
 use crate::icons::Icon;
 use crate::list::{one_line, rgb};
 use eframe::egui::{self, Rect, RichText, Sense, Vec2, pos2, vec2};
 use matrix_desktop::{DesignTokens, SafeWebUrl, i18n};
-use matrix_domain::Fix;
+use matrix_domain::{Fix, RoomScope};
+use matrix_engine::live_location::{LivePosition, PLATFORM_CAN_SEND, Received, ShareState};
+
+/// The room on screen and its shares, as the engine reports them; `mine` is the user's own running share (any room).
+#[derive(Default)]
+pub struct Shares {
+    pub observed: Option<RoomScope>,
+    pub can_share: bool,
+    own: String,
+    rows: Vec<Received>,
+    pub stopping: bool,
+    /// Room and end (ms) of the share this window started and still runs.
+    pub mine: Option<(RoomScope, u64)>,
+    pub position: LivePosition,
+    pub active: bool,
+    last_read: Option<std::time::Instant>,
+}
+
+impl Shares {
+    pub fn new() -> Self {
+        Self { active: true, ..Default::default() }
+    }
+
+    /// The engine's answer for the observed room. A share that was running and is gone from it shows as ended.
+    pub fn set(&mut self, can_share: bool, own: String, shares: Vec<Received>) {
+        let gone: Vec<Received> = self.rows.iter().filter(|r| r.state != ShareState::Ended && !shares.iter().any(|s| s.user_id == r.user_id)).map(|r| Received { state: ShareState::Ended, ..r.clone() }).collect();
+        // Over before it was seen live here: not shown (the bar and the bubbles are about what runs now).
+        let shares = shares.into_iter().filter(|n| n.state != ShareState::Ended || self.rows.iter().any(|r| r.user_id == n.user_id));
+        (self.can_share, self.own, self.rows) = (can_share, own, shares.chain(gone).collect());
+        self.stopping &= self.rows.iter().any(|r| r.user_id == self.own && r.state == ShareState::Active);
+    }
+
+    /// The room changed: nothing of the old one stays on screen.
+    pub fn follow(&mut self, scope: Option<RoomScope>) -> bool {
+        if self.observed == scope {
+            return false;
+        }
+        (self.observed, self.rows, self.can_share) = (scope, Vec::new(), false);
+        true
+    }
+
+    /// The rows as drawn at `now_ms`: a share past its end is ended even before the server says so.
+    pub fn rows(&self, now_ms: u64) -> impl Iterator<Item = (&Received, State, bool)> {
+        self.rows.iter().map(move |r| {
+            let state = if r.state == ShareState::Ended || now_ms >= r.expires_ms { State::Ended } else if r.user_id == self.own && !self.active { State::Paused } else { State::Active };
+            (r, state, r.user_id == self.own)
+        })
+    }
+
+    /// The bar's content: the user's running share in the room on screen.
+    pub fn bar(&self, now_ms: u64) -> Option<(State, u64)> {
+        self.rows(now_ms).find(|(_, s, own)| *own && *s != State::Ended).map(|(r, s, _)| (s, r.expires_ms))
+    }
+
+    /// «Share live» is offered: the device and the room allow it, and no share of the user's runs here already.
+    pub fn offer(&self, now_ms: u64) -> bool {
+        PLATFORM_CAN_SEND && self.can_share && self.bar(now_ms).is_none()
+    }
+
+    /// The reading wanted now: the app is in front, a share runs, and the last one is old enough.
+    pub fn read_due(&mut self, now_ms: u64) -> bool {
+        if self.mine.as_ref().is_some_and(|(_, end)| now_ms >= *end) {
+            self.mine = None;
+        }
+        let due = self.mine.is_some() && self.active && self.last_read.is_none_or(|at| at.elapsed() >= READ_EVERY);
+        if due {
+            self.last_read = Some(std::time::Instant::now());
+        }
+        due
+    }
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The bar and the bubbles under the room's header: the user's own running share, then every share of the room. True when
+/// «Stop» was pressed on one of the user's own.
+pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &DesignTokens) -> bool {
+    let now = now_ms();
+    let mut stopped = false;
+    if let Some((state, end)) = sh.bar(now) {
+        stopped |= banner(ui, &Banner { state, until: &matrix_desktop::time_fmt::clock_time(end), stopping: sh.stopping }, t);
+    }
+    let rows: Vec<_> = sh.rows(now).collect();
+    if rows.is_empty() {
+        return stopped;
+    }
+    let frame = egui::Frame::NONE.fill(crate::list_fill(t)).inner_margin(egui::Margin::symmetric(PAD as i8, 6));
+    egui::Panel::top("live-location-bubbles").show_separator_line(false).frame(frame).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.4).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            for (r, state, own) in rows {
+                if !own {
+                    ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
+                }
+                let (fix, updated) = r.last.as_ref().map_or((None, String::new()), |(f, at)| (Some(*f), matrix_desktop::time_fmt::clock_time(*at)));
+                let live = Live { state, fix, updated: &updated, own, stopping: sh.stopping };
+                stopped |= bubble(ui, &format!("$live-{}", r.user_id), &live, ui.available_width(), open, t);
+            }
+        });
+    });
+    stopped
+}
+
+/// How often a position is read while a share runs and the app is in front.
+pub const READ_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
 const PAD: f32 = 12.;
 /// Radius of the state dot.
@@ -28,6 +133,15 @@ impl Span {
             Span::Min15 => 15 * 60,
             Span::Hour1 => 3600,
             Span::Hours8 => 8 * 3600,
+        }
+    }
+
+    pub fn duration(self) -> matrix_engine::live_location::ShareDuration {
+        use matrix_engine::live_location::ShareDuration as D;
+        match self {
+            Span::Min15 => D::Min15,
+            Span::Hour1 => D::Hour1,
+            Span::Hours8 => D::Hour8,
         }
     }
 
@@ -384,6 +498,54 @@ mod tests {
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    fn share(user: &str, state: ShareState, end: u64) -> Received {
+        Received { user_id: user.into(), last: Fix::new(45., 9., None).map(|f| (f, 1_000)), expires_ms: end, state }
+    }
+
+    fn drawn(sh: &Shares, now: u64) -> Vec<(String, State, bool)> {
+        sh.rows(now).map(|(r, s, own)| (r.user_id.clone(), s, own)).collect()
+    }
+
+    #[test]
+    fn a_share_that_vanishes_or_expires_ends_and_one_never_seen_live_is_not_shown() {
+        let mut sh = Shares::new();
+        sh.set(true, "@me:x".into(), vec![share("@a:x", ShareState::Active, 5_000), share("@b:x", ShareState::Active, 9_000), share("@old:x", ShareState::Ended, 10)]);
+        assert_eq!(drawn(&sh, 1_000), [("@a:x".into(), State::Active, false), ("@b:x".into(), State::Active, false)]);
+        assert_eq!(drawn(&sh, 5_000)[0].1, State::Ended, "past its end before the server says so");
+        sh.set(true, "@me:x".into(), vec![share("@b:x", ShareState::Active, 9_000)]);
+        assert_eq!(drawn(&sh, 1_000), [("@b:x".into(), State::Active, false), ("@a:x".into(), State::Ended, false)]);
+    }
+
+    #[test]
+    fn the_own_share_gets_the_bar_pauses_with_the_app_and_hides_the_offer() {
+        let mut sh = Shares::new();
+        assert!(!sh.offer(0) && sh.bar(0).is_none());
+        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, 9_000)]);
+        assert_eq!(sh.bar(0), Some((State::Active, 9_000)));
+        assert!(!sh.offer(0), "one running share per room");
+        sh.active = false;
+        assert_eq!(sh.bar(0), Some((State::Paused, 9_000)));
+        assert_eq!(sh.bar(9_000), None, "over");
+        sh.set(true, "@me:x".into(), vec![]);
+        assert_eq!(sh.offer(0), PLATFORM_CAN_SEND, "the desktop never offers it");
+        sh.set(false, "@me:x".into(), vec![]);
+        assert!(!sh.offer(0), "power levels forbid beacons");
+    }
+
+    #[test]
+    fn a_reading_is_due_only_while_a_share_runs_in_front_and_not_after_its_end() {
+        let mut sh = Shares::new();
+        assert!(!sh.read_due(0));
+        sh.mine = Some((RoomScope { account_id: matrix_domain::AccountId::new(0), room_id: matrix_domain::RoomId::new("!r:x") }, 10_000));
+        assert!(sh.read_due(0));
+        assert!(!sh.read_due(1), "not again before READ_EVERY");
+        sh.last_read = None;
+        sh.active = false;
+        assert!(!sh.read_due(2), "not in the background");
+        sh.active = true;
+        assert!(!sh.read_due(10_000) && sh.mine.is_none());
     }
 
     #[test]

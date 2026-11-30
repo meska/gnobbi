@@ -98,7 +98,7 @@ impl RoomListWorker {
         let (operation_commands, mut operations) =
             crate::bounded_writes::<crate::operations::OperationCommand>(
                 std::num::NonZeroUsize::new(8).unwrap(),
-                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. } | crate::operations::OperationCommand::SendLocation { .. }),
+                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. } | crate::operations::OperationCommand::SendLocation { .. } | crate::operations::OperationCommand::LiveStart { .. } | crate::operations::OperationCommand::LiveStop { .. }),
             );
         let (mut operation_results, operation_events) =
             crate::bounded(std::num::NonZeroUsize::new(8).unwrap());
@@ -473,6 +473,9 @@ impl RoomListWorker {
                         let mut joins = tokio::task::JoinSet::<OperationResult>::new();
                         let mut joining = std::collections::HashSet::<String>::new();
                         let mut sticker_edits = crate::stickers::EditQueue::default();
+                        // Live location: the shares of the open room, and the user's own running shares by room.
+                        let mut live_seen: Option<(RoomScope, crate::live_location::Shares)> = None;
+                        let mut live_own = std::collections::HashMap::<String, crate::live_location::LiveShare>::new();
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
                         loop {
                             let command = tokio::select! {
@@ -528,6 +531,19 @@ impl RoomListWorker {
                                             operation_results.send(OperationResult::SharedMedia { scope: scope.clone(), tab: *tab, state }),
                                         )
                                         .await;
+                                        clean &= matches!(sent, Some(Ok(())) | None);
+                                    }
+                                    continue;
+                                }
+                                Some(shares) = async {
+                                    match &mut live_seen {
+                                        Some((_, s)) => s.next(now_ms()).await,
+                                        None => std::future::pending().await,
+                                    }
+                                } => {
+                                    if let Some((scope, _)) = &live_seen {
+                                        let result = crate::live_location::shares_result(&operation_client, scope.clone(), shares).await;
+                                        let sent = until_stopped(&operation_stop, operation_results.send(result)).await;
                                         clean &= matches!(sent, Some(Ok(())) | None);
                                     }
                                     continue;
@@ -970,6 +986,33 @@ impl RoomListWorker {
                                 OperationCommand::SendSticker { scope, sticker } => {
                                     let result = crate::stickers::send(&operation_client, account, &scope, &sticker).await;
                                     OperationResult::StickerSent { scope, result }
+                                }
+                                OperationCommand::LiveObserve { scope } => {
+                                    live_seen = None;
+                                    let Some(scope) = scope.filter(|s| s.account_id == account) else { continue };
+                                    let Some(room) = crate::live_location::room_of(&operation_client, &scope) else { continue };
+                                    let shares = crate::live_location::Shares::new(&room).await;
+                                    let first = shares.snapshot(now_ms());
+                                    live_seen = Some((scope.clone(), shares));
+                                    crate::live_location::shares_result(&operation_client, scope, first).await
+                                }
+                                OperationCommand::LiveStart { scope, duration, position } => {
+                                    let result = crate::live_location::start_in(&operation_client, account, &scope, duration, position, &mut live_own).await;
+                                    OperationResult::LiveStarted { scope, result }
+                                }
+                                OperationCommand::LiveStop { scope } => {
+                                    let result = match live_own.remove(scope.room_id.as_str()) {
+                                        Some(share) => share.stop().await,
+                                        // Not ours in this run (started before a restart): the share is still live on the server.
+                                        None => crate::live_location::stop_unowned(&operation_client, &scope).await,
+                                    };
+                                    OperationResult::LiveStopped { scope, result }
+                                }
+                                OperationCommand::LiveApp { active } => {
+                                    for share in live_own.values() {
+                                        share.set_app(active, false);
+                                    }
+                                    continue;
                                 }
                                 OperationCommand::SendLocation { scope, fix } => {
                                     let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix).await;

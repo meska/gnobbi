@@ -816,6 +816,7 @@ impl eframe::App for App {
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
             let room_hidden = self.list_open && layout::compact(&ctx);
+            session.live_frame(&ctx, ctx.input(|i| i.focused));
             session.reading = (ctx.input(|i| i.focused) && !room_hidden, session.heights.at_bottom, self.prefs.read_receipts);
             session.auto = (self.prefs.auto_download, network::current());
             // The room is not on screen: nothing is fetched for it.
@@ -1719,6 +1720,11 @@ impl App {
         }
         if single && self.session.as_ref().is_some_and(|s| s.location_pending) {
             egui::Panel::top("location-pending").show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| { ui.colored_label(rgb(t.secondary), i18n::t("Sending location…")); }));
+        }
+        if has_room && let Some(s) = &mut self.session {
+            let mut open = None;
+            if live_location::room(ui, &s.live, &mut open, t) { s.stop_live(); }
+            if open.is_some() { self.pending_web = open; }
         }
         }
     }

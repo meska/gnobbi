@@ -195,6 +195,8 @@ pub struct Session {
     pub room_error: Option<String>,
     /// A position was sent and the server has not answered yet (up to the engine's wait): the room shows «Sending location…».
     pub location_pending: bool,
+    /// Live location: the shares of the room on screen and the user's own running one.
+    pub live: crate::live_location::Shares,
     /// `room_error` shows a failed read receipt: a later receipt that gets through clears it, errors of other operations stay.
     receipt_error: bool,
     pub stickers: crate::stickers::Panel,
@@ -645,6 +647,7 @@ impl Session {
             left_open: false,
             room_error: None,
             location_pending: false,
+            live: crate::live_location::Shares::new(),
             receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
@@ -878,6 +881,44 @@ impl Session {
             self.location_pending = true;
             self.room_error = None;
             self.op_queue.push(OperationCommand::SendLocation { scope, fix });
+        }
+    }
+
+    /// The dialog's «Share live»: the share starts in the open room with the point just read as its first position.
+    pub fn start_live(&mut self, span: crate::live_location::Span, fix: matrix_domain::Fix) {
+        if let Some(scope) = self.draft_scope.clone() {
+            let now = crate::live_location::now_ms();
+            self.live.position.set(fix);
+            self.live.mine = Some((scope.clone(), now + span.secs() * 1000));
+            self.room_error = None;
+            self.op_queue.push(OperationCommand::LiveStart { scope, duration: span.duration(), position: self.live.position.clone() });
+        }
+    }
+
+    /// «Stop» of the bar or the bubble.
+    pub fn stop_live(&mut self) {
+        if let (Some(scope), false) = (self.live.mine.as_ref().map(|(s, _)| s.clone()).or_else(|| self.draft_scope.clone()), self.live.stopping) {
+            self.live.stopping = true;
+            self.op_queue.push(OperationCommand::LiveStop { scope });
+        }
+    }
+
+    /// Every frame: tells the engine when the app leaves or returns, hands it the newest reading and asks for the next one.
+    pub fn live_frame(&mut self, ctx: &egui::Context, focused: bool) {
+        if self.live.active != focused {
+            self.live.active = focused;
+            self.op_queue.push(OperationCommand::LiveApp { active: focused });
+        }
+        if let Some(fix) = crate::location::take_live() {
+            self.live.position.set(fix);
+        }
+        if self.live.read_due(crate::live_location::now_ms()) {
+            crate::location::poll(ctx);
+        }
+        if self.live.mine.is_some() {
+            ctx.request_repaint_after(crate::live_location::READ_EVERY);
+        } else if self.live.bar(crate::live_location::now_ms()).is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(30)); // the end of a share on screen
         }
     }
 
@@ -1205,6 +1246,9 @@ impl Session {
             self.draft_scope = scope;
         }
         changed |= self.drive_operations();
+        if self.live.follow(self.draft_scope.clone()) {
+            self.op_queue.push(OperationCommand::LiveObserve { scope: self.draft_scope.clone() });
+        }
         changed |= self.flush_outgoing();
         changed |= self.take_files();
         if let Some((_, rx)) = &mut self.send {
@@ -1731,6 +1775,24 @@ impl Session {
             OperationResult::LocationSent { result, .. } => {
                 self.location_pending = false;
                 if result.is_err() { self.room_error = Some(i18n::t("Location not sent").into()); }
+                return Some(true);
+            }
+            OperationResult::LiveShares { scope, can_share, own, shares } => {
+                if self.live.observed.as_ref() == Some(scope) {
+                    self.live.set(*can_share, own.clone(), shares.clone());
+                }
+                return Some(true);
+            }
+            OperationResult::LiveStarted { result, .. } => {
+                if result.is_err() {
+                    self.live.mine = None;
+                    self.room_error = Some(i18n::t("Live location not started").into());
+                }
+                return Some(true);
+            }
+            OperationResult::LiveStopped { result, .. } => {
+                self.live.stopping = false;
+                if result.is_ok() { self.live.mine = None; } else { self.room_error = Some(i18n::t("Live location not stopped").into()); }
                 return Some(true);
             }
             OperationResult::StickerSent { result, .. } => {
