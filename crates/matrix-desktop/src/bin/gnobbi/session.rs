@@ -3496,3 +3496,87 @@ mod leave_tests {
         assert!(!s.sidebar.is_leaving(&space) && s.room_error.is_none());
     }
 }
+
+/// Reopening the room of the last run (`restore_or_remember_room`) across a restart, on real sessions sharing one root.
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use matrix_domain::{AccountId, RoomId, RoomScope};
+    use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+
+    const A: &str = "!a:t.invalid";
+    const B: &str = "!b:t.invalid";
+
+    fn scope(id: &str) -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) } }
+
+    /// A session on `dir` (kept, `last_room` lives there) whose list holds rooms A and B.
+    fn session(dir: &std::path::Path) -> Session {
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        for (id, name) in [(A, "A"), (B, "B")] {
+            s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
+        }
+        s
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("gnobbi-restore-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn saved(d: &std::path::Path) -> String { std::fs::read_to_string(d.join("root/last_room")).unwrap_or_default() }
+    fn open(s: &Session) -> Option<String> { s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) }
+
+    #[test]
+    fn open_a_then_b_and_restart_reopens_b() {
+        let d = dir("ab");
+        let mut s = session(&d);
+        for room in [A, B] {
+            assert!(s.sidebar.select(&scope(room)));
+            s.restore_or_remember_room();
+        }
+        assert_eq!(saved(&d), B);
+        drop(s);
+        let mut s = session(&d);
+        s.restore_or_remember_room();
+        assert_eq!(open(&s).as_deref(), Some(B), "the list's own first pick must not win over the saved room");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn closing_right_after_the_click_keeps_the_new_room_without_the_restoring_window() {
+        let d = dir("quick");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), "!c:t.invalid").unwrap();
+        // Restart on C, not in the list yet: still restoring, no live sync yet (the 20 s window has not started), the user clicks B at once.
+        let mut s = session(&d);
+        s.restore_or_remember_room();
+        assert!(s.restoring && open(&s).as_deref() == Some(A), "waiting for C on the list's first pick");
+        assert!(s.sidebar.select(&scope(B)));
+        s.restore_or_remember_room();
+        assert!(!s.restoring, "the user's click ends the restore");
+        assert_eq!(open(&s).as_deref(), Some(B), "the restore must not pull the room back");
+        // The frame that ends the restore does not write (known one-frame gap); the next one does.
+        s.restore_or_remember_room();
+        assert_eq!(saved(&d), B, "a quit after the click must reopen B, not A");
+        s.restore_or_remember_room();
+        assert_eq!(open(&s).as_deref(), Some(B));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_filter_hiding_the_saved_room_still_opens_it() {
+        let d = dir("filter");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), B).unwrap();
+        let mut s = session(&d);
+        s.sidebar.set_query("a");
+        assert!(s.sidebar.visible_indices().iter().all(|&i| s.sidebar.rooms()[i].scope.room_id.as_str() != B), "B is hidden by the filter");
+        s.restore_or_remember_room();
+        assert_eq!(open(&s).as_deref(), Some(B), "as today: the saved room opens outside the view");
+        assert!(!s.restoring);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
