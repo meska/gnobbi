@@ -1151,6 +1151,7 @@ impl Session {
         wanted.extend(self.sidebar.selected().into_iter().flat_map(|r| &r.info.public_read_receipts).flat_map(|r| &r.users).filter_map(|u| u.avatar.clone()));
         wanted.extend(self.verification.as_ref().and_then(|v| v.profile_avatar()).map(str::to_owned));
         wanted.extend(self.sidebar.selected_invite().and_then(|r| r.info.inviter.as_ref()).and_then(|i| i.avatar.clone()));
+        if self.new_open || self.quick_open { if let matrix_engine::operations::SearchState::Results { hits, .. } = &self.users { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); } }
         wanted.extend(crate::stickers::urls(&self.stickers).map(str::to_owned));
         wanted.extend(self.poll_votes.iter().filter_map(|s| s.votes.as_ref()).flat_map(|v| &v.options).flat_map(|o| &o.voters).filter_map(|v| v.avatar_url.as_ref()).map(|m| m.to_string()));
         if let (Some(_), matrix_engine::search::SearchState::Results { hits, .. }) = (&self.explore, &self.public_rooms) { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); }

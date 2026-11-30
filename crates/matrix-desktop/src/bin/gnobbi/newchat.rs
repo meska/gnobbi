@@ -187,17 +187,17 @@ fn notice(state: &SearchState, has_rows: bool) -> Notice {
 /// (user ID, name) rows: a full typed user ID first, even when the server's user directory does not
 /// list it (new users, no room in common), then the directory hits without a duplicate of it.
 // shortcut: the typed ID's row has no profile name or picture, only the ID; add a profile fetch if wanted.
-fn person_rows(term: &str, state: &SearchState) -> Vec<(String, Option<String>)> {
+fn person_rows(term: &str, state: &SearchState) -> Vec<(String, Option<String>, Option<String>)> {
     let typed = matrix_engine::sdk::ruma::UserId::parse(term.trim()).ok().map(|u| u.to_string());
     let hits = match state {
         SearchState::Results { hits, .. } => hits.as_slice(),
         _ => &[],
     };
-    let mut rows: Vec<_> = hits.iter().map(|h| (h.user_id.clone(), h.display_name.clone())).collect();
+    let mut rows: Vec<_> = hits.iter().map(|h| (h.user_id.clone(), h.display_name.clone(), h.avatar_url.clone())).collect();
     if let Some(id) = typed {
-        match rows.iter().position(|(i, _)| *i == id) {
+        match rows.iter().position(|(i, ..)| *i == id) {
             Some(at) => { let hit = rows.remove(at); rows.insert(0, hit); }
-            None => rows.insert(0, (id, None)),
+            None => rows.insert(0, (id, None, None)),
         }
     }
     rows
@@ -223,10 +223,10 @@ pub fn people(ui: &mut egui::Ui, s: &mut Session, t: &matrix_desktop::DesignToke
     }
     if !rows.is_empty() {
         egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
-            let duplicates = crate::rows::duplicate_names(rows.iter().map(|(id, name)| name.as_deref().unwrap_or(id)));
-            for ((id, name), duplicate) in rows.iter().zip(duplicates) {
+            let duplicates = crate::rows::duplicate_names(rows.iter().map(|(id, name, _)| name.as_deref().unwrap_or(id)));
+            for ((id, name, picture), duplicate) in rows.iter().zip(duplicates) {
                 let name = name.as_deref().unwrap_or(id);
-                if ui.push_id(id, |ui| crate::rows::person_row(ui, name, id, duplicate, false, &crate::avatar::Avatar::Missing, t)).inner.clicked() {
+                if ui.push_id(id, |ui| crate::rows::person_row(ui, name, id, duplicate, false, &crate::avatar::lookup(&s.avatars, picture.as_deref()), t)).inner.clicked() {
                     picked = Some(id.clone());
                 }
             }

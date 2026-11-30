@@ -2771,7 +2771,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             for (i, (hit, duplicate)) in users.iter().zip(duplicates).enumerate() {
                 let name = hit.display_name.as_deref().unwrap_or(&hit.user_id);
                 let index = hits.len() + i;
-                let r = ui.push_id(&hit.user_id, |ui| crate::rows::person_row(ui, name, &hit.user_id, duplicate, index == sel, &crate::avatar::Avatar::Missing, t)).inner;
+                let r = ui.push_id(&hit.user_id, |ui| crate::rows::person_row(ui, name, &hit.user_id, duplicate, index == sel, &crate::avatar::lookup(&s.avatars, hit.avatar_url.as_deref()), t)).inner;
                 if index == sel && moved { r.scroll_to_me(None); }
                 if r.clicked() { picked = Some(index); }
             }

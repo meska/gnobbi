@@ -58,6 +58,13 @@ mod tests {
     }
 
     #[test]
+    fn initials_come_from_the_name_words() {
+        assert_eq!(super::initials("Manuel Pasquetto"), "MP");
+        assert_eq!(super::initials("mahdi"), "MA");
+        assert_eq!(super::initials("@mario:x.org"), "MA");
+    }
+
+    #[test]
     fn duplicate_names_ignore_case_and_surrounding_space() {
         assert_eq!(super::duplicate_names([" Marco ", "MARCO", "Anna", "Éva", "éVA"]), [true, true, false, true, true]);
         assert!(super::duplicate_names(["Solo"]).iter().all(|x| !x));
@@ -68,6 +75,14 @@ fn font(l: &Line) -> FontId {
     if l.mono { FontId::monospace(l.size) } else { FontId::proportional(l.size) }
 }
 
+/// Letters of the person's name: first letters of the first two words («Manuel Pasquetto» → «MP»), else the first two characters.
+pub fn initials(name: &str) -> String {
+    let name = name.trim().trim_start_matches('@');
+    let words: Vec<char> = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
+    let letters: String = if words.len() == 2 { words.into_iter().collect() } else { name.chars().take(2).collect() };
+    letters.to_uppercase()
+}
+
 pub fn person_row(ui: &mut egui::Ui, name: &str, id: &str, duplicate: bool, selected: bool, avatar: &crate::avatar::Avatar, t: &matrix_desktop::DesignTokens) -> egui::Response {
     let name = crate::list::clean_single_line(name);
     let clean_id = crate::list::clean_single_line(id);
@@ -76,7 +91,7 @@ pub fn person_row(ui: &mut egui::Ui, name: &str, id: &str, duplicate: bool, sele
     let row = ui.scope(|ui| {
         lines_row(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(28.), Sense::hover());
-            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, &matrix_desktop::initials(&name), 12., crate::list::rgb(t.on_accent));
+            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, &initials(&name), 12., crate::list::rgb(t.on_accent));
         }, &lines, |_| {});
     }).response;
     let resp = crate::metrics::clickable(ui.interact(row.rect, row.id, Sense::click()));
