@@ -1093,7 +1093,7 @@ impl Session {
             if self.sticker_from.as_ref() == Some(&id) {
                 self.sticker_from = None;
                 match result {
-                    Ok(p) => self.stickers.add_rgba(p.width, p.height, p.rgba, ""),
+                    Ok(p) => self.stickers.add_rgba(p.width, p.height, p.rgba),
                     Err(_) => self.stickers.error = Some(i18n::t("Image cannot be used")),
                 }
             } else if let Some(viewer) = &mut self.viewer && viewer.id == id { viewer.set_original(ctx, result); }

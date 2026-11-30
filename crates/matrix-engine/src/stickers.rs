@@ -48,6 +48,8 @@ pub enum PackEdit {
     AddMessage { pack: Option<String>, default_name: String, room: String, event: String },
     Remove { pack: String, shortcode: String },
     Move { pack: String, shortcode: String, to: String },
+    /// Gives a sticker of the pack another shortcode, keeping its picture; refused when `to` is empty, invalid or already in the pack.
+    RenameSticker { pack: String, shortcode: String, to: String },
     Create { name: String },
     Rename { pack: String, name: String },
     Delete { pack: String },
@@ -194,6 +196,16 @@ mod sdk {
         let found = parse_pack(id, "", &content, true, false).and_then(|p| p.stickers.into_iter().find(|s| s.shortcode == shortcode));
         images(&mut content).remove(shortcode);
         (content, found)
+    }
+
+    pub fn renamed_sticker(mut content: Value, shortcode: &str, to: &str) -> Result<Value, OperationError> {
+        let images = images(&mut content);
+        if !valid_shortcode(to) || images.contains_key(to) {
+            return Err(OperationError::InvalidInput);
+        }
+        let image = images.remove(shortcode).ok_or(OperationError::Unavailable)?;
+        images.insert(to.to_owned(), image);
+        Ok(content)
     }
 
     pub fn renamed(mut content: Value, name: &str) -> Value {
@@ -621,6 +633,7 @@ mod sdk {
                 .await?;
                 write_pack(client, &room, key, rest).await
             }
+            PackEdit::RenameSticker { pack, shortcode, to } => change_pack(client, &pack, |content| renamed_sticker(content, &shortcode, &to)).await,
             PackEdit::Create { name } => create(client, &name).await.map(drop),
             PackEdit::Rename { pack, name } => {
                 let name = name.trim().to_owned();
@@ -865,6 +878,11 @@ mod sdk {
             let (rest, moved) = without_sticker(base.clone(), "k", "a");
             assert_eq!((rest["images"].as_object().unwrap().len(), moved.unwrap().url.as_str()), (1, "mxc://x/a"));
             assert!(without_sticker(base.clone(), "k", "zz").1.is_none());
+            let swapped = renamed_sticker(base.clone(), "a", "b").unwrap();
+            assert_eq!((swapped["images"]["b"]["url"].as_str(), swapped["images"].get("a")), (Some("mxc://x/a"), None));
+            for (from, to, err) in [("a", "a_2", OperationError::InvalidInput), ("a", "", OperationError::InvalidInput), ("a", "No Good", OperationError::InvalidInput), ("zz", "c", OperationError::Unavailable)] {
+                assert_eq!(renamed_sticker(base.clone(), from, to).err(), Some(err), "{from} -> {to:?}");
+            }
             let named = renamed(base, "Nuovo");
             assert_eq!((named["pack"]["display_name"].as_str(), named["images"].as_object().unwrap().len()), (Some("Nuovo"), 2));
             assert_eq!(renamed(pack("7"), "N")["images"], json!({}));

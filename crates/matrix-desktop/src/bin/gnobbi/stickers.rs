@@ -130,6 +130,10 @@ pub struct Editor {
     /// Why an animation was not kept (shown in the dialog).
     warning: Option<&'static str>,
     code: String,
+    /// The user typed in the name: it no longer follows the first free `stickerN` of the pack.
+    edited: bool,
+    /// The name field got its focus and selection (the first frame).
+    focused: bool,
     pack: Option<String>,
 }
 
@@ -159,6 +163,8 @@ pub struct Manage {
     new_name: String,
     import: String,
     picked: Option<(Sticker, bool)>,
+    /// The new shortcode being typed for the picked sticker, and whether its field still has to take the focus.
+    renaming: Option<(String, bool)>,
 }
 
 /// Lives in the session; the composer fills `open`/`chosen`, the session fills `packs` and sends `edits`.
@@ -178,8 +184,8 @@ pub struct Panel {
     pub busy: bool,
     pub error: Option<&'static str>,
     pub editor: Option<Editor>,
-    /// A picture being prepared on a thread, and the name for its shortcode.
-    loading: Option<(std::sync::mpsc::Receiver<Loaded>, String)>,
+    /// A picture being prepared on a thread.
+    loading: Option<std::sync::mpsc::Receiver<Loaded>>,
     pub manage: Option<Manage>,
     /// The sticker whose actions are shown, and whether its «move to» list is.
     picked: Option<(Sticker, bool)>,
@@ -219,7 +225,7 @@ impl Panel {
 
     /// Opens the editor on an encoded picture (a file, a pasted or inserted image). The decoding, shrinking and
     /// re-encoding of an animation take up to seconds: they run on a thread and `windows` opens the editor when done.
-    pub fn add_picture(&mut self, data: &[u8], name: &str) {
+    pub fn add_picture(&mut self, data: &[u8]) {
         // One preparation at a time (each peaks at ~120 MB): a picture chosen meanwhile is dropped.
         if self.loading.is_some() {
             return;
@@ -227,11 +233,11 @@ impl Panel {
         let (tx, rx) = std::sync::mpsc::channel();
         let data = data.to_vec();
         std::thread::spawn(move || drop(tx.send(load_picture(&data))));
-        self.loading = Some((rx, name.to_owned()));
+        self.loading = Some(rx);
     }
 
     fn poll_loading(&mut self, ctx: &egui::Context) {
-        let Some((rx, _)) = &self.loading else { return };
+        let Some(rx) = &self.loading else { return };
         let done = match rx.try_recv() {
             Ok(l) => Some(Some(l)),
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -241,21 +247,21 @@ impl Panel {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
         };
         let Some(done) = done else { return };
-        let name = self.loading.take().map(|(_, n)| n).unwrap_or_default();
+        self.loading = None;
         match done {
-            Some(Loaded::Animated(a)) => self.open_editor((a.width, a.height), Vec::new(), Some(a), None, &name),
-            Some(Loaded::Still(w, h, rgba, warning)) => self.open_editor((w, h), rgba, None, warning, &name),
+            Some(Loaded::Animated(a)) => self.open_editor((a.width, a.height), Vec::new(), Some(a), None),
+            Some(Loaded::Still(w, h, rgba, warning)) => self.open_editor((w, h), rgba, None, warning),
             None | Some(Loaded::Unusable) => self.error = Some(i18n::t("Image cannot be used")),
         }
     }
 
-    pub fn add_rgba(&mut self, w: u32, h: u32, rgba: Vec<u8>, name: &str) {
-        self.open_editor((w, h), rgba, None, None, name);
+    pub fn add_rgba(&mut self, w: u32, h: u32, rgba: Vec<u8>) {
+        self.open_editor((w, h), rgba, None, None);
     }
 
-    fn open_editor(&mut self, size: (u32, u32), rgba: Vec<u8>, animated: Option<AnimatedSticker>, warning: Option<&'static str>, name: &str) {
+    fn open_editor(&mut self, size: (u32, u32), rgba: Vec<u8>, animated: Option<AnimatedSticker>, warning: Option<&'static str>) {
         self.error = None;
-        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, warning, code: matrix_engine::stickers::shortcode_from(name), pack: None });
+        self.editor = Some(Editor { size, rgba, fill: self.local.fill.unwrap_or(true), ready: None, texture: None, animated, warning, code: String::new(), edited: false, focused: false, pack: None });
     }
 }
 
@@ -310,7 +316,7 @@ fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars) -> egui::
 
 /// The actions on the picked sticker (right click or long press in the tab, a tap in the window), as one row of buttons
 /// in place: a menu here would be a popup inside the popup, which closes it.
-fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, pack: Option<&StickerPack>, own: &[(String, String)], favourite: bool, send: bool, textures: &Avatars, act: &mut Option<Act>) {
+fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, mut renaming: Option<&mut Option<(String, bool)>>, pack: Option<&StickerPack>, own: &[(String, String)], favourite: bool, send: bool, textures: &Avatars, act: &mut Option<Act>) {
     let Some((s, moving)) = picked.as_mut() else { return };
     let own_pack = pack.filter(|p| p.own);
     let mut close = false;
@@ -320,6 +326,22 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, pack: Option
             for (id, name) in own.iter().filter(|(id, _)| own_pack.is_some_and(|p| p.id != *id)) {
                 if ui.button(name).clicked() && let Some(p) = own_pack {
                     *act = Some(Act::Edit(PackEdit::Move { pack: p.id.clone(), shortcode: s.shortcode.clone(), to: id.clone() }));
+                }
+            }
+        } else if let Some((name, fresh)) = renaming.as_deref_mut().and_then(Option::as_mut) {
+            let id = egui::Id::new("sticker-rename");
+            *fresh = select_once(ui.ctx(), id, *fresh, name);
+            ui.add(crate::metrics::line(name).id(id).hint_text(i18n::t("Name")).desired_width(120.));
+            clean_code(name);
+            let clash = *name != s.shortcode && pack.is_some_and(|p| !free(&p.stickers.iter().map(|k| k.shortcode.clone()).collect::<Vec<_>>(), name));
+            if clash {
+                { let c = ui.visuals().error_fg_color; ui.colored_label(c, i18n::t("Name already used")); }
+            }
+            if ui.add_enabled_ui(!clash && !name.is_empty(), |ui| crate::icons::button(ui, Icon::Check, false, i18n::t("Save"))).inner.clicked() && let Some(p) = own_pack {
+                if *name != s.shortcode {
+                    *act = Some(Act::Edit(PackEdit::RenameSticker { pack: p.id.clone(), shortcode: s.shortcode.clone(), to: name.clone() }));
+                } else {
+                    close = true;
                 }
             }
         } else {
@@ -335,6 +357,10 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, pack: Option
                 if own.len() > 1 && crate::icons::button(ui, Icon::FolderSimple, false, i18n::t("Move to pack")).clicked() {
                     *moving = true;
                 }
+                // push_id: the pack bar above has a «Rename» button with the same icon and label.
+                if let Some(r) = renaming.as_deref_mut() && ui.push_id("sticker-rename-button", |ui| crate::icons::button(ui, Icon::PencilSimple, false, i18n::t("Rename"))).inner.clicked() {
+                    *r = Some((s.shortcode.clone(), true));
+                }
                 if crate::icons::button(ui, Icon::Trash, false, i18n::t("Remove from my pack")).clicked() {
                     *act = Some(Act::Edit(PackEdit::Remove { pack: p.id.clone(), shortcode: s.shortcode.clone() }));
                 }
@@ -344,6 +370,9 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, pack: Option
     });
     if close || act.is_some() {
         *picked = None;
+        if let Some(r) = renaming {
+            *r = None;
+        }
     }
 }
 
@@ -389,13 +418,13 @@ fn take_paste(ui: &egui::Ui, panel: &mut Panel) {
     }));
     if let Some(image) = pasted {
         let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
-        panel.add_rgba(image.size[0] as u32, image.size[1] as u32, rgba, "");
+        panel.add_rgba(image.size[0] as u32, image.size[1] as u32, rgba);
     }
     type Inserted = (Option<egui::Id>, Vec<Result<(Vec<u8>, Option<String>), String>>);
     if let Some((_, mut items)) = ui.data_mut(|d| d.remove_temp::<Inserted>(egui::Id::new("winit_image_insertions")))
-        && let Some(Ok((data, description))) = items.pop()
+        && let Some(Ok((data, _))) = items.pop()
     {
-        panel.add_picture(&data, description.as_deref().unwrap_or(""));
+        panel.add_picture(&data);
     }
 }
 
@@ -518,7 +547,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         ui.ctx().request_repaint();
     }
     // The picked sticker's actions take the place of the pack bar, same height.
-    actions(ui, &mut panel.picked, pack, &own, favourite, true, textures, &mut act);
+    actions(ui, &mut panel.picked, None, pack, &own, favourite, true, textures, &mut act);
     if panel.picked.is_none() && act.is_none() {
     egui::ScrollArea::horizontal().id_salt("sticker-packs").show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -560,6 +589,33 @@ fn clean_code(code: &mut String) {
     *code = code.chars().flat_map(char::to_lowercase).map(|c| if c == ' ' || c == '-' { '_' } else { c }).filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_').take(32).collect();
 }
 
+fn free(codes: &[String], code: &str) -> bool {
+    !codes.iter().any(|k| k == code)
+}
+
+/// The first of `sticker1`, `sticker2`, … that the pack does not hold: the name offered for a new sticker.
+fn next_code(codes: &[String]) -> String {
+    (1..).map(|n| format!("sticker{n}")).find(|c| free(codes, c)).expect("unbounded")
+}
+
+/// Focus on the field and its whole text selected, so typing replaces it.
+fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
+    state.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
+/// `select_all` on every frame until the field really holds the focus (the first frame of a window is only a sizing pass, which drops
+/// it); returns whether it is still to be done.
+fn select_once(ctx: &egui::Context, id: egui::Id, pending: bool, text: &str) -> bool {
+    let pending = pending && !ctx.memory(|m| m.has_focus(id));
+    if pending {
+        select_all(ctx, id, text);
+    }
+    pending
+}
+
 fn header(ui: &mut egui::Ui, title: &str) -> bool {
     ui.horizontal(|ui| {
         ui.heading(title);
@@ -594,7 +650,11 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
         e.ready = Some(ready);
     }
     let target = e.pack.clone().filter(|id| own.iter().any(|(o, ..)| o == id)).or_else(|| own.first().map(|(id, ..)| id.clone()));
-    let taken = own.iter().any(|(id, _, codes)| Some(id) == target.as_ref() && codes.contains(&e.code));
+    let codes: &[String] = own.iter().find(|(id, ..)| Some(id) == target.as_ref()).map_or(&[], |(_, _, c)| c.as_slice());
+    if !e.edited {
+        e.code = next_code(codes);
+    }
+    let taken = !free(codes, &e.code);
     let (mut close, mut save) = (false, false);
     let modal = egui::Modal::new(egui::Id::new("sticker-editor")).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         let w = (ctx.content_rect().width() - 48.).clamp(200., 320.);
@@ -630,7 +690,11 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
         }
         ui.horizontal(|ui| ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
             let label = ui.label(i18n::t("Name"));
-            ui.add(crate::metrics::line(&mut e.code).hint_text(i18n::t("Name")).desired_width(f32::INFINITY)).labelled_by(label.id);
+            let id = egui::Id::new("sticker-name");
+            e.focused = !select_once(ctx, id, !e.focused, &e.code);
+            let field = ui.add(crate::metrics::line(&mut e.code).id(id).hint_text(i18n::t("Name")).desired_width(f32::INFINITY));
+            e.edited |= field.changed();
+            field.labelled_by(label.id);
         }));
         clean_code(&mut e.code);
         if taken {
@@ -694,7 +758,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                         }
                         if crate::icons::button(ui, if open { Icon::CaretUp } else { Icon::CaretDown }, false, &p.name).clicked() {
                             m.open = (!open).then(|| p.id.clone());
-                            (m.rename, m.delete, m.picked) = (None, None, None);
+                            (m.rename, m.delete, m.picked, m.renaming) = (None, None, None, None);
                         }
                         ui.label(RichText::new(p.stickers.len().to_string()).small().color(rgb(t.secondary)));
                         ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(&p.name).truncate()));
@@ -735,7 +799,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                     });
                 }
                 let favourite = m.picked.as_ref().is_some_and(|(s, _)| panel.local.is_favourite(s));
-                actions(ui, &mut m.picked, Some(p), &own, favourite, false, textures, &mut act);
+                actions(ui, &mut m.picked, Some(&mut m.renaming), Some(p), &own, favourite, false, textures, &mut act);
                 let (cols, side) = grid(w);
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
@@ -743,7 +807,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                         ui.horizontal(|ui| {
                             for s in row {
                                 if cell(ui, side, s, textures).clicked() {
-                                    m.picked = Some((s.clone(), false));
+                                    (m.picked, m.renaming) = (Some((s.clone(), false)), None);
                                 }
                             }
                         });
@@ -789,7 +853,7 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
     if let Some(path) = crate::pick::done(i18n::t("Add sticker")) {
         let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= matrix_engine::media::MAX_MEDIA_BYTES as u64);
         match small.then(|| std::fs::read(&path).ok()).flatten() {
-            Some(data) => panel.add_picture(&data, &path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            Some(data) => panel.add_picture(&data),
             None => panel.error = Some(i18n::t("Image cannot be used")),
         }
     }
@@ -857,10 +921,14 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             }
             let first = panel.loaded().first().cloned();
             match view.as_str() {
-                "stickers-manage" => panel.manage = Some(Manage { open: first.map(|p| p.id), ..Default::default() }),
+                "stickers-manage" | "stickers-rename" => {
+                    let picked = first.as_ref().and_then(|p| p.stickers.first().cloned()).map(|s| (s, false));
+                    let renaming = picked.as_ref().filter(|_| view == "stickers-rename").map(|(s, _)| (s.shortcode.clone(), true));
+                    panel.manage = Some(Manage { open: first.map(|p| p.id), picked, renaming, ..Default::default() });
+                }
                 "stickers-editor" => {
                     let rgba: Vec<u8> = (0..300 * 200).flat_map(|i| [(i % 300) as u8, (i / 300) as u8, 160, 255]).collect();
-                    panel.add_rgba(300, 200, rgba, "Gatto felice");
+                    panel.add_rgba(300, 200, rgba);
                 }
                 _ => panel.section = first.map(|p| Section::Pack(p.id)),
             }
@@ -1052,12 +1120,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("stickers.json");
         let mut panel = Panel::load(file.clone());
-        panel.add_rgba(2, 2, vec![0; 16], "a");
+        panel.add_rgba(2, 2, vec![0; 16]);
         assert!(panel.editor.as_ref().unwrap().fill);
         panel.local.fill = Some(false);
         panel.local.save();
         let mut panel = Panel::load(file);
-        panel.add_rgba(2, 2, vec![0; 16], "a");
+        panel.add_rgba(2, 2, vec![0; 16]);
         assert!(!panel.editor.as_ref().unwrap().fill);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1077,9 +1145,10 @@ mod tests {
         let t = matrix_desktop::Theme::Classic.tokens();
         let mut panel = Panel::default();
         let (tx, rx) = std::sync::mpsc::channel();
-        panel.loading = Some((rx, "a".into()));
-        panel.add_picture(b"second", "b");
-        assert_eq!(panel.loading.as_ref().unwrap().1, "a");
+        panel.loading = Some(rx);
+        panel.add_picture(b"second");
+        tx.send(Loaded::Unusable).unwrap();
+        assert!(matches!(panel.loading.as_ref().unwrap().try_recv(), Ok(Loaded::Unusable)), "the receiver is still the first one");
         let tex = Avatars::default();
         ctx.run_ui(egui::RawInput::default(), |ui| windows(ui.ctx(), &mut panel, &tex, &t)).textures_delta.clear();
         assert!(ctx.memory(|m| m.area_rect(egui::Id::new(LOADING_ID))).is_some());
@@ -1092,7 +1161,7 @@ mod tests {
         let t = matrix_desktop::Theme::Classic.tokens();
         let mut panel = Panel::default();
         let a = AnimatedSticker { bytes: b"GIF89a junk".to_vec(), mimetype: "image/gif", width: 8, height: 6, reencoded: false };
-        panel.open_editor((8, 6), Vec::new(), Some(a), None, "x");
+        panel.open_editor((8, 6), Vec::new(), Some(a), None);
         ctx.run_ui(egui::RawInput::default(), |ui| editor(ui.ctx(), &mut panel, &t)).textures_delta.clear();
         assert!(panel.editor.is_none() && panel.error.is_some());
     }
@@ -1108,13 +1177,13 @@ mod tests {
             }
         }
         let mut panel = Panel::default();
-        panel.add_picture(&gif, "gif");
+        panel.add_picture(&gif);
         wait(&mut panel);
         let a = panel.editor.as_ref().unwrap().animated.as_ref().unwrap();
         assert_eq!((a.mimetype, a.width, a.height, a.reencoded), ("image/gif", 8, 6, false));
         let mut png = std::io::Cursor::new(Vec::new());
         RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        panel.add_picture(png.get_ref(), "png");
+        panel.add_picture(png.get_ref());
         wait(&mut panel);
         assert!(panel.editor.as_ref().unwrap().animated.is_none());
     }
@@ -1132,7 +1201,7 @@ mod tests {
         let ctx = crate::icons::test_context();
         let t = matrix_desktop::Theme::Classic.tokens();
         let mut panel = Panel::default();
-        panel.add_picture(&gif, "gif");
+        panel.add_picture(&gif);
         wait(&mut panel);
         let out = (0..2).map(|_| {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| editor(ui.ctx(), &mut panel, &t));
@@ -1147,7 +1216,7 @@ mod tests {
             let mut png = std::io::Cursor::new(Vec::new());
             RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
             png.into_inner()
-        }, "png");
+        });
         wait(&mut still);
         let out = (0..2).map(|_| {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| editor(ui.ctx(), &mut still, &t));
@@ -1166,5 +1235,93 @@ mod tests {
         clean_code(&mut code);
         assert_eq!(code, "gatto_felice_2");
         assert!(matrix_engine::stickers::valid_shortcode(&code));
+    }
+
+    fn with_codes(id: &str, codes: &[&str]) -> StickerPack {
+        StickerPack { stickers: codes.iter().map(|c| Sticker { shortcode: (*c).into(), ..sticker(0) }).collect(), ..pack(id) }
+    }
+
+    fn draw_editor(ctx: &egui::Context, panel: &mut Panel, events: Vec<egui::Event>) -> egui::FullOutput {
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| editor(ui.ctx(), panel, &t));
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn the_name_offered_is_the_first_free_sticker_number_even_with_gaps() {
+        let codes = |v: &[&str]| v.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
+        assert_eq!(next_code(&[]), "sticker1");
+        assert_eq!(next_code(&codes(&["sticker1", "sticker2"])), "sticker3");
+        assert_eq!(next_code(&codes(&["sticker1", "sticker3", "sticker", "s2"])), "sticker2");
+        assert_eq!(next_code(&codes(&["sticker2"])), "sticker1");
+        assert!(matrix_engine::stickers::valid_shortcode(&next_code(&[])));
+    }
+
+    #[test]
+    fn the_name_follows_the_pack_until_the_user_types_one() {
+        let ctx = crate::icons::test_context();
+        let mut panel = Panel::default();
+        panel.packs = Some(Ok(vec![with_codes("a", &["sticker1"]), with_codes("b", &[])]));
+        panel.add_rgba(8, 8, vec![255; 8 * 8 * 4]);
+        draw_editor(&ctx, &mut panel, Vec::new());
+        assert_eq!(panel.editor.as_ref().unwrap().code, "sticker2", "opens on the first pack");
+        panel.editor.as_mut().unwrap().pack = Some("b".into());
+        draw_editor(&ctx, &mut panel, Vec::new());
+        assert_eq!(panel.editor.as_ref().unwrap().code, "sticker1", "the other pack, the other first free name");
+        // Typed by the user: the pack no longer changes it, and a name the pack holds is refused.
+        let e = panel.editor.as_mut().unwrap();
+        (e.edited, e.code, e.pack) = (true, "gatto".into(), Some("a".into()));
+        draw_editor(&ctx, &mut panel, Vec::new());
+        assert_eq!(panel.editor.as_ref().unwrap().code, "gatto");
+        panel.editor.as_mut().unwrap().code = "sticker1".into();
+        draw_editor(&ctx, &mut panel, Vec::new());
+        assert!(!free(&["sticker1".to_owned()], &panel.editor.as_ref().unwrap().code));
+    }
+
+    #[test]
+    fn the_name_field_opens_focused_with_all_its_text_selected() {
+        let ctx = crate::icons::test_context();
+        let mut panel = Panel::default();
+        panel.packs = Some(Ok(vec![with_codes("a", &["sticker1"])]));
+        panel.add_rgba(8, 8, vec![255; 8 * 8 * 4]);
+        for _ in 0..2 {
+            draw_editor(&ctx, &mut panel, Vec::new());
+        }
+        let id = egui::Id::new("sticker-name");
+        assert!(ctx.memory(|m| m.has_focus(id)));
+        let range = egui::TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range()).expect("a selection");
+        assert_eq!((range.sorted_cursors()[0].index.0, range.sorted_cursors()[1].index.0), (0, "sticker2".len()));
+    }
+
+    #[test]
+    fn saving_uses_the_name_as_it_is_and_the_offered_one_when_untouched() {
+        fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(s) if s.galley.text() == label => Some(s.visual_bounding_rect().center()),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, label)),
+                _ => None,
+            }
+        }
+        let ctx = crate::icons::test_context();
+        for typed in [None, Some("gatto")] {
+            let mut panel = Panel::default();
+            panel.packs = Some(Ok(vec![with_codes("a", &["sticker1", "gatto_2"])]));
+            panel.add_rgba(8, 8, vec![255; 8 * 8 * 4]);
+            draw_editor(&ctx, &mut panel, Vec::new());
+            if let Some(name) = typed {
+                let e = panel.editor.as_mut().unwrap();
+                (e.code, e.edited) = (name.into(), true);
+            }
+            let out = draw_editor(&ctx, &mut panel, Vec::new());
+            let pos = out.shapes.iter().find_map(|c| find(&c.shape, i18n::t("Save"))).expect("Save button drawn");
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)], Vec::new()] {
+                draw_editor(&ctx, &mut panel, events);
+            }
+            let [PackEdit::Add { pack, shortcode, .. }] = panel.edits.as_slice() else { panic!("expected one Add, got {} edits", panel.edits.len()) };
+            assert_eq!((pack.as_deref(), shortcode.as_str()), (Some("a"), typed.unwrap_or("sticker2")));
+            assert!(panel.editor.is_none() && panel.busy);
+        }
     }
 }

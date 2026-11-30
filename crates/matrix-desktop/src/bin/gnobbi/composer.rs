@@ -102,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             let a = crate::attach::card(ui, pending, t, stickers.is_some());
             if a.sticker && let Some((panel, _)) = stickers.as_mut() && let Some(item) = pending.items.first() {
                 // A picture (pasted, picked, or a Memoji from the iOS keyboard) can become a sticker instead of a message.
-                panel.add_picture(&item.data, &std::path::Path::new(&item.name).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                panel.add_picture(&item.data);
                 attach_acts.clear = true;
             }
             attach_acts.add |= a.add;
