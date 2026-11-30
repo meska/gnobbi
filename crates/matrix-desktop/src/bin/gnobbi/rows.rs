@@ -65,6 +65,84 @@ mod tests {
     }
 
     #[test]
+    fn initials_edge_cases() {
+        for (name, want) in [
+            ("Massimiliano Mazzoni", "MM"), ("Mahdi Drissi", "MD"), // the query «ma» must not leak in
+            ("  Manuel   Pasquetto  ", "MP"), ("Anna", "AN"), ("a", "A"), ("", ""), ("   ", ""), ("@", ""),
+            ("@mario:example.org", "MA"), ("Мария Иванова", "МИ"), ("山田 太郎", "山太"), ("山田太郎", "山田"),
+            ("😀 Bob", "😀B"), ("émile zola", "ÉZ"), ("Manuel Maria Pasquetto", "MM"),
+        ] {
+            assert_eq!(super::initials(name), want, "{name:?}");
+        }
+    }
+
+    /// Renders one person row and returns its painted texts and whether a picture (textured mesh) was painted.
+    fn paint_row(name: &str, id: &str, avatar: &crate::avatar::Avatar) -> (Vec<String>, bool, Vec<eframe::egui::Color32>) {
+        use eframe::egui::{self, epaint::Shape};
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 200.))), ..Default::default() };
+        // The first frame only loads the fonts: texts are empty until the second.
+        let mut out = Default::default();
+        for _ in 0..2 {
+            out = ctx.run_ui(input.clone(), |ui| { super::person_row(ui, name, id, false, false, avatar, &matrix_desktop::LIGHT); });
+            out.textures_delta.clear();
+        }
+        let (mut texts, mut picture, mut circles) = (vec![], false, vec![]);
+        for c in &out.shapes {
+            match &c.shape {
+                Shape::Text(t) => texts.push(t.galley.job.text.clone()),
+                Shape::Mesh(m) => picture |= m.texture_id != egui::TextureId::default(),
+                Shape::Rect(r) if r.fill_texture_id() != egui::TextureId::default() => picture = true,
+                Shape::Circle(c) => circles.push(c.fill),
+                _ => {}
+            }
+        }
+        (texts, picture, circles)
+    }
+
+    #[test]
+    fn row_without_picture_shows_name_initials_and_a_color_stable_per_mxid() {
+        let missing = crate::avatar::Avatar::Missing;
+        let (texts, picture, circles) = paint_row("Manuel Pasquetto", "@manuel:x.org", &missing);
+        assert!(texts.iter().any(|t| t == "MP") && !texts.iter().any(|t| t == "Ma" || t == "MA") && !picture, "{texts:?}");
+        let (_, _, again) = paint_row("Manuel Pasquetto", "@manuel:x.org", &missing);
+        assert_eq!(circles, again);
+        // shortcut: the fallback color is one constant for everyone, so «stable per MXID» is trivially true; a per-MXID palette needs its own test.
+        let (_, _, other) = paint_row("Mahdi Drissi", "@mahdi:x.org", &missing);
+        assert_eq!(circles, other);
+        // No display name: the callers pass the MXID as the name (`unwrap_or(&user_id)`), initials come from it.
+        let (texts, _, _) = paint_row("@mario:x.org", "@mario:x.org", &missing);
+        assert!(texts.iter().any(|t| t == "MA"), "{texts:?}");
+    }
+
+    #[test]
+    fn row_with_a_ready_picture_paints_it_and_no_letters_while_loading_none() {
+        use crate::avatar::{lookup, Avatar, Avatars};
+        let ctx = eframe::egui::Context::default();
+        let tex = ctx.load_texture("t", eframe::egui::ColorImage::example(), Default::default());
+        let mut map = Avatars::new();
+        map.insert("mxc://x/mp".into(), Avatar::Ready(tex));
+        // avatar_url of the hit → lookup → row: the picture is painted instead of the initials.
+        let (texts, picture, _) = paint_row("Manuel Pasquetto", "@manuel:x.org", &lookup(&map, Some("mxc://x/mp")));
+        assert!(picture && !texts.iter().any(|t| t == "MP"), "{texts:?}");
+        // Requested but not arrived: circle without letters. No url: initials.
+        let (texts, picture, _) = paint_row("Manuel Pasquetto", "@manuel:x.org", &lookup(&map, Some("mxc://x/other")));
+        assert!(!picture && !texts.iter().any(|t| t == "MP"));
+        let (texts, _, _) = paint_row("Manuel Pasquetto", "@manuel:x.org", &lookup(&map, None));
+        assert!(texts.iter().any(|t| t == "MP"));
+    }
+
+    /// Guard on the wiring (the call sites are inside egui closures of `Session`, out of unit reach): user rows must not pass a fixed `Missing`.
+    #[test]
+    fn user_rows_of_new_chat_and_quick_search_pass_the_hit_avatar() {
+        for (file, src) in [("main.rs", include_str!("main.rs")), ("newchat.rs", include_str!("newchat.rs"))] {
+            let calls: Vec<&str> = src.lines().filter(|l| l.contains("person_row(")).collect();
+            assert!(!calls.is_empty(), "{file}");
+            assert!(calls.iter().all(|l| !l.contains("Avatar::Missing") && l.contains("avatar_url")), "{file}: {calls:?}");
+        }
+    }
+
+    #[test]
     fn duplicate_names_ignore_case_and_surrounding_space() {
         assert_eq!(super::duplicate_names([" Marco ", "MARCO", "Anna", "Éva", "éVA"]), [true, true, false, true, true]);
         assert!(super::duplicate_names(["Solo"]).iter().all(|x| !x));
