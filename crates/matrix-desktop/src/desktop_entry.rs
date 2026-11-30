@@ -443,13 +443,14 @@ pub mod detect {
         }
     }
 
-    /// Offer installation only for Missing/Stale, with a graphical session, no opt-out and no
-    /// external AppImage manager.
+    /// The app is in no menu (no external manager, no valid own or system entry); Stale counts, the button repairs it.
+    pub fn needs_menu_entry(env: &Env) -> bool {
+        !managed_externally(env) && matches!(entry_status(env), EntryStatus::Missing | EntryStatus::Stale)
+    }
+
+    /// Offer installation only when `needs_menu_entry`, with a graphical session and no opt-out.
     pub fn should_prompt(env: &Env, dont_ask_again: bool) -> bool {
-        !dont_ask_again
-            && !managed_externally(env)
-            && env.graphical
-            && matches!(entry_status(env), EntryStatus::Missing | EntryStatus::Stale)
+        !dont_ask_again && env.graphical && needs_menu_entry(env)
     }
 
     #[cfg(test)]
@@ -541,6 +542,21 @@ pub mod detect {
             remove_own_entry(&env);
             assert!(!root.join(format!("home/.local/share/applications/{APP_ID}.desktop")).exists());
             assert!(theirs.exists());
+        }
+
+        #[test]
+        fn needs_menu_entry_only_when_in_no_menu() {
+            let (mut env, root) = setup("needs");
+            assert!(needs_menu_entry(&env));
+            install(&env, env.exec.as_deref().unwrap());
+            assert!(!needs_menu_entry(&env));
+            fs::remove_file(root.join(format!("home/.local/share/applications/{APP_ID}.desktop"))).unwrap();
+            env.appimage = env.exec.clone();
+            let app = env.appimage.clone().unwrap();
+            manager_entry(&root, &env, &app);
+            assert!(!needs_menu_entry(&env));
+            env.desktop_integration = true;
+            assert!(!needs_menu_entry(&env));
         }
 
         #[test]

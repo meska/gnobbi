@@ -186,11 +186,25 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     }
                     #[cfg(target_os = "linux")]
                     {
+                        use matrix_desktop::desktop_entry::detect::{Env, needs_menu_entry};
                         let id = egui::Id::new("desktop-entry-result");
-                        if ui.button(tr("Add to menu")).clicked() {
+                        // Filesystem read once, redone after a click, not every frame.
+                        let need_id = egui::Id::new("desktop-entry-needed");
+                        let needed = match ui.ctx().data(|data| data.get_temp::<bool>(need_id)) {
+                            Some(v) => v,
+                            None => {
+                                let v = needs_menu_entry(&Env::from_process());
+                                ui.ctx().data_mut(|data| data.insert_temp(need_id, v));
+                                v
+                            }
+                        };
+                        if needed && ui.button(tr("Add to menu")).clicked() {
                             let installed = crate::desktop_entry::install(p.icon).is_ok();
                             let opted_in = installed && (!p.desktop_entry_dont_ask || dirs.is_some_and(|d| Preferences::update(d, |saved| saved.desktop_entry_dont_ask = false).is_ok()));
-                            ui.ctx().data_mut(|data| data.insert_temp(id, opted_in));
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(id, opted_in);
+                                data.insert_temp(need_id, needs_menu_entry(&Env::from_process()));
+                            });
                             if opted_in && p.desktop_entry_dont_ask {
                                 p.desktop_entry_dont_ask = false;
                                 changed = true;
