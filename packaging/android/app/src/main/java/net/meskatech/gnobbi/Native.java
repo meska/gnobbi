@@ -31,6 +31,8 @@ final class Native {
 
     private static native void nativeOnToken(String token);
 
+    private static native void nativeOnUnifiedEndpoint(String endpoint);
+
     private static native void nativeOnOpen(String account, String room);
 
     private static native boolean nativeIsRoomVisible(String account, String room);
@@ -73,6 +75,16 @@ final class Native {
             nativeOnToken(token);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "token not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** A UnifiedPush endpoint (first one and every change): the engine finds the distributor's gateway and registers the pusher. */
+    static void onUnifiedEndpoint(String endpoint) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnUnifiedEndpoint(endpoint);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "endpoint not delivered to the engine: native side unavailable");
         }
     }
 

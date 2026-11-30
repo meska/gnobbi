@@ -1,4 +1,4 @@
-//! Matrix pusher for the push gateway (Sygnal; APNs and FCM): every signed-in account registers the same device token on its own homeserver.
+//! Matrix pusher for the push gateway (Sygnal for APNs and FCM; the distributor's own Matrix gateway for UnifiedPush): every signed-in account registers the same device token on its own homeserver.
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::push::{Pusher, PusherIds, PusherInit, PusherKind};
 use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
@@ -16,13 +16,16 @@ pub use crate::android_vault::{context_ready, init_context};
 
 pub const APP_ID_IOS: &str = "net.meskatech.gnobbi";
 pub const APP_ID_ANDROID: &str = "net.meskatech.gnobbi.android";
+pub const APP_ID_UNIFIED: &str = "net.meskatech.gnobbi.up";
 const GATEWAY: &str = "https://sygnal.gnobbi.chat/_matrix/push/v1/notify";
 
-/// Which push service delivers to this device; it picks the Sygnal app id and the payload shape.
+/// Which push service delivers to this device; it picks the app id and the payload shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PushPlatform {
     Apns,
     Fcm,
+    /// Android `direct` build: the token is the distributor's endpoint and `PushSettings::gateway` its Matrix gateway (no Sygnal).
+    UnifiedPush,
 }
 
 impl PushPlatform {
@@ -30,6 +33,7 @@ impl PushPlatform {
         match self {
             Self::Apns => APP_ID_IOS,
             Self::Fcm => APP_ID_ANDROID,
+            Self::UnifiedPush => APP_ID_UNIFIED,
         }
     }
 }
@@ -44,6 +48,8 @@ pub struct PushSettings {
     pub body: String,
     /// The app's Notifications switch: off removes the pusher from the homeserver, on registers it again.
     pub enabled: bool,
+    /// UnifiedPush only: the push gateway the distributor's server speaks (https, from the discovery); never a default.
+    pub gateway: Option<String>,
 }
 
 static SETTINGS: OnceLock<watch::Sender<Option<PushSettings>>> = OnceLock::new();
@@ -121,7 +127,9 @@ pub fn read_live(account: &str, room: &str, event: &str, budget: Duration) -> Op
 /// Pure: the pusher Sygnal turns into a visible APNs alert (`default_payload` is merged under room_id/event_id).
 /// `worker` is the store's account id (folder `account-<worker>`, Keychain item, second part of the click key).
 pub fn pusher(s: &PushSettings, device_name: &str, tag: &AccountTag, worker: AccountId) -> Pusher {
-    let mut data = HttpPusherData::new(GATEWAY.to_owned());
+    // UnifiedPush without a gateway never gets here (keep_registered skips it): no Sygnal fallback, Sygnal cannot deliver to an endpoint.
+    let url = if s.platform == PushPlatform::UnifiedPush { s.gateway.clone().unwrap_or_default() } else { GATEWAY.to_owned() };
+    let mut data = HttpPusherData::new(url);
     data.format = Some(PushFormat::EventIdOnly);
     let account = account_of(tag, worker);
     let payload = match s.platform {
@@ -129,7 +137,7 @@ pub fn pusher(s: &PushSettings, device_name: &str, tag: &AccountTag, worker: Acc
             "aps": { "alert": { "title": "Gnobbi", "body": s.body }, "sound": "default", "mutable-content": 1 },
             "gnobbi_account": account,
         }),
-        PushPlatform::Fcm => json!({ "gnobbi_account": account }),
+        PushPlatform::Fcm | PushPlatform::UnifiedPush => json!({ "gnobbi_account": account }),
     };
     data.data.insert("default_payload".into(), payload);
     PusherInit {
@@ -154,7 +162,7 @@ pub(crate) async fn keep_registered(client: Client, device_name: &'static str, r
     // The previous process may have registered another token (Android rotates it while the app is dead).
     let mut registered: Option<PusherIds> = load_registered(&root);
     loop {
-        let current = rx.borrow_and_update().clone();
+        let current = rx.borrow_and_update().clone().filter(|s| s.platform != PushPlatform::UnifiedPush || s.gateway.is_some());
         let tag = tag_rx.borrow_and_update().get(&root).cloned();
         let retry = match current.zip(tag) {
             // No saved pushkey (build that never wrote the file, failed save): remove the current ids anyway, deleting a missing pusher is a server no-op.
@@ -252,7 +260,7 @@ mod tests {
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn settings() -> PushSettings {
-        PushSettings { platform: PushPlatform::Apns, token: "ab12".into(), lang: "it".into(), body: "Nuovo messaggio".into(), enabled: true }
+        PushSettings { platform: PushPlatform::Apns, token: "ab12".into(), lang: "it".into(), body: "Nuovo messaggio".into(), enabled: true, gateway: None }
     }
 
     fn tag() -> AccountTag {
@@ -295,8 +303,25 @@ mod tests {
     }
 
     #[test]
+    fn unifiedpush_pusher_json_names_the_distributors_gateway_and_the_endpoint() {
+        let s = PushSettings { platform: PushPlatform::UnifiedPush, token: "https://ntfy.example/upABC?x=1".into(), gateway: Some("https://ntfy.example/_matrix/push/v1/notify".into()), ..settings() };
+        let body = serde_json::to_value(pusher(&s, "Gnobbi (Android)", &tag(), AccountId::new(7))).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "pushkey": "https://ntfy.example/upABC?x=1", "app_id": "net.meskatech.gnobbi.up", "app_display_name": "Gnobbi",
+                "kind": "http", "lang": "it", "device_display_name": "Gnobbi (Android)",
+                "data": {
+                    "url": "https://ntfy.example/_matrix/push/v1/notify", "format": "event_id_only",
+                    "default_payload": { "gnobbi_account": "3:7:accounts/3" }
+                }
+            })
+        );
+    }
+
+    #[test]
     fn removal_uses_the_registered_app_id() {
-        for (platform, app_id) in [(PushPlatform::Apns, APP_ID_IOS), (PushPlatform::Fcm, APP_ID_ANDROID)] {
+        for (platform, app_id) in [(PushPlatform::Apns, APP_ID_IOS), (PushPlatform::Fcm, APP_ID_ANDROID), (PushPlatform::UnifiedPush, APP_ID_UNIFIED)] {
             let s = PushSettings { platform, ..settings() };
             let registered = serde_json::to_value(pusher(&s, "d", &tag(), AccountId::new(1))).unwrap();
             let ids = serde_json::to_value(ids_of(&s)).unwrap();
@@ -422,6 +447,35 @@ mod tests {
         set(Some(on));
         tokio::time::sleep(Duration::from_millis(800)).await;
         assert_eq!(count("\"kind\":\"http\""), 2);
+        run.abort();
+        set(None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// UnifiedPush: nothing is registered until the discovery has found the gateway; then the pusher carries the endpoint and the gateway,
+    /// and a previous FCM pusher of this store is removed.
+    #[tokio::test]
+    async fn unifiedpush_registers_only_with_a_gateway_and_replaces_the_fcm_pusher() {
+        let _turn = LOCK.lock().await;
+        let root = std::env::temp_dir().join(format!("gnobbi-push-up-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        save_registered(&root, &ids_of(&PushSettings { platform: PushPlatform::Fcm, token: "token-A".into(), ..settings() }));
+        let (url, log) = mock_homeserver().await;
+        let client = Client::builder().homeserver_url(&url).build().await.unwrap();
+        client.matrix_auth().login_username("@a:t", "x").send().await.unwrap();
+        let up = PushSettings { platform: PushPlatform::UnifiedPush, token: "https://ntfy.example/upX".into(), ..settings() };
+        set(Some(up.clone()));
+        set_account(root.clone(), tag());
+        let run = tokio::spawn(keep_registered(client, "Gnobbi (Android)", Some(root.clone()), AccountId::new(1)));
+        let sets = || log.lock().unwrap().iter().filter(|l| l.contains("/pushers/set")).cloned().collect::<Vec<String>>();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(sets().is_empty(), "no gateway, no pusher: {:?}", sets());
+        set(Some(PushSettings { gateway: Some("https://ntfy.example/_matrix/push/v1/notify".into()), ..up }));
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let sets = sets();
+        assert_eq!(sets.len(), 2, "{sets:?}");
+        assert!(sets[0].contains("token-A") && sets[0].contains("\"kind\":null"), "{sets:?}");
+        assert!(sets[1].contains("https://ntfy.example/upX") && sets[1].contains(APP_ID_UNIFIED) && sets[1].contains("\"url\":\"https://ntfy.example/_matrix/push/v1/notify\""), "{sets:?}");
         run.abort();
         set(None);
         std::fs::remove_dir_all(&root).ok();

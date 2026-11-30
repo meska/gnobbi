@@ -75,8 +75,20 @@ public class MainActivity extends NativeActivity {
         });
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         ime.requestFocus();
-        fetchToken();
+        if (!PushProvider.start(this)) fetchToken();
         if (state == null) deliverTap(getIntent()); // a recreated activity must not reopen the room
+    }
+
+    /** Called by the engine over JNI: the Push choice, see PushProvider.providers; empty in the Play build. */
+    public String pushProviders() {
+        return PushProvider.providers(this);
+    }
+
+    /** Called by the engine over JNI: the user picked a provider; empty id is Google (FCM). */
+    public void pushSelect(String id) {
+        runOnUiThread(() -> {
+            if (!PushProvider.select(this, id)) fetchToken();
+        });
     }
 
     /** onNewToken fires only on rotation: after a process restart the engine needs the current token from here. */

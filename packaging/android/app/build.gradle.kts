@@ -57,6 +57,8 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.core:core:1.13.1") // FileProvider for «Share»
+    // UnifiedPush (distributors such as ntfy) only in the GitHub APK: the Play build keeps FCM alone.
+    "directImplementation"("org.unifiedpush.android:connector:3.3.6")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test:core:1.6.1")

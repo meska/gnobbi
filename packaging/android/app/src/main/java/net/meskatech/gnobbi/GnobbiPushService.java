@@ -1,5 +1,6 @@
 package net.meskatech.gnobbi;
 
+import android.content.Context;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
@@ -16,8 +17,12 @@ public final class GnobbiPushService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(RemoteMessage message) {
-        PushPayload p = PushPayload.parse(message.getData());
+        deliver(this, PushPayload.parse(message.getData()));
+    }
+
+    /** What every push service does with a parsed push (FCM here, UnifiedPush in the direct build). */
+    static void deliver(Context ctx, PushPayload p) {
         if (p == null || roomOnScreen(MainActivity.resumed, Native.isRoomVisible(p.account, p.roomId))) return;
-        Notifier.show(this, p, false, Native.alert(this, p));
+        Notifier.show(ctx, p, false, Native.alert(ctx, p));
     }
 }

@@ -17,7 +17,19 @@ pub fn token_class(bytes: &[u8]) -> String {
     format!("{} bytes, {} chars, {}", bytes.len(), hex.len(), if ok { "lowercase hex" } else { "NOT lowercase hex" })
 }
 
-static TOKEN: Mutex<Option<String>> = Mutex::new(None);
+/// What the OS push service gave: the pushkey, which service it comes from and, for UnifiedPush, the gateway the discovery found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Registration {
+    platform: PushPlatform,
+    token: String,
+    gateway: Option<String>,
+}
+
+fn native_platform() -> PushPlatform {
+    if cfg!(target_os = "ios") { PushPlatform::Apns } else { PushPlatform::Fcm }
+}
+
+static TOKEN: Mutex<Option<Registration>> = Mutex::new(None);
 /// The Notifications switch; off until `init` has read it, so a launch never registers and then removes.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static DIRS: Mutex<Option<AppDirs>> = Mutex::new(None);
@@ -25,23 +37,101 @@ static DIRS: Mutex<Option<AppDirs>> = Mutex::new(None);
 /// Token (from the OS push service or from settings.json) + current language -> every account worker.
 /// The engine keeps the last value in a watch, so a token that arrives before any worker exists is not lost.
 fn publish() {
-    let token = TOKEN.lock().ok().and_then(|t| t.clone());
-    let platform = if cfg!(target_os = "ios") { PushPlatform::Apns } else { PushPlatform::Fcm };
-    set(token.map(|token| PushSettings { platform, token, lang: crate::i18n::current().to_owned(), body: crate::i18n::t("New message").to_owned(), enabled: ENABLED.load(Ordering::Relaxed) }));
+    let reg = TOKEN.lock().ok().and_then(|t| t.clone());
+    set(reg.map(|Registration { platform, token, gateway }| PushSettings { platform, token, gateway, lang: crate::i18n::current().to_owned(), body: crate::i18n::t("New message").to_owned(), enabled: ENABLED.load(Ordering::Relaxed) }));
 }
 
-fn save(dirs: &AppDirs, token: &str) {
-    let _ = crate::preferences::update_settings(dirs, |m| { m.insert("push_token".into(), token.into()); });
+fn save(dirs: &AppDirs, reg: &Registration) {
+    let _ = crate::preferences::update_settings(dirs, |m| {
+        m.insert("push_token".into(), reg.token.as_str().into());
+        match &reg.gateway {
+            Some(gateway) => { m.insert("push_gateway".into(), gateway.as_str().into()); }
+            None => { m.remove("push_gateway"); }
+        }
+    });
 }
 
-/// A new token (iOS: APNs; Android: first FCM token and every `onNewToken`). Callable before `init`: the token is kept and persisted then.
-pub fn received(token: String) {
-    if TOKEN.lock().map(|mut t| t.replace(token.clone()).as_ref() != Some(&token)).unwrap_or(false) {
+/// Callable before `init`: the registration is kept and persisted then.
+fn adopt(reg: Registration) {
+    if TOKEN.lock().map(|mut t| t.replace(reg.clone()).as_ref() != Some(&reg)).unwrap_or(false) {
         if let Some(dirs) = DIRS.lock().ok().and_then(|d| d.clone()) {
-            save(&dirs, &token);
+            save(&dirs, &reg);
         }
         publish();
     }
+}
+
+/// A new token (iOS: APNs; Android: first FCM token and every `onNewToken`).
+pub fn received(token: String) {
+    adopt(Registration { platform: native_platform(), token, gateway: None });
+}
+
+/// UnifiedPush discovery: the gateway of the distributor's push server is the same host with the Matrix path, https only; the answer must be
+/// exactly `{"unifiedpush":{"gateway":"matrix"}}`. Nothing else is trusted: no fallback gateway.
+pub fn gateway_url(endpoint: &str) -> Option<String> {
+    let mut url = url::Url::parse(endpoint).ok()?;
+    if url.scheme() != "https" || url.host().is_none() {
+        return None;
+    }
+    url.set_path("/_matrix/push/v1/notify");
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = (url.set_username(""), url.set_password(None));
+    Some(url.into())
+}
+
+fn is_matrix_gateway(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v == serde_json::json!({"unifiedpush": {"gateway": "matrix"}}))
+}
+
+/// Set while the last discovery failed: the Push row shows one line.
+static DISCOVERY_FAILED: AtomicBool = AtomicBool::new(false);
+
+pub fn discovery_failed() -> bool {
+    DISCOVERY_FAILED.load(Ordering::Relaxed)
+}
+
+async fn discover(endpoint: &str) -> Option<String> {
+    let gateway = gateway_url(endpoint)?;
+    // No redirects: a gateway that sends us to another host (or to http) is not the one the endpoint named.
+    let client = crate::http::client_builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build().ok()?;
+    let answer = client.get(&gateway).send().await.ok()?.error_for_status().ok()?;
+    // shortcut: the body is read whole; the server is the distributor the user picked. Upgrade if discovery ever runs against unknown hosts.
+    is_matrix_gateway(&answer.bytes().await.ok()?).then_some(gateway)
+}
+
+/// The «Push» choice as `MainActivity.pushProviders` answers it: one line per option, `id<TAB>label` (empty id: Google), the chosen one starts with `*`.
+/// Nothing (Play build, no distributor installed) is no row at all.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Providers {
+    pub current: usize,
+    /// `(id, label)`.
+    pub items: Vec<(String, String)>,
+}
+
+pub fn parse_providers(wire: &str) -> Providers {
+    let mut out = Providers::default();
+    for line in wire.lines() {
+        let (chosen, line) = line.strip_prefix('*').map_or((false, line), |l| (true, l));
+        let Some((id, label)) = line.split_once('\t') else { continue };
+        if chosen {
+            out.current = out.items.len();
+        }
+        out.items.push((id.to_owned(), label.to_owned()));
+    }
+    out
+}
+
+/// Android `direct`: the distributor gave a new endpoint (`UnifiedPushService.onNewEndpoint`). The pusher waits for the discovery.
+pub fn received_unified(endpoint: String) {
+    let _ = std::thread::Builder::new().name("up-discovery".into()).spawn(move || {
+        let gateway = tokio::runtime::Builder::new_current_thread().enable_all().build().ok().and_then(|rt| rt.block_on(discover(&endpoint)));
+        DISCOVERY_FAILED.store(gateway.is_none(), Ordering::Relaxed);
+        match gateway {
+            Some(gateway) => adopt(Registration { platform: PushPlatform::UnifiedPush, token: endpoint, gateway: Some(gateway) }),
+            None => matrix_domain::qeprintln!("Gnobbi: UnifiedPush gateway discovery failed"),
+        }
+    });
 }
 
 /// The Notifications switch changed (off: pushers removed, on: registered again). Cheap: call it every frame.
@@ -77,8 +167,14 @@ pub fn init(dirs: &AppDirs) {
     *DIRS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dirs.clone());
     let fresh = TOKEN.lock().ok().and_then(|t| t.clone());
     match fresh {
-        Some(token) => save(dirs, &token),
-        None => *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = crate::preferences::read_settings(dirs).get("push_token").and_then(|v| v.as_str()).map(str::to_owned),
+        Some(reg) => save(dirs, &reg),
+        None => {
+            let saved = crate::preferences::read_settings(dirs);
+            let text = |k: &str| saved.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+            let gateway = text("push_gateway");
+            let platform = if gateway.is_some() { PushPlatform::UnifiedPush } else { native_platform() };
+            *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = text("push_token").map(|token| Registration { platform, token, gateway });
+        }
     }
     ENABLED.store(crate::preferences::read_settings(dirs).get("notifications").and_then(|v| v.as_bool()).unwrap_or(false), Ordering::Relaxed);
     crate::i18n::on_change(|_| publish());
@@ -188,6 +284,17 @@ mod android {
         .resolve::<LogErrorAndDefault>()
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnUnifiedEndpoint<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, endpoint: JString<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            let endpoint = text(env, &endpoint)?;
+            matrix_domain::qeprintln!("Gnobbi: UnifiedPush endpoint received ({} chars)", endpoint.len());
+            super::received_unified(endpoint);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
     /// True when the user is reading that room in a focused window: the FCM service then posts nothing.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeIsRoomVisible<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>) -> jni::sys::jboolean {
@@ -271,7 +378,7 @@ mod tests {
     fn token_received_before_init_is_published_then_persisted_and_beats_the_saved_one() {
         let dirs = AppDirs { config: std::env::temp_dir().join(format!("gnobbi-push-{}", std::process::id())), data: Default::default(), cache: Default::default() };
         std::fs::create_dir_all(&dirs.config).unwrap();
-        save(&dirs, "old-saved-token");
+        save(&dirs, &Registration { platform: PushPlatform::Fcm, token: "old-saved-token".into(), gateway: None });
         received("fcm-fake-token".into());
         let now = matrix_engine::push::current().expect("published without any worker or dirs");
         assert_eq!((now.platform, now.token.as_str()), (PushPlatform::Fcm, "fcm-fake-token"));
@@ -286,6 +393,32 @@ mod tests {
         set_enabled(false);
         assert!(!matrix_engine::push::current().unwrap().enabled);
         let _ = std::fs::remove_dir_all(&dirs.config);
+    }
+
+    #[test]
+    fn unifiedpush_gateway_is_the_endpoints_host_with_the_matrix_path_and_https_only() {
+        assert_eq!(gateway_url("https://ntfy.example/upAbC123?up=1#x").as_deref(), Some("https://ntfy.example/_matrix/push/v1/notify"));
+        assert_eq!(gateway_url("https://u:p@push.example:8443/a/b").as_deref(), Some("https://push.example:8443/_matrix/push/v1/notify"));
+        for bad in ["http://ntfy.example/upAbC", "ftp://ntfy.example/x", "ntfy.example/x", "https://", ""] {
+            assert_eq!(gateway_url(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_exact_matrix_answer_is_a_gateway() {
+        assert!(is_matrix_gateway(br#"{"unifiedpush":{"gateway":"matrix"}}"#));
+        assert!(is_matrix_gateway(b" { \"unifiedpush\" : { \"gateway\" : \"matrix\" } } "));
+        for bad in [&b""[..], b"{}", b"not json", br#"{"unifiedpush":{"gateway":"other"}}"#, br#"{"unifiedpush":{}}"#, br#"{"unifiedpush":{"gateway":"matrix"},"x":1}"#, br#"["matrix"]"#] {
+            assert!(!is_matrix_gateway(bad), "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn providers_wire_has_the_chosen_row_marked() {
+        assert_eq!(parse_providers(""), Providers::default());
+        let p = parse_providers("\tGoogle\n*org.unifiedpush.distributor.ntfy\tntfy\nnet.x.y\tNextPush\nbroken line");
+        assert_eq!((p.current, p.items.len()), (1, 3));
+        assert_eq!(p.items[1], ("org.unifiedpush.distributor.ntfy".into(), "ntfy".into()));
     }
 
     #[test]

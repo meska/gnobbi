@@ -50,6 +50,7 @@ mod message_hits;
 mod metrics;
 mod mobile;
 mod network;
+mod push_choice;
 mod newchat;
 mod place;
 mod live_location;

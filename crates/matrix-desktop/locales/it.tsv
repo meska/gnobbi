@@ -897,3 +897,4 @@ message	Unpin	Sgancia
 	Join requests ({n})	Richieste di ingresso ({n})
 room_access	On request	Su richiesta
 room_access	Invite only	Solo su invito
+	Push not available	Push non disponibile

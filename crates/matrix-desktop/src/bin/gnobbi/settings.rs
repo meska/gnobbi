@@ -172,6 +172,19 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= auto_download(ui, &mut p.auto_download);
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
+                    let push = crate::push_choice::providers();
+                    if let Some((_, shown)) = push.items.get(push.current) {
+                        choice(ui, tr("Push"), shown, |ui| {
+                            for (i, (id, label)) in push.items.iter().enumerate() {
+                                if ui.selectable_label(i == push.current, label).clicked() {
+                                    crate::push_choice::select(id);
+                                }
+                            }
+                        });
+                        if matrix_desktop::push::discovery_failed() {
+                            ui.label(tr("Push not available"));
+                        }
+                    }
                     // iOS has no tray (nor other desktop-only system rows): no System section.
                     #[cfg(not(target_os = "ios"))]
                     if !crate::wayland_session() {
