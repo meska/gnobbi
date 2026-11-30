@@ -875,3 +875,4 @@ message	Unpin	Sgancia
 	Document	Documento
 	Live location not started	Posizione in tempo reale non avviata
 	Live location not stopped	Posizione in tempo reale non interrotta
+	Send ({n})	Invia ({n})

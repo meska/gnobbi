@@ -1,1 +1,2 @@
 "NSLocationWhenInUseUsageDescription" = "Gnobbi uses your location once, only when you choose to send it in a chat.";
+"NSPhotoLibraryUsageDescription" = "Gnobbi shows your recent photos and videos so you can send them.";

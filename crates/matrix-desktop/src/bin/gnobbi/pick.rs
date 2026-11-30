@@ -65,8 +65,63 @@ pub fn start_many(ctx: &eframe::egui::Context, title: &str, media_only: bool) {
     ask_android(ctx, title, u8::from(media_only), true);
 }
 
+/// The gallery grid's chosen items (`gallery` ids) as files, answered like a picker's: through `done_many`. The preview takes
+/// up to 10, one more is exported so that it can say so.
 #[cfg(target_os = "ios")]
-mod ios;
+pub fn start_assets(ctx: &eframe::egui::Context, title: &str, ids: Vec<String>) {
+    purge_temp();
+    let (ctx, t) = (ctx.clone(), title.to_owned());
+    crate::gallery::export(ids, move |files| {
+        answer(&t, true, files);
+        ctx.request_repaint();
+    });
+}
+
+/// `MainActivity.pickUris`: the app's copies of the MediaStore items, answered through `Native.onPicked`.
+#[cfg(target_os = "android")]
+pub fn start_assets(ctx: &eframe::egui::Context, title: &str, ids: Vec<String>) {
+    use jni::{jni_sig, jni_str};
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((title.to_owned(), ctx.clone(), true));
+    let limit = UPLOAD_LIMIT.load(std::sync::atomic::Ordering::Relaxed) as i64;
+    let ids = ids.into_iter().take(crate::attach::MAX_ITEMS + 1).collect::<Vec<_>>().join("\n");
+    let res = call_activity(|env, activity| {
+        let ids = env.new_string(ids)?;
+        env.call_method(activity, jni_str!("pickUris"), jni_sig!("(Ljava/lang/String;J)Z"), &[(&ids).into(), limit.into()])?.z()
+    });
+    if !matches!(res, Some(true)) { android_done(Vec::new()); }
+}
+
+/// `MainActivity.loadGallery`: lists the recent items (asking for the permission the first time); the answer comes from `Native.onGallery*`.
+#[cfg(target_os = "android")]
+pub fn load_gallery(max: usize) {
+    use jni::{jni_sig, jni_str};
+    call_activity(|env, activity| env.call_method(activity, jni_str!("loadGallery"), jni_sig!("(I)Z"), &[(max as i32).into()])?.z());
+}
+
+/// Runs `f` with the activity on a JNI-attached thread; None when there is no activity or the call failed.
+#[cfg(target_os = "android")]
+fn call_activity<T>(f: impl FnOnce(&mut jni::Env, &jni::objects::JObject) -> Result<T, jni::errors::Error>) -> Option<T> {
+    use jni::objects::JObject;
+    let (Ok(vm_ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return None };
+    // SAFETY: as in mobile::set_bar_icons.
+    let vm = unsafe { jni::JavaVM::from_raw(vm_ctx.vm().cast()) };
+    let res = vm.attach_current_thread(|env| {
+        // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        f(env, &activity)
+    });
+    res.map_err(|e| log::warn!("gnobbi gallery: {e:?}")).ok()
+}
+
+/// Desktop has no gallery grid; the tests answer with the ids as paths.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn start_assets(_: &eframe::egui::Context, #[allow(unused)] title: &str, #[allow(unused)] ids: Vec<String>) {
+    #[cfg(test)]
+    answer(title, true, ids.into_iter().map(PathBuf::from).collect());
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) mod ios;
 
 /// A finished dialog's files go to the slot its caller reads: `done_many` for a multiple selection, `done` (the first file) otherwise.
 #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -137,6 +192,27 @@ mod jni_entry {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnPicked<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, paths: JString<'l>) {
         env.with_env(|env| -> jni::errors::Result<()> {
             super::android_done(paths.try_to_string(env)?.lines().filter(|p| !p.is_empty()).map(Into::into).collect());
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// The recent items, one per line: `video` (0 or 1), a tab, the MediaStore URI.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnGallery<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, items: JString<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            let items = items.try_to_string(env)?;
+            crate::gallery::set_items(items.lines().filter_map(|l| l.split_once('\t')).map(|(video, id)| (id.to_owned(), video == "1")).collect());
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// The JPEG thumbnail of one of them.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnGalleryThumb<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, id: JString<'l>, jpeg: jni::objects::JByteArray<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            crate::gallery::set_thumb(&id.try_to_string(env)?, env.convert_byte_array(&jpeg)?);
             Ok(())
         })
         .resolve::<LogErrorAndDefault>()

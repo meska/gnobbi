@@ -23,6 +23,10 @@ final class Native {
 
     private static native void nativeOnPicked(String paths);
 
+    private static native void nativeOnGallery(String items);
+
+    private static native void nativeOnGalleryThumb(String id, byte[] jpeg);
+
     private static native void nativeOnLocation(int status, double lat, double lon, double accuracy);
 
     private static native void nativeOnToken(String token);
@@ -89,6 +93,25 @@ final class Native {
             nativeOnPermission();
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "permission not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The recent items of the gallery grid, one `video<TAB>uri` per line. */
+    static void onGallery(String items) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnGallery(items);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "gallery not delivered to the engine: native side unavailable");
+        }
+    }
+
+    static void onGalleryThumb(String id, byte[] jpeg) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnGalleryThumb(id, jpeg);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "gallery thumbnail not delivered to the engine: native side unavailable");
         }
     }
 

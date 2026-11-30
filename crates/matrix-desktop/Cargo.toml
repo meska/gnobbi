@@ -76,16 +76,18 @@ oslog = "0.2"
 robius-file-picker = "=0.3.1"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSURL", "NSBundle", "NSProcessInfo", "NSLocale", "NSString", "NSError", "NSObject", "NSDictionary", "NSNotification", "NSOperation", "NSValue", "NSFileManager", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSURL", "NSBundle", "NSProcessInfo", "NSLocale", "NSString", "NSError", "NSObject", "NSDictionary", "NSNotification", "NSOperation", "NSValue", "NSFileManager", "NSData", "NSSortDescriptor", "block2"] }
 # Local notifications (UNUserNotificationCenter) and the microphone permission/session (AVAudioSession; cpal only opens the unit).
 objc2-user-notifications = { version = "0.3", features = ["block2"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes"] }
 block2 = "0.6"
 # One position reading (CLLocationManager) for «Location» in the attach sheet.
 objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIActivityViewController", "UIActivity", "block2", "UIApplication", "UIPopoverPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow", "UIScene", "UIWindowScene", "UIScreen", "UIDevice", "UIDocumentPickerViewController", "UIPresentationController", "objc2-uniform-type-identifiers"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIActivityViewController", "UIActivity", "block2", "UIApplication", "UIPopoverPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow", "UIScene", "UIWindowScene", "UIScreen", "UIDevice", "UIDocumentPickerViewController", "UIPresentationController", "UIImage", "objc2-uniform-type-identifiers"] }
 # PHPicker and UTType for the multiple selection (already in the tree through robius-file-picker).
 objc2-photos-ui = { version = "0.3", default-features = false, features = ["std", "PHPicker"] }
+# The recent pictures and videos of the attach popup's grid (PhotoKit).
+objc2-photos = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "PHAsset", "PHObject", "PHFetchOptions", "PHFetchResult", "PHImageManager", "PHPhotoLibrary", "PHAssetResource", "PHAssetResourceManager", "PhotosTypes"] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
 

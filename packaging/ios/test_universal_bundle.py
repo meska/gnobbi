@@ -18,15 +18,17 @@ class UniversalBundleTest(unittest.TestCase):
                 self.assertIs(info["UIRequiresFullScreen"], False)
                 self.assertIsInstance(info["UILaunchScreen"], dict)
 
-    def test_location_prompt_is_localized_in_italian_and_english(self):
+    def test_location_and_photo_prompts_are_localized_in_italian_and_english(self):
         for name in ("Info.plist", "Info-device.plist"):
             with self.subTest(name=name), (HERE / name).open("rb") as f:
                 info = plistlib.load(f)
                 self.assertTrue(info["NSLocationWhenInUseUsageDescription"])
+                self.assertTrue(info["NSPhotoLibraryUsageDescription"])
                 self.assertEqual(set(info["CFBundleLocalizations"]), {"en", "it"})
         for lang in ("en", "it"):
             text = (HERE / f"{lang}.lproj/InfoPlist.strings").read_text(encoding="utf-8")
-            self.assertRegex(text, r'^"NSLocationWhenInUseUsageDescription" = ".+";$')
+            for key in ("NSLocationWhenInUseUsageDescription", "NSPhotoLibraryUsageDescription"):
+                self.assertRegex(text, rf'(?m)^"{key}" = ".+";$')
 
     def test_extension_matches_app_families(self):
         with (HERE / "nse/Info.plist").open("rb") as f:

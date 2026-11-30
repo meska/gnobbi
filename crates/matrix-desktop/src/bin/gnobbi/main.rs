@@ -16,6 +16,7 @@ mod about;
 mod accounts;
 mod animation;
 mod attach;
+mod gallery;
 mod avatar;
 mod avatar_editor;
 mod pick;
@@ -923,6 +924,8 @@ impl eframe::App for App {
         stickers::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         mention_popup::demo(&ctx, &t);
+        #[cfg(any(debug_assertions, feature = "test-hooks"))]
+        gallery::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         forward_picker::demo(&ctx, &t);
         #[cfg(debug_assertions)]
@@ -2922,6 +2925,13 @@ pub fn android_main(app: android_activity::AndroidApp) {
     // shortcut: engine logs always on while the port is a spike; drop with the first release build.
     if std::env::var_os("RUST_LOG").is_none() {
         unsafe { std::env::set_var("RUST_LOG", "info") };
+    }
+    // Debug and test-hooks builds: an app has no environment on Android, so `files/gnobbi-env` (KEY=VALUE per line, put there with `adb shell run-as`) stands in for the GNOBBI_EGUI_* hooks.
+    #[cfg(any(debug_assertions, feature = "test-hooks"))]
+    if let Some(text) = std::env::var_os("HOME").and_then(|h| std::fs::read_to_string(std::path::Path::new(&h).join("gnobbi-env")).ok()) {
+        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            unsafe { std::env::set_var(key, value) };
+        }
     }
     let _ = ANDROID_APP.set(app);
     if let Err(e) = main() {

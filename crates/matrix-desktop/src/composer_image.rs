@@ -108,8 +108,13 @@ pub fn decode(data: &[u8]) -> Result<egui::ColorImage, ImageError> {
 
 /// An in-memory thumbnail; malformed or unsupported formats have no preview.
 pub fn thumbnail(data: &[u8]) -> Option<egui::ColorImage> {
+    thumbnail_at(data, 96)
+}
+
+/// `thumbnail` fitted in a `side` px square.
+pub fn thumbnail_at(data: &[u8], side: u32) -> Option<egui::ColorImage> {
     let image = decoded(data).ok()?;
-    let image = if image.width() > 96 || image.height() > 96 { image.thumbnail(96, 96) } else { image };
+    let image = if image.width() > side || image.height() > side { image.thumbnail(side, side) } else { image };
     let image = image.to_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize], image.as_raw(),

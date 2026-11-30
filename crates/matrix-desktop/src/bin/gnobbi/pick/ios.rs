@@ -24,7 +24,7 @@ use std::{
     },
 };
 
-type Done = Box<dyn FnOnce(Vec<PathBuf>) + Send>;
+pub(crate) type Done = Box<dyn FnOnce(Vec<PathBuf>) + Send>;
 
 // The delegate protocol and the view controller are not in objc2-photos-ui (as in robius-file-picker).
 extern_protocol!(
@@ -163,14 +163,18 @@ pub fn pick_many(media: bool, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) 
 }
 
 /// What the loads of one PHPicker answer have in common: the copies by position, how many are still coming, who to tell.
-struct Gather {
+pub(crate) struct Gather {
     files: Mutex<Vec<Option<PathBuf>>>,
     left: AtomicUsize,
     done: Mutex<Option<Done>>,
 }
 
 impl Gather {
-    fn put(&self, i: usize, file: Option<PathBuf>) {
+    pub(crate) fn new(n: usize, done: Done) -> Arc<Self> {
+        Arc::new(Self { files: Mutex::new(vec![None; n]), left: AtomicUsize::new(n), done: Mutex::new(Some(done)) })
+    }
+
+    pub(crate) fn put(&self, i: usize, file: Option<PathBuf>) {
         self.files.lock().unwrap_or_else(|e| e.into_inner())[i] = file;
         if self.left.fetch_sub(1, Ordering::AcqRel) == 1 {
             let files = std::mem::take(&mut *self.files.lock().unwrap_or_else(|e| e.into_inner()));
@@ -188,7 +192,7 @@ fn load_all(results: &NSArray<PHPickerResult>, done: Done) {
     if n == 0 {
         return done(Vec::new());
     }
-    let gather = Arc::new(Gather { files: Mutex::new(vec![None; n]), left: AtomicUsize::new(n), done: Mutex::new(Some(done)) });
+    let gather = Gather::new(n, done);
     for (i, result) in results.iter().take(n).enumerate() {
         let provider = unsafe { result.itemProvider() };
         // A Live Photo comes as its still picture.
@@ -206,14 +210,19 @@ fn load_all(results: &NSArray<PHPickerResult>, done: Done) {
 
 /// Copies (`consume`: moves) the file at `url` into a fresh temp folder, keeping its name.
 fn copy_in(url: &NSURL, consume: bool) -> Option<PathBuf> {
-    static N: AtomicUsize = AtomicUsize::new(0);
     let from = PathBuf::from(url.path()?.to_string());
-    let dir = std::env::temp_dir().join(format!("robius-file-picker-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    std::fs::create_dir_all(&dir).ok()?;
-    let to = dir.join(crate::pick::safe_name(&from.file_name()?.to_string_lossy()));
+    let to = fresh_path(&from.file_name()?.to_string_lossy())?;
     std::fs::copy(&from, &to).ok()?;
     if consume {
         let _ = std::fs::remove_file(&from);
     }
     Some(to)
+}
+
+/// A path for a new file called `name` in its own fresh temp folder (what `purge_temp` clears).
+pub(crate) fn fresh_path(name: &str) -> Option<PathBuf> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("robius-file-picker-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(crate::pick::safe_name(name)))
 }

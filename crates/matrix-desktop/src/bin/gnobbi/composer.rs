@@ -195,8 +195,17 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         // The paperclip always opens the same popup, anchored to it, on every screen.
         let rows = attach_rows(extra, thread);
         let mut row = None;
-        if attach.clicked() { open_popup(ui.ctx(), Popup::Attach); }
-        egui::Popup::menu(&attach).show(|ui| {
+        let mut gallery = None;
+        if attach.clicked() {
+            open_popup(ui.ctx(), Popup::Attach);
+            if crate::mobile::touch() { crate::gallery::open(ui.ctx()); }
+        }
+        // Stays open on taps in the grid; the rows and «Send» close it themselves.
+        egui::Popup::menu(&attach).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            if crate::mobile::touch() && let Some(ids) = crate::gallery::show(ui, t) {
+                gallery = Some(ids);
+                ui.close();
+            }
             for r in &rows {
                 if ui.add(r.button()).clicked() {
                     row = Some(*r);
@@ -219,6 +228,10 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
                     egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&emoji));
                 }
             }
+        }
+        if let Some(ids) = gallery {
+            ui.data_mut(|d| { d.insert_temp(asker, thread); d.insert_temp(egui::Id::new("composer-attach-media"), true); });
+            crate::pick::start_assets(ui.ctx(), i18n::t("Photo or video"), ids);
         }
         // The preview's «Add» opens the same file dialog.
         if attach_acts.add {
@@ -739,14 +752,14 @@ mod tests {
     use crate::attach::SheetRow::{self, *};
 
     /// The bar driven with a pointer; `width` 1280 is the wide desktop, 436 the narrow one (or a phone with `FORCE_TOUCH`).
-    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
+    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, labels: std::cell::RefCell<Vec<(String, eframe::egui::Pos2)>>, picked: std::cell::RefCell<Vec<std::path::PathBuf>>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
 
     impl Bar {
         fn new(width: f32) -> Self { Self::with(width, "") }
         fn with(width: f32, salt: &'static str) -> Self {
             let ctx = crate::icons::test_context();
             ctx.enable_accesskit();
-            let bar = Bar { ctx, width, salt, poll: Default::default(), rows: Default::default() };
+            let bar = Bar { ctx, width, salt, poll: Default::default(), labels: Default::default(), picked: Default::default(), rows: Default::default() };
             for _ in 0..4 { bar.frame(vec![]); }
             bar
         }
@@ -760,11 +773,14 @@ mod tests {
                     let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
                     super::show(ui, self.salt, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     self.poll.set(c);
+                    self.picked.borrow_mut().extend(d);
                 });
             });
             out.textures_delta.clear();
+            let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).collect();
+            *self.labels.borrow_mut() = nodes.iter().filter_map(|(_, n)| { let (l, b) = (n.label()?, n.bounds()?); Some((l.to_owned(), egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32))) }).collect();
             // The attach menu as the screen reader sees it: a button per row, «icon name», top to bottom.
-            let mut rows: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
+            let mut rows: Vec<_> = nodes.into_iter().filter_map(|(_, n)| {
                 let (label, b) = (n.label()?, n.bounds()?);
                 let row = [Emoji, Media, File, Location, Poll].into_iter().find(|r| label.starts_with(r.icon().ch()) && label.ends_with(r.label()))?;
                 Some((row, egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
@@ -803,6 +819,40 @@ mod tests {
         fn drawer(&self) -> bool { self.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new(super::DOCK_ID))).unwrap_or(false) }
         /// What the file dialog was asked for last: `Some(true)` pictures and videos, `Some(false)` any file.
         fn asked_media(&self) -> Option<bool> { self.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new("composer-attach-media"))) }
+    }
+
+    #[test]
+    fn the_gallery_grid_selects_in_order_and_send_hands_the_chosen_ones_to_the_preview() {
+        let _turn = crate::gallery::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        crate::gallery::set_items((0..8).map(|i| (format!("asset-{i}"), i == 1)).collect());
+        let bar = Bar::new(436.);
+        bar.click("composer-attach");
+        for _ in 0..3 { bar.frame(vec![]); }
+        let cell = |i: usize| bar.ctx.read_response(eframe::egui::Id::new(("gallery-cell", format!("asset-{i}")))).map(|r| r.rect);
+        assert!(cell(5).is_some() && cell(6).is_some() && cell(6).unwrap().top() >= cell(5).unwrap().bottom(), "3 columns, 2 rows, the third below");
+        assert!(cell(0).unwrap().width() >= 44. && cell(0).unwrap().height() >= 44.);
+        assert!(!bar.labels.borrow().iter().any(|l| l.0.starts_with("Send (")), "no Send before a selection");
+        for i in [4, 0, 2] { bar.press(cell(i).unwrap().center()); }
+        let send = bar.labels.borrow().iter().find(|l| l.0 == "Send (3)").map(|l| l.1).expect("Send (3)");
+        bar.press(send);
+        for _ in 0..3 { bar.frame(vec![]); }
+        assert_eq!(bar.picked.borrow().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["asset-4", "asset-0", "asset-2"]);
+        assert_eq!(bar.asked_media(), Some(true));
+        crate::gallery::set_items(Vec::new());
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn without_a_gallery_the_phone_popup_has_only_the_rows() {
+        let _turn = crate::gallery::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        crate::gallery::set_items(Vec::new());
+        let bar = Bar::new(436.);
+        bar.click("composer-attach");
+        for _ in 0..3 { bar.frame(vec![]); }
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     fn tab(bar: &Bar) -> Option<bool> { bar.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new(crate::stickers::TAB_ID))) }
@@ -890,6 +940,7 @@ mod tests {
 
     #[test]
     fn the_attach_popup_is_compact_anchored_above_the_paperclip_with_icons_on_phone_and_desktop() {
+        let _turn = crate::gallery::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // the grid of another test would sit in the popup
         for (width, touch) in [(436., true), (436., false), (1280., false)] {
             crate::mobile::FORCE_TOUCH.set(touch);
             let bar = Bar::new(width);
