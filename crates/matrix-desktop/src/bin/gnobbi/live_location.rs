@@ -93,19 +93,20 @@ pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &D
     if rows.is_empty() {
         return stopped;
     }
+    // shortcut: no scrolling, the panel is as tall as its bubbles (a ScrollArea here froze it at the first frame's height); upgrade if rooms get many shares.
     let frame = egui::Frame::NONE.fill(crate::list_fill(t)).inner_margin(egui::Margin::symmetric(PAD as i8, 6));
     egui::Panel::top("live-location-bubbles").show_separator_line(false).frame(frame).show(ui, |ui| {
-        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.4).auto_shrink([false, true]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.;
-            for (r, state, own) in rows {
-                if !own {
-                    ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
-                }
-                let (fix, updated) = r.last.as_ref().map_or((None, String::new()), |(f, at)| (Some(*f), matrix_desktop::time_fmt::clock_time(*at)));
-                let live = Live { state, fix, updated: &updated, own, stopping: sh.stopping };
-                stopped |= bubble(ui, &format!("$live-{}", r.user_id), &live, ui.available_width(), open, t);
+        ui.spacing_mut().item_spacing.y = 8.;
+        for (r, state, own) in rows {
+            if !own {
+                ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
             }
-        });
+            let (fix, updated) = r.last.as_ref().map_or((None, String::new()), |(f, at)| (Some(*f), matrix_desktop::time_fmt::clock_time(*at)));
+            let live = Live { state, fix, updated: &updated, own, stopping: sh.stopping };
+            stopped |= bubble(ui, &format!("$live-{}", r.user_id), &live, ui.available_width(), open, t);
+        }
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("bubbles-used"), ui.min_rect()));
     });
     stopped
 }
@@ -546,6 +547,38 @@ mod tests {
         assert!(!sh.read_due(2), "not in the background");
         sh.active = true;
         assert!(!sh.read_due(10_000) && sh.mine.is_none());
+    }
+
+    /// The panel of the bubbles, drawn as the room does: (its height, the height the bubbles need).
+    fn panel_and_bubbles(ctx: &egui::Context, sh: &Shares) -> (f32, f32) {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 900.))), ..Default::default() };
+        let mut high = 0.;
+        let mut out = ctx.run_ui(input, |ui| {
+            let top = ui.available_rect_before_wrap().top();
+            room(ui, sh, &mut None, &matrix_desktop::DARK);
+            high = ui.available_rect_before_wrap().top() - top;
+        });
+        out.textures_delta.clear();
+        let used: Rect = ctx.data(|d| d.get_temp(egui::Id::new("bubbles-used"))).unwrap();
+        (high, used.height())
+    }
+
+    #[test]
+    fn the_panel_of_the_bubbles_holds_every_bubble_from_the_first_frame_and_as_shares_and_maps_come() {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let end = now_ms() + 3_600_000;
+        let mut sh = Shares::new();
+        let mut waiting = |user: &str| Received { last: None, ..share(user, ShareState::Active, end) };
+        // First frame with one share still without a position, then the position (the map), then three shares.
+        let steps = [vec![waiting("@me:x")], vec![share("@me:x", ShareState::Active, end)], vec![share("@me:x", ShareState::Active, end), waiting("@a:x"), share("@b:x", ShareState::Active, end)]];
+        for (i, rows) in steps.into_iter().enumerate() {
+            sh.set(true, "@me:x".into(), rows);
+            for frame in 0..3 {
+                let (panel, bubbles) = panel_and_bubbles(&ctx, &sh);
+                assert!(panel >= bubbles && bubbles > 100., "step {i} frame {frame}: panel {panel} bubbles {bubbles}");
+            }
+        }
     }
 
     #[test]
