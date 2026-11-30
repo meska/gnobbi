@@ -1666,11 +1666,17 @@ impl Session {
                 self.restoring = false;
                 changed = true;
             }
-        } else if let Some(scope) = current
+        }
+        // Also in the frame where the user's click ended the restore: a close right after must keep the new room.
+        if !self.restoring && let Some(scope) = self.sidebar.selected().map(|r| r.scope.clone())
             && self.last_room.as_deref() != Some(scope.room_id.as_str())
         {
             self.last_room = Some(scope.room_id.as_str().to_owned());
-            let _ = std::fs::write(&self.last_file, scope.room_id.as_str());
+            // Atomic (temp + rename): a kill mid-write never leaves an empty or torn file.
+            let tmp = self.last_file.with_extension("tmp");
+            if std::fs::write(&tmp, scope.room_id.as_str()).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.last_file);
+            }
         }
         changed
     }
@@ -2685,6 +2691,8 @@ impl Session {
         } else {
             self.jump_after_open = Some((scope.clone(), jump));
             self.sidebar.select_outside_view(&scope);
+            // The user's own choice: the room saved at the last run must not pull it back.
+            self.restoring = false;
         }
         self.notice = None;
     }
@@ -4813,5 +4821,58 @@ mod restore_tests {
         assert_eq!(open(&s).as_deref(), Some(B), "as today: the saved room opens outside the view");
         assert!(!s.restoring);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn first_start_without_a_saved_room_remembers_the_first_pick() {
+        let d = dir("first");
+        let mut s = session(&d);
+        assert!(!s.restoring && s.last_room.is_none());
+        s.sidebar.select(&scope(A));
+        s.restore_or_remember_room();
+        assert_eq!(saved(&d), A);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn empty_or_blank_saved_file_is_like_no_file() {
+        let d = dir("blank");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), " \n").unwrap();
+        let s = session(&d);
+        assert!(!s.restoring && s.last_room.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn garbage_or_vanished_saved_room_never_overwrites_nor_steals_a_later_pick() {
+        for (name, junk) in [("junk", "\u{1}\u{2} not a room"), ("gone", "!gone:t.invalid")] {
+            let d = dir(name);
+            std::fs::create_dir_all(d.join("root")).unwrap();
+            std::fs::write(d.join("root/last_room"), junk).unwrap();
+            let mut s = session(&d);
+            s.restore_or_remember_room();
+            assert!(s.restoring, "{name}: waits for the room (up to 20 s of live sync)");
+            assert_eq!(saved(&d), junk, "{name}: nothing written while restoring");
+            assert!(s.sidebar.select(&scope(B)));
+            s.restore_or_remember_room();
+            assert!(!s.restoring);
+            assert_eq!(open(&s).as_deref(), Some(B));
+            assert_eq!(saved(&d), B, "{name}: the user's pick replaces the dead id in the same frame");
+            assert!(!d.join("root/last_room.tmp").exists(), "{name}: no temp file left");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn two_profiles_keep_their_own_last_room() {
+        let (d1, d2) = (dir("p1"), dir("p2"));
+        let (mut s1, mut s2) = (session(&d1), session(&d2));
+        s1.sidebar.select(&scope(A));
+        s2.sidebar.select(&scope(B));
+        s1.restore_or_remember_room();
+        s2.restore_or_remember_room();
+        assert_eq!((saved(&d1).as_str(), saved(&d2).as_str()), (A, B));
+        for d in [d1, d2] { let _ = std::fs::remove_dir_all(&d); }
     }
 }
