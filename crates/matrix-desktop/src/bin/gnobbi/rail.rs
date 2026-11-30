@@ -530,7 +530,7 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
     let clip = flip(clip);
     let mut closed = false;
     let mut back = back;
-    // Under the page that returns to it: its own layer below, so the one on top stays on top whichever was opened first.
+    // Under the page that returns to it: the same layer all along (a new layer would fade in again and lose a frame), only raised when it is the top one.
     let under = above > 0.;
     // The rest of the window is dimmed: a click there closes the drawer and reaches nothing else. The rail stays usable.
     egui::Area::new(egui::Id::new((name, "scrim"))).order(egui::Order::Middle).fixed_pos(clip.min).show(ctx, |ui| {
@@ -538,8 +538,7 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
         ui.painter().rect_filled(r, 0., egui::Color32::from_black_alpha(if phone { 0 } else { (open * 102.) as u8 }));
         closed |= resp.clicked();
     });
-    let area = if under { egui::Area::new(egui::Id::new((name, "under"))).order(egui::Order::Middle) } else { egui::Area::new(egui::Id::new(name)).order(egui::Order::Foreground) };
-    area.fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+    let page = egui::Area::new(egui::Id::new(name)).order(egui::Order::Foreground).fade_in(!phone).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(clip);
         ui.set_min_size(rect.size());
         ui.interact(rect, egui::Id::new((name, "back")), Sense::click());
@@ -576,6 +575,9 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
             crate::dir::scope(ui, |ui| body(ui, body_rect));
         }
     });
+    if !under {
+        ctx.move_to_top(page.response.layer_id);
+    }
     // The swipe is the «‹» where there is one, else the X.
     if swiped {
         match back {
@@ -831,6 +833,51 @@ mod tests {
         frame("t", true, vec![]);
         let root = frame("u", false, vec![moved(205.)]);
         assert!(root.0 == 1. && root.1 > 0., "{root:?}");
+    }
+
+    /// The page under one that opens or closes over it (one column) is drawn, unchanged, in every frame: no fade-in, no empty frame.
+    #[test]
+    fn page_under_is_drawn_unchanged_while_another_opens_and_closes_over_it() {
+        fn alpha(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<u8> {
+            fn walk(s: &egui::Shape, text: &str) -> Option<u8> {
+                match s {
+                    egui::Shape::Text(t) if t.galley.text() == text => t.galley.rows.iter().find_map(|r| r.row.visuals.mesh.vertices.first()).map(|v| v.color.a()),
+                    egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, text)),
+                    _ => None,
+                }
+            }
+            shapes.iter().find_map(|c| walk(&c.shape, text))
+        }
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(0., 900.)));
+        let t = matrix_desktop::DARK;
+        let mut frame = 0;
+        let mut step = |top: bool| {
+            frame += 1;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(436., 900.))), time: Some(frame as f64 * 0.016), ..Default::default() };
+            let mut back = false;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let c = ui.ctx().clone();
+                drawer_back(&c, panel, "top-page", "Top", top, &t, Some(&mut back), |ui, _| { ui.label("TOP"); });
+                drawer(&c, panel, "under-page", "Under", true, &t, |ui, _| { ui.label("UNDER"); });
+            });
+            out.textures_delta.clear();
+            (alpha(&out.shapes, "UNDER"), frame)
+        };
+        let mut settled = None;
+        for _ in 0..30 { settled = step(false).0; }
+        assert!(settled.is_some_and(|a| a > 0), "the page under is drawn");
+        for round in 0..2 {
+            for top in [true, false] {
+                for _ in 0..30 {
+                    let (a, f) = step(top);
+                    assert_eq!(a, settled, "round {round}, top {top}, frame {f}");
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     use super::*;
