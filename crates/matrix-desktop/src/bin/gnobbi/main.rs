@@ -2982,6 +2982,8 @@ fn main() -> eframe::Result {
     if let Some(d) = &dirs {
         matrix_desktop::update::scheduler::start(d.clone(), matrix_desktop::update::shared_state(), Default::default());
     }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(d) = &dirs { matrix_desktop::store_update::start(d.clone()); }
     let default_root = dirs.as_ref().map(|d| d.data.join("profile"));
     // `--signin <folder>` runs another account's profile; the default profile is the first install's.
     let mut trust = None;

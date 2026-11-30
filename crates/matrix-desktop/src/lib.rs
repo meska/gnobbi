@@ -24,6 +24,8 @@ pub mod notifications;
 pub mod push;
 pub mod search_list;
 pub mod soft_keyboard;
+// «Nuova versione» of the store builds (logic builds everywhere; the checker thread runs on Apple only).
+pub mod store_update;
 // In-app updater: Windows, Linux and the Android `direct` flavor (macOS ships through the App Store/TestFlight, iOS and the Play build through the stores).
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
 pub mod update;

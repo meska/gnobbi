@@ -72,7 +72,7 @@ oslog = "0.2"
 robius-file-picker = "=0.3.1"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSURL", "NSBundle", "NSProcessInfo", "NSString", "NSError", "NSObject", "NSDictionary", "NSNotification", "NSOperation", "NSValue", "NSFileManager", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSURL", "NSBundle", "NSProcessInfo", "NSLocale", "NSString", "NSError", "NSObject", "NSDictionary", "NSNotification", "NSOperation", "NSValue", "NSFileManager", "block2"] }
 # Local notifications (UNUserNotificationCenter) and the microphone permission/session (AVAudioSession; cpal only opens the unit).
 objc2-user-notifications = { version = "0.3", features = ["block2"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioSession", "AVAudioSessionTypes"] }
@@ -92,7 +92,7 @@ objc = "=0.2.7"
 objc2-core-foundation = "=0.3.2"
 # Notifications with a click (UNUserNotificationCenter).
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", features = ["NSBundle", "NSString", "NSError", "NSObject", "NSArray", "NSURL"] }
+objc2-foundation = { version = "=0.3.2", features = ["NSBundle", "NSLocale", "NSString", "NSError", "NSObject", "NSArray", "NSURL"] }
 objc2-user-notifications = { version = "=0.3.2", features = ["block2"] }
 block2 = "=0.6.2"
 
