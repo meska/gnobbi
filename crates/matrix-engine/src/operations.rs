@@ -1979,6 +1979,56 @@ async fn moderation_room(
     Ok((room, target))
 }
 
+/// The event to jump to for «Last read»: the SDK's receipt when a message row can show it, else (join/state row, or none) the server's.
+/// shortcut: a server receipt is taken as is, even on a non-message event; upgrade by checking it once paged in.
+#[cfg(feature = "sdk")]
+async fn resolve_read_receipt<F: std::future::Future<Output = Option<matrix_sdk::ruma::OwnedEventId>>>(
+    sdk: Option<(matrix_sdk::ruma::OwnedEventId, bool)>,
+    ask_server: impl FnOnce() -> F,
+) -> Option<matrix_sdk::ruma::OwnedEventId> {
+    match sdk {
+        Some((id, true)) => Some(id),
+        _ => ask_server().await,
+    }
+}
+
+/// The user's newest unthreaded `m.read` receipt in an `m.receipt` event.
+#[cfg(feature = "sdk")]
+fn latest_read_in(content: &matrix_sdk::ruma::events::receipt::ReceiptEventContent, user: &matrix_sdk::ruma::UserId) -> Option<matrix_sdk::ruma::OwnedEventId> {
+    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
+    content
+        .iter()
+        .filter_map(|(event, by_type)| {
+            let r = by_type.get(&ReceiptType::Read)?.get(user)?;
+            matches!(r.thread, ReceiptThread::Unthreaded | ReceiptThread::Main).then(|| (r.ts, event))
+        })
+        .max_by_key(|(ts, _)| *ts)
+        .map(|(_, event)| event.clone())
+}
+
+/// One `/sync` limited to this room's `m.receipt` ephemeral events (the SDK only knows the receipts sliding sync sent for the timeline window;
+/// it has no API that asks the server). Any failure or timeout is `None`: the caller then behaves as without a receipt.
+#[cfg(feature = "sdk")]
+async fn server_read_receipt(client: &matrix_sdk::Client, room: &matrix_sdk::Room, user: &matrix_sdk::ruma::UserId) -> Option<matrix_sdk::ruma::OwnedEventId> {
+    use matrix_sdk::ruma::{
+        api::client::{filter::FilterDefinition, sync::sync_events::v3::{Filter, Request}},
+        events::AnySyncEphemeralRoomEvent,
+    };
+    let filter: FilterDefinition = serde_json::from_value(serde_json::json!({
+        "presence": {"types": []}, "account_data": {"types": []},
+        "room": {"rooms": [room.room_id()], "timeline": {"limit": 0}, "state": {"types": []}, "account_data": {"types": []}, "ephemeral": {"types": ["m.receipt"]}}
+    }))
+    .ok()?;
+    let mut request = Request::new();
+    request.filter = Some(Filter::FilterDefinition(filter));
+    request.timeout = Some(std::time::Duration::ZERO);
+    let response = tokio::time::timeout(std::time::Duration::from_secs(3), client.send(request).with_request_config(matrix_sdk::config::RequestConfig::new().disable_retry())).await.ok()?.ok()?;
+    response.rooms.join.get(room.room_id())?.ephemeral.events.iter().filter_map(|e| match e.deserialize().ok()? {
+        AnySyncEphemeralRoomEvent::Receipt(r) => latest_read_in(&r.content, user),
+        _ => None,
+    }).next_back()
+}
+
 #[cfg(feature = "sdk")]
 pub(crate) async fn load_member_rights(
     client: &matrix_sdk::Client,
@@ -2002,14 +2052,15 @@ pub(crate) async fn load_member_rights(
         if joined && me != target {
             let timeline = timelines.get(&room).await.map_err(|_| OperationError::Unavailable)?;
             // A jump onto an event the history has not loaded pages it in; but a receipt on a non-message row (the user's join event is their only
-            // receipt when the server sent none for an older message) draws nothing to land on, so no «Last read» then.
-            if let Some((id, _)) = timeline.latest_user_read_receipt(&target).await {
-                let landable = match timeline.item_by_event_id(&id).await {
-                    Some(item) => matches!(item.content(), TimelineItemContent::MsgLike(_)),
-                    None => true,
-                };
-                rights.read_receipt = landable.then(|| id.to_string());
-            }
+            // receipt when sliding sync sent none for an older message) draws nothing to land on: then ask the server for the real one.
+            let sdk = match timeline.latest_user_read_receipt(&target).await {
+                Some((id, _)) => Some(match timeline.item_by_event_id(&id).await {
+                    Some(item) => (id, matches!(item.content(), TimelineItemContent::MsgLike(_))),
+                    None => (id, true),
+                }),
+                None => None,
+            };
+            rights.read_receipt = resolve_read_receipt(sdk, || server_read_receipt(client, &room, &target)).await.map(|id| id.to_string());
             if redact {
                 // shortcut: only messages the timeline has loaded count as «recent»; upgrade by paginating if wanted.
                 rights.recent = timeline
@@ -2595,6 +2646,32 @@ mod tests {
         let status = matrix_sdk::reqwest::StatusCode::from_u16(status).unwrap();
         let error = Error::new(status, body);
         matrix_sdk::Error::Http(Box::new(matrix_sdk::HttpError::Api(Box::new(FromHttpResponseError::Server(matrix_sdk::ruma::api::client::uiaa::UiaaResponse::MatrixError(error))))))
+    }
+    #[cfg(feature = "sdk")]
+    #[tokio::test]
+    async fn last_read_asks_the_server_when_the_sdk_receipt_is_on_a_join_row() {
+        use matrix_sdk::ruma::{event_id, OwnedEventId};
+        let join: OwnedEventId = event_id!("$join").to_owned();
+        let msg: OwnedEventId = event_id!("$m100").to_owned();
+        let server = || async { Some(event_id!("$server").to_owned()) };
+        assert_eq!(resolve_read_receipt(Some((join.clone(), false)), server).await, Some(event_id!("$server").to_owned()));
+        assert_eq!(resolve_read_receipt(None, server).await, Some(event_id!("$server").to_owned()));
+        assert_eq!(resolve_read_receipt(Some((msg.clone(), true)), || async { panic!("must not ask") }).await, Some(msg));
+        assert_eq!(resolve_read_receipt(Some((join, false)), || async { None }).await, None, "server failing: no button");
+    }
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn the_server_receipt_is_the_newest_unthreaded_read_of_that_user() {
+        use matrix_sdk::ruma::{events::receipt::ReceiptEventContent, user_id};
+        let content: ReceiptEventContent = serde_json::from_value(serde_json::json!({
+            "$old": {"m.read": {"@carla:x": {"ts": 1}}},
+            "$m100": {"m.read": {"@carla:x": {"ts": 5}, "@bob:x": {"ts": 9}}},
+            "$thr": {"m.read": {"@carla:x": {"ts": 8, "thread_id": "$root"}}},
+            "$priv": {"m.read.private": {"@carla:x": {"ts": 7}}}
+        }))
+        .unwrap();
+        assert_eq!(latest_read_in(&content, user_id!("@carla:x")).as_deref().map(|e| e.as_str()), Some("$m100"));
+        assert_eq!(latest_read_in(&content, user_id!("@nobody:x")), None);
     }
     #[test]
     fn report_reason_is_optional() {
