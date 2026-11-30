@@ -492,6 +492,47 @@ fn attachment_caption_comes_from_the_sdk_not_from_the_file_name() {
 }
 
 #[test]
+fn image_caption_rule_body_vs_file_name_edge_cases() {
+    let cap = |j: serde_json::Value| caption_sources(&msgtype_of(j)).0.map(str::to_owned);
+    for kind in ["m.image", "m.file"] {
+        let m = |body: &str, name: Option<&str>| {
+            let mut j = serde_json::json!({"msgtype":kind,"body":body,"url":"mxc://t/x"});
+            if let Some(n) = name { j["filename"] = n.into(); }
+            cap(j)
+        };
+        assert_eq!(m("a.png", Some("a.png")), None, "{kind}: body = filename -> no caption");
+        assert_eq!(m("Ciao", Some("a.png")).as_deref(), Some("Ciao"), "{kind}: MSC2530 caption");
+        // Without `filename` the body IS the file name (pre-MSC2530 clients): never a caption.
+        assert_eq!(m("Ciao", None), None, "{kind}: no filename, body present");
+        // Pinned as found: the SDK compares exactly, so a case/space difference is a caption (the UI trims blanks later).
+        assert_eq!(m("A.PNG", Some("a.png")).as_deref(), Some("A.PNG"), "{kind}: case differs");
+        assert_eq!(m(" a.png ", Some("a.png")).as_deref(), Some(" a.png "), "{kind}: spaces differ");
+        assert_eq!(m("", Some("a.png")).as_deref().map(str::trim).filter(|c| !c.is_empty()), None, "{kind}: empty body, no visible caption");
+        assert_eq!(m("", None).as_deref().map(str::trim).filter(|c| !c.is_empty()), None, "{kind}: empty body, no filename");
+    }
+}
+
+#[test]
+fn picture_only_vs_file_card_choice() {
+    use crate::history::MediaKind::{File, Image};
+    let kind = |t: &str, mime: Option<&str>| {
+        let mut j = serde_json::json!({"msgtype":t,"body":"a","filename":"a","url":"mxc://t/x"});
+        if let Some(m) = mime { j["info"] = serde_json::json!({"mimetype":m}); }
+        media_of(&msgtype_of(j)).unwrap().kind
+    };
+    for ok in ["image/png", "image/jpeg", "image/webp", "image/gif"] {
+        assert_eq!(kind("m.file", Some(ok)), Image, "m.file {ok}");
+        assert_eq!(kind("m.image", Some(ok)), Image, "m.image {ok}");
+    }
+    // image/* the decoder does not know, not images, and no MIME: m.file stays a card; m.image is always a picture.
+    for no in ["image/tiff", "image/svg+xml", "application/pdf", "video/mp4", "IMAGE/PNG", ""] {
+        assert_eq!(kind("m.file", Some(no)), File, "m.file {no:?}");
+    }
+    assert_eq!(kind("m.file", None), File, "m.file without info");
+    assert_eq!(kind("m.image", Some("image/tiff")), Image);
+}
+
+#[test]
 fn latest_event_ts_is_none_for_no_event_and_for_invites() {
     use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
     use matrix_sdk_ui::timeline::{LatestEventValue, TimelineDetails};
