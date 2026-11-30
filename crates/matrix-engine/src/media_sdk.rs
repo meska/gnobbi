@@ -67,24 +67,35 @@ pub fn thumb_key(mxc: &str) -> String {
     format!("{mxc}|{}x{}|scale", THUMB_SIZE.0, THUMB_SIZE.1)
 }
 
+/// Largest original the SDK store keeps (`MediaRetentionPolicy` default `max_file_size`): above it nothing is cloned for the store.
+const MEDIA_STORE_MAX_FILE: usize = 20 * 1024 * 1024;
+
 /// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
 /// Like `Media::get_media_content(use_cache=true)` but the network leg keeps the receive-time cap of `config`.
 /// A store error never fails the download: it only means a miss.
-async fn fetch_cached(
+/// The store key is `mxc + format`, shared by `Plain(X)` and `Encrypted(X)`: only image bytes go in, and a hit that is
+/// not an image (or is over `cap`) is a miss, so a hostile plain event naming an encrypted MXC cannot plant ciphertext.
+pub(crate) async fn fetch_cached(
     client: &matrix_sdk::Client,
     request: &matrix_sdk::media::MediaRequestParameters,
     config: matrix_sdk::config::RequestConfig,
+    cap: usize,
 ) -> matrix_sdk::Result<Vec<u8>> {
     use matrix_sdk::media::store::IgnoreMediaRetentionPolicy;
     if let Ok(store) = client.media_store().lock().await
         && let Ok(Some(hit)) = store.get_media_content(request).await
+        && hit.len() <= cap
+        && sniff(&hit).is_some()
     {
         return Ok(hit);
     }
     let bytes = matrix_sdk::media::DefaultMediaFetcher
         .fetch_media_content_with_request_config(client, request, config)
         .await?;
-    if let Ok(store) = client.media_store().lock().await {
+    if bytes.len() <= MEDIA_STORE_MAX_FILE
+        && sniff(&bytes).is_some()
+        && let Ok(store) = client.media_store().lock().await
+    {
         let _ = store.add_media_content(request, bytes.clone(), IgnoreMediaRetentionPolicy::No).await;
     }
     Ok(bytes)
@@ -92,7 +103,7 @@ async fn fetch_cached(
 
 impl AccountSession {
     /// Fetch only the thumbnail of an exact scoped video event. SDK decryption
-    /// and image decoding stay in memory; persistent media-store caching is disabled.
+    /// and image decoding stay in memory; image bytes go through the sealed media store (`fetch_cached`).
     /// A video without a thumbnail returns `None`, never its original MP4.
     pub async fn download_video_thumbnail(
         &self,
@@ -194,7 +205,7 @@ pub(crate) async fn download_video_thumbnail(
             .request_config()
             .timeout(Some(Duration::MAX))
             .max_response_size(Some(VIDEO_THUMBNAIL_MAX_BYTES));
-        let bytes = fetch_cached(client, &request, config)
+        let bytes = fetch_cached(client, &request, config, VIDEO_THUMBNAIL_MAX_BYTES)
             .await
             .map_err(|error| match error {
                 matrix_sdk::Error::Http(error)
@@ -296,7 +307,7 @@ pub(crate) async fn download_png(
                 .request_config()
                 .timeout(Some(Duration::MAX))
                 .max_response_size(Some(THUMBNAIL_MAX_BYTES));
-            if let Ok(bytes) = fetch_cached(client, &request, config)
+            if let Ok(bytes) = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES)
                 .await
                 && let Some(thumb_mime) = mime_of(&bytes)
                 && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
@@ -321,7 +332,7 @@ pub(crate) async fn download_png(
             .request_config()
             .timeout(Some(Duration::MAX))
             .max_response_size(Some(MAX_MEDIA_BYTES));
-        let bytes = fetch_cached(client, &request, config)
+        let bytes = fetch_cached(client, &request, config, MAX_MEDIA_BYTES)
             .await
             .map_err(|error| match error {
                 matrix_sdk::Error::Http(error)
@@ -399,6 +410,11 @@ pub(crate) fn mime_of(bytes: &[u8]) -> Option<&'static str> {
     #[cfg(test)]
     let _ = VIDEO_DECODE_ENTRIES
         .try_with(|entries| entries.set((entries.get().0 + 1, entries.get().1)));
+    sniff(bytes)
+}
+
+/// `mime_of` without the test probe (the cache check must not count as a sniff).
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
     match image::guess_format(bytes).ok()? {
         image::ImageFormat::Png => Some("image/png"),
         image::ImageFormat::Jpeg => Some("image/jpeg"),

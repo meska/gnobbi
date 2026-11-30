@@ -1124,3 +1124,58 @@ fn disposable_avatar_logout_with_requests_in_flight_leaves_nothing() {
         assert!(!dir.exists(), "avatar cache recreated after logout: {left:?} files");
     });
 }
+
+#[test]
+fn media_store_takes_only_images_and_a_poisoned_entry_is_a_miss() {
+    runtime().block_on(async {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
+        use matrix_sdk::ruma::{api::MatrixVersion, events::room::MediaSource};
+        use std::sync::{Arc, Mutex};
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+        const CAP: usize = 1_048_576;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = Arc::new(Mutex::new(b"ciphertext, not an image".to_vec()));
+        let hits = Arc::new(Mutex::new(0usize));
+        let (served, counted) = (body.clone(), hits.clone());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") { if stream.read_u8().await.map(|b| headers.push(b)).is_err() { break } }
+                *counted.lock().unwrap() += 1;
+                let body = served.lock().unwrap().clone();
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+            }
+        });
+        let client = matrix_sdk::Client::builder().homeserver_url(format!("http://{address}"))
+            .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+            .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0))
+            .server_versions([MatrixVersion::V1_0]).build().await.unwrap();
+        let request = |mxc: &str| MediaRequestParameters { source: MediaSource::Plain(mxc.into()), format: MediaFormat::File };
+        let fetch = |r: &MediaRequestParameters| { let r = r.clone(); let client = client.clone(); async move { crate::media_sdk::fetch_cached(&client, &r, client.request_config().max_response_size(Some(CAP)), CAP).await } };
+        let store_get = |r: &MediaRequestParameters| { let r = r.clone(); let client = client.clone(); async move { client.media_store().lock().await.unwrap().get_media_content(&r).await.unwrap() } };
+        // A network answer that is not an image reaches the caller but never the store.
+        let bad = request("mxc://fixture.invalid/not-an-image");
+        assert_eq!(fetch(&bad).await.unwrap(), b"ciphertext, not an image");
+        assert!(store_get(&bad).await.is_none(), "non-image bytes must not be stored");
+        // An entry already poisoned (non-image bytes under the key) is not returned: the request goes to the network.
+        let poisoned = request("mxc://fixture.invalid/poisoned");
+        client.media_store().lock().await.unwrap()
+            .add_media_content(&poisoned, b"planted ciphertext".to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
+        let before = *hits.lock().unwrap();
+        assert_eq!(fetch(&poisoned).await.unwrap(), b"ciphertext, not an image");
+        assert_eq!(*hits.lock().unwrap(), before + 1, "a poisoned hit is a miss");
+        // Positive control: an image is stored, then served without the network, unless it is over the caller's cap.
+        *body.lock().unwrap() = MEDIA_PNG.to_vec();
+        let good = request("mxc://fixture.invalid/image");
+        assert_eq!(fetch(&good).await.unwrap(), MEDIA_PNG);
+        let before = *hits.lock().unwrap();
+        assert_eq!(fetch(&good).await.unwrap(), MEDIA_PNG);
+        assert_eq!(*hits.lock().unwrap(), before, "second read comes from the store");
+        assert_eq!(crate::media_sdk::fetch_cached(&client, &good, client.request_config(), 8).await.is_ok(), true, "over the cap: refetched");
+        assert_eq!(*hits.lock().unwrap(), before + 1);
+        server.abort();
+    });
+}

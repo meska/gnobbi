@@ -357,6 +357,12 @@ fn media_store_survives_restart_keeps_retention_and_is_forgotten_at_logout() {
         source: matrix_sdk::ruma::events::room::MediaSource::Plain("mxc://example.invalid/thumb".into()),
         format: MediaFormat::File,
     };
+    const SECRET: &[u8] = b"thumb-bytes-recognisable-sequence-0123456789-abcdefghij";
+    // Every file of the account directory (sqlite3, -wal, -shm) holds the sequence or not.
+    let on_disk = |dir: &std::path::Path| fs::read_dir(dir).unwrap().any(|f| {
+        let bytes = fs::read(f.unwrap().path()).unwrap_or_default();
+        bytes.windows(SECRET.len()).any(|w| w == SECRET)
+    });
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let first = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
@@ -364,11 +370,20 @@ fn media_store_survives_restart_keeps_retention_and_is_forgotten_at_logout() {
         assert_eq!(policy.max_cache_size, Some(500 * 1024 * 1024));
         assert_eq!(policy.last_access_expiry, Some(std::time::Duration::from_secs(30 * 24 * 3600)));
         first.media_store().lock().await.unwrap()
-            .add_media_content(&request, b"thumb-bytes".to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
+            .add_media_content(&request, SECRET.to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
         drop(first);
+        assert!(!on_disk(&store.path), "media bytes are sealed at rest");
+        // Positive control: the same scan sees the bytes in a store opened without a passphrase.
+        let plain_dir = root.0.join("plain");
+        fs::create_dir(&plain_dir).unwrap();
+        let plain = matrix_sdk::Client::builder().homeserver_url("https://example.invalid").sqlite_store(&plain_dir, None).build().await.unwrap();
+        plain.media_store().lock().await.unwrap()
+            .add_media_content(&request, SECRET.to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
+        drop(plain);
+        assert!(on_disk(&plain_dir), "the scan finds unsealed bytes");
         // Restart: the host does not resolve, so a hit can only come from the disk store.
         let second = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
-        assert_eq!(second.media().get_media_content(&request, true).await.unwrap(), b"thumb-bytes");
+        assert_eq!(second.media().get_media_content(&request, true).await.unwrap(), SECRET);
         drop(second);
         store.forget().unwrap();
         let third = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();

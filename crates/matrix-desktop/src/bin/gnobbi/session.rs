@@ -966,12 +966,12 @@ impl Session {
         let mut changed = false;
         if let (Some(messages), Some(scope)) = (&self.messages, &self.draft_scope) {
             let (policy, net) = self.auto;
-            let thread = self.thread.iter().filter_map(|th| th.history.as_ref()).flat_map(|h| h.events());
+            let thread = self.thread.iter().filter_map(|th| th.history.as_ref()).flat_map(|h| h.events()).collect::<Vec<_>>();
             let on_screen: std::collections::HashSet<&EventId> = self.heights.on_screen.iter().chain(self.thread.iter().flat_map(|th| th.heights.on_screen.iter())).collect();
             let media = &self.media;
-            let MediaPick { mut videos, mut wanted, files } = pick_media(messages.events().iter().chain(thread).rev(), &on_screen, policy, net, |id| media.fetched(id));
+            let MediaPick { mut videos, mut wanted, files } = pick_media(messages.events().iter().chain(thread.iter().copied()).rev(), &on_screen, policy, net, |id| media.fetched(id));
             // A picture seen before comes back from memory: no request, no decoding.
-            for e in messages.events() {
+            for e in messages.events().iter().chain(thread.iter().copied()) {
                 if let (Some(key), TimelineId::Server(id)) = (e.media.as_ref().and_then(|m| m.thumb.as_deref()), &e.id.id)
                     && !self.pictures.contains_key(id)
                     && let Some(tex) = self.thumbs.get(key)
