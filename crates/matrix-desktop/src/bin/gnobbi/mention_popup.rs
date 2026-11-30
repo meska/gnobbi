@@ -181,6 +181,15 @@ mod tests {
     const PHONE: egui::Vec2 = egui::vec2(436., 800.);
 
     #[test]
+    fn feedback_send_trims_final_blank_lines() {
+        let mut bar = Bar::new(PHONE);
+        bar.draft = "Gnobbi 0.2 · test\n\n".into();
+        bar.frame(vec![]);
+        bar.frame(vec![key(Key::Enter)]);
+        assert_eq!(bar.sent.as_deref(), Some("Gnobbi 0.2 · test"));
+    }
+
+    #[test]
     fn popup_is_above_the_text_box_and_inside_the_window() {
         for size in [egui::vec2(900., 600.), PHONE] {
             let bar = Bar::new(size);

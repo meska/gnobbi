@@ -1950,6 +1950,7 @@ impl App {
                     if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
                     ui.ctx().request_repaint_after(remaining);
                 }
+                s.focus_feedback_composer(ui.ctx());
                 let members = s.members.as_ref().map_or(&[][..], |l| l.rows());
                 let recording = s.recording(false);
                 let mut stop = None;

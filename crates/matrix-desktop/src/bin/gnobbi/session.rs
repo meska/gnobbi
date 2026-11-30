@@ -335,6 +335,7 @@ pub struct Session {
     pub new_failed: bool,
     /// The DM being started is the feedback one: its composer gets the diagnostic line, a failure is a list line.
     feedback_pending: bool,
+    feedback_focus: Option<matrix_domain::RoomScope>,
     /// Joins asked from the quick search or «Unisciti», by the command's target; a successful one is removed.
     pub joins: std::collections::HashMap<String, crate::join::JoinState>,
     /// «Crea spazio» was sent and its answer is not in yet.
@@ -567,6 +568,7 @@ impl Session {
             quick_sel: 0,
             new_failed: false,
             feedback_pending: false,
+            feedback_focus: None,
             joins: Default::default(),
             new_busy: false,
             pending_space: None,
@@ -1749,7 +1751,10 @@ impl Session {
                         if std::mem::take(&mut self.feedback_pending) {
                             // A line the user already typed there is theirs: keep it.
                             let slot = if self.draft_scope.as_ref() == Some(scope) { &mut self.draft } else { self.drafts.entry(scope.clone()).or_default() };
-                            if slot.is_empty() { *slot = matrix_desktop::feedback::diagnostic(); }
+                            if slot.is_empty() {
+                                *slot = format!("{}\n\n", matrix_desktop::feedback::diagnostic());
+                                self.feedback_focus = Some(scope.clone());
+                            }
                         }
                         self.pending_select = Some(scope.clone());
                         self.new_open = false;
@@ -1944,8 +1949,20 @@ impl Session {
     /// «Send feedback»: opens the DM with the feedback user (the SDK reuses or creates it), diagnostic line in its composer.
     pub fn send_feedback(&mut self) {
         self.room_error = None;
+        self.feedback_focus = None;
         self.feedback_pending = true;
         self.op_queue.push(OperationCommand::StartDm { user_id: matrix_desktop::feedback::target() });
+    }
+
+    pub fn focus_feedback_composer(&mut self, ctx: &egui::Context) {
+        if self.feedback_focus.is_some() && self.feedback_focus == self.draft_scope {
+            self.feedback_focus = None;
+            let id = egui::Id::new("composer-text");
+            let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.draft.chars().count()))));
+            state.store(ctx, id);
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
     }
 
     pub fn start_dm(&mut self, user_id: String) {
@@ -3528,6 +3545,32 @@ mod restore_tests {
 
     fn saved(d: &std::path::Path) -> String { std::fs::read_to_string(d.join("root/last_room")).unwrap_or_default() }
     fn open(s: &Session) -> Option<String> { s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) }
+
+    #[test]
+    fn feedback_composer_has_blank_line_after_diagnostic() {
+        let d = dir("feedback-composer");
+        let mut s = session(&d);
+        s.send_feedback();
+        s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) });
+        assert_eq!(s.drafts.get(&scope(B)).unwrap(), &format!("{}\n\n", matrix_desktop::feedback::diagnostic()));
+        s.draft = s.drafts.remove(&scope(B)).unwrap();
+        s.draft_scope = Some(scope(B));
+        let ctx = egui::Context::default();
+        s.focus_feedback_composer(&ctx);
+        let cursor = egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text")).unwrap().cursor.char_range().unwrap();
+        assert_eq!(usize::from(cursor.primary.index), s.draft.chars().count());
+        assert!(cursor.is_empty());
+        assert_eq!(ctx.memory(|m| m.focused()), Some(egui::Id::new("composer-text")));
+        s.draft.clear();
+        s.send_feedback();
+        s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) });
+        assert_eq!(s.draft, format!("{}\n\n", matrix_desktop::feedback::diagnostic()));
+        s.draft = "my draft".into();
+        s.send_feedback();
+        s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) });
+        assert_eq!(s.draft, "my draft");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn open_a_then_b_and_restart_reopens_b() {

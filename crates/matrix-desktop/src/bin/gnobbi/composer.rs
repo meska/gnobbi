@@ -325,7 +325,9 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     // A native insertion is first validated and attached by the session after this call.
     // Never send a caption before that validation succeeds in the same frame.
     if !inserting_image && (enter || send_click) && (has_attachment || !draft.trim().is_empty()) {
-        return Some(std::mem::take(draft));
+        let mut body = std::mem::take(draft);
+        body.truncate(body.trim_end().len());
+        return Some(body);
     }
     None
 }
