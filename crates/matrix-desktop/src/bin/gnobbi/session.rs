@@ -335,6 +335,8 @@ pub struct Session {
     /// Highlighted row of the quick search, counted over all groups.
     pub quick_sel: usize,
     pub new_failed: bool,
+    /// The server's answer to the last failed «Nuova chat» start (empty: the plain «Failed»).
+    pub new_error: &'static str,
     /// The DM being started is the feedback one: its composer gets the diagnostic line, a failure is a list line.
     feedback_pending: bool,
     feedback_focus: Option<matrix_domain::RoomScope>,
@@ -571,6 +573,7 @@ impl Session {
             explore: None,
             quick_sel: 0,
             new_failed: false,
+            new_error: "",
             feedback_pending: false,
             feedback_focus: None,
             joins: Default::default(),
@@ -1788,7 +1791,11 @@ impl Session {
                         use matrix_engine::operations::OperationError as E;
                         self.room_error = Some(i18n::t(match e { E::Unavailable | E::WrongScope | E::InvalidInput => "Feedback address not found", e => matrix_engine::operations::space_error_line(*e) }).into());
                     }
-                    Err(_) => self.new_failed = true,
+                    Err(e) => {
+                        use matrix_engine::operations::OperationError as E;
+                        self.new_failed = true;
+                        self.new_error = match e { E::Unavailable | E::WrongScope | E::InvalidInput => "User not found", e => matrix_engine::operations::space_error_line(*e) };
+                    }
                 }
                 return Some(true);
             }
@@ -1991,17 +1998,20 @@ impl Session {
 
     pub fn start_dm(&mut self, user_id: String) {
         self.new_failed = false;
+        self.new_error = "";
         self.op_queue.push(OperationCommand::StartDm { user_id });
     }
 
     pub fn create_room(&mut self, name: String, topic: String, public: bool) {
         self.new_failed = false;
+        self.new_error = "";
         let topic = Some(topic.trim().to_owned()).filter(|t| !t.is_empty());
         self.op_queue.push(OperationCommand::CreateRoom { name: name.trim().to_owned(), topic, public });
     }
 
     pub fn create_space(&mut self, name: &str, public: bool, avatar: Option<matrix_engine::operations::SpaceAvatar>) {
         self.new_failed = false;
+        self.new_error = "";
         self.new_busy = true;
         self.op_queue.push(OperationCommand::CreateSpace { name: name.trim().to_owned(), topic: None, public, avatar });
     }

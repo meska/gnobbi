@@ -148,7 +148,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
         }
         if s.new_failed {
             ui.add_space(6.);
-            ui.colored_label(ui.visuals().error_fg_color, i18n::t("Failed"));
+            ui.colored_label(ui.visuals().error_fg_color, i18n::t(if s.new_error.is_empty() { "Failed" } else { s.new_error }));
         }
     }));
     if !open {
@@ -165,30 +165,65 @@ fn tabs(ui: &mut egui::Ui, tab: &mut u8) {
     });
 }
 
+enum Notice { None, Spinner, NoResults, Error }
+
+/// The line under the field when there is no row to show for the state (a search in progress still shows the typed ID's row).
+fn notice(state: &SearchState, has_rows: bool) -> Notice {
+    match state {
+        SearchState::Searching => Notice::Spinner,
+        SearchState::NoResults if !has_rows => Notice::NoResults,
+        SearchState::Error => Notice::Error,
+        _ => Notice::None,
+    }
+}
+
+/// (user ID, name) rows: a full typed user ID first, even when the server's user directory does not
+/// list it (new users, no room in common), then the directory hits without a duplicate of it.
+// shortcut: the typed ID's row has no profile name or picture, only the ID; add a profile fetch if wanted.
+fn person_rows(term: &str, state: &SearchState) -> Vec<(String, Option<String>)> {
+    let typed = matrix_engine::sdk::ruma::UserId::parse(term.trim()).ok().map(|u| u.to_string());
+    let hits = match state {
+        SearchState::Results { hits, .. } => hits.as_slice(),
+        _ => &[],
+    };
+    let mut rows: Vec<_> = hits.iter().map(|h| (h.user_id.clone(), h.display_name.clone())).collect();
+    if let Some(id) = typed {
+        match rows.iter().position(|(i, _)| *i == id) {
+            Some(at) => { let hit = rows.remove(at); rows.insert(0, hit); }
+            None => rows.insert(0, (id, None)),
+        }
+    }
+    rows
+}
+
 /// The user search («Cerca persone» and its results); returns the user that was clicked.
 pub fn people(ui: &mut egui::Ui, s: &mut Session, t: &matrix_desktop::DesignTokens) -> Option<String> {
     let mut picked = None;
     crate::metrics::search(ui, [ui.available_width(), crate::metrics::button()], &mut s.new_term, i18n::t("Search people"));
     ui.add_space(6.);
-    match &s.users {
-        SearchState::Searching { .. } => {
+    let rows = person_rows(&s.new_term, &s.users);
+    match notice(&s.users, !rows.is_empty()) {
+        Notice::Spinner => {
             ui.spinner();
         }
-        SearchState::NoResults { .. } => {
+        Notice::NoResults => {
             ui.label(RichText::new(i18n::t("No results")).color(crate::list::rgb(t.secondary)));
         }
-        SearchState::Results { hits, .. } => {
-            egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
-                let duplicates = crate::rows::duplicate_names(hits.iter().map(|h| h.display_name.as_deref().unwrap_or(&h.user_id)));
-                for (h, duplicate) in hits.iter().zip(duplicates) {
-                    let name = h.display_name.as_deref().unwrap_or(&h.user_id);
-                    if ui.push_id(&h.user_id, |ui| crate::rows::person_row(ui, name, &h.user_id, duplicate, false, &crate::avatar::Avatar::Missing, t)).inner.clicked() {
-                        picked = Some(h.user_id.clone());
-                    }
-                }
-            });
+        Notice::Error => {
+            ui.colored_label(ui.visuals().error_fg_color, i18n::t("Operation failed, try again"));
         }
-        _ => {}
+        Notice::None => {}
+    }
+    if !rows.is_empty() {
+        egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
+            let duplicates = crate::rows::duplicate_names(rows.iter().map(|(id, name)| name.as_deref().unwrap_or(id)));
+            for ((id, name), duplicate) in rows.iter().zip(duplicates) {
+                let name = name.as_deref().unwrap_or(id);
+                if ui.push_id(id, |ui| crate::rows::person_row(ui, name, id, duplicate, false, &crate::avatar::Avatar::Missing, t)).inner.clicked() {
+                    picked = Some(id.clone());
+                }
+            }
+        });
     }
     picked
 }
@@ -206,6 +241,35 @@ fn read_avatar(ctx: &egui::Context, path: &std::path::Path) -> Option<(SpaceAvat
 #[cfg(test)]
 mod tests {
     use eframe::egui;
+    use matrix_engine::operations::{SearchState, UserHit};
+
+    fn found(ids: &[&str]) -> SearchState {
+        SearchState::Results { hits: ids.iter().map(|i| UserHit { user_id: (*i).into(), display_name: None, avatar_url: None }).collect(), direct: None }
+    }
+
+    #[test]
+    fn a_full_user_id_missing_from_the_directory_is_still_a_row() {
+        for state in [SearchState::NoResults, SearchState::Searching, SearchState::Error, SearchState::Idle, found(&["@other:s.org"])] {
+            assert_eq!(super::person_rows(" @new:s.org ", &state)[0].0, "@new:s.org");
+        }
+        assert!(!matches!(super::notice(&SearchState::NoResults, true), super::Notice::NoResults));
+    }
+
+    #[test]
+    fn a_listed_user_id_is_not_duplicated_and_partial_text_adds_nothing() {
+        let rows = super::person_rows("@a:s.org", &found(&["@b:s.org", "@a:s.org"]));
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["@a:s.org", "@b:s.org"]);
+        for term in ["@a", "@a:", "a:s.org", "abc"] {
+            assert_eq!(super::person_rows(term, &found(&["@b:s.org"])).len(), 1, "{term}");
+            assert!(super::person_rows(term, &SearchState::Error).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_failed_search_shows_an_error_line() {
+        assert!(matches!(super::notice(&SearchState::Error, false), super::Notice::Error));
+        assert!(matches!(super::notice(&SearchState::NoResults, false), super::Notice::NoResults));
+    }
 
     #[test]
     fn the_tab_row_stays_inside_a_phone_at_large_text() {
