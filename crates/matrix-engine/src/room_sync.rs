@@ -2357,7 +2357,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             thread: thread_info(room, content).await,
             thread_root: content.thread_root.as_ref().map(|r| matrix_domain::EventId::new(r.as_str())),
             reply_to: match &content.in_reply_to {
-                Some(r) => Some(reply_ref(room, timeline, id, r, by_id.get(r.event_id.as_str()).copied()).await),
+                Some(r) => Some(reply_ref(room, timeline, r, by_id.get(r.event_id.as_str()).copied()).await),
                 None => None,
             },
             status: false,
@@ -2439,40 +2439,60 @@ fn with_text(msgtype: &MessageType, shown: &serde_json::Value) -> Option<Message
     serde_json::from_value::<matrix_sdk::ruma::events::room::message::RoomMessageEventContent>(content).ok().map(|c| c.msgtype)
 }
 
-/// Originals of replies, by the id of the original: asked (since), fetched, or failed (since).
+/// Originals of replies: asked (since), fetched, or failed (since).
 enum ReplyFetch {
     Asked(std::time::Instant),
-    /// The quoted event, and the text it shows when it is a forwarded message.
-    Done(std::sync::Arc<matrix_sdk_ui::timeline::EmbeddedEvent>, Option<serde_json::Value>),
+    /// The quoted event, the text it shows when it is a forwarded message, and since when it is undecryptable (retried later).
+    Done(std::sync::Arc<matrix_sdk_ui::timeline::EmbeddedEvent>, Option<serde_json::Value>, Option<std::time::Instant>),
     Failed(std::time::Instant),
 }
+/// By (own user, room, original): accounts and homeservers do not share what they saw or failed to see.
+type ReplyKey = (matrix_sdk::ruma::OwnedUserId, matrix_sdk::ruma::OwnedRoomId, matrix_sdk::ruma::OwnedEventId);
 // shortcut: a fetched original is kept until restart (an edit of it shows after that); upgrade with a size cap if memory matters.
-static REPLY_FETCHED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<matrix_sdk::ruma::OwnedEventId, ReplyFetch>>> = std::sync::LazyLock::new(Default::default);
-/// A request that has not answered by then counts as failed: the quote says «unavailable», not «loading».
-const REPLY_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+static REPLY_FETCHED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<ReplyKey, ReplyFetch>>> = std::sync::LazyLock::new(Default::default);
+use crate::history::REPLY_FETCH_TIMEOUT;
 
-/// The quote of reply `id`: the original from the timeline's own items, else the SDK detail, else the
+/// The quote of reply `r`: the original from the timeline's own items, else the SDK detail, else the
 /// SDK's single-event fetch (`Room::load_or_fetch_event`) in the background, with a timeout (the next read shows the result).
 /// The timeline's own `fetch_details_for_event` is not used: it leaves the detail «pending» for ever when the request fails or hangs.
 async fn reply_ref(
     room: &matrix_sdk::room::Room,
     timeline: &std::sync::Arc<matrix_sdk_ui::timeline::Timeline>,
-    _id: &matrix_sdk::ruma::EventId,
     r: &matrix_sdk_ui::timeline::InReplyToDetails,
     in_timeline: Option<&matrix_sdk_ui::timeline::EventTimelineItem>,
 ) -> crate::history::ReplyRef {
-    use crate::history::{ReplyDetail, ReplySource, ReplyState};
+    use crate::history::{ReplyDetail, ReplyEntry, ReplySource, ReplyState};
     use matrix_sdk_ui::timeline::{EmbeddedEvent, MsgLikeKind, TimelineDetails};
-    let (detail, asked, cached) = match (&r.event, REPLY_FETCHED.lock().unwrap().get(&r.event_id)) {
-        (TimelineDetails::Ready(_), _) => (ReplyDetail::Ready, None, None),
-        (_, Some(ReplyFetch::Done(e, shown))) => (ReplyDetail::Ready, None, Some((e.clone(), shown.clone()))),
-        (_, Some(ReplyFetch::Asked(t))) => (ReplyDetail::Pending, Some(t.elapsed()), None),
-        (_, Some(ReplyFetch::Failed(t))) => (ReplyDetail::Error, Some(t.elapsed()), None),
-        (_, None) => (ReplyDetail::Unavailable, None, None),
+    let key: ReplyKey = (room.own_user_id().to_owned(), room.room_id().to_owned(), r.event_id.clone());
+    let (detail, asked, refetch, cached) = match (&r.event, REPLY_FETCHED.lock().unwrap().get(&key)) {
+        (TimelineDetails::Ready(_), _) => (ReplyDetail::Ready, None, false, None),
+        (_, found) => {
+            let entry = found.map(|f| match f {
+                ReplyFetch::Asked(t) => ReplyEntry::Asked(t.elapsed()),
+                ReplyFetch::Done(_, _, u) => ReplyEntry::Done { undecrypted: u.map(|t| t.elapsed()) },
+                ReplyFetch::Failed(t) => ReplyEntry::Failed(t.elapsed()),
+            });
+            let (d, a, re) = crate::history::reply_entry_view(entry);
+            let cached = match found {
+                Some(ReplyFetch::Done(e, shown, _)) => Some((e.clone(), shown.clone())),
+                _ => None,
+            };
+            (d, a, re, cached)
+        }
     };
     let (source, fetch) = crate::history::reply_plan(detail, in_timeline.is_some(), asked);
-    if fetch {
-        REPLY_FETCHED.lock().unwrap().insert(r.event_id.clone(), ReplyFetch::Asked(std::time::Instant::now()));
+    if (fetch || refetch) && in_timeline.is_none() {
+        // A retry keeps what is shown (failure, or the undecryptable original) and only restarts its clock; the first request is «asked».
+        let mut cache = REPLY_FETCHED.lock().unwrap();
+        let now = std::time::Instant::now();
+        match cache.get_mut(&key) {
+            Some(ReplyFetch::Done(_, _, u)) => *u = Some(now),
+            Some(f) => *f = ReplyFetch::Failed(now),
+            None => {
+                cache.insert(key.clone(), ReplyFetch::Asked(now));
+            }
+        }
+        drop(cache);
         let (room, timeline, target) = (room.clone(), timeline.clone(), r.event_id.clone());
         tokio::spawn(async move {
             let got = tokio::time::timeout(REPLY_FETCH_TIMEOUT, async {
@@ -2481,11 +2501,18 @@ async fn reply_ref(
                 Some((timeline.make_replied_to(event).await.ok().flatten()?, shown))
             })
             .await;
-            let entry = match got {
-                Ok(Some((e, shown))) => ReplyFetch::Done(std::sync::Arc::new(e), shown),
-                _ => ReplyFetch::Failed(std::time::Instant::now()),
-            };
-            REPLY_FETCHED.lock().unwrap().insert(target, entry);
+            let mut cache = REPLY_FETCHED.lock().unwrap();
+            match got {
+                Ok(Some((e, shown))) => {
+                    let undecrypted = matches!(e.content.as_msglike().map(|m| &m.kind), Some(MsgLikeKind::UnableToDecrypt(_))).then(std::time::Instant::now);
+                    cache.insert(key, ReplyFetch::Done(std::sync::Arc::new(e), shown, undecrypted));
+                }
+                // A failed retry leaves a shown original as it is.
+                _ if matches!(cache.get(&key), Some(ReplyFetch::Done(..))) => {}
+                _ => {
+                    cache.insert(key, ReplyFetch::Failed(std::time::Instant::now()));
+                }
+            }
         });
     }
     let own;
@@ -3243,5 +3270,21 @@ mod utd_text_tests {
         let all = [UTD_DEFAULT, utd_cause_text(C::HistoricalMessageAndDeviceIsUnverified), utd_cause_text(C::SentBeforeWeJoined)];
         assert!(all.iter().all(|t| !t.contains('\n')), "one line each");
         assert!(all[1] != all[2] && all[0] != all[1] && all[0] != all[2], "the cases read differently");
+    }
+}
+
+#[cfg(test)]
+mod reply_key_tests {
+    use super::ReplyKey;
+    use matrix_sdk::ruma::{event_id, room_id, user_id};
+
+    #[test]
+    fn reply_cache_keys_differ_by_account_room_and_event() {
+        let key = |u: &matrix_sdk::ruma::UserId, r: &matrix_sdk::ruma::RoomId, e: &matrix_sdk::ruma::EventId| -> ReplyKey { (u.to_owned(), r.to_owned(), e.to_owned()) };
+        let base = key(user_id!("@a:x"), room_id!("!r:x"), event_id!("$e"));
+        assert_eq!(base, key(user_id!("@a:x"), room_id!("!r:x"), event_id!("$e")));
+        assert_ne!(base, key(user_id!("@b:x"), room_id!("!r:x"), event_id!("$e")));
+        assert_ne!(base, key(user_id!("@a:x"), room_id!("!s:x"), event_id!("$e")));
+        assert_ne!(base, key(user_id!("@a:x"), room_id!("!r:x"), event_id!("$f")));
     }
 }

@@ -368,6 +368,8 @@ pub struct Session {
     pub search_jump: Option<(EventId, bool)>,
     /// Pages of history loaded since the current jump began (see `jump_gave_up`).
     jump_pages: u8,
+    /// The jump `jump_pages` counts for: another one starts again from 0.
+    jump_counted: Option<EventId>,
     /// Messages of every room that match the room list's search field, and the term already sent for them.
     pub all_search: matrix_engine::operations::MessageSearchState,
     all_sent: String,
@@ -590,6 +592,7 @@ impl Session {
             search: matrix_engine::operations::MessageSearchState::Idle,
             search_jump: None,
             jump_pages: 0,
+            jump_counted: None,
             all_search: matrix_engine::operations::MessageSearchState::Idle,
             all_sent: String::new(),
             jump_after_open: None,
@@ -1233,7 +1236,11 @@ impl Session {
         if self.pending.is_none() {
             self.pending = self.history.refresh();
         }
-        if self.search_jump.is_none() { self.jump_pages = 0; }
+        let jumping = self.search_jump.as_ref().map(|(id, _)| id.clone());
+        if jumping != self.jump_counted {
+            self.jump_pages = 0;
+            self.jump_counted = jumping;
+        }
         if let Some((id, _)) = &self.search_jump {
             let found = self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone())));
             if jump_unavailable(self.history.status(), self.jump_pages, found) {

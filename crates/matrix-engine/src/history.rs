@@ -304,6 +304,31 @@ pub enum ReplySource {
 pub const REPLY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 const REPLY_SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// A request that has not answered by then counts as failed: the quote says «unavailable», not «loading».
+pub const REPLY_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Margin on top of the timeout before an unanswered request (its task died) counts as failed.
+const REPLY_ASKED_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the cache of fetched originals holds for one reply, with ages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyEntry {
+    Asked(std::time::Duration),
+    /// `undecrypted`: age of an original that could not be decrypted (not final: retried after `REPLY_RETRY`).
+    Done { undecrypted: Option<std::time::Duration> },
+    Failed(std::time::Duration),
+}
+
+/// Cache entry → (detail for `reply_plan`, age of the last request, whether to fetch again whatever the plan says).
+pub fn reply_entry_view(entry: Option<ReplyEntry>) -> (ReplyDetail, Option<std::time::Duration>, bool) {
+    match entry {
+        None => (ReplyDetail::Unavailable, None, false),
+        Some(ReplyEntry::Asked(a)) if a >= REPLY_FETCH_TIMEOUT + REPLY_ASKED_MARGIN => (ReplyDetail::Error, Some(a), false),
+        Some(ReplyEntry::Asked(a)) => (ReplyDetail::Pending, Some(a), false),
+        Some(ReplyEntry::Failed(a)) => (ReplyDetail::Error, Some(a), false),
+        Some(ReplyEntry::Done { undecrypted }) => (ReplyDetail::Ready, None, undecrypted.is_some_and(|a| a >= REPLY_RETRY)),
+    }
+}
+
 /// Decide where a quote comes from and whether to start a request. `asked` is the age of our last request for this reply.
 pub fn reply_plan(detail: ReplyDetail, in_timeline: bool, asked: Option<std::time::Duration>) -> (ReplySource, bool) {
     use ReplyDetail::*;
@@ -373,6 +398,27 @@ mod quote_tests {
         assert_eq!(reply_plan(Error, false, Some(D::from_secs(5))), (S::Unavailable, false));
         assert_eq!(reply_plan(Error, false, Some(REPLY_RETRY)), (S::Unavailable, true));
         assert_eq!(reply_plan(Unavailable, false, Some(D::from_secs(30))), (S::Unavailable, false));
+    }
+
+    #[test]
+    fn reply_cache_entries_map_to_details() {
+        use std::time::Duration as D;
+        use {ReplyDetail::*, ReplyEntry as E};
+        assert_eq!(reply_entry_view(None), (Unavailable, None, false));
+        assert_eq!(reply_entry_view(Some(E::Asked(D::from_secs(1)))), (Pending, Some(D::from_secs(1)), false));
+        assert_eq!(reply_entry_view(Some(E::Failed(D::from_secs(5)))), (Error, Some(D::from_secs(5)), false));
+        assert_eq!(reply_entry_view(Some(E::Done { undecrypted: None })), (Ready, None, false));
+        // An asked entry whose task never answered counts as failed, so «loading» (and the re-read) ends.
+        let stale = REPLY_FETCH_TIMEOUT + REPLY_ASKED_MARGIN;
+        assert_eq!(reply_entry_view(Some(E::Asked(stale))), (Error, Some(stale), false));
+        // Undecryptable original: still shown (Ready), fetched again only after the wait.
+        assert_eq!(reply_entry_view(Some(E::Done { undecrypted: Some(D::from_secs(5)) })), (Ready, None, false));
+        assert_eq!(reply_entry_view(Some(E::Done { undecrypted: Some(REPLY_RETRY) })), (Ready, None, true));
+        // A retry after a failure refreshes the age of the failure: it stays «unavailable», never «loading».
+        let (detail, asked, _) = reply_entry_view(Some(E::Failed(D::ZERO)));
+        assert_eq!(reply_plan(detail, false, asked), (ReplySource::Unavailable, false));
+        let (detail, asked, _) = reply_entry_view(Some(E::Failed(REPLY_RETRY)));
+        assert_eq!(reply_plan(detail, false, asked), (ReplySource::Unavailable, true));
     }
 
     /// D4: an original that is not in memory goes from «loading» to its text, or to «unavailable» when the fetch fails or times out.
