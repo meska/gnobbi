@@ -26,6 +26,8 @@ pub mod key_export;
 #[cfg(feature = "sdk")]
 pub mod recovery;
 #[cfg(feature = "sdk")]
+pub mod identity_reset;
+#[cfg(feature = "sdk")]
 mod outbox;
 #[cfg(feature = "sdk")]
 #[doc(hidden)]

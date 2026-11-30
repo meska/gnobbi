@@ -149,7 +149,7 @@ pub async fn verify_key_opens_storage(client: &matrix_sdk::Client, key: &str) ->
 
 /// Caller must arrange secure, explicit delivery; this is not a UI DTO.
 /// No automatic clipboard, file, diagnostic or screenshot integration.
-pub struct RecoverySecret(zeroize::Zeroizing<String>);
+pub struct RecoverySecret(pub(crate) zeroize::Zeroizing<String>);
 impl zeroize::ZeroizeOnDrop for RecoverySecret {}
 impl RecoverySecret {
     /// Builds a secret from a fixed value, for tests that never reach a homeserver.

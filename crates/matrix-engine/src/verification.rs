@@ -57,7 +57,7 @@ pub enum PasswordChangeError {
 /// Password typed by the user for one call. Wiped on drop; Debug never prints it.
 // The inner value is read only by the SDK adapter.
 #[cfg_attr(not(feature = "sdk"), allow(dead_code))]
-pub struct DevicePassword(zeroize::Zeroizing<String>);
+pub struct DevicePassword(pub(crate) zeroize::Zeroizing<String>);
 impl DevicePassword {
     pub fn new(password: String) -> Self {
         Self(zeroize::Zeroizing::new(password))
