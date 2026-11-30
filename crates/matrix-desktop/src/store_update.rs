@@ -188,6 +188,23 @@ mod tests {
     }
 
     #[test]
+    fn odd_versions_never_announce_and_zero_padding_is_equal() {
+        for (store, running) in [("", "1"), ("1", ""), ("1..2", "1"), ("1.2.", "1.2"), (" 2.0", "1.0"), ("v2.0", "1.0"), ("2.0+5", "1.0"), ("-1", "0"), ("99999999999999999999999", "1")] {
+            assert!(!newer(store, running), "{store:?} vs {running:?}");
+        }
+        assert!(!newer("1.2.0.0", "1.2") && newer("1.2.0.1", "1.2") && newer("10", "9.9.9.9"));
+        let body = HIT.replace("1.10.0", "2.0-beta");
+        assert_eq!(run(Ok(&body), &facts()).0, None);
+    }
+
+    #[test]
+    fn a_failed_open_candidate_list_ends_on_https_and_other_hosts_stay_https_only() {
+        let a = Announced { version: "2".into(), url: "https://apps.apple.com/x".into() };
+        assert_eq!(open_candidates(&a, true).last().unwrap(), &a.url);
+        assert!(open_candidates(&a, false).iter().all(|u| u.starts_with("https://")));
+    }
+
+    #[test]
     fn only_an_installed_store_receipt_counts() {
         assert!(is_store_receipt("/a/Contents/_MASReceipt/receipt", true));
         assert!(!is_store_receipt("/a/StoreKit/sandboxReceipt", true), "TestFlight / Xcode");
