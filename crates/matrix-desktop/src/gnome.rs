@@ -334,7 +334,8 @@ fn build(seed: &str, female: bool) -> (String, u8) {
     if !female && eye != 2 && eye != 7 && pick(&h, 26, 3) == 0 {
         f!(r#"<path d="M92 98 Q106 88 120 98 M136 98 Q150 88 164 98" stroke="{}" stroke-width="7" stroke-linecap="round" fill="none"/>"#, beard);
     }
-    match pick(&h, 13, 6) {
+    // the eye patch (eye 7) fills a lens: no glasses on it
+    match if eye == 7 { 2 } else { pick(&h, 13, 6) } {
         0 => f!(r##"<circle cx="106" cy="114" r="17" fill="none" stroke="#333" stroke-width="4"/><circle cx="150" cy="114" r="17" fill="none" stroke="#333" stroke-width="4"/><path d="M123 114 L133 114" stroke="#333" stroke-width="4"/>"##),
         1 => f!(r##"<rect x="88" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><rect x="132" y="99" width="36" height="30" rx="5" fill="none" stroke="#333" stroke-width="4"/><path d="M124 112 L132 112" stroke="#333" stroke-width="4"/>"##),
         _ => {}
@@ -455,6 +456,19 @@ mod tests {
             (0..NEW_HAIR.len()).find(|&n| gnome_svg(&s, true).contains(NEW_HAIR[n].0))
         }).collect();
         assert_eq!(used.len(), NEW_HAIR.len());
+    }
+
+    #[test]
+    fn eye_patch_never_wears_glasses() {
+        let (patch, frame) = (r##"r="13" fill="#222""##, r##"stroke-width="4"/><path d="M12"##);
+        let mut patches = 0;
+        for (i, female) in (0..2000).flat_map(|i| [(i, false), (i, true)]) {
+            let svg = gnome_svg(&format!("grid-{i}"), female);
+            patches += svg.contains(patch) as u32;
+            assert!(!(svg.contains(patch) && svg.contains(frame)), "grid-{i} female={female}: glasses over the eye patch");
+        }
+        assert!(patches > 100 && gnome_svg("grid-18", false).contains(patch), "{patches} patches: the pattern no longer matches");
+        assert!((0..50).any(|i| gnome_svg(&format!("grid-{i}"), false).contains(frame)), "no glasses at all: the pattern no longer matches");
     }
 
     #[test]
