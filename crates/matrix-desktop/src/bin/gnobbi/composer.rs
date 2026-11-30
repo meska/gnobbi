@@ -27,7 +27,7 @@ pub enum Mode {
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
 
-/// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar minus the poll (attach and voice go into the thread).
+/// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar without the Emoji and Sticker buttons and without Poll and Location in the attach menu.
 pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
     let avatars = stickers.as_ref().map(|(_, a)| *a);
     // The suggestions take Up/Down/Enter/Tab/Esc first, so Enter picks instead of sending.
@@ -128,8 +128,8 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     let mut send_click = false;
     let slot = crate::metrics::button(); // side of an icon button: the scale's button height, 44 on touch
     let gap = ui.spacing().item_spacing.x;
-    // Wide desktop (room composer only): one Emoji button; hover shows a small popup, click toggles the drawer above the bar.
-    let extra = if thread { 0 } else { wide_extra_slots(crate::mobile::touch(), ui.available_width() - 12. - gap, slot, gap) };
+    // Wide desktop (room composer only): Emoji and Sticker buttons; Emoji hover shows a small popup, a click toggles the drawer above the bar.
+    let extra = if thread { 0 } else { wide_extra_slots(crate::mobile::touch(), ui.available_width() - 12. - gap, slot, gap, stickers.is_some()) };
     let dock_id = egui::Id::new(DOCK_ID);
     if extra > 0 && ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false) {
         dock(ui, dock_id, nid("emoji-dock-grid"), nid("composer-text"), draft, &mut stickers, t);
@@ -166,11 +166,11 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         ui.spacing_mut().item_spacing.y = 0.; // else the space above adds a gap and the icons sit lower than the text
         ui.add_space((text_h - slot).max(0.));
         ui.horizontal(|ui| {
-        // Wide desktop: emoji, sticker and poll buttons sit before the attach one.
+        // Wide desktop: the Emoji and Sticker buttons sit before the attach one.
         let wide: Vec<egui::Rect> = (0..extra).map(|_| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0).collect();
-        let wide_emoji = wide.first().copied();
+        let mut wide = wide.into_iter();
+        let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover());
-        // One button opens a menu with the rest: emoji, poll, attach. Keeps the field wide at any text scale (Telegram keeps attach and send/mic only).
         let attach = icon_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, 1., true, i18n::t("Attach a file"));
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
         let emoji = ui.interact(wide_emoji.unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
@@ -190,31 +190,22 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             };
             if button.clicked() { toggle(ui, false); }
             emoji_hover = Some(button);
-            if stickers.is_some() && icon_at(ui, wide[1], &format!("composer-sticker-button{salt}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
-            if icon_at(ui, wide[2], &format!("composer-poll-button{salt}"), Icon::ChartBarHorizontal, 1., true, i18n::t("Poll")).clicked() { *poll = true; }
+            if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{salt}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
         }
-        // Telegram's order: pictures and videos, file, then the rest. A phone gets a sheet from the bottom edge, the desktop a menu.
+        // The paperclip always opens the menu: the phone gets a sheet from the bottom edge, the desktop a popup.
         let sheet_id = nid("attach-sheet-open");
-        let touch = crate::mobile::touch();
+        let rows = attach_rows(extra, thread);
         let mut row = None;
-        let mut rows = vec![(crate::attach::SheetRow::Media, i18n::t("Photo or video")), (crate::attach::SheetRow::File, i18n::t("File"))];
-        if extra == 0 && !thread { rows.push((crate::attach::SheetRow::Poll, i18n::t("Poll"))); }
-        // A thread has no position message (the send goes to the room).
-        if crate::location::ENABLED && !thread { rows.push((crate::attach::SheetRow::Location, i18n::t("Location"))); }
-        if extra == 0 { rows.push((crate::attach::SheetRow::Emoji, i18n::t("Emoji"))); }
-        if touch {
+        if crate::mobile::touch() {
             let mut open = ui.data(|d| d.get_temp::<bool>(sheet_id)).unwrap_or(false);
             if attach.clicked() { open = !open; }
             if open { row = crate::attach::sheet(ui.ctx(), &mut open, &rows, t); }
             ui.data_mut(|d| d.insert_temp(sheet_id, open));
-        } else if extra > 0 {
-            // Wide desktop: Emoji and Poll have their own buttons, so the paperclip goes straight to the file dialog.
-            if attach.clicked() { row = Some(crate::attach::SheetRow::File); }
         } else {
             if attach.clicked() { open_popup(ui.ctx(), Popup::Attach); }
             egui::Popup::menu(&attach).show(|ui| {
-                for (r, label) in &rows {
-                    if ui.button(*label).clicked() {
+                for r in &rows {
+                    if ui.add(r.button()).clicked() {
                         row = Some(*r);
                         ui.close();
                     }
@@ -333,11 +324,24 @@ const HOVER_SIZE: (f32, f32) = (360., 320.);
 /// Sticker rows the docked drawer shows (half a row hints at the scroll); the popup shows `stickers::ROWS`.
 const DOCK_ROWS: f32 = 2.5;
 
-/// Emoji, Sticker and Poll buttons shown beside the attach one: 0 on touch or when the field would fall under `MIN_WIDE_FIELD` with them, else 3.
-fn wide_extra_slots(touch: bool, available: f32, slot: f32, gap: f32) -> usize {
+/// Emoji (and Sticker, when there are stickers) buttons shown beside the attach one: 0 on touch or when the field would fall under `MIN_WIDE_FIELD` with them.
+fn wide_extra_slots(touch: bool, available: f32, slot: f32, gap: f32, stickers: bool) -> usize {
     const MIN_WIDE_FIELD: f32 = 240.;
-    let field = available - 5. * slot - 6. * gap - 12.;
-    if touch || field < MIN_WIDE_FIELD { 0 } else { 3 }
+    let extra = 1 + usize::from(stickers);
+    let slots = (extra + 2) as f32; // plus attach and mic/send
+    let field = available - slots * slot - (slots + 1.) * gap - 12.;
+    if touch || field < MIN_WIDE_FIELD { 0 } else { extra }
+}
+
+/// The rows of the attach menu, in order. Emoji only when the bar has no Emoji button; a thread has no Poll and no Location.
+fn attach_rows(extra: usize, thread: bool) -> Vec<crate::attach::SheetRow> {
+    use crate::attach::SheetRow::*;
+    let mut rows = vec![];
+    if extra == 0 { rows.push(Emoji); }
+    rows.extend([Media, File]);
+    if crate::location::ENABLED && !thread { rows.push(Location); }
+    if !thread { rows.push(Poll); }
+    rows
 }
 
 /// The full picker in a `size` box; true when an emoji was inserted.
@@ -670,7 +674,7 @@ mod tests {
         assert_eq!(super::hover_step(s, false, false, 1.5).0, false);
         assert!(!super::hover_step((false, 0.), true, true, 1.).0, "the clicked drawer replaces the small popup");
         // Touch has no Emoji button, so nothing can hover.
-        assert_eq!(super::wide_extra_slots(true, 900., 44., 8.), 0);
+        assert_eq!(super::wide_extra_slots(true, 900., 44., 8., true), 0);
     }
 
     #[test]
@@ -685,12 +689,18 @@ mod tests {
     }
 
     #[test]
-    fn one_emoji_button_only_on_wide_desktop() {
-        assert_eq!(super::wide_extra_slots(false, 900., 36., 8.), 3);
-        assert_eq!(super::wide_extra_slots(false, 340., 36., 8.), 0, "narrow window keeps the menu");
-        assert_eq!(super::wide_extra_slots(true, 900., 44., 8.), 0, "phone keeps the menu");
-        // The field keeps at least the threshold width with the button.
-        assert!((240..900).all(|a| { let e = super::wide_extra_slots(false, a as f32, 36., 8.); e == 0 || a as f32 - 5. * 36. - 6. * 8. - 12. >= 240. }));
+    fn wide_desktop_has_emoji_and_sticker_buttons_and_the_field_keeps_its_minimum() {
+        assert_eq!(super::wide_extra_slots(false, 900., 36., 8., true), 2);
+        assert_eq!(super::wide_extra_slots(false, 900., 36., 8., false), 1, "no stickers: no slot for them");
+        assert_eq!(super::wide_extra_slots(false, 340., 36., 8., true), 0, "narrow window keeps the menu");
+        assert_eq!(super::wide_extra_slots(true, 900., 44., 8., true), 0, "phone keeps the menu");
+        for stickers in [true, false] {
+            assert!((240..900).all(|a| {
+                let e = super::wide_extra_slots(false, a as f32, 36., 8., stickers);
+                let slots = (e + 2) as f32;
+                e == 0 || a as f32 - slots * 36. - (slots + 1.) * 8. - 12. >= 240.
+            }));
+        }
     }
 
     #[test]
@@ -734,12 +744,17 @@ mod tests {
         }
     }
 
-    /// The wide desktop bar driven with a pointer; `width` 900 has the Emoji button, 436 (touch) only the attach menu.
-    struct Bar { ctx: eframe::egui::Context, width: f32, poll: std::cell::Cell<bool> }
+    use crate::attach::SheetRow::{self, *};
+
+    /// The bar driven with a pointer; `width` 1280 is the wide desktop, 436 the narrow one (or a phone with `FORCE_TOUCH`).
+    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2)>> }
 
     impl Bar {
-        fn new(width: f32) -> Self {
-            let bar = Bar { ctx: crate::icons::test_context(), width, poll: Default::default() };
+        fn new(width: f32) -> Self { Self::with(width, "") }
+        fn with(width: f32, salt: &'static str) -> Self {
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            let bar = Bar { ctx, width, salt, poll: Default::default(), rows: Default::default() };
             for _ in 0..4 { bar.frame(vec![]); }
             bar
         }
@@ -751,43 +766,66 @@ mod tests {
                     let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                     c |= self.poll.get();
                     let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                    super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    super::show(ui, self.salt, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     self.poll.set(c);
                 });
             });
             out.textures_delta.clear();
+            // The attach menu as the screen reader sees it: a button per row, «icon name», top to bottom.
+            let mut rows: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
+                let (label, b) = (n.label()?, n.bounds()?);
+                let row = [Emoji, Media, File, Location, Poll].into_iter().find(|r| label.starts_with(r.icon().ch()) && label.ends_with(r.label()))?;
+                Some((row, egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32)))
+            }).collect();
+            rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            *self.rows.borrow_mut() = rows;
         }
         fn center(&self, id: &str) -> eframe::egui::Pos2 { self.ctx.read_response(eframe::egui::Id::new(id)).unwrap().rect.center() }
+        fn has(&self, id: &str) -> bool { self.ctx.read_response(eframe::egui::Id::new(format!("{id}{}", self.salt))).is_some() }
         fn hover(&self, id: &str) {
             let pos = self.center(id);
             for _ in 0..3 { self.frame(vec![eframe::egui::Event::PointerMoved(pos)]); }
         }
-        fn click(&self, id: &str) {
+        fn press(&self, pos: eframe::egui::Pos2) {
             use eframe::egui::{Event, Modifiers, PointerButton};
-            for _ in 0..6 { self.frame(vec![]); }
-            let pos = self.center(id);
             let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
             self.frame(vec![Event::PointerMoved(pos)]);
             self.frame(vec![button(true)]);
             self.frame(vec![button(false)]);
             self.frame(vec![]);
         }
-        fn menu(&self) -> bool {
-            let attach = self.ctx.read_response(eframe::egui::Id::new("composer-attach")).unwrap();
-            eframe::egui::Popup::is_id_open(&self.ctx, eframe::egui::Popup::default_response_id(&attach))
+        fn click(&self, id: &str) {
+            for _ in 0..6 { self.frame(vec![]); }
+            self.press(self.center(id));
+        }
+        /// The rows of the open attach menu, top to bottom.
+        fn menu_rows(&self) -> Vec<SheetRow> { self.rows.borrow().iter().map(|r| r.0).collect() }
+        /// Opens the menu with the paperclip and taps one of its rows.
+        fn pick(&self, row: SheetRow) {
+            self.click(&format!("composer-attach{}", self.salt));
+            for _ in 0..3 { self.frame(vec![]); }
+            let at = self.rows.borrow().iter().find(|r| r.0 == row).unwrap_or_else(|| panic!("no {row:?} row in {:?}", self.menu_rows())).1;
+            self.press(at);
         }
         fn small_popup(&self) -> bool { self.ctx.data(|d| d.get_temp::<(bool, f64)>(eframe::egui::Id::new("emoji-hover"))).is_some_and(|s| s.0) }
         fn drawer(&self) -> bool { self.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new(super::DOCK_ID))).unwrap_or(false) }
+        /// What the file dialog was asked for last: `Some(true)` pictures and videos, `Some(false)` any file.
+        fn asked_media(&self) -> Option<bool> { self.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new("composer-attach-media"))) }
     }
 
     fn tab(bar: &Bar) -> Option<bool> { bar.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new(crate::stickers::TAB_ID))) }
 
+    fn menu_with_location(rows: &[SheetRow]) -> Vec<SheetRow> {
+        rows.iter().copied().filter(|r| *r != Location || crate::location::ENABLED).collect()
+    }
+
     #[test]
-    fn wide_bar_has_emoji_sticker_poll_attach_in_that_order_before_the_mic() {
+    fn wide_bar_has_emoji_sticker_attach_in_that_order_before_the_mic_and_no_poll_button() {
         let bar = Bar::new(1280.);
         let x = |id: &str| bar.center(id).x;
-        let xs = [x("composer-emoji-button"), x("composer-sticker-button"), x("composer-poll-button"), x("composer-attach"), x("composer-voice")];
+        let xs = [x("composer-emoji-button"), x("composer-sticker-button"), x("composer-attach"), x("composer-voice")];
         assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}");
+        assert!(!bar.has("composer-poll-button"), "Poll lives in the attach menu");
     }
 
     #[test]
@@ -806,22 +844,38 @@ mod tests {
     }
 
     #[test]
-    fn poll_button_sets_poll_and_the_paperclip_opens_the_file_dialog_without_a_menu() {
+    fn wide_paperclip_opens_a_menu_with_photo_document_location_poll() {
         let bar = Bar::new(1280.);
-        bar.click("composer-poll-button");
-        assert!(bar.poll.get());
         bar.click("composer-attach");
-        assert!(!bar.menu(), "no menu on the wide bar");
-        assert_eq!(bar.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new("composer-attach-asker"))), Some(false), "the file dialog was asked for");
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Media, File, Location, Poll]));
+        assert!(bar.asked_media().is_none(), "opening the menu asks for no file dialog");
     }
 
     #[test]
-    fn narrow_desktop_keeps_the_menu_and_no_extra_buttons() {
+    fn the_rows_do_their_job_poll_sets_poll_document_any_file_photo_only_media() {
+        let bar = Bar::new(1280.);
+        bar.pick(Poll);
+        assert!(bar.poll.get());
+        bar.pick(File);
+        assert_eq!(bar.asked_media(), Some(false), "Document: any file");
+        bar.pick(Media);
+        assert_eq!(bar.asked_media(), Some(true), "Photo or video: filtered");
+    }
+
+    #[test]
+    fn narrow_desktop_menu_starts_with_emoji_and_has_no_extra_buttons() {
         let bar = Bar::new(436.);
-        assert!(bar.ctx.read_response(eframe::egui::Id::new("composer-poll-button")).is_none());
-        assert!(bar.ctx.read_response(eframe::egui::Id::new("composer-sticker-button")).is_none());
+        assert!(!bar.has("composer-emoji-button") && !bar.has("composer-sticker-button") && !bar.has("composer-poll-button"));
         bar.click("composer-attach");
-        assert!(bar.menu());
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
+    }
+
+    #[test]
+    fn thread_bar_at_1280_has_no_emoji_sticker_or_poll_button_and_its_menu_has_emoji_without_poll_or_location() {
+        let bar = Bar::with(1280., super::THREAD);
+        assert!(!bar.has("composer-emoji-button") && !bar.has("composer-sticker-button") && !bar.has("composer-poll-button"));
+        bar.click("composer-attach-thread");
+        assert_eq!(bar.menu_rows(), [Emoji, Media, File]);
     }
 
     #[test]
@@ -834,12 +888,14 @@ mod tests {
     }
 
     #[test]
-    fn phone_has_no_hover_popup_and_the_attach_sheet_opens_instead_of_the_menu() {
+    fn phone_has_no_hover_popup_and_the_attach_sheet_lists_the_same_rows() {
         crate::mobile::FORCE_TOUCH.set(true);
         let bar = Bar::new(436.);
         bar.click("composer-attach");
         let sheet = bar.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new("attach-sheet-open")));
-        assert!(sheet == Some(true) && !bar.menu() && !bar.small_popup());
+        assert!(sheet == Some(true) && !bar.small_popup());
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
+        assert_eq!(super::attach_rows(0, false), menu_with_location(&[Emoji, Media, File, Location, Poll]), "the rows given to attach::sheet");
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
@@ -974,11 +1030,10 @@ mod tests {
                 out.textures_delta.clear();
             }
             let r = |id: &str| ctx.read_response(egui::Id::new(id)).map(|r| (r.rect, r.sense.senses_click()));
-            (r("composer-attach-thread"), r("composer-voice-thread"), r("composer-send-thread"), r("composer-poll"))
+            (r("composer-attach-thread"), r("composer-voice-thread"), r("composer-send-thread"))
         };
-        let (attach, voice, send, poll) = rects("");
-        let (attach2, voice2, send2, _) = rects("ciao");
-        assert!(poll.is_none(), "no poll in a thread");
+        let (attach, voice, send) = rects("");
+        let (attach2, voice2, send2) = rects("ciao");
         assert_eq!(attach.unwrap().0, attach2.unwrap().0, "attach does not move");
         let (mic, plane) = (voice.unwrap(), send2.unwrap());
         assert!(mic.1 && plane.1, "microphone clickable when empty, send with text");

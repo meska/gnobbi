@@ -647,3 +647,4 @@ menu	Bring All to Front	すべてを手前に移動
 	Not forwarded to {name}	{name}に転送できませんでした
 	Add ({n})	追加 ({n})
 	Not added: {n}	追加できなかった数: {n}
+	Document	ドキュメント

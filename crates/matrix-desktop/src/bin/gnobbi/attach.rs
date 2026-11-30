@@ -177,19 +177,48 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
     acts
 }
 
-/// One row of the phone's attach sheet.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// One row of the attach menu (the phone's sheet and the desktop's popup): the same rows, each with its icon and its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SheetRow {
+    Emoji,
+    /// Pictures and videos only.
     Media,
+    /// Any file.
     File,
-    Poll,
     /// The phone's position (one reading, then a preview with «Send»).
     Location,
-    Emoji,
+    Poll,
+}
+
+impl SheetRow {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Emoji => i18n::t("Emoji"),
+            Self::Media => i18n::t("Photo or video"),
+            Self::File => i18n::t("Document"),
+            Self::Location => i18n::t("Location"),
+            Self::Poll => i18n::t("Poll"),
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Emoji => Icon::Smiley,
+            Self::Media => Icon::Image,
+            Self::File => Icon::File,
+            Self::Location => Icon::MapPin,
+            Self::Poll => Icon::ChartBarHorizontal,
+        }
+    }
+
+    /// The button of the row.
+    pub fn button(self) -> egui::Button<'static> {
+        egui::Button::new(crate::icons::with_label(self.icon(), self.label()))
+    }
 }
 
 /// The phone's attach sheet: rows of at least 48 pt from the bottom edge; a tap outside closes it. Returns the row tapped.
-pub fn sheet(ctx: &egui::Context, open: &mut bool, rows: &[(SheetRow, &str)], t: &matrix_desktop::DesignTokens) -> Option<SheetRow> {
+pub fn sheet(ctx: &egui::Context, open: &mut bool, rows: &[SheetRow], t: &matrix_desktop::DesignTokens) -> Option<SheetRow> {
     let screen = ctx.content_rect();
     let mut chosen = None;
     let backdrop = egui::Area::new(egui::Id::new("attach-sheet-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| ui.allocate_response(screen.size(), egui::Sense::click()));
@@ -197,9 +226,9 @@ pub fn sheet(ctx: &egui::Context, open: &mut bool, rows: &[(SheetRow, &str)], t:
     let area = egui::Area::new(egui::Id::new("attach-sheet")).order(egui::Order::Tooltip).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(screen.center().x, screen.bottom())).show(ctx, |ui| {
         egui::Frame::new().fill(crate::list::rgb(t.surface)).corner_radius(egui::CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 }).inner_margin(8).show(ui, |ui| {
             ui.set_width(screen.width() - 16.);
-            for (row, label) in rows {
+            for row in rows {
                 let h = crate::mobile::target(44.).max(48.);
-                if ui.add_sized([ui.available_width(), h], egui::Button::new(*label).frame(false)).clicked() {
+                if ui.add_sized([ui.available_width(), h], row.button().frame(false)).clicked() {
                     chosen = Some(*row);
                 }
             }

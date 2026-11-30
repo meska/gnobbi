@@ -83,6 +83,9 @@ icons! {
     Square = 0xe45e "square",
     CheckCircle = 0xe184 "check-circle",
     CheckSquare = 0xe186 "check-square",
+    Image = 0xe2ca "image",
+    File = 0xe230 "file",
+    MapPin = 0xe316 "map-pin",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

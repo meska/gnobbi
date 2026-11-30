@@ -1119,10 +1119,15 @@ impl App {
                 ctx.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
                 self.hook_type = true;
             }
-            // GNOBBI_EGUI_EMOJI=hover|click|sticker: keeps the small popup shown (hover) or opens the docked drawer on the Emoji (click) or Sticker tab; for screenshots on a seat without a pointer.
+            // GNOBBI_EGUI_EMOJI=hover|click|sticker|attach: keeps the small popup shown (hover) or opens the docked drawer on the Emoji (click) or Sticker tab, or the attach menu; for screenshots on a seat without a pointer.
             if s.messages.is_some() && let Ok(mode) = matrix_desktop::hooks::var("GNOBBI_EGUI_EMOJI") {
                 static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if mode == "hover" {
+                if mode == "attach" {
+                    // The desktop attach menu, opened as a click on the paperclip would.
+                    if let Some(attach) = ctx.read_response(egui::Id::new("composer-attach")) && !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        egui::Popup::open_id(ctx, egui::Popup::default_response_id(&attach));
+                    }
+                } else if mode == "hover" {
                     let now = ctx.input(|i| i.time);
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("emoji-hover"), (true, now)));
                 } else if !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
