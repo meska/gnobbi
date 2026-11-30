@@ -1165,7 +1165,7 @@ impl App {
                     // The phone's Emoji | Sticker panel (with GNOBBI_EGUI_TOUCH), opened once.
                     if !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         let mut tray = composer_state::Tray::default();
-                        tray.toggle(0.);
+                        tray.toggle(0., 0.);
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new(composer::TRAY_ID), tray));
                     }
                 } else if mode == "hover" {

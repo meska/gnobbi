@@ -21,6 +21,11 @@ pub fn keyboard() -> f32 {
     f32::from_bits(KEYBOARD.load(Ordering::Relaxed))
 }
 
+/// The keyboard's height in egui points, as the layout reserves it (`keyboard()` is in UIKit points, which differ by the window ratio).
+pub fn keyboard_egui(ctx: &egui::Context) -> f32 {
+    if keyboard() > 0. { ctx.viewport_rect().bottom() - ctx.content_rect().bottom() } else { 0. }
+}
+
 /// Points of the window bottom covered by a keyboard whose end frame (already in window coordinates) starts at `frame.0` and is
 /// `frame.1` wide, in a window of `screen` = (width, height). None for the transient frame iOS posts in the rotated space (width =
 /// window height, y = 67): a frame that is not as wide as the window is not the keyboard, keep the previous value.
@@ -936,4 +941,82 @@ mod tests {
         assert_eq!(frame(&ctx, &mut insets, Some(phone(0., 21.))), (0., 831.), "rotation: the new insets replace the old");
     }
 
+
+    /// The Emoji button swaps the keyboard for the panel and back through the real bar and the real insets: the bar stays on the same y in every frame,
+    /// the field gives up and gets back its focus, and the Tray follows. Ratio 1 and the iPhone Plus's 383/440 (UIKit points are not egui points).
+    #[test]
+    fn emoji_button_swaps_keyboard_and_panel_without_the_bar_moving_at_ratio_1_and_383_440() {
+        use crate::composer_state::Tray;
+        let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        FORCE_TOUCH.set(true);
+        for (ratio, w, h) in [(1.0f32, 393.0f32, 852.0f32), (383. / 440., 440., 956.)] {
+            let ctx = crate::icons::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w * ratio, h * ratio));
+            let insets = std::cell::RefCell::new(Insets::default());
+            let (id, button) = (egui::Id::new("composer-text"), egui::Id::new("composer-emoji-button"));
+            let y0 = std::cell::Cell::new(None::<f32>);
+            let step = |what: &str, kb: f32, events: Vec<egui::Event>| {
+                set_keyboard(kb);
+                let mut raw = egui::RawInput { screen_rect: Some(screen), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: 34., left: 0., right: 0. })), events, ..Default::default() };
+                insets.borrow_mut().apply_with_ratio(&mut raw, ratio);
+                let top = std::cell::Cell::new(0.);
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let mut ui = safe_ui(ui, egui::Color32::BLACK);
+                    // The panel's rect, not a widget's: read_response keeps the widget rects of a discarded pass.
+                    top.set(crate::composer::panel(egui::Frame::NONE).show(&mut ui, |ui| {
+                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
+                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    }).response.rect.top());
+                });
+                out.textures_delta.clear();
+                let y = top.get();
+                if let Some(y0) = y0.get() { assert!((y - y0).abs() <= 1., "ratio {ratio}, {what}: the bar moved from y={y0} to y={y} (keyboard {kb})"); }
+                let tray: Tray = ctx.data(|d| d.get_temp(egui::Id::new(crate::composer::TRAY_ID))).unwrap_or_default();
+                (tray, ctx.memory(|m| m.has_focus(id)), y)
+            };
+            let tap = |what: &str, kb: f32, target: egui::Id| {
+                let pos = ctx.read_response(target).unwrap().rect.center();
+                let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                step(what, kb, vec![egui::Event::PointerMoved(pos)]);
+                step(what, kb, vec![b(true)]);
+                step(what, kb, vec![b(false)]);
+                step(what, kb, vec![])
+            };
+            for _ in 0..4 { step("closed", 0., vec![]); }
+            ctx.memory_mut(|m| m.request_focus(id));
+            for _ in 0..4 { step("keyboard up", 347., vec![]); }
+            let (tray, focus, y) = step("keyboard up", 347., vec![]);
+            assert!(!tray.open() && focus, "ratio {ratio}: keyboard up, field focused");
+            y0.set(Some(y));
+            // Keyboard -> panel: the field lets go, the keyboard goes away over some frames.
+            let (tray, focus, _) = tap("tap emoji", 347., button);
+            assert!(tray.open() && !focus, "ratio {ratio}: panel open, field not focused");
+            for i in 0..5 {
+                let (tray, focus, _) = step(&format!("keyboard going {i}"), if i < 1 { 347. } else { 0. }, vec![]);
+                assert!(tray.open() && !focus, "ratio {ratio}");
+                if i >= 1 { assert!((tray.height() - 347. * ratio).abs() < 1., "ratio {ratio}: the panel takes the keyboard's height in egui points, got {}", tray.height()); }
+            }
+            // Panel -> keyboard: the keyboard takes its time to show.
+            let (tray, focus, _) = tap("tap keyboard", 0., button);
+            assert!(!tray.open() && focus, "ratio {ratio}: keyboard asked, field focused");
+            for i in 0..4 { step(&format!("waiting for the keyboard {i}"), 0., vec![]); }
+            for i in 0..3 {
+                let (tray, focus, _) = step(&format!("keyboard back {i}"), 347., vec![]);
+                assert!(!tray.open() && tray.height() == 0. && focus, "ratio {ratio}");
+            }
+            // Panel -> tap on the field: the keyboard comes back and the panel gives way.
+            tap("tap emoji again", 347., button);
+            for i in 0..4 { step(&format!("keyboard gone {i}"), 0., vec![]); }
+            assert!(step("panel", 0., vec![]).0.open());
+            let (tray, focus, _) = tap("tap the field", 0., id);
+            assert!(tray.open() && focus, "ratio {ratio}: the tap focuses the field, the keyboard has not arrived yet");
+            for i in 0..3 {
+                let (tray, focus, _) = step(&format!("keyboard for the field {i}"), 347., vec![]);
+                assert!(!tray.open() && focus, "ratio {ratio}");
+            }
+            set_keyboard(0.);
+        }
+        FORCE_TOUCH.set(false);
+    }
 }

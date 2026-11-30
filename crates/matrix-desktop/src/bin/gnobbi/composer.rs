@@ -139,19 +139,26 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     let touch = crate::mobile::touch();
     let dock_id = egui::Id::new(DOCK_ID);
     // Phone room composer: one Emoji button swaps the keyboard for the panel (and back); see composer_state.
-    let phone_panel = crate::mobile::touch() && !thread;
+    let phone_panel = touch && !thread;
     let tray_id = egui::Id::new(TRAY_ID);
     let mut tray: Tray = ui.data(|d| d.get_temp(tray_id)).unwrap_or_default();
-    if phone_panel { tray.observe(crate::mobile::keyboard()); }
+    let (keyboard, now) = (crate::mobile::keyboard_egui(ui.ctx()), ui.input(|i| i.time));
+    // The one Tray belongs to the room bar: when it was not drawn in the frame before (thread open, other screen) the panel closes.
+    let (seen_id, frame) = (egui::Id::new("composer-tray-seen"), ui.ctx().cumulative_frame_nr());
+    if phone_panel {
+        if ui.data(|d| d.get_temp::<u64>(seen_id)).is_some_and(|seen| seen + 1 < frame) { tray.close(); }
+        ui.data_mut(|d| d.insert_temp(seen_id, frame));
+        tray.observe(keyboard, now);
+    }
     if extra > 0 && ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false) {
         dock(ui, dock_id, nid("emoji-dock-grid"), nid("composer-text"), draft, &mut stickers, t);
     }
     // Not horizontal_centered: it fills the panel's height from the previous frame, so the bar never shrank after a narrow-window wrap.
     // Phone (LTR maths, mirrored by `dir::flip`): round attach button, the pill with the text and the emoji button at its end, round mic/send button.
-    let bar = ui.available_rect_before_wrap();
+    let (bar, panel_bottom) = (ui.available_rect_before_wrap(), ui.max_rect().bottom()); // before anything grows the ui
     let pill_x = (bar.left() + PHONE_EDGE + slot + PHONE_GAP)..=(bar.right() - PHONE_EDGE - slot - PHONE_GAP);
     let (disc, edge, on_accent) = (crate::list::rgb(t.input), crate::list::rgb(t.border), crate::list::rgb(t.on_accent));
-    ui.horizontal_top(|ui| {
+    let row_bottom = ui.horizontal_top(|ui| {
         if !touch { ui.add_space(12.); }
         // All on the right: text, attach (menu), then the mic/send slot.
         let slots = 2. + extra as f32;
@@ -210,7 +217,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             let open = phone_panel && tray.open();
             if round_at(ui, p[1], &format!("composer-emoji-button{salt}"), if open { Icon::Keyboard } else { Icon::Smiley }, None, 1., true, if open { i18n::t("Keyboard") } else { i18n::t("Emoji") }).clicked() {
                 if phone_panel {
-                    match tray.toggle(crate::mobile::keyboard()) {
+                    match tray.toggle(keyboard, now) {
                         Handover::ToPanel => ui.memory_mut(|m| m.surrender_focus(id)),
                         Handover::ToKeyboard => ui.memory_mut(|m| m.request_focus(id)),
                     }
@@ -359,10 +366,18 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         }
         });
         });
-    });
+    }).response.rect.bottom();
     if phone_panel {
         ui.data_mut(|d| d.insert_temp(tray_id, tray));
-        if tray.open() { phone_panel_view(ui, tray.height(), nid("composer-text"), draft, &mut stickers, t); }
+        let strip = if tray.height() > 0. {
+            if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); } // the wait for the keyboard ends
+            phone_panel_view(ui, row_bottom, tray.height(), tray.open().then(|| nid("composer-text")), draft, &mut stickers, t)
+        } else { 0. };
+        // The bottom panel is as tall as it was last frame: when the strip appears or goes, draw again at once so the bar does not jump for a frame.
+        let strip_id = egui::Id::new("composer-tray-strip");
+        let before = ui.data(|d| d.get_temp::<f32>(strip_id)).unwrap_or(0.);
+        ui.data_mut(|d| d.insert_temp(strip_id, strip));
+        if (strip > 0. || before > 0.) && (panel_bottom - row_bottom - strip).abs() > 0.5 { ui.ctx().request_discard("phone panel size"); }
     }
     // A native insertion is first validated and attached by the session after this call.
     // Never send a caption before that validation succeeds in the same frame.
@@ -377,37 +392,40 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
 /// Ctx key of the phone's `Tray` (keyboard/panel hand-over).
 pub const TRAY_ID: &str = "composer-tray";
 
-/// The phone panel under the bar: Emoji | Sticker tabs where the keyboard was. Bar + panel + what the layout already keeps free at the bottom
-/// (the keyboard while it slides away, else the home indicator) add up to `height`, the keyboard's, so the bar does not move.
-fn phone_panel_view(ui: &mut egui::Ui, height: f32, id: egui::Id, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
+/// The phone panel under the bar: Emoji | Sticker tabs where the keyboard was (`id` = the text field; None = blank, the keyboard is on its way).
+/// What the layout already keeps free at the bottom (the keyboard while it slides away, else the home indicator) plus this strip add up to
+/// `height`, the keyboard's, so the bar does not move. The strip is exactly that tall and starts at the bar's bottom edge: the content is clipped to it.
+fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, height: f32, id: Option<egui::Id>, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> f32 {
     let reserved = ui.ctx().viewport_rect().bottom() - ui.ctx().content_rect().bottom();
     let (w, h) = (ui.available_width(), (height - reserved).max(0.));
+    let rect = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), row_bottom), egui::vec2(w, h));
+    ui.allocate_rect(rect, egui::Sense::hover());
+    let Some(id) = id.filter(|_| h > 0.) else { return h };
     let tab = egui::Id::new(crate::stickers::TAB_ID);
-    ui.allocate_ui(egui::vec2(w, h), |ui| {
-        ui.set_min_size(egui::vec2(w, h));
-        ui.set_max_size(egui::vec2(w, h));
-        let mut sticker_tab = stickers.is_some() && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
-        if stickers.is_some() {
-            ui.horizontal(|ui| {
-                ui.add_space(8.);
-                ui.selectable_value(&mut sticker_tab, false, i18n::t("Emoji"));
-                ui.selectable_value(&mut sticker_tab, true, i18n::t("Sticker"));
-            });
-            ui.data_mut(|d| d.insert_temp(tab, sticker_tab));
-        }
-        let (w, spacing, body) = (ui.available_width(), ui.spacing().item_spacing.y, ui.available_height());
-        if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
-            let rows = ((body - crate::stickers::body_height(w, 0., spacing)) / crate::stickers::grid(w).1).max(1.);
-            crate::stickers::show(ui, panel, textures, t, w, rows);
-        } else {
-            dock_grid(ui, egui::Id::new("composer-phone-emoji-scroll"), egui::Id::new("composer-phone-emoji-grid"), id, draft, t, body);
-        }
-    });
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let ui = &mut ui;
+    let mut sticker_tab = stickers.is_some() && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+    if stickers.is_some() {
+        ui.horizontal(|ui| {
+            ui.add_space(8.);
+            ui.selectable_value(&mut sticker_tab, false, i18n::t("Emoji"));
+            ui.selectable_value(&mut sticker_tab, true, i18n::t("Sticker"));
+        });
+        ui.data_mut(|d| d.insert_temp(tab, sticker_tab));
+    }
+    let (w, spacing, body) = (ui.available_width(), ui.spacing().item_spacing.y, ui.available_height());
+    if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
+        let rows = ((body - crate::stickers::body_height(w, 0., spacing)) / crate::stickers::grid(w).1).max(1.);
+        crate::stickers::show(ui, panel, textures, t, w, rows);
+    } else {
+        dock_grid(ui, egui::Id::new("composer-phone-emoji-scroll"), egui::Id::new("composer-phone-emoji-grid"), id, draft, t, body);
+    }
+    h
 }
 
-
 /// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel: the composer alone over the sign-in screen
-/// (empty, one row, three rows, more rows than it shows, drawer open); for screenshots without an account.
+/// (empty, one row, three rows, more rows than it shows, phone panel open); for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matrix_desktop::DesignTokens) {
     thread_local!(static DEMO: std::cell::RefCell<Option<(String, crate::stickers::Panel, crate::avatar::Avatars)>> = const { std::cell::RefCell::new(None) });
@@ -416,7 +434,7 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
     DEMO.with_borrow_mut(|d| {
         let (draft, stickers, avatars) = d.get_or_insert_with(|| {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(DOCK_ID), state == "-panel"));
-            if state == "-panel" { let mut tray = Tray::default(); tray.toggle(0.); ctx.data_mut(|d| d.insert_temp(egui::Id::new(TRAY_ID), tray)); } // the phone panel
+            if state == "-panel" { let mut tray = Tray::default(); tray.toggle(0., 0.); ctx.data_mut(|d| d.insert_temp(egui::Id::new(TRAY_ID), tray)); } // the phone panel
             let text = match state {
                 "-text" => "Ci vediamo alle otto?".to_owned(),
                 "-lines" => "Ciao Anna,\nci vediamo alle otto\ndavanti al cinema?".to_owned(),
@@ -563,8 +581,8 @@ fn insert_emoji(ctx: &egui::Context, id: egui::Id, draft: &mut String, emoji: &s
     let end = a + emoji.chars().count();
     state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
     state.store(ctx, id);
-    // On the phone the open panel is where the keyboard was: focusing the field would bring the keyboard back over it.
-    if !ctx.data(|d| d.get_temp::<Tray>(egui::Id::new(TRAY_ID))).is_some_and(|t| t.open()) {
+    // On the phone the open panel is where the keyboard was: focusing the room field would bring the keyboard back over it (the thread's has no panel).
+    if id != egui::Id::new("composer-text") || !ctx.data(|d| d.get_temp::<Tray>(egui::Id::new(TRAY_ID))).is_some_and(|t| t.open()) {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 }
@@ -1099,6 +1117,39 @@ mod tests {
         bar.click("composer-emoji-button");
         assert!(!tray(&bar).open(), "second tap: the keyboard is back, the panel closed");
         assert!(bar.ctx.read_response(eframe::egui::Id::new("composer-sticker-button")).is_none(), "no separate Sticker button");
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The Tray is one for the whole app: it belongs to the room bar. A thread (or any screen) drawn instead closes it, and the thread's own
+    /// emoji insertions keep giving its field the focus.
+    #[test]
+    fn the_panel_closes_when_the_room_bar_is_not_shown_and_the_thread_field_keeps_its_focus() {
+        use eframe::egui;
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        let bar = Bar::new(436.);
+        bar.click("composer-emoji-button");
+        assert!(tray(&bar).open());
+        let room_id = egui::Id::new("composer-text");
+        let mut draft = String::new();
+        super::insert_emoji(&bar.ctx, room_id, &mut draft, "x");
+        assert!(!bar.ctx.memory(|m| m.has_focus(room_id)), "room bar, panel open: an emoji does not bring the keyboard back");
+        let thread_id = egui::Id::new(format!("composer-text{}", super::THREAD));
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
+            let mut out = bar.ctx.run_ui(input, |ui| {
+                super::panel(egui::Frame::NONE).show(ui, |ui| {
+                    let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    super::show(ui, super::THREAD, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(tray(&bar).open(), "the thread bar does not touch the room's Tray");
+        super::insert_emoji(&bar.ctx, thread_id, &mut draft, "x");
+        assert!(bar.ctx.memory(|m| m.has_focus(thread_id)), "with the room's panel open the thread field still gets the focus");
+        bar.frame(vec![]);
+        assert!(!tray(&bar).open(), "back on the room bar: the panel is closed, not left open from before");
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
