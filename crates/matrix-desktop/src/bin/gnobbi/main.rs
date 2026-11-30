@@ -2959,6 +2959,7 @@ fn main() -> eframe::Result {
     #[allow(unused_mut)]
     let mut dirs = matrix_desktop::app_dirs(Platform::CURRENT, |k| std::env::var(k).ok());
     if let Some(d) = &dirs {
+        emoji_picker::init(d);
         matrix_desktop::crash_log::report_previous(&d.data);
         matrix_desktop::crash_log::install(&d.data);
         #[cfg(not(any(target_os = "ios", target_os = "android")))]

@@ -199,7 +199,7 @@ pub fn mention_matches<'a>(
     ranked.into_iter().take(6).map(|(_, m)| m).collect()
 }
 
-/// Emoji offered by the picker with the name read by screen readers (an `i18n` key, shown through `t`); no search or recents.
+/// The quick set the recents start with (name read by screen readers: an `i18n` key, shown through `t`); the picker itself offers the whole catalog.
 pub const EMOJI_SET: [(&str, &str); 32] = [
     ("Grinning face", "😀"),
     ("Beaming face", "😁"),

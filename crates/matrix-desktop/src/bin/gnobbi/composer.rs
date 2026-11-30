@@ -132,7 +132,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     let extra = if thread { 0 } else { wide_extra_slots(crate::mobile::touch(), ui.available_width() - 12. - gap, slot, gap) };
     let dock_id = egui::Id::new(DOCK_ID);
     if extra > 0 && ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false) {
-        dock(ui, dock_id, nid("emoji-dock-scroll"), nid("emoji-dock-grid"), nid("composer-text"), draft, &mut stickers, t);
+        dock(ui, dock_id, nid("emoji-dock-grid"), nid("composer-text"), draft, &mut stickers, t);
     }
     // Not horizontal_centered: it fills the panel's height from the previous frame, so the bar never shrank after a narrow-window wrap.
     ui.horizontal_top(|ui| {
@@ -266,7 +266,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
                 return;
             }
             let width = crate::stickers::width(ui.ctx().content_rect().width());
-            if emoji_grid(ui, nid("emoji-scroll"), nid("emoji-grid"), id, draft, t, width, crate::stickers::body_height(width, crate::stickers::ROWS, ui.spacing().item_spacing.y)) {
+            if emoji_picker(ui, nid("emoji-grid"), id, draft, t, egui::vec2(width, crate::stickers::body_height(width, crate::stickers::ROWS, ui.spacing().item_spacing.y))) {
                 ui.close();
             }
         }));
@@ -280,19 +280,12 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             if open {
                 open_popup(ui.ctx(), Popup::EmojiHover);
                 let safe = ui.ctx().content_rect();
-                let (cols, cell) = (POPUP_COLUMNS, POPUP_CELL);
-                let (_, height) = popup_rows(matrix_desktop::EMOJI_SET.len(), cols, cell);
                 // Same frame as the context menus; its 8 px margin is the same on all four sides.
                 let frame = egui::Frame::popup(ui.style()).inner_margin(8).corner_radius(10).stroke(egui::Stroke::NONE).fill(crate::list::rgb(t.surface));
                 let area = egui::Area::new(hid).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_BOTTOM).fixed_pos(egui::pos2(button.rect.right().min(safe.right() - 4.), button.rect.top() - 2.)).show(ui.ctx(), |ui| {
                     frame.show(ui, |ui| crate::dir::popup(ui, |ui| {
                         ui.spacing_mut().scroll.floating = true;
-                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        ui.set_width(cols as f32 * cell);
-                        ui.set_min_height(height); // whole rows: the area must not shrink them
-                        egui::ScrollArea::vertical().id_salt(nid("emoji-hover-scroll")).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-                            emoji_cells(ui, nid("emoji-hover-grid"), cols, egui::Vec2::splat(cell), id, draft, t)
-                        }).inner
+                        emoji_picker(ui, nid("emoji-hover-grid"), id, draft, t, egui::vec2(HOVER_SIZE.0, HOVER_SIZE.1))
                     })).inner
                 });
                 let on_popup = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| area.response.rect.union(button.rect).contains(p));
@@ -334,9 +327,8 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
 
 /// Ctx flag: the Emoji | Sticker drawer above the bar is open (mirrored to the preferences by the caller).
 pub const DOCK_ID: &str = "emoji-dock-open";
-const POPUP_COLUMNS: usize = 8;
-const POPUP_CELL: f32 = 40.;
-const POPUP_MAX_ROWS: usize = 4;
+/// Width and height of the hover popup.
+const HOVER_SIZE: (f32, f32) = (360., 320.);
 /// Sticker rows the docked drawer shows (half a row hints at the scroll); the popup shows `stickers::ROWS`.
 const DOCK_ROWS: f32 = 2.5;
 
@@ -347,32 +339,16 @@ fn wide_extra_slots(touch: bool, available: f32, slot: f32, gap: f32) -> usize {
     if touch || field < MIN_WIDE_FIELD { 0 } else { 3 }
 }
 
-/// Rows the hover popup shows (whole rows only, at most `POPUP_MAX_ROWS`, scroll beyond) and the height they take.
-fn popup_rows(count: usize, columns: usize, cell: f32) -> (usize, f32) {
-    let rows = count.div_ceil(columns).clamp(1, POPUP_MAX_ROWS);
-    (rows, rows as f32 * cell)
-}
-
-/// `columns` x `cell` grid of the emoji set, no margins. True when an emoji was inserted.
-fn emoji_cells(ui: &mut egui::Ui, grid_id: egui::Id, columns: usize, cell: egui::Vec2, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens) -> bool {
-    let glyph = egui::TextStyle::Body.resolve(ui.style()).size * 1.4;
-    let mut inserted = false;
-    egui::Grid::new(grid_id).spacing(egui::Vec2::ZERO).min_col_width(cell.x).min_row_height(cell.y).show(ui, |ui| { // else a column is the 48 px button size
-        for (i, (name, emoji)) in matrix_desktop::EMOJI_SET.iter().enumerate() {
-            let resp = crate::metrics::emoji_cell(ui, cell, glyph, name, emoji, false, false, t);
-            if resp.on_hover_text(i18n::t(name)).clicked() {
-                insert_emoji(ui.ctx(), id, draft, emoji);
-                inserted = true;
-            }
-            if i % columns == columns - 1 { ui.end_row(); }
-        }
-    });
-    inserted
+/// The full picker in a `size` box; true when an emoji was inserted.
+fn emoji_picker(ui: &mut egui::Ui, picker_id: egui::Id, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens, size: egui::Vec2) -> bool {
+    let Some(emoji) = crate::emoji_picker::picker(ui, picker_id, size, &|_| false, t) else { return false };
+    insert_emoji(ui.ctx(), id, draft, emoji);
+    true
 }
 
 /// The drawer docked above the bar: as wide as the bar, Emoji | Sticker tabs, one fixed height for both; X or Esc closes it.
 #[allow(clippy::too_many_arguments)]
-fn dock(ui: &mut egui::Ui, dock_id: egui::Id, scroll_id: egui::Id, grid_id: egui::Id, id: egui::Id, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
+fn dock(ui: &mut egui::Ui, dock_id: egui::Id, grid_id: egui::Id, id: egui::Id, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
     let tab = egui::Id::new(crate::stickers::TAB_ID);
     let mut close = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     ui.separator();
@@ -390,45 +366,12 @@ fn dock(ui: &mut egui::Ui, dock_id: egui::Id, scroll_id: egui::Id, grid_id: egui
         if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
             crate::stickers::show(ui, panel, textures, t, w, DOCK_ROWS);
         } else {
-            dock_grid(ui, scroll_id, grid_id, id, draft, t, crate::stickers::body_height(w, DOCK_ROWS, ui.spacing().item_spacing.y));
+            emoji_picker(ui, grid_id, id, draft, t, egui::vec2(w, crate::stickers::body_height(w, DOCK_ROWS, ui.spacing().item_spacing.y)));
         }
     });
     if close {
         ui.data_mut(|d| d.insert_temp(dock_id, false));
     }
-}
-
-/// The emoji set centred in the drawer's width (what is left of the row), in a box `height` tall.
-fn dock_grid(ui: &mut egui::Ui, scroll_id: egui::Id, grid_id: egui::Id, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens, height: f32) {
-    let cell = POPUP_CELL;
-    let columns = ((ui.available_width() / cell).floor() as usize).max(1);
-    let margin = ((ui.available_width() - columns as f32 * cell) / 2.).max(0.);
-    ui.spacing_mut().scroll.floating = true;
-    egui::ScrollArea::vertical().id_salt(scroll_id).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        ui.horizontal(|ui| {
-            ui.add_space(margin);
-            emoji_cells(ui, grid_id, columns, egui::Vec2::splat(cell), id, draft, t);
-        });
-    });
-}
-
-/// The emoji grid centred in `width`, in a box `height` tall. True when an emoji was inserted.
-fn emoji_grid(ui: &mut egui::Ui, scroll_id: egui::Id, grid_id: egui::Id, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens, width: f32, height: f32) -> bool {
-    let zoom = ui.ctx().zoom_factor();
-    let (columns, cell, margin) = emoji_grid_geometry(width * zoom, zoom);
-    let (cell, margin) = (cell / zoom, margin / zoom);
-    ui.set_width(width);
-    let mut inserted = false;
-    ui.spacing_mut().scroll.floating = true;
-    egui::ScrollArea::vertical().id_salt(scroll_id).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        ui.horizontal(|ui| {
-            ui.add_space(margin);
-            inserted = emoji_cells(ui, grid_id, columns, egui::vec2(cell, cell.max(44. / zoom)), id, draft, t);
-        });
-    });
-    inserted
 }
 
 /// The composer popup that is open. Every opening goes through `open_popup`, the one place that closes the others.
@@ -475,12 +418,6 @@ pub(crate) fn fit_name(name: &str, fits: impl Fn(&str) -> bool) -> String {
         if fits(&cut(mid)) { lo = mid } else { hi = mid - 1 }
     }
     cut(lo)
-}
-
-fn emoji_grid_geometry(width: f32, zoom: f32) -> (usize, f32, f32) {
-    let cell = 40. * zoom;
-    let columns = (((width - 24.) / cell).floor() as usize).max(1);
-    (columns, cell, (width - columns as f32 * cell) / 2.)
 }
 
 fn insert_emoji(ctx: &egui::Context, id: egui::Id, draft: &mut String, emoji: &str) {
@@ -756,26 +693,6 @@ mod tests {
     }
 
     #[test]
-    fn hover_popup_shows_whole_rows_and_scrolls_only_beyond_four() {
-        assert_eq!(super::popup_rows(32, 8, 40.), (4, 160.), "the 32 emoji are exactly four rows: no cut, no scroll");
-        assert_eq!(super::popup_rows(3, 8, 40.), (1, 40.));
-        assert_eq!(super::popup_rows(0, 8, 40.), (1, 40.));
-        assert_eq!(super::popup_rows(100, 8, 40.), (4, 160.), "more rows scroll inside four whole ones");
-    }
-
-    #[test]
-    fn emoji_grid_geometry_fits_and_centres_at_each_text_scale() {
-        for width in [300_f32, 360., 402., 440., 600.] {
-            for zoom in [1_f32, 1.15, 1.34] {
-                let (columns, cell, margin) = super::emoji_grid_geometry(width, zoom);
-                assert_eq!(columns, (((width - 24.) / (40. * zoom)).floor() as usize).max(1));
-                assert!(columns >= 1 && margin >= 12., "width={width} zoom={zoom} columns={columns} margin={margin}");
-                assert!((width - margin - columns as f32 * cell - margin).abs() <= 1.);
-            }
-        }
-    }
-
-    #[test]
     fn emoji_popup_paints_inside_the_safe_screen() {
         use eframe::egui;
         for zoom in [1., 1.15, 1.34] {
@@ -801,7 +718,7 @@ mod tests {
                     assert!(popup.left() >= safe.left() && popup.right() <= safe.right(), "zoom={zoom} popup={popup:?} safe={safe:?}");
                     for clipped in &out.shapes {
                         if let egui::epaint::Shape::Text(text) = &clipped.shape {
-                            if matrix_desktop::EMOJI_SET.iter().any(|(_, emoji)| *emoji == text.galley.text()) && clipped.clip_rect.intersects(text.visual_bounding_rect()) {
+                            if matrix_desktop::big_emoji::is_emoji(text.galley.text()) && clipped.clip_rect.intersects(text.visual_bounding_rect()) {
                                 count += 1;
                                 let rect = text.visual_bounding_rect();
                                 assert!(rect.left() >= clipped.clip_rect.left() - 1. && rect.right() <= clipped.clip_rect.right() + 1., "zoom={zoom} rect={rect:?} clip={:?}", clipped.clip_rect);

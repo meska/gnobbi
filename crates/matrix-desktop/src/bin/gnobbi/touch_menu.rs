@@ -26,6 +26,8 @@ pub const ROW: f32 = 48.;
 const CELL: f32 = 44.;
 const PAD: f32 = 4.;
 const WIDTH: f32 = 280.;
+/// Height of the full emoji picker, in the desktop menu and in the touch card.
+const PICKER_HEIGHT: f32 = 320.;
 const RADIUS: u8 = 14;
 const OPEN_SECS: f32 = 0.18;
 const CLOSE_SECS: f32 = 0.12;
@@ -546,13 +548,8 @@ pub fn reaction_rows(ui: &mut egui::Ui, own: &dyn Fn(&str) -> bool, t: &DesignTo
             ui.data_mut(|d| d.insert_temp(id, !open));
         }
     });
-    if open {
-        egui::Grid::new("reaction-emoji-grid").spacing(Vec2::splat(QUICK_GAP)).min_col_width(side).min_row_height(side).show(ui, |ui| {
-            for (i, (name, emoji)) in matrix_desktop::EMOJI_SET.iter().enumerate() {
-                if crate::metrics::emoji_cell(ui, cell, (cell.x.min(cell.y) * 0.68).clamp(22., 30.), name, emoji, own(emoji), true, t).clicked() { pick = Some(*emoji); }
-                if i % 8 == 7 { ui.end_row(); }
-            }
-        });
+    if open && let Some(emoji) = crate::emoji_picker::picker(ui, id.with("picker"), vec2(8. * side + 7. * QUICK_GAP, (ui.ctx().content_rect().height() - 80. - side).clamp(120., PICKER_HEIGHT)), own, t) {
+        pick = Some(emoji);
     }
     pick
 }
@@ -611,8 +608,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         let (alpha, scale) = anim((now - shown).as_secs_f32(), lift.closing.map(|c| (now - c).as_secs_f32()), reduce);
         // Room for the menu: the timeline's viewport inside the safe area; when that is too short (keyboard up) it may cover the composer.
         let safe = ctx.content_rect();
-        let columns = (((WIDTH.min(safe.width() - 2. * MARGIN) - 2. * PAD) / CELL).floor() as usize).max(1);
-        let rows = if lift.picker { matrix_desktop::EMOJI_SET.len().div_ceil(columns) as f32 * CELL } else { body_height(&lift.items, lift.readers.len(), ROW) };
+        let rows = if lift.picker { PICKER_HEIGHT } else { body_height(&lift.items, lift.readers.len(), ROW) };
         let bar_size = if lift.react { vec2((QUICK.len() + 1) as f32 * CELL + 2. * PAD, CELL + 2. * PAD) } else { Vec2::ZERO };
         let list_size = if rows > 0. { vec2(WIDTH, rows + 2. * PAD) } else { Vec2::ZERO };
         let mut area = lift.view.intersect(safe).shrink2(vec2(MARGIN, GAP));
@@ -648,20 +644,14 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         if rows > 0. {
             card(ctx, &under, "message-actions", list, RADIUS, alpha, spring, t, |ui| {
                 let mine: Vec<String> = s.selected_reactions().into_iter().filter(|r| r.mine).map(|r| r.key).collect();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if lift.picker {
-                        let size = vec2(ui.available_width() / columns as f32, CELL);
-                        for line in matrix_desktop::EMOJI_SET.chunks(columns) {
-                            ui.horizontal(|ui| {
-                                for (name, emoji) in line {
-                                    if crate::metrics::emoji_cell(ui, size, (size.x.min(size.y) * 0.68).clamp(22., 30.), name, emoji, mine.iter().any(|k| k == emoji), true, t).clicked() {
-                                        pick = Some(Pick::React(*emoji));
-                                    }
-                                }
-                            });
-                        }
-                        return;
+                if lift.picker {
+                    let own = |e: &str| mine.iter().any(|k| k == e);
+                    if let Some(emoji) = crate::emoji_picker::picker(ui, egui::Id::new("message-picker"), vec2(ui.available_width(), PICKER_HEIGHT), &own, t) {
+                        pick = Some(Pick::React(emoji));
                     }
+                    return;
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(action) = body(ui, &lift.items, &lift.readers, &s.avatars, ROW, t) {
                         pick = Some(Pick::Do(action));
                     }
@@ -809,8 +799,7 @@ mod tests {
     #[test]
     fn the_emoji_grid_of_the_last_message_stays_in_the_room_on_a_phone() {
         let room = Rect::from_min_max(pos2(16., 100.), pos2(420., 760.));
-        let rows = matrix_desktop::EMOJI_SET.len().div_ceil((((WIDTH - 2. * PAD) / CELL).floor() as usize).max(1)) as f32 * CELL;
-        let grid = vec2(WIDTH, rows + 2. * PAD);
+        let grid = vec2(WIDTH, PICKER_HEIGHT + 2. * PAD);
         for bubble in [Rect::from_min_max(pos2(250., 710.), pos2(418., 750.)), Rect::from_min_max(pos2(20., 710.), pos2(200., 750.)), Rect::from_min_max(pos2(250., 600.), pos2(418., 760.))] {
             let (bar, list) = place(room, bubble, BAR, grid);
             assert!(inside(room, bar) && inside(room, list) && !bar.intersects(list), "{bubble:?}: {bar:?} {list:?}");
