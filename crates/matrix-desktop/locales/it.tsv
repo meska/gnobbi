@@ -856,3 +856,19 @@ message	Unpin	Sgancia
 	Report room	Segnala stanza
 	Reporting is not supported by this server	Il server non supporta le segnalazioni
 	User not found	Utente non trovato
+
+# live location
+	Send current location	Invia posizione attuale
+	Share live	Condividi in tempo reale
+	15 min	15 min
+	1 h	1 h
+	8 h	8 h
+	Live location	Posizione in tempo reale
+	Until {time}	Fino alle {time}
+	Live	In diretta
+	Paused	In pausa
+	Ended	Terminata
+	Updated {time}	Aggiornata alle {time}
+	Waiting for location	In attesa della posizione
+	Stop	Interrompi
+	Stop sharing live location	Interrompi la condivisione della posizione

@@ -171,6 +171,9 @@ fn point(ui: &mut egui::Ui, fix: &Fix, t: &matrix_desktop::DesignTokens) {
     painter.circle_stroke(rect.center(), 9., egui::Stroke::new(2., crate::list::rgb(t.on_accent)));
 }
 
+/// The duration the dialog last offered for a live share.
+static SPAN: Mutex<crate::live_location::Span> = Mutex::new(crate::live_location::Span::Min15);
+
 /// The window: spinner while reading, then the point with «Send», or the one line that says what went wrong.
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -181,12 +184,23 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
     if state == State::Idle {
         return None;
     }
-    let mut send = None;
-    let mut close = false;
+    // Live sharing is drawn but not offered yet: nothing starts one.
+    let press = window(ctx, state, false, t);
+    if let (Some(crate::live_location::Press::Send), State::Done(Outcome::Fix(fix))) = (press, state) {
+        s.send_location(fix);
+    }
+    if press.is_some() {
+        *lock(&STATE) = State::Idle;
+    }
+    None
+}
+
+/// The window alone. `live` adds «Share live» with its duration to a point that can be sent. A click outside or Esc is «Cancel».
+fn window(ctx: &egui::Context, state: State, live: bool, t: &matrix_desktop::DesignTokens) -> Option<crate::live_location::Press> {
+    let mut press = None;
     let modal = egui::Modal::new(egui::Id::new("location-preview")).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_max_width(crate::dir::fit(ui, 320.));
         ui.heading(i18n::t("Location"));
-        let tall = egui::vec2(0., crate::metrics::button());
         match state {
             State::Reading => {
                 ui.spinner();
@@ -206,23 +220,17 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
             }
             State::Idle => {}
         }
-        ui.horizontal_wrapped(|ui| {
-            close |= ui.add(egui::Button::new(i18n::t("Cancel")).min_size(tall)).clicked();
-            if let State::Done(Outcome::Fix(fix)) = state {
-                let go = egui::Button::new(egui::RichText::new(i18n::t("Send")).color(crate::list::rgb(t.on_accent))).fill(crate::list::rgb(t.accent)).min_size(tall);
-                if ui.add(go).clicked() {
-                    send = Some(fix);
-                }
-            }
-        });
+        press = crate::live_location::actions(ui, matches!(state, State::Done(Outcome::Fix(_))), live, &mut lock(&SPAN), t);
     }));
-    if let Some(fix) = send {
-        s.send_location(fix);
+    press.or(modal.should_close().then_some(crate::live_location::Press::Cancel))
+}
+
+/// Debug builds, GNOBBI_EGUI_VIEW=location-live: the phone's window with «Share live» and the duration, no account and no reading.
+#[cfg(debug_assertions)]
+pub fn demo(ctx: &egui::Context, t: &matrix_desktop::DesignTokens) {
+    if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("location-live") {
+        window(ctx, State::Done(sample()), true, t);
     }
-    if send.is_some() || close || modal.should_close() {
-        *lock(&STATE) = State::Idle;
-    }
-    None
 }
 
 #[cfg(test)]

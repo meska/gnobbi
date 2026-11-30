@@ -50,6 +50,7 @@ mod mobile;
 mod network;
 mod newchat;
 mod place;
+mod live_location;
 mod tiles;
 mod poll;
 mod rail;
@@ -929,6 +930,10 @@ impl eframe::App for App {
         report::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         link_card::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        live_location::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        location::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         verify::demo(&ctx, &t);
         #[cfg(debug_assertions)]

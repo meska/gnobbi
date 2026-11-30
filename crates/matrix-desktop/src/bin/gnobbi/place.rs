@@ -92,6 +92,22 @@ pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open
     if !name.is_empty() {
         ui.label(egui::RichText::new(name).strong());
     }
+    let shown = preview(ui, id, fix, inner, open, t);
+    let link = SafeWebUrl::parse(&fix.osm_url());
+    if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
+        open.clone_from(&link);
+    }
+    if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
+        *open = Some(url);
+    }
+    if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix) {
+        open.clone_from(&link);
+    }
+}
+
+/// The preview alone (the live bubble draws it too): the placeholder until the tap, then the map. True while the map is on
+/// show: the caller then owes the credit (`tiles::credit`).
+pub fn preview(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) -> bool {
     let side = inner.clamp(120., 300.);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::click());
     let label = format!("{}, {}", i18n::t("Location"), fix.body());
@@ -117,15 +133,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
-        open.clone_from(&link);
-    }
-    if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
-        *open = Some(url);
-    }
-    if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix) {
-        open.clone_from(&link);
-    }
+    shown
 }
 
 #[cfg(test)]
