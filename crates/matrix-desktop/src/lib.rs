@@ -153,6 +153,9 @@ pub struct DesignTokens {
     pub mention_row: u32,
     pub error: u32,
     pub on_accent: u32,
+    /// Update offers and other one-off notices: a hue no accent, unread badge or error shares.
+    pub notice: u32,
+    pub on_notice: u32,
     pub avatar_text: u32,
 }
 
@@ -227,7 +230,7 @@ const fn from_design(p: matrix_domain::design::Palette) -> DesignTokens {
         surface: p.surface, text: p.text, secondary: p.secondary, placeholder: p.placeholder, accent: p.accent,
         timeline: p.timeline, outgoing: p.outgoing, selected: p.selected, border: p.border, input: p.input,
         disabled: p.disabled, selection: p.selection, mention_row: p.mention_row, error: p.error,
-        on_accent: p.on_accent, avatar_text: p.avatar_text,
+        on_accent: p.on_accent, notice: p.notice, on_notice: p.on_notice, avatar_text: p.avatar_text,
     }
 }
 

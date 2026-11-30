@@ -30,7 +30,7 @@ pub fn show(ui: &mut egui::Ui, announced: Option<String>, working: bool, error: 
             ui.add(egui::Label::new(egui::RichText::new(line).color(ui.visuals().error_fg_color)).wrap());
         }
         let text = tr(if working { "Updating…" } else { "New version available · Update" });
-        let button = egui::Button::new(egui::RichText::new(text).color(rgb(t.on_accent))).fill(rgb(t.accent)).truncate()
+        let button = egui::Button::new(egui::RichText::new(text).color(rgb(t.on_notice))).fill(rgb(t.notice)).truncate()
             .min_size(egui::vec2(ui.available_width(), crate::metrics::button()));
         if ui.add_enabled(!working, button).clicked() { install(); }
         if working { ui.ctx().request_repaint_after(std::time::Duration::from_millis(500)); } // the worker thread cannot wake the UI

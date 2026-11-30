@@ -33,6 +33,8 @@ object DesignTokens {
         const val MENTION_ROW = 0xe2d5d1L
         const val ERROR = 0xb43030L
         const val ON_ACCENT = 0xffffffL
+        const val NOTICE = 0xe8b400L
+        const val ON_NOTICE = 0x101b14L
         const val AVATAR_TEXT = 0x101b14L
     }
     object Day {
@@ -53,6 +55,8 @@ object DesignTokens {
         const val MENTION_ROW = 0xead4d7L
         const val ERROR = 0xb00020L
         const val ON_ACCENT = 0xffffffL
+        const val NOTICE = 0xe8b400L
+        const val ON_NOTICE = 0x101b14L
         const val AVATAR_TEXT = 0x101b14L
     }
     object Dark {
@@ -73,6 +77,8 @@ object DesignTokens {
         const val MENTION_ROW = 0x3b3631L
         const val ERROR = 0xffb3b3L
         const val ON_ACCENT = 0x101922L
+        const val NOTICE = 0x5b3fd6L
+        const val ON_NOTICE = 0xffffffL
         const val AVATAR_TEXT = 0x101b14L
     }
     object Night {
@@ -93,6 +99,8 @@ object DesignTokens {
         const val MENTION_ROW = 0x2e2020L
         const val ERROR = 0xffb3b3L
         const val ON_ACCENT = 0x000000L
+        const val NOTICE = 0x5b3fd6L
+        const val ON_NOTICE = 0xffffffL
         const val AVATAR_TEXT = 0x101b14L
     }
 }

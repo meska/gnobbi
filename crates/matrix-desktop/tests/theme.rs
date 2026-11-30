@@ -190,3 +190,27 @@ fn received_vs_timeline_has_a_floor() {
         assert!(d >= 2.5, "{} ricevuta {:06x} / timeline {:06x}: ΔE {d:.1} < 2.5", theme.label(), t.surface, t.timeline);
     }
 }
+
+/// The update button (`notice`) must stand out from every other coloured thing: readable label (4.5:1)
+/// and ΔE >= 15 from the accent (also the unread badge fill), the error colour and success.
+/// There is no success token: the Green accent is the app's only success-like green, so it stands in.
+#[test]
+fn notice_is_readable_and_distinct_from_accent_badge_error_and_success() {
+    let mut failures = vec![];
+    for (theme, accent) in Theme::ALL.into_iter().flat_map(|t| Accent::ALL.map(|a| (t, a))) {
+        let t = theme.tokens_with(accent);
+        let who = format!("{} / {}", theme.label(), accent.label());
+        let r = contrast(t.on_notice, t.notice);
+        if r < 4.5 {
+            failures.push(format!("{who} on_notice {:06x} / notice {:06x}: {r:.2} < 4.5", t.on_notice, t.notice));
+        }
+        let success = Accent::Green.tone(theme.is_dark()).unwrap();
+        for (n, c) in [("accent/badge", t.accent), ("error", t.error), ("success", success)] {
+            let d = delta_e(t.notice, c);
+            if d < 15. {
+                failures.push(format!("{who} notice {:06x} / {n} {c:06x}: ΔE {d:.1} < 15", t.notice));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "notice:\n{}", failures.join("\n"));
+}
