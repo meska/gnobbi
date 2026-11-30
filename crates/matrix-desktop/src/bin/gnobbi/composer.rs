@@ -154,15 +154,19 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         dock(ui, dock_id, nid("emoji-dock-grid"), nid("composer-text"), draft, &mut stickers, t);
     }
     // Not horizontal_centered: it fills the panel's height from the previous frame, so the bar never shrank after a narrow-window wrap.
-    // Phone (LTR maths, mirrored by `dir::flip`): round attach button, the pill with the text and the emoji button at its end, round mic/send button.
+    // Phone (LTR maths, mirrored by `dir::flip`). Empty: attach icon, the pill with the text and the emoji button at its end, mic icon.
+    // With something to send (`grow` 0 to 1): attach and mic go, the pill spans the bar and holds emoji and the round send at its end.
     let (bar, panel_bottom) = (ui.available_rect_before_wrap(), ui.max_rect().bottom()); // before anything grows the ui
-    let pill_x = (bar.left() + PHONE_EDGE + slot + PHONE_GAP)..=(bar.right() - PHONE_EDGE - slot - PHONE_GAP);
+    let full = touch && slot_for(draft, has_attachment) == Slot::Send;
+    let grow = if touch { ui.ctx().animate_bool_with_time(nid("composer-pill-grow"), full, 0.15) } else { 0. };
+    let side = (1. - grow) * (slot + PHONE_GAP);
+    let pill_x = (bar.left() + PHONE_EDGE + side)..=(bar.right() - PHONE_EDGE - side);
     let (disc, edge, on_accent) = (crate::list::rgb(t.input), crate::list::rgb(t.border), crate::list::rgb(t.on_accent));
     let row_bottom = ui.horizontal_top(|ui| {
         if !touch { ui.add_space(12.); }
         // All on the right: text, attach (menu), then the mic/send slot.
         let slots = 2. + extra as f32;
-        let w = if touch { pill_x.end() - pill_x.start() - PHONE_TEXT_PAD - slot - 8. } else { ui.available_width() - slots * slot - (slots + 1.) * gap - 12. }.max(80.); // Keep the right gap close to the 12 px left pad.
+        let w = if touch { pill_x.end() - pill_x.start() - PHONE_TEXT_PAD - (1. + grow) * slot - 8. } else { ui.available_width() - slots * slot - (slots + 1.) * gap - 12. }.max(80.); // Keep the right gap close to the 12 px left pad.
         let id = nid("composer-text");
         format_shortcuts(ui, id, draft);
         // Borderless like Telegram; grows with the text up to 8 rows, then scrolls. The 6 px vertical padding makes one row as tall as the icon buttons.
@@ -184,8 +188,8 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         });
         let text_h = scroll.content_size.y.min(max_h);
         ui.allocate_space(egui::vec2(if touch { ui.available_width() } else { w + 8. }, text_h));
-        // Phone: attach, emoji and mic/send slots on the last row of the pill.
-        let phone = touch.then(|| [bar.left() + PHONE_EDGE, pill_x.end() - slot, bar.right() - PHONE_EDGE - slot].map(|x| crate::dir::flip(bar, egui::Rect::from_min_size(egui::pos2(x, top + text_h.max(slot) - slot), egui::Vec2::splat(slot)))));
+        // Phone: attach, emoji and mic/send slots on the last row of the pill. Send takes the mic's place, the pill grows around it.
+        let phone = touch.then(|| [bar.left() + PHONE_EDGE, pill_x.end() - (1. + grow) * slot, bar.right() - PHONE_EDGE - slot].map(|x| crate::dir::flip(bar, egui::Rect::from_min_size(egui::pos2(x, top + text_h.max(slot) - slot), egui::Vec2::splat(slot)))));
         if touch {
             let pill = crate::dir::flip(bar, egui::Rect::from_x_y_ranges(pill_x.clone(), top..=top + text_h.max(slot)));
             ui.painter().set(pill_bg, egui::epaint::RectShape::new(pill, slot / 2., disc, egui::Stroke::new(1., edge), egui::StrokeKind::Inside));
@@ -209,7 +213,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[0]);
         // One button opens a menu with the rest: emoji, poll, attach. Keeps the field wide at any text scale (Telegram keeps attach and send/mic only).
-        let attach = if touch { round_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, Some((disc, None, edge)), 1., true, i18n::t("Attach a file")) } else { icon_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, 1., true, i18n::t("Attach a file")) };
+        let attach = icon_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file"));
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
         let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
         if let Some(p) = phone {
@@ -357,11 +361,12 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let t = ui.ctx().animate_bool_with_time(nid("composer-send-fade"), has_text, 0.15);
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[2]);
         let accent = ui.visuals().hyperlink_color;
-        let button = |ui: &mut egui::Ui, id: &str, icon, fill, alpha, active, label| if touch { round_at(ui, rect, &format!("{id}{salt}"), icon, Some(fill), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{salt}"), icon, alpha, active, label) };
-        if t < 1. && button(ui, "composer-voice", Icon::Microphone, (disc, None, edge), 1. - t, !has_text, i18n::t("Voice message")).clicked() {
+        // Phone: the send button is the one round, filled button of the bar; the rest are plain icons.
+        let button = |ui: &mut egui::Ui, id: &str, icon, alpha, active, label| if touch && icon == Icon::PaperPlaneRight { round_at(ui, rect, &format!("{id}{salt}"), icon, Some((accent, on_accent)), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{salt}"), icon, alpha, active, label) };
+        if t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
             *voice = Some(VoiceAct::Start);
         }
-        if t > 0. && button(ui, "composer-send", Icon::PaperPlaneRight, (accent, Some(on_accent), accent), t, has_text, i18n::t("Send")).clicked() {
+        if t > 0. && button(ui, "composer-send", Icon::PaperPlaneRight, t, has_text, i18n::t("Send")).clicked() {
             send_click = true;
         }
         });
@@ -456,10 +461,11 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
     });
 }
 
-/// Phone bar: space at the screen edges, between a round button and the pill, and before the text inside the pill.
+/// Phone bar: space at the screen edges, between an icon and the pill, before the text inside the pill, and the send disc's diameter.
 const PHONE_EDGE: f32 = 8.;
 const PHONE_GAP: f32 = 6.;
 const PHONE_TEXT_PAD: f32 = 12.;
+const PHONE_SEND: f32 = 36.;
 
 /// Ctx flag: the Emoji | Sticker drawer above the bar is open (mirrored to the preferences by the caller).
 pub const DOCK_ID: &str = "emoji-dock-open";
@@ -1183,17 +1189,20 @@ mod tests {
         }
     }
 
-    /// Phone bar: round attach, the pill with the text and the one emoji button inside, round mic/send; all on the pill's last row, inside the screen.
+    /// Phone bar. Empty: plain attach icon, the pill with the text and the one emoji button inside, plain mic; nothing round.
+    /// With text: no attach nor mic, the pill spans the bar and holds emoji and the round send on its last row; the text wraps before them.
     #[test]
     fn phone_bar_is_attach_then_pill_with_the_emoji_button_inside_then_mic_or_send() {
-        use eframe::egui;
+        use eframe::egui::{self, Shape};
         crate::mobile::FORCE_TOUCH.set(true);
+        let long = "parola ".repeat(60);
         for (width, zoom) in [(320., 1.), (436., 1.), (436., 1.5)] {
             let mut heights = vec![];
-            for text in ["", "ciao", "a\nb\nc", &"x\n".repeat(40), &"x\n".repeat(80)] {
+            for text in ["", "ciao", "a\nb\nc", &"x\n".repeat(40), &"x\n".repeat(80), &long] {
                 let ctx = crate::icons::test_context();
                 ctx.set_zoom_factor(zoom);
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.))), ..Default::default() };
+                let mut shapes = vec![];
                 for _ in 0..4 {
                     let mut out = ctx.run_ui(input.clone(), |ui| {
                         let r = super::panel(egui::Frame::NONE).show(ui, |ui| {
@@ -1203,20 +1212,35 @@ mod tests {
                         heights.push(r.response.rect.height());
                     });
                     out.textures_delta.clear();
+                    shapes = out.shapes;
                 }
                 let msg = format!("width {width} zoom {zoom} text {:?}", &text[..text.len().min(8)]);
-                let r = |id: &str| ctx.read_response(egui::Id::new(id)).filter(|r| r.sense.senses_click()).unwrap_or_else(|| panic!("{id} missing or inert {msg}")).rect;
-                let (field, attach, emoji) = (r("composer-text"), r("composer-attach"), r("composer-emoji-button"));
+                let live = |id: &str| ctx.read_response(egui::Id::new(id)).filter(|r| r.sense.senses_click()).map(|r| r.rect);
+                let r = |id: &str| live(id).unwrap_or_else(|| panic!("{id} missing or inert {msg}"));
+                let pill = shapes.iter().find_map(|s| match &s.shape { Shape::Rect(r) if r.corner_radius.nw >= 20 => Some(r.rect), _ => None }).unwrap_or_else(|| panic!("no pill {msg}"));
+                let discs: Vec<_> = shapes.iter().filter_map(|s| match &s.shape { Shape::Circle(c) => Some(egui::Rect::from_center_size(c.center, egui::Vec2::splat(2. * c.radius))), _ => None }).collect();
+                let (field, emoji) = (r("composer-text"), r("composer-emoji-button"));
                 let last = r(if text.is_empty() { "composer-voice" } else { "composer-send" });
-                assert!(attach.left() >= 0. && attach.right() <= field.left(), "attach before the pill {msg}");
-                assert!(field.right() <= emoji.left() + 1. && emoji.right() <= last.left(), "emoji inside the pill, before mic/send {msg}");
-                assert!(last.right() <= width && field.width() >= 80., "nothing leaves the screen {msg}");
-                assert!(attach.bottom() == emoji.bottom() && emoji.bottom() == last.bottom() && last.bottom() <= 900., "one bottom line {msg}");
-                assert!([attach, emoji, last].iter().all(|b| b.width() >= 44. && b.height() >= 44.), "44 pt targets {msg}");
+                assert!(field.left() >= pill.left() && field.right() <= emoji.left() + 1. && field.width() >= 80., "the text stops before the buttons {msg}");
+                assert!(pill.contains_rect(emoji) && emoji.right() <= last.left() + 0.5 && last.right() <= width, "emoji inside the pill, before mic/send {msg}");
+                assert!(emoji.bottom() == last.bottom() && last.bottom() == pill.bottom() && pill.bottom() <= 900., "buttons on the pill's last row {msg}");
+                assert!([emoji, last].iter().all(|b| b.width() >= 44. && b.height() >= 44.), "44 pt targets {msg}");
+                if text.is_empty() {
+                    let attach = r("composer-attach");
+                    assert!(attach.left() >= 0. && attach.right() <= pill.left() && pill.right() <= last.left(), "attach | pill | mic {msg}");
+                    assert!(attach.bottom() == last.bottom() && attach.width() >= 44. && attach.height() >= 44., "attach on the same row, 44 pt {msg}");
+                    assert!(discs.is_empty(), "no round buttons while empty {msg}");
+                } else {
+                    assert!(live("composer-attach").is_none() && live("composer-voice").is_none(), "no attach nor mic with text {msg}");
+                    assert!(pill.left() <= super::PHONE_EDGE + 0.5 && pill.right() >= width - super::PHONE_EDGE - 0.5 && pill.contains_rect(last), "the pill spans the bar and holds send {msg}");
+                    assert!(discs.len() == 1 && last.contains_rect(discs[0]) && discs[0].width() < last.width(), "send is the one round button, inside the pill {msg}");
+                    let ink = shapes.iter().find_map(|s| match &s.shape { Shape::Text(t) if t.galley.text() == text => Some(t.pos.x + t.galley.rect.right()), _ => None }).unwrap_or_else(|| panic!("text not painted {msg}"));
+                    assert!(ink <= emoji.left() + 1., "the text does not run under the buttons: {ink} {msg}");
+                }
             }
             let h = |text: usize| heights[text * 4 + 3];
             let row = (h(2) - h(0)) / 2.;
-            assert!(row > 0. && h(1) == h(0) && h(4) == h(3), "{heights:?}");
+            assert!(row > 0. && h(1) == h(0) && h(4) == h(3) && h(5) > h(1), "{heights:?}");
             assert!(((h(3) - h(0)) / row - 4.).abs() < 0.5, "grows to five rows, then scrolls: {heights:?}");
         }
         crate::mobile::FORCE_TOUCH.set(false);
@@ -1443,16 +1467,16 @@ mod tests {
 fn icon_at(ui: &mut egui::Ui, rect: egui::Rect, id: &str, icon: Icon, alpha: f32, active: bool, label: &str) -> egui::Response {
     let color = id.starts_with("composer-send").then(|| ui.visuals().hyperlink_color);
     let resp = crate::icons::button_at(ui, rect, egui::Id::new(id), icon, id.starts_with("composer-send"), crate::metrics::get().icon, label, color, active, alpha);
-    if active { resp.on_hover_text(label) } else { resp }
+    if active && !crate::mobile::touch() { resp.on_hover_text(label) } else { resp }
 }
 
-/// A round phone button in `rect`: `disc` is (fill, ink, edge), none for the button inside the pill; a press darkens it. Clickable only when `active`.
-fn round_at(ui: &mut egui::Ui, rect: egui::Rect, id: &str, icon: Icon, disc: Option<(egui::Color32, Option<egui::Color32>, egui::Color32)>, alpha: f32, active: bool, label: &str) -> egui::Response {
+/// A phone button inside the pill, in `rect`: `disc` is (fill, ink) of the send disc, none for the emoji icon; a press darkens it. Clickable only when `active`.
+fn round_at(ui: &mut egui::Ui, rect: egui::Rect, id: &str, icon: Icon, disc: Option<(egui::Color32, egui::Color32)>, alpha: f32, active: bool, label: &str) -> egui::Response {
     let resp = ui.interact(rect, egui::Id::new(id), if active { egui::Sense::click() } else { egui::Sense::hover() });
-    let (c, r) = (rect.center(), rect.width() / 2.);
-    let ink = disc.and_then(|d| d.1).unwrap_or(ui.visuals().widgets.inactive.fg_stroke.color);
-    if let Some((fill, _, edge)) = disc {
-        ui.painter().circle(c, r - 0.5, fill.gamma_multiply(alpha), egui::Stroke::new(1., edge.gamma_multiply(alpha)));
+    let (c, r) = (rect.center(), if disc.is_some() { PHONE_SEND } else { rect.width() } / 2.);
+    let ink = disc.map_or(ui.visuals().widgets.inactive.fg_stroke.color, |d| d.1);
+    if let Some((fill, _)) = disc {
+        ui.painter().circle_filled(c, r, fill.gamma_multiply(alpha));
     }
     if active && (resp.is_pointer_button_down_on() || resp.hovered()) {
         ui.painter().circle_filled(c, r, ink.gamma_multiply(0.12 * alpha));
