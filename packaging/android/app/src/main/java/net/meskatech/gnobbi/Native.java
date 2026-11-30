@@ -135,10 +135,10 @@ final class Native {
         return ctx.getResources().getConfiguration().uiMode;
     }
 
-    static void onUiMode(Context ctx) {
+    static void onUiMode(int uiMode) {
         try {
             System.loadLibrary("gnobbi");
-            nativeOnUiMode(uiMode(ctx));
+            nativeOnUiMode(uiMode);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "ui mode not delivered to the engine: native side unavailable");
         }

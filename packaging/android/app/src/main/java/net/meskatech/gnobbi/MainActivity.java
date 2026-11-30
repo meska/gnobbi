@@ -37,15 +37,15 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onResume() {
+        Native.onUiMode(Native.uiMode(this)); // before super: super wakes the Rust thread, which must not draw a frame with a stale mode
         super.onResume();
         resumed = true;
-        Native.onUiMode(this);
     }
 
     @Override
     public void onConfigurationChanged(android.content.res.Configuration config) {
+        Native.onUiMode(config.uiMode); // uiMode is in configChanges: no recreation, so this is the only signal
         super.onConfigurationChanged(config);
-        Native.onUiMode(this); // uiMode is in configChanges: no recreation, so this is the only signal
     }
 
     @Override

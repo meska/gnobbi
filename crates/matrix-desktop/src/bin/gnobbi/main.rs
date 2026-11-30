@@ -520,7 +520,7 @@ impl App {
 
     /// Theme and accent for now (OS appearance, saved choice, automatic night); re-read every minute.
     fn refresh(&mut self, ctx: &egui::Context) {
-        let system_dark = ctx.system_theme().is_some_and(|t| t == egui::Theme::Dark) || cfg!(target_os = "android") && matrix_desktop::system_theme::android_dark();
+        let system_dark = ctx.system_theme().is_some_and(|t| t == egui::Theme::Dark) || (cfg!(target_os = "android") && matrix_desktop::system_theme::android_dark());
         let focused = ctx.input(|i| i.focused);
         if cfg!(target_os = "ios") || (focused && !self.was_focused) {
             self.system_scale = metrics::system_scale();
