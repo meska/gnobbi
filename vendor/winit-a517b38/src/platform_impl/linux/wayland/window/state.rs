@@ -702,6 +702,22 @@ impl WindowState {
         self.size
     }
 
+    /// Forget the configure and the frame callback after an unmap.
+    // shortcut: an unmapped xdg_toplevel loses its state (xdg-shell), so the next configure is
+    // treated as the initial one; maximized/fullscreen are not restored, fine while the app only
+    // hides a normal window.
+    pub fn unmap(&mut self) {
+        self.last_configure = None;
+        self.frame_callback_reset();
+    }
+
+    /// Resend the attributes the compositor discarded on unmap.
+    pub fn reapply_attributes(&mut self) {
+        self.window.set_title(&self.title);
+        self.window.set_min_size(Some(self.min_inner_size.into()));
+        self.window.set_max_size(self.max_inner_size.map(Into::into));
+    }
+
     /// Whether the window received initial configure event from the compositor.
     #[inline]
     pub fn is_configured(&self) -> bool {

@@ -524,6 +524,12 @@ impl<T: 'static> EventLoop<T> {
                     return None;
                 }
 
+                // shortcut: unmapped (see `Window::set_visible`), no frames until the configure;
+                // the redraw request stays pending and fires once it arrives.
+                if !window.is_configured() {
+                    return None;
+                }
+
                 // Reset the frame callbacks state.
                 window.frame_callback_reset();
                 let mut redraw_requested =

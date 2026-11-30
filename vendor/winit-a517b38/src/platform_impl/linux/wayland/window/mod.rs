@@ -46,6 +46,9 @@ pub struct Window {
     /// Window id.
     window_id: WindowId,
 
+    /// The app_id, resent when the window is mapped again.
+    app_id: Option<String>,
+
     /// The state of the window.
     window_state: Arc<Mutex<WindowState>>,
 
@@ -125,7 +128,8 @@ impl Window {
         window_state.set_decorate(attributes.decorations);
 
         // Set the app_id.
-        if let Some(name) = attributes.platform_specific.name.map(|name| name.general) {
+        let app_id = attributes.platform_specific.name.map(|name| name.general);
+        if let Some(name) = app_id.clone() {
             window.set_app_id(name);
         }
 
@@ -222,6 +226,7 @@ impl Window {
             display,
             monitors,
             window_id,
+            app_id,
             compositor,
             window_state,
             queue_handle,
@@ -251,8 +256,33 @@ impl Window {
     }
 
     #[inline]
-    pub fn set_visible(&self, _visible: bool) {
-        // Not possible on Wayland.
+    pub fn set_visible(&self, visible: bool) {
+        // shortcut: "configured" stands for "mapped"; xdg-shell has no unmap request, so hiding
+        // commits a null buffer and showing redoes the initial commit (the redraw gate in the
+        // event loop holds frames back until the new configure, a buffer before it is a protocol
+        // error). Revisit if winit grows a real hidden state.
+        let mut state = self.window_state.lock().unwrap();
+        if visible == state.is_configured() {
+            return;
+        }
+
+        if !visible {
+            state.unmap();
+            self.window.wl_surface().attach(None, 0, 0);
+            self.window.commit();
+            return;
+        }
+
+        if let Some(app_id) = self.app_id.clone() {
+            self.window.set_app_id(app_id);
+        }
+        state.reapply_attributes();
+        // shortcut: wlroots < 0.17 (sway 1.7) sends no configure for the new initial commit; any
+        // maximize request makes it schedule one, and a compliant compositor just sends one more.
+        self.window.unset_maximized();
+        self.window.commit();
+        drop(state);
+        self.focus_window();
     }
 
     #[inline]
@@ -743,7 +773,11 @@ impl Window {
     }
 
     #[inline]
-    pub fn focus_window(&self) {}
+    pub fn focus_window(&self) {
+        // shortcut: no seat/serial in the token, so the compositor decides (it may only mark the
+        // window urgent); without xdg-activation this just warns.
+        self.request_user_attention(Some(UserAttentionType::Informational));
+    }
 
     #[inline]
     pub fn surface(&self) -> &WlSurface {
