@@ -1754,6 +1754,11 @@ impl RoomSync {
             .into_iter()
             .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited | RoomState::Knocked))
         {
+            // A joined room whose `m.room.create` has not arrived is a bare placeholder (not yet known as a space, no
+            // children): it is published with the next batch instead of flashing an empty space.
+            if room.state() == RoomState::Joined && room.create_content().is_none() {
+                continue;
+            }
             let id = room.room_id().as_str().to_owned();
             // Once per room: the SDK computes a missing latest event from the event cache.
             if room.state() == RoomState::Joined && self.latest_watched.insert(id.clone()) {
