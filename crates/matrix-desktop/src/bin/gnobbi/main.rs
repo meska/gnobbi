@@ -306,7 +306,8 @@ impl App {
     }
 
     fn reset_account_ui(&mut self) {
-        (self.new_form, self.device_fields, self.account_form, self.poll_form, self.confirm) = Default::default();
+        self.account_form.discard();
+        (self.new_form, self.device_fields, self.poll_form, self.confirm) = Default::default();
         self.rail.settings = false;
         self.rail.accounts = false;
         self.rail.devices = false;
@@ -479,7 +480,8 @@ impl App {
                 let p = self.parked.remove(0);
                 self.session = Some(p.session);
                 (self.root, self.recorded) = (p.root, p.recorded);
-                (self.new_form, self.device_fields, self.account_form, self.poll_form, self.confirm) = Default::default();
+                self.account_form.discard();
+        (self.new_form, self.device_fields, self.poll_form, self.confirm) = Default::default();
                 self.rail.settings = false;
                 self.rail.devices = false;
                 self.rail.customize = false;

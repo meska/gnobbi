@@ -34,6 +34,8 @@ pub struct Form {
     /// Test hook state (see `card`).
     hooked: bool,
     hook_save: bool,
+    /// The profile folder of the card on screen: where the draft picture lives, so a discard can delete it.
+    profile: PathBuf,
 }
 
 impl Form {
@@ -44,8 +46,17 @@ impl Form {
         *n - 1
     }
 
+    /// Drops everything not saved (name, chosen picture, gnome, removal) and the draft file: the card shows the server's profile again.
+    pub fn discard(&mut self) {
+        if self.editor.is_some() || !matches!(self.photo, Photo::Keep) {
+            let _ = std::fs::remove_file(draft(&self.profile));
+        }
+        *self = Form { hooked: self.hooked, profile: std::mem::take(&mut self.profile), ..Default::default() };
+    }
+
     /// A file from the picker or dropped on the window opens the retouch window; `profile` is the account's private folder.
     pub fn pick(&mut self, path: PathBuf, profile: &std::path::Path, ctx: &egui::Context) {
+        profile.clone_into(&mut self.profile);
         self.editor = Some(Editor::from_file(path, draft(profile), ctx));
     }
 
@@ -109,6 +120,9 @@ fn ask_gnome(f: &mut Form, female: bool, make: impl FnOnce(u32) -> Editor) {
 fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::Path, logout: &mut bool, t: &DesignTokens) -> bool {
     let Some(v) = &mut s.verification else { return false };
     let Some(shown) = v.profile().cloned() else { return false };
+    if f.profile != profile {
+        profile.clone_into(&mut f.profile);
+    }
     // Until the server's answer arrives nothing is editable, so no control appears and then vanishes.
     let (can_name, can_photo) = s.profile_caps.unwrap_or((false, false));
     if f.seeded.as_ref() != Some(&shown) {
@@ -156,7 +170,7 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     let busy = s.profile_busy;
     let name_changed = can_name && f.name.trim() != name.as_deref().unwrap_or("") && !f.name.trim().is_empty();
     let dirty = name_changed || !matches!(f.photo, Photo::Keep);
-    let (mut save, mut choose, mut retouch) = (false, false, false);
+    let (mut save, mut choose, mut retouch, mut restore) = (false, false, false, false);
     ui.add_enabled_ui(!busy, |ui| {
         // Avatar and the name/id block share one axis: the block has a known height, so the row centres both.
         let block = crate::metrics::button() + 2. + ui.painter().layout_no_wrap(id.clone(), egui::FontId::proportional(12.), egui::Color32::WHITE).size().y;
@@ -216,6 +230,7 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
                         ui.spinner();
                     } else {
                         save |= ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Save"))).clicked();
+                        restore = ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Restore"))).clicked();
                     }
                 });
             });
@@ -223,6 +238,9 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     });
     if let Some(female) = gnome {
         ask_gnome(f, female, |n| Editor::from_gnome(&id, n, female, draft(profile), ui.ctx()));
+    }
+    if restore {
+        f.discard();
     }
     if f.hook_save && !f.editing() && !f.editor.as_ref().is_some_and(Editor::busy) {
         f.hook_save = false;
@@ -389,6 +407,10 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
             });
         });
     });
+    // Closed (Settings, the drawer or a switch of account) without «Salva»: the next opening shows the saved profile.
+    if !rail.accounts {
+        form.discard();
+    }
     if back {
         rail.set_settings(true);
     } else if closed {
@@ -628,6 +650,70 @@ mod tests {
             assert_eq!(click(&ctx, &f, (m.0 + m.1) / 2.), None);
             assert_eq!(click(&ctx, &f, (w.0 + w.1) / 2.), None);
         }
+    }
+
+    /// A card edited and not saved: a chosen-then-removed photo, a typed name, a counted gnome, and the draft file on disk.
+    fn edited(tag: &str) -> (super::Form, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("gnobbi-restore-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(super::draft(&dir), b"png").unwrap();
+        let mut f = super::Form { profile: dir.clone(), photo: super::Photo::Remove, name: "typed".into(), seeded: Some(("@a:b".into(), Some("saved".into()))), ..Default::default() };
+        f.next_gnome(true);
+        (f, dir)
+    }
+
+    fn saved_state(f: &super::Form) -> bool {
+        matches!(f.photo, super::Photo::Keep) && f.editor.is_none() && f.name.is_empty() && f.seeded.is_none() && f.gnomes == [0, 0]
+    }
+
+    #[test]
+    fn restore_returns_the_card_to_the_saved_state_and_deletes_the_draft() {
+        let (mut f, dir) = edited("restore");
+        assert!(!saved_state(&f));
+        f.discard();
+        assert!(saved_state(&f), "the next frame refills the name from the server's profile");
+        assert!(!super::draft(&dir).exists());
+        assert_eq!(f.profile, dir, "the folder is kept for the next draft");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_is_off_without_changes_and_while_a_picture_is_on_its_way() {
+        let ctx = crate::icons::test_context();
+        let f = super::Form::default();
+        assert!(!super::save_offered(&f, false), "nothing edited: «Ripristina» off");
+        assert!(super::save_offered(&f, true));
+        let g = super::Form { editor: Some(crate::avatar_editor::Editor::from_file(std::env::temp_dir().join("none.png"), std::env::temp_dir().join("d.png"), &ctx)), ..Default::default() };
+        assert!(!super::save_offered(&g, true), "a gnome being drawn: off, as «Salva»");
+    }
+
+    /// One frame of the account drawer with no session.
+    fn drawer(ctx: &egui::Context, open: bool, f: &mut super::Form) {
+        let dirs = matrix_desktop::AppDirs { config: "/nonexistent".into(), data: "/nonexistent".into(), cache: "/nonexistent".into() };
+        let t = matrix_desktop::Theme::Dark.tokens_with(matrix_desktop::Accent::Blue);
+        let mut rail = crate::rail::State { accounts: open, ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 600.))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, std::path::Path::new("/nonexistent"), None, &[], f, &t); });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn closing_the_drawer_without_saving_drops_the_draft_and_reopening_shows_the_saved_card() {
+        let ctx = crate::icons::test_context();
+        let (mut f, dir) = edited("close");
+        assert!(!saved_state(&f));
+        drawer(&ctx, false, &mut f);
+        assert!(saved_state(&f) && !super::draft(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_account_drops_the_draft() {
+        // The switch goes through `discard` on the form of the account that was on screen.
+        let (mut f, dir) = edited("switch");
+        f.discard();
+        assert!(saved_state(&f) && !super::draft(&dir).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
