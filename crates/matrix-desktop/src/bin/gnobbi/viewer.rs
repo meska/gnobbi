@@ -20,16 +20,21 @@ fn frame(window: egui::Rect, titlebar: bool) -> egui::Rect {
     egui::Rect::from_min_max(window.min + egui::vec2(0., if titlebar { TITLEBAR } else { 0. }), window.max)
 }
 
-/// Close (top right corner) and download (just left of it) over the picture, on a translucent dark disc; returns (close, save) clicks.
+/// Close (top right corner) and download (bottom right corner) over the picture, on a translucent dark disc; returns (close, save) clicks.
 fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool) {
     let side = crate::metrics::button();
-    let at = |n: f32| egui::Rect::from_center_size(frame.right_top() + egui::vec2(-8. - side / 2. - n * (side + 8.), 8. + side / 2.), egui::Vec2::splat(side));
+    let corner = |p: egui::Pos2, inward: egui::Vec2| egui::Rect::from_center_size(p + inward * (8. + side / 2.), egui::Vec2::splat(side));
     let one = |ui: &mut egui::Ui, rect: egui::Rect, icon, label: &str| {
-        ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(150));
-        crate::icons::button_ink(ui, rect, ui.id().with(label), icon, false, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).on_hover_text(label).clicked()
+        // The disc itself darkens under the pointer: the stock hover fill is a light square that would swallow the white icon.
+        let alpha = if ui.rect_contains_pointer(rect) { 215 } else { 150 };
+        ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(alpha));
+        ui.scope(|ui| {
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+            crate::icons::button_ink(ui, rect, ui.id().with(label), icon, false, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).on_hover_text(label).clicked()
+        }).inner
     };
-    let close = one(ui, at(0.), crate::icons::Icon::X, i18n::t("Close"));
-    (close, download && one(ui, at(1.), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
+    let close = one(ui, corner(frame.right_top(), egui::vec2(-1., 1.)), crate::icons::Icon::X, i18n::t("Close"));
+    (close, download && one(ui, corner(frame.right_bottom(), egui::vec2(-1., -1.)), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
 }
 
 pub enum Action { None, Close, Save(PathBuf), Open, Go(Item) }
@@ -149,6 +154,7 @@ impl Viewer {
                 ui.set_min_size(screen.size());
                 ui.set_max_size(screen.size());
                 ui.horizontal(|ui| {
+                    if floating { ui.add_space(8.); }
                     if !floating {
                         if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
                         if !self.avatar && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { self.save_dialog(ctx); }
@@ -351,22 +357,72 @@ mod tests {
         assert_eq!(frame(window, false), window);
     }
 
+    fn click_frames(window: egui::Rect, at: egui::Pos2) -> [egui::RawInput; 3] {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]].map(|events| egui::RawInput { screen_rect: Some(window), events, ..Default::default() })
+    }
+
     #[test]
     fn overlay_close_and_download_report_their_own_click() {
         let ctx = crate::icons::test_context();
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
         let f = frame(window, true);
         let side = crate::metrics::button();
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for (n, expect) in [(0., (true, false)), (1., (false, true))] {
-            let at = f.right_top() + vec2(-8. - side / 2. - n * (side + 8.), 8. + side / 2.);
+        let top_right = f.right_top() + vec2(-8. - side / 2., 8. + side / 2.);
+        let bottom_right = f.right_bottom() + vec2(-8. - side / 2., -8. - side / 2.);
+        for (at, expect) in [(top_right, (true, false)), (bottom_right, (false, true))] {
             let mut got = (false, false);
-            for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, true)], vec![button(at, false)]] {
-                let raw = egui::RawInput { screen_rect: Some(window), events, ..Default::default() };
+            for raw in click_frames(window, at) {
                 let mut out = ctx.run_ui(raw, |ui| { let r = overlay(ui, f, true); got = (got.0 | r.0, got.1 | r.1); });
                 out.textures_delta.clear();
             }
             assert_eq!(got, expect);
+        }
+    }
+
+    #[test]
+    fn show_closes_on_the_close_icon_and_not_on_the_picture() {
+        let ctx = crate::icons::test_context();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
+        let side = crate::metrics::button();
+        let close = frame(window, cfg!(target_os = "macos")).right_top() + vec2(-8. - side / 2., 8. + side / 2.);
+        for (at, expect) in [(close, true), (window.center(), false)] {
+            let mut v = Viewer::new(EventId::new("$a"), false, "foto.png".into());
+            let mut closed = false;
+            let idle = egui::RawInput { screen_rect: Some(window), ..Default::default() }; // the Area is laid out invisibly on its first frame
+            for raw in std::iter::once(idle).chain(click_frames(window, at)) {
+                let mut out = ctx.run_ui(raw, |ui| closed |= matches!(v.show(ui.ctx(), None, &[], None), Action::Close));
+                out.textures_delta.clear();
+            }
+            assert_eq!(closed, expect);
+        }
+    }
+
+    #[test]
+    fn overlay_discs_stay_dark_and_round_under_the_pointer_in_every_theme() {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
+        let side = crate::metrics::button();
+        let at = window.right_bottom() + vec2(-8. - side / 2., -8. - side / 2.);
+        let luminance = |c: [f32; 3]| { let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }; 0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) };
+        for theme in matrix_desktop::Theme::ALL {
+            let ctx = crate::icons::test_context();
+            let v = crate::visuals(&theme.tokens_with(matrix_desktop::Accent::Blue), theme.is_dark());
+            let mut under = v.panel_fill.to_array().map(|c| c as f32 / 255.);
+            ctx.set_visuals(v);
+            let mut shapes = vec![];
+            for events in [vec![egui::Event::PointerMoved(at)], vec![]] {
+                let raw = egui::RawInput { screen_rect: Some(window), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| { overlay(ui, window, true); });
+                out.textures_delta.clear();
+                shapes = out.shapes;
+            }
+            for s in shapes.iter().filter_map(|s| if let egui::epaint::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.rect.contains(at) && r.fill.a() > 0) {
+                assert!(s.corner_radius.nw as f32 >= side / 2. - 0.5, "{theme:?}: a painted rect over the disc is not round");
+                let a = s.fill.a() as f32 / 255.;
+                for (u, c) in under.iter_mut().zip(s.fill.to_array()) { *u = *u * (1. - a) + c as f32 / 255.; }
+            }
+            let ratio = 1.05 / (luminance([under[0], under[1], under[2]]) + 0.05);
+            assert!(ratio >= 4.5, "{theme:?}: white icon on the hovered disc has contrast {ratio:.1}");
         }
     }
 
