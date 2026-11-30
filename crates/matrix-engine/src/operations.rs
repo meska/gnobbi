@@ -465,6 +465,10 @@ pub enum OperationCommand {
     Report { scope: RoomScope, event: String, reason: String, ignore_sender: Option<String> },
     /// Report the whole room (`report_room`), the reason is required. Answered with `OperationResult::Reported` (`Ok(true)`).
     ReportRoom { scope: RoomScope, reason: String },
+    /// The room version the server recommends (`/capabilities`); answered with `OperationResult::RoomVersionAdvice`.
+    RecommendedRoomVersion,
+    /// Upgrade the room to the recommended version; answered with `OperationResult::RoomUpgraded` (the new room).
+    UpgradeRoom { scope: RoomScope },
     /// What the current user may do to `user_id` in this room (moderation entries of the profile).
     MemberRights { scope: RoomScope, user_id: String },
     /// A moderation action on `user_id` in a room or space; answered with `OperationResult::Moderated`.
@@ -594,6 +598,12 @@ pub enum OperationResult {
         user_id: String,
         ignore: bool,
         result: Result<(), OperationError>,
+    },
+    RoomVersionAdvice {
+        result: Result<String, OperationError>,
+    },
+    RoomUpgraded {
+        result: Result<RoomScope, OperationError>,
     },
     /// `Ok(false)`: the report went out but the sender could not be ignored.
     Reported {
@@ -1998,6 +2008,50 @@ pub fn report_outcome(report: Result<(), OperationError>, ignore: Option<Result<
     report.map(|()| ignore.is_none_or(|i| i.is_ok()))
 }
 
+/// The one line the UI shows when a room upgrade failed.
+pub fn upgrade_error_line(error: OperationError) -> &'static str {
+    match error {
+        OperationError::Forbidden => "Not allowed by the server",
+        OperationError::Unavailable => "This server does not offer a newer room version",
+        _ => "Operation failed, try again",
+    }
+}
+
+/// The server's default room version (`/capabilities`, `m.room_versions`), only when it also lists it as available.
+#[cfg(feature = "sdk")]
+pub async fn recommended_room_version(client: &matrix_sdk::Client) -> Result<String, OperationError> {
+    default_room_version(client).await.map(|v| v.to_string())
+}
+
+#[cfg(feature = "sdk")]
+async fn default_room_version(client: &matrix_sdk::Client) -> Result<matrix_sdk::ruma::RoomVersionId, OperationError> {
+    let versions = tokio::time::timeout(WAIT, client.homeserver_capabilities().room_versions())
+        .await
+        .map_err(|_| OperationError::Transport)?
+        .map_err(|e| classify(&e))?;
+    let default = versions.default;
+    if versions.available.contains_key(&default) { Ok(default) } else { Err(OperationError::Unavailable) }
+}
+
+/// Upgrades the room to the recommended version (SDK request on the standard endpoint; `Room` has no upgrade call in 0.19.1)
+/// and returns the replacement room. Refuses a room that is already at the recommended version.
+#[cfg(feature = "sdk")]
+pub async fn upgrade_room(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope) -> Result<RoomScope, OperationError> {
+    use matrix_sdk::ruma::{RoomVersionId, api::client::room::upgrade_room::v3::Request};
+    let id = room_id_of(account, scope)?;
+    let room = client.get_room(&id).filter(|r| r.state() == matrix_sdk::RoomState::Joined).ok_or(OperationError::Unavailable)?;
+    let recommended = default_room_version(client).await?;
+    if !crate::upgrade_offered(room.clone_info().room_version().map(RoomVersionId::as_str), Some(recommended.as_str())) {
+        return Err(OperationError::Unavailable);
+    }
+    // The server may take long on a big room: a longer bound than the other writes.
+    let response = tokio::time::timeout(std::time::Duration::from_secs(60), client.send(Request::new(id, recommended)))
+        .await
+        .map_err(|_| OperationError::Transport)?
+        .map_err(|e| classify(&matrix_sdk::Error::from(e)))?;
+    Ok(RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(response.replacement_room.as_str()) })
+}
+
 /// The one line the UI shows when a report failed (404 is a server without the endpoint).
 pub fn report_error_line(error: OperationError) -> &'static str {
     match error {
@@ -2983,6 +3037,23 @@ mod tests {
         assert!(!r.creator && r.can_change_role && r.levels == vec![50, 100]);
         let (r, _) = member_rights(&pl, &id("@o:x"), &id("@c:x"), true);
         assert!(r.creator && !r.can_change_role && r.role == matrix_domain::role::MemberRole::Admin);
+    }
+    #[test]
+    fn upgrade_is_offered_only_to_tombstone_senders_and_only_for_an_older_version() {
+        use matrix_sdk::ruma::{Int, UserId, events::{TimelineEventType, room::power_levels::*}, room_version_rules::AuthorizationRules};
+        let rules = AuthorizationRules::V10;
+        let mut c = RoomPowerLevelsEventContent::new(&rules);
+        c.users.insert(UserId::parse("@admin:x").unwrap(), Int::from(100));
+        c.events.insert(TimelineEventType::RoomTombstone, Int::from(100));
+        let pl = RoomPowerLevels::new(c.into(), &rules, []);
+        assert!(crate::can_upgrade(&pl, &UserId::parse("@admin:x").unwrap()));
+        assert!(!crate::can_upgrade(&pl, &UserId::parse("@u:x").unwrap()));
+        assert!(crate::upgrade_offered(Some("10"), Some("11")));
+        assert!(crate::upgrade_offered(Some("9"), Some("12")), "numeric, not textual: 9 < 12");
+        for (room, rec) in [(Some("11"), Some("11")), (Some("12"), Some("11")), (None, Some("11")), (Some("10"), None), (Some("org.x.custom"), Some("11")), (Some("10"), Some("custom"))] {
+            assert!(!crate::upgrade_offered(room, rec), "{room:?} {rec:?}");
+        }
+        assert_eq!(upgrade_error_line(OperationError::Forbidden), "Not allowed by the server");
     }
     #[test]
     fn edit_rights_follow_the_state_event_levels() {

@@ -114,11 +114,25 @@ impl EditRights {
     }
 }
 
+/// Room versions are plain numbers ("10", "12"); a custom or unparsable one is never offered an upgrade.
+pub fn upgrade_offered(room_version: Option<&str>, recommended: Option<&str>) -> bool {
+    let n = |v: Option<&str>| v.and_then(|v| v.parse::<u32>().ok());
+    matches!((n(room_version), n(recommended)), (Some(room), Some(rec)) if rec > room)
+}
+
+/// The user may send `m.room.tombstone`, which is what a room upgrade does to the old room.
+#[cfg(feature = "sdk")]
+pub fn can_upgrade(levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels, user: &matrix_sdk::ruma::UserId) -> bool {
+    levels.user_can_send_state(user, matrix_sdk::ruma::events::StateEventType::RoomTombstone)
+}
+
 /// Snapshot from SDK state after /sync. No remote payload formatting traits.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RoomInfo {
     /// What the user may edit; see `EditRights`.
     pub edit_rights: EditRights,
+    /// The room's version when the user may upgrade it (`can_upgrade`, not already replaced); None otherwise.
+    pub upgradable_from: Option<String>,
     /// A space whose children the user may change (`m.space.child` power level); false when unknown.
     pub child_rights: bool,
     /// The user may review the join requests of this room: joined, knock rule, and the rights to invite and to kick.

@@ -760,6 +760,14 @@ impl RoomListWorker {
                                     let result = crate::operations::report_room(&operation_client, account, &scope, &reason).await;
                                     OperationResult::Reported { result }
                                 }
+                                OperationCommand::RecommendedRoomVersion => {
+                                    let result = crate::operations::recommended_room_version(&operation_client).await;
+                                    OperationResult::RoomVersionAdvice { result }
+                                }
+                                OperationCommand::UpgradeRoom { scope } => {
+                                    let result = crate::operations::upgrade_room(&operation_client, account, &scope).await;
+                                    OperationResult::RoomUpgraded { result }
+                                }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
                                         &operation_client,
@@ -1771,7 +1779,7 @@ impl RoomSync {
                 _ => (Vec::new(), None),
             };
             // Unknown levels (not synced yet) or no own user id: no rights.
-            let (edit_rights, child_rights, read_only, knock_admin) = match (room.power_levels().await, client.user_id()) {
+            let (edit_rights, child_rights, read_only, knock_admin, upgradable_from) = match (room.power_levels().await, client.user_id()) {
                 (Ok(levels), Some(me)) if room.state() == RoomState::Joined => (
                     crate::EditRights::from_levels(&levels, me),
                     room.is_space() && levels.user_can_send_state(me, matrix_sdk::ruma::events::StateEventType::SpaceChild),
@@ -1782,8 +1790,11 @@ impl RoomSync {
                         levels.user_can_invite(me),
                         levels.user_can_kick(me),
                     ),
+                    (crate::can_upgrade(&levels, me) && !room.is_tombstoned() && !room.is_space())
+                        .then(|| room.clone_info().room_version().map(|v| v.to_string()))
+                        .flatten(),
                 ),
-                _ => (crate::EditRights::default(), false, false, false),
+                _ => (crate::EditRights::default(), false, false, false, None),
             };
             current.insert(
                 id.clone(),
@@ -1796,6 +1807,7 @@ impl RoomSync {
                     unread,
                     info: crate::RoomInfo {
                         edit_rights,
+                        upgradable_from,
                         child_rights,
                         knock_admin,
                         read_only,

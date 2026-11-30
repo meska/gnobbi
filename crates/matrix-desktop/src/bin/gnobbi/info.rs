@@ -14,6 +14,8 @@ pub struct Out {
     pub shared: bool,
     /// «Report room» was clicked.
     pub report: bool,
+    /// «Upgrade room version» was clicked.
+    pub upgrade: bool,
     /// «Members · N» was clicked: the members page replaces the panel.
     pub members_page: bool,
     /// «Retry» on a members read that failed.
@@ -30,7 +32,7 @@ pub fn members_block(have_list: bool, failed: bool) -> MembersBlock {
     if have_list { MembersBlock::List } else if failed { MembersBlock::Failed } else { MembersBlock::Loading }
 }
 
-pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
+pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
@@ -94,6 +96,14 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
         if room.info.knock_admin && let Some(k) = knocks {
             ui.add_space(8.);
             out.knock = crate::knocks::show(ui, k, avatars, t);
+        }
+        if upgrade {
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                ui.add_space(16.);
+                let width = (ui.available_width() - 16.).max(0.);
+                out.upgrade = ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::ArrowUp, i18n::t("Upgrade room version")))).clicked();
+            });
         }
         let Some(members) = members else {
             ui.add_space(12.);

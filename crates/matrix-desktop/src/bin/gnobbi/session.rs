@@ -459,6 +459,11 @@ pub struct Session {
     pub confirm_delete: bool,
     /// The «Report» dialog.
     pub report: Option<crate::report::Dialog>,
+    /// The «Upgrade room version» confirmation.
+    pub upgrade: Option<crate::upgrade::Dialog>,
+    /// The server's recommended room version; asked once per session (None until answered, or when the server gives none).
+    pub recommended_version: Option<String>,
+    pub version_asked: bool,
     pub confirm_end_poll: bool,
     /// The menu opened this frame: the click that opened it must not close it.
     pub menu_fresh: bool,
@@ -671,6 +676,9 @@ impl Session {
             notice_shown: None,
             confirm_delete: false,
             report: None,
+            upgrade: None,
+            recommended_version: None,
+            version_asked: false,
             confirm_end_poll: false,
             menu_fresh: false,
             draft_scope: None,
@@ -2008,6 +2016,25 @@ impl Session {
                 return Some(changed);
             }
             OperationResult::Ignored { .. } => return Some(changed),
+            OperationResult::RoomVersionAdvice { result } => {
+                self.recommended_version = result.clone().ok();
+                return Some(true);
+            }
+            OperationResult::RoomUpgraded { result } => {
+                match result {
+                    Ok(scope) => {
+                        self.upgrade = None;
+                        self.pending_select = Some(scope.clone());
+                        self.notice = Some(i18n::t("Room upgraded").to_owned());
+                    }
+                    Err(e) => {
+                        if let Some(d) = &mut self.upgrade {
+                            (d.busy, d.error) = (false, Some(i18n::t(matrix_engine::operations::upgrade_error_line(*e))));
+                        }
+                    }
+                }
+                return Some(true);
+            }
             OperationResult::Reported { result } => {
                 match result {
                     Ok(true) => (self.report, self.notice) = (None, Some(i18n::t("Report sent").to_owned())),
@@ -2647,6 +2674,20 @@ impl Session {
             Some(event) => OperationCommand::Report { scope, event, reason: d.reason.clone(), ignore_sender: d.ignore.then(|| d.sender.clone()) },
             None => OperationCommand::ReportRoom { scope, reason: d.reason.clone() },
         });
+    }
+
+    /// Confirmed: upgrades the room; a second tap while it runs does nothing.
+    pub fn send_upgrade(&mut self) {
+        let Some(d) = self.upgrade.as_mut().filter(|d| !d.busy) else { return };
+        (d.busy, d.error) = (true, None);
+        self.op_queue.push(OperationCommand::UpgradeRoom { scope: d.scope.clone() });
+    }
+
+    /// Asks the server for its recommended room version, once, the first time a room that could be upgraded is shown.
+    pub fn ask_recommended_version(&mut self) {
+        if !std::mem::replace(&mut self.version_asked, true) {
+            self.op_queue.push(OperationCommand::RecommendedRoomVersion);
+        }
     }
 
     pub fn set_ignored(&mut self, user_id: String, ignore: bool) {

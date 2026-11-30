@@ -43,6 +43,7 @@ mod loading;
 mod location;
 mod members;
 mod report;
+mod upgrade;
 mod media_cards;
 #[cfg(test)]
 mod members_bench;
@@ -1769,6 +1770,8 @@ impl App {
             let room_scope = room.scope.clone();
             let mut status = s.status_choices.get(&room_id);
             let (status_was, hidden_status) = (status, s.messages.as_ref().filter(|m| m.scope() == &room.scope).map_or(0, |m| m.hidden_status_count()));
+            let ask_version = room.info.upgradable_from.is_some();
+            let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
             let mut view = info::AliasView { data: s.aliases.as_ref(), error: s.alias_error, input: &mut alias_input, action: None };
             dir::panel_end("info").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
                 let admin = s.admin.as_ref().filter(|a| a.scope == room.scope);
@@ -1776,7 +1779,7 @@ impl App {
                     let p = members::page(ui, list, &mut s.member_query, None, admin, &s.user, &s.avatars, t);
                     (out.member, page_back) = (p.act, p.back);
                 } else {
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), &s.avatars, t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, &s.avatars, t);
                 }
             }));
             alias_action = view.action.take();
@@ -1804,7 +1807,13 @@ impl App {
                 s.open_edit();
             }
             if out.report && let Some(s) = &mut self.session {
-                s.report = Some(report::Dialog::new(room_scope, None, String::new()));
+                s.report = Some(report::Dialog::new(room_scope.clone(), None, String::new()));
+            }
+            if ask_version && let Some(s) = &mut self.session {
+                s.ask_recommended_version();
+            }
+            if out.upgrade && let Some(s) = &mut self.session {
+                s.upgrade = Some(upgrade::Dialog { scope: room_scope.clone(), busy: false, error: None });
             }
             if out.shared && let Some(s) = &mut self.session {
                 s.open_shared(matrix_engine::operations::SharedTab::Media);
@@ -2182,6 +2191,7 @@ impl App {
             space::delete_window(ui.ctx(), s, t);
             members::windows(ui.ctx(), s, t);
             report::window(ui.ctx(), s, t);
+            upgrade::window(ui.ctx(), s, t);
         }
         for p in &mut self.parked {
             list::leave_modal(ui.ctx(), &mut p.session);
