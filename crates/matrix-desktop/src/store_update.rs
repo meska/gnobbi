@@ -25,6 +25,24 @@ pub fn announced() -> Option<Announced> {
     ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Pages to try, in order: iOS goes straight to the App Store app (`itms-apps://`), https is the fallback; macOS takes https.
+pub fn open_candidates(a: &Announced, ios: bool) -> Vec<String> {
+    let store = a.url.strip_prefix("https://").filter(|_| ios).map(|rest| format!("itms-apps://{rest}"));
+    store.into_iter().chain([a.url.clone()]).collect()
+}
+
+/// The tap: open the store page, install nothing. `opener` gets the candidates and tries them in order (fake it in tests).
+pub fn open_page(a: &Announced, ios: bool, opener: impl FnOnce(Vec<String>)) { opener(open_candidates(a, ios)); }
+
+/// The real opener: macOS hands the https page to the system; iOS asks UIKit and moves to the next candidate when it refuses.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn system_opener(urls: Vec<String>) {
+    #[cfg(target_os = "ios")]
+    native::open_ios(urls);
+    #[cfg(target_os = "macos")]
+    if let Some(u) = urls.last().and_then(|u| crate::SafeWebUrl::parse(u)) { let _ = crate::links::open_url(&u); }
+}
+
 /// `receipt` is the file at `appStoreReceiptURL`: an installed store build has it; TestFlight and Xcode builds are `sandboxReceipt`.
 pub fn is_store_receipt(receipt: &str, exists: bool) -> bool {
     exists && !receipt.ends_with("sandboxReceipt")
@@ -102,6 +120,20 @@ mod native {
         let version = bundle.objectForInfoDictionaryKey(&NSString::from_str("CFBundleShortVersionString"))?.downcast::<NSString>().ok()?.to_string();
         Some(Facts { bundle_id: bundle.bundleIdentifier()?.to_string(), version, country: NSLocale::currentLocale().countryCode().map(|c| c.to_string()) })
     }
+
+    /// Main thread (the UI thread): `urls[0]`, and on refusal the rest from the completion handler (also main thread).
+    #[cfg(target_os = "ios")]
+    pub fn open_ios(mut urls: Vec<String>) {
+        use objc2::MainThreadMarker;
+        use objc2_foundation::{NSDictionary, NSURL};
+        use objc2_ui_kit::UIApplication;
+        if urls.is_empty() { return; }
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(nsurl) = NSURL::URLWithString(&NSString::from_str(&urls.remove(0))) else { return open_ios(urls) };
+        let done = block2::RcBlock::new(move |ok: objc2::runtime::Bool| { if !ok.as_bool() { open_ios(urls.clone()); } });
+        // SAFETY: main thread (marker); the block is copied by UIKit; empty options.
+        unsafe { UIApplication::sharedApplication(mtm).openURL_options_completionHandler(&nsurl, &NSDictionary::new(), Some(&done)) };
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +169,16 @@ mod tests {
     fn bad_bundle_id_opens_no_connection_and_missing_country_is_left_out() {
         assert_eq!(run(Ok(HIT), &Facts { bundle_id: "a&b".into(), ..facts() }).1, None);
         assert_eq!(run(Ok(HIT), &Facts { country: None, ..facts() }).1.unwrap(), "https://itunes.apple.com/lookup?bundleId=net.meskatech.gnobbi");
+    }
+
+    #[test]
+    fn the_tap_opens_the_store_page_through_the_opener() {
+        let a = Announced { version: "1.10.0".into(), url: "https://apps.apple.com/it/app/gnobbi/id1".into() };
+        let mut seen = vec![];
+        open_page(&a, true, |u| seen = u);
+        assert_eq!(seen, ["itms-apps://apps.apple.com/it/app/gnobbi/id1", "https://apps.apple.com/it/app/gnobbi/id1"]);
+        open_page(&a, false, |u| seen = u);
+        assert_eq!(seen, ["https://apps.apple.com/it/app/gnobbi/id1"]);
     }
 
     #[test]

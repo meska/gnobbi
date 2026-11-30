@@ -17,9 +17,15 @@ pub fn bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
     });
 }
 
-/// No updater on this platform (macOS, iOS): nothing to draw.
+/// Store builds (macOS, iOS): same button, the tap opens the store page and installs nothing.
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
-pub fn bar(_: &mut egui::Ui, _: Option<&AppDirs>, _: &DesignTokens) {}
+pub fn bar(ui: &mut egui::Ui, _: Option<&AppDirs>, t: &DesignTokens) {
+    use matrix_desktop::store_update::{self, announced};
+    let a = announced();
+    show(ui, a.as_ref().map(|a| a.version.clone()), false, None, t, || {
+        if let Some(a) = &a { store_update::open_page(a, cfg!(target_os = "ios"), store_update::system_opener); }
+    });
+}
 
 /// Injection point for tests: `announced`, `working` and the error line in, `install` called on click. Draws nothing, and takes no space, without `announced`.
 /// Call before the list so the bottom panel is reserved first.
