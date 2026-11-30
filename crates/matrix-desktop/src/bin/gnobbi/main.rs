@@ -1987,6 +1987,23 @@ impl App {
                 && s.messages.is_some()
                 && !covered
             {
+                // A replaced room takes no messages: the composer gives way to the line that leads to the new one.
+                if let Some(room) = s.sidebar.selected().filter(|r| r.info.tombstoned) {
+                    let target = s.sidebar.replacement_of(&room.scope);
+                    let join = target.as_deref().and_then(|id| s.joins.get(id));
+                    let (busy, error) = (join.is_some_and(|j| j.is_running()), join.and_then(|j| j.error()));
+                    let line = join.and_then(|j| j.line());
+                    let mut go = false;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(i18n::t("This room has been replaced"));
+                        if target.is_some() && ui.add_enabled(!busy, egui::Button::new(i18n::t("Go to the new room"))).clicked() { go = true; }
+                        if let Some(line) = line.filter(|_| busy || error.is_some()) {
+                            ui.label(egui::RichText::new(line).color(if error.is_some() { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
+                        }
+                    });
+                    if let (true, Some(id)) = (go, target) { s.open_chain_room(&id); }
+                    return;
+                }
                 let mode = s.target.as_ref().map_or(composer::Mode::Send, |(_, m)| *m);
                 let mut cancel = false;
                 let mut attach_acts = attach::Acts::default();
@@ -2100,7 +2117,20 @@ impl App {
                 s.heights.fetch = s.fetch();
                 s.heights.request = s.page_request();
                 // Scroll state per room: one shared id carried the old room's offset into the new one (jump on switch).
+                // The room this one replaces: «Messaggi precedenti» opens it (joining when needed).
+                let previous = room.and_then(|r| r.info.predecessor.clone());
+                let mut open_previous = false;
+                if let Some(id) = &previous {
+                    let join = s.joins.get(id.as_str());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(!join.is_some_and(|j| j.is_running()), egui::Button::new(i18n::t("Earlier messages"))).clicked() { open_previous = true; }
+                        if let Some(line) = join.and_then(|j| j.line()).filter(|_| join.is_some_and(|j| j.is_running() || j.error().is_some())) {
+                            ui.label(egui::RichText::new(line).color(if join.is_some_and(|j| j.error().is_some()) { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
+                        }
+                    });
+                }
                 let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
+                if let (true, Some(id)) = (open_previous, &previous) { s.open_chain_room(id); }
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }

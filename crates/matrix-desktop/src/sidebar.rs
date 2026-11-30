@@ -129,6 +129,8 @@ pub struct Sidebar {
     reach: std::cell::OnceCell<std::collections::HashMap<RoomId, std::collections::HashSet<RoomId>>>,
     /// Directory names of the rooms the user asked to enter: a request has no room state, so its row would show the id.
     request_names: std::collections::HashMap<RoomId, String>,
+    /// Rooms a joined room replaces (`room_chain::superseded`): out of the list and the counters; rebuilt by `refresh_counts`.
+    replaced: std::collections::HashSet<RoomId>,
 }
 
 /// Ids reachable from `root` through `children` (rooms and subspaces, any depth), once each; a cycle ends at the visited set.
@@ -182,6 +184,7 @@ impl Sidebar {
             revision: next_revision(),
             reach: Default::default(),
             request_names: Default::default(),
+            replaced: Default::default(),
         }
     }
 
@@ -324,6 +327,7 @@ impl Sidebar {
             revision: next_revision(),
             reach: Default::default(),
             request_names: Default::default(),
+            replaced: Default::default(),
         }
     }
 
@@ -623,7 +627,7 @@ impl Sidebar {
             self.rooms
                 .iter()
                 // Muted rooms never count: same rule for the list, the drawer and the tray.
-                .filter(|room| !room.info.muted() && keep(room))
+                .filter(|room| !room.info.muted() && !self.replaced.contains(&room.scope.room_id) && keep(room))
                 .fold((0u64, 0u64), |(u, m), room| {
                     (
                         u.saturating_add(room.unread),
@@ -736,16 +740,24 @@ impl Sidebar {
     /// in the multi-account list: the same filter as `set_query` without a space.
     pub fn unified_matches<'a>(&'a self, unread_view: bool, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.rooms.iter().enumerate().filter_map(move |(i, room)| {
-            let shown = (room.info.pending() || !room.info.is_space) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
+            let shown = (room.info.pending() || !room.info.is_space) && !self.replaced.contains(&room.scope.room_id) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
             shown.then_some(i)
         })
     }
 
     fn refresh_counts(&mut self) {
         self.revision = next_revision();
-        self.counts = self.rooms.iter().fold((0, 0), |(rooms, all), r| {
+        let known: crate::room_chain::Known = self.rooms.iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+        self.replaced = self.rooms.iter().filter(|r| r.info.successor.is_some() && crate::room_chain::superseded(&known, r.scope.room_id.as_str())).map(|r| r.scope.room_id.clone()).collect();
+        self.counts = self.rooms.iter().filter(|r| !self.replaced.contains(&r.scope.room_id)).fold((0, 0), |(rooms, all), r| {
             (rooms + u64::from(Self::in_unread_view(r)), if r.info.muted() { all } else { all.saturating_add(r.unread) })
         });
+    }
+
+    /// Where the banner of the open, replaced room leads: the newest room of its chain (`room_chain::latest`).
+    pub fn replacement_of(&self, scope: &RoomScope) -> Option<String> {
+        let known: crate::room_chain::Known = self.rooms.iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+        crate::room_chain::latest(&known, scope.room_id.as_str()).map(str::to_owned)
     }
 
     pub fn unread_view(&self) -> bool {
@@ -787,6 +799,7 @@ impl Sidebar {
             .filter(|(_, room)| {
                 // Joined spaces live in the rail only; an invitation to one stays an invite row.
                 (room.info.pending() || !room.info.is_space)
+                    && !self.replaced.contains(&room.scope.room_id)
                     && room.name.to_lowercase().contains(&needle)
                     && (room.info.invited || space.is_none_or(|s| s.is_some_and(|r| r.contains(&room.scope.room_id))))
                     && (!self.unread_view || Self::in_unread_view(room))
@@ -1490,6 +1503,21 @@ mod invite_tests {
 
     fn names(sidebar: &Sidebar) -> Vec<&str> {
         sidebar.visible_indices().iter().map(|&i| sidebar.rooms()[i].name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_replaced_room_leaves_the_list_once_the_new_one_is_joined_and_comes_back_if_it_is_left() {
+        let account = AccountId::new(1);
+        let mut sidebar = Sidebar::connected(account);
+        let old = RoomInfo { tombstoned: true, successor: Some("!new:t.invalid".into()), ..Default::default() };
+        upsert(&mut sidebar, account, "!old:t.invalid", "old", old);
+        assert_eq!(names(&sidebar), ["old"], "not joined yet: the old room stays");
+        assert_eq!(sidebar.replacement_of(&scope(account, "!old:t.invalid")).as_deref(), Some("!new:t.invalid"));
+        upsert(&mut sidebar, account, "!new:t.invalid", "new", RoomInfo { predecessor: Some("!old:t.invalid".into()), ..Default::default() });
+        assert_eq!(names(&sidebar), ["new"]);
+        assert_eq!(sidebar.unified_matches(false, "").count(), 1);
+        sidebar.apply_diff(RoomListDiff::Remove(scope(account, "!new:t.invalid")));
+        assert_eq!(names(&sidebar), ["old"]);
     }
 
     /// The reproduction of the federated invite: the engine projects it as `invited`

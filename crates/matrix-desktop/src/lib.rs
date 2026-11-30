@@ -22,6 +22,7 @@ pub mod new_chat;
 pub mod notification_avatar;
 pub mod notifications;
 pub mod push;
+pub mod room_chain;
 pub mod search_list;
 pub mod soft_keyboard;
 // «Nuova versione» of the store builds (logic builds everywhere; the checker thread runs on Apple only).

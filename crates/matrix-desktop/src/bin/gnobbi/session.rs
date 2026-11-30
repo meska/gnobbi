@@ -372,6 +372,8 @@ pub struct Session {
     /// «Crea spazio» was sent and its answer is not in yet.
     pub new_busy: bool,
     pub pending_select: Option<matrix_domain::RoomScope>,
+    /// The room of an upgrade link (`open_chain_room`) being joined: it opens when the join lands.
+    follow_join: Option<String>,
     /// `pending_select` just landed on a room: the one-column shell leaves the list for it (also when the room was already listed).
     pub opened: bool,
     /// The space just created, shown in the rail as soon as the sync lists it.
@@ -621,6 +623,7 @@ impl Session {
             new_busy: false,
             pending_space: None,
             pending_select: None,
+            follow_join: None,
             opened: false,
             last_file,
             restoring: last_room.is_some(),
@@ -2085,6 +2088,10 @@ impl Session {
                 if let Some(join) = self.joins.get_mut(target) {
                     join.apply(phase.clone(), online);
                     if let crate::join::JoinState::Joined(scope) = join {
+                        if self.follow_join.as_deref() == Some(target.as_str()) {
+                            self.pending_select = Some(scope.clone());
+                            self.follow_join = None;
+                        }
                         // Opened only for a user still waiting in the window that asked for it.
                         if self.quick_open || self.new_open || self.explore.is_some() {
                             self.pending_select = Some(scope.clone());
@@ -2324,6 +2331,17 @@ impl Session {
         if join.start() {
             *join = crate::join::JoinState::Knocking;
             self.op_queue.push(OperationCommand::Knock { target, via, reason: Some(reason.trim().to_owned()).filter(|r| !r.is_empty()) });
+        }
+    }
+
+    /// «Vai alla nuova stanza» / «Messaggi precedenti»: opens the room, joining it first when the user is not in it.
+    pub fn open_chain_room(&mut self, id: &str) {
+        match self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == id && !r.info.invited) {
+            Some(room) => self.pending_select = Some(room.scope.clone()),
+            None => {
+                self.follow_join = Some(id.to_owned());
+                self.start_join(id.to_owned(), Vec::new());
+            }
         }
     }
 

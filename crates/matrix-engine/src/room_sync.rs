@@ -1838,6 +1838,9 @@ impl RoomSync {
                             .map(|a| a.to_string())
                             .collect(),
                         dm_user_id: room.direct_targets().iter().map(|u| u.to_string()).min(),
+                        tombstoned: room.is_tombstoned(),
+                        successor: room.successor_room().map(|s| s.room_id.to_string()),
+                        predecessor: room.predecessor_room().map(|p| p.room_id.to_string()),
                     },
                 },
             );

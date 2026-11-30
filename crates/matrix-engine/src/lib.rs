@@ -181,6 +181,12 @@ pub struct RoomInfo {
     pub aliases: Vec<String>,
     /// Direct room: the peer's Matrix user ID from `m.direct` (SDK `direct_targets`).
     pub dm_user_id: Option<String>,
+    /// The room has an `m.room.tombstone`: it was replaced and nothing is sent here any more.
+    pub tombstoned: bool,
+    /// Room that replaces this one (SDK `successor_room`); None while not tombstoned or without a replacement.
+    pub successor: Option<String>,
+    /// Room this one replaces (SDK `predecessor_room`, from `m.room.create`).
+    pub predecessor: Option<String>,
 }
 impl RoomInfo {
     /// An invitation or a request: a row the user is not inside of.
