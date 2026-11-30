@@ -38,8 +38,8 @@ Choose a beta or desktop release from the links above, or build from source (see
 The [nightly release](https://github.com/meska/gnobbi/releases/tag/nightly) has a signed `gnobbi-*-android-arm64.apk`. It updates itself and asks for confirmation before installing.
 
 - It is signed with a different key than the Play version: to switch between the two you must uninstall, which deletes the local data (keep your recovery key).
-- Push notifications go through Firebase (FCM), so they need Google Play Services. Without them the app works, but push notifications do not arrive.
-- If you need UnifiedPush, open an issue.
+- The GitHub APK supports Firebase (FCM) and UnifiedPush. Without Google Play Services, UnifiedPush starts automatically if a distributor is installed; without either, push notifications do not arrive. With Google Play Services, FCM is used by default; you can choose an installed distributor under Settings → Notifications → Push.
+- We recommend the ntfy distributor with ntfy.sh or a self-hosted ntfy server. The distributor's server must provide an HTTPS Matrix push gateway. The Google Play build continues to use FCM and does not support UnifiedPush.
 
 ## Translations
 
