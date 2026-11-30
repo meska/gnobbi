@@ -216,7 +216,7 @@ pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
     #[cfg(target_os = "ios")]
     {
         // The sheet gets the file under its original name, in a folder the sheet empties when it closes.
-        let staged = crate::pick::stage_share(&crate::pick::share_root(), &path, name).unwrap_or(path);
+        let staged = crate::pick::stage_share(&crate::pick::share_root(), &path, name).unwrap_or_else(|e| { log::warn!("gnobbi share: staging failed, sharing the source: {e}"); path });
         crate::pick::share(&staged);
         let _ = tx.send(true);
         return rx;

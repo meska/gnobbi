@@ -199,6 +199,10 @@ impl LiveMedia {
     pub fn hold_playing(&mut self, file: VideoFile) {
         self.playing = Some(file);
     }
+    /// Drops the held file: its plaintext leaves the disk.
+    pub fn release_playing(&mut self) {
+        self.playing = None;
+    }
     pub fn cancel_original(&mut self) {
         if self.transfer.as_ref().map(|t| &t.0) == self.large.as_ref() { self.transfer = None; }
         self.large_views.cancel();

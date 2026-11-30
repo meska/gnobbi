@@ -31,6 +31,11 @@ fn private_dir(profile: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Deletes the plaintext a run that was cut short left in `<profile>/video-tmp`.
+pub fn purge_leftovers(profile: &Path) {
+    let _ = std::fs::remove_dir_all(profile.join("video-tmp"));
+}
+
 /// Extensions «Open» may hand to the system's program: documents, pictures, audio, video and archives. Never anything
 /// that runs (exe, app, sh, html...), and svg is left out because a browser runs its scripts.
 const OPENABLE: &[&str] = &[
@@ -592,6 +597,17 @@ mod tests {
             assert_eq!(files(&profile), 0);
             std::fs::remove_dir_all(profile).unwrap();
         });
+    }
+
+    #[test]
+    fn purging_leftovers_removes_the_plaintext() {
+        let profile = temp_profile();
+        private_dir(&profile).unwrap();
+        std::fs::write(profile.join("video-tmp/1-0.mp4"), b"x").unwrap();
+        purge_leftovers(&profile);
+        assert!(!profile.join("video-tmp").exists());
+        purge_leftovers(&profile); // nothing to remove is fine
+        std::fs::remove_dir_all(profile).unwrap();
     }
 
     #[test]

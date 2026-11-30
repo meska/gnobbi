@@ -315,6 +315,8 @@ pub struct Session {
     /// Where each file saved this session went (memory only), for «Show in folder».
     saved_files: std::collections::HashMap<EventId, std::path::PathBuf>,
     sharing: bool,
+    /// iOS: the share sheet shows the held video file; it is dropped (and deleted) when the sheet closes.
+    sheet_on_video: bool,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
     mic_pending: Option<bool>,
     pub new_open: bool,
@@ -550,6 +552,7 @@ impl Session {
             share_after: std::path::PathBuf::new(),
             saved_files: Default::default(),
             sharing: false,
+            sheet_on_video: false,
             mic_pending: None,
             new_open: false,
             new_term: String::new(),
@@ -1013,6 +1016,14 @@ impl Session {
             }
             changed = true;
         }
+        if self.sheet_on_video {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            // shortcut: one answer slot; a save's sheet opened over this one would take the answer first (the file then waits for the next open).
+            if crate::pick::shared().is_some() {
+                self.sheet_on_video = false;
+                self.media.release_playing();
+            }
+        }
         if self.sharing {
             // The sheet's answer arrives from UIKit, which does not wake egui: poll for it.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1077,6 +1088,7 @@ impl Session {
                     Ok(file) => {
                         let path = file.path().to_owned();
                         self.media.hold_playing(file);
+                        self.sheet_on_video = cfg!(target_os = "ios");
                         self.opener = Some(crate::viewer::open_external(path, &self.opening_name));
                     }
                     Err(_) => self.notice = Some(i18n::t("Cannot open the content").to_owned()),
@@ -1086,6 +1098,7 @@ impl Session {
                     Ok(file) => {
                         let path = file.path().to_owned();
                         self.media.hold_playing(file);
+                        self.sheet_on_video = cfg!(target_os = "ios");
                         viewer.open_player(path);
                     }
                     Err(_) => { viewer.failed = true; viewer.opening = false; },

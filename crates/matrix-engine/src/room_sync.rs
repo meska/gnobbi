@@ -204,6 +204,9 @@ impl RoomListWorker {
                     }
                     let video_dir = sync.session.store.as_ref().and_then(|s| {
                         let dir = s.video_dir();
+                        // iOS: a run killed while its sheet was open left decrypted files; elsewhere a player may still use them.
+                        #[cfg(target_os = "ios")]
+                        crate::video_file::purge_leftovers(&dir);
                         match crate::fsx::create_private_dir(&dir) {
                             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => None,
                             _ => Some(dir),

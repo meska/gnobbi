@@ -221,21 +221,36 @@ pub fn share_root() -> PathBuf {
     std::env::temp_dir().join(SHARE_DIR)
 }
 
-/// Empties `root` (the share folder), subfolders included.
+/// Removes what one share left: its file, and its own folder when it has one (`stage_share`); the rest of `root` stays,
+/// it may be a save still being written (the whole folder is emptied at launch and by the next pick).
 #[cfg(any(target_os = "ios", test))]
-pub fn clear_share_root(root: &Path) {
-    let _ = std::fs::remove_dir_all(root);
+pub fn clear_share(root: &Path, path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(dir) = path.parent().filter(|d| *d != root && d.starts_with(root)) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Puts `src` under its original name (cleaned) in a new folder of its own under `root`; the path to hand to the share sheet.
 /// A hard link when possible (no second plaintext copy), else a copy.
 #[cfg(any(target_os = "ios", test))]
 pub fn stage_share(root: &Path, src: &Path, name: &str) -> std::io::Result<PathBuf> {
+    stage_share_with(root, src, name, |s, d| std::fs::hard_link(s, d))
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn stage_share_with(root: &Path, src: &Path, name: &str, link: impl Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&dir)?;
-    let dest = dir.join(safe_name(name));
-    if std::fs::hard_link(src, &dest).is_err() {
+    let mut name = safe_name(name);
+    // The sender's name may lack one; the source has the extension its type gave it.
+    if let (None, Some(ext)) = (Path::new(&name).extension(), src.extension()) {
+        name.push('.');
+        name.push_str(&ext.to_string_lossy());
+    }
+    let dest = dir.join(name);
+    if link(src, &dest).is_err() {
         if let Err(e) = std::fs::copy(src, &dest) {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
@@ -278,8 +293,9 @@ const MAX_NAME: usize = 120;
 /// at most `MAX_NAME` bytes with the extension kept, cut on a character boundary.
 pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).find(|c| !c.trim().is_empty()).unwrap_or("");
-    let clean: String = last.chars().filter(|c| !c.is_control()).collect();
-    let base = clean.trim().trim_start_matches('.');
+    // Format characters that disguise a name: bidi overrides/isolates, line/paragraph separators, BOM (not U+200D: emoji).
+    let clean: String = last.chars().filter(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')).collect();
+    let base = clean.trim().trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     if base.is_empty() { return "file".to_owned(); }
     if base.len() <= MAX_NAME { return base.to_owned(); }
     // shortcut: an "extension" is what follows the last dot when it is short; upgrade if odd names matter.
@@ -308,17 +324,23 @@ pub fn share(path: &Path) {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{NSArray, NSError, NSString, NSURL};
     use objc2_ui_kit::{UIActivityType, UIActivityViewController, UIApplication, UIDevice, UIUserInterfaceIdiom};
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { clear_share_root(&share_root()); return };
+    let failed = || {
+        clear_share(&share_root(), path);
+        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(false));
+    };
+    let Some(mtm) = MainThreadMarker::new() else { return failed() };
+    let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { return failed() };
     let mut top = root;
     while let Some(next) = top.presentedViewController() { top = next; }
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let items: Retained<NSArray<AnyObject>> = NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(url))]);
     let sheet = unsafe { UIActivityViewController::initWithActivityItems_applicationActivities(UIActivityViewController::alloc(mtm), &items, None) };
     *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let done = RcBlock::new(|_: *mut UIActivityType, completed: Bool, _: *mut NSArray, error: *mut NSError| {
-        // Completed, cancelled or failed: no copy of the file stays on disk (it may be a decrypted attachment).
-        clear_share_root(&share_root());
+    let shared_path = path.to_owned();
+    // shortcut: if UIKit never presents the sheet this block is never called and the copy stays until the next pick or launch.
+    let done = RcBlock::new(move |_: *mut UIActivityType, completed: Bool, _: *mut NSArray, error: *mut NSError| {
+        // Completed, cancelled or failed: the staged copy goes (it may be a decrypted attachment); the session then drops the source.
+        clear_share(&share_root(), &shared_path);
         *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(if !error.is_null() { Some(false) } else { completed.as_bool().then_some(true) });
     });
     unsafe { sheet.setCompletionWithItemsHandler(&*done as *const _ as *mut _) };
@@ -479,10 +501,64 @@ mod tests {
         assert_eq!(std::fs::read(&a).unwrap(), b"secret");
         assert_ne!(a.parent(), b.parent(), "one folder per share");
         assert!(a.starts_with(&root));
-        clear_share_root(&root); // what the sheet's completion does, also when cancelled
-        assert!(!root.exists());
+        clear_share(&root, &a); // what the sheet's completion does, also when cancelled
+        assert!(!a.exists() && !a.parent().unwrap().exists());
+        assert!(b.exists(), "another share (or a save in progress) is not touched");
         assert!(src.exists(), "the source belongs to its owner");
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn the_staged_name_keeps_the_sources_extension_and_a_failed_stage_leaves_nothing() {
+        let tmp = scratch("ext");
+        let root = tmp.join(SHARE_DIR);
+        let src = tmp.join("123-0.pdf");
+        std::fs::write(&src, b"%PDF").unwrap();
+        assert_eq!(stage_share(&root, &src, "relazione").unwrap().file_name().unwrap(), "relazione.pdf");
+        assert_eq!(stage_share(&root, &src, "").unwrap().file_name().unwrap(), "file.pdf");
+        assert_eq!(stage_share(&root, &src, "a.txt").unwrap().file_name().unwrap(), "a.txt");
+        let before = std::fs::read_dir(&root).unwrap().count();
+        assert!(stage_share(&root, &tmp.join("missing.pdf"), "x").is_err());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), before, "no folder left behind");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn a_save_in_the_root_survives_the_clearing_of_a_share() {
+        let tmp = scratch("save");
+        let root = tmp.join(SHARE_DIR);
+        std::fs::create_dir_all(&root).unwrap();
+        let saved = root.join("video.mp4");
+        std::fs::write(&saved, b"x").unwrap();
+        let src = tmp.join("s.pdf");
+        std::fs::write(&src, b"x").unwrap();
+        let staged = stage_share(&root, &src, "r.pdf").unwrap();
+        clear_share(&root, &staged);
+        assert!(saved.exists() && root.exists());
+        clear_share(&root, &saved); // a save is a file straight in the root
+        assert!(!saved.exists() && root.exists());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn the_copy_branch_works_when_a_hard_link_cannot() {
+        let tmp = scratch("copy");
+        let src = tmp.join("s.pdf");
+        std::fs::write(&src, b"secret").unwrap();
+        let root = tmp.join(SHARE_DIR);
+        let staged = stage_share_with(&root, &src, "r", |_, _| Err(std::io::ErrorKind::CrossesDevices.into())).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"secret");
+        assert_eq!(staged.file_name().unwrap(), "r.pdf");
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn format_characters_cannot_disguise_a_name() {
+        assert_eq!(safe_name("a\u{202e}fdp.exe"), "afdp.exe");
+        assert_eq!(safe_name("a\u{2066}b\u{2069}\u{2028}\u{2029}\u{FEFF}c"), "abc");
+        assert_eq!(safe_name("👩\u{200d}💻.txt"), "👩\u{200d}💻.txt");
+        assert_eq!(safe_name(". x.txt"), "x.txt");
+        assert_eq!(safe_name(". . x"), "x");
     }
 
     #[test]
