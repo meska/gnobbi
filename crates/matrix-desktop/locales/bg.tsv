@@ -297,6 +297,10 @@ menu	Bring All to Front	Всички най-отпред
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Персонализиране
+	Reset identity	Нулиране на самоличността
+	Previous encrypted messages will no longer be readable	Предишните шифровани съобщения вече няма да могат да се четат
+	Resetting…	Нулиране…
+	Identity reset, recovery key not created: regenerate it in Devices	Самоличността е нулирана, ключът за възстановяване не е създаден: създайте го отново в Устройства
 	Sizes	Размери
 	Text size	Размер на текста
 	Buttons and icons size	Размер на бутоните и иконите

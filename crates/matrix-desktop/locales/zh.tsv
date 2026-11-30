@@ -297,6 +297,10 @@ menu	Bring All to Front	全部置于前面
 
 # Phosphor icons, sizes and Personalizza
 	Customize	自定义
+	Reset identity	重置身份
+	Previous encrypted messages will no longer be readable	之前的加密消息将无法再读取
+	Resetting…	正在重置…
+	Identity reset, recovery key not created: regenerate it in Devices	身份已重置，但未创建恢复密钥：请在“设备”中重新生成
 	Sizes	尺寸
 	Text size	文字大小
 	Buttons and icons size	按钮和图标大小

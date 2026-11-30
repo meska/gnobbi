@@ -272,6 +272,10 @@ menu	Zoom	Zumiraj
 menu	Bring All to Front	Prebaci sve naprijed
 @plural	Gnobbi, {n} unread	Gnobbi, {n} nepročitana|Gnobbi, {n} nepročitane|Gnobbi, {n} nepročitanih
 	Customize	Prilagodi
+	Reset identity	Resetuj identitet
+	Previous encrypted messages will no longer be readable	Prethodne šifrirane poruke više neće biti čitljive
+	Resetting…	Resetiranje…
+	Identity reset, recovery key not created: regenerate it in Devices	Identitet resetiran, ključ za oporavak nije kreiran: ponovo ga generiši u Uređajima
 	Sizes	Veličine
 	Text size	Veličina teksta
 	Buttons and icons size	Veličina dugmadi i ikona

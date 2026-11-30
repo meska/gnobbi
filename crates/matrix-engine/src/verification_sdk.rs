@@ -517,6 +517,7 @@ pub(crate) async fn run_service(
     };
     let mut active: Option<VerificationFlow> = None;
     let mut previous = None;
+    let mut identity: Option<crate::identity_reset::IdentityReset> = None;
     // Concurrent requests refused locally whose cancel did not reach the peer yet: re-sent, never reopened.
     let mut unsent_rejects: Vec<(VerificationFlow, u32)> = Vec::new();
     // Requests from other people/devices: the SDK stores them, the handlers only tell us which one.
@@ -688,6 +689,57 @@ pub(crate) async fn run_service(
                             Err(error) => VerificationEvent::PasswordChangeFailed { account_id, error },
                         };
                         if events.send(event).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::StartIdentityReset { account_id: requested } if requested == account_id => {
+                        use crate::identity_reset::ResetStart;
+                        identity = None;
+                        let event = match session.start_identity_reset().await {
+                            Ok(ResetStart::Pending(reset)) => {
+                                let auth = reset.auth().clone();
+                                identity = Some(*reset);
+                                VerificationEvent::IdentityResetAuth { account_id, auth }
+                            }
+                            Ok(ResetStart::Done(key)) => VerificationEvent::IdentityResetDone { account_id, result: Ok(key) },
+                            Err(error) => VerificationEvent::IdentityResetDone { account_id, result: Err(error) },
+                        };
+                        if events.send(event).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::ConfirmIdentityReset { account_id: requested, password } if requested == account_id => {
+                        let result = match &identity {
+                            None => Err(crate::identity_reset::ResetError::Failed),
+                            Some(reset) => {
+                                let confirm = reset.confirm(password);
+                                tokio::pin!(confirm);
+                                // shortcut: other commands are dropped while the OAuth approval is awaited (up to 2 min); the UI sends none then.
+                                loop {
+                                    tokio::select! {
+                                        done = &mut confirm => break done,
+                                        next = commands.recv() => {
+                                            if matches!(next, None | Some(VerificationCommand::CancelIdentityReset { .. })) {
+                                                reset.cancel().await;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        // A wrong password leaves the reset pending for a retry; anything else ends it.
+                        if !matches!(result, Err(crate::identity_reset::ResetError::WrongPassword)) {
+                            identity = None;
+                        }
+                        match &result {
+                            Ok(_) => tracing::info!("identity_reset ok"),
+                            Err(kind) => tracing::info!("identity_reset failed kind={kind:?}"),
+                        }
+                        if events.send(VerificationEvent::IdentityResetDone { account_id, result }).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::CancelIdentityReset { account_id: requested } if requested == account_id => {
+                        if let Some(reset) = identity.take() {
+                            reset.cancel().await;
+                        }
                         Ok(())
                     }
                     VerificationCommand::DeleteDevice { account_id: requested, device_ids, password } if requested == account_id => {

@@ -297,6 +297,10 @@ menu	Bring All to Front	Όλα μπροστά
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Προσαρμογή
+	Reset identity	Επαναφορά ταυτότητας
+	Previous encrypted messages will no longer be readable	Τα προηγούμενα κρυπτογραφημένα μηνύματα δεν θα είναι πλέον αναγνώσιμα
+	Resetting…	Επαναφορά…
+	Identity reset, recovery key not created: regenerate it in Devices	Η ταυτότητα επαναφέρθηκε, το κλειδί ανάκτησης δεν δημιουργήθηκε: δημιουργήστε το ξανά στις Συσκευές
 	Sizes	Μεγέθη
 	Text size	Μέγεθος κειμένου
 	Buttons and icons size	Μέγεθος κουμπιών και εικονιδίων

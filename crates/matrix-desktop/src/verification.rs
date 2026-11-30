@@ -210,9 +210,9 @@ pub struct DeviceVerification {
     delete: Option<DeleteDialog>,
     password: Option<PasswordChange>,
     rename: Option<RenameDialog>,
-    account: AccountId,
+    pub(crate) account: AccountId,
     snapshot: Option<VerificationSnapshot>,
-    pending: Option<VerificationCommand>,
+    pub(crate) pending: Option<VerificationCommand>,
     release: Option<matrix_engine::verification::VerificationTarget>,
     refresh_after_verification: bool,
     deciding: bool,
@@ -247,6 +247,8 @@ pub struct DeviceVerification {
     asked_user: Option<String>,
     /// «Usa la chiave di recupero» was pressed: the dialog opens even with «Non chiedere più».
     force_offer: bool,
+    /// «Reimposta identità»: the step being shown, if the flow is open.
+    pub identity: Option<crate::identity_reset::Step>,
 }
 impl DeviceVerification {
     /// Tests drive the fallback timeout with their own clock.
@@ -314,6 +316,7 @@ impl DeviceVerification {
             waiting_since: 0,
             asked_user: None,
             force_offer: false,
+            identity: None,
         }
     }
     /// Whether this device can read a code; without a camera only «Mostra il codice» and the emoji are offered.
@@ -864,6 +867,7 @@ impl DeviceVerification {
                     }
                 }
             }
+            event @ (VerificationEvent::IdentityResetAuth { account_id, .. } | VerificationEvent::IdentityResetDone { account_id, .. }) if account_id == self.account => self.apply_identity(event),
             VerificationEvent::RecoveryDisabled { account_id, disabled } if account_id == self.account => {
                 self.recovery_disabled = Some(disabled);
             }

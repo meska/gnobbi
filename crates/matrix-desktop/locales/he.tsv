@@ -237,6 +237,10 @@ menu	Minimize	מזעור
 menu	Zoom	שינוי גודל
 menu	Bring All to Front	העברת הכול לחזית
 	Customize	התאמה אישית
+	Reset identity	איפוס זהות
+	Previous encrypted messages will no longer be readable	הודעות מוצפנות קודמות לא יהיו קריאות יותר
+	Resetting…	מאפס…
+	Identity reset, recovery key not created: regenerate it in Devices	הזהות אופסה אך מפתח השחזור לא נוצר: צרו אותו מחדש במכשירים
 	Sizes	גדלים
 	Text size	גודל טקסט
 	Buttons and icons size	גודל כפתורים וסמלים

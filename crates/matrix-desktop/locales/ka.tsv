@@ -297,6 +297,10 @@ menu	Bring All to Front	ყველა წინ
 
 # Phosphor icons, sizes and Personalizza
 	Customize	მორგება
+	Reset identity	პირადობის გადატვირთვა
+	Previous encrypted messages will no longer be readable	ადრინდელი დაშიფრული შეტყობინებები აღარ იქნება წაკითხვადი
+	Resetting…	გადატვირთვა…
+	Identity reset, recovery key not created: regenerate it in Devices	პირადობა გადაიტვირთა, აღდგენის გასაღები არ შეიქმნა: ხელახლა შექმენით „მოწყობილობებში“
 	Sizes	ზომები
 	Text size	ტექსტის ზომა
 	Buttons and icons size	ღილაკებისა და ხატულების ზომა

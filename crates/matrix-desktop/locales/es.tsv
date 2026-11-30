@@ -272,6 +272,10 @@ menu	Zoom	Ampliar
 menu	Bring All to Front	Traer todo al frente
 @plural	Gnobbi, {n} unread	Gnobbi, {n} sin leer|Gnobbi, {n} sin leer
 	Customize	Personalizar
+	Reset identity	Restablecer identidad
+	Previous encrypted messages will no longer be readable	Los mensajes cifrados anteriores ya no se podrán leer
+	Resetting…	Restableciendo…
+	Identity reset, recovery key not created: regenerate it in Devices	Identidad restablecida, clave de recuperación no creada: regenérala en Dispositivos
 	Sizes	Tamaños
 	Text size	Tamaño del texto
 	Buttons and icons size	Tamaño de botones e iconos

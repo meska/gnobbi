@@ -271,6 +271,10 @@ menu	Zoom	拡大/縮小
 menu	Bring All to Front	すべてを手前に移動
 @plural	Gnobbi, {n} unread	Gnobbi、未読 {n} 件
 	Customize	カスタマイズ
+	Reset identity	IDをリセット
+	Previous encrypted messages will no longer be readable	以前の暗号化メッセージは読めなくなります
+	Resetting…	リセット中…
+	Identity reset, recovery key not created: regenerate it in Devices	IDはリセットされましたが、回復キーは作成されませんでした。「デバイス」で再生成してください
 	Sizes	サイズ
 	Text size	文字サイズ
 	Buttons and icons size	ボタンとアイコンのサイズ

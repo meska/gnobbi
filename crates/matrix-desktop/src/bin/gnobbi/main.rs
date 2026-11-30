@@ -2539,6 +2539,12 @@ impl App {
             devices::dialogs(ui.ctx(), v, &mut self.device_fields);
             verify::popup(ui.ctx(), v, t);
             devices::new_key(ui.ctx(), v);
+            if std::mem::take(&mut self.rail.reset_identity) {
+                v.open_identity_reset();
+            }
+            if let Some(url) = devices::identity_reset(ui.ctx(), v, &mut self.device_fields) {
+                self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
+            }
             // Test hook: GNOBBI_EGUI_NO_OFFER keeps the recovery-key offer out of a screenshot.
             let suppressed = account.is_some_and(|a| self.prefs.no_recovery_offer_accounts.contains(&a.as_u64())) || matrix_desktop::hooks::var_os("GNOBBI_EGUI_NO_OFFER").is_some();
             match devices::offer(ui.ctx(), v, suppressed, &mut self.device_fields, t) {

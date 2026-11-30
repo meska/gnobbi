@@ -147,7 +147,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
+    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity) = (false, false, false, false, false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
     let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
@@ -159,6 +159,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
+                    reset_identity = nav_row(ui, tr("Reset identity"), crate::icons::Icon::ShieldCheck, t).clicked();
                     section(ui, tr("Chat"), t);
                     changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
                     changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
@@ -237,6 +238,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
         });
     });
     rail.feedback |= feedback;
+    rail.reset_identity |= reset_identity;
     if closed {
         rail.settings = false;
     }

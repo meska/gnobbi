@@ -80,7 +80,7 @@ fn row(ui: &mut egui::Ui, d: &matrix_engine::verification::VerificationDevice, t
 
 /// Whether a dialog of this page is open (Esc belongs to it, not to the drawer).
 pub fn modal_open(v: &DeviceVerification) -> bool {
-    v.delete_dialog().is_some() || v.rename_dialog().is_some() || v.popup_view().is_some() || v.keys.as_ref().is_some_and(|p| p.secret.is_some())
+    v.delete_dialog().is_some() || v.rename_dialog().is_some() || v.popup_view().is_some() || v.keys.as_ref().is_some_and(|p| p.secret.is_some()) || v.identity.is_some()
 }
 
 /// The «Dispositivi» drawer, opened from «Impostazioni»; «‹» goes back there.
@@ -416,6 +416,88 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     if !kind.is_empty() && kind != "-done" { f.key = "EsTu 4kqz 9x2m VWfa".into(); }
     let state = match kind { "-busy" => Some(RecoveryState::Pending), "-failed" => Some(RecoveryState::Failed(RecoveryFailure::InvalidKey)), _ => None };
     offer_window(ctx, true, Some("@demo:example.org"), state, (kind == "-failed").then(|| i18n::t("Wrong key. Check it and try again.")), kind == "-done", &mut f, t);
+}
+
+/// «Reimposta identità»: the question, the authentication, the wait, the new key (shown once). Returns the approval page to open.
+pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) -> Option<matrix_desktop::SafeWebUrl> {
+    use matrix_desktop::identity_reset::{Step, error_text};
+    let title = i18n::t("Reset identity");
+    let (mut start, mut cancel, mut done, mut open, mut password) = (false, false, false, false, None);
+    match &mut v.identity {
+        None => return None,
+        Some(Step::Confirm) => match crate::list::confirm_modal(ctx, egui::Id::new("identity-reset"), title, title, |ui| {
+            ui.label(i18n::t("Previous encrypted messages will no longer be readable"));
+        }) {
+            Some(true) => start = true,
+            Some(false) => cancel = true,
+            None => {}
+        },
+        Some(step) => {
+            egui::Window::new(title).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+                ui.set_max_width(crate::dir::fit(ui, 380.));
+                match step {
+                    Step::Starting => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(i18n::t("Resetting…"));
+                        });
+                    }
+                    Step::Working => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(i18n::t("Resetting…"));
+                        });
+                        cancel = ui.button(i18n::t("Cancel")).clicked();
+                    }
+                    Step::Password { error } => {
+                        let r = ui.add(crate::metrics::line(&mut f.password).password(true).hint_text(i18n::t("Password")));
+                        if let Some(e) = error {
+                            ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
+                        }
+                        let ready = !f.password.is_empty();
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add_enabled(ready, egui::Button::new(title)).clicked() || (r.lost_focus() && ready && ctx.input(|i| i.key_pressed(egui::Key::Enter))) {
+                                password = Some(zeroize::Zeroizing::new(std::mem::take(&mut f.password)));
+                            }
+                            cancel = ui.button(i18n::t("Cancel")).clicked();
+                        });
+                    }
+                    Step::Link(_) => {
+                        ui.horizontal_wrapped(|ui| {
+                            open = ui.button(i18n::t("Open link")).clicked();
+                            cancel = ui.button(i18n::t("Cancel")).clicked();
+                        });
+                    }
+                    Step::Failed(e) => {
+                        ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
+                        cancel = ui.button(i18n::t("Close")).clicked();
+                    }
+                    Step::Key { secret, kept } => {
+                        key_view(ui, secret.expose(), kept);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(kept, i18n::t("I kept it elsewhere"));
+                            done = ui.add_enabled(*kept, egui::Button::new(i18n::t("Done"))).clicked();
+                        });
+                    }
+                    Step::Confirm => {}
+                }
+            }));
+        }
+    }
+    if cancel {
+        zeroize::Zeroize::zeroize(&mut f.password);
+        v.cancel_identity_reset();
+    }
+    if start {
+        v.start_identity_reset();
+    }
+    if let Some(p) = password {
+        v.submit_identity_password(p);
+    }
+    if done {
+        v.confirm_identity_key_saved();
+    }
+    if open { v.open_identity_link() } else { None }
 }
 
 /// The one view of a freshly created recovery key (here and in the sign-in step): readable, selectable,

@@ -272,6 +272,10 @@ menu	Zoom	Agrandir
 menu	Bring All to Front	Tout ramener au premier plan
 @plural	Gnobbi, {n} unread	Gnobbi, {n} non lu|Gnobbi, {n} non lus
 	Customize	Personnaliser
+	Reset identity	Réinitialiser l’identité
+	Previous encrypted messages will no longer be readable	Les anciens messages chiffrés ne seront plus lisibles
+	Resetting…	Réinitialisation…
+	Identity reset, recovery key not created: regenerate it in Devices	Identité réinitialisée, clé de récupération non créée : régénérez-la dans Appareils
 	Sizes	Tailles
 	Text size	Taille du texte
 	Buttons and icons size	Taille des boutons et icônes

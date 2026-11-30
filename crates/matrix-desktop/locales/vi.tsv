@@ -297,6 +297,10 @@ menu	Bring All to Front	Đưa tất cả lên trước
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Tùy chỉnh
+	Reset identity	Đặt lại danh tính
+	Previous encrypted messages will no longer be readable	Các tin nhắn được mã hóa trước đó sẽ không thể đọc được nữa
+	Resetting…	Đang đặt lại…
+	Identity reset, recovery key not created: regenerate it in Devices	Đã đặt lại danh tính nhưng chưa tạo khóa khôi phục: hãy tạo lại trong Thiết bị
 	Sizes	Kích thước
 	Text size	Cỡ chữ
 	Buttons and icons size	Kích thước nút và biểu tượng

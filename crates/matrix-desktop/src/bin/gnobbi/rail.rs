@@ -48,6 +48,8 @@ pub struct State {
     pub refresh_devices: bool,
     /// «Send feedback» was tapped; the shell hands it to the session and clears it.
     pub feedback: bool,
+    /// «Reset identity» was tapped in the settings; the shell opens the flow and clears this.
+    pub reset_identity: bool,
     pub moving: Option<Move>,
     /// A space of a parked account was tapped: its index among the parked and the space; the shell brings that account forward.
     pub foreign: Option<(usize, RoomScope)>,

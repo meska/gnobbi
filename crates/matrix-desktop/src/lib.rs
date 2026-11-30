@@ -60,6 +60,7 @@ pub mod directory_rooms;
 mod link_requests;
 pub use link_requests::{LinkMenu, LinkSource, MessageLinkRequests, MessageLinkTarget, link_at};
 pub mod inactive;
+pub mod identity_reset;
 pub mod key_export;
 pub mod app_id;
 pub use matrix_engine::verification::DevicePlatform;

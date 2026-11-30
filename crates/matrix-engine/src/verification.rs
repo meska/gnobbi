@@ -317,6 +317,15 @@ pub enum VerificationCommand {
         current: DevicePassword,
         new: DevicePassword,
     },
+    /// «Reimposta identità»: asks the server what it needs. The answer is `IdentityResetAuth` (or `IdentityResetDone`).
+    #[cfg(feature = "sdk")]
+    StartIdentityReset { account_id: AccountId },
+    /// Completes the pending reset: the password (UIA) or `None` (OAuth, after the link). The answer is `IdentityResetDone`.
+    #[cfg(feature = "sdk")]
+    ConfirmIdentityReset { account_id: AccountId, password: Option<DevicePassword> },
+    /// Drops the pending reset; also ends a `ConfirmIdentityReset` that is waiting for the OAuth approval.
+    #[cfg(feature = "sdk")]
+    CancelIdentityReset { account_id: AccountId },
     /// Sign out other devices in one request (UIA password). On success a fresh `Devices` event follows.
     DeleteDevice {
         account_id: AccountId,
@@ -367,6 +376,15 @@ pub enum VerificationEvent {
     RecoveryKeyReset {
         account_id: AccountId,
         result: Result<crate::recovery::RecoverySecret, crate::recovery::RecoveryError>,
+    },
+    /// What the pending identity reset needs from the user.
+    #[cfg(feature = "sdk")]
+    IdentityResetAuth { account_id: AccountId, auth: crate::identity_reset::ResetAuth },
+    /// End of the identity reset: the new recovery key, shown once by the UI and wiped on drop.
+    #[cfg(feature = "sdk")]
+    IdentityResetDone {
+        account_id: AccountId,
+        result: Result<crate::recovery::RecoverySecret, crate::identity_reset::ResetError>,
     },
     /// Whether key recovery is complete (see `recovery::keys_recovered`); sent at start, on change and after a recovery.
     KeysComplete {

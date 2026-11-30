@@ -297,6 +297,10 @@ menu	Bring All to Front	Lägg alla överst
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Anpassa
+	Reset identity	Återställ identitet
+	Previous encrypted messages will no longer be readable	Tidigare krypterade meddelanden går inte längre att läsa
+	Resetting…	Återställer…
+	Identity reset, recovery key not created: regenerate it in Devices	Identiteten är återställd men återställningsnyckeln skapades inte: skapa den igen under Enheter
 	Sizes	Storlekar
 	Text size	Textstorlek
 	Buttons and icons size	Storlek på knappar och ikoner
