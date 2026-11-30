@@ -532,7 +532,7 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
         out.send = crate::composer::show(ui, crate::composer::THREAD, &mut th.draft, crate::composer::Mode::Send, th.attachment.as_mut(), &mut cancel, &mut out.attach, &mut poll, &mut out.picked, &mut out.pasted, recording, &mut out.voice, &[], &mut Vec::new(), None, t);
     }));
     th.tail_visible = false;
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(rgb(t.timeline))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(rgb(t.thread_background))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
         let Some(history) = th.history.as_ref().filter(|_| th.loaded || !th.failed) else {
             ui.add_space(16.);
             if th.failed {

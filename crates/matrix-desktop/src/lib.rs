@@ -147,6 +147,7 @@ pub struct DesignTokens {
     pub placeholder: u32,
     pub accent: u32,
     pub timeline: u32,
+    pub thread_background: u32,
     pub outgoing: u32,
     pub selected: u32,
     pub border: u32,
@@ -231,7 +232,7 @@ const fn from_design(p: matrix_domain::design::Palette) -> DesignTokens {
     DesignTokens {
         width: l.width, height: l.height, sidebar: l.sidebar, header: l.header, bottom_bar: l.bottom_bar,
         surface: p.surface, text: p.text, secondary: p.secondary, placeholder: p.placeholder, accent: p.accent,
-        timeline: p.timeline, outgoing: p.outgoing, selected: p.selected, border: p.border, input: p.input,
+        timeline: p.timeline, thread_background: p.thread_background, outgoing: p.outgoing, selected: p.selected, border: p.border, input: p.input,
         disabled: p.disabled, selection: p.selection, mention_row: p.mention_row, error: p.error,
         on_accent: p.on_accent, notice: p.notice, on_notice: p.on_notice, avatar_text: p.avatar_text,
     }

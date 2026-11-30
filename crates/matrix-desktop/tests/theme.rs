@@ -42,7 +42,7 @@ fn every_theme_meets_wcag_aa_on_all_required_pairs() {
         };
         let fgs = [("text", t.text), ("secondary", t.secondary), ("accent", t.accent)];
         let bgs = [
-            ("surface", t.surface), ("timeline", t.timeline), ("outgoing", t.outgoing),
+            ("surface", t.surface), ("timeline", t.timeline), ("thread_background", t.thread_background), ("outgoing", t.outgoing),
             ("selected", t.selected), ("input", t.input), ("disabled", t.disabled),
             ("selection", t.selection),
         ];
@@ -51,7 +51,7 @@ fn every_theme_meets_wcag_aa_on_all_required_pairs() {
                 check(f, fc, b, bc);
             }
         }
-        for (b, bc) in bgs.iter().filter(|(b, _)| ["surface", "timeline", "outgoing", "selected", "input"].contains(b)) {
+        for (b, bc) in bgs.iter().filter(|(b, _)| ["surface", "timeline", "thread_background", "outgoing", "selected", "input"].contains(b)) {
             check("error", t.error, b, *bc);
         }
         check("on_accent", t.on_accent, "accent", t.accent);
@@ -107,7 +107,7 @@ fn every_accent_dot_is_legible_on_green_backgrounds() {
     for theme in Theme::ALL {
         for accent in Accent::ALL {
             let t = theme.tokens_with(accent);
-            for (b, bc) in [("surface", t.surface), ("timeline", t.timeline), ("outgoing", t.outgoing), ("selected", t.selected), ("input", t.input)] {
+            for (b, bc) in [("surface", t.surface), ("timeline", t.timeline), ("thread_background", t.thread_background), ("outgoing", t.outgoing), ("selected", t.selected), ("input", t.input)] {
                 let r = contrast(t.accent, bc);
                 if r < 4.5 {
                     failures.push(format!("{} {} accent {:06x} / {b} {bc:06x}: {r:.2} < 4.5", theme.label(), accent.name(), t.accent));
@@ -154,7 +154,7 @@ fn surfaces_are_green_tinted() {
     let mut failures = vec![];
     for theme in Theme::ALL {
         let t = theme.tokens();
-        for (n, c) in [("surface", t.surface), ("timeline", t.timeline), ("border", t.border), ("input", t.input), ("disabled", t.disabled), ("selected", t.selected)] {
+        for (n, c) in [("surface", t.surface), ("timeline", t.timeline), ("thread_background", t.thread_background), ("border", t.border), ("input", t.input), ("disabled", t.disabled), ("selected", t.selected)] {
             let (l, ch, h) = oklch(c);
             if ch >= MIN_CHROMA && !(140.0..=170.0).contains(&h) {
                 failures.push(format!("{} {n} {c:06x}: L {l:.3} C {ch:.4} h {h:.1} fuori 140-170", theme.label()));
@@ -170,7 +170,7 @@ fn outgoing_bubble_is_distinguishable() {
     let mut failures = vec![];
     for theme in Theme::ALL {
         let t = theme.tokens();
-        for (n, c) in [("ricevuta(surface)", t.surface), ("timeline", t.timeline)] {
+        for (n, c) in [("ricevuta(surface)", t.surface), ("timeline", t.timeline), ("thread_background", t.thread_background)] {
             let d = delta_e(t.outgoing, c);
             if d < 5. {
                 failures.push(format!("{} outgoing {:06x} / {n} {c:06x}: ΔE {d:.1} < 5", theme.label(), t.outgoing));
@@ -188,6 +188,18 @@ fn received_vs_timeline_has_a_floor() {
         let t = theme.tokens();
         let d = delta_e(t.surface, t.timeline);
         assert!(d >= 2.5, "{} ricevuta {:06x} / timeline {:06x}: ΔE {d:.1} < 2.5", theme.label(), t.surface, t.timeline);
+    }
+}
+
+/// The thread panel background must read as a different surface from the chat and from the received bubble.
+#[test]
+fn thread_background_is_distinct_from_chat_and_received_bubble() {
+    for theme in Theme::ALL {
+        let t = theme.tokens();
+        for (n, c) in [("chat", t.timeline), ("ricevuta(surface)", t.surface)] {
+            let d = delta_e(t.thread_background, c);
+            assert!(d >= 3.5, "{} thread {:06x} / {n} {c:06x}: ΔE {d:.1} < 3.5", theme.label(), t.thread_background);
+        }
     }
 }
 

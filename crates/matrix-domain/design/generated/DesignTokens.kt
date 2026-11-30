@@ -24,6 +24,7 @@ object DesignTokens {
         const val PLACEHOLDER = 0x6b8071L
         const val ACCENT = 0x1264aaL
         const val TIMELINE = 0xe9f0ebL
+        const val THREAD_BACKGROUND = 0xd7e3dbL
         const val OUTGOING = 0xd9fdd3L
         const val SELECTED = 0xe9f5ecL
         const val BORDER = 0xe4eae6L
@@ -46,6 +47,7 @@ object DesignTokens {
         const val PLACEHOLDER = 0x6c746eL
         const val ACCENT = 0x0b5cadL
         const val TIMELINE = 0xf4f6f5L
+        const val THREAD_BACKGROUND = 0xd5e1d9L
         const val OUTGOING = 0xd2f6ddL
         const val SELECTED = 0xe7f3eaL
         const val BORDER = 0xd5dcd7L
@@ -68,6 +70,7 @@ object DesignTokens {
         const val PLACEHOLDER = 0x95a89aL
         const val ACCENT = 0x80c8ffL
         const val TIMELINE = 0x101b14L
+        const val THREAD_BACKGROUND = 0x070e0aL
         const val OUTGOING = 0x244436L
         const val SELECTED = 0x25402fL
         const val BORDER = 0x425c4bL
@@ -90,6 +93,7 @@ object DesignTokens {
         const val PLACEHOLDER = 0x89978eL
         const val ACCENT = 0x7cc4ffL
         const val TIMELINE = 0x000000L
+        const val THREAD_BACKGROUND = 0x0f1812L
         const val OUTGOING = 0x16301fL
         const val SELECTED = 0x16251bL
         const val BORDER = 0x3a4b3fL

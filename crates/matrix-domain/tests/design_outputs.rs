@@ -45,7 +45,7 @@ fn kotlin_matches_the_rust_constants_for_all_themes() {
         for (kotlin_name, v) in [
             ("SURFACE", p.surface), ("TEXT", p.text),
             ("SECONDARY", p.secondary), ("PLACEHOLDER", p.placeholder), ("ACCENT", p.accent),
-            ("TIMELINE", p.timeline), ("OUTGOING", p.outgoing),
+            ("TIMELINE", p.timeline), ("THREAD_BACKGROUND", p.thread_background), ("OUTGOING", p.outgoing),
             ("SELECTED", p.selected), ("BORDER", p.border),
             ("INPUT", p.input), ("DISABLED", p.disabled),
             ("SELECTION", p.selection), ("MENTION_ROW", p.mention_row), ("ERROR", p.error),
