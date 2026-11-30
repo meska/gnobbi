@@ -1898,7 +1898,7 @@ impl App {
             ui.style_mut().visuals.widgets.active.fg_stroke = Stroke::NONE;
             // Its own id in one column: the full width must not become the remembered width of the resizable panel.
             let panel = if single { dir::panel_end("thread-single").exact_size(ui.available_width()).resizable(false) } else { dir::panel_end("thread").default_size(w).size_range(260. ..=640.).resizable(true) };
-            let shown = panel.show_separator_line(false).frame(bar(t)).show(ui, |ui| {
+            let shown = panel.show_separator_line(!single).frame(bar(t)).show(ui, |ui| {
                 ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
                 ui.style_mut().visuals.widgets.active.fg_stroke = active;
                 out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut acts, &mut close, t);
