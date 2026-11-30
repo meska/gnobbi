@@ -259,6 +259,16 @@ mod tests {
         fn drop(&mut self) { matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed("en"), None); }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn settings_tray_row_follows_window_backend() {
+        let mut f = Flow::new(1280., false, "en");
+        f.rail.set_settings(true);
+        f.settle(&from_build());
+        assert_eq!(f.has("Close to tray"), !crate::wayland_session());
+        assert_eq!(f.has("System"), !crate::wayland_session());
+    }
+
     /// One test for the four runs: they switch the process-wide language, so they cannot run side by side.
     #[test]
     fn settings_row_opens_the_page_with_build_version_and_link_then_back_in_both_languages_and_widths() {

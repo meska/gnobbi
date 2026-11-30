@@ -174,7 +174,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
                     // iOS has no tray (nor other desktop-only system rows): no System section.
                     #[cfg(not(target_os = "ios"))]
-                    {
+                    if !crate::wayland_session() {
                         section(ui, tr("System"), t);
                         changed |= switch(ui, tr("Close to tray"), &mut p.close_to_tray, t);
                     }
