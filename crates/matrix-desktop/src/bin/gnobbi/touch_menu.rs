@@ -439,7 +439,7 @@ pub fn phone_area(view: Rect, safe: Rect, h_ris: f32) -> Rect {
 /// entries and grid, so the arrow moves nothing), `h_min` the least the block may shrink to (the rest scrolls).
 /// Returns the block (with the height it may use) and `dy`: how far the bubble rises when there is not enough room under it.
 pub fn phone_block(a: Rect, bubble: Rect, w: f32, h_ris: f32, h_min: f32) -> (Rect, f32) {
-    let w = w.min(a.width());
+    let w = w.min(a.width()).max(0.);
     let h = h_ris.min(a.height() - GAP - SLIVER).max(h_min);
     let bottom = bubble.bottom().max(a.top()).min(a.bottom());
     let dy = (bottom + GAP + h - a.bottom()).max(0.);
@@ -447,6 +447,18 @@ pub fn phone_block(a: Rect, bubble: Rect, w: f32, h_ris: f32, h_min: f32) -> (Re
     let far = bubble.center().x > a.center().x;
     let x = if far { bubble.right() - w } else { bubble.left() }.clamp(a.left(), (a.right() - w).max(a.left()));
     (Rect::from_min_size(pos2(x, bottom - dy + GAP), vec2(w, h)), dy)
+}
+
+/// The phone block as `show` draws it: the area, then the block with the height of the state on screen (`now_h`, entries or grid) and `dy`.
+/// The top left is that of `phone_block` for the reserved height, so the grid moves nothing. `None` when the area (the viewport can be a
+/// frame behind a window that just shrank) is too small for the block: the menu closes.
+pub fn phone_layout(view: Rect, safe: Rect, bubble: Rect, h_ris: f32, h_min: f32, now_h: f32) -> Option<(Rect, f32, Rect)> {
+    let area = phone_area(view, safe, h_ris);
+    if area.width() < CELL + 2. * PAD || area.height() < h_min {
+        return None;
+    }
+    let (block, dy) = phone_block(area, bubble, (COLS as f32 * CELL + 2. * PAD).min(safe.width() - 2. * MARGIN), h_ris, h_min);
+    Some((Rect::from_min_size(block.min, vec2(block.width(), now_h.min(block.height()))), dy, area))
 }
 
 /// Where the right-click block opens (its top left), for a block `w` wide and `h_ris` tall (reserved, as above): at the height of the click,
@@ -575,7 +587,7 @@ pub fn hull_id() -> egui::Id {
 /// the hull is saved for the next frame. Also returns the area's response (hit-tests the rect it had before the push, see `in_menu`) and whether a press landed outside the cards: the one close rule, for the app and the tests.
 pub fn desktop_menu(ctx: &egui::Context, pos: Pos2, add: impl FnOnce(&mut egui::Ui, &mut Vec<Rect>)) -> (Vec<Rect>, Response, bool) {
     let mut cards = vec![];
-    let area = egui::Area::new(egui::Id::new("message-menu")).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(ctx.content_rect().shrink(8.)).show(ctx, |ui| crate::dir::popup(ui, |ui| {
+    let area = egui::Area::new(egui::Id::new("message-menu")).order(egui::Order::Tooltip).fixed_pos(pos).constrain_to(ctx.content_rect().shrink(8.)).show(ctx, |ui| crate::dir::popup(ui, |ui| {
         if let Some(hull) = ui.data(|d| d.get_temp::<Rect>(hull_id())).filter(|h| h.is_positive()) { ui.interact(hull, hull_id().with("block"), Sense::CLICK | Sense::DRAG); }
         add(ui, &mut cards);
     }));
@@ -735,6 +747,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let desktop = lift.desktop;
     // The block: where it goes and how far the bubble rises for it (one place for entries and grid, so the arrow moves nothing).
     let safe = ctx.content_rect();
+    let mut squeezed = false;
     let geo = lift.shown.filter(|_| !desktop).and_then(|shown| {
         let (alpha, scale) = anim((now - shown).as_secs_f32(), lift.closing.map(|c| (now - c).as_secs_f32()), reduce);
         let margin = 2. * PAD;
@@ -745,12 +758,14 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         }
         let has_body = !lift.items.is_empty() || !lift.readers.is_empty();
         let h_min = margin + if lift.react { CELL } else { 0. } + if lift.picker && lift.react { DIVIDER + MIN_PICKER } else if has_body { ROW + if lift.react { DIVIDER } else { 0. } } else { 0. };
-        let area = phone_area(lift.view, safe, h_ris);
-        let (block, dy) = phone_block(area, lift.rect, (COLS as f32 * CELL + margin).min(safe.width() - 2. * MARGIN), h_ris, h_min);
         let now_h = if lift.picker && lift.react { grid } else { menu };
-        let now_h = now_h.min(block.height());
-        Some((Rect::from_min_size(block.min, vec2(block.width(), now_h)), dy, area, alpha, scale, (now_h - margin - CELL - DIVIDER).clamp(MIN_PICKER, PICKER_HEIGHT)))
+        let layout = phone_layout(lift.view, safe, lift.rect, h_ris, h_min, now_h);
+        squeezed = layout.is_none();
+        layout.map(|(block, dy, area)| (block, dy, area, alpha, scale, (block.height() - margin - CELL - DIVIDER).clamp(MIN_PICKER, PICKER_HEIGHT)))
     });
+    if squeezed {
+        s.close_menu(); // the window shrank under the menu: no room left for the block
+    }
     // Dimmed chat under everything of the menu: on a phone a tap or a pull down on it closes the menu; on a desktop it only paints (a press
     // outside is `message_menu`'s). shortcut: no blur (egui has none); dim only.
     let screen = ctx.viewport_rect();
@@ -769,7 +784,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let rise = geo.map_or(0., |(_, dy, _, alpha, _, _)| dy * if reduce && lift.closing.is_none() { 1. } else { alpha });
     let to_global = egui::emath::TSTransform::new(lift.rect.center().to_vec2() * (1. - grow) - vec2(0., rise), grow);
     ctx.set_transform_layer(lift_layer(), to_global);
-    ctx.data_mut(|d| d.insert_temp(lift_clip_id(), (!desktop).then(|| to_global.inverse() * lift.view.intersect(safe))));
+    ctx.data_mut(|d| d.insert_temp(lift_clip_id(), Some(to_global.inverse() * lift.view.intersect(safe))));
     ctx.move_to_top(lift_layer());
     let mut pick = None;
     if let Some((rect, _, area, alpha, scale, picker)) = geo {
@@ -999,7 +1014,7 @@ mod tests {
         let w = (COLS as f32 * CELL + margin).min(safe.width() - 2. * MARGIN);
         // Taller of entries and grid, as `show` reserves it; a card with fewer entries is shorter.
         for set in [&items[..], &items[..1], &[]] {
-            let (menu, grid) = heights(true, set, 0, ROW, CELL, margin, 0.);
+            let (menu, grid) = heights(true, set, 0, ROW, CELL, margin, PICKER_HEIGHT);
             let h_ris = menu.max(grid);
             let h_min = margin + CELL + if set.is_empty() { 0. } else { ROW + DIVIDER };
             let a = phone_area(view, safe, h_ris);
@@ -1028,8 +1043,11 @@ mod tests {
                 let edge = if far { block.right() - b.right().min(a.right()) } else { block.left() - b.left().max(a.left()) };
                 assert!(edge.abs() < 0.01, "{ctx}: edge off by {edge}");
                 // The grid takes the place of the entries and moves nothing: it fits what was reserved, and the height shown starts at the same top.
-                assert!(grid <= block.height() || block.height() < h_ris, "{ctx}");
-                assert_eq!(phone_block(a, b, w, h_ris, h_min).0.min, block.min, "{ctx}");
+                // `show`'s own layout: the grid takes the place of the entries and moves nothing (same top left, same rise).
+                let (entries, dy_entries, _) = phone_layout(view, safe, b, h_ris, h_min, menu).unwrap();
+                let (open_grid, dy_grid, _) = phone_layout(view, safe, b, h_ris, h_min, grid).unwrap();
+                assert_eq!((entries.min, dy_entries), (open_grid.min, dy_grid), "{ctx}");
+                assert_eq!((entries.min, dy_entries), (block.min, dy), "{ctx}");
             }
         }
     }
@@ -1416,5 +1434,63 @@ mod tests {
             frame(&ctx, size, vec![tab.clone()], at);
             assert_ne!(ctx.memory(|m| m.focused()), Some(block), "Tab stopped on the blocking widget");
         }
+    }
+
+    /// The window shrank under an open menu: the timeline's viewport is still the old one (x 455..1272), the safe area the new one (0..436).
+    #[test]
+    fn a_shrunk_window_leaves_no_block_and_never_a_negative_one() {
+        let (view, safe) = (bubble(455., 60., 1272., 740.), bubble(0., 0., 436., 800.));
+        let a = phone_area(view, safe, H_RIS);
+        assert!(a.width() < 0., "{a:?}");
+        let (block, _) = phone_block(a, bubble(500., 300., 700., 340.), W, H_RIS, H_MIN);
+        assert!(block.width() >= 0. && block.height() >= 0., "{block:?}");
+        assert!(phone_layout(view, safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN, H_RIS).is_none());
+        // Too low for the block, too: the keyboard and a short window.
+        assert!(phone_layout(bubble(0., 0., 436., 120.), bubble(0., 0., 436., 120.), bubble(20., 40., 200., 80.), H_RIS, H_MIN, H_RIS).is_none());
+    }
+
+    /// The same, through egui: the block is drawn after the shrink (when there is one) and the frame does not panic (egui asserts on a
+    /// negative size in debug builds).
+    #[test]
+    fn a_frame_after_the_window_shrank_draws_without_panic() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let ctx = egui::Context::default();
+        let size = vec2(436., 800.);
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let mut full = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                let safe = ctx.content_rect();
+                let under = egui::Painter::new(ctx.clone(), egui::LayerId::background(), safe);
+                if let Some((rect, ..)) = phone_layout(bubble(455., 60., 1272., 740.), safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN, H_RIS) {
+                    card(&ctx, &under, rect, 1., egui::emath::TSTransform::IDENTITY, &t, |ui| { ui.label("x"); });
+                }
+                // The viewport that is up to date still draws.
+                let (rect, ..) = phone_layout(bubble(0., 60., 436., 740.), safe, bubble(20., 300., 200., 340.), H_RIS, H_MIN, H_RIS).unwrap();
+                card(&ctx, &under, rect, 1., egui::emath::TSTransform::IDENTITY, &t, |ui| { ui.label("x"); });
+            });
+            full.textures_delta.clear();
+        }
+    }
+
+    /// A lifted bubble that overlaps the right-click block is painted under it (the block is on `Tooltip`, the bubble on `Foreground`, and
+    /// `show` moves the bubble's layer to the top of its own order every frame).
+    #[test]
+    fn the_right_click_block_is_above_the_lifted_bubble() {
+        let ctx = egui::Context::default();
+        let at = pos2(300., 300.);
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 700.))), ..Default::default() };
+            let mut full = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                desktop_menu(&ctx, at, |ui, _| { ui.label("menu entry with some width"); });
+                egui::Area::new(egui::Id::new("message-lift")).order(egui::Order::Foreground).fixed_pos(pos2(0., 0.)).show(&ctx, |ui| {
+                    ui.allocate_exact_size(vec2(900., 700.), Sense::click());
+                });
+                ctx.move_to_top(lift_layer());
+            });
+            full.textures_delta.clear();
+        }
+        assert_eq!(ctx.layer_id_at(at + vec2(5., 5.)).map(|l| l.id), Some(egui::Id::new("message-menu")));
     }
 }

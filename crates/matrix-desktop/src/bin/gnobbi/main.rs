@@ -2271,13 +2271,15 @@ impl App {
                     Some(lift) => {
                         lift.rect = acts.lift_rect.unwrap_or(lift.rect);
                         lift.view = acts.view.unwrap_or(lift.view);
-                        if lift.desktop { (menu, save, thread) } else {
-                        (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
-                        acts.open_file = None;
-                        acts.fetch = None;
-                        acts.cancel_transfer = false;
-                        acts.react = Default::default();
-                        (None, None, None)
+                        if lift.desktop {
+                            (menu, save, thread)
+                        } else {
+                            (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
+                            acts.open_file = None;
+                            acts.fetch = None;
+                            acts.cancel_transfer = false;
+                            acts.react = Default::default();
+                            (None, None, None)
                         }
                     }
                     None => (menu, save, thread),
