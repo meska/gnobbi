@@ -1138,11 +1138,6 @@ impl App {
                 }
             }
             // GNOBBI_EGUI_ATTACH=<path>[:<path>...]: attaches those files to the open room's composer once (the same call a drop makes).
-            // GNOBBI_EGUI_ATTACH_SHEET=1: opens the phone attach sheet once.
-            if s.messages.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_ATTACH_SHEET").is_some() {
-                static SHEET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !SHEET.swap(true, std::sync::atomic::Ordering::Relaxed) { ctx.data_mut(|d| d.insert_temp(egui::Id::new("attach-sheet-open"), true)); }
-            }
             // With GNOBBI_EGUI_ROOM the hooks wait for that room: the list may open another one first.
             let in_room = target.as_ref().is_none_or(|t| s.sidebar.selected().map(|r| &r.scope) == Some(t));
             if s.messages.is_some() && in_room && let Ok(path) = matrix_desktop::hooks::var("GNOBBI_EGUI_ATTACH") {

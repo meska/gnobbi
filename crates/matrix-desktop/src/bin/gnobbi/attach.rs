@@ -1,5 +1,5 @@
 //! What is about to be sent as attachments: the pending files of a composer (picked, dropped or pasted), the preview card
-//! above the bar with their thumbnails, and the phone's bottom sheet behind the paperclip. The caption is the composer's own
+//! above the bar with their thumbnails, and the menu popup behind the paperclip. The caption is the composer's own
 //! text; sending turns the list into one `Attachment` per file (an album when there are several).
 use crate::icons::Icon;
 use eframe::egui;
@@ -177,7 +177,7 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
     acts
 }
 
-/// One row of the attach menu (the phone's sheet and the desktop's popup): the same rows, each with its icon and its name.
+/// One row of the attach menu, the same popup on every screen: each row with its icon and its name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SheetRow {
     Emoji,
@@ -211,33 +211,10 @@ impl SheetRow {
         }
     }
 
-    /// The button of the row.
+    /// The button of the row: at least 44 pt tall on touch.
     pub fn button(self) -> egui::Button<'static> {
-        egui::Button::new(crate::icons::with_label(self.icon(), self.label()))
+        egui::Button::new(crate::icons::with_label(self.icon(), self.label())).min_size(egui::vec2(0., crate::mobile::target(0.)))
     }
-}
-
-/// The phone's attach sheet: rows of at least 48 pt from the bottom edge; a tap outside closes it. Returns the row tapped.
-pub fn sheet(ctx: &egui::Context, open: &mut bool, rows: &[SheetRow], t: &matrix_desktop::DesignTokens) -> Option<SheetRow> {
-    let screen = ctx.content_rect();
-    let mut chosen = None;
-    let backdrop = egui::Area::new(egui::Id::new("attach-sheet-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| ui.allocate_response(screen.size(), egui::Sense::click()));
-    ctx.layer_painter(backdrop.response.layer_id).rect_filled(screen, 0., egui::Color32::from_black_alpha(90));
-    let area = egui::Area::new(egui::Id::new("attach-sheet")).order(egui::Order::Tooltip).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(egui::pos2(screen.center().x, screen.bottom())).show(ctx, |ui| {
-        egui::Frame::new().fill(crate::list::rgb(t.surface)).corner_radius(egui::CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 }).inner_margin(8).show(ui, |ui| {
-            ui.set_width(screen.width() - 16.);
-            for row in rows {
-                let h = crate::mobile::target(44.).max(48.);
-                if ui.add_sized([ui.available_width(), h], row.button().frame(false)).clicked() {
-                    chosen = Some(*row);
-                }
-            }
-        });
-    });
-    if chosen.is_some() || (backdrop.inner.clicked() && !area.response.contains_pointer()) {
-        *open = false;
-    }
-    chosen
 }
 
 #[cfg(test)]

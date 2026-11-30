@@ -192,26 +192,18 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             emoji_hover = Some(button);
             if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{salt}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
         }
-        // The paperclip always opens the menu: the phone gets a sheet from the bottom edge, the desktop a popup.
-        let sheet_id = nid("attach-sheet-open");
+        // The paperclip always opens the same popup, anchored to it, on every screen.
         let rows = attach_rows(extra, thread);
         let mut row = None;
-        if crate::mobile::touch() {
-            let mut open = ui.data(|d| d.get_temp::<bool>(sheet_id)).unwrap_or(false);
-            if attach.clicked() { open = !open; }
-            if open { row = crate::attach::sheet(ui.ctx(), &mut open, &rows, t); }
-            ui.data_mut(|d| d.insert_temp(sheet_id, open));
-        } else {
-            if attach.clicked() { open_popup(ui.ctx(), Popup::Attach); }
-            egui::Popup::menu(&attach).show(|ui| {
-                for r in &rows {
-                    if ui.add(r.button()).clicked() {
-                        row = Some(*r);
-                        ui.close();
-                    }
+        if attach.clicked() { open_popup(ui.ctx(), Popup::Attach); }
+        egui::Popup::menu(&attach).show(|ui| {
+            for r in &rows {
+                if ui.add(r.button()).clicked() {
+                    row = Some(*r);
+                    ui.close();
                 }
-            });
-        }
+            }
+        });
         if let Some(r) = row {
             match r {
                 crate::attach::SheetRow::Media | crate::attach::SheetRow::File => {
@@ -747,7 +739,7 @@ mod tests {
     use crate::attach::SheetRow::{self, *};
 
     /// The bar driven with a pointer; `width` 1280 is the wide desktop, 436 the narrow one (or a phone with `FORCE_TOUCH`).
-    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2)>> }
+    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
 
     impl Bar {
         fn new(width: f32) -> Self { Self::with(width, "") }
@@ -775,7 +767,7 @@ mod tests {
             let mut rows: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
                 let (label, b) = (n.label()?, n.bounds()?);
                 let row = [Emoji, Media, File, Location, Poll].into_iter().find(|r| label.starts_with(r.icon().ch()) && label.ends_with(r.label()))?;
-                Some((row, egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32)))
+                Some((row, egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
             }).collect();
             rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
             *self.rows.borrow_mut() = rows;
@@ -887,16 +879,34 @@ mod tests {
         assert!(bar.drawer() && !bar.small_popup(), "the clicked drawer replaces the small popup");
     }
 
+    /// The open attach popup's rect, the paperclip's rect and the row rects.
+    fn popup_geometry(bar: &Bar) -> (eframe::egui::Rect, eframe::egui::Rect, Vec<(SheetRow, eframe::egui::Rect)>) {
+        let rows = bar.rows.borrow();
+        let layer = bar.ctx.layer_id_at(rows[0].1).expect("a layer under the first row");
+        let popup = bar.ctx.memory(|m| m.area_rect(layer.id)).expect("the popup's area");
+        let clip = bar.ctx.read_response(eframe::egui::Id::new("composer-attach")).unwrap().rect;
+        (popup, clip, rows.iter().map(|r| (r.0, r.2)).collect())
+    }
+
     #[test]
-    fn phone_has_no_hover_popup_and_the_attach_sheet_lists_the_same_rows() {
-        crate::mobile::FORCE_TOUCH.set(true);
-        let bar = Bar::new(436.);
-        bar.click("composer-attach");
-        let sheet = bar.ctx.data(|d| d.get_temp::<bool>(eframe::egui::Id::new("attach-sheet-open")));
-        assert!(sheet == Some(true) && !bar.small_popup());
-        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
-        assert_eq!(super::attach_rows(0, false), menu_with_location(&[Emoji, Media, File, Location, Poll]), "the rows given to attach::sheet");
-        crate::mobile::FORCE_TOUCH.set(false);
+    fn the_attach_popup_is_compact_anchored_above_the_paperclip_with_icons_on_phone_and_desktop() {
+        for (width, touch) in [(436., true), (436., false), (1280., false)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let bar = Bar::new(width);
+            bar.click("composer-attach");
+            for _ in 0..3 { bar.frame(vec![]); }
+            assert!(!bar.small_popup());
+            let want = menu_with_location(if width < 800. { &[Emoji, Media, File, Location, Poll] } else { &[Media, File, Location, Poll] });
+            assert_eq!(bar.menu_rows(), want);
+            let (popup, clip, rows) = popup_geometry(&bar);
+            let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(width, 1200.));
+            assert!(screen.contains_rect(popup), "{popup:?} outside {screen:?} at {width}");
+            assert!(popup.width() <= width * 0.7, "{} wide at {width}", popup.width());
+            assert!(popup.bottom() <= clip.top() + 1., "{popup:?} not above {clip:?}");
+            assert!(popup.right() >= clip.center().x && popup.left() <= clip.center().x, "{popup:?} not anchored to {clip:?}");
+            if touch { assert!(rows.iter().all(|(_, rect)| rect.height() >= 44.), "{rows:?}"); }
+            crate::mobile::FORCE_TOUCH.set(false);
+        }
     }
 
     /// Height of the composer bar after laying it out in a window `width` wide, reusing `ctx` so panel memory carries over.
