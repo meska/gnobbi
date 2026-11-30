@@ -564,6 +564,7 @@ pub enum OperationResult {
         result: Result<SpaceDeleted, OperationError>,
     },
     /// One result per destination room, in the order asked; a message that is queued appears in that room's timeline as any sent one.
+    #[cfg(feature = "sdk")]
     Forwarded {
         scope: RoomScope,
         target: EventId,
