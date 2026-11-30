@@ -24,6 +24,7 @@ class UniversalBundleTest(unittest.TestCase):
                 info = plistlib.load(f)
                 self.assertTrue(info["NSLocationWhenInUseUsageDescription"])
                 self.assertTrue(info["NSPhotoLibraryUsageDescription"])
+                self.assertIs(info["PHPhotoLibraryPreventAutomaticLimitedAccessAlert"], True)  # else iOS re-asks the limited selection at every launch
                 self.assertEqual(set(info["CFBundleLocalizations"]), {"en", "it"})
         for lang in ("en", "it"):
             text = (HERE / f"{lang}.lproj/InfoPlist.strings").read_text(encoding="utf-8")

@@ -6,7 +6,7 @@ use objc2::{msg_send, rc::Retained};
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSSortDescriptor, NSString, NSURL};
 use objc2_photos::{
-    PHAccessLevel, PHAsset, PHAssetMediaType, PHAssetResource, PHAssetResourceManager, PHAssetResourceType, PHAuthorizationStatus, PHFetchOptions,
+    PHAccessLevel, PHAsset, PHAssetMediaType, PHAssetResource, PHAssetResourceManager, PHAssetResourceRequestOptions, PHAssetResourceType, PHAuthorizationStatus, PHFetchOptions,
     PHImageContentMode, PHImageManager, PHImageManagerMaximumSize, PHImageRequestOptions, PHImageRequestOptionsDeliveryMode, PHImageRequestOptionsResizeMode, PHPhotoLibrary,
 };
 use objc2_ui_kit::UIImage;
@@ -43,14 +43,17 @@ fn list(max: usize) {
     super::set_items(assets.iter().map(|a| (unsafe { a.localIdentifier() }.to_string(), kind(a) == PHAssetMediaType::Video)).collect());
     for asset in &assets {
         let id = unsafe { asset.localIdentifier() }.to_string();
-        request_jpeg(asset, CGSize { width: 256., height: 256. }, PHImageContentMode::AspectFill, 0.8, true, move |jpeg| {
+        if !super::needs_thumb(&id) { continue; }
+        request_jpeg(asset, CGSize { width: 256., height: 256. }, PHImageContentMode::AspectFill, 0.8, false, move |jpeg| {
             if let Some(jpeg) = jpeg { super::set_thumb(&id, jpeg); }
         });
     }
 }
 
-/// The asset as JPEG bytes (the orientation applied, HEIC converted), `size` px at most; nothing is written to disk.
-fn request_jpeg(asset: &PHAsset, size: CGSize, mode: PHImageContentMode, quality: f64, fast: bool, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
+/// The asset as JPEG bytes (the orientation applied, HEIC converted), `size` px at most; nothing is written to disk. `export` is for the
+/// chosen items: it may download an original that lives only in iCloud and answers on the calling thread, which must not be the main one
+/// (the grid's thumbnails answer asynchronously from what is on the phone).
+fn request_jpeg(asset: &PHAsset, size: CGSize, mode: PHImageContentMode, quality: f64, export: bool, done: impl FnOnce(Option<Vec<u8>>) + Send + 'static) {
     let done = Cell::new(Some(done));
     let handler = RcBlock::new(move |image: *mut UIImage, _info: *mut NSDictionary| {
         // SAFETY: a non-null image is valid for the duration of this handler.
@@ -61,16 +64,23 @@ fn request_jpeg(asset: &PHAsset, size: CGSize, mode: PHImageContentMode, quality
     unsafe {
         let options = PHImageRequestOptions::new();
         options.setDeliveryMode(PHImageRequestOptionsDeliveryMode::HighQualityFormat); // one answer, not a blurry one first
-        options.setResizeMode(if fast { PHImageRequestOptionsResizeMode::Fast } else { PHImageRequestOptionsResizeMode::None });
+        options.setNetworkAccessAllowed(export);
+        options.setSynchronous(export);
+        options.setResizeMode(if !export { PHImageRequestOptionsResizeMode::Fast } else { PHImageRequestOptionsResizeMode::None });
         let manager = PHImageManager::defaultManager();
         let _: i32 = msg_send![&*manager, requestImageForAsset: asset, targetSize: size, contentMode: mode, options: &*options, resultHandler: &*handler];
     }
 }
 
-/// The chosen items as files in the order given: a picture as a JPEG, a video as the library's own file. Unreadable ones (iCloud only,
-/// removed) are left out.
+/// The chosen items as files in the order given: a picture as a JPEG, a video as the library's own file. Items only in iCloud are downloaded;
+/// the unreadable ones (offline, removed) are left out. Off the main thread, one picture at a time, so the interface does not stop and
+/// only one full-size image is in memory.
 pub fn export(ids: Vec<String>, done: Done) {
     if ids.is_empty() { return done(Vec::new()); }
+    std::thread::spawn(move || export_now(ids, done));
+}
+
+fn export_now(ids: Vec<String>, done: Done) {
     let gather = Gather::new(ids.len(), done);
     // SAFETY: as in `list`.
     let found = unsafe {
@@ -88,11 +98,15 @@ pub fn export(ids: Vec<String>, done: Done) {
             let Some((video, to)) = video.zip(fresh_path(&name)) else { g.put(i, None); continue };
             let url = NSURL::fileURLWithPath(&NSString::from_str(&to.to_string_lossy()));
             let handler = RcBlock::new(move |error: *mut NSError| g.put(i, error.is_null().then(|| to.clone())));
-            unsafe { PHAssetResourceManager::defaultManager().writeDataForAssetResource_toFile_options_completionHandler(&video, &url, None, &handler) };
+            unsafe {
+                let options = PHAssetResourceRequestOptions::new();
+                options.setNetworkAccessAllowed(true);
+                PHAssetResourceManager::defaultManager().writeDataForAssetResource_toFile_options_completionHandler(&video, &url, Some(&options), &handler)
+            };
         } else {
             let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
             let to: Option<PathBuf> = fresh_path(&format!("{stem}.jpg"));
-            request_jpeg(asset, unsafe { PHImageManagerMaximumSize }, PHImageContentMode::AspectFit, 0.9, false, move |jpeg| {
+            request_jpeg(asset, unsafe { PHImageManagerMaximumSize }, PHImageContentMode::AspectFit, 0.9, true, move |jpeg| {
                 g.put(i, jpeg.zip(to).and_then(|(bytes, to)| std::fs::write(&to, bytes).ok().map(|_| to)));
             });
         }

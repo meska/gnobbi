@@ -202,7 +202,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         }
         // Stays open on taps in the grid; the rows and «Send» close it themselves.
         egui::Popup::menu(&attach).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            if crate::mobile::touch() && let Some(ids) = crate::gallery::show(ui, t) {
+            if crate::mobile::touch() && let Some(ids) = crate::gallery::show(ui, t, rows.len()) {
                 gallery = Some(ids);
                 ui.close();
             }
@@ -752,20 +752,21 @@ mod tests {
     use crate::attach::SheetRow::{self, *};
 
     /// The bar driven with a pointer; `width` 1280 is the wide desktop, 436 the narrow one (or a phone with `FORCE_TOUCH`).
-    struct Bar { ctx: eframe::egui::Context, width: f32, salt: &'static str, poll: std::cell::Cell<bool>, labels: std::cell::RefCell<Vec<(String, eframe::egui::Pos2)>>, picked: std::cell::RefCell<Vec<std::path::PathBuf>>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
+    struct Bar { ctx: eframe::egui::Context, width: f32, height: f32, salt: &'static str, poll: std::cell::Cell<bool>, labels: std::cell::RefCell<Vec<(String, eframe::egui::Pos2)>>, picked: std::cell::RefCell<Vec<std::path::PathBuf>>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
 
     impl Bar {
         fn new(width: f32) -> Self { Self::with(width, "") }
-        fn with(width: f32, salt: &'static str) -> Self {
+        fn with(width: f32, salt: &'static str) -> Self { Self::sized(width, 1200., salt) }
+        fn sized(width: f32, height: f32, salt: &'static str) -> Self {
             let ctx = crate::icons::test_context();
             ctx.enable_accesskit();
-            let bar = Bar { ctx, width, salt, poll: Default::default(), labels: Default::default(), picked: Default::default(), rows: Default::default() };
+            let bar = Bar { ctx, width, height, salt, poll: Default::default(), labels: Default::default(), picked: Default::default(), rows: Default::default() };
             for _ in 0..4 { bar.frame(vec![]); }
             bar
         }
         fn frame(&self, events: Vec<eframe::egui::Event>) {
             use eframe::egui;
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 1200.))), events, ..Default::default() }; // tall: the open drawer pushes the bar down
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, self.height))), events, ..Default::default() }; // tall: the open drawer pushes the bar down
             let mut out = self.ctx.run_ui(input, |ui| {
                 super::panel(egui::Frame::NONE).show(ui, |ui| {
                     let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
@@ -839,6 +840,29 @@ mod tests {
         for _ in 0..3 { bar.frame(vec![]); }
         assert_eq!(bar.picked.borrow().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["asset-4", "asset-0", "asset-2"]);
         assert_eq!(bar.asked_media(), Some(true));
+        crate::gallery::set_items(Vec::new());
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn a_phone_held_sideways_keeps_every_row_and_send_on_screen() {
+        let _turn = crate::gallery::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        crate::gallery::set_items((0..8).map(|i| (format!("asset-{i}"), false)).collect());
+        for (w, h) in [(852., 393.), (667., 375.), (932., 430.)] {
+            let bar = Bar::sized(w, h, "");
+            let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(w, h));
+            bar.click("composer-attach");
+            for _ in 0..3 { bar.frame(vec![]); }
+            assert_eq!(bar.menu_rows().len(), 5);
+            let cell = bar.ctx.read_response(eframe::egui::Id::new(("gallery-cell", "asset-0"))).map(|r| r.rect);
+            let cell = cell.unwrap_or_else(|| panic!("no grid at {w}x{h}: one row of cells of 44 pt or more fits"));
+            assert!(cell.width() >= 44. && cell.height() >= 44., "{cell:?} at {w}x{h}");
+            bar.press(cell.center());
+            let send = bar.labels.borrow().iter().find(|l| l.0 == "Send (1)").map(|l| l.1).expect("Send (1)");
+            assert!(screen.contains(send + eframe::egui::vec2(0., 22.)) && screen.contains(send - eframe::egui::vec2(0., 22.)), "Send at {send:?} on {w}x{h}");
+            assert!(bar.rows.borrow().iter().all(|r| screen.contains_rect(r.2)), "rows {:?} outside {screen:?}", bar.rows.borrow());
+        }
         crate::gallery::set_items(Vec::new());
         crate::mobile::FORCE_TOUCH.set(false);
     }

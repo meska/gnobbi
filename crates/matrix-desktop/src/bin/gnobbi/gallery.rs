@@ -52,6 +52,10 @@ pub fn set_thumb(id: &str, jpeg: Vec<u8>) {
     wake();
 }
 
+/// Whether the thumbnail of `id` is still to be asked for (a list that keeps an item keeps its thumbnail).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn needs_thumb(id: &str) -> bool { lock(&ITEMS).iter().find(|i| i.id == id).is_some_and(|i| i.jpeg.is_none()) }
+
 fn selected_id() -> egui::Id { egui::Id::new("gallery-selected") }
 
 /// The popup opens: forget the last selection and ask the system for the list (it asks for the permission itself, once).
@@ -71,13 +75,22 @@ pub fn export(ids: Vec<String>, done: impl FnOnce(Vec<std::path::PathBuf>) + Sen
 }
 
 /// The grid and, with something selected, «Send (N)»; the chosen ids in the order of the taps when Send is tapped.
-pub fn show(ui: &mut egui::Ui, t: &matrix_desktop::DesignTokens) -> Option<Vec<String>> {
+/// `below` is the number of rows the popup shows under the grid: the grid only takes the height left by them and «Send», so a phone held
+/// sideways gets one row of smaller cells (never under 44 pt) or no grid at all.
+pub fn show(ui: &mut egui::Ui, t: &matrix_desktop::DesignTokens, below: usize) -> Option<Vec<String>> {
     let items = lock(&ITEMS).clone();
     if items.is_empty() { return None; }
     let mut chosen: Vec<String> = ui.data(|d| d.get_temp(selected_id())).unwrap_or_default();
     let width = (ui.ctx().content_rect().width() - 48.).clamp(0., 360.);
-    let side = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
-    let rows = items.len().div_ceil(COLUMNS).min(2) as f32;
+    let target = crate::mobile::target(0.);
+    let left = ui.ctx().content_rect().height() - (below + 1) as f32 * (target + ui.spacing().item_spacing.y) - 24.; // 24: the popup's frame and the screen's margin
+    let wide = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    let fit = |rows: f32| wide.min((left - (rows - 1.) * GAP) / rows);
+    let wanted = items.len().div_ceil(COLUMNS).min(2);
+    let Some(rows) = (1..=wanted).rev().find(|r| fit(*r as f32) >= target) else { return None };
+    let rows = rows as f32;
+    let side = fit(rows);
+    let width = side * COLUMNS as f32 + GAP * (COLUMNS - 1) as f32;
     ui.set_width(width);
     ui.spacing_mut().item_spacing = egui::Vec2::splat(GAP);
     let cache_id = egui::Id::new("gallery-textures");
@@ -89,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, t: &matrix_desktop::DesignTokens) -> Option<Vec<S
                 for item in row {
                     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
                     let resp = ui.interact(rect, egui::Id::new(("gallery-cell", &item.id)), egui::Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::t("Photo or video")));
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, chosen.contains(&item.id), i18n::t("Photo or video")));
                     let painter = ui.painter_at(rect);
                     painter.rect_filled(rect, 4., crate::list::rgb(t.selected));
                     if !textures.contains_key(&item.id) && let Some(img) = item.jpeg.as_deref().and_then(|b| matrix_desktop::composer_image::thumbnail_at(b, 256)) {
@@ -111,7 +124,7 @@ pub fn show(ui: &mut egui::Ui, t: &matrix_desktop::DesignTokens) -> Option<Vec<S
                         painter.rect_filled(rect, 4., egui::Color32::from_black_alpha(80));
                         let badge = egui::Rect::from_center_size(rect.right_top() + egui::vec2(-16., 16.), egui::Vec2::splat(24.));
                         painter.circle_filled(badge.center(), 12., crate::list::rgb(t.accent));
-                        painter.text(badge.center(), egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(crate::metrics::get().body), egui::Color32::WHITE);
+                        painter.text(badge.center(), egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(crate::metrics::get().body), crate::list::rgb(t.on_accent));
                     }
                     if resp.clicked() {
                         match order {

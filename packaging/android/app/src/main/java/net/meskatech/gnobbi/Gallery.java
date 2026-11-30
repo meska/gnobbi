@@ -13,13 +13,17 @@ import android.util.Log;
 import android.util.Size;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** The recent pictures and videos of MediaStore for the attach popup's grid: ids and JPEG thumbnails go to the engine, never to disk. */
 final class Gallery {
     private Gallery() {}
 
     private static final int THUMB = 256;
+    /** The items whose thumbnail the engine already holds (it keeps those still in the list), so an opening does not ask for them again. */
+    private static final Set<String> SENT = new HashSet<>();
 
     /** What to ask for, by Android version: only the permissions that version knows. */
     static String[] permissions(int sdk) {
@@ -49,9 +53,15 @@ final class Gallery {
         StringBuilder lines = new StringBuilder();
         for (int i = 0; i < uris.size(); i++) lines.append(videos.get(i) ? '1' : '0').append('\t').append(uris.get(i)).append('\n');
         Native.onGallery(lines.toString());
+        Set<String> now = new HashSet<>();
+        for (Uri u : uris) now.add(u.toString());
+        synchronized (SENT) { SENT.retainAll(now); }
         for (int i = 0; i < uris.size(); i++) {
+            synchronized (SENT) { if (SENT.contains(uris.get(i).toString())) continue; }
             byte[] jpeg = thumbnail(resolver, uris.get(i), videos.get(i));
-            if (jpeg != null) Native.onGalleryThumb(uris.get(i).toString(), jpeg);
+            if (jpeg == null) continue;
+            Native.onGalleryThumb(uris.get(i).toString(), jpeg);
+            synchronized (SENT) { SENT.add(uris.get(i).toString()); }
         }
     }
 
