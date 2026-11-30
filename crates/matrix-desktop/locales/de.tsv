@@ -644,6 +644,8 @@ menu	Bring All to Front	Alle nach vorne bringen
 # engine placeholders
 	Location	Standort
 	Message without text	Nachricht ohne Text
+	Call	Anruf
+	Room update	Raumaktualisierung
 	Image.png	Bild.png
 
 # update

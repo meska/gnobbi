@@ -451,6 +451,135 @@ async fn reorder_probe(
     assert_eq!(seen.order_ids, before_open, "opening a room must not reorder the list");
 }
 
+/// The room list shows a preview and the event's own date whatever kind of event came last (the Sticker case Marco
+/// reported, poll, reaction, edit, call, state, deletion, undecryptable). Real server, live adapter, the app's own
+/// `RoomSummary`; no code of ours reads the timeline. The contents are sent raw because the SDK's content types
+/// cannot be built outside the SDK. The undecryptable event is a megolm event nobody can open (same effect as a second
+/// device without keys). Alice joins live first, so her own join is in her timeline: the stale value the SDK falls back to.
+#[test]
+#[ignore = "requires the sliding_adapter_probe script"]
+fn every_kind_of_last_event_gets_a_label_and_its_own_date() {
+    use serde_json::json;
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("FIXTURE_AUTH_CONFIG").unwrap()).unwrap()).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (alice, bob) = (login(&config, "alice").await, login(&config, "bob").await);
+        let (mut tx, mut rx) = bounded(NonZeroUsize::new(256).unwrap());
+        let mut adapter = RoomSync::from_client(AccountId::new(7), alice.clone());
+        let run = sliding::run(&mut adapter, &mut tx, || {});
+        tokio::pin!(run);
+        let mut seen = Seen::default();
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        // (case, preview expected, the room must be unread)
+        let cases: [(&str, &str, bool); 9] = [
+            ("sticker", "Sticker · waving cat", false),
+            ("sticker-bare", "Sticker", false),
+            ("poll", "Which?", false),
+            ("reaction", "the message", false),
+            ("edit", "edited text", false),
+            ("call", "Call", false),
+            ("state", "Room update", false),
+            // The SDK offers no deleted event: its latest is Alice's join. A server that keeps the unread count of a deleted
+            // message (Tuwunel) shows the new-message label and the fresh date, one that drops it (Synapse) the plain join.
+            ("deleted", "New message|Room update", false),
+            ("undecryptable", "New message", true),
+        ];
+        tokio::select! {
+            _ = &mut run => panic!("adapter ended"),
+            () = async {
+                let mut rooms = BTreeMap::new();
+                for (case, _, _) in cases {
+                    let room = bob
+                        .create_room(assign!(CreateRoom::new(), {
+                            preset: Some(RoomPreset::PrivateChat),
+                            name: Some(format!("last-event-{case}-{}", suffix())),
+                            invite: vec![alice.user_id().unwrap().to_owned()],
+                        }))
+                        .await
+                        .unwrap();
+                    alice.join_room_by_id(room.room_id()).await.unwrap();
+                    rooms.insert(case, room);
+                }
+                // Every join reached the adapter before the last events are sent.
+                pump_until(&mut rx, &mut seen, "joins", |s| s.ready && rooms.values().all(|r| s.rooms.contains_key(r.room_id().as_str()))).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let t0 = now();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let raw = async |case: &str, ty: &str, content: serde_json::Value| {
+                    rooms[case].send_raw(ty, content).await.unwrap().response.event_id
+                };
+                raw("sticker", "m.sticker", json!({"body": "waving cat", "info": {}, "url": "mxc://matrix-desktop.test/abcdefabcdef"})).await;
+                raw("sticker-bare", "m.sticker", json!({"body": "", "info": {}, "url": "mxc://matrix-desktop.test/abcdefabcdef"})).await;
+                // The unstable (MSC3381) form: the one matrix-sdk 0.19 reads; the stable one stays a plain unknown event.
+                raw("poll", "org.matrix.msc3381.poll.start", json!({
+                    "org.matrix.msc3381.poll.start": {"question": {"org.matrix.msc1767.text": "Which?"}, "kind": "org.matrix.msc3381.poll.disclosed", "max_selections": 1,
+                        "answers": [{"id": "a", "org.matrix.msc1767.text": "A"}, {"id": "b", "org.matrix.msc1767.text": "B"}]},
+                    "org.matrix.msc1767.text": "Which? 1.A 2.B"})).await;
+                let m = rooms["reaction"].send(RoomMessageEventContent::text_plain("the message")).await.unwrap().response.event_id;
+                raw("reaction", "m.reaction", json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": m, "key": "👍"}})).await;
+                let m = rooms["edit"].send(RoomMessageEventContent::text_plain("original")).await.unwrap().response.event_id;
+                raw("edit", "m.room.message", json!({"msgtype": "m.text", "body": "* edited text",
+                    "m.new_content": {"msgtype": "m.text", "body": "edited text"}, "m.relates_to": {"rel_type": "m.replace", "event_id": m}})).await;
+                raw("call", "m.call.invite", json!({"call_id": "c1", "version": "1", "lifetime": 60000, "offer": {"type": "offer", "sdp": "v=0"}})).await;
+                rooms["state"].set_room_topic("a new topic").await.unwrap();
+                let m = rooms["deleted"].send(RoomMessageEventContent::text_plain("to delete")).await.unwrap().response.event_id;
+                rooms["deleted"].redact(&m, None, None).await.unwrap();
+                raw("undecryptable", "m.room.encrypted", json!({"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEpABnotakey",
+                    "device_id": "NOSUCHDEVICE", "sender_key": "nokey", "session_id": "nosession"})).await;
+
+                // Wait for the expected preview of every room, then check each one (a failure names the case).
+                let want = |s: &Seen| cases.iter().all(|(c, p, _)| s.rooms.get(rooms[c].room_id().as_str()).is_some_and(|r| r.info.preview.as_deref().is_some_and(|v| p.split('|').any(|p| p == v))));
+                pump_until(&mut rx, &mut seen, "previews", want).await;
+                for (case, preview, unread) in cases {
+                    let info = &seen.rooms[rooms[case].room_id().as_str()];
+                    eprintln!("last-event {case}: preview={:?} label={} ts+{:?} unread={}", info.info.preview, info.info.preview_is_label, info.info.last_event_ts.map(|t| t as i64 - t0 as i64), info.unread);
+                    assert_eq!(info.info.preview_is_label, !matches!(case, "poll" | "reaction" | "edit"), "{case}: label flag");
+                    // «New message» for a deleted message also needs the date of this moment, not Alice's join.
+                    if case == "deleted" {
+                        assert_eq!(info.info.preview.as_deref(), Some(if info.unread > 0 { "New message" } else { "Room update" }), "deleted: label follows unread");
+                    } else if unread {
+                        // Server-side counting differs by event type and server; only the one the fix is about is required.
+                        assert!(info.unread > 0, "{case}: the case needs an unread room");
+                    }
+                    let ts = info.info.last_event_ts.unwrap_or_else(|| panic!("{case}: no date for {preview}"));
+                    // The date is the event's, not the older join of Alice (a state event is not a candidate of the SDK: its row keeps Alice's join date, not asserted).
+                    if !matches!(case, "state") && !(case == "deleted" && info.unread == 0) {
+                        assert!(ts >= t0, "{case}: date {ts} is older than the event ({t0})");
+                    }
+                }
+            } => {}
+        }
+        for client in [&alice, &bob] {
+            let _ = client.matrix_auth().logout().await;
+        }
+    });
+}
+
+/// Feeds `seen` from the adapter stream until `done` holds.
+async fn pump_until(rx: &mut matrix_engine::Receiver<RoomListEvent>, seen: &mut Seen, what: &str, done: impl Fn(&Seen) -> bool) {
+    let waited = tokio::time::timeout(WAIT, async {
+        while !done(seen) {
+            match rx.recv().await.expect("adapter stream closed") {
+                RoomListEvent::Diff(RoomListDiff::Upsert(r)) => {
+                    seen.rooms.insert(r.scope.room_id.as_str().to_owned(), *r);
+                }
+                RoomListEvent::Diff(RoomListDiff::Remove(s)) => {
+                    seen.rooms.remove(s.room_id.as_str());
+                }
+                RoomListEvent::Status(RoomSyncStatus::Ready) => seen.ready = true,
+                RoomListEvent::Status(RoomSyncStatus::Connecting) => {}
+                RoomListEvent::Status(_) => panic!("adapter reported a failure"),
+                _ => {}
+            }
+        }
+    })
+    .await;
+    if waited.is_err() {
+        let state: Vec<_> = seen.rooms.values().map(|r| (r.name.clone(), r.info.preview.clone(), r.unread, r.info.last_event_ts)).collect();
+        panic!("{what}: never reached; rooms: {state:#?}");
+    }
+}
+
 fn step(name: &str) {
     eprintln!("[adapter-probe] {name}");
 }

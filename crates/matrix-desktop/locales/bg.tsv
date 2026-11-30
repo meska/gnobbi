@@ -645,6 +645,8 @@ menu	Bring All to Front	Всички най-отпред
 # engine placeholders
 	Location	Местоположение
 	Message without text	Съобщение без текст
+	Call	Обаждане
+	Room update	Промяна в стаята
 	Image.png	Image.png
 
 # update

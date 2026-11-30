@@ -575,6 +575,8 @@ menu	Bring All to Front	すべてを手前に移動
 	People	ユーザー
 	Location	位置情報
 	Message without text	テキストなしのメッセージ
+	Call	通話
+	Room update	ルームの更新
 	Image.png	Image.png
 	invalid staging	無効なステージング
 	placement failed and restore failed	配置と復元に失敗しました

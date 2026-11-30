@@ -1760,10 +1760,10 @@ impl RoomSync {
             let latest = matrix_sdk_ui::timeline::RoomExt::latest_event(&room).await;
             let unread = room.num_unread_notifications();
             let stamp = room.recency_stamp().map(u64::from);
-            let (mut preview, last_event_ts) = row_preview(&latest, unread > 0 || room.is_marked_unread(), &mut self.activity_seen, &id, stamp, now_ms());
+            let (mut preview, last_event_ts, mut preview_is_label) = row_preview(&latest, unread > 0 || room.is_marked_unread(), &mut self.activity_seen, &id, stamp, now_ms());
             let forwarded = forwarded_latest(&room.latest_event());
-            if let Some(text) = forwarded.as_ref().filter(|t| !t.is_empty()) {
-                preview = Some(text.clone());
+            if let Some((text, label)) = forwarded.as_ref().filter(|(t, _)| !t.is_empty()) {
+                (preview, preview_is_label) = (Some(text.clone()), *label);
             }
             let children = children_of.remove(&id).unwrap_or_default();
             let (tags, favourite_order) = match room.tags().await {
@@ -1801,6 +1801,7 @@ impl RoomSync {
                         read_only,
                         public_read_receipts: peer_receipts,
                         preview,
+                        preview_is_label,
                         forwarded: forwarded.is_some(),
                         last_event_ts,
                         invited: room.state() == RoomState::Invited,
@@ -1840,6 +1841,7 @@ impl RoomSync {
                 .filter(|(id, _)| !current.contains_key(*id))
                 .map(|(_, room)| RoomListDiff::Remove(room.scope.clone())),
         );
+        self.activity_seen.retain(|id, _| current.contains_key(id));
         self.previous = current;
         Ok(changes)
     }
@@ -1902,18 +1904,22 @@ impl RoomSync {
 /// Preview text from the SDK latest event (`LatestEventValue`, kept by the SDK across edits,
 /// redactions and unsent local messages); a short English label (translated when drawn, see
 /// `row_text::engine_placeholder`) for anything without text. None only for no event and invites.
-fn latest_event_text(latest: &matrix_sdk_ui::timeline::LatestEventValue) -> Option<String> {
+fn latest_event_text(latest: &matrix_sdk_ui::timeline::LatestEventValue) -> Option<(String, bool)> {
     use matrix_sdk_ui::timeline::{LatestEventValue, MsgLikeKind, TimelineItemContent as C};
     let (LatestEventValue::Remote { content, .. } | LatestEventValue::Local { content, .. }) = latest
     else {
         return None;
     };
-    let label = |s: &str| Some(s.to_owned());
+    let label = |s: &str| Some((s.to_owned(), true));
     match content {
         C::MsgLike(m) => match &m.kind {
-            MsgLikeKind::Poll(p) => Some(p.results().question).filter(|q| !q.is_empty()).or_else(|| label("Poll")),
+            MsgLikeKind::Poll(p) => Some((p.results().question, false)).filter(|(q, _)| !q.is_empty()).or_else(|| label("Poll")),
             MsgLikeKind::Message(message) => Some(msgtype_preview(message.msgtype())),
-            MsgLikeKind::Sticker(_) => label("Sticker"),
+            // The sticker's own description after the label, when it has one (`row_text::preview_label` translates the prefix).
+            MsgLikeKind::Sticker(s) => match s.content().body.trim() {
+                "" => label("Sticker"),
+                body => Some((format!("Sticker · {body}"), true)),
+            },
             MsgLikeKind::Redacted => label("Message deleted"),
             MsgLikeKind::UnableToDecrypt(_) => label("Encrypted message"),
             MsgLikeKind::LiveLocation(_) => label("Location"),
@@ -1925,19 +1931,19 @@ fn latest_event_text(latest: &matrix_sdk_ui::timeline::LatestEventValue) -> Opti
     }
 }
 
-/// The one-line text of a message type in the room list.
-fn msgtype_preview(msgtype: &MessageType) -> String {
+/// The one-line text of a message type in the room list; true when it is an engine label, not the user's text.
+fn msgtype_preview(msgtype: &MessageType) -> (String, bool) {
     match msgtype {
-        MessageType::Image(_) => "Image".to_owned(),
-        MessageType::Audio(a) if a.voice.is_some() => "Voice message".to_owned(),
-        other if other.body().trim().is_empty() => "Message without text".to_owned(),
-        other => other.body().to_owned(),
+        MessageType::Image(_) => ("Image".to_owned(), true),
+        MessageType::Audio(a) if a.voice.is_some() => ("Voice message".to_owned(), true),
+        other if other.body().trim().is_empty() => ("Message without text".to_owned(), true),
+        other => (other.body().to_owned(), false),
     }
 }
 
 /// The room's latest event when it is a forwarded message: its true text for the list (the SDK's typed value shows
 /// the fallback with the `matrix:` link), and that it is forwarded. `None` for any other latest event.
-pub(crate) fn forwarded_latest(latest: &matrix_sdk_base::latest_event::LatestEventValue) -> Option<String> {
+pub(crate) fn forwarded_latest(latest: &matrix_sdk_base::latest_event::LatestEventValue) -> Option<(String, bool)> {
     use matrix_sdk_base::latest_event::LatestEventValue::{LocalCannotBeSent, LocalHasBeenSent, LocalIsSending, Remote};
     let content = match latest {
         Remote(event) => event.raw().get_field::<serde_json::Value>("content").ok().flatten()?,
@@ -1954,14 +1960,14 @@ pub(crate) fn forwarded_latest(latest: &matrix_sdk_base::latest_event::LatestEve
     crate::forward::is_forwarded(&content).then(|| crate::forward::shown(&content).map(|s| shown_preview(&s)).unwrap_or_default())
 }
 
-/// `msgtype_preview` for the JSON of a shown message (a local echo's media has no source yet, so no typed content to read).
-fn shown_preview(shown: &serde_json::Value) -> String {
+/// `msgtype_preview` (text, is an engine label) for the JSON of a shown message (a local echo's media has no source yet, so no typed content to read).
+fn shown_preview(shown: &serde_json::Value) -> (String, bool) {
     let text = |key: &str| shown.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
     match text("msgtype") {
-        "m.image" => "Image".to_owned(),
-        "m.audio" if shown.get("org.matrix.msc3245.voice").is_some() => "Voice message".to_owned(),
-        _ if text("body").trim().is_empty() => "Message without text".to_owned(),
-        _ => text("body").to_owned(),
+        "m.image" => ("Image".to_owned(), true),
+        "m.audio" if shown.get("org.matrix.msc3245.voice").is_some() => ("Voice message".to_owned(), true),
+        _ if text("body").trim().is_empty() => ("Message without text".to_owned(), true),
+        _ => (text("body").to_owned(), false),
     }
 }
 
@@ -1975,8 +1981,11 @@ pub(crate) fn latest_event_ts(latest: &matrix_sdk_ui::timeline::LatestEventValue
     }
 }
 
-/// Preview and date of a room row: from the SDK latest event; when it has none (e.g. not decryptable, call)
-/// and the room is unread, the «New message» label and the date of `activity_fallback`.
+/// Preview, date and «the preview is an engine label» of a room row: from the SDK latest event; when it has none
+/// (e.g. not decryptable) and the room is unread, the «New message» label and the date of `activity_fallback`.
+/// The SDK never offers an undecryptable, deleted or foreign state event as latest (matrix-sdk `latest_event/builder.rs`),
+/// so for those it falls back to the user's own join: with unread that value is necessarily stale and is treated as none.
+// The unit cases below prove the mapping only; the app's behaviour with those events is in tests/sliding_adapter.rs.
 pub(crate) fn row_preview(
     latest: &matrix_sdk_ui::timeline::LatestEventValue,
     unread: bool,
@@ -1984,11 +1993,14 @@ pub(crate) fn row_preview(
     room: &str,
     stamp: Option<u64>,
     now: u64,
-) -> (Option<String>, Option<u64>) {
-    if matches!(latest, matrix_sdk_ui::timeline::LatestEventValue::None) && unread {
-        (Some("New message".to_owned()), Some(activity_fallback(seen, room, stamp, now)))
+) -> (Option<String>, Option<u64>, bool) {
+    use matrix_sdk_ui::timeline::{LatestEventValue as L, TimelineItemContent as C};
+    let stale_join = matches!(latest, L::Remote { content: C::MembershipChange(_) | C::ProfileChange(_), .. } | L::Local { content: C::MembershipChange(_) | C::ProfileChange(_), .. });
+    if (matches!(latest, L::None) || stale_join) && unread {
+        (Some("New message".to_owned()), Some(activity_fallback(seen, room, stamp, now)), true)
     } else {
-        (latest_event_text(latest), latest_event_ts(latest))
+        let text = latest_event_text(latest);
+        (text.as_ref().map(|t| t.0.clone()), latest_event_ts(latest), text.is_some_and(|t| t.1))
     }
 }
 

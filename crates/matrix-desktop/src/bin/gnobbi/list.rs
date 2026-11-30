@@ -219,9 +219,9 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
         ui.painter().text(flip(egui::pos2(rect.right() - 12., rect.top() + 10.)), crate::dir::align(Align2::RIGHT_TOP), s, FontId::proportional(12.), rgb(t.secondary));
     }
     let row_mark = mark(room.pinned(), room.low_priority());
-    let said = matrix_desktop::row_text::engine_placeholder(&room.preview);
-    let said = if room.info.knocked { i18n::t("Request sent") } else { said };
-    let said = if room.info.forwarded { format!("{} · {said}", i18n::t("Forwarded")) } else { said.to_owned() };
+    let said = if room.info.preview_is_label { matrix_desktop::row_text::preview_label(&room.preview) } else { room.preview.clone() };
+    let said = if room.info.knocked { i18n::t("Request sent").to_owned() } else { said };
+    let said = if room.info.forwarded { format!("{} · {said}", i18n::t("Forwarded")) } else { said };
     let (said, said_color) = match &live.0 { Some(typing) => (typing.as_str(), rgb(t.accent)), None => (said.as_str(), rgb(t.secondary)) };
     let preview = one_line(ui, said, 13., said_color, (rect.right() - 12. - text_left - right_reserved(room.unread > 0, row_mark)).max(20.));
     ui.painter().galley(place(egui::pos2(text_left, rect.top() + 29.), &preview), preview, said_color);

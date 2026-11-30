@@ -645,6 +645,8 @@ menu	Bring All to Front	Đưa tất cả lên trước
 # engine placeholders
 	Location	Vị trí
 	Message without text	Tin nhắn không có văn bản
+	Call	Cuộc gọi
+	Room update	Cập nhật phòng
 	Image.png	Image.png
 
 # update

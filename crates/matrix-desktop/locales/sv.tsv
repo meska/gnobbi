@@ -645,6 +645,8 @@ menu	Bring All to Front	Lägg alla överst
 # engine placeholders
 	Location	Plats
 	Message without text	Meddelande utan text
+	Call	Samtal
+	Room update	Rumsuppdatering
 	Image.png	Bild.png
 
 # update

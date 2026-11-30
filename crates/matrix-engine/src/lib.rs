@@ -134,6 +134,8 @@ pub struct RoomInfo {
     pub avatar: Option<String>,
     /// Text of the SDK latest event when it is a message; None otherwise.
     pub preview: Option<String>,
+    /// `preview` is an English engine label («Sticker», «Call»…), shown translated; false for text a person wrote.
+    pub preview_is_label: bool,
     /// The latest event is a forwarded message: `preview` is its true text, the row says «Forwarded».
     pub forwarded: bool,
     /// Timestamp (ms since epoch) of the SDK latest event; None when the room has none yet.

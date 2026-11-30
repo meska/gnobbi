@@ -645,6 +645,8 @@ menu	Bring All to Front	Όλα μπροστά
 # engine placeholders
 	Location	Τοποθεσία
 	Message without text	Μήνυμα χωρίς κείμενο
+	Call	Κλήση
+	Room update	Ενημέρωση δωματίου
 	Image.png	Image.png
 
 # update

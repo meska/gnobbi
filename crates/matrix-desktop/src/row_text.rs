@@ -32,7 +32,7 @@ pub fn redacted_name(name: &str) -> String {
     format!("{}:", one_line(name))
 }
 
-/// The engine words a few whole-message placeholders in English; shown in the active language.
+/// The engine words a few whole-message placeholders of the timeline in English; shown in the active language.
 // shortcut: matched by exact text, so a message that says exactly «Location» is translated too; upgrade with a flag on the event if that matters.
 pub fn engine_placeholder(text: &str) -> &str {
     match text {
@@ -41,6 +41,17 @@ pub fn engine_placeholder(text: &str) -> &str {
         "Location" => i18n::t("Location"),
         "Verification request" => i18n::t("Verification request"),
         "Message without text" => i18n::t("Message without text"),
+        _ => text,
+    }
+}
+
+/// A chat-list preview the engine flagged `preview_is_label` (`RoomInfo`): its English label in the active language.
+/// Only for those rows: the timeline never receives these words from the engine, and what a person wrote is left alone.
+pub fn preview_label(text: &str) -> String {
+    if let Some(body) = text.strip_prefix("Sticker · ") {
+        return format!("{} · {body}", i18n::t("Sticker"));
+    }
+    match text {
         "Sticker" => i18n::t("Sticker"),
         "Poll" => i18n::t("Poll"),
         "Message deleted" => i18n::t("Message deleted"),
@@ -48,8 +59,9 @@ pub fn engine_placeholder(text: &str) -> &str {
         "Call" => i18n::t("Call"),
         "Room update" => i18n::t("Room update"),
         "New message" => i18n::t("New message"),
-        _ => text,
+        _ => engine_placeholder(text),
     }
+    .to_owned()
 }
 
 /// Replaces each `{name}` of `template` with its value, in one pass: a value that contains `{x}` stays as it is.

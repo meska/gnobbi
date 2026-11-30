@@ -505,27 +505,10 @@ fn activity_fallback_keeps_the_date_until_the_stamp_moves() {
     assert_eq!(activity_fallback(&mut seen, "!b", None, 400), 400);
 }
 
-#[test]
-fn latest_event_labels_and_date_cover_every_content_type() {
-    use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
-    use matrix_sdk_ui::timeline::{LatestEventValue, TimelineDetails, TimelineItemContent as C};
-    let ts = MilliSecondsSinceUnixEpoch(1_700_000_000_123_u64.try_into().unwrap());
-    let remote = |content| LatestEventValue::Remote {
-        timestamp: ts,
-        sender: matrix_sdk::ruma::user_id!("@a:t").to_owned(),
-        is_own: false,
-        profile: TimelineDetails::Unavailable,
-        content,
-    };
-    for (content, want) in [(C::CallInvite, "Call"), (C::MsgLike(matrix_sdk_ui::timeline::MsgLikeContent::redacted()), "Message deleted")] {
-        let v = remote(content);
-        assert_eq!(latest_event_text(&v).as_deref(), Some(want));
-        assert_eq!(latest_event_ts(&v), Some(1_700_000_000_123), "{want}: date without text");
-    }
-}
-
-/// Real `row_preview` / `latest_event_text` / `latest_event_ts` on real SDK values. Message, edit, poll,
-/// sticker and state contents cannot be built outside the SDK crate (private fields): they are not here.
+/// Real `row_preview` / `latest_event_text` / `latest_event_ts` on real SDK values: the mapping only. Message, edit,
+/// poll, sticker and state contents cannot be built outside the SDK crate (private fields), and the SDK never offers an
+/// undecryptable, deleted or foreign state event as latest (it falls back to the own join): what the app shows for
+/// those is proved on a real server in tests/sliding_adapter.rs, not by the UTD/Redacted cases here.
 mod row_preview_cases {
     use super::*;
     use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
@@ -560,7 +543,8 @@ mod row_preview_cases {
     }
 
     fn row(latest: &LatestEventValue, unread: bool) -> (Option<String>, Option<u64>) {
-        row_preview(latest, unread, &mut BTreeMap::new(), "!r", Some(7), 5_000)
+        let (preview, date, _) = row_preview(latest, unread, &mut BTreeMap::new(), "!r", Some(7), 5_000);
+        (preview, date)
     }
 
     #[test]
@@ -583,13 +567,13 @@ mod row_preview_cases {
     fn no_event_with_unread_gets_label_and_fallback_date() {
         let mut seen = BTreeMap::new();
         let first = row_preview(&LatestEventValue::None, true, &mut seen, "!r", Some(7), 5_000);
-        assert_eq!(first, (Some("New message".to_owned()), Some(5_000)));
+        assert_eq!(first, (Some("New message".to_owned()), Some(5_000), true));
         let again = row_preview(&LatestEventValue::None, true, &mut seen, "!r", Some(7), 9_000);
         assert_eq!(again.1, Some(5_000), "the date does not slide while nothing happens");
         let moved = row_preview(&LatestEventValue::None, true, &mut seen, "!r", Some(8), 9_000);
         assert_eq!(moved.1, Some(9_000), "new activity moves it");
         let no_stamp = row_preview(&LatestEventValue::None, true, &mut seen, "!x", None, 1_000);
-        assert_eq!(no_stamp, (Some("New message".to_owned()), Some(1_000)));
+        assert_eq!(no_stamp, (Some("New message".to_owned()), Some(1_000), true));
     }
 
     #[test]
@@ -637,11 +621,11 @@ fn forwarded_latest_reads_the_local_echo_and_the_remote_event() {
         content: SerializableEventContent::from_raw(Raw::new(&content).unwrap().cast_unchecked(), "m.room.message".to_owned()),
     };
     for value in [LocalIsSending(local()), LocalCannotBeSent(local()), LocalHasBeenSent { event_id: matrix_sdk::ruma::event_id!("$x").to_owned(), value: local() }] {
-        assert_eq!(forwarded_latest(&value).as_deref(), Some("the real text"), "{value:?}");
+        assert_eq!(forwarded_latest(&value).map(|(t, _)| t).as_deref(), Some("the real text"), "{value:?}");
     }
     let event = serde_json::json!({"type": "m.room.message", "event_id": "$x", "sender": "@a:t", "origin_server_ts": 1, "content": content});
     let raw: Raw<AnySyncTimelineEvent> = Raw::new(&event).unwrap().cast_unchecked();
-    assert_eq!(forwarded_latest(&Remote(TimelineEvent::from_plaintext(raw))).as_deref(), Some("the real text"));
+    assert_eq!(forwarded_latest(&Remote(TimelineEvent::from_plaintext(raw))).map(|(t, _)| t).as_deref(), Some("the real text"));
     // A message typed by hand, no event, another kind of content: not forwarded.
     let plain = LocalLatestEventValue { content: SerializableEventContent::from_raw(Raw::new(&serde_json::json!({"msgtype": "m.text", "body": "x"})).unwrap().cast_unchecked(), "m.room.message".to_owned()), ..local() };
     assert_eq!(forwarded_latest(&LocalIsSending(plain)), None);

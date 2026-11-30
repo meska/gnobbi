@@ -645,6 +645,8 @@ menu	Bring All to Front	Усі вікна на передній план
 # engine placeholders
 	Location	Місцезнаходження
 	Message without text	Повідомлення без тексту
+	Call	Дзвінок
+	Room update	Оновлення кімнати
 	Image.png	Image.png
 
 # update

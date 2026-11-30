@@ -645,6 +645,8 @@ menu	Bring All to Front	全部置于前面
 # engine placeholders
 	Location	位置
 	Message without text	无文字消息
+	Call	通话
+	Room update	房间更新
 	Image.png	Image.png
 
 # update

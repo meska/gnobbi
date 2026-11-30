@@ -23,10 +23,15 @@ fn engine_lines_and_notification_bodies_follow_the_language() {
         "Image", "Voice message", "Location", "Message without text", "Sticker", "Poll",
         "Message deleted", "Encrypted message", "Call", "Room update", "New message",
     ] {
-        let shown = matrix_desktop::row_text::engine_placeholder(label);
+        let shown = matrix_desktop::row_text::preview_label(label);
         assert!(!shown.trim().is_empty() && (shown != label || label == "Sticker"), "no it translation: {label}");
     }
-    assert_eq!(matrix_desktop::row_text::engine_placeholder("ciao"), "ciao", "a normal text is left as it is");
+    assert_eq!(matrix_desktop::row_text::preview_label("Sticker · ciao"), "Sticker · ciao", "the sticker's own words are kept");
+    assert_eq!(matrix_desktop::row_text::preview_label("ciao"), "ciao", "a normal text is left as it is");
+    // The timeline never gets these words from the engine: a message that says «Call» stays «Call».
+    for word in ["Call", "Poll", "Sticker", "New message", "Room update", "Message deleted", "Encrypted message"] {
+        assert_eq!(matrix_desktop::row_text::engine_placeholder(word), word, "timeline text translated: {word}");
+    }
     i18n::apply(Preference::Fixed("en"), None);
     assert_eq!(notification_body(None, true, false), "New messages");
 }
