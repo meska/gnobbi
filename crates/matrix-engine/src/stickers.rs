@@ -411,8 +411,13 @@ mod sdk {
         // A library made here a moment ago is ours even before the sync brings its create event.
         Ok(library_in(client, &data).or_else(|| {
             let made = MADE.lock().ok()?;
-            enabled_pairs(&data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).filter(|id| made.contains(id) && client.get_room(id).is_some()).min()
+            enabled_pairs(&data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).filter(|id| made.contains(id) && joined(client, id)).min()
         }))
+    }
+
+    // A library we left is gone for us: a new one must be made, not the abandoned one reused.
+    fn joined(client: &matrix_sdk::Client, id: &OwnedRoomId) -> bool {
+        client.get_room(id).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined)
     }
 
     fn library_in(client: &matrix_sdk::Client, data: &Value) -> Option<OwnedRoomId> {
@@ -439,7 +444,7 @@ mod sdk {
             Ok(Some(raw)) => serde_json::from_str(raw.json().get()).unwrap_or_default(),
             _ => Value::Null,
         };
-        library_in(client, &data).or_else(|| MADE.lock().ok()?.iter().find(|id| client.get_room(id).is_some()).cloned())
+        library_in(client, &data).or_else(|| MADE.lock().ok()?.iter().find(|id| joined(client, id)).cloned())
     }
 
     /// A new enabled pack named `name`, in the library (made now when missing: private, invite-only, not encrypted

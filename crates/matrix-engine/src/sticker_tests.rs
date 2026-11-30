@@ -307,6 +307,8 @@ fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers(
         }
         // Two «add to my stickers» on a first use, handed over together exactly as the worker does (spawned, not awaited in turn).
         let mut queue = EditQueue::default();
+        // The app syncs all the time: without it `creators()` never arrives and the second edit makes a second pack.
+        let syncing = { let client = client.clone(); tokio::spawn(async move { loop { let _ = crate::room_sync::RoomSync::sliding_catch_up(&client).await; tokio::time::sleep(std::time::Duration::from_millis(200)).await; } }) };
         // QA_STICKER_GAP_MS spaces the two presses (default 0: together; 300 reproduces the review's timing).
         let gap = std::time::Duration::from_millis(std::env::var("QA_STICKER_GAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
         let mut jobs = Vec::new();
@@ -317,6 +319,7 @@ fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers(
             jobs.push(tokio::spawn(job));
         }
         for job in jobs { job.await.unwrap().expect("edit ok"); }
+        syncing.abort();
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let listed = packs(&client, account, &scope).await.unwrap();
         let rooms = room_request(&config, "alice", reqwest::Method::GET, rooms_path, serde_json::json!({})).await;
@@ -327,6 +330,38 @@ fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers(
         let state = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{library}/state"), serde_json::json!({})).await;
         let on_server: usize = state.as_array().map_or(0, |a| a.iter().filter(|e| e["type"] == "m.room.image_pack").map(|e| e["content"]["images"].as_object().map_or(0, |i| i.len())).sum());
         println!("QUEUE gap_ms={} libraries={libraries} packs={} stickers={stickers} on_server={on_server}", gap.as_millis(), listed.len());
-        assert_eq!((libraries, stickers, on_server), (1, 2, 2), "{rooms}");
+        assert_eq!((libraries, listed.len(), stickers, on_server), (1, 1, 2, 2), "{rooms}");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_library_left_in_the_same_session_is_replaced_by_a_new_one() {
+    use crate::stickers::{PackEdit, edit};
+    runtime().block_on(async {
+        let config = fixture();
+        let rooms_path = "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms";
+        room_request(&config, "alice", reqwest::Method::PUT, rooms_path, serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 304).await;
+        let client = alice.client.unwrap();
+        let create = |name: &'static str| edit(&client, PackEdit::Create { name: name.into() });
+        create("A").await.expect("first pack");
+        let libraries = || async { room_request(&config, "alice", reqwest::Method::GET, rooms_path, serde_json::json!({})).await["rooms"].as_object().map_or(Vec::new(), |m| m.keys().cloned().collect::<Vec<_>>()) };
+        let first = libraries().await;
+        assert_eq!(first.len(), 1);
+        // The sync must already know the room: a first sync made after the leave never lists it.
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let left = room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{}/leave", first[0]), serde_json::json!({})).await;
+        assert_eq!(left, serde_json::json!({}), "leave answered");
+        let old = matrix_sdk::ruma::OwnedRoomId::try_from(first[0].as_str()).unwrap();
+        for _ in 0..10 {
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            if client.get_room(&old).is_some_and(|r| r.state() == matrix_sdk::RoomState::Left) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        assert_eq!(client.get_room(&old).map(|r| r.state()), Some(matrix_sdk::RoomState::Left), "the sync saw the leave");
+        create("B").await.expect("a new library after leaving the old one");
+        let now = libraries().await;
+        assert!(now.len() == 2 && now.iter().any(|r| *r != first[0]), "{first:?} -> {now:?}");
     });
 }
