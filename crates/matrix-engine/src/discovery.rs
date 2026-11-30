@@ -24,7 +24,17 @@ pub enum DiscoveryError {
 pub struct HomeserverUrl(Url);
 
 impl HomeserverUrl {
+    /// HTTPS, or plain HTTP only to a loopback host (local testing); user-typed addresses.
     pub fn parse(value: &str) -> Result<Self, DiscoveryError> {
+        Self::parse_scheme(value, true)
+    }
+
+    /// HTTPS only: for addresses a server hands us (well-known, redirects), which must never point at plain HTTP.
+    pub fn parse_https(value: &str) -> Result<Self, DiscoveryError> {
+        Self::parse_scheme(value, false)
+    }
+
+    fn parse_scheme(value: &str, loopback_http: bool) -> Result<Self, DiscoveryError> {
         if value.len() > 2048
             || value
                 .chars()
@@ -33,16 +43,23 @@ impl HomeserverUrl {
             return Err(DiscoveryError::InvalidUrl);
         }
         // The scheme is case-insensitive (iOS capitalises the first letter of what is typed).
-        let authority = value
-            .get(..8)
-            .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
-            .and_then(|_| value[8..].split('/').next())
-            .ok_or(DiscoveryError::InvalidUrl)?;
+        let rest = match (value.get(..8), value.get(..7)) {
+            (Some(s), _) if s.eq_ignore_ascii_case("https://") => &value[8..],
+            (_, Some(s)) if loopback_http && s.eq_ignore_ascii_case("http://") => &value[7..],
+            _ => return Err(DiscoveryError::InvalidUrl),
+        };
+        let authority = rest.split('/').next().ok_or(DiscoveryError::InvalidUrl)?;
         if authority.is_empty() || authority.contains('@') {
             return Err(DiscoveryError::InvalidUrl);
         }
         let mut url = Url::parse(value).map_err(|_| DiscoveryError::InvalidUrl)?;
-        if url.scheme() != "https"
+        let loopback = match url.host() {
+            Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+        if !(url.scheme() == "https" || (loopback_http && url.scheme() == "http" && loopback))
             || url.host_str().is_none()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -218,7 +235,7 @@ impl Discovery {
             .and_then(|v| v.get("base_url"))
             .and_then(|v| v.as_str())
             .ok_or(DiscoveryError::InvalidResponse)?;
-        self.probe_url(HomeserverUrl::parse(base)?).await
+        self.probe_url(HomeserverUrl::parse_https(base)?).await
     }
 
     /// Explicit URL bypasses .well-known; the caller must choose this mode.
@@ -303,16 +320,16 @@ impl Discovery {
                 // Validate raw absolute/network-path references before the URL parser
                 // can repair malformed authority syntax or erase empty userinfo.
                 if location.starts_with("//") {
-                    HomeserverUrl::parse(&format!("https:{location}"))
+                    HomeserverUrl::parse_https(&format!("https:{location}"))
                         .map_err(|_| DiscoveryError::InvalidRedirect)?;
                 } else if Url::parse(location).is_ok() {
-                    HomeserverUrl::parse(location).map_err(|_| DiscoveryError::InvalidRedirect)?;
+                    HomeserverUrl::parse_https(location).map_err(|_| DiscoveryError::InvalidRedirect)?;
                 }
                 let next = url
                     .join(location)
                     .map_err(|_| DiscoveryError::InvalidRedirect)?;
                 // Validate without adding the base-URL trailing slash to an endpoint.
-                HomeserverUrl::parse(next.as_str()).map_err(|_| DiscoveryError::InvalidRedirect)?;
+                HomeserverUrl::parse_https(next.as_str()).map_err(|_| DiscoveryError::InvalidRedirect)?;
                 url = next;
                 continue;
             }

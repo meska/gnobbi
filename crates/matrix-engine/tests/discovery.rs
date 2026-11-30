@@ -23,6 +23,9 @@ fn homeserver_url_rejects_unsafe_or_ambiguous_input() {
             "accepted unsafe fixture input"
         );
     }
+    // Server-supplied addresses (well-known, redirects) stay HTTPS-only, loopback included.
+    assert!(HomeserverUrl::parse_https("http://127.0.0.1:8008").is_err());
+    assert!(HomeserverUrl::parse("http://127.0.0.1:8008").is_ok());
     assert_eq!(
         HomeserverUrl::parse("https://example.invalid:8448/prefix")
             .unwrap()

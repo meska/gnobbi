@@ -1348,6 +1348,16 @@ mod homeserver_input_tests {
     }
 
     #[test]
+    fn plain_http_only_to_loopback() {
+        assert_eq!(homeserver_of("http://127.0.0.1:8008").unwrap(), "http://127.0.0.1:8008/");
+        assert_eq!(homeserver_of("HTTP://localhost:8008/").unwrap(), "http://localhost:8008/");
+        assert_eq!(homeserver_of("http://[::1]:8008").unwrap(), "http://[::1]:8008/");
+        for typed in ["http://127.0.0.1.example.org", "http://10.0.0.1:8008", "http://localhost.example.org", "http://127.0.0.1@evil.example", "http://0.0.0.0"] {
+            assert!(matches!(homeserver_of(typed), Err(SignInError::InvalidHomeserver)), "{typed}");
+        }
+    }
+
+    #[test]
     fn normalization_table() {
         for typed in ["esempio.it", "https://esempio.it/", "  Esempio.IT ", "https://https://esempio.it"] {
             assert_eq!(homeserver_of(typed).unwrap(), "https://esempio.it/", "{typed:?}");
