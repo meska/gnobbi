@@ -247,4 +247,49 @@ mod tests {
         });
         out.textures_delta.clear();
     }
+
+    /// Icon fonts plus the bundled emoji font (the test fonts alone hold no emoji, so every cell would be filtered out).
+    fn emoji_context() -> egui::Context {
+        let ctx = crate::icons::test_context();
+        ctx.add_font(egui::epaint::text::FontInsert::new(
+            "noto-color-emoji",
+            egui::FontData::from_static(include_bytes!("../../../assets/fonts/NotoColorEmoji.ttf")),
+            vec![egui::epaint::text::InsertFontFamily { family: egui::FontFamily::Proportional, priority: egui::epaint::text::FontPriority::Lowest }],
+        ));
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear(); // fonts apply from the next pass
+        ctx
+    }
+
+    /// Painted emoji cells of one frame (text shapes holding one emoji), and how many `Layout` holds.
+    fn frame(ctx: &egui::Context, size: Vec2, query: &str) -> (usize, usize) {
+        let mut total = 0;
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), ..Default::default() }, |ui| {
+            let id = egui::Id::new("headless");
+            ui.data_mut(|d| d.insert_temp(id.with("emoji-picker-state"), State { query: query.into(), ..Default::default() }));
+            picker(ui, id, size, &|_| false, &matrix_desktop::LIGHT);
+            total = ui.data(|d| d.get_temp::<State>(id.with("emoji-picker-state"))).and_then(|s| s.layout).map_or(0, |l| l.rows.iter().map(|r| if let Row::Cells(c) = r { c.len() } else { 0 }).sum());
+        });
+        let drawn = out.shapes.iter().filter(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text().chars().count() <= 8 && emojis::get(t.galley.text().trim()).is_some())).count();
+        out.textures_delta.clear();
+        (drawn, total)
+    }
+
+    #[test]
+    fn picker_draws_only_the_visible_rows() {
+        let ctx = emoji_context();
+        let (drawn, total) = frame(&ctx, egui::vec2(380., 300.), "");
+        eprintln!("drawn {drawn} of {total}");
+        assert!(total > 1000, "layout holds {total}");
+        assert!(drawn > 0 && drawn * 10 < total, "drawn {drawn} of {total}");
+    }
+
+    #[test]
+    fn picker_search_edge_cases_do_not_panic() {
+        let ctx = emoji_context();
+        for q in ["", "   ", "THUMBS", ":joy:", "zzzzqqqq", "ñ🦩\u{0}"] {
+            let (drawn, _) = frame(&ctx, egui::vec2(380., 300.), q);
+            if q == "THUMBS" { assert!(drawn > 0, "no hits for {q}"); }
+            if q == "zzzzqqqq" { assert_eq!(drawn, 0); }
+        }
+    }
 }
