@@ -358,6 +358,22 @@ diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/event_cache/caches/t
      }
  
      async fn mark_has_waited_for_initial_prev_token(&self) -> Result<()> {
+diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
+--- a/src/event_cache/tasks.rs
++++ b/src/event_cache/tasks.rs
+@@ -456,7 +456,11 @@
+     // user, iterating from the end of the new events towards the oldest, so we can
+     // find the most recent event to subscribe to.
+     for ev in new_events.rev() {
+-        if push_context.for_event(ev.raw()).await.into_iter().any(|action| action.should_notify()) {
++        // Gnobbi: only a highlight (mention or keyword) subscribes; a plain reply must not undo a manual unsubscribe.
++        let actions = push_context.for_event(ev.raw()).await;
++        if actions.iter().any(|action| action.should_notify())
++            && actions.iter().any(|action| action.is_highlight())
++        {
+             let Some(event_id) = ev.event_id() else {
+                 // Shouldn't happen.
+                 continue;
 diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/http_client/native.rs b/src/http_client/native.rs
 --- a/src/http_client/native.rs	2006-07-24 03:21:28
 +++ b/src/http_client/native.rs	2026-11-12 00:17:03

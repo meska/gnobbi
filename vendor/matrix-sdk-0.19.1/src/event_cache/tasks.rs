@@ -456,7 +456,11 @@ async fn handle_thread_subscriber_linked_chunk_update(
     // user, iterating from the end of the new events towards the oldest, so we can
     // find the most recent event to subscribe to.
     for ev in new_events.rev() {
-        if push_context.for_event(ev.raw()).await.into_iter().any(|action| action.should_notify()) {
+        // Gnobbi: only a highlight (mention or keyword) subscribes; a plain reply must not undo a manual unsubscribe.
+        let actions = push_context.for_event(ev.raw()).await;
+        if actions.iter().any(|action| action.should_notify())
+            && actions.iter().any(|action| action.is_highlight())
+        {
             let Some(event_id) = ev.event_id() else {
                 // Shouldn't happen.
                 continue;

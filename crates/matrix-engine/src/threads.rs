@@ -408,13 +408,32 @@ mod follow_tests {
         for set in [None, Some(true), None, Some(false)] {
             seen.push(follow(&client, account, &scope, &root, set).await);
         }
+        // After «Unfollow» a plain reply of someone else must not follow again; a mention does.
+        client.event_cache().subscribe().unwrap();
+        let other = matrix_sdk::Client::builder().homeserver_url(url).build().await.unwrap();
+        let other_name = format!("o{}", std::process::id());
+        other.matrix_auth().register(assign!(Register::new(), { username: Some(other_name), password: Some("pw-1234567890".into()), auth: Some(AuthData::Dummy(Dummy::new())) })).await.unwrap();
+        let me = client.user_id().unwrap().to_owned();
+        room.invite_user_by_id(other.user_id().unwrap()).await.unwrap();
+        other.join_room_by_id(room.room_id()).await.unwrap();
+        let reply = |mention: bool| serde_json::json!({"msgtype":"m.text","body":if mention { "ping" } else { "plain" },"m.mentions":if mention { serde_json::json!({"user_ids":[me]}) } else { serde_json::json!({}) },"m.relates_to":{"rel_type":"m.thread","event_id":root.as_str(),"is_falling_back":true,"m.in_reply_to":{"event_id":root.as_str()}}});
+        for mention in [false, true] {
+            other.sync_once(matrix_sdk::config::SyncSettings::new().timeout(std::time::Duration::ZERO)).await.unwrap();
+            other.get_room(room.room_id()).unwrap().send_raw("m.room.message", reply(mention)).await.unwrap();
+            // The SDK subscribes from its own task: give it a few syncs.
+            for _ in 0..5 {
+                client.sync_once(matrix_sdk::config::SyncSettings::new().timeout(std::time::Duration::ZERO)).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            }
+            seen.push(follow(&client, account, &scope, &root, None).await);
+        }
         seen
     }
 
     #[tokio::test]
     #[ignore = "needs THREAD_FOLLOW_ON and THREAD_FOLLOW_OFF"]
     async fn follow_state_with_and_without_server_support() {
-        assert_eq!(run(&std::env::var("THREAD_FOLLOW_ON").unwrap()).await, [Some(false), Some(true), Some(true), Some(false)]);
-        assert_eq!(run(&std::env::var("THREAD_FOLLOW_OFF").unwrap()).await, [None, None, None, None]);
+        assert_eq!(run(&std::env::var("THREAD_FOLLOW_ON").unwrap()).await, [Some(false), Some(true), Some(true), Some(false), Some(false), Some(true)]);
+        assert_eq!(run(&std::env::var("THREAD_FOLLOW_OFF").unwrap()).await, [None; 6]);
     }
 }

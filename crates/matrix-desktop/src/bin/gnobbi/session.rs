@@ -47,7 +47,8 @@ pub struct ThreadState {
     pending: Option<(std::time::Instant, usize)>,
     /// Followed or not; `None` until the server answers, and for good when it has no thread subscriptions (no entry then).
     pub following: Option<bool>,
-    follow_asked: bool,
+    /// Last time the follow state was asked; asked again while the thread shows «not followed» (a reply of ours subscribes on the server).
+    follow_asked: Option<std::time::Instant>,
 }
 
 /// Older replies are asked for when the reader is near the top: one request at a time, never once the thread is whole
@@ -71,7 +72,7 @@ impl ThreadState {
     /// A panel just opened: `seed` is the root as the room's timeline holds it (shown at once), the first
     /// read asks the cache alone (`want` 0).
     pub fn open(root: EventId, seed: Option<matrix_desktop::DemoHistory>) -> Self {
-        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None, following: None, follow_asked: false }
+        Self { root, views: Default::default(), history: seed, loaded: false, at_start: false, heights: Default::default(), failed: false, draft: String::new(), attachment: None, reply_to: None, menu: None, want: 0, growing: None, stalled: false, tail_visible: false, read_views: Default::default(), read_target: None, read_pending: false, read_public: None, read_at: None, next_read: std::time::Instant::now(), pending: None, following: None, follow_asked: None }
     }
 
     /// Time for a read. One in flight is not cancelled by the next (its answer would be thrown away): the next waits for it,
@@ -1578,8 +1579,9 @@ impl Session {
             self.op_queue.push(OperationCommand::Thread { tag, root: th.root.clone(), want: th.want });
         }
         if let (Some(th), Some(scope)) = (&mut self.thread, &self.draft_scope)
-            && !std::mem::replace(&mut th.follow_asked, true)
+            && th.follow_asked.is_none_or(|at| th.following == Some(false) && at.elapsed() >= std::time::Duration::from_secs(3))
         {
+            th.follow_asked = Some(std::time::Instant::now());
             self.op_queue.push(OperationCommand::ThreadFollow { scope: scope.clone(), root: th.root.clone(), set: None });
         }
         if let (Some(th), Some(scope)) = (&mut self.thread, &self.draft_scope) {
@@ -2109,6 +2111,8 @@ impl Session {
                 th.read_pending = false;
                 if matches!(result, Ok(true)) { th.read_target = Some(target.clone()); }
             }
+            // The summary's badge in the room timeline drops at once; the engine recomputes it on the next refresh.
+            if matches!(result, Ok(true)) && let Some(m) = &mut self.messages && m.clear_thread_unread(root) { changed = true; }
             return changed;
         }
         if let Some(changed) = self.result_stickers(&result) {
