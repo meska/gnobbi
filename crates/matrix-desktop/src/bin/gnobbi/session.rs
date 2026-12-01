@@ -2337,7 +2337,7 @@ impl Session {
 
     /// «Vai alla nuova stanza» / «Messaggi precedenti»: opens the room, joining it first when the user is not in it.
     pub fn open_chain_room(&mut self, id: &str) {
-        match self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == id && !r.info.invited) {
+        match self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == id && !r.info.pending()) {
             Some(room) => self.pending_select = Some(room.scope.clone()),
             None => {
                 self.follow_join = Some(id.to_owned());

@@ -2,7 +2,7 @@
 use matrix_engine::RoomInfo;
 use std::collections::HashMap;
 
-/// The rooms of the list by ID (joined and invited).
+/// The rooms of the list by ID (joined, invited and requested).
 pub type Known<'a> = HashMap<&'a str, &'a RoomInfo>;
 
 /// The successors of `start`, nearest first. A successor that is listed and itself replaced is followed;
@@ -23,7 +23,7 @@ pub fn successors<'a>(known: &Known<'a>, start: &'a str) -> Vec<&'a str> {
 /// The old room is hidden from the chat list once the user has joined any room that replaces it.
 pub fn superseded(known: &Known, id: &str) -> bool {
     let Some((&id, _)) = known.get_key_value(id) else { return false };
-    successors(known, id).iter().any(|s| known.get(s).is_some_and(|i| !i.invited))
+    successors(known, id).iter().any(|s| known.get(s).is_some_and(|i| !i.pending()))
 }
 
 /// Where the banner of a replaced room leads: the end of the chain; None without a successor.
@@ -58,6 +58,8 @@ mod tests {
         assert!(!superseded(&map(&rows), "!b"));
         let invited = known(&[("!a", info(Some("!b"), false)), ("!b", info(None, true))]);
         assert!(!superseded(&map(&invited), "!a"), "an invitation is not joined");
+        let knocked = known(&[("!a", info(Some("!b"), false)), ("!b", RoomInfo { knocked: true, ..after("!a", None) })]);
+        assert!(!superseded(&map(&knocked), "!a"), "a request to enter is not joined");
         let missing = known(&[("!a", info(Some("!b"), false))]);
         assert!(!superseded(&map(&missing), "!a"), "the new room was never joined: the old one stays");
         assert_eq!(latest(&map(&missing), "!a"), Some("!b"), "the banner still leads there (join)");
