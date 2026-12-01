@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a problem with Gnobbi.
+labels: [bug]
+body:
+  - type: dropdown
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - iOS
+        - Android
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version or build
+      description: Find this in Settings > About Gnobbi.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Homeserver
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Screenshots
+      description: Attach screenshots if helpful. Remove any private information first.
+    validations:
+      required: false

@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an improvement to Gnobbi.
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Problem or motivation
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Additional context
+    validations:
+      required: false
