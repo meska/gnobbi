@@ -712,6 +712,7 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         if let Some(s) = &mut self.session {
             s.remember_scroll();
+            s.remember_room();
         }
         matrix_desktop::flush_writes();
         // Each worker tells the server «offline» when it stops; the close waits for that one second at most.

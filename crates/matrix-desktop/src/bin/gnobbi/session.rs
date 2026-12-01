@@ -1667,18 +1667,28 @@ impl Session {
                 changed = true;
             }
         }
-        // Also in the frame where the user's click ended the restore: a close right after must keep the new room.
-        if !self.restoring && let Some(scope) = self.sidebar.selected().map(|r| r.scope.clone())
-            && self.last_room.as_deref() != Some(scope.room_id.as_str())
+        self.remember_room();
+        changed
+    }
+
+    /// Writes the room on screen to `last_room`. Also called at exit: a click lands after this frame's poll, so a close
+    /// before the next poll would lose it. A click while still restoring is the user's choice and ends the restore.
+    pub fn remember_room(&mut self) {
+        if self.restoring && self.restore_from.is_some_and(|(picks, _)| self.sidebar.picks() != picks) {
+            self.restoring = false;
+        }
+        if !self.restoring && let Some(id) = self.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned())
+            && self.last_room.as_deref() != Some(id.as_str())
         {
-            self.last_room = Some(scope.room_id.as_str().to_owned());
             // Atomic (temp + rename): a kill mid-write never leaves an empty or torn file.
+            // `last_room` moves only once the file is in place, so a failed write is retried at the next poll (shortcut: every frame while the disk fails).
             let tmp = self.last_file.with_extension("tmp");
-            if std::fs::write(&tmp, scope.room_id.as_str()).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.last_file);
+            if std::fs::write(&tmp, &id).is_ok() && std::fs::rename(&tmp, &self.last_file).is_ok() {
+                self.last_room = Some(id);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
             }
         }
-        changed
     }
 
     /// Opens the room in its own window; already open: the window comes forward (see `ChatWindows::take_raise`).
@@ -4874,5 +4884,53 @@ mod restore_tests {
         s2.restore_or_remember_room();
         assert_eq!((saved(&d1).as_str(), saved(&d2).as_str()), (A, B));
         for d in [d1, d2] { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
+    fn click_then_close_without_another_poll_keeps_the_new_room() {
+        // Closing right after a click: no restore_or_remember_room in between (the poll runs before the list is drawn).
+        let d = dir("click-close");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), "!c:t.invalid").unwrap();
+        let mut s = session(&d);
+        s.restore_or_remember_room();
+        assert!(s.restoring);
+        assert!(s.sidebar.select(&scope(B)));
+        s.remember_room();
+        assert_eq!(saved(&d), B);
+        // Same after the restore ended: A, poll, click B, close.
+        let d2 = dir("click-close2");
+        let mut s2 = session(&d2);
+        s2.sidebar.select(&scope(A));
+        s2.restore_or_remember_room();
+        assert!(s2.sidebar.select(&scope(B)));
+        s2.remember_room();
+        assert_eq!(saved(&d2), B);
+        // A room outside the view (filter) is saved too.
+        s2.sidebar.set_query("a");
+        assert!(s2.sidebar.select_outside_view(&scope(B)));
+        s2.remember_room();
+        assert_eq!(saved(&d2), B);
+        for d in [d, d2] { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
+    fn a_failed_write_is_retried_and_does_not_mark_the_room_saved() {
+        let d = dir("write-fail");
+        let mut s = session(&d);
+        s.sidebar.select(&scope(A));
+        s.restore_or_remember_room();
+        assert_eq!(saved(&d), A);
+        // The rename fails (a directory sits on the target): nothing changes in memory, no temp file left.
+        std::fs::remove_file(d.join("root/last_room")).unwrap();
+        std::fs::create_dir(d.join("root/last_room")).unwrap();
+        assert!(s.sidebar.select(&scope(B)));
+        s.remember_room();
+        assert_eq!(s.last_room.as_deref(), Some(A));
+        assert!(!d.join("root/last_room.tmp").exists());
+        std::fs::remove_dir(d.join("root/last_room")).unwrap();
+        s.remember_room();
+        assert_eq!(saved(&d), B);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
