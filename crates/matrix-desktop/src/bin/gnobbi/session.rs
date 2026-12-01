@@ -1454,7 +1454,7 @@ impl Session {
             self.pending_select = None;
         }
         if let Some(scope) = self.pending_select.clone()
-            && self.sidebar.select(&scope)
+            && (self.sidebar.select(&scope) || self.sidebar.select_outside_view(&scope)) // a replaced room or a filtered view hides it from `visible`
         {
             self.pending_select = None;
             self.opened = true;
@@ -2021,6 +2021,7 @@ impl Session {
             OperationResult::Ignored { .. } => return Some(changed),
             OperationResult::RoomVersionAdvice { result } => {
                 self.recommended_version = result.clone().ok();
+                self.version_asked &= result.is_ok();
                 return Some(true);
             }
             OperationResult::RoomUpgraded { result } => {
@@ -3829,6 +3830,30 @@ mod leave_tests {
     }
 
     fn bots() -> RoomScope { scope("!bots:t.invalid") }
+
+    fn put(s: &mut Session, id: &str, name: &str, info: RoomInfo) {
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info })));
+    }
+
+    #[test]
+    fn a_replaced_room_opens_from_the_new_ones_link_although_the_list_hides_it() {
+        let mut s = session();
+        put(&mut s, "!old:t.invalid", "Old", RoomInfo { tombstoned: true, successor: Some("!new:t.invalid".into()), ..Default::default() });
+        put(&mut s, "!new:t.invalid", "New", RoomInfo { predecessor: Some("!old:t.invalid".into()), joined_members: 2, ..Default::default() });
+        assert!(!s.sidebar.visible_indices().iter().any(|&i| s.sidebar.rooms()[i].name == "Old"), "replaced: not in the list");
+        s.open_chain_room("!old:t.invalid");
+        assert!(s.follow_pending_open() && s.pending_select.is_none() && s.opened);
+        assert_eq!(s.sidebar.selected().map(|r| r.name.as_str()), Some("Old"));
+    }
+
+    #[test]
+    fn a_new_room_the_active_filter_hides_is_still_selected() {
+        let mut s = session();
+        s.sidebar.set_query("Bots");
+        s.open_chain_room("!other:t.invalid");
+        assert!(s.follow_pending_open() && s.pending_select.is_none() && s.opened);
+        assert_eq!(s.sidebar.selected().map(|r| r.name.as_str()), Some("Other"));
+    }
     fn has(s: &Session, sc: &RoomScope) -> bool { s.sidebar.rooms().iter().any(|r| r.scope == *sc) }
     fn leaves(s: &Session) -> usize { s.op_queue.iter().chain(s.op_pending.iter()).filter(|c| matches!(c, OperationCommand::LeaveRoom { .. })).count() }
 

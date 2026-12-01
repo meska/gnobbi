@@ -2040,6 +2040,10 @@ pub async fn upgrade_room(client: &matrix_sdk::Client, account: matrix_domain::A
     use matrix_sdk::ruma::{RoomVersionId, api::client::room::upgrade_room::v3::Request};
     let id = room_id_of(account, scope)?;
     let room = client.get_room(&id).filter(|r| r.state() == matrix_sdk::RoomState::Joined).ok_or(OperationError::Unavailable)?;
+    // A timed-out request may have gone through: the room is then already replaced.
+    if room.is_tombstoned() {
+        return Err(OperationError::Unavailable);
+    }
     let recommended = default_room_version(client).await?;
     if !crate::upgrade_offered(room.clone_info().room_version().map(RoomVersionId::as_str), Some(recommended.as_str())) {
         return Err(OperationError::Unavailable);

@@ -1987,6 +1987,15 @@ impl App {
                 && s.messages.is_some()
                 && !covered
             {
+                // Notices and a full recording are handled in every room, the replaced one included.
+                if let Some(remaining) = status_pill::expire_line(&mut s.notice, &mut s.notice_shown, i18n::t("Saved"), std::time::Instant::now()) {
+                    if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
+                    ui.ctx().request_repaint_after(remaining);
+                }
+                // At the cap the note goes out by itself; the timer repaints the elapsed seconds.
+                if s.recorder.as_ref().is_some_and(|r| r.is_full()) {
+                    s.stop_recording(true);
+                }
                 // A replaced room takes no messages: the composer gives way to the line that leads to the new one.
                 if let Some(room) = s.sidebar.selected().filter(|r| r.info.tombstoned) {
                     let target = s.sidebar.replacement_of(&room.scope);
@@ -2011,10 +2020,6 @@ impl App {
                 let mut picked_files = Vec::new();
                 let mut pasted_image = None;
                 let mut voice_act = None;
-                if let Some(remaining) = status_pill::expire_line(&mut s.notice, &mut s.notice_shown, i18n::t("Saved"), std::time::Instant::now()) {
-                    if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
-                    ui.ctx().request_repaint_after(remaining);
-                }
                 s.focus_feedback_composer(ui.ctx());
                 let members = s.members.as_ref().map_or(&[][..], |l| l.rows());
                 let recording = s.recording(false);
@@ -2038,10 +2043,6 @@ impl App {
                     Some(composer::VoiceAct::Send) => s.stop_recording(true),
                     Some(composer::VoiceAct::Cancel) => s.stop_recording(false),
                     None => {}
-                }
-                // At the cap the note goes out by itself; the timer repaints the elapsed seconds.
-                if s.recorder.as_ref().is_some_and(|r| r.is_full()) {
-                    s.stop_recording(true);
                 }
                 if cancel {
                     s.cancel_target();
