@@ -1035,7 +1035,7 @@ impl App {
                     "share" => {
                         let p = pick::save_dir().join("prova.txt");
                         let _ = std::fs::write(&p, b"gnobbi share sheet test");
-                        pick::share(&p);
+                        pick::share(&p, "other");
                     }
                     k @ ("photos" | "files") => pick::start_many(ctx, "hook", k == "photos"),
                     k => pick::start(ctx, "hook", k == "image"),

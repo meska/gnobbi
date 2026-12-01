@@ -314,6 +314,12 @@ pub fn stage_share(root: &Path, src: &Path, name: &str) -> std::io::Result<PathB
     stage_share_with(root, src, name, |s, d| std::fs::hard_link(s, d))
 }
 
+/// A real extension: letters or digits with at least one letter («v1.2» and «file.» have none).
+#[cfg(any(target_os = "ios", test))]
+fn has_extension(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.chars().all(|c| c.is_ascii_alphanumeric()) && e.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
 #[cfg(any(target_os = "ios", test))]
 fn stage_share_with(root: &Path, src: &Path, name: &str, link: impl Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -321,7 +327,8 @@ fn stage_share_with(root: &Path, src: &Path, name: &str, link: impl Fn(&Path, &P
     std::fs::create_dir_all(&dir)?;
     let mut name = safe_name(name);
     // The sender's name may lack one; the source has the extension its type gave it.
-    if let (None, Some(ext)) = (Path::new(&name).extension(), src.extension()) {
+    if let (false, Some(ext)) = (has_extension(&name), src.extension()) {
+        name.truncate(name.trim_end_matches('.').len());
         name.push('.');
         name.push_str(&ext.to_string_lossy());
     }
@@ -369,8 +376,8 @@ const MAX_NAME: usize = 120;
 /// at most `MAX_NAME` bytes with the extension kept, cut on a character boundary.
 pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).find(|c| !c.trim().is_empty()).unwrap_or("");
-    // Format characters that disguise a name: bidi overrides/isolates, line/paragraph separators, BOM (not U+200D: emoji).
-    let clean: String = last.chars().filter(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')).collect();
+    // Format characters that disguise a name: zero-width space/joiners, bidi marks/overrides/isolates, line/paragraph separators, BOM (not U+200D: emoji).
+    let clean: String = last.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200B}'..='\u{200C}' | '\u{200E}'..='\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')).collect();
     let base = clean.trim().trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     if base.is_empty() { return "file".to_owned(); }
     if base.len() <= MAX_NAME { return base.to_owned(); }
@@ -381,28 +388,63 @@ pub fn safe_name(name: &str) -> String {
     };
     let mut end = MAX_NAME - ext.len();
     while !stem.is_char_boundary(end) { end -= 1; }
-    format!("{}{ext}", &stem[..end])
+    format!("{}{ext}", stem[..end].trim_end())
 }
 
-/// How the last share sheet ended: None while open, then Some(Some(true)) an action finished, Some(Some(false)) it failed, Some(None) cancelled.
-static SHARED: Mutex<Option<Option<bool>>> = Mutex::new(None);
+/// Seconds UIKit gets to show a sheet before it counts as failed (its completion block never runs if it is not presented).
+const PRESENT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The outcome of the share sheet, once it is closed.
-pub fn shared() -> Option<Option<bool>> {
-    SHARED.lock().unwrap_or_else(|e| e.into_inner()).take()
+/// One share sheet per owner (`who`: «save», «video», …): each owner takes only its own answer.
+struct Sheet { who: &'static str, since: std::time::Instant, presented: bool, outcome: Option<Option<bool>> }
+
+/// The open sheets. The outcome is None while open, then Some(Some(true)) an action finished, Some(Some(false)) it failed, Some(None) cancelled.
+#[derive(Default)]
+struct Sheets(Vec<Sheet>);
+
+impl Sheets {
+    fn open(&mut self, who: &'static str, now: std::time::Instant) {
+        self.0.retain(|s| s.who != who);
+        self.0.push(Sheet { who, since: now, presented: false, outcome: None });
+    }
+    #[cfg(any(target_os = "ios", test))]
+    fn presented(&mut self, who: &'static str) {
+        if let Some(s) = self.0.iter_mut().find(|s| s.who == who) { s.presented = true; }
+    }
+    #[cfg(any(target_os = "ios", test))]
+    fn finish(&mut self, who: &'static str, outcome: Option<bool>) {
+        if let Some(s) = self.0.iter_mut().find(|s| s.who == who) { s.outcome = Some(outcome); }
+    }
+    /// The answer of `who`'s sheet, once; a sheet UIKit never presented fails after `PRESENT_WAIT`.
+    fn take(&mut self, who: &'static str, now: std::time::Instant) -> Option<Option<bool>> {
+        let i = self.0.iter().position(|s| s.who == who)?;
+        let s = &self.0[i];
+        let out = s.outcome.or_else(|| (!s.presented && now.duration_since(s.since) > PRESENT_WAIT).then_some(Some(false)))?;
+        self.0.remove(i);
+        Some(out)
+    }
 }
 
-/// Opens the share sheet (save to Files, AirDrop, other apps) for a finished file; `shared` tells how it went.
+static SHEETS: Mutex<Sheets> = Mutex::new(Sheets(Vec::new()));
+
+fn sheets() -> std::sync::MutexGuard<'static, Sheets> { SHEETS.lock().unwrap_or_else(|e| e.into_inner()) }
+
+/// The outcome of `who`'s share sheet, once it is closed.
+pub fn shared(who: &'static str) -> Option<Option<bool>> {
+    sheets().take(who, std::time::Instant::now())
+}
+
+/// Opens the share sheet (save to Files, AirDrop, other apps) for a finished file; `shared(who)` tells how it went.
 #[cfg(target_os = "ios")]
-pub fn share(path: &Path) {
+pub fn share(path: &Path, who: &'static str) {
     use block2::RcBlock;
     use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::{AnyObject, Bool}};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{NSArray, NSError, NSString, NSURL};
     use objc2_ui_kit::{UIActivityType, UIActivityViewController, UIApplication, UIDevice, UIUserInterfaceIdiom};
+    sheets().open(who, std::time::Instant::now());
     let failed = || {
         clear_share(&share_root(), path);
-        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(false));
+        sheets().finish(who, Some(false));
     };
     let Some(mtm) = MainThreadMarker::new() else { return failed() };
     let Some(root) = UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController()) else { return failed() };
@@ -411,13 +453,12 @@ pub fn share(path: &Path) {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let items: Retained<NSArray<AnyObject>> = NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(url))]);
     let sheet = unsafe { UIActivityViewController::initWithActivityItems_applicationActivities(UIActivityViewController::alloc(mtm), &items, None) };
-    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let shared_path = path.to_owned();
-    // shortcut: if UIKit never presents the sheet this block is never called and the copy stays until the next pick or launch.
+    // If UIKit never presents the sheet this block is never called: `shared` fails it after `PRESENT_WAIT`; the copy stays until the next pick or launch.
     let done = RcBlock::new(move |_: *mut UIActivityType, completed: Bool, _: *mut NSArray, error: *mut NSError| {
         // Completed, cancelled or failed: the staged copy goes (it may be a decrypted attachment); the session then drops the source.
         clear_share(&share_root(), &shared_path);
-        *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(if !error.is_null() { Some(false) } else { completed.as_bool().then_some(true) });
+        sheets().finish(who, if !error.is_null() { Some(false) } else { completed.as_bool().then_some(true) });
     });
     unsafe { sheet.setCompletionWithItemsHandler(&*done as *const _ as *mut _) };
     // Only the iPad shows the sheet as a popover (and traps without an anchor); on the iPhone an anchor displaces the standard bottom sheet.
@@ -428,11 +469,12 @@ pub fn share(path: &Path) {
         pop.setSourceView(Some(&view));
         pop.setSourceRect(CGRect::new(CGPoint::new(b.size.width / 2., b.size.height / 2.), CGSize::new(0., 0.)));
     }
-    top.presentViewController_animated_completion(&sheet, true, None);
+    let shown = RcBlock::new(move || sheets().presented(who));
+    top.presentViewController_animated_completion(&sheet, true, Some(&*shown));
 }
 
 #[cfg(not(target_os = "ios"))]
-pub fn share(_path: &Path) {}
+pub fn share(_path: &Path, _who: &'static str) {}
 
 /// Android: the system chooser for `ACTION_SEND` on a file of the app's private folder, through `MainActivity.shareFile`
 /// (a FileProvider URI named `name`, read access granted to the chosen app only). True when the call went through.
@@ -648,5 +690,59 @@ mod tests {
         assert!(!tmp.join(SHARE_DIR).exists() && !tmp.join("robius-file-picker-1").exists());
         assert!(tmp.join("other").exists());
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn each_sheet_takes_only_its_own_answer() {
+        let t0 = std::time::Instant::now();
+        let mut s = Sheets::default();
+        s.open("video", t0);
+        s.open("save", t0);
+        s.presented("video");
+        s.presented("save");
+        s.finish("save", Some(true));
+        assert_eq!(s.take("video", t0), None, "the save's answer is not the video sheet's");
+        assert_eq!(s.take("save", t0), Some(Some(true)));
+        assert_eq!(s.take("save", t0), None, "taken once");
+        s.finish("video", None);
+        assert_eq!(s.take("video", t0), Some(None));
+    }
+
+    #[test]
+    fn a_sheet_never_presented_fails_and_frees_its_slot() {
+        let t0 = std::time::Instant::now();
+        let mut s = Sheets::default();
+        s.open("video", t0);
+        assert_eq!(s.take("video", t0 + PRESENT_WAIT), None, "still within the wait");
+        assert_eq!(s.take("video", t0 + PRESENT_WAIT + std::time::Duration::from_secs(1)), Some(Some(false)));
+        assert_eq!(s.take("video", t0 + PRESENT_WAIT * 9), None);
+        s.open("save", t0); // presented and still open: waits as long as the user keeps it
+        s.presented("save");
+        assert_eq!(s.take("save", t0 + PRESENT_WAIT * 99), None);
+    }
+
+    #[test]
+    fn share_names_keep_a_real_extension_only() {
+        assert!(!has_extension("relazione v1.2") && !has_extension("file.") && !has_extension("Makefile"));
+        assert!(has_extension("a.pdf") && has_extension("a.7z"));
+        let root = std::env::temp_dir().join(format!("gnobbi-ext2-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("src.pdf");
+        std::fs::write(&src, b"x").unwrap();
+        for (given, want) in [("relazione v1.2", "relazione v1.2.pdf"), ("file.", "file.pdf"), ("a.pdf", "a.pdf")] {
+            let p = stage_share(&root, &src, given).unwrap();
+            assert_eq!(p.file_name().unwrap().to_str().unwrap(), want);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn invisible_marks_and_a_cut_leave_no_trailing_space() {
+        for bad in ["a\u{200b}b", "a\u{200e}b", "a\u{200f}b", "a\u{061c}b"] { assert_eq!(safe_name(bad), "ab"); }
+        assert_eq!(safe_name("a\u{200e}fdp.exe"), "afdp.exe");
+        let long = format!("{} {}.pdf", "a".repeat(MAX_NAME - 5), "b".repeat(40));
+        let cut = safe_name(&long);
+        assert!(cut.ends_with(".pdf") && !cut.trim_end_matches(".pdf").ends_with(' '), "{cut:?}");
+        assert_eq!(safe_name(&cut), cut, "idempotent");
     }
 }

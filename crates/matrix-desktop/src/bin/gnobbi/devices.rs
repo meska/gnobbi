@@ -339,7 +339,7 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
         && write_key_file(&path, key).is_ok()
     {
         *kept = true;
-        crate::pick::share(&path);
+        crate::pick::share(&path, "other");
     }
 }
 

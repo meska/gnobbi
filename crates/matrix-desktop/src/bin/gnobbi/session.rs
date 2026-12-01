@@ -1130,7 +1130,7 @@ impl Session {
             if ok && !cfg!(any(target_os = "ios", target_os = "android")) { self.saved_files.insert(id, self.share_after.clone()); }
             if ok && cfg!(target_os = "ios") {
                 // iOS: the file sits in a private folder until the share sheet takes it; «Saved» waits for the sheet's answer.
-                crate::pick::share(&crate::pick::with_extension(&std::mem::take(&mut self.share_after)));
+                crate::pick::share(&crate::pick::with_extension(&std::mem::take(&mut self.share_after)), "save");
                 self.sharing = true;
             } else {
                     self.notice_shown = None;
@@ -1140,8 +1140,7 @@ impl Session {
         }
         if self.sheet_on_video {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            // shortcut: one answer slot; a save's sheet opened over this one would take the answer first (the file then waits for the next open).
-            if crate::pick::shared().is_some() {
+            if crate::pick::shared("video").is_some() {
                 self.sheet_on_video = false;
                 self.media.release_playing();
             }
@@ -1149,7 +1148,7 @@ impl Session {
         if self.sharing {
             // The sheet's answer arrives from UIKit, which does not wake egui: poll for it.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            if let Some(result) = crate::pick::shared() {
+            if let Some(result) = crate::pick::shared("save") {
                 self.sharing = false;
                 if let Some(ok) = result {
                     self.notice_shown = None;
