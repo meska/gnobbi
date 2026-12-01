@@ -37,7 +37,7 @@ fn page(
         page: Ok(HistoryPage {
             tag: request.tag.clone(),
             events: ids.iter().map(|id| event(id)).collect(),
-            next: next.map(str::to_owned),
+            next: next.map(str::to_owned), local: Vec::new(),
         }),
     }
 }
@@ -403,7 +403,7 @@ fn queued_pagination_intent_cannot_load_a_later_page_or_different_room() {
         page: Ok(HistoryPage {
             tag: first.tag,
             events: vec![event("$2")],
-            next: Some("cursor-1".into()),
+            next: Some("cursor-1".into()), local: Vec::new(),
         }),
     })
     .unwrap();
@@ -415,7 +415,7 @@ fn queued_pagination_intent_cannot_load_a_later_page_or_different_room() {
         page: Ok(HistoryPage {
             tag: older.tag,
             events: vec![event("$1")],
-            next: Some("cursor-2".into()),
+            next: Some("cursor-2".into()), local: Vec::new(),
         }),
     })
     .unwrap();
@@ -441,7 +441,7 @@ fn pagination_deduplicates_server_ids_without_matching_text() {
             page: Ok(HistoryPage {
                 tag: first.tag,
                 events: vec![event("$2"), event("$3")],
-                next: Some("opaque-not-event-id".into()),
+                next: Some("opaque-not-event-id".into()), local: Vec::new(),
             }),
         })
         .unwrap();
@@ -454,7 +454,7 @@ fn pagination_deduplicates_server_ids_without_matching_text() {
             page: Ok(HistoryPage {
                 tag: older.tag,
                 events: vec![event("$1"), event("$2"), event("$1")],
-                next: None,
+                next: None, local: Vec::new(),
             }),
         })
         .unwrap();
@@ -478,7 +478,7 @@ fn account_switch_rejects_stale_same_room_pages_without_sharing_seen_ids() {
             page: Ok(HistoryPage {
                 tag: old.tag,
                 events: vec![event("$shared")],
-                next: Some("alice-cursor".into())
+                next: Some("alice-cursor".into()), local: Vec::new(),
             }),
         })
         .is_none()
@@ -489,7 +489,7 @@ fn account_switch_rejects_stale_same_room_pages_without_sharing_seen_ids() {
             page: Ok(HistoryPage {
                 tag: bob.tag.clone(),
                 events: vec![event("$shared")],
-                next: Some("bob-cursor".into()),
+                next: Some("bob-cursor".into()), local: Vec::new(),
             }),
         })
         .unwrap();
@@ -505,7 +505,7 @@ fn account_switch_rejects_stale_same_room_pages_without_sharing_seen_ids() {
             page: Ok(HistoryPage {
                 tag: alice.tag,
                 events: vec![event("$shared")],
-                next: None,
+                next: None, local: Vec::new(),
             }),
         })
         .unwrap();
@@ -517,7 +517,7 @@ fn account_switch_rejects_stale_same_room_pages_without_sharing_seen_ids() {
             page: Ok(HistoryPage {
                 tag: bob.tag,
                 events: vec![event("$shared")],
-                next: None
+                next: None, local: Vec::new(),
             }),
         })
         .is_none()
@@ -536,7 +536,7 @@ fn room_switch_rejects_already_queued_old_page() {
             page: Ok(HistoryPage {
                 tag: old.tag,
                 events: vec![event("$old")],
-                next: None
+                next: None, local: Vec::new(),
             })
         })
         .is_none()
@@ -547,7 +547,7 @@ fn room_switch_rejects_already_queued_old_page() {
             page: Ok(HistoryPage {
                 tag: new.tag,
                 events: vec![event("$new")],
-                next: Some("opaque".into()),
+                next: Some("opaque".into()), local: Vec::new(),
             }),
         })
         .unwrap();
@@ -568,7 +568,7 @@ fn failed_page_retries_same_cursor_without_losing_seen_ids() {
         page: Ok(HistoryPage {
             tag: first.tag,
             events: vec![event("$2")],
-            next: Some("cursor".into()),
+            next: Some("cursor".into()), local: Vec::new(),
         }),
     })
     .unwrap();
@@ -589,7 +589,7 @@ fn failed_page_retries_same_cursor_without_losing_seen_ids() {
             page: Ok(HistoryPage {
                 tag: retry.tag,
                 events: vec![event("$1"), event("$2")],
-                next: None,
+                next: None, local: Vec::new(),
             }),
         })
         .unwrap();
@@ -612,7 +612,7 @@ fn removing_selected_room_cancels_pending_history_and_resets_lifecycle() {
             page: Ok(HistoryPage {
                 tag: old.tag,
                 events: vec![event("$old")],
-                next: None,
+                next: None, local: Vec::new(),
             }),
         })
         .is_none()
@@ -624,7 +624,7 @@ fn removing_selected_room_cancels_pending_history_and_resets_lifecycle() {
             page: Ok(HistoryPage {
                 tag: fresh.tag,
                 events: vec![event("$old")],
-                next: None,
+                next: None, local: Vec::new(),
             }),
         })
         .unwrap();

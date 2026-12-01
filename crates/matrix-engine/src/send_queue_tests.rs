@@ -25,6 +25,8 @@ struct Relay {
 #[derive(Default)]
 struct RelayState {
     online: bool,
+    /// Every chunk the client sends waits this long before it goes on: a slow homeserver.
+    delay: Duration,
     open: Vec<std::net::TcpStream>,
 }
 impl Relay {
@@ -52,9 +54,17 @@ impl Relay {
                 let mut open = state.lock().unwrap();
                 open.open.extend(client.try_clone().into_iter().chain(server.try_clone()));
                 drop(open);
-                for (mut from, mut to) in [(client.try_clone().unwrap(), server.try_clone().unwrap()), (server, client)] {
+                for (up, (mut from, mut to)) in [(client.try_clone().unwrap(), server.try_clone().unwrap()), (server, client)].into_iter().enumerate() {
+                    let state = state.clone();
                     std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut from, &mut to);
+                        use std::io::{Read, Write};
+                        let mut chunk = [0u8; 16384];
+                        while let Ok(n) = from.read(&mut chunk) {
+                            let delay = state.lock().unwrap().delay;
+                            if n == 0 || (up == 0 && !delay.is_zero() && { std::thread::sleep(delay); false }) || to.write_all(&chunk[..n]).is_err() {
+                                break;
+                            }
+                        }
                         let _ = to.shutdown(std::net::Shutdown::Both);
                     });
                 }
@@ -70,6 +80,9 @@ impl Relay {
         let mut behind = config.clone();
         behind["url"] = self.url().into();
         behind
+    }
+    fn slow_down(&self, delay: Duration) {
+        self.state.lock().unwrap().delay = delay;
     }
     fn go_offline(&self) {
         let mut state = self.state.lock().unwrap();
@@ -276,6 +289,73 @@ fn disposable_location_not_confirmed_is_withdrawn_and_never_arrives() {
         let result = tokio::time::timeout(Duration::from_secs(30), results.recv()).await.expect("answer").expect("route open");
         assert!(matches!(result, OperationResult::LocationSent { result: Ok(()), .. }));
         assert_eq!(room_locations(&config, &room).await, [fix.body()]);
+    });
+    worker.shutdown().unwrap();
+}
+
+/// The row of a message shows in the room at once, while the server is still slow to answer: «in invio» first, then the server's
+/// copy replaces it, once. Times in ms per leg are printed (no content).
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_send_shows_a_local_echo_before_the_slow_server_answers() {
+    use crate::{history::HistoryRequest, sending::SendNotice};
+    let config = fixture();
+    let relay = Relay::start(&config);
+    let (mut worker, _events, room) = relayed_worker(&config, &relay);
+    let (mut sends, mut results) = worker.take_send_route().unwrap();
+    let (mut commands, mut pages) = worker.take_history_route().unwrap();
+    let scope = matrix_domain::RoomScope { account_id: AccountId::new(22), room_id: matrix_domain::RoomId::new(room.as_str()) };
+    let mut views = crate::ViewRequests::new();
+    runtime().block_on(async {
+        // The room is opened and its start reached while the server is still quick.
+        let mut read = async || {
+            let tag = views.start(scope.clone()).unwrap();
+            assert!(commands.send(HistoryRequest { tag, before: None, open: false }).await.is_ok());
+            tokio::time::timeout(Duration::from_secs(30), pages.recv()).await.expect("page in time").expect("history route open").page.expect("page")
+        };
+        read().await;
+        // The server sees the send three seconds late.
+        relay.slow_down(Duration::from_secs(3));
+        let body = "slow server hello";
+        let start = std::time::Instant::now();
+        assert!(sends.send(queued(&room, "slow-1", body)).await.is_ok());
+        let notice = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let crate::sending::SendEvent::Notice { notice, .. } = results.recv().await.expect("send route open") {
+                    break notice;
+                }
+            }
+        }).await.expect("queued notice before the server answers");
+        assert!(matches!(notice, SendNotice::Queued));
+        let queued_ms = start.elapsed().as_millis();
+        let page = read().await;
+        let echo_ms = start.elapsed().as_millis();
+        assert!(page.events.iter().all(|e| e.body != body), "the server has not answered: no server row yet");
+        assert_eq!(page.local.len(), 1, "the message is in the room's view as a local echo");
+        assert!(!page.local[0].failed && page.local[0].event.body == body && page.local[0].event.outgoing);
+        assert!(echo_ms < 1500, "the echo must not wait for the server: {echo_ms} ms");
+        let sent = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(result) = results.recv().await.expect("send route open").result() {
+                    break result;
+                }
+            }
+        }).await.expect("server answer");
+        let confirmed_ms = start.elapsed().as_millis();
+        assert!(sent.result.is_ok() && confirmed_ms >= 3000, "the slow server answered late: {confirmed_ms} ms");
+        relay.slow_down(Duration::ZERO);
+        // Once the server's copy is in the view the echo is gone: one row, not two.
+        let mut shown = 0;
+        for _ in 0..100 {
+            let page = read().await;
+            shown = page.events.iter().filter(|e| e.body == body).count() + page.local.len();
+            if page.local.is_empty() && shown == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(shown, 1, "exactly one row after the server's copy");
+        println!("send_timing queued_ms={queued_ms} local_echo_read_ms={echo_ms} server_confirmed_ms={confirmed_ms}");
     });
     worker.shutdown().unwrap();
 }

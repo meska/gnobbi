@@ -1305,6 +1305,8 @@ impl Session {
             // Outcomes show up as the message's own row once the live view refreshes (S5: no separate failure UI yet); an upload's card goes away.
             while let Ok(event) = rx.try_recv() {
                 use matrix_engine::sending::{SendEvent, SendNotice};
+                // Every word of the send queue (queued, sent, failed, retried) changes a row: read the room now, not at the next sync.
+                self.history.activity(match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
                 let done = match event {
                     SendEvent::Result(r) => {
                         // A file that did not go out says so: its card was the only sign of it.
@@ -1331,6 +1333,9 @@ impl Session {
             if let (Some(events), Some(messages)) = (events, &mut self.messages) {
                 if live { messages.refresh_server(events); } else { messages.prepend_server(events); }
                 changed = true;
+            }
+            if let (Some(local), Some(messages)) = (self.history.take_local(), &mut self.messages) {
+                changed |= messages.project_local(local);
             }
             if !live {
                 self.heights.restore_wait.0 = self.heights.restore_wait.0.saturating_add(1);

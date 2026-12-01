@@ -25,6 +25,8 @@ struct Entry {
     handle: SendHandle,
     /// The last attempt failed and was reported; the message waits for a retry.
     failed: bool,
+    /// When the engine took the request, for the timings in the log (no content).
+    accepted: std::time::Instant,
 }
 
 type Entries = Arc<Mutex<HashMap<OwnedTransactionId, Entry>>>;
@@ -90,7 +92,8 @@ impl Outbox {
 
     fn find(&self, id: &TransactionId) -> Option<(OwnedTransactionId, SendHandle)> {
         let entries = self.entries.lock().unwrap();
-        let (txn, entry) = entries.iter().find(|(_, e)| &e.id == id)?;
+        // The window knows a message by its own ID, or by the queue's once it shows the local echo.
+        let (txn, entry) = entries.iter().find(|(t, e)| &e.id == id || t.as_str() == id.as_str())?;
         Some((txn.clone(), entry.handle.clone()))
     }
 
@@ -100,6 +103,8 @@ impl Outbox {
         timelines: &crate::room_sync::Timelines,
         request: &SendRequest,
     ) -> Option<SendEvent> {
+        let accepted = std::time::Instant::now();
+        let mut echo = None;
         let outcome = async {
             let room = room_for(&self.client, self.account, request)?;
             if let Some(file) = &request.attachment {
@@ -115,14 +120,16 @@ impl Outbox {
             let timeline = timelines.get(&room).await.map_err(|_| SendError::Unavailable)?;
             let (txn, handle) = queue_text(&self.client, &room, &timeline, request).await?;
             self.entries.lock().unwrap().insert(
-                txn,
+                txn.clone(),
                 Entry {
                     room: room.room_id().to_owned(),
                     id: request.transaction_id.clone(),
                     handle,
                     failed: false,
+                    accepted,
                 },
             );
+            echo = Some((txn, timeline));
             Ok(None)
         }
         .await;
@@ -133,6 +140,14 @@ impl Outbox {
                 result,
             })
         };
+        if let Some((txn, timeline)) = echo {
+            // The Timeline applies the queue's local echo in its own task: «queued» is said once the room's view holds it.
+            while !timeline.items().await.iter().any(|i| i.as_event().and_then(|e| e.transaction_id()).is_some_and(|t| *t == txn)) && accepted.elapsed() < Duration::from_secs(2) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tracing::info!("send_timing step=local_echo_in_view ms={}", accepted.elapsed().as_millis());
+            return Some(notice(request.scope.clone(), request.transaction_id.clone(), SendNotice::Queued));
+        }
         match outcome {
             Ok(None) => None,
             Ok(Some(id)) => Some(result(Ok(id))),
@@ -161,7 +176,7 @@ impl Outbox {
                 let failed = send_error.is_some();
                 self.entries.lock().unwrap().insert(
                     echo.transaction_id,
-                    Entry { room: room.clone(), id: id.clone(), handle: send_handle, failed },
+                    Entry { room: room.clone(), id: id.clone(), handle: send_handle, failed, accepted: std::time::Instant::now() },
                 );
                 out.push(notice(self.scope(&room), id, SendNotice::Restored { body, failed }));
             }
@@ -176,6 +191,7 @@ impl Outbox {
         let (txn, event) = match update.update {
             U::SentEvent { transaction_id, event_id } => {
                 let entry = entries.remove(&transaction_id)?;
+                tracing::info!("send_timing step=server_confirmed ms={}", entry.accepted.elapsed().as_millis());
                 let result = SendResult {
                     scope: self.scope(&entry.room),
                     transaction_id: entry.id,

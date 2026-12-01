@@ -435,40 +435,7 @@ impl DemoHistory {
         let mut rows = events
             .into_iter()
             .filter(|event| seen.insert(TimelineId::Server(event.event_id.clone())))
-            .map(|event| DemoEvent {
-                forwarded: event.forwarded,
-                server_confirmed: true,
-                redacted: event.redacted,
-                annotation: String::new(),
-                reactions: event.reactions,
-                transaction_id: None,
-                id: ScopedTimelineId {
-                    scope: self.scope.clone(),
-                    id: TimelineId::Server(event.event_id),
-                },
-                text: crate::row_text::engine_placeholder(&event.body).to_owned(),
-                outgoing: event.outgoing,
-                time: crate::time_fmt::clock_time(event.timestamp_ms),
-                send_state: None,
-                sender: (!event.outgoing).then_some(event.sender),
-                timestamp_ms: event.timestamp_ms,
-                styles: event.styles,
-                mentions: event.mentions,
-                highlighted: event.highlighted,
-                thread: event.thread,
-                thread_root: event.thread_root,
-                reply_to: event.reply_to,
-                status: event.status,
-                status_row: event.status_row,
-                utd: event.utd,
-                attachment_name: event.attachment_name,
-                attachment_size: event.attachment_size,
-                media: event.media,
-                video: event.video.map(video_facts),
-                audio: event.audio,
-                poll: event.poll,
-                location: event.location,
-            })
+            .map(|event| server_row(&self.scope, event))
             .collect::<Vec<_>>();
         let count = rows
             .iter()
@@ -621,6 +588,35 @@ impl DemoHistory {
             }
         }
         self.sweep_hidden();
+    }
+
+    /// The messages the engine still holds as local echoes (the send queue's, newest read of the room): each is a row now, «in invio»
+    /// or failed, keyed by the queue's transaction ID. A row of an earlier read the engine no longer lists has been answered by the
+    /// server (its own row came with the page) or withdrawn: it goes, so the message is on screen once. True when the rows changed.
+    pub fn project_local(&mut self, local: Vec<matrix_engine::history::LocalEcho>) -> bool {
+        let now = now_ms();
+        let before = self.events.len();
+        self.events.retain(|e| {
+            !matches!(e.id.id, TimelineId::Pending(_)) || e.transaction_id.as_ref().is_none_or(|t| local.iter().any(|l| &l.transaction_id == t))
+        });
+        let mut changed = self.events.len() != before;
+        for echo in local {
+            let state = Some(if echo.failed { DemoSendState::Failed } else { DemoSendState::Pending });
+            if let Some(row) = self.events.iter_mut().find(|e| e.transaction_id.as_ref() == Some(&echo.transaction_id)) {
+                changed |= std::mem::replace(&mut row.send_state, state) != state;
+                continue;
+            }
+            let mut row = server_row(&self.scope, echo.event);
+            row.id.id = TimelineId::Pending(echo.transaction_id.clone());
+            row.transaction_id = Some(echo.transaction_id);
+            row.server_confirmed = false;
+            row.send_state = state;
+            row.timestamp_ms = now;
+            row.time = crate::time_fmt::clock_time(now);
+            self.events.push(row);
+            changed = true;
+        }
+        changed
     }
 
     /// Reconcile outgoing rows by transaction/event ID, never by message text.
@@ -802,6 +798,44 @@ fn same_sender(prev: &DemoEvent, event: &DemoEvent) -> bool {
     !prev.status
         && (prev.sender.as_ref().is_some_and(|p| event.sender.as_ref().is_some_and(|s| p.id == s.id))
             || (prev.outgoing && event.outgoing))
+}
+
+/// The row of a message the server has an ID for.
+fn server_row(scope: &RoomScope, event: matrix_engine::history::HistoryEvent) -> DemoEvent {
+    DemoEvent {
+        forwarded: event.forwarded,
+        server_confirmed: true,
+        redacted: event.redacted,
+        annotation: String::new(),
+        reactions: event.reactions,
+        transaction_id: None,
+        id: ScopedTimelineId {
+            scope: scope.clone(),
+            id: TimelineId::Server(event.event_id),
+        },
+        text: crate::row_text::engine_placeholder(&event.body).to_owned(),
+        outgoing: event.outgoing,
+        time: crate::time_fmt::clock_time(event.timestamp_ms),
+        send_state: None,
+        sender: (!event.outgoing).then_some(event.sender),
+        timestamp_ms: event.timestamp_ms,
+        styles: event.styles,
+        mentions: event.mentions,
+        highlighted: event.highlighted,
+        thread: event.thread,
+        thread_root: event.thread_root,
+        reply_to: event.reply_to,
+        status: event.status,
+        status_row: event.status_row,
+        utd: event.utd,
+        attachment_name: event.attachment_name,
+        attachment_size: event.attachment_size,
+        media: event.media,
+        video: event.video.map(video_facts),
+        audio: event.audio,
+        poll: event.poll,
+        location: event.location,
+    }
 }
 
 impl DemoHistory {

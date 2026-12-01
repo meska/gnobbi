@@ -2302,6 +2302,8 @@ pub(crate) struct Loaded {
     pub(crate) rows: Vec<crate::history::HistoryEvent>,
     pub(crate) reactions: Vec<crate::history::ReactionCount>,
     pub(crate) at_start: bool,
+    /// Own messages the server has no ID for yet (queued, being sent, or failed), oldest first.
+    pub(crate) local: Vec<crate::history::LocalEcho>,
 }
 
 async fn thread_info(
@@ -2375,11 +2377,12 @@ async fn reactions_of(
 /// Translate the items. Never downloads: media rows keep only the sources of the event.
 pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<matrix_sdk_ui::timeline::Timeline>) -> Loaded {
     use crate::history::{HistoryEvent, ReactionCount};
-    use matrix_sdk_ui::timeline::{MsgLikeKind, VirtualTimelineItem};
+    use matrix_sdk_ui::timeline::{EventSendState, MsgLikeKind, VirtualTimelineItem};
     let mut out = Loaded {
         rows: Vec::new(),
         reactions: Vec::new(),
         at_start: false,
+        local: Vec::new(),
     };
     let items = timeline.items().await;
     let mut names = std::collections::HashMap::new();
@@ -2390,11 +2393,13 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         if let Some(VirtualTimelineItem::TimelineStart) = item.as_virtual() {
             out.at_start = true;
         }
-        // Local echoes have no event ID yet (skipped below): the send path owns them.
         let Some(event) = item.as_event() else {
             continue;
         };
-        let Some(id) = event.event_id() else {
+        // A local echo the server has not answered yet has no event ID: it is shown now under the queue's transaction ID.
+        let unsent = event.event_id().is_none().then(|| event.transaction_id().map(ToOwned::to_owned)).flatten();
+        let placeholder = unsent.as_ref().and_then(|txn| matrix_sdk::ruma::EventId::parse(format!("${txn}")).ok());
+        let Some(id) = event.event_id().or(placeholder.as_deref()) else {
             continue;
         };
         let Some(content) = event.content().as_msglike() else {
@@ -2499,7 +2504,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
                 }),
         );
         let reactions = reactions_of(room, content, &mut names).await;
-        out.rows.push(HistoryEvent {
+        let row = HistoryEvent {
             event_id: matrix_domain::EventId::new(id.as_str()),
             body,
             outgoing: event.is_own(),
@@ -2526,7 +2531,15 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             poll,
             forwarded,
             location,
-        });
+        };
+        match unsent {
+            Some(txn) => out.local.push(crate::history::LocalEcho {
+                transaction_id: matrix_domain::TransactionId::new(txn.as_str()),
+                failed: matches!(event.send_state(), Some(EventSendState::SendingFailed { .. })),
+                event: row,
+            }),
+            None => out.rows.push(row),
+        }
     }
     out
 }
@@ -2989,6 +3002,7 @@ async fn saved_page(
         tag,
         events: now.rows,
         next,
+        local: now.local,
     })
 }
 
@@ -3021,6 +3035,7 @@ pub(crate) async fn open_page(
             tag,
             events: now.rows,
             next,
+        local: now.local,
         },
         now.reactions,
     ))
@@ -3355,6 +3370,7 @@ async fn load_history(
     let timeline = timelines.get(&room).await?;
     let (mut now, step) = fill(&room, &timeline, PAGE, None).await;
     step?;
+    let newest = before.is_none();
     if let Some(anchor) = before {
         let at = |rows: &[crate::history::HistoryEvent]| {
             rows.iter().position(|e| e.event_id.as_str() == anchor)
@@ -3376,7 +3392,9 @@ async fn load_history(
     crate::threads::annotate_unread(timelines, &room, &mut events).await;
     // Rows left over older than this page still count as "more" even at the start.
     let next = cursor(&events, now.at_start && from == 0);
-    Ok(HistoryPage { tag, events, next })
+    // Only the newest page ends at the room's tail, where the unsent messages sit.
+    let local = if newest { std::mem::take(&mut now.local) } else { Vec::new() };
+    Ok(HistoryPage { tag, events, next, local })
 }
 
 /// Saved events of a room oldest first, and whether a hole sits after some saved messages.

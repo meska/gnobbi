@@ -231,6 +231,8 @@ pub struct SendResult {
 
 /// What the send queue reports besides a final result. Bodies are private: no Debug.
 pub enum SendNotice {
+    /// The message is in the send queue and in the room's Timeline as a local echo: the window can show it now.
+    Queued,
     /// A message an earlier run left in the queue (it restarts by itself unless `failed`).
     Restored { body: String, failed: bool },
     /// Sending was tried again.

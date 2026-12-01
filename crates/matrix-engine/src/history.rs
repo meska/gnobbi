@@ -473,6 +473,17 @@ pub struct HistoryPage {
     /// Chronological order, oldest first. No body/ID/cursor Debug or logging.
     pub events: Vec<HistoryEvent>,
     pub next: Option<String>,
+    /// The messages of this account the server has not accepted yet (the Timeline's local echoes), oldest first. Only the newest page of the room carries them.
+    pub local: Vec<LocalEcho>,
+}
+
+/// A message on its way out: it is shown at once, with the send queue's transaction ID, until the server's copy replaces it.
+/// `event.event_id` is a placeholder (the server has no ID for it yet): never look it up.
+pub struct LocalEcho {
+    pub transaction_id: matrix_domain::TransactionId,
+    /// The queue gave up for now: the row says so and waits for a retry.
+    pub failed: bool,
+    pub event: HistoryEvent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

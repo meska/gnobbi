@@ -284,6 +284,7 @@ async fn next_notice(
             if let crate::sending::SendEvent::Notice { transaction_id, notice, .. } =
                 results.recv().await.expect("send route open")
                 && transaction_id.as_str() == id
+                && !matches!(notice, crate::sending::SendNotice::Queued)
             {
                 return notice;
             }

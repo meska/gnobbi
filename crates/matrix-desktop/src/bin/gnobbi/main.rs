@@ -1157,9 +1157,10 @@ impl App {
                 ctx.input_mut(|i| i.events.push(egui::Event::WindowFocused(true)));
                 ctx.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
             }
-            // GNOBBI_EGUI_SEND=<text>: sends it once into the open room (disposable servers only).
+            // GNOBBI_EGUI_SEND=<text>: sends it once into the open room (disposable servers only); GNOBBI_EGUI_SEND_AFTER=<secs>: not before that long after the start.
             if !self.hook_sent
                 && in_room
+                && matrix_desktop::hooks::var("GNOBBI_EGUI_SEND_AFTER").ok().and_then(|n| n.parse::<u64>().ok()).is_none_or(|n| self.shot.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs() >= n))
                 && s.messages.as_ref().is_some_and(|m| !m.events().is_empty())
                 && (matrix_desktop::hooks::var_os("GNOBBI_EGUI_ATTACH").is_none() || s.attachment.is_some()) // the files are read in the background: wait for the card
                 && let Ok(text) = matrix_desktop::hooks::var("GNOBBI_EGUI_SEND")

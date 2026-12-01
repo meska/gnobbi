@@ -62,6 +62,8 @@ pub struct HistorySession {
     live_before: Option<String>,
     live_rows: Vec<HistoryEvent>,
     live_cursors: HashSet<String>,
+    /// The unsent messages of the newest read, until the window takes them (`take_local`).
+    local: Option<Vec<matrix_engine::history::LocalEcho>>,
 }
 impl Default for HistorySession {
     fn default() -> Self {
@@ -88,6 +90,7 @@ impl HistorySession {
             live_before: None,
             live_rows: Vec::new(),
             live_cursors: HashSet::new(),
+            local: None,
         }
     }
     /// None cancels on removal of the selected room. Same-room sync is a no-op.
@@ -104,6 +107,7 @@ impl HistorySession {
         self.live_before = None;
         self.live_rows.clear();
         self.live_cursors.clear();
+        self.local = None;
         self.pagination_tag = None;
         self.scope = scope.clone();
         self.next = None;
@@ -127,6 +131,10 @@ impl HistorySession {
             Ok(page) if self.views.accepts(&page.tag) => {
                 // An empty projection has no cursor even when the SDK has not reached the start.
                 self.confirmed_start = page.next.is_none() && !page.events.is_empty();
+                // An older page lists none: only the room's opening can carry some (a message left in the queue).
+                if !page.local.is_empty() {
+                    self.local = Some(page.local);
+                }
                 self.next = page.next;
                 self.status = if self.next.is_some() {
                     HistoryStatus::More
@@ -216,6 +224,10 @@ impl HistorySession {
             }
         };
         self.live_views.cancel();
+        // Only the read of the newest page lists the unsent messages (a later one steps back through older rows).
+        if self.live_before.is_none() {
+            self.local = Some(page.local);
+        }
         // Stop at the newest loaded ID: older unseen rows belong to pagination, not append.
         let overlap = page
             .events
@@ -268,6 +280,11 @@ impl HistorySession {
             self.settle = Some(std::time::Instant::now() + SETTLE);
         }
         Some(published)
+    }
+
+    /// The unsent messages the last page of the room's tail listed (empty: none), once.
+    pub fn take_local(&mut self) -> Option<Vec<matrix_engine::history::LocalEcho>> {
+        self.local.take()
     }
 
     pub fn status(&self) -> HistoryStatus {
