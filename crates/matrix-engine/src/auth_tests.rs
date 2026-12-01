@@ -23,6 +23,7 @@ include!("profile_edit_tests.rs");
 include!("member_names_tests.rs");
 include!("join_live_tests.rs");
 include!("recovery_tests.rs");
+include!("identity_reset_tests.rs");
 include!("media_tests.rs");
 include!("media_cache_tests.rs");
 include!("avatar_account_tests.rs");

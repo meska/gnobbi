@@ -518,6 +518,8 @@ pub(crate) async fn run_service(
     let mut active: Option<VerificationFlow> = None;
     let mut previous = None;
     let mut identity: Option<crate::identity_reset::IdentityReset> = None;
+    // Commands that arrived while an identity reset was being confirmed.
+    let mut backlog = std::collections::VecDeque::new();
     // Concurrent requests refused locally whose cancel did not reach the peer yet: re-sent, never reopened.
     let mut unsent_rejects: Vec<(VerificationFlow, u32)> = Vec::new();
     // Requests from other people/devices: the SDK stores them, the handlers only tell us which one.
@@ -547,7 +549,7 @@ pub(crate) async fn run_service(
     let mut profile_ticks = tokio::time::interval(PROFILE_REFRESH);
     loop {
         let result = tokio::select! {
-            command = commands.recv() => {
+            command = async { match backlog.pop_front() { Some(command) => Some(command), None => commands.recv().await } } => {
                 let Some(command) = command else { break; };
                 match command {
                     VerificationCommand::List { account_id: requested } if requested == account_id => {
@@ -712,15 +714,19 @@ pub(crate) async fn run_service(
                             Some(reset) => {
                                 let confirm = reset.confirm(password);
                                 tokio::pin!(confirm);
-                                // shortcut: other commands are dropped while the OAuth approval is awaited (up to 2 min); the UI sends none then.
+                                // Other commands wait in `backlog` and are served after the confirmation; a closed channel cancels once.
+                                let mut closed = false;
                                 loop {
                                     tokio::select! {
                                         done = &mut confirm => break done,
-                                        next = commands.recv() => {
-                                            if matches!(next, None | Some(VerificationCommand::CancelIdentityReset { .. })) {
+                                        next = commands.recv(), if !closed => match next {
+                                            Some(VerificationCommand::CancelIdentityReset { .. }) => reset.cancel().await,
+                                            Some(other) => backlog.push_back(other),
+                                            None => {
+                                                closed = true;
                                                 reset.cancel().await;
                                             }
-                                        }
+                                        },
                                     }
                                 }
                             }
@@ -738,7 +744,7 @@ pub(crate) async fn run_service(
                     }
                     VerificationCommand::CancelIdentityReset { account_id: requested } if requested == account_id => {
                         if let Some(reset) = identity.take() {
-                            reset.cancel().await;
+                            reset.abandon().await;
                         }
                         Ok(())
                     }

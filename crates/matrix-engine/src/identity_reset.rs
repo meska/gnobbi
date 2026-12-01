@@ -5,6 +5,7 @@ use matrix_sdk::{
     encryption::{CrossSigningResetAuthType, CrossSigningResetHandle},
     ruma::api::client::uiaa::{self, AuthData, AuthType, MatrixUserIdentifier, UserIdentifier},
 };
+use matrix_sdk_crypto::types::{MasterPubkey, SecretsBundle};
 use std::{sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
 /// What the user must do next. Shown by the UI between `start_identity_reset` and `confirm`.
@@ -23,7 +24,7 @@ pub enum ResetError {
     WrongPassword,
     /// `confirm(None)` on a password flow or `confirm(Some)` on an OAuth one.
     WrongCredential,
-    /// `cancel` was called. Nothing changed on the server.
+    /// `cancel` was called and the server never accepted the reset: the old identity is back.
     Cancelled,
     /// The server offers no flow this client can complete (or no cross-signing API).
     Unsupported,
@@ -70,6 +71,34 @@ pub struct IdentityReset {
     handle: CrossSigningResetHandle,
     auth: ResetAuth,
     cancelled: AtomicBool,
+    /// The server's master key before the reset: the fact that tells «accepted» from «not accepted».
+    before: Option<MasterPubkey>,
+    /// This device's secrets before `reset_cross_signing` replaced them locally; put back unless the server accepts.
+    saved: std::sync::Mutex<Option<SecretsBundle>>,
+}
+
+/// The master key the server holds for us now (`/keys/query`).
+async fn server_master(client: &matrix_sdk::Client) -> Result<Option<MasterPubkey>, ResetError> {
+    let user = client.user_id().ok_or(ResetError::LoggedOut)?;
+    let identity = client.encryption().request_user_identity(user).await.map_err(|e| classify(&e))?;
+    Ok(identity.map(|i| i.master_key().clone()))
+}
+
+/// The private keys are saved the moment `reset_cross_signing` runs, before the server agreed: a reset that
+/// does not go through must give the old ones back. `None`: this device had no cross-signing keys to lose.
+async fn save_secrets(client: &matrix_sdk::Client) -> Result<Option<SecretsBundle>, ResetError> {
+    use matrix_sdk_crypto::store::SecretsBundleExportError::Store;
+    match client.encryption().export_secrets_bundle().await {
+        Ok(bundle) => Ok(Some(bundle)),
+        Err(Store(_)) => Err(ResetError::Failed),
+        Err(_) => Ok(None),
+    }
+}
+
+async fn restore_secrets(client: &matrix_sdk::Client, bundle: SecretsBundle) {
+    if client.encryption().import_secrets_bundle(&bundle).await.is_err() {
+        tracing::warn!("identity_reset: old secrets not restored");
+    }
 }
 
 impl IdentityReset {
@@ -77,10 +106,24 @@ impl IdentityReset {
         &self.auth
     }
 
-    /// Callable while `confirm` waits (OAuth): `confirm` then returns `Cancelled`.
+    /// Callable while `confirm` waits (OAuth): `confirm` then returns `Cancelled` (or finishes, if the server had
+    /// already accepted the reset) and puts the old secrets back itself.
     pub async fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.handle.cancel().await;
+    }
+
+    /// Give up while no `confirm` runs: cancel and put the old secrets back.
+    pub async fn abandon(&self) {
+        self.cancel().await;
+        self.restore().await;
+    }
+
+    async fn restore(&self) {
+        let saved = self.saved.lock().ok().and_then(|mut s| s.take());
+        if let Some(bundle) = saved {
+            restore_secrets(&self.client, bundle).await;
+        }
     }
 
     /// Finish the reset, then make a new backup and recovery key. `ResetError::WrongPassword` leaves the
@@ -102,11 +145,29 @@ impl IdentityReset {
         };
         // The SDK polls for at most 2 minutes; this is only a backstop.
         let done = tokio::time::timeout(Duration::from_secs(130), self.handle.auth(data)).await;
-        if self.cancelled.load(Ordering::SeqCst) {
-            return Err(ResetError::Cancelled);
+        let done = done.map_err(|_| ResetError::Deadline).and_then(|r| r.map_err(|e| classify(&e)));
+        if done == Err(ResetError::WrongPassword) {
+            return Err(ResetError::WrongPassword);
         }
-        done.map_err(|_| ResetError::Deadline)?.map_err(|e| classify(&e))?;
-        new_backup_and_key(&self.client).await
+        // `auth` returns Ok both for «cancelled» and for «the PUT went through», and an error can come after the
+        // PUT: whether the identity changed is read from the server, not from the flag or the error.
+        let cancelled = self.cancelled.load(Ordering::SeqCst);
+        if (done.is_ok() && !cancelled) || server_master(&self.client).await.is_ok_and(|m| m != self.before) {
+            drop(self.saved.lock().ok().and_then(|mut s| s.take()));
+            return new_backup_and_key(&self.client).await;
+        }
+        self.restore().await;
+        Err(if cancelled { ResetError::Cancelled } else { done.err().unwrap_or(ResetError::Failed) })
+    }
+}
+
+impl Drop for IdentityReset {
+    /// The flow was dropped (service closed, a new start) without an outcome: the old secrets go back.
+    fn drop(&mut self) {
+        if let (Some(bundle), Ok(handle)) = (self.saved.get_mut().ok().and_then(Option::take), tokio::runtime::Handle::try_current()) {
+            let client = self.client.clone();
+            handle.spawn(async move { restore_secrets(&client, bundle).await });
+        }
     }
 }
 
@@ -115,9 +176,9 @@ async fn new_backup_and_key(client: &matrix_sdk::Client) -> Result<RecoverySecre
     let enc = client.encryption();
     tokio::time::timeout(Duration::from_secs(60), async {
         enc.backups().disable_and_delete().await.map_err(|_| ResetError::RecoveryNotCreated)?;
+        // No `wait_for_backups_to_upload`: the key is the same without it, and on a big account the wait outlasts the timeout and loses it.
         enc.recovery()
             .enable()
-            .wait_for_backups_to_upload()
             .await
             .map(|k| RecoverySecret(zeroize::Zeroizing::new(k)))
             .map_err(|_| ResetError::RecoveryNotCreated)
@@ -127,19 +188,41 @@ async fn new_backup_and_key(client: &matrix_sdk::Client) -> Result<RecoverySecre
 }
 
 impl crate::auth::AccountSession {
-    /// Replace the cross-signing identity. Nothing is deleted until the server accepted the new keys.
+    /// Replace the cross-signing identity. The SDK replaces the private keys on this device at once; the old ones
+    /// are saved first and come back unless the server accepts the new ones.
     pub async fn start_identity_reset(&self) -> Result<ResetStart, ResetError> {
         let client = self.client.clone().ok_or(ResetError::LoggedOut)?;
-        let handle = tokio::time::timeout(Duration::from_secs(60), client.encryption().reset_cross_signing())
+        let before = server_master(&client).await?;
+        let saved = save_secrets(&client).await?;
+        let started = tokio::time::timeout(Duration::from_secs(60), client.encryption().reset_cross_signing())
             .await
-            .map_err(|_| ResetError::Deadline)?
-            .map_err(|e| classify(&e))?;
-        match handle {
-            None => new_backup_and_key(&client).await.map(ResetStart::Done),
-            Some(handle) => {
-                let auth = auth_kind(handle.auth_type()).ok_or(ResetError::Unsupported)?;
-                Ok(ResetStart::Pending(Box::new(IdentityReset { client, handle, auth, cancelled: AtomicBool::new(false) })))
+            .map_err(|_| ResetError::Deadline)
+            .and_then(|r| r.map_err(|e| classify(&e)));
+        let restore = |client: matrix_sdk::Client, saved: Option<SecretsBundle>| async move {
+            if let Some(bundle) = saved {
+                restore_secrets(&client, bundle).await;
             }
+        };
+        match started {
+            Err(e) => {
+                restore(client, saved).await;
+                Err(e)
+            }
+            Ok(None) => new_backup_and_key(&client).await.map(ResetStart::Done),
+            Ok(Some(handle)) => match auth_kind(handle.auth_type()) {
+                None => {
+                    restore(client, saved).await;
+                    Err(ResetError::Unsupported)
+                }
+                Some(auth) => Ok(ResetStart::Pending(Box::new(IdentityReset {
+                    client,
+                    handle,
+                    auth,
+                    cancelled: AtomicBool::new(false),
+                    before,
+                    saved: std::sync::Mutex::new(saved),
+                }))),
+            },
         }
     }
 }
