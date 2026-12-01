@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ['v*.*.0']
+    tags: ['v*.*.*']
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
@@ -274,7 +274,7 @@ jobs:
         run: |
           cd assets && sha256sum ./* > SHA256SUMS && cat SHA256SUMS && cd ..
           tag="v${{ needs.version.outputs.version }}"
-          prev="$(git tag --list 'v*.*.0' --sort=-v:refname | grep -vxF "$tag" | head -1 || true)"
+          prev="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -vxF "$tag" | head -1 || true)"
           range="${prev:+$prev..}$GITHUB_SHA"
           git log --no-merges --format='- %s (%h)' "$range" > all.txt
           {

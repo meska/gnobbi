@@ -2,7 +2,7 @@ name: ci
 on:
   push:
     branches: ['ci/**']
-    tags: ['v*.*.0']
+    tags: ['v*.*.*']
   pull_request:
 concurrency:
   group: ci-${{ gitea.ref }}
