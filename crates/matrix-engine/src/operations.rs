@@ -484,6 +484,8 @@ pub enum OperationCommand {
     MarkKnocksSeen { scope: RoomScope, user_ids: Vec<String> },
     /// Sticker packs usable in `scope` (account packs + the room's own); answered with `OperationResult::StickerPacks`.
     StickerPacks { scope: RoomScope },
+    /// Packs in the room's state that the account has not enabled; answered with `OperationResult::RoomPacks`.
+    RoomPacks { scope: RoomScope },
     /// Send an `m.sticker` with the pack's plain `url`; answered with `OperationResult::StickerSent`.
     SendSticker { scope: RoomScope, sticker: crate::stickers::Sticker },
     /// Send an `m.location` (the SDK's `send_location`); answered with `OperationResult::LocationSent`.
@@ -528,6 +530,10 @@ pub enum TagEdit {
 }
 pub enum OperationResult {
     StickerPacks {
+        scope: RoomScope,
+        result: Result<Vec<crate::stickers::StickerPack>, OperationError>,
+    },
+    RoomPacks {
         scope: RoomScope,
         result: Result<Vec<crate::stickers::StickerPack>, OperationError>,
     },

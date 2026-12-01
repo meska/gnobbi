@@ -658,6 +658,39 @@ mod sdk {
         }
     }
 
+    /// The packs in a room's full state that the account has not enabled yet: valid, sticker usage, in state order.
+    pub fn not_enabled(room: &str, state: &[Value], enabled: &[(String, String)]) -> Vec<StickerPack> {
+        state
+            .iter()
+            .filter(|e| e["type"] == PACK)
+            .filter_map(|e| {
+                let key = e["state_key"].as_str()?;
+                if enabled.iter().any(|(r, k)| r == room && k == key) {
+                    return None;
+                }
+                parse_pack(&format!("{room}/{key}"), "", &e["content"], false, false)
+            })
+            .collect()
+    }
+
+    /// Packs of `scope`'s room (encrypted or not: pack state is never encrypted) that the account has not enabled; one state read.
+    pub async fn room_packs(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &matrix_domain::RoomScope) -> Result<Vec<StickerPack>, OperationError> {
+        if scope.account_id != account {
+            return Err(OperationError::WrongScope);
+        }
+        let id = OwnedRoomId::try_from(scope.room_id.as_str()).map_err(|_| OperationError::WrongScope)?;
+        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
+        let events: Vec<Value> = state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect();
+        let enabled = enabled_pairs(&read_rooms(client).await?);
+        let mut packs = not_enabled(id.as_str(), &events, &enabled);
+        for p in &mut packs {
+            if p.name.is_empty() {
+                p.name = p.id.rsplit('/').next().unwrap_or_default().to_owned();
+            }
+        }
+        Ok(packs)
+    }
+
     /// Packs enabled by the account (`m.image_pack.rooms`) plus those of the room itself, in that order, no duplicates.
     pub async fn packs(
         client: &matrix_sdk::Client,
@@ -724,6 +757,22 @@ mod sdk {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn room_packs_offer_only_valid_sticker_packs_not_yet_enabled() {
+            let img = json!({"a": {"url": "mxc://s/a"}});
+            let ev = |key: &str, content: Value| json!({"type": PACK, "state_key": key, "content": content});
+            let state = vec![
+                ev("on", json!({"images": img})),
+                ev("new", json!({"pack": {"display_name": "GIF"}, "images": img})),
+                ev("emoji", json!({"pack": {"usage": ["emoticon"]}, "images": img})),
+                ev("gone", json!({})),
+                json!({"type": "m.room.name", "state_key": "", "content": {"name": "x"}}),
+            ];
+            let enabled = vec![("!r:s".to_owned(), "on".to_owned()), ("!other:s".to_owned(), "new".to_owned())];
+            let out = not_enabled("!r:s", &state, &enabled);
+            assert_eq!(out.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.stickers.len())).collect::<Vec<_>>(), [("!r:s/new", "GIF", 1)]);
+        }
 
         /// Frames of noise do not compress: 30 frames of 480x360 weigh several MB.
         fn noise_gif() -> Vec<u8> {
@@ -994,6 +1043,6 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, edit, hidden_library, packs, send};
+pub(crate) use sdk::{EditQueue, edit, hidden_library, packs, room_packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;

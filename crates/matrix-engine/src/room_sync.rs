@@ -1065,6 +1065,10 @@ impl RoomListWorker {
                                     let result = crate::stickers::packs(&operation_client, account, &scope).await;
                                     OperationResult::StickerPacks { scope, result }
                                 }
+                                OperationCommand::RoomPacks { scope } => {
+                                    let result = crate::stickers::room_packs(&operation_client, account, &scope).await;
+                                    OperationResult::RoomPacks { scope, result }
+                                }
                                 OperationCommand::SendSticker { scope, sticker } => {
                                     let result = crate::stickers::send(&operation_client, account, &scope, &sticker).await;
                                     OperationResult::StickerSent { scope, result }

@@ -2044,6 +2044,7 @@ impl App {
                 for u in s.room_uploads() {
                     if ui.push_id(("upload", u.id.as_str()), |ui| media_cards::upload_card(ui, &u.name, u.sent, u.total, t)).inner { stop = Some(u.id.clone()); }
                 }
+                if let Some(scope) = s.stickers.scope.clone() { stickers::room_packs_box(ui, &mut s.stickers, &scope); }
                 to_send = composer::show(ui, "", &mut s.draft, mode, s.attachment.as_mut(), &mut cancel, &mut attach_acts, &mut open_poll, &mut picked_files, &mut pasted_image, recording, &mut voice_act, &members, &mut s.mentions, Some((&mut s.stickers, &s.avatars)), t);
                 if let Some(id) = stop { s.cancel_upload(&id); } // after the composer: `members` borrows the session until then
                 if let Some(image) = pasted_image {

@@ -103,6 +103,7 @@ banner	Reply	Risposta
 	No messages yet	Ancora nessun messaggio
 	image	immagine
 	video	video
+@plural	{n} image	{n} immagine|{n} immagini
 @plural	{n} reply	{n} risposta|{n} risposte
 
 # info
@@ -213,6 +214,8 @@ banner	Reply	Risposta
 	Create pack	Crea pacchetto
 	Room address	Indirizzo della stanza
 	Import packs from room	Importa i pacchetti della stanza
+	Add pack	Aggiungi pack
+	Packs not loaded	Pack non caricati
 	Stickers not saved	Sticker non salvati
 	File too large for a sticker	File troppo grande per uno sticker
 	This file cannot be a sticker	Questo file non può essere uno sticker

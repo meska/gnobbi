@@ -365,3 +365,38 @@ fn disposable_library_left_in_the_same_session_is_replaced_by_a_new_one() {
         assert!(now.len() == 2 && now.iter().any(|r| *r != first[0]), "{first:?} -> {now:?}");
     });
 }
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_room_packs_are_offered_until_one_is_enabled_in_plain_and_encrypted_rooms() {
+    use crate::stickers::{PackEdit, edit, packs, room_packs};
+    runtime().block_on(async {
+        let config = fixture();
+        room_request(&config, "alice", reqwest::Method::PUT, "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms", serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 310).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let image = |n: &str| serde_json::json!({"url": format!("mxc://matrix-desktop.test/{n}"), "body": n});
+        let pack = |name: &str| serde_json::json!({"images": {"a": image("rpA"), "b": image("rpB")}, "pack": {"display_name": name}});
+        let encryption = serde_json::json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+        for (name, encrypted) in [("roompacks-plain", false), ("roompacks-enc", true)] {
+            let mut state = vec![
+                serde_json::json!({"type": "m.room.image_pack", "state_key": "one", "content": pack("Uno")}),
+                serde_json::json!({"type": "m.room.image_pack", "state_key": "two", "content": pack("Due")}),
+            ];
+            if encrypted { state.push(encryption.clone()); }
+            let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": name, "visibility": "private", "initial_state": state})).await;
+            let id = made["room_id"].as_str().unwrap().to_owned();
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&id) };
+            let names = |l: &[crate::stickers::StickerPack]| l.iter().map(|p| (p.name.clone(), p.stickers.len())).collect::<Vec<_>>();
+            assert_eq!(names(&room_packs(&client, account, &scope).await.unwrap()), [("Uno".to_owned(), 2), ("Due".to_owned(), 2)], "{name}");
+            edit(&client, PackEdit::Enable { pack: format!("{id}/one"), on: true }).await.expect("enabled");
+            assert_eq!(names(&room_packs(&client, account, &scope).await.unwrap()), [("Due".to_owned(), 2)], "{name}: only the chosen pack left the offer");
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            assert!(packs(&client, account, &scope).await.unwrap().iter().any(|p| p.id == format!("{id}/one") && p.enabled), "{name}: enabled pack is in the panel");
+            edit(&client, PackEdit::Enable { pack: format!("{id}/one"), on: false }).await.expect("disabled");
+        }
+        eprintln!("ROOMPACKS ok");
+    });
+}

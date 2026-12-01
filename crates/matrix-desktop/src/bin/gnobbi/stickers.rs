@@ -176,6 +176,9 @@ pub struct Panel {
     pub packs: Option<Result<Vec<StickerPack>, ()>>,
     pub scope: Option<matrix_domain::RoomScope>,
     pub fetched: Option<std::time::Instant>,
+    /// Rooms whose state was already read for unenabled packs (once per session) and what it held.
+    pub room_packs: std::collections::HashMap<matrix_domain::RoomScope, Result<Vec<StickerPack>, ()>>,
+    pub room_packs_asked: std::collections::HashSet<matrix_domain::RoomScope>,
     pub local: Local,
     section: Option<Section>,
     query: String,
@@ -220,7 +223,17 @@ impl Panel {
         self.fetched = None;
         if let Err(e) = result {
             self.error = Some(i18n::t(edit_error_line(*e)));
+            // The pack left the box when asked: read the rooms again so a failed one comes back.
+            (self.room_packs, self.room_packs_asked) = Default::default();
         }
+    }
+
+    /// «Add pack» on a pack of the open room's box: only this one is enabled, and it leaves the box.
+    fn add_room_pack(&mut self, scope: &matrix_domain::RoomScope, id: &str) {
+        if let Some(Ok(list)) = self.room_packs.get_mut(scope) {
+            list.retain(|p| p.id != id);
+        }
+        self.edit(PackEdit::Enable { pack: id.to_owned(), on: true });
     }
 
     /// Opens the editor on an encoded picture (a file, a pasted or inserted image). The decoding, shrinking and
@@ -267,8 +280,37 @@ impl Panel {
 
 /// Every picture the tab and the window show (fetched like avatars).
 pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
-    let packs = panel.loaded().iter();
+    let room = panel.room_packs.values().filter_map(|r| r.as_ref().ok()).flatten();
+    let packs = panel.loaded().iter().chain(room);
     packs.clone().filter_map(|p| p.avatar.as_deref()).chain(packs.flat_map(|p| &p.stickers).chain(&panel.local.recent).chain(&panel.local.favourites).map(|s| s.url.as_str()))
+}
+
+/// The unenabled packs of the open room, above the composer; nothing when there are none.
+pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domain::RoomScope) {
+    let mut add = None;
+    match panel.room_packs.get(scope) {
+        Some(Ok(list)) if !list.is_empty() => {
+            ui.add_space(4.);
+            for p in list {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.);
+                    ui.label(RichText::new(&p.name).strong());
+                    ui.label(RichText::new(i18n::plural(p.stickers.len() as u64, "{n} image", "{n} images")).color(ui.visuals().weak_text_color()));
+                    if ui.add_enabled(!panel.busy, egui::Button::new(i18n::t("Add pack")).min_size(Vec2::new(0., crate::metrics::button()))).clicked() {
+                        add = Some(p.id.clone());
+                    }
+                });
+            }
+            ui.add_space(4.);
+        }
+        Some(Err(())) => {
+            ui.horizontal_wrapped(|ui| ui.label(RichText::new(i18n::t("Packs not loaded")).color(ui.visuals().error_fg_color)));
+        }
+        _ => {}
+    }
+    if let Some(id) = add {
+        panel.add_room_pack(scope, &id);
+    }
 }
 
 enum Act {

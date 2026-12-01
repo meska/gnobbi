@@ -910,7 +910,12 @@ impl Session {
         if cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_DEBUG_STICKER_FIXTURE").is_some() {
             self.stickers.edits.clear(); // painted packs, nothing to ask or change on a server
             self.stickers.busy = false;
+            let demo = |name: &str, n: usize| matrix_engine::stickers::StickerPack { id: format!("!fixture:x/{name}"), name: name.to_owned(), avatar: None, own: false, enabled: false, stickers: vec![matrix_engine::stickers::Sticker { shortcode: "a".into(), body: "a".into(), url: "mxc://fixture/a".into(), mimetype: None, width: None, height: None, size: None }; n] };
+            self.stickers.room_packs.entry(scope).or_insert_with(|| Ok(vec![demo("GIF", 9), demo("Gatti", 1)]));
             return false;
+        }
+        if self.stickers.room_packs_asked.insert(scope.clone()) {
+            self.op_queue.push(OperationCommand::RoomPacks { scope: scope.clone() });
         }
         for edit in self.stickers.edits.drain(..) {
             self.op_queue.push(OperationCommand::StickerEdit { edit });
@@ -1913,6 +1918,10 @@ impl Session {
         match result {
             OperationResult::StickerPacks { scope, result } => {
                 if self.draft_scope.as_ref() == Some(scope) { self.stickers.packs = Some(result.clone().map_err(|_| ())); }
+                return Some(true);
+            }
+            OperationResult::RoomPacks { scope, result } => {
+                self.stickers.room_packs.insert(scope.clone(), result.clone().map_err(|_| ()));
                 return Some(true);
             }
             OperationResult::StickerEdited { result } => {
