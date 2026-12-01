@@ -483,3 +483,119 @@ fn the_wheel_right_after_a_jump_lets_go_of_the_target() {
     rig.settle();
     assert!(!rig.heights.visible.iter().any(|(i, _)| *i == 100), "the view went back to the target after the wheel");
 }
+
+// ---- Anchoring, compensation and early paging -------------------------------------
+// The reader's anchor is the first row in view (`pos` = its id + px into it): same id and same px = the visible event did not move on screen.
+
+fn media_row(name: &str, kind: matrix_engine::history::MediaKind) -> DemoEvent {
+    // No info.w/h: `Media` carries only kind/label/animated today, so the row is measured with the GUESS placeholder.
+    let mut e = msg(name, 1);
+    e.media = Some(matrix_engine::history::Media { kind, label: "Image".into(), animated: false, dims: None, album: None, thumb: None });
+    e
+}
+
+impl Rig {
+    /// Index of the first row in view (the anchor row).
+    fn anchor_index(&self) -> usize {
+        let id = &self.heights.pos.as_ref().expect("reader is scrolled up").0;
+        self.events.iter().position(|e| eid(e) == *id).expect("anchor row is loaded")
+    }
+
+    /// A page arrives and ONE frame is drawn (the arrival frame): the anchor must already be in place, no settling frames to hide a jump.
+    fn arrive_one_frame(&mut self, page: Vec<DemoEvent>) {
+        self.events.splice(0..0, page);
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_page_of_n_rows_on_top_keeps_the_anchored_row_where_it_was_in_the_arrival_frame_and_after() {
+    for n in [1usize, 10, 50] {
+        let mut rig = Rig::new(ROWS);
+        let before = rig.scrolled_up(600.);
+        rig.arrive_one_frame((0..n).map(|i| msg(&format!("old{n}_{i}"), 3)).collect());
+        rig.assert_still(&before); // arrival frame, no settling
+        rig.settle();
+        rig.assert_still(&before);
+    }
+}
+
+#[test]
+fn a_page_with_media_rows_without_width_and_height_keeps_the_anchored_row_still() {
+    use matrix_engine::history::MediaKind::*;
+    let mut rig = Rig::new(ROWS);
+    let before = rig.scrolled_up(600.);
+    let page = vec![media_row("img0", Image), msg("t", 2), media_row("vid0", Video), media_row("file0", File)];
+    rig.arrive_one_frame(page);
+    rig.assert_still(&before);
+    rig.settle();
+    rig.assert_still(&before);
+}
+
+#[test]
+fn a_row_above_the_view_that_grows_keeps_the_anchored_row_still() {
+    // The row just above the first visible one (and one far above) gets taller: a late image, a decrypted message.
+    for above in [1usize, 5] {
+        let mut rig = Rig::new(ROWS);
+        let before = rig.scrolled_up(600.);
+        let at = rig.anchor_index().checked_sub(above).expect("rows above the view");
+        rig.events[at] = msg(&format!("m{at}"), 12);
+        rig.frame(vec![]);
+        rig.assert_still(&before);
+        rig.settle();
+        rig.assert_still(&before);
+    }
+}
+
+#[test]
+fn a_message_decrypted_late_above_the_view_keeps_the_anchored_row_still() {
+    let mut rig = Rig::new(ROWS);
+    let at = { rig.wheel(600.); rig.anchor_index() - 2 };
+    rig.events[at].utd = true; // «unable to decrypt» placeholder first
+    rig.settle();
+    let before = rig.heights.pos.clone();
+    assert!(before.is_some());
+    rig.events[at] = msg(&format!("m{at}"), 10); // then the real text, taller
+    rig.frame(vec![]);
+    rig.assert_still(&before);
+    rig.settle();
+    rig.assert_still(&before);
+}
+
+#[test]
+fn the_new_messages_line_appearing_above_the_view_keeps_the_anchored_row_still() {
+    let mut rig = Rig::new(ROWS);
+    let before = rig.scrolled_up(600.);
+    let above = rig.anchor_index() - 3;
+    rig.heights.divider = Some(eid(&rig.events[above]));
+    rig.frame(vec![]);
+    rig.assert_still(&before);
+    rig.settle();
+    rig.assert_still(&before);
+}
+
+#[test]
+fn an_empty_page_or_the_start_of_the_history_changes_nothing() {
+    let mut rig = Rig::new(ROWS);
+    let before = rig.scrolled_up(600.);
+    rig.arrive_one_frame(Vec::new()); // empty page: same rows
+    rig.assert_still(&before);
+    rig.settle();
+    rig.assert_still(&before);
+    let (rows, at_bottom) = (rig.events.len(), rig.heights.at_bottom);
+    rig.settle();
+    assert_eq!((rig.events.len(), rig.heights.at_bottom), (rows, at_bottom));
+}
+
+#[test]
+fn several_pages_in_a_row_do_not_drift_the_anchored_row() {
+    // 12 pages: the old drift came from a per-page error that added up (and from chained requests).
+    let mut rig = Rig::new(ROWS);
+    let before = rig.scrolled_up(600.);
+    for p in 0..12 {
+        rig.arrive_one_frame((0..20).map(|i| msg(&format!("p{p}_{i}"), 2 + i % 3)).collect());
+        rig.assert_still(&before);
+    }
+    rig.settle();
+    rig.assert_still(&before);
+}

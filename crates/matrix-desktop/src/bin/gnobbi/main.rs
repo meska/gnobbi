@@ -2089,7 +2089,7 @@ impl App {
                 s.heights.fetch = s.fetch();
                 s.heights.request = s.page_request();
                 // Scroll state per room: one shared id carried the old room's offset into the new one (jump on switch).
-                let (first, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
+                let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }
@@ -2107,7 +2107,7 @@ impl App {
                 };
                 // Not in memory: the same loop as a search hit loads older pages until it shows up.
                 if let Some(id) = acts.reply_jump.take() { s.search_jump = Some((id, false)); s.jump_term = None; }
-                s.first_visible = first;
+                (s.first_visible, s.near_top) = (first, near_top);
                 if std::mem::take(&mut s.heights.retry) { s.retry_history(); }
                 if let Some((id, pos)) = menu {
                     s.open_menu(id.clone(), pos);

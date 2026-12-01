@@ -339,6 +339,10 @@ const GUESS: f32 = 56.;
 #[derive(Default)]
 pub struct Heights {
     rows: Vec<f32>,
+    /// Space below each row and where each row starts (one more entry: the end), as laid out this frame; buffers kept to avoid an allocation per frame.
+    gaps: Vec<f32>,
+    slots: Vec<f32>,
+    tops: Vec<f32>,
     /// Id of the first row `rows` was measured for: a page prepended on top shifts every index.
     first: Option<matrix_domain::ScopedTimelineId>,
     /// The newest message is in (or near) view: what lets a read receipt go out.
@@ -922,6 +926,32 @@ fn bubble_max(avail: f32, avatar: bool) -> f32 {
 
 /// The cached height of a row whose pills now take `ph`: moved by the difference from what they took when it was last laid out
 /// (rows out of view are not measured again). `stored` remembers the pill height per row, only while there are pills.
+fn pill_height(ui: &egui::Ui, i: usize, e: &DemoEvent, rows: &mut [f32], stored: &mut std::collections::HashMap<matrix_domain::EventId, f32>, wishes: &[matrix_desktop::Wish], members: u64, readers: usize) -> bool {
+    let (matrix_domain::TimelineId::Server(id), false, false) = (&e.id.id, e.status, e.redacted) else { return false };
+    let shown = reactions_of(e, wishes);
+    let ph = if pills_inside(e, &shown) {
+        inside_growth(ui, e, &shown, bubble_max(ui.available_width(), members > 2 && !e.outgoing), readers)
+    } else {
+        crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(320.) } else { ui.available_width() }, pills_over_media(e))
+    };
+    let shifted = pill_shift(stored, id, ph, rows[i]);
+    let moved = (shifted - rows[i]).abs() > 0.5;
+    rows[i] = shifted;
+    moved
+}
+
+/// Screens of history kept loaded above the reader: the next page is asked for before the top is reached.
+const PRELOAD_SCREENS: f32 = 1.5;
+
+fn near_top(offset: f32, view_h: f32) -> bool {
+    offset <= PRELOAD_SCREENS * view_h
+}
+
+/// What to add to the offset so the anchor row stays where it is: how much the rows above it grew (`now`) from the space they took (`slots`; missing = a new row, none) and the line over the anchor itself.
+fn compensation(slots: &[f32], now: &[f32], anchor: usize, lead_delta: f32) -> f32 {
+    (0..anchor).map(|i| now.get(i).copied().unwrap_or(0.) - slots.get(i).copied().unwrap_or(0.)).sum::<f32>() + lead_delta
+}
+
 fn pill_shift(stored: &mut std::collections::HashMap<matrix_domain::EventId, f32>, id: &matrix_domain::EventId, ph: f32, row: f32) -> f32 {
     let old = stored.get(id).copied().unwrap_or(0.);
     if (ph - old).abs() <= 0.5 {
@@ -982,7 +1012,7 @@ fn shift_for_prepend<T: PartialEq + Clone>(rows: &mut Vec<f32>, first: &mut Opti
 
 /// Draws the rows in view; returns the index of the first one in view, for paging back.
 /// `head` is `None` for a room; in a thread it is the number of rows pinned on top (its root) and the rows gather at the bottom, beside the composer.
-pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matrix_desktop::DemoHistory, heights: &mut Heights, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, members: u64, readers: &std::collections::HashMap<usize, Vec<matrix_engine::history::HistorySender>>, t: &DesignTokens, jump: Option<usize>, head: Option<usize>) -> (usize, Option<(matrix_domain::ScopedTimelineId, egui::Pos2)>, Option<(matrix_domain::EventId, String)>, Option<matrix_domain::EventId>) {
+pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matrix_desktop::DemoHistory, heights: &mut Heights, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, members: u64, readers: &std::collections::HashMap<usize, Vec<matrix_engine::history::HistorySender>>, t: &DesignTokens, jump: Option<usize>, head: Option<usize>) -> (usize, bool, Option<(matrix_domain::ScopedTimelineId, egui::Pos2)>, Option<(matrix_domain::EventId, String)>, Option<matrix_domain::EventId>) {
     // Touch: the 44 pt minimum is for buttons and fields, not for every row of the history.
     if crate::mobile::touch() {
         ui.spacing_mut().interact_size.y = egui::style::Spacing::default().interact_size.y;
@@ -1011,6 +1041,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging()) && jump.is_none() {
         heights.pin = None;
     }
+    let new_rows = pinned..pinned + prepended;
     let mut first = 0;
     let hide = !heights.ready && jump.is_none() && !events.is_empty();
     let mut changed = false;
@@ -1022,13 +1053,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let below = |i: usize| (i + 1..events.len()).find(|j| !hidden(*j)).is_some_and(above);
     let top_of = |rows: &[f32], at: usize| TOP + (0..at).filter(|i| !hidden(*i)).map(|i| rows[i] + if below(i) { TIGHT } else { GAP }).sum::<f32>();
     let position = |id: &matrix_domain::EventId| events.iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone()));
-    if !hide && prepended > 0 {
-        // An older page arrived: the rows on top push everything down and egui would paint this frame at the old offset (the wrong rows for a frame, 100 ms when idle). Keep the same row at the same offset, or stay at the bottom.
-        if let Some((id, offset)) = heights.pos.clone() && let Some(at) = position(&id) {
-            area = area.vertical_scroll_offset(top_of(&heights.rows, at) + offset);
-        } else if heights.at_bottom {
-            area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height());
-        }
+    if !hide && prepended > 0 && heights.at_bottom {
+        // An older page arrived while at the bottom: stay at the bottom (egui would paint this frame at the old offset).
+        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height());
     }
     if hide && let Some((id, offset)) = heights.restore.clone() {
         // Saved position: set the offset from the heights known so far, hidden, and re-set it until the rows stop changing; no event in the room yet -> bottom.
@@ -1047,6 +1074,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         }
     }
     let pinned = heights.pin.as_ref().and_then(|(id, ..)| position(id));
+    // Scrolled up (not at the bottom, not opening, not jumping): rows above the reader keep the space they had and the difference is added to the offset at the end of the frame (see below).
+    let row_mode = !hide && heights.ready && !heights.at_bottom && !heights.go_bottom && jump.is_none() && pinned.is_none() && !events.is_empty();
+    // Animated scrolling would turn the compensation into a target and stop the fling: `scroll_with_delta` on a plain area keeps the velocity.
+    area = area.animated(!row_mode);
     if let Some(at) = pinned {
         // Same origin as the rows' real offsets, recomputed from the heights known this frame: the jump lands on guessed heights and the target would drift out of view as the rows above are measured.
         area = area.vertical_scroll_offset((top_of(&heights.rows, at) + heights.rows[at] / 2. - ui.available_height() / 2.).max(0.));
@@ -1062,6 +1093,15 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let mut anchor = None;
     let mut visible = Vec::new();
     let mut on_screen = Vec::new();
+    let n = events.len();
+    // Space each row takes this frame: its height and gap; the rows of a page that just arrived take none (they are measured and added to the offset below).
+    heights.gaps.clear();
+    heights.slots.clear();
+    for i in 0..n {
+        let gap = if hidden(i) { 0. } else if below(i) { TIGHT } else { GAP };
+        heights.gaps.push(gap);
+        heights.slots.push(if row_mode && new_rows.contains(&i) { 0. } else { heights.rows[i] + gap });
+    }
     let out = area.stick_to_bottom(!restoring && pinned.is_none()).show_viewport(ui, |ui, view| {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         if hide {
@@ -1085,69 +1125,94 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 ui.ctx().request_repaint_after(d);
             }
         }
+        // The anchor: the first row not entirely above the view (a page that just arrived does not count: the reader stays on the row they were on).
+        let mut above_n = 0;
+        if row_mode {
+            let mut top = TOP;
+            while above_n < n && top + heights.slots[above_n] <= view.min.y {
+                top += heights.slots[above_n];
+                above_n += 1;
+            }
+            if prepended > 0 {
+                above_n = above_n.max(new_rows.end);
+            }
+            above_n = above_n.min(n - 1);
+        }
+        // One row, drawn into `ui` where the cursor is; returns its height.
+        let mut draw = |ui: &mut egui::Ui, i: usize, e: &DemoEvent, acts: &mut Acts| -> f32 {
+        let top = ui.cursor().top();
+        if heights.divider.as_ref().is_some_and(|d| e.id.id == matrix_domain::TimelineId::Server(d.clone())) {
+            new_messages_line(ui, t);
+        }
+        // Sender name on the first bubble of a group; deleted rows (no bubble) keep the name rule of the history.
+        let day_row = if let Role::Leader(start) = roles[i] { start } else { i };
+        let album_of = |i: usize| if let Role::Leader(start) = roles[i] { &events[start..=i] } else { &[][..] };
+        let label = if e.redacted { history.sender_label(i, members) } else { (members > 2 && !e.outgoing && !above(i)).then(|| e.sender.as_ref().map(|s| s.name.clone().unwrap_or_else(|| s.id.clone()))).flatten() };
+        #[cfg(debug_assertions)]
+        let hooked = head.is_none() && heights.ready && !hide && debug_press(i, events.len());
+        #[cfg(debug_assertions)]
+        if hooked {
+            acts.lift = Some((e.id.clone(), 0.));
+        }
+        let (opened, wants_save, wants_thread) = row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, history.day_separator(day_row).as_deref(), album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
+        #[cfg(debug_assertions)]
+        let opened = if hooked {
+            // GNOBBI_DEBUG_MENU_DESKTOP: the right-click menu at the bubble instead of the long-press one.
+            if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_MENU_DESKTOP").is_none() { acts.held = acts.lift_rect; }
+            acts.lift_rect.map(|r| r.center())
+        } else { opened };
+        // Touch menu: the same row once more on a layer above the dimmed chat, where the bubble already is (the menu scales that layer); taps go through it.
+        if let Some(lift) = acts.lift.clone().filter(|(id, _)| *id == e.id) && let Some(rect) = acts.lift_rect {
+            let (style, line) = (ui.style().clone(), ui.max_rect());
+            egui::Area::new(crate::touch_menu::lift_layer().id).order(egui::Order::Foreground).fixed_pos(egui::pos2(line.left(), rect.top())).constrain(false).interactable(false).show(ui.ctx(), |ui| {
+            ui.set_style(style);
+            ui.set_min_width(line.width());
+            ui.set_max_width(line.width());
+            let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
+            row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, None, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
+            });
+        }
+        if let (true, matrix_domain::TimelineId::Server(id)) = (wants_thread, &e.id.id) {
+            thread = Some(id.clone());
+        }
+        if let Some(pos) = opened {
+            menu = Some((e.id.clone(), pos));
+        }
+        if let (true, matrix_domain::TimelineId::Server(id), Some(name)) = (wants_save, &e.id.id, &e.attachment_name) {
+            save = Some((id.clone(), name.clone()));
+        }
+            let measured = ui.cursor().top() - top;
+            if jump == Some(i) {
+                let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().top()));
+                ui.scroll_to_rect(rect, Some(Align::Center));
+            }
+            measured
+        };
         for (i, e) in events.iter().enumerate() {
             if hidden(i) { continue; }
-            if let (matrix_domain::TimelineId::Server(id), false, false) = (&e.id.id, e.status, e.redacted) {
-                let shown = reactions_of(e, &acts.wishes);
-                let ph = if pills_inside(e, &shown) {
-                    inside_growth(ui, e, &shown, bubble_max(ui.available_width(), members > 2 && !e.outgoing), readers.get(&i).map_or(0, Vec::len))
-                } else {
-                    crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(320.) } else { ui.available_width() }, pills_over_media(e))
-                };
-                let shifted = pill_shift(&mut heights.pills, id, ph, heights.rows[i]);
-                // The shift is a height change the measure below no longer sees (it compares with the shifted value).
-                changed |= (shifted - heights.rows[i]).abs() > 0.5;
-                heights.rows[i] = shifted;
+            let gap = heights.gaps[i];
+            // Reactions change the row's height wherever it is (rows out of view are not drawn); above the reader the difference goes to the offset below.
+            changed |= pill_height(ui, i, e, &mut heights.rows, &mut heights.pills, &acts.wishes, members, readers.get(&i).map_or(0, Vec::len));
+            if i < above_n {
+                // Above the reader: it keeps the space it had (clipped) and a different height is made up for in the offset at the end of the frame.
+                let slot = heights.slots[i];
+                if y + slot >= view.min.y - 400. {
+                    let clip = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), slot)).intersect(ui.clip_rect());
+                    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("above", i)).max_rect(ui.available_rect_before_wrap()).layout(*ui.layout()));
+                    child.set_clip_rect(clip);
+                    heights.rows[i] = draw(&mut child, i, e, acts);
+                }
+                ui.add_space(slot);
+                y += slot;
+                continue;
             }
             let h = heights.rows[i];
-            // Space below row i: tight when the next bubble belongs to the same group.
-            let gap = if below(i) { TIGHT } else { GAP };
+            // Out of the band (400 px around the view) a row is only space; it is measured when it comes in.
             if jump != Some(i) && (y + h < view.min.y - 400. || y > view.max.y + 400.) {
                 ui.add_space(h + gap);
             } else {
-                let top = ui.cursor().top();
-                if heights.divider.as_ref().is_some_and(|d| e.id.id == matrix_domain::TimelineId::Server(d.clone())) {
-                    new_messages_line(ui, t);
-                }
-                // Sender name on the first bubble of a group; deleted rows (no bubble) keep the name rule of the history.
-                let day_row = if let Role::Leader(start) = roles[i] { start } else { i };
-                let album_of = |i: usize| if let Role::Leader(start) = roles[i] { &events[start..=i] } else { &[][..] };
-                let label = if e.redacted { history.sender_label(i, members) } else { (members > 2 && !e.outgoing && !above(i)).then(|| e.sender.as_ref().map(|s| s.name.clone().unwrap_or_else(|| s.id.clone()))).flatten() };
-                #[cfg(debug_assertions)]
-                let hooked = head.is_none() && heights.ready && !hide && debug_press(i, events.len());
-                #[cfg(debug_assertions)]
-                if hooked {
-                    acts.lift = Some((e.id.clone(), 0.));
-                }
-                let (opened, wants_save, wants_thread) = row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, history.day_separator(day_row).as_deref(), album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
-                #[cfg(debug_assertions)]
-                let opened = if hooked {
-                    // GNOBBI_DEBUG_MENU_DESKTOP: the right-click menu at the bubble instead of the long-press one.
-                    if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_MENU_DESKTOP").is_none() { acts.held = acts.lift_rect; }
-                    acts.lift_rect.map(|r| r.center())
-                } else { opened };
-                // Touch menu: the same row once more on a layer above the dimmed chat, where the bubble already is (the menu scales that layer); taps go through it.
-                if let Some(lift) = acts.lift.clone().filter(|(id, _)| *id == e.id) && let Some(rect) = acts.lift_rect {
-                    let (style, line) = (ui.style().clone(), ui.max_rect());
-                    egui::Area::new(crate::touch_menu::lift_layer().id).order(egui::Order::Foreground).fixed_pos(egui::pos2(line.left(), rect.top())).constrain(false).interactable(false).show(ui.ctx(), |ui| {
-                        ui.set_style(style);
-                        ui.set_min_width(line.width());
-                        ui.set_max_width(line.width());
-                        let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
-                        row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, None, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
-                    });
-                }
-                if let (true, matrix_domain::TimelineId::Server(id)) = (wants_thread, &e.id.id) {
-                    thread = Some(id.clone());
-                }
-                if let Some(pos) = opened {
-                    menu = Some((e.id.clone(), pos));
-                }
-                if let (true, matrix_domain::TimelineId::Server(id), Some(name)) = (wants_save, &e.id.id, &e.attachment_name) {
-                    save = Some((id.clone(), name.clone()));
-                }
-                let measured = ui.cursor().top() - top;
-                changed |= (measured - heights.rows[i]).abs() > 0.5;
+                let measured = draw(ui, i, e, acts);
+                changed |= (measured - h).abs() > 0.5;
                 heights.rows[i] = measured;
                 ui.add_space(gap);
             }
@@ -1166,7 +1231,16 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             y += heights.rows[i] + gap;
         }
         ui.add_space(GAP);
-        if pinned.is_none() && (go_bottom || follow || (changed && heights.at_bottom && !hide && !restoring)) {
+        if row_mode {
+            heights.tops.clear();
+            heights.tops.extend((0..above_n).map(|i| heights.rows[i] + heights.gaps[i]));
+            let comp = compensation(&heights.slots, &heights.tops, above_n, 0.);
+            if comp.abs() > 0.5 {
+                // The room for the offset to grow into this frame; the fling keeps its speed (the area is not animated).
+                ui.add_space(comp.max(0.));
+                ui.scroll_with_delta(Vec2::new(0., -comp));
+            }
+        } else if pinned.is_none() && (go_bottom || follow || (changed && heights.at_bottom && !hide && !restoring)) {
             ui.scroll_to_cursor(Some(Align::BOTTOM));
         }
     });
@@ -1224,7 +1298,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             ui.ctx().request_repaint();
         }
     }
-    (first, menu, save, thread)
+    (first, near_top(out.state.offset().y, out.inner_rect.height()), menu, save, thread)
 }
 
 #[cfg(test)]
@@ -1278,3 +1352,5 @@ mod open_tests {
 
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod design_tests;

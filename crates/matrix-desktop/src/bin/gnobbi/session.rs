@@ -468,6 +468,8 @@ pub struct Session {
     scroll: crate::timeline::ScrollMemory,
     scroll_file: std::path::PathBuf,
     pub first_visible: usize,
+    /// The reader is within the preload distance of the top (set by the list after each frame).
+    pub near_top: bool,
     pub query: String,
     pub sync: Option<RoomSyncStatus>,
     /// Since when the room list has been waiting for the first sync.
@@ -677,6 +679,7 @@ impl Session {
             scroll: crate::timeline::ScrollMemory::from_json(&std::fs::read_to_string(&scroll_file).unwrap_or_default()),
             scroll_file,
             first_visible: usize::MAX,
+            near_top: false,
             sidebar: matrix_desktop::Sidebar::connected(matrix_domain::AccountId::new(0)),
             query: String::new(),
             leave_ask: None,
@@ -1329,7 +1332,12 @@ impl Session {
                 if live { messages.refresh_server(events); } else { messages.prepend_server(events); }
                 changed = true;
             }
-            if !live { self.heights.restore_wait.0 = self.heights.restore_wait.0.saturating_add(1); self.jump_pages = self.jump_pages.saturating_add(1); }
+            if !live {
+                self.heights.restore_wait.0 = self.heights.restore_wait.0.saturating_add(1);
+                self.jump_pages = self.jump_pages.saturating_add(1);
+                // The next request waits for a frame drawn after this page: no chain from a stale position.
+                (self.first_visible, self.near_top) = (usize::MAX, false);
+            }
         }
         if !self.unread_pending() && let (Some((id, _)), Some(messages)) = (&self.heights.restore, &self.messages) {
             let found = messages.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone()));
@@ -1357,7 +1365,7 @@ impl Session {
         }
         if self.pending.is_none() && self.messages.is_some() {
             let older = self.viewer_wants_older();
-            self.pending = if self.unread_pending() { self.unread_history_step() } else { self.history.load_older_near_top(if self.search_jump.is_some() || older { 0 } else { self.first_visible }) };
+            self.pending = if self.unread_pending() { self.unread_history_step() } else { self.history.load_older_near_top(self.near_top || self.search_jump.is_some() || older, if self.search_jump.is_some() || older { 0 } else { self.first_visible }) };
             if older && self.pending.is_some() { self.viewer_pages += 1; }
         }
         if let (Some(request), Some((tx, _))) = (self.pending.take(), &mut self.route) {

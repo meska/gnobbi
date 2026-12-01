@@ -294,12 +294,10 @@ impl HistorySession {
         }
         self.load_older()
     }
-    /// Rows from the oldest loaded one within which scrolling starts the previous page by itself.
-    pub const AUTO_LOAD_ROWS: usize = 20;
-
     /// Scroll-driven paging: only from a healthy `More` state, so a failed page waits for an explicit retry.
-    pub fn load_older_near_top(&mut self, first_visible_row: usize) -> Option<HistoryRequest> {
-        if first_visible_row > Self::AUTO_LOAD_ROWS {
+    /// `near_top`: the reader is within the preload distance of the oldest loaded row (see the timeline).
+    pub fn load_older_near_top(&mut self, near_top: bool, first_visible_row: usize) -> Option<HistoryRequest> {
+        if !near_top {
             return None;
         }
         if self.status == HistoryStatus::Failed && !self.live_failed {

@@ -8,7 +8,7 @@ pub const DWELL: Duration = Duration::from_millis(300);
 pub const THROTTLE: Duration = Duration::from_millis(1500);
 /// Pages of history asked for while the read marker is still not in the loaded rows.
 pub const MAX_PAGES: u8 = 40;
-/// Rows wanted above the first unread before the room is shown: more than the auto-paging reach (`HistorySession::AUTO_LOAD_ROWS`),
+/// Rows wanted above the first unread before the room is shown: more than the auto-paging reach (a screen and a half),
 /// so no older page lands on top of the anchor after it is placed.
 pub const CONTEXT_ROWS: usize = 30;
 
