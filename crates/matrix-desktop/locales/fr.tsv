@@ -658,3 +658,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Requesting…	Demande en cours…
 	Request declined	Demande refusée
 	Request not allowed	Demande non autorisée
+	Join requests ({n})	Demandes d'adhésion ({n})
+room_access	On request	Sur demande
+room_access	Invite only	Sur invitation uniquement

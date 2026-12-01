@@ -658,3 +658,6 @@ menu	Bring All to Front	Traer todo al frente
 	Requesting…	Solicitando…
 	Request declined	Solicitud rechazada
 	Request not allowed	Solicitud no permitida
+	Join requests ({n})	Solicitudes de ingreso ({n})
+room_access	On request	Con solicitud
+room_access	Invite only	Solo por invitación

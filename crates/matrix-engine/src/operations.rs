@@ -878,6 +878,8 @@ pub enum Moderation {
     BanWith(String),
     Unban(Option<String>),
     Invite,
+    /// Refuses a join request (blank reason = none): a kick that only happens while the user still knocks.
+    Decline(String),
     SetPower(i64),
     RedactMessages(Vec<String>),
 }
@@ -2276,6 +2278,14 @@ pub(crate) async fn moderate(
             Moderation::Ban if rights.ban => room.ban_user(&target, None).await.map_err(|e| classify(&e)),
             Moderation::BanWith(r) if rights.ban => room.ban_user(&target, reason(Some(r))).await.map_err(|e| classify(&e)),
             Moderation::Unban(r) if pl.user_can_unban_user(me, &target) => room.unban_user(&target, reason(r.as_ref())).await.map_err(|e| classify(&e)),
+            Moderation::Decline(r) if rights.kick => {
+                // Another moderator may have accepted meanwhile: kicking then would remove a member who just joined.
+                let member = room.get_member_no_sync(&target).await.map_err(|e| classify(&e))?;
+                if !crate::knock_requests::still_knocking(member.as_ref().map(|m| m.membership())) {
+                    return Err(OperationError::Unavailable);
+                }
+                room.kick_user(&target, reason(Some(r))).await.map_err(|e| classify(&e))
+            }
             Moderation::Invite if pl.user_can_invite(me) => room.invite_user_by_id(&target).await.map_err(|e| classify(&e)),
             Moderation::SetPower(l) if rights.levels.contains(l) => room
                 .update_power_levels(vec![(&*target, matrix_sdk::ruma::Int::from(*l as i32))])

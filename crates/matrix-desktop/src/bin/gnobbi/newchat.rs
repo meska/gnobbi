@@ -131,7 +131,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
             }
             _ => {
                 let join = s.joins.get(form.target.trim());
-                let knock = s.previews.get(form.target.trim()) == Some(&true);
+                let knock = s.knock_rooms.get(form.target.trim()) == Some(&true);
                 let (running, line, failed) = (join.is_some_and(|j| j.is_running()), join.and_then(|j| j.line()), join.is_some_and(|j| j.error().is_some()));
                 ui.add_enabled_ui(!running, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut form.target).hint_text(i18n::t("#room:server or !id:server"))));
                 if knock {

@@ -743,3 +743,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Requesting…	Anfrage läuft…
 	Request declined	Anfrage abgelehnt
 	Request not allowed	Anfrage nicht erlaubt
+	Join requests ({n})	Beitrittsanfragen ({n})
+room_access	On request	Auf Anfrage
+room_access	Invite only	Nur auf Einladung

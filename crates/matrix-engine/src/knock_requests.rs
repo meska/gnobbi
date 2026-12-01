@@ -24,7 +24,7 @@ pub fn unseen_users(items: &[KnockRequestItem]) -> Vec<String> {
 }
 
 #[cfg(feature = "sdk")]
-pub use sdk::{Watch, mark_seen, open};
+pub use sdk::{Watch, mark_seen, open, still_knocking};
 
 #[cfg(feature = "sdk")]
 mod sdk {
@@ -32,6 +32,11 @@ mod sdk {
     use matrix_sdk::{Room, RoomState, ruma::OwnedUserId};
     use futures_util::StreamExt;
     use tokio::{sync::mpsc, task::AbortHandle};
+
+    /// A request may be declined only while its author still knocks: a member who was accepted meanwhile is not kicked.
+    pub fn still_knocking(member: Option<&matrix_sdk::ruma::events::room::member::MembershipState>) -> bool {
+        matches!(member, Some(matrix_sdk::ruma::events::room::member::MembershipState::Knock))
+    }
 
     /// One live subscription; dropping it stops both SDK tasks (the stream pump and the seen-ids cleanup).
     pub struct Watch {
@@ -120,5 +125,16 @@ mod tests {
         assert_eq!(unseen_users(&items), ["@b:x", "@c:x"]);
         assert_eq!(unseen(&[req("@a:x", Some(1), true)]), 0);
         assert_eq!(unseen(&[]), 0);
+    }
+
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn a_request_is_declined_only_while_the_user_still_knocks() {
+        use matrix_sdk::ruma::events::room::member::MembershipState as M;
+        assert!(still_knocking(Some(&M::Knock)));
+        for gone in [M::Join, M::Invite, M::Leave, M::Ban] {
+            assert!(!still_knocking(Some(&gone)));
+        }
+        assert!(!still_knocking(None));
     }
 }

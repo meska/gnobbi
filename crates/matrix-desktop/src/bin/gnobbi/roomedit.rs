@@ -3,6 +3,11 @@ use crate::session::{RoomEdit, Session};
 use eframe::egui;
 use matrix_desktop::i18n;
 
+/// The picker only when the room's rule is one of its choices: a `restricted` room would lose its allow list on any pick.
+fn pickable(a: &matrix_engine::operations::AccessInfo) -> bool {
+    a.can_change && a.offered.contains(&a.current)
+}
+
 pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRights, title: &str) {
     let (mut save, mut close) = (false, false);
     let Some(e): Option<&mut RoomEdit> = s.edit.as_mut() else { return };
@@ -21,7 +26,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                 e.avatar = Some(p);
             }
         }
-        if let Some(a) = e.access.as_ref().filter(|a| a.can_change) {
+        if let Some(a) = e.access.as_ref().filter(|a| pickable(a)) {
             ui.horizontal_wrapped(|ui| {
                 for rule in &a.offered {
                     let label = match rule.as_str() {
@@ -46,5 +51,23 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
     }
     if close {
         s.edit = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_engine::operations::AccessInfo;
+
+    fn info(current: &str, can_change: bool) -> AccessInfo {
+        AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change }
+    }
+
+    #[test]
+    fn the_picker_is_offered_only_for_a_rule_it_can_show() {
+        assert!(pickable(&info("knock", true)));
+        assert!(!pickable(&info("knock", false)));
+        assert!(!pickable(&info("restricted", true)));
+        assert!(!pickable(&info("knock_restricted", true)));
     }
 }

@@ -147,8 +147,18 @@ pub struct RoomEdit {
     /// Access rule as the server has it, and the one picked in the form.
     pub access: Option<matrix_engine::operations::AccessInfo>,
     pub join: String,
-    /// Only the access rule is being saved: its answer closes the form.
-    rule_only: bool,
+    /// Writes sent by «Save» and not answered yet (the rule and the room part are separate requests).
+    pending: u8,
+}
+
+impl RoomEdit {
+    /// One write answered; `true` when the last one is in and none failed: the form closes. A failure keeps it open.
+    fn settled(&mut self, ok: bool) -> bool {
+        self.pending = self.pending.saturating_sub(1);
+        self.failed |= !ok;
+        self.busy = self.pending > 0;
+        !self.busy && !self.failed
+    }
 }
 
 pub enum RoomAction {
@@ -354,7 +364,7 @@ pub struct Session {
     /// Joins asked from the quick search or «Unisciti», by the command's target; a successful one is removed.
     pub joins: std::collections::HashMap<String, crate::join::JoinState>,
     /// Typed addresses whose room asks for a request (`true`) or can be joined (`false`), from `PreviewRoom`.
-    pub previews: std::collections::HashMap<String, bool>,
+    pub knock_rooms: std::collections::HashMap<String, bool>,
     /// «Crea spazio» was sent and its answer is not in yet.
     pub new_busy: bool,
     pub pending_select: Option<matrix_domain::RoomScope>,
@@ -596,7 +606,7 @@ impl Session {
             feedback_pending: false,
             feedback_focus: None,
             joins: Default::default(),
-            previews: Default::default(),
+            knock_rooms: Default::default(),
             new_busy: false,
             pending_space: None,
             pending_select: None,
@@ -1827,13 +1837,8 @@ impl Session {
     /// Room edit result; `Some` (changed) when settled here.
     fn result_room_edited(&mut self, result: &OperationResult) -> Option<bool> {
         if let OperationResult::RoomEdited { result } = result {
-            match (result, &mut self.edit) {
-                (Ok(()), _) => self.edit = None,
-                (Err(_), Some(e)) => {
-                    e.failed = true;
-                    e.busy = false;
-                }
-                _ => {}
+            if self.edit.as_mut().is_some_and(|e| e.settled(result.is_ok())) {
+                self.edit = None;
             }
             return Some(true);
         }
@@ -1845,17 +1850,17 @@ impl Session {
         let OperationResult::Access { scope, result } = result else { return None };
         let Some(e) = self.edit.as_mut().filter(|e| &e.scope == scope) else { return Some(false) };
         match result {
-            Ok(_) if e.rule_only && e.busy => self.edit = None,
+            Ok(_) | Err(_) if e.busy => {
+                if e.settled(result.is_ok()) {
+                    self.edit = None;
+                }
+            }
             Ok(info) => {
                 // The first answer fills the picker; later ones must not undo a pick.
                 if e.access.is_none() {
                     e.join = info.current.clone();
                 }
                 e.access = Some(info.clone());
-            }
-            Err(_) if e.busy => {
-                e.failed = true;
-                e.busy = false;
             }
             Err(_) => {}
         }
@@ -1994,6 +1999,9 @@ impl Session {
                 return Some(true);
             }
             OperationResult::Knocked { target, result } => {
+                if *result == Err(matrix_engine::operations::OperationError::Forbidden) {
+                    self.knock_rooms.remove(target); // the rule changed since it was read
+                }
                 let online = self.sync != Some(RoomSyncStatus::SyncFailed);
                 if let Some(join) = self.joins.get_mut(target) {
                     join.knocked(result.clone(), online);
@@ -2002,8 +2010,11 @@ impl Session {
             }
             OperationResult::RoomPreview { target, result } => {
                 // The click that asked is waiting: a room that takes requests stops at its button, any other is joined now.
-                let knock = result.clone().unwrap_or(false);
-                self.previews.insert(target.clone(), knock);
+                // An error is not an answer: it is not remembered, the address is asked again next time.
+                let knock = matches!(result, Ok(true));
+                if let Ok(k) = result {
+                    self.knock_rooms.insert(target.clone(), *k);
+                }
                 if let Some(join) = self.joins.get_mut(target) {
                     *join = crate::join::JoinState::Idle;
                 }
@@ -2017,6 +2028,9 @@ impl Session {
                 return Some(true);
             }
             OperationResult::Join { target, phase } => {
+                if *phase == matrix_engine::join::JoinPhase::Refused(matrix_engine::operations::OperationError::Forbidden) {
+                    self.knock_rooms.remove(target);
+                }
                 // shortcut: «offline» is read from our own sync being down, use a system network probe if the two get confused.
                 let online = self.sync != Some(RoomSyncStatus::SyncFailed);
                 if let Some(join) = self.joins.get_mut(target) {
@@ -2232,7 +2246,7 @@ impl Session {
     /// requests, asked again with the same address) the request goes out with its reason.
     pub fn join(&mut self, target: &str, reason: &str) {
         let target = target.trim().to_owned();
-        match self.previews.get(&target) {
+        match self.knock_rooms.get(&target) {
             Some(true) => self.start_knock(target, Vec::new(), reason),
             Some(false) => self.start_join(target, Vec::new()),
             None => {
@@ -2389,7 +2403,7 @@ impl Session {
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
         let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
-        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), rule_only: false });
+        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), pending: 0 });
         self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
     }
 
@@ -2447,7 +2461,7 @@ impl Session {
         }
         e.busy = true;
         e.failed = false;
-        e.rule_only = !room_part;
+        e.pending = u8::from(rule.is_some()) + u8::from(room_part);
         if let Some(set) = rule {
             self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: Some(set) });
         }
@@ -2561,7 +2575,7 @@ impl Session {
             }
             Act::Decline(user_id, reason) => {
                 k.sent(&user_id);
-                self.moderate_in(scope, user_id, if reason.is_empty() { Moderation::Kick } else { Moderation::KickWith(reason) });
+                self.moderate_in(scope, user_id, Moderation::Decline(reason));
             }
         }
     }
@@ -3832,6 +3846,54 @@ mod leave_tests {
         s.leave_space(space.clone(), false);
         s.handle_result(answer(Ok(false)));
         assert!(!s.sidebar.is_leaving(&space) && s.room_error.is_none());
+    }
+
+    #[test]
+    fn a_failed_room_preview_is_not_remembered_and_a_refusal_forgets_the_rule() {
+        let mut s = session();
+        let preview = |result| OperationResult::RoomPreview { target: "#a:t.invalid".into(), result };
+        s.handle_result(preview(Err(OperationError::Transport)));
+        assert!(s.knock_rooms.is_empty(), "an error is not an answer");
+        s.handle_result(preview(Ok(true)));
+        assert_eq!(s.knock_rooms.get("#a:t.invalid"), Some(&true));
+        s.joins.insert("#a:t.invalid".into(), crate::join::JoinState::Knocking);
+        s.handle_result(OperationResult::Knocked { target: "#a:t.invalid".into(), result: Err(OperationError::Forbidden) });
+        assert!(s.knock_rooms.is_empty(), "the rule changed: asked again next time");
+        s.knock_rooms.insert("#a:t.invalid".into(), false);
+        s.handle_result(OperationResult::Join { target: "#a:t.invalid".into(), phase: matrix_engine::join::JoinPhase::Refused(OperationError::Forbidden) });
+        assert!(s.knock_rooms.is_empty());
+    }
+
+    #[test]
+    fn declining_a_request_sends_the_decline_that_checks_the_request_is_still_there() {
+        use matrix_engine::operations::Moderation;
+        let mut s = session();
+        s.knocks = Some(crate::knocks::State::new(bots()));
+        s.knock_act(crate::knocks::Act::Decline("@u:t.invalid".into(), "no".into()));
+        let sent = s.op_queue.iter().any(|c| matches!(c, OperationCommand::Moderate { action: Moderation::Decline(r), .. } if r == "no"));
+        assert!(sent, "never a plain kick");
+    }
+
+    #[test]
+    fn the_edit_form_closes_only_when_every_write_worked() {
+        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), pending };
+        let access = |ok: bool| OperationResult::Access { scope: bots(), result: if ok { Ok(matrix_engine::operations::AccessInfo { current: "knock".into(), offered: vec![], can_change: true }) } else { Err(OperationError::Forbidden) } };
+        // Name saved, rule refused: the form stays open with «Failed», in either order.
+        let mut s = session();
+        s.edit = Some(edit(2));
+        s.handle_result(OperationResult::RoomEdited { result: Ok(()) });
+        assert!(s.edit.as_ref().is_some_and(|e| e.busy), "still waiting for the rule");
+        s.handle_result(access(false));
+        assert!(s.edit.as_ref().is_some_and(|e| e.failed && !e.busy));
+        s.edit = Some(edit(2));
+        s.handle_result(access(false));
+        s.handle_result(OperationResult::RoomEdited { result: Ok(()) });
+        assert!(s.edit.as_ref().is_some_and(|e| e.failed && !e.busy));
+        // Both worked: it closes.
+        s.edit = Some(edit(2));
+        s.handle_result(access(true));
+        s.handle_result(OperationResult::RoomEdited { result: Ok(()) });
+        assert!(s.edit.is_none());
     }
 }
 
