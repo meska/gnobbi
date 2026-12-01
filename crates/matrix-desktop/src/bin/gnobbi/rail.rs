@@ -569,13 +569,14 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
         closed |= close.clicked();
         let body_rect = egui::Rect::from_min_max(head.left_bottom(), rect.max);
         if phone {
-            // One scope for both layers of the page: its scroll position survives the change.
+            // A scope of its own: the page's scroll position survives its change of layer and of state.
             ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::new((name, "body"))), |ui| crate::dir::scope(ui, |ui| body(ui, body_rect)));
         } else {
             crate::dir::scope(ui, |ui| body(ui, body_rect));
         }
     });
-    if !under {
+    // Only while it moves: a layer that asks for the top every frame would stay over every popup and Modal opened later.
+    if !under && open < 1. {
         ctx.move_to_top(page.response.layer_id);
     }
     // The swipe is the «‹» where there is one, else the X.
@@ -874,6 +875,57 @@ mod tests {
                 for _ in 0..30 {
                     let (a, f) = step(top);
                     assert_eq!(a, settled, "round {round}, top {top}, frame {f}");
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// What a drawer holds open or opens over itself (a menu, a Modal) is drawn after it, and the page on top after the one under, in every frame.
+    #[test]
+    fn popup_and_modal_over_a_resting_drawer_are_drawn_after_it() {
+        fn at(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<usize> {
+            fn has(s: &egui::Shape, text: &str) -> bool {
+                match s {
+                    egui::Shape::Text(t) => t.galley.text() == text,
+                    egui::Shape::Vec(v) => v.iter().any(|s| has(s, text)),
+                    _ => false,
+                }
+            }
+            shapes.iter().position(|c| has(&c.shape, text))
+        }
+        for (width, touch) in [(1280., false), (436., true)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(if touch { 0. } else { 72. }, 900.)));
+            let t = matrix_desktop::DARK;
+            for frame in 1..=60 {
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 900.))), time: Some(frame as f64 * 0.016), ..Default::default() };
+                let mut back = false;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let c = ui.ctx().clone();
+                    // Both pages appear in this very frame on a phone: the one on top is drawn after the one under.
+                    drawer_back(&c, panel, "top-page", "Top", touch, &t, Some(&mut back), |ui, _| { ui.label("TOP"); });
+                    drawer(&c, panel, "under-page", "Under", true, &t, |ui, _| {
+                        let r = ui.label("UNDER");
+                        if frame > 30 {
+                            egui::Popup::menu(&r).open(true).show(|ui| ui.label("POPUP"));
+                        }
+                    });
+                    if frame > 30 {
+                        egui::Modal::new(egui::Id::new("m")).show(&c, |ui| ui.label("MODAL"));
+                    }
+                });
+                out.textures_delta.clear();
+                let (under, top) = (at(&out.shapes, "UNDER"), at(&out.shapes, "TOP"));
+                if touch && frame > 1 {
+                    assert!(top > under, "{width}: page on top after the one under, frame {frame}: {top:?} {under:?}");
+                }
+                if frame > 31 {
+                    let (popup, modal) = (at(&out.shapes, "POPUP"), at(&out.shapes, "MODAL"));
+                    assert!(popup > under, "{width}: popup after the drawer, frame {frame}: {popup:?} {under:?}");
+                    assert!(modal > under, "{width}: modal after the drawer, frame {frame}: {modal:?} {under:?}");
                 }
             }
         }
