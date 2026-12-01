@@ -212,7 +212,6 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let mut wide = wide.into_iter();
         let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[0]);
-        // One button opens a menu with the rest: emoji, poll, attach. Keeps the field wide at any text scale (Telegram keeps attach and send/mic only).
         let attach = icon_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file"));
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
         let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
@@ -1176,7 +1175,7 @@ mod tests {
             bar.click("composer-attach");
             for _ in 0..3 { bar.frame(vec![]); }
             assert!(!bar.small_popup());
-            let want = menu_with_location(if width < 800. { &[Emoji, Media, File, Location, Poll] } else { &[Media, File, Location, Poll] });
+            let want = menu_with_location(if width < 800. && !touch { &[Emoji, Media, File, Location, Poll] } else { &[Media, File, Location, Poll] });
             assert_eq!(bar.menu_rows(), want);
             let (popup, clip, rows) = popup_geometry(&bar);
             let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(width, 1200.));
