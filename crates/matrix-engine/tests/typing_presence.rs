@@ -365,6 +365,53 @@ fn presence_lifecycle_with_injected_clock() {
     });
 }
 
+/// The server's default `rc_presence` (no DISPOSABLE_NO_PRESENCE_LIMIT): a second update of one user within 10 s gets a 429
+/// and is dropped. Every transition below comes right after the previous one, so each has to be sent again by the engine.
+#[test]
+#[ignore = "requires the timeline_probe script (default rate limit, no DISPOSABLE_NO_PRESENCE_LIMIT)"]
+fn presence_transitions_under_the_standard_rate_limit() {
+    let config = config();
+    runtime().block_on(async {
+        let _scope = dm(&config).await;
+        // The limit itself, seen on the wire with a plain SDK client (bob, who publishes nothing else here).
+        let bob_plain = plain(&config, "bob").await;
+        let user: OwnedUserId = format!("@bob:{SERVER}").try_into().unwrap();
+        // No SDK retry: the 429 itself (the SDK would wait the 10 s and hide it).
+        let put = |state| bob_plain.send(matrix_sdk::ruma::api::client::presence::set_presence::v3::Request::new(user.clone(), state)).with_request_config(matrix_sdk::config::RequestConfig::new().disable_retry());
+        put(PresenceState::Online).await.expect("the first update passes");
+        let refused = put(PresenceState::Unavailable).await.expect_err("the second one is limited");
+        let Some(matrix_sdk::ruma::api::error::ErrorKind::LimitExceeded(limit)) = refused.client_api_error_kind() else { panic!("{refused:?}") };
+        assert!(limit.retry_after.is_some(), "{limit:?}");
+        println!("[presence] second update within 10 s: 429, {limit:?}");
+
+        let (mut a, mut b) = (peer(&config, "alice", 1), peer(&config, "bob", 2));
+        let alice = format!("@alice:{SERVER}");
+        let mut m = Machine::new(true, S(0));
+        let started = Instant::now();
+        // Online, idle, online again, one after the other with no wait: B follows each one (the deferred ones arrive within ~11 s).
+        assert!(a.feed(m.event(Event::Active, S(1))).await);
+        b.until(&alice, "online", |p| *p == Some(Presence::Online)).await;
+        assert!(a.feed(m.tick(S(1 + 300))).await);
+        b.until(&alice, "unavailable", |p| matches!(p, Some(Presence::Unavailable(_)))).await;
+        assert!(a.feed(m.event(Event::Active, S(400))).await);
+        b.until(&alice, "back online", |p| *p == Some(Presence::Online)).await;
+        // Order: a burst ends on the LAST value, never on an older deferred one (online, idle, online, closed).
+        assert!(a.feed(m.tick(S(400 + 300))).await);
+        assert!(a.feed(m.event(Event::Active, S(800))).await);
+        assert!(a.feed(m.event(Event::Closed, S(801))).await);
+        b.until(&alice, "closed", |p| matches!(p, Some(Presence::LastSeen(_)))).await;
+        let after = b.watch(&alice, 12.0).await;
+        assert!(after.iter().all(|p| matches!(p, Some(Presence::LastSeen(_)))), "an older update overtook the close: {after:?}");
+        // Privacy off right after an online: B ends offline and stays so.
+        assert!(a.feed(m.event(Event::Active, S(900))).await);
+        assert!(a.feed(m.set_share_online(false, S(901))).await);
+        b.until(&alice, "privacy off", |p| matches!(p, None | Some(Presence::LastSeen(_)))).await;
+        let after = b.watch(&alice, 12.0).await;
+        assert!(after.iter().all(|p| matches!(p, None | Some(Presence::LastSeen(_)))), "online after privacy off: {after:?}");
+        println!("[presence] standard rate limit: all transitions followed in {:.0} s", started.elapsed().as_secs_f32());
+    });
+}
+
 /// Privacy off: B never sees A online, not even for an instant at start (polled from before A's login, through its first sync).
 #[test]
 #[ignore = "requires the timeline_probe script with DISPOSABLE_NO_PRESENCE_LIMIT=1"]

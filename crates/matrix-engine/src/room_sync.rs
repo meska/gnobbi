@@ -433,6 +433,8 @@ impl RoomListWorker {
                         sync.session.store.as_ref().map(|s| s.path.clone()),
                     ));
                     let operation_client = client.clone();
+                    let presence = crate::presence::Publisher::default();
+                    let presence_close = presence.clone();
                     let timelines = Timelines::default();
                     let operation_timelines = timelines.clone();
                     let operation_state = sync.operation_state.clone();
@@ -831,7 +833,7 @@ impl RoomListWorker {
                                     OperationResult::PresenceRead { user, presence }
                                 }
                                 OperationCommand::PublishPresence { state } => {
-                                    crate::presence::publish(&operation_client, state).await;
+                                    presence.publish(&operation_client, state).await;
                                     OperationResult::PresencePublished
                                 }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
@@ -1217,7 +1219,7 @@ impl RoomListWorker {
                     let _ = until_stopped(&cancelled, work).await;
                     cancelled.store(true, std::sync::atomic::Ordering::Release);
                     // Close, sign-out, tray «Quit», iOS release: explicit offline, best effort, before the session can be revoked.
-                    let _ = tokio::time::timeout(Duration::from_secs(1), crate::presence::publish(&queue_client, matrix_sdk::ruma::presence::PresenceState::Offline)).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(1), presence_close.publish(&queue_client, matrix_sdk::ruma::presence::PresenceState::Offline)).await;
                     verification_task.abort();
                     let _ = verification_task.await;
                     history_task.abort();

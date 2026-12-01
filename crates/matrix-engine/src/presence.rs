@@ -3,10 +3,13 @@
 //! or an offline user with no last activity: both mean «nothing to show», never an error for the user.
 use matrix_sdk::ruma::{
     OwnedUserId,
-    api::client::presence::get_presence,
+    api::{client::presence::get_presence, error::{ErrorKind, RetryAfter}},
     presence::PresenceState,
 };
-use std::time::Duration;
+use std::{
+    sync::{Arc, atomic::{AtomicU64, Ordering}},
+    time::Duration,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
@@ -36,9 +39,44 @@ pub(crate) async fn read(client: &matrix_sdk::Client, user: &str) -> Option<Pres
     classify(&answer.presence, answer.last_active_ago, now)
 }
 
-/// Our own presence: `Online`, `Unavailable` (idle) or `Offline`. Errors are dropped: the next sync carries the same value anyway.
-pub(crate) async fn publish(client: &matrix_sdk::Client, state: PresenceState) {
-    let _ = client.set_presence(state, None, true).await;
+/// Our own presence: `Online`, `Unavailable` (idle) or `Offline`. Synapse answers 429 to a second update within 10 s
+/// (`rc_presence.per_user`) and drops it, so the newest value is sent again once the server says it may; a newer
+/// publish cancels the older retry (last write wins). Other errors are dropped: the next sync carries the same value.
+#[derive(Clone, Default)]
+pub(crate) struct Publisher(Arc<AtomicU64>);
+
+/// Server pause asked by a 429, `None` for any other outcome (done, or not worth a retry).
+async fn send(client: &matrix_sdk::Client, state: &PresenceState) -> Option<Duration> {
+    // The server's own limit is 10 s per user; used when it names no time.
+    const DEFAULT: Duration = Duration::from_secs(11);
+    match client.set_presence(state.clone(), None, true).await.err()?.client_api_error_kind()? {
+        ErrorKind::LimitExceeded(limit) => Some(match &limit.retry_after {
+            Some(RetryAfter::Delay(d)) => *d + Duration::from_millis(250),
+            _ => DEFAULT,
+        }),
+        _ => None,
+    }
+}
+
+impl Publisher {
+    pub(crate) async fn publish(&self, client: &matrix_sdk::Client, state: PresenceState) {
+        let mine = self.0.fetch_add(1, Ordering::AcqRel) + 1;
+        let Some(mut wait) = send(client, &state).await else { return };
+        let (client, newest) = (client.clone(), self.0.clone());
+        // One-shot retries, no timer running while nothing is pending; shortcut: 3 tries, a server asking more is left to the next sync.
+        tokio::spawn(async move {
+            for _ in 0..3 {
+                tokio::time::sleep(wait.min(Duration::from_secs(30))).await;
+                if newest.load(Ordering::Acquire) != mine {
+                    return;
+                }
+                match send(&client, &state).await {
+                    Some(again) => wait = again,
+                    None => return,
+                }
+            }
+        });
+    }
 }
 
 /// Idle time after which we show `Unavailable`.
