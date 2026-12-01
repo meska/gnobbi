@@ -5,8 +5,10 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
 public class PushNotifyTest {
     private static final String BODY = "{\"notification\":{\"event_id\":\"$e\",\"room_id\":\"!r:x\",\"type\":\"m.room.message\","
             + "\"devices\":[{\"app_id\":\"net.meskatech.gnobbi.up\",\"pushkey\":\"https://ntfy.example/up\","

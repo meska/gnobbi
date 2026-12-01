@@ -52,6 +52,15 @@ final class PushProvider {
         }
     }
 
+    /** Pure: a saved distributor that is still installed is the user's choice (Google clears it). */
+    static boolean chosen(String saved, List<String> distributors) {
+        return saved != null && distributors.contains(saved);
+    }
+
+    static boolean unifiedPushChosen(Context ctx) {
+        return chosen(UnifiedPush.getSavedDistributor(ctx), UnifiedPush.getDistributors(ctx));
+    }
+
     /**
      * The Push row as Rust reads it (push.rs parse_providers): "id\tlabel" lines, the chosen one prefixed with "*";
      * Google (empty id) only with Google Play services. Empty when no distributor is installed.
@@ -62,7 +71,7 @@ final class PushProvider {
         String saved = UnifiedPush.getSavedDistributor(ctx);
         PackageManager pm = ctx.getPackageManager();
         StringBuilder out = new StringBuilder();
-        if (gms(ctx)) out.append(saved == null || !distributors.contains(saved) ? "*" : "").append("\tGoogle\n");
+        if (gms(ctx)) out.append(chosen(saved, distributors) ? "" : "*").append("\tGoogle\n");
         for (String id : distributors) {
             String label = id;
             try {

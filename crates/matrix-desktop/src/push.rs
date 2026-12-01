@@ -63,6 +63,9 @@ fn adopt(reg: Registration) {
 
 /// A new token (iOS: APNs; Android: first FCM token and every `onNewToken`).
 pub fn received(token: String) {
+    // Back to Google: the UnifiedPush retry stops and its error line goes.
+    *UP_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    DISCOVERY_FAILED.store(false, Ordering::Relaxed);
     adopt(Registration { platform: native_platform(), token, gateway: None });
 }
 
@@ -83,6 +86,10 @@ pub fn gateway_url(endpoint: &str) -> Option<String> {
 fn is_matrix_gateway(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v == serde_json::json!({"unifiedpush": {"gateway": "matrix"}}))
 }
+
+/// The endpoint the discovery is working for; a retry stops when it is no longer this one.
+static UP_ENDPOINT: Mutex<Option<String>> = Mutex::new(None);
+const DISCOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Set while the last discovery failed: the Push row shows one line.
 static DISCOVERY_FAILED: AtomicBool = AtomicBool::new(false);
@@ -122,16 +129,35 @@ pub fn parse_providers(wire: &str) -> Providers {
     out
 }
 
-/// Android `direct`: the distributor gave a new endpoint (`UnifiedPushService.onNewEndpoint`). The pusher waits for the discovery.
+/// Android `direct`: the distributor gave a new endpoint (`UnifiedPushService.onNewEndpoint`). The pusher waits for the discovery,
+/// which is retried every minute while this is still the current endpoint.
 pub fn received_unified(endpoint: String) {
+    *UP_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(endpoint.clone());
     let _ = std::thread::Builder::new().name("up-discovery".into()).spawn(move || {
-        let gateway = tokio::runtime::Builder::new_current_thread().enable_all().build().ok().and_then(|rt| rt.block_on(discover(&endpoint)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok();
+        settle(&endpoint, || rt.as_ref().and_then(|rt| rt.block_on(discover(&endpoint))), || std::thread::sleep(DISCOVERY_RETRY));
+    });
+}
+
+/// The same endpoint with its gateway already saved (init loaded it): no discovery needed, and no error if the network is down.
+fn known_gateway(endpoint: &str) -> Option<String> {
+    let reg = TOKEN.lock().ok()?.clone()?;
+    (reg.platform == PushPlatform::UnifiedPush && reg.token == endpoint).then_some(reg.gateway).flatten()
+}
+
+fn settle(endpoint: &str, mut attempt: impl FnMut() -> Option<String>, wait: impl Fn()) {
+    loop {
+        if UP_ENDPOINT.lock().map(|e| e.as_deref() != Some(endpoint)).unwrap_or(true) {
+            return;
+        }
+        let gateway = known_gateway(endpoint).or_else(&mut attempt);
         DISCOVERY_FAILED.store(gateway.is_none(), Ordering::Relaxed);
         match gateway {
-            Some(gateway) => adopt(Registration { platform: PushPlatform::UnifiedPush, token: endpoint, gateway: Some(gateway) }),
+            Some(gateway) => return adopt(Registration { platform: PushPlatform::UnifiedPush, token: endpoint.to_owned(), gateway: Some(gateway) }),
             None => matrix_domain::qeprintln!("Gnobbi: UnifiedPush gateway discovery failed"),
         }
-    });
+        wait();
+    }
 }
 
 /// The Notifications switch changed (off: pushers removed, on: registered again). Cheap: call it every frame.
@@ -372,10 +398,14 @@ pub use ios::register;
 mod tests {
     use super::*;
 
+    /// The token and the discovery state are process globals.
+    static GLOBALS: Mutex<()> = Mutex::new(());
+
     /// One test: the token and the engine watch are process globals. Android order: the push service delivers the token
     /// before the app (and its dirs) exists; a tap-less cold start must still end up with the fresh token persisted.
     #[test]
     fn token_received_before_init_is_published_then_persisted_and_beats_the_saved_one() {
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         let dirs = AppDirs { config: std::env::temp_dir().join(format!("gnobbi-push-{}", std::process::id())), data: Default::default(), cache: Default::default() };
         std::fs::create_dir_all(&dirs.config).unwrap();
         save(&dirs, &Registration { platform: PushPlatform::Fcm, token: "old-saved-token".into(), gateway: None });
@@ -402,6 +432,37 @@ mod tests {
         for bad in ["http://ntfy.example/upAbC", "ftp://ntfy.example/x", "ntfy.example/x", "https://", ""] {
             assert_eq!(gateway_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn discovery_retries_until_it_works_and_the_error_goes_with_it() {
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *TOKEN.lock().unwrap() = None;
+        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/a".into());
+        let (mut tries, waits) = (0, std::cell::Cell::new(0));
+        settle("https://up.example/a", || { tries += 1; assert_eq!(discovery_failed(), tries > 1); (tries == 3).then(|| "https://up.example/gw".to_owned()) }, || waits.set(waits.get() + 1));
+        assert_eq!((tries, waits.get(), discovery_failed()), (3, 2, false));
+        assert_eq!(matrix_engine::push::current().unwrap().gateway.as_deref(), Some("https://up.example/gw"));
+    }
+
+    #[test]
+    fn discovery_stops_when_the_endpoint_changes_or_google_is_back_and_the_error_clears() {
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/b".into());
+        let waits = std::cell::Cell::new(0);
+        settle("https://up.example/b", || None, || { waits.set(waits.get() + 1); received("fcm".into()); });
+        assert_eq!((waits.get(), discovery_failed()), (1, false));
+        assert_eq!(matrix_engine::push::current().unwrap().platform, PushPlatform::Fcm);
+    }
+
+    #[test]
+    fn a_saved_endpoint_with_its_gateway_needs_no_discovery_and_shows_no_error() {
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        let reg = Registration { platform: PushPlatform::UnifiedPush, token: "https://up.example/c".into(), gateway: Some("https://up.example/gw".into()) };
+        *TOKEN.lock().unwrap() = Some(reg);
+        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/c".into());
+        settle("https://up.example/c", || panic!("offline start: no discovery"), || panic!("no wait"));
+        assert!(!discovery_failed());
     }
 
     #[test]

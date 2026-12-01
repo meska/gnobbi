@@ -7,6 +7,7 @@ import com.google.firebase.messaging.RemoteMessage;
 public final class GnobbiPushService extends FirebaseMessagingService {
     @Override
     public void onNewToken(String token) {
+        if (PushProvider.unifiedPushChosen(this)) return; // a rotated FCM token must not replace the UnifiedPush pusher
         Native.onToken(token);
     }
 

@@ -12,6 +12,11 @@ final class PushProvider {
         return false;
     }
 
+    /** Always false: no UnifiedPush here. */
+    static boolean unifiedPushChosen(Context ctx) {
+        return false;
+    }
+
     /** No lines: no Push row. */
     static String providers(Context ctx) {
         return "";

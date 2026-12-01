@@ -20,6 +20,13 @@ public class PushProviderTest {
         assertEquals(FCM, PushProvider.decide(false, true, false));
     }
 
+    @Test public void onlyAnInstalledSavedDistributorIsTheChoice() {
+        java.util.List<String> installed = java.util.Arrays.asList("a", "b");
+        assertEquals(true, PushProvider.chosen("b", installed));
+        assertEquals(false, PushProvider.chosen(null, installed));
+        assertEquals(false, PushProvider.chosen("gone", installed));
+    }
+
     @Test public void withoutGoogleAndWithoutDistributorThereIsNothingToChange() {
         assertEquals(FCM, PushProvider.decide(false, false, false));
     }
