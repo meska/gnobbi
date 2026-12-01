@@ -186,6 +186,12 @@ pub fn pill_inline(ui: &mut egui::Ui, text: &str, fill: Color32, ink: Color32) {
 /// Presence dot of a direct chat.
 const ONLINE: u32 = 0x3fb950;
 
+/// Where the presence dot and the account mark sit on the room avatar: the mark bottom-right; the dot top-right beside it, else bottom-right.
+fn badge_spots(rect: egui::Rect, has_account: bool, rtl: bool) -> (egui::Pos2, egui::Pos2) {
+    let at = |dy: f32| crate::dir::mirror(rect, egui::Rect::from_min_size(egui::pos2(rect.left() + 36. + 14., rect.center().y + dy), Vec2::ZERO), rtl).min;
+    (at(if has_account { -14. } else { 14. }), at(14.))
+}
+
 /// The look of one room row (avatar, name, stamp, preview, badge, mark), the same in a single account's list and in the merged one;
 /// `account` adds the small picture of the account over the room avatar (merged list with more than one account).
 fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &matrix_desktop::SidebarRoom, mark_id: egui::Id, avatars: &crate::avatar::Avatars, selected: bool, account: Option<&AccountMark>, live: (Option<String>, bool), t: &DesignTokens) {
@@ -197,17 +203,16 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
     let (flip, place) = (|p: egui::Pos2| crate::dir::flip_pos(rect, p), |p: egui::Pos2, g: &egui::Galley| crate::dir::place(rect, p, g.size().x));
     let c = flip(egui::pos2(rect.left() + 36., rect.center().y));
     crate::avatar::paint(ui, c, 40., rgb(room.color), &crate::avatar::lookup(avatars, room.info.avatar.as_deref()), &room.initials, 15., rgb(t.avatar_text));
+    let (dot, mark_at) = badge_spots(rect, account.is_some(), crate::dir::rtl());
     if live.1 {
         // The same ring as the account mark keeps the dot apart from the picture.
-        let o = flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.));
-        ui.painter().circle_filled(o, 7., row_color);
-        ui.painter().circle_filled(o, 5., rgb(ONLINE));
+        ui.painter().circle_filled(dot, 7., row_color);
+        ui.painter().circle_filled(dot, 5., rgb(ONLINE));
     }
     if let Some(m) = account {
         // A ring in the list colour keeps the small picture apart from the room's.
-        let o = flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.));
-        ui.painter().circle_filled(o, 10., row_color);
-        crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), &m.avatar, &m.initial, 9., rgb(t.on_accent));
+        ui.painter().circle_filled(mark_at, 10., row_color);
+        crate::avatar::paint(ui, mark_at, 17., rgb(crate::AVATAR), &m.avatar, &m.initial, 9., rgb(t.on_accent));
     }
     let p = ui.painter();
     let text_left = rect.left() + 68.;
@@ -970,5 +975,71 @@ mod tests {
         let choices = SpaceChoices { addable: Vec::new(), containing: vec![space("!c:x", false)] };
         let (add, remove) = super::space_entries(&choices);
         assert!(!add && remove.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::*;
+    use eframe::egui::epaint::{CircleShape, Shape};
+
+    fn circles(shape: &Shape, into: &mut Vec<CircleShape>) {
+        match shape {
+            Shape::Circle(c) => into.push(*c),
+            Shape::Vec(v) => v.iter().for_each(|s| circles(s, into)),
+            _ => {}
+        }
+    }
+
+    /// Paints one row and returns (dot ring, dot, account ring) as drawn; the account ring is the 10 pt circle.
+    fn painted(account: bool, selected: bool) -> (Vec<CircleShape>, Color32) {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        let room = matrix_desktop::SidebarRoom { scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:x") }, name: "a".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
+        let mark = AccountMark { avatar: crate::avatar::Avatar::Missing, initial: "A".into(), name: "A".into() };
+        let t = &matrix_desktop::DARK;
+        let ctx = crate::icons::test_context();
+        let (mut found, mut ring) = (Vec::new(), Color32::PLACEHOLDER);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(300., 52.), egui::Sense::click());
+            ring = if selected { rgb(t.selected) } else { crate::list_fill(t) };
+            paint_row(ui, rect, &resp, &room, egui::Id::new("m"), &Default::default(), selected, account.then_some(&mark), (None, true), t);
+        });
+        out.shapes.iter().for_each(|c| circles(&c.shape, &mut found));
+        out.textures_delta.clear();
+        (found, ring)
+    }
+
+    fn dist(a: egui::Pos2, b: egui::Pos2) -> f32 { (a - b).length() }
+
+    #[test]
+    fn dot_and_account_mark_do_not_overlap() {
+        for selected in [false, true] {
+            let (c, ring) = painted(true, selected);
+            let dot = c.iter().find(|s| s.radius == 5. && s.fill == rgb(ONLINE)).expect("the dot is drawn");
+            let mark = c.iter().find(|s| s.radius == 10.).expect("the account mark is drawn");
+            let dot_ring = c.iter().find(|s| s.radius == 7.).expect("the dot has its ring");
+            assert!(dist(dot.center, mark.center) > dot_ring.radius + mark.radius, "dot {:?} touches mark {:?}", dot.center, mark.center);
+            assert!(dot.center.y < mark.center.y, "the dot sits above the mark");
+            assert_eq!(dot_ring.fill, ring, "the ring has the row colour");
+        }
+    }
+
+    #[test]
+    fn without_account_the_dot_stays_bottom_right() {
+        let (c, _) = painted(false, false);
+        assert!(c.iter().all(|s| s.radius != 10.));
+        let dot = c.iter().find(|s| s.radius == 5.).unwrap();
+        assert_eq!((dot.center.x, dot.center.y), (50., 26. + 14.));
+    }
+
+    #[test]
+    fn rtl_mirrors_both_spots() {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 52.));
+        let (dot, mark) = badge_spots(rect, true, false);
+        let (rdot, rmark) = badge_spots(rect, true, true);
+        assert_eq!((rdot.x, rmark.x), (300. - dot.x, 300. - mark.x));
+        assert_eq!((rdot.y, rmark.y), (dot.y, mark.y));
+        assert!(dot.y < mark.y);
     }
 }
