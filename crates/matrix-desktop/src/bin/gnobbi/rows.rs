@@ -58,13 +58,6 @@ mod tests {
     }
 
     #[test]
-    fn initials_come_from_the_name_words() {
-        assert_eq!(super::initials("Manuel Pasquetto"), "MP");
-        assert_eq!(super::initials("mahdi"), "MA");
-        assert_eq!(super::initials("@mario:x.org"), "MA");
-    }
-
-    #[test]
     fn initials_edge_cases() {
         for (name, want) in [
             ("Massimiliano Mazzoni", "MM"), ("Mahdi Drissi", "MD"), // the query «ma» must not leak in
@@ -72,7 +65,7 @@ mod tests {
             ("@mario:example.org", "MA"), ("Мария Иванова", "МИ"), ("山田 太郎", "山太"), ("山田太郎", "山田"),
             ("😀 Bob", "😀B"), ("émile zola", "ÉZ"), ("Manuel Maria Pasquetto", "MM"),
         ] {
-            assert_eq!(super::initials(name), want, "{name:?}");
+            assert_eq!(matrix_desktop::initials(name), want, "{name:?}");
         }
     }
 
@@ -101,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn row_without_picture_shows_name_initials_and_a_color_stable_per_mxid() {
+    fn row_without_picture_shows_name_initials() {
         let missing = crate::avatar::Avatar::Missing;
         let (texts, picture, circles) = paint_row("Manuel Pasquetto", "@manuel:x.org", &missing);
         assert!(texts.iter().any(|t| t == "MP") && !texts.iter().any(|t| t == "Ma" || t == "MA") && !picture, "{texts:?}");
@@ -132,14 +125,15 @@ mod tests {
         assert!(texts.iter().any(|t| t == "MP"));
     }
 
-    /// Guard on the wiring (the call sites are inside egui closures of `Session`, out of unit reach): user rows must not pass a fixed `Missing`.
     #[test]
-    fn user_rows_of_new_chat_and_quick_search_pass_the_hit_avatar() {
-        for (file, src) in [("main.rs", include_str!("main.rs")), ("newchat.rs", include_str!("newchat.rs"))] {
-            let calls: Vec<&str> = src.lines().filter(|l| l.contains("person_row(")).collect();
-            assert!(!calls.is_empty(), "{file}");
-            assert!(calls.iter().all(|l| !l.contains("Avatar::Missing") && l.contains("avatar_url")), "{file}: {calls:?}");
+    fn result_pictures_are_asked_in_new_chat_quick_search_and_invite() {
+        use matrix_engine::operations::{SearchState, UserHit};
+        let users = SearchState::Results { hits: vec![UserHit { user_id: "@a:x".into(), display_name: None, avatar_url: Some("mxc://x/a".into()) }, UserHit { user_id: "@b:x".into(), display_name: None, avatar_url: None }], direct: None };
+        for (new, quick, inviting) in [(true, false, false), (false, true, false), (false, false, true)] {
+            assert_eq!(super::result_avatars(super::user_search_open(new, quick, inviting), &users), ["mxc://x/a"], "{new} {quick} {inviting}");
         }
+        assert!(super::result_avatars(super::user_search_open(false, false, false), &users).is_empty());
+        assert!(super::result_avatars(true, &SearchState::Searching).is_empty());
     }
 
     #[test]
@@ -153,12 +147,15 @@ fn font(l: &Line) -> FontId {
     if l.mono { FontId::monospace(l.size) } else { FontId::proportional(l.size) }
 }
 
-/// Letters of the person's name: first letters of the first two words («Manuel Pasquetto» → «MP»), else the first two characters.
-pub fn initials(name: &str) -> String {
-    let name = name.trim().trim_start_matches('@');
-    let words: Vec<char> = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
-    let letters: String = if words.len() == 2 { words.into_iter().collect() } else { name.chars().take(2).collect() };
-    letters.to_uppercase()
+/// Where the user search is open: its result rows need their pictures asked (else a Loading circle stays blank).
+pub fn user_search_open(new_open: bool, quick_open: bool, inviting: bool) -> bool { new_open || quick_open || inviting }
+
+/// The pictures (mxc) of the search results to ask for, when the search is open.
+pub fn result_avatars(open: bool, users: &matrix_engine::operations::SearchState) -> Vec<String> {
+    match users {
+        matrix_engine::operations::SearchState::Results { hits, .. } if open => hits.iter().filter_map(|h| h.avatar_url.clone()).collect(),
+        _ => vec![],
+    }
 }
 
 pub fn person_row(ui: &mut egui::Ui, name: &str, id: &str, duplicate: bool, selected: bool, avatar: &crate::avatar::Avatar, t: &matrix_desktop::DesignTokens) -> egui::Response {
@@ -169,7 +166,7 @@ pub fn person_row(ui: &mut egui::Ui, name: &str, id: &str, duplicate: bool, sele
     let row = ui.scope(|ui| {
         lines_row(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(28.), Sense::hover());
-            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, &initials(&name), 12., crate::list::rgb(t.on_accent));
+            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, &matrix_desktop::initials(&name), 12., crate::list::rgb(t.on_accent));
         }, &lines, |_| {});
     }).response;
     let resp = crate::metrics::clickable(ui.interact(row.rect, row.id, Sense::click()));

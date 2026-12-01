@@ -18,9 +18,12 @@ pub struct AccountRow {
     pub mentions: u64,
 }
 
-/// Two-letter avatar text of a name or Matrix ID.
+/// Letters of the person's name: first letters of the first two words («Manuel Pasquetto» → «MP»), else the first two characters.
 pub fn initials(name: &str) -> String {
-    name.trim_start_matches('@').chars().take(2).collect()
+    let name = name.trim().trim_start_matches('@');
+    let words: Vec<char> = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
+    let letters: String = if words.len() == 2 { words.into_iter().collect() } else { name.chars().take(2).collect() };
+    letters.to_uppercase()
 }
 
 pub fn account_rows(

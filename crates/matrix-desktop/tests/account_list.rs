@@ -25,7 +25,7 @@ fn one_two_three_accounts_in_catalog_order_with_current_marked() {
             rows[0].initials.as_str(),
             rows[0].current
         ),
-        ("Ada", "Ad", true)
+        ("Ada", "AD", true)
     );
     c.add("@bob:x.org", "https://x.org", "");
     c.add("@cy:y.org", "https://y.org", "Cy");
@@ -42,7 +42,7 @@ fn one_two_three_accounts_in_catalog_order_with_current_marked() {
             ("Cy", "@cy:y.org", false)
         ]
     );
-    assert_eq!(rows[1].initials, "bo");
+    assert_eq!(rows[1].initials, "BO");
 }
 
 #[test]

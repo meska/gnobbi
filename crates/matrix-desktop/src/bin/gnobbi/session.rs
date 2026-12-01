@@ -1129,6 +1129,9 @@ impl Session {
     }
 
     /// Asks for the senders' photos of the open room and turns the answers into textures.
+    /// The user search runs (and its rows are drawn) in «Nuova chat», the quick search and the «Invita» dialog.
+    fn user_search_open(&self) -> bool { crate::rows::user_search_open(self.new_open, self.quick_open, self.admin.as_ref().is_some_and(|a| a.inviting)) }
+
     /// A transient failure is asked again after 30 s (like the GPUI timeline); initials stay meanwhile.
     fn drive_avatars(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
@@ -1151,7 +1154,7 @@ impl Session {
         wanted.extend(self.sidebar.selected().into_iter().flat_map(|r| &r.info.public_read_receipts).flat_map(|r| &r.users).filter_map(|u| u.avatar.clone()));
         wanted.extend(self.verification.as_ref().and_then(|v| v.profile_avatar()).map(str::to_owned));
         wanted.extend(self.sidebar.selected_invite().and_then(|r| r.info.inviter.as_ref()).and_then(|i| i.avatar.clone()));
-        if self.new_open || self.quick_open { if let matrix_engine::operations::SearchState::Results { hits, .. } = &self.users { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); } }
+        wanted.extend(crate::rows::result_avatars(self.user_search_open(), &self.users));
         wanted.extend(crate::stickers::urls(&self.stickers).map(str::to_owned));
         wanted.extend(self.poll_votes.iter().filter_map(|s| s.votes.as_ref()).flat_map(|v| &v.options).flat_map(|o| &o.voters).filter_map(|v| v.avatar_url.as_ref()).map(|m| m.to_string()));
         if let (Some(_), matrix_engine::search::SearchState::Results { hits, .. }) = (&self.explore, &self.public_rooms) { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); }
@@ -1855,7 +1858,7 @@ impl Session {
             self.op_pending = Some(OperationCommand::SearchAllMessages { term: wanted.clone() });
             self.all_sent = wanted;
         }
-        let wanted = if self.new_open || self.quick_open || self.admin.as_ref().is_some_and(|a| a.inviting) { self.new_term.trim().to_owned() } else { String::new() };
+        let wanted = if self.user_search_open() { self.new_term.trim().to_owned() } else { String::new() };
         if self.op_pending.is_none() && wanted != self.new_sent {
             self.op_pending = Some(OperationCommand::SearchUsers { term: wanted.clone(), all: false });
             self.new_sent = wanted;

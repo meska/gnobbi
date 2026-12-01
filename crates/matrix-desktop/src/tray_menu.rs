@@ -230,7 +230,7 @@ mod tests {
             panic!()
         };
         assert_eq!(accessible_name, "Bruno, active account");
-        assert_eq!(avatar_initials.as_deref(), Some("Br"));
+        assert_eq!(avatar_initials.as_deref(), Some("BR"));
     }
 
     #[test]
