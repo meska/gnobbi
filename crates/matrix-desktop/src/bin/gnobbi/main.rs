@@ -719,6 +719,8 @@ impl eframe::App for App {
         }
         let presence = self.presence_event(ctx);
         let watching = ctx.input(|i| i.focused && i.viewport().minimized != Some(true) && i.viewport().occluded != Some(true)) && self.window_visible && !suspend::away();
+        // Here, not in `ui`: a window hidden to the tray is never drawn (on Wayland it gets no frame callbacks), and a tray click must still reach it.
+        self.tray(ctx);
         let Some(session) = &mut self.session else {
             self.selection_step();
             return;
@@ -984,7 +986,6 @@ impl eframe::App for App {
                 session.heights.restore = restore;
             }
         }
-        self.tray(&ctx);
         self.open_pending_link();
         // The limits are Instant comparisons: nothing else wakes an idle UI when they pass.
         let wake = self.pending_link.as_ref().map(|(_, at)| std::time::Duration::from_secs(61).saturating_sub(at.elapsed()));
