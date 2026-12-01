@@ -423,7 +423,7 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, height: f32, id: Option<
         let rows = ((body - crate::stickers::body_height(w, 0., spacing)) / crate::stickers::grid(w).1).max(1.);
         crate::stickers::show(ui, panel, textures, t, w, rows);
     } else {
-        dock_grid(ui, egui::Id::new("composer-phone-emoji-scroll"), egui::Id::new("composer-phone-emoji-grid"), id, draft, t, body);
+        emoji_picker(ui, egui::Id::new("composer-phone-emoji-grid"), id, draft, t, egui::vec2(w, body));
     }
     h
 }
