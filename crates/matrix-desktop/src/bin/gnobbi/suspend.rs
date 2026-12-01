@@ -66,6 +66,7 @@ pub fn away() -> bool {
 pub fn resume() {
     if SUSPENDED.load(Ordering::Acquire) {
         RESUMED.store(true, Ordering::Release);
+        matrix_engine::wake::now();
     }
 }
 

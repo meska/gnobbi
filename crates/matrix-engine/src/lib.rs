@@ -14,6 +14,7 @@ pub use matrix_sdk_ui as sdk_ui;
 pub mod accounts;
 #[cfg(feature = "sdk")]
 pub mod auth;
+pub mod wake;
 pub mod avatar;
 #[cfg(feature = "sdk")]
 pub mod avatar_cache;

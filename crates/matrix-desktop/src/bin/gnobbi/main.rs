@@ -605,7 +605,6 @@ impl eframe::App for App {
         }
         if suspend::is_suspended() {
             matrix_desktop::notifications::set_visible(None);
-            ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
         if let Some(d) = &self.dirs {
@@ -622,7 +621,6 @@ impl eframe::App for App {
         let presence = self.presence_event(ctx);
         let Some(session) = &mut self.session else {
             self.selection_step();
-            ctx.request_repaint_after(Duration::from_millis(100));
             return;
         };
         // Out of sight nothing is being read: the flags of the last painted frame would still say "focused".
@@ -685,9 +683,6 @@ impl eframe::App for App {
         }
         self.wake = wake;
         self.selection_step();
-        // The backend answers off-thread and cannot wake the UI: poll it ten times a second.
-        // shortcut: a fixed tick, replace by a repaint signal from the workers when idle power matters.
-        ctx.request_repaint_after(Duration::from_millis(100));
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3210,6 +3205,9 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(TITLE, options, Box::new(move |cc| {
         register_emoji_font(&cc.egui_ctx);
         icons::register(&cc.egui_ctx);
+        // Every worker that feeds the UI (engine channels, tray, notification taps) wakes it here: no tick while idle.
+        let waker = cc.egui_ctx.clone();
+        matrix_engine::wake::set(move || waker.request_repaint());
         #[cfg(target_os = "ios")]
         {
             mobile::observe_keyboard(&cc.egui_ctx);
@@ -3553,6 +3551,47 @@ mod tests {
                 assert!((button.center().y - centre).abs() <= 1., "button {} vs avatar {centre} ({width}, {status:?})", button.center().y);
             }
         }
+    }
+
+    /// The app at rest (list and a room open, no input, nothing animated) must not keep redrawing: the repaint the app
+    /// asks for is followed on a virtual clock, like the window loop does, and counted per second.
+    #[test]
+    fn idle_app_does_not_repaint_continuously() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let dir = std::env::temp_dir().join(format!("gnobbi-idle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let scope = |id: &str| RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) };
+        for (id, name) in [("!a:t.invalid", "A"), ("!b:t.invalid", "B")] {
+            session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
+        }
+        assert!(session.sidebar.select(&scope("!a:t.invalid")));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        // Runs the passes the app asks for between `from` and `to` (virtual seconds); returns how many.
+        let mut run = |from: f64, to: f64| {
+            let (mut t, mut passes) = (from, 0);
+            while t < to {
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+                out.textures_delta.clear();
+                passes += 1;
+                let wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+                t += wait.as_secs_f64().min(to).max(0.001);
+            }
+            passes
+        };
+        run(0., 10.); // settling: first layout, fonts, short animations
+        let passes = run(10., 30.);
+        assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
     }
 
     /// Rectangles (text, buttons, frames) the «Account unavailable» screen paints at `width`, except the full-window background.

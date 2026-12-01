@@ -249,6 +249,7 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
         self.runtime.spawn(async move {
             let got = me.previews.get(&me.client, &url).await;
             let _ = out.send((url, got));
+            crate::wake::now();
         });
     }
 
@@ -266,6 +267,7 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
                 Err(retry) => (None, retry),
             };
             let _ = out.send(crate::avatar::AvatarPicture { mxc, rgba, retry, anim: None });
+            crate::wake::now();
         });
     }
 
@@ -277,6 +279,7 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
                 Err(retry) => (None, retry),
             };
             let _ = out.send(crate::avatar::AvatarPicture { mxc: crate::avatar::large_key(&mxc), rgba, retry, anim: None });
+            crate::wake::now();
         });
     }
 
@@ -291,6 +294,7 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
                 Err(retry) => (None, retry),
             };
             let _ = out.send(crate::avatar::AvatarPicture { mxc, rgba, retry, anim: None });
+            crate::wake::now();
         });
     }
 
@@ -301,6 +305,7 @@ impl crate::avatar::AvatarSource for AvatarFetcher {
             let Ok(Some(anim)) = tokio::task::spawn_blocking(move || crate::anim::decode(&bytes)).await else { return };
             let first = (anim.width, anim.height, anim.rgba[0].clone());
             let _ = out.send(crate::avatar::AvatarPicture { mxc, rgba: Some(first), retry: false, anim: Some(anim) });
+            crate::wake::now();
         });
     }
 }

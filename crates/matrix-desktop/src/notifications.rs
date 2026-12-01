@@ -205,6 +205,7 @@ mod linux {
                 });
                 if let (Some(target), Ok(mut slot)) = (target, slot.lock()) {
                     *slot = Some(target);
+                    matrix_engine::wake::now();
                 }
             }
         });
@@ -465,6 +466,7 @@ mod android {
 pub fn open_from_push(account: &str, room: &str) -> bool {
     let Some(target) = parse_remote(account, room) else { return false };
     *EARLY_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(target);
+    matrix_engine::wake::now();
     true
 }
 
@@ -529,6 +531,7 @@ mod macos {
                         Some(Ok(mut slot)) => *slot = Some((catalog, scope)),
                         _ => *EARLY_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((catalog, scope)),
                     }
+                    matrix_engine::wake::now();
                 }
                 done.call(());
             }

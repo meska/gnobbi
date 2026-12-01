@@ -124,6 +124,7 @@ impl<T> Sender<T> {
             if let Some(wake) = wake {
                 wake.wake();
             }
+            crate::wake::now();
             Poll::Ready(Ok(()))
         })
         .await
@@ -189,6 +190,7 @@ impl<T> Drop for Sender<T> {
         if let Some(wake) = wake {
             wake.wake();
         }
+        crate::wake::now();
     }
 }
 impl<T> Drop for Receiver<T> {

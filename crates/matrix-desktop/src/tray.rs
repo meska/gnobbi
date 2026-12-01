@@ -319,6 +319,7 @@ impl Tray {
             }
             if let Some(action) = decode(event.id.as_ref()) {
                 let _ = tx.send(action);
+                matrix_engine::wake::now();
             }
         })));
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
@@ -329,6 +330,7 @@ impl Tray {
                     unhide_app();
                 }
                 let _ = click_tx.send(action);
+                matrix_engine::wake::now();
             }
         }));
         // Linux SNI hosts already show the menu only on the secondary click.
