@@ -90,6 +90,17 @@ fn finds_literal_calls_only() {
     assert_eq!(keys, want);
 }
 
+#[test]
+fn picker_tab_labels_exist_in_every_catalog() {
+    for l in LANGUAGES.iter().filter(|l| l.code != "en") {
+        let (catalog, errors) = parse(l.source, l.plural_forms);
+        assert!(errors.is_empty(), "{}: {errors:?}", l.code);
+        for key in ["Emoji", "Sticker", "GIF"] {
+            assert!(catalog.get("").is_some_and(|rows| rows.contains_key(key)), "{}: {key}", l.code);
+        }
+    }
+}
+
 /// `cargo i18n`
 #[test]
 #[ignore = "report; run with `cargo i18n`"]
