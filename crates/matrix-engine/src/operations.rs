@@ -2048,11 +2048,9 @@ pub async fn upgrade_room(client: &matrix_sdk::Client, account: matrix_domain::A
     if !crate::upgrade_offered(room.clone_info().room_version().map(RoomVersionId::as_str), Some(recommended.as_str())) {
         return Err(OperationError::Unavailable);
     }
-    // The server may take long on a big room: a longer bound than the other writes.
-    let response = tokio::time::timeout(std::time::Duration::from_secs(60), client.send(Request::new(id, recommended)))
-        .await
-        .map_err(|_| OperationError::Transport)?
-        .map_err(|e| classify(&matrix_sdk::Error::from(e)))?;
+    // The server may take long on a big room: the client's own request timeout (10 s) would report a failure for an upgrade the server then completes.
+    let request = matrix_sdk::config::RequestConfig::new().retry_limit(0).timeout(std::time::Duration::from_secs(60));
+    let response = client.send(Request::new(id, recommended)).with_request_config(request).await.map_err(|e| classify(&matrix_sdk::Error::from(e)))?;
     Ok(RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(response.replacement_room.as_str()) })
 }
 
