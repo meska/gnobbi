@@ -45,7 +45,7 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit"] 
 # Map dialog of «Location» (MIT). No default features: the rustls provider is the one reqwest already has.
 walkers = { version = "=0.66.0", default-features = false }
 # Windows update zip: reads only gnobbi.exe from it (flate2 is already in the tree).
-zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Password prompt without echo for `gnobbi account` (MIT/Apache-2.0).
 rpassword = "=7.5.5"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
