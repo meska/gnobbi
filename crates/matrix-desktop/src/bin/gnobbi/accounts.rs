@@ -96,6 +96,15 @@ fn save_offered(f: &Form, dirty: bool) -> bool {
     dirty && !f.editor.as_ref().is_some_and(Editor::busy)
 }
 
+/// «Salva» and «Ripristina», both off while a picture is on its way. «Salva» wants something it can write (`dirty`), «Ripristina» any unsaved edit (`edited`, also an emptied name). «Ripristina» drops the edits on the spot; returns whether «Salva» was pressed.
+fn save_buttons(ui: &mut egui::Ui, f: &mut Form, dirty: bool, edited: bool) -> bool {
+    let save = ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Save"))).clicked();
+    if ui.add_enabled(save_offered(f, edited), egui::Button::new(i18n::t("Restore"))).clicked() {
+        f.discard();
+    }
+    save
+}
+
 /// «Genera gnomo» / «Genera gnoma»: both off while a picture is on its way. Returns the pressed gender (true = female).
 fn gnome_buttons(ui: &mut egui::Ui, f: &Form) -> Option<bool> {
     let mut asked = None;
@@ -170,7 +179,8 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     let busy = s.profile_busy;
     let name_changed = can_name && f.name.trim() != name.as_deref().unwrap_or("") && !f.name.trim().is_empty();
     let dirty = name_changed || !matches!(f.photo, Photo::Keep);
-    let (mut save, mut choose, mut retouch, mut restore) = (false, false, false, false);
+    let edited = (can_name && f.name.trim() != name.as_deref().unwrap_or("")) || !matches!(f.photo, Photo::Keep);
+    let (mut save, mut choose, mut retouch) = (false, false, false);
     ui.add_enabled_ui(!busy, |ui| {
         // Avatar and the name/id block share one axis: the block has a known height, so the row centres both.
         let block = crate::metrics::button() + 2. + ui.painter().layout_no_wrap(id.clone(), egui::FontId::proportional(12.), egui::Color32::WHITE).size().y;
@@ -229,8 +239,7 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
                     if busy {
                         ui.spinner();
                     } else {
-                        save |= ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Save"))).clicked();
-                        restore = ui.add_enabled(save_offered(f, dirty), egui::Button::new(i18n::t("Restore"))).clicked();
+                        save |= save_buttons(ui, f, dirty, edited);
                     }
                 });
             });
@@ -238,9 +247,6 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
     });
     if let Some(female) = gnome {
         ask_gnome(f, female, |n| Editor::from_gnome(&id, n, female, draft(profile), ui.ctx()));
-    }
-    if restore {
-        f.discard();
     }
     if f.hook_save && !f.editing() && !f.editor.as_ref().is_some_and(Editor::busy) {
         f.hook_save = false;
@@ -407,8 +413,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
             });
         });
     });
-    // Closed (Settings, the drawer or a switch of account) without «Salva»: the next opening shows the saved profile.
-    if !rail.accounts {
+    // Closed (Settings, the drawer) or another account on screen, without «Salva»: the next opening shows the saved profile.
+    // Not while a «Salva» is on its way: the worker has yet to read the draft file.
+    if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
         form.discard();
     }
     if back {
@@ -677,23 +684,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn restore_is_off_without_changes_and_while_a_picture_is_on_its_way() {
-        let ctx = crate::icons::test_context();
-        let f = super::Form::default();
-        assert!(!super::save_offered(&f, false), "nothing edited: «Ripristina» off");
-        assert!(super::save_offered(&f, true));
-        let g = super::Form { editor: Some(crate::avatar_editor::Editor::from_file(std::env::temp_dir().join("none.png"), std::env::temp_dir().join("d.png"), &ctx)), ..Default::default() };
-        assert!(!super::save_offered(&g, true), "a gnome being drawn: off, as «Salva»");
+    /// One frame of «Salva» / «Ripristina»: (save pressed, enabled [save, restore], x of each).
+    fn buttons(ctx: &egui::Context, f: &mut super::Form, dirty: bool, edited: bool, events: Vec<egui::Event>) -> (bool, [bool; 2], [f32; 2]) {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 100.))), events, ..Default::default() };
+        let mut save = false;
+        let mut out = ctx.run_ui(raw, |ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| save = super::save_buttons(ui, f, dirty, edited)); });
+        out.textures_delta.clear();
+        let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n).collect();
+        let node = |label: &str| nodes.iter().find(|n| n.label() == Some(label)).map(|n| (!n.is_disabled(), n.bounds().map_or(0., |b| (b.x0 + b.x1) as f32 / 2.))).unwrap_or_else(|| panic!("no button «{label}»"));
+        let (s, r) = (node("Save"), node("Restore"));
+        (save, [s.0, r.0], [s.1, r.1])
     }
 
-    /// One frame of the account drawer with no session.
-    fn drawer(ctx: &egui::Context, open: bool, f: &mut super::Form) {
+    /// A real click (move, press, release) at `x`; returns the last frame.
+    fn press(ctx: &egui::Context, f: &mut super::Form, dirty: bool, edited: bool, x: f32) -> (bool, [bool; 2], [f32; 2]) {
+        let pos = egui::pos2(x, 10.);
+        let btn = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        buttons(ctx, f, dirty, edited, vec![egui::Event::PointerMoved(pos)]);
+        buttons(ctx, f, dirty, edited, vec![btn(true)]);
+        buttons(ctx, f, dirty, edited, vec![btn(false)])
+    }
+
+    #[test]
+    fn restore_button_follows_unsaved_edits_and_drops_them_on_click() {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let (mut f, dir) = edited("button");
+        let mut enabled = |f: &mut super::Form, dirty, edited| { buttons(&ctx, f, dirty, edited, vec![]); buttons(&ctx, f, dirty, edited, vec![]) };
+        let (_, _, xs) = enabled(&mut f, true, true);
+        assert_eq!(enabled(&mut f, false, false).1, [false, false], "nothing edited: both off");
+        assert_eq!(enabled(&mut f, true, true).1, [true, true], "an edit: both on");
+        // The name emptied: nothing to save, but the field differs from the saved name.
+        assert_eq!(enabled(&mut f, false, true).1, [false, true], "emptied name: only «Ripristina»");
+        // Off «Ripristina» ignores the click.
+        press(&ctx, &mut f, false, false, xs[1]);
+        assert!(!saved_state(&f) && super::draft(&dir).exists());
+        // «Salva» reports itself and keeps the edits.
+        assert!(press(&ctx, &mut f, true, true, xs[0]).0);
+        assert!(!saved_state(&f));
+        // «Ripristina» drops the edits and the draft file, and does not save.
+        assert!(!press(&ctx, &mut f, false, true, xs[1]).0);
+        assert!(saved_state(&f) && !super::draft(&dir).exists());
+        // A gnome being drawn: both off.
+        let mut busy = super::Form { editor: Some(crate::avatar_editor::Editor::from_file(std::env::temp_dir().join("none.png"), std::env::temp_dir().join("d.png"), &ctx)), ..Default::default() };
+        assert_eq!(enabled(&mut busy, true, true).1, [false, false]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One frame of the account drawer with no session, `current` being the folder on screen.
+    fn drawer(ctx: &egui::Context, open: bool, current: &std::path::Path, f: &mut super::Form) {
         let dirs = matrix_desktop::AppDirs { config: "/nonexistent".into(), data: "/nonexistent".into(), cache: "/nonexistent".into() };
         let t = matrix_desktop::Theme::Dark.tokens_with(matrix_desktop::Accent::Blue);
         let mut rail = crate::rail::State { accounts: open, ..Default::default() };
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 600.))), ..Default::default() };
-        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, std::path::Path::new("/nonexistent"), None, &[], f, &t); });
+        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, current, None, &[], f, &t); });
         out.textures_delta.clear();
     }
 
@@ -702,17 +746,33 @@ mod tests {
         let ctx = crate::icons::test_context();
         let (mut f, dir) = edited("close");
         assert!(!saved_state(&f));
-        drawer(&ctx, false, &mut f);
+        drawer(&ctx, false, &dir, &mut f);
         assert!(saved_state(&f) && !super::draft(&dir).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn switching_account_drops_the_draft() {
-        // The switch goes through `discard` on the form of the account that was on screen.
+    fn switching_account_drops_the_draft_even_with_the_drawer_open() {
+        let ctx = crate::icons::test_context();
         let (mut f, dir) = edited("switch");
-        f.discard();
-        assert!(saved_state(&f) && !super::draft(&dir).exists());
+        let other = std::env::temp_dir().join(format!("gnobbi-restore-switch-other-{}", std::process::id()));
+        drawer(&ctx, true, &dir, &mut f);
+        assert!(!saved_state(&f) && super::draft(&dir).exists(), "same account: the draft stays");
+        drawer(&ctx, true, &other, &mut f);
+        assert!(saved_state(&f) && !super::draft(&dir).exists(), "the old account's draft is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_while_a_save_is_on_its_way_keeps_the_draft_the_worker_reads() {
+        let ctx = crate::icons::test_context();
+        let (mut f, dir) = edited("sent");
+        f.sent = true;
+        drawer(&ctx, false, &dir, &mut f);
+        assert!(super::draft(&dir).exists() && !saved_state(&f));
+        f.sent = false;
+        drawer(&ctx, false, &dir, &mut f);
+        assert!(!super::draft(&dir).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
