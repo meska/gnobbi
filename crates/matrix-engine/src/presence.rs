@@ -11,16 +11,19 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
     Online,
+    /// Connected but idle: epoch ms of the last activity, when the server gave it.
+    Unavailable(Option<u64>),
     /// Epoch ms of the last activity.
     LastSeen(u64),
 }
 
 /// `None` when the server says nothing useful (presence disabled, or an offline user never seen).
 pub fn classify(state: &PresenceState, last_active_ago: Option<Duration>, now_ms: u64) -> Option<Presence> {
+    let last_active = last_active_ago.map(|ago| now_ms.saturating_sub(ago.as_millis() as u64));
     match state {
-        // «Unavailable» is idle, still connected.
-        PresenceState::Online | PresenceState::Unavailable => Some(Presence::Online),
-        PresenceState::Offline => last_active_ago.map(|ago| Presence::LastSeen(now_ms.saturating_sub(ago.as_millis() as u64))),
+        PresenceState::Online => Some(Presence::Online),
+        PresenceState::Unavailable => Some(Presence::Unavailable(last_active)),
+        PresenceState::Offline => last_active.map(Presence::LastSeen),
         _ => None,
     }
 }
@@ -114,7 +117,9 @@ mod tests {
     fn states_become_what_the_ui_shows() {
         let ago = Some(Duration::from_secs(90));
         assert_eq!(classify(&PresenceState::Online, None, 1_000_000), Some(Presence::Online));
-        assert_eq!(classify(&PresenceState::Unavailable, ago, 1_000_000), Some(Presence::Online));
+        assert_eq!(classify(&PresenceState::Unavailable, ago, 1_000_000), Some(Presence::Unavailable(Some(910_000))));
+        assert_eq!(classify(&PresenceState::Unavailable, None, 1_000_000), Some(Presence::Unavailable(None)));
+        assert_ne!(classify(&PresenceState::Unavailable, None, 1_000_000), Some(Presence::Online));
         assert_eq!(classify(&PresenceState::Offline, ago, 1_000_000), Some(Presence::LastSeen(910_000)));
         assert_eq!(classify(&PresenceState::Offline, Some(Duration::from_secs(5_000)), 1_000), Some(Presence::LastSeen(0)));
     }

@@ -216,8 +216,9 @@ pub fn last_seen_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -
 pub fn presence_line(presence: Option<matrix_engine::presence::Presence>) -> Option<String> {
     use matrix_engine::presence::Presence;
     Some(match presence? {
+        Presence::Unavailable(None) => return None,
         Presence::Online => crate::i18n::t("online").to_owned(),
-        Presence::LastSeen(ms) => last_seen_in(ms, now_ms(), &Local, active()),
+        Presence::LastSeen(ms) | Presence::Unavailable(Some(ms)) => last_seen_in(ms, now_ms(), &Local, active()),
     })
 }
 

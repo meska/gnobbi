@@ -121,4 +121,7 @@ fn last_seen_line_and_presence_off() {
     assert_eq!(last_seen_in(at - 8 * 86_400_000, now, &zone(0), &p), "last seen 29/10/26");
     assert_eq!(presence_line(None), None, "presence off on the server: nothing is shown");
     assert_eq!(presence_line(Some(matrix_engine::presence::Presence::Online)).as_deref(), Some("online"));
+    use matrix_engine::presence::Presence::Unavailable;
+    assert_eq!(presence_line(Some(Unavailable(None))), None);
+    assert!(presence_line(Some(Unavailable(Some(at)))).unwrap().starts_with("last seen"));
 }
