@@ -251,4 +251,49 @@ mod tests {
         // No invite event in the store: no line at all.
         assert_eq!(Invite::of(&room(None), &avatars, InviteState::Idle).sender, "");
     }
+
+    /// Every text the screen paints in one frame, in the shapes the context hands to the renderer.
+    fn texts(inv: &Invite) -> Vec<String> {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 800.));
+        let mut out = vec![];
+        for _ in 0..3 {
+            let mut full = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| draw(ui, inv, &matrix_desktop::DARK));
+            });
+            full.textures_delta.clear();
+            out = full.shapes.iter().filter_map(|s| if let egui::epaint::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
+        }
+        out
+    }
+
+    #[test]
+    fn the_screen_shows_picture_room_sender_two_buttons_and_one_error_line() {
+        let has = |t: &[String], x: &str| t.iter().any(|s| s == x);
+        let ok = texts(&invite(false));
+        for want in ["Gi", "Gita", "Anna", i18n::t("Accept"), i18n::t("Decline")] {
+            assert!(has(&ok, want), "{want} in {ok:?}");
+        }
+        let error = i18n::t("Operation failed, try again");
+        assert!(!has(&ok, error));
+        assert!(has(&texts(&Invite { failed: true, ..invite(false) }), error));
+        assert!(!has(&texts(&invite(true)), error), "busy shows the spinner, not the error");
+    }
+
+    #[test]
+    fn without_an_inviter_the_room_gives_the_picture_and_there_is_no_sender_line() {
+        let room = SidebarRoom {
+            scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x") },
+            name: "Gita".to_owned(),
+            initials: "Gi".to_owned(),
+            preview: String::new(),
+            time: "",
+            color: 7,
+            unread: 0,
+            info: matrix_engine::RoomInfo { invited: true, avatar: Some("mxc://x/room".to_owned()), ..Default::default() },
+        };
+        let i = Invite::of(&room, &Avatars::new(), InviteState::Idle);
+        assert!(matches!(i.picture, Avatar::Loading) && (i.initials.as_str(), i.color, i.sender) == ("Gi", 7, ""));
+    }
 }
