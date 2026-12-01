@@ -139,10 +139,10 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     let touch = crate::mobile::touch();
     let dock_id = egui::Id::new(DOCK_ID);
     // Phone room composer: one Emoji button swaps the keyboard for the panel (and back); see composer_state.
-    let phone_panel = touch && !thread;
+    let phone_panel = crate::mobile::phone(ui.ctx()) && !thread;
     let tray_id = egui::Id::new(TRAY_ID);
     let mut tray: Tray = ui.data(|d| d.get_temp(tray_id)).unwrap_or_default();
-    let (keyboard, now) = (crate::mobile::keyboard_egui(ui.ctx()), ui.input(|i| i.time));
+    let (keyboard, now, screen) = (crate::mobile::keyboard_egui(ui.ctx()), ui.input(|i| i.time), ui.ctx().content_rect().height());
     // The one Tray belongs to the room bar: when it was not drawn in the frame before (thread open, other screen) the panel closes.
     let (seen_id, frame) = (egui::Id::new("composer-tray-seen"), ui.ctx().cumulative_frame_nr());
     if phone_panel {
@@ -373,10 +373,14 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     }).response.rect.bottom();
     if phone_panel {
         ui.data_mut(|d| d.insert_temp(tray_id, tray));
-        let strip = if tray.height() > 0. {
-            if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); } // the wait for the keyboard ends
-            phone_panel_view(ui, row_bottom, tray.height(), tray.open().then(|| nid("composer-text")), draft, &mut stickers, t)
-        } else { 0. };
+        let height = tray.height(screen);
+        let reserved = ui.ctx().viewport_rect().bottom() - ui.ctx().content_rect().bottom();
+        // Keyboard heights include the home indicator; the fallback is measured inside the safe area.
+        let strip = if tray.has_keyboard_height() { (height - reserved).max(0.) } else { height };
+        if height > 0. {
+            if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); }
+            phone_panel_view(ui, row_bottom, strip, tray.open().then(|| nid("composer-text")), draft, &mut stickers, t);
+        }
         // The bottom panel is as tall as it was last frame: when the strip appears or goes, draw again at once so the bar does not jump for a frame.
         let strip_id = egui::Id::new("composer-tray-strip");
         let before = ui.data(|d| d.get_temp::<f32>(strip_id)).unwrap_or(0.);
@@ -396,15 +400,38 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
 /// Ctx key of the phone's `Tray` (keyboard/panel hand-over).
 pub const TRAY_ID: &str = "composer-tray";
 
-/// The phone panel under the bar: Emoji | Sticker tabs where the keyboard was (`id` = the text field; None = blank, the keyboard is on its way).
-/// What the layout already keeps free at the bottom (the keyboard while it slides away, else the home indicator) plus this strip add up to
-/// `height`, the keyboard's, so the bar does not move. The strip is exactly that tall and starts at the bar's bottom edge: the content is clipped to it.
-fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, height: f32, id: Option<egui::Id>, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> f32 {
-    let reserved = ui.ctx().viewport_rect().bottom() - ui.ctx().content_rect().bottom();
-    let (w, h) = (ui.available_width(), (height - reserved).max(0.));
+/// Close the room panel without asking for the keyboard; also cancel an in-flight handover.
+pub fn dismiss_phone_panel(ctx: &egui::Context) -> bool {
+    let (id, frame) = (egui::Id::new(TRAY_ID), ctx.cumulative_frame_nr());
+    ctx.data_mut(|d| {
+        let mut tray: Tray = d.get_temp(id).unwrap_or_default();
+        // A panel whose bar was not drawn lately (a side panel covers it) is not on screen: Back has nothing to close there.
+        let open = tray.open() && d.get_temp::<u64>(egui::Id::new("composer-tray-seen")).is_some_and(|seen| seen + 1 >= frame);
+        tray.close();
+        d.insert_temp(id, tray);
+        open
+    })
+}
+
+/// A downward drag starting on the timeline dismisses the composer input without claiming the scroll.
+pub fn timeline_pull(ui: &egui::Ui, timeline: egui::Rect) {
+    if !crate::mobile::phone(ui.ctx()) { return; }
+    let (origin, pos) = ui.input(|i| (i.pointer.press_origin().filter(|_| i.pointer.primary_down()), i.pointer.latest_pos()));
+    if let (Some(o), Some(p)) = (origin, pos) {
+        let delta = p - o;
+        if timeline.contains(o) && !crate::mobile::in_back_edge(ui.ctx(), o) && delta.y > 24. && delta.y > 2. * delta.x.abs() {
+            if dismiss_phone_panel(ui.ctx()) { ui.ctx().request_repaint(); }
+            ui.memory_mut(|m| m.surrender_focus(egui::Id::new("composer-text")));
+        }
+    }
+}
+
+/// The phone panel under the bar: Emoji | Sticker tabs (`id` = the text field; None = blank while the keyboard is on its way).
+fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui::Id>, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
+    let w = ui.available_width();
     let rect = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), row_bottom), egui::vec2(w, h));
     ui.allocate_rect(rect, egui::Sense::hover());
-    let Some(id) = id.filter(|_| h > 0.) else { return h };
+    let Some(id) = id.filter(|_| h > 0.) else { return };
     let tab = egui::Id::new(crate::stickers::TAB_ID);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -425,7 +452,6 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, height: f32, id: Option<
     } else {
         emoji_picker(ui, egui::Id::new("composer-phone-emoji-grid"), id, draft, t, egui::vec2(w, body));
     }
-    h
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel: the composer alone over the sign-in screen
@@ -1118,7 +1144,7 @@ mod tests {
         let bar = Bar::new(436.);
         assert!(!tray(&bar).open());
         bar.click("composer-emoji-button");
-        assert!(tray(&bar).open() && tray(&bar).height() > 0., "panel open, with the height of the keyboard");
+        assert!(tray(&bar).open() && tray(&bar).height(1200.) > 0., "panel open, with the height of the keyboard");
         bar.click("composer-emoji-button");
         assert!(!tray(&bar).open(), "second tap: the keyboard is back, the panel closed");
         assert!(bar.ctx.read_response(eframe::egui::Id::new("composer-sticker-button")).is_none(), "no separate Sticker button");

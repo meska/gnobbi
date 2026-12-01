@@ -1165,6 +1165,9 @@ impl App {
                     // The phone's Emoji | Sticker panel (with GNOBBI_EGUI_TOUCH), opened once.
                     if !OPENED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         let mut tray = composer_state::Tray::default();
+                        // Seed a previous keyboard without reserving the space of a currently open one.
+                        let kept = matrix_desktop::hooks::var("GNOBBI_EGUI_PANEL_KEPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.);
+                        tray.observe(kept, 0.);
                         tray.toggle(0., 0.);
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new(composer::TRAY_ID), tray));
                     }
@@ -1583,7 +1586,14 @@ impl App {
 
     /// Left-edge swipe = the back button; the chat follows the finger.
     fn back_swipe(&mut self, ui: &mut egui::Ui, single: bool) -> Option<mobile::BackDrag> {
-        let drag = if single && !self.list_open && !self.rail.any_drawer() { mobile::back_drag(ui.ctx()) } else { None };
+        let ctx = ui.ctx().clone();
+        // Back closes what is on top first: the viewer, then (below) the message menu, the panel, the chat.
+        let key = mobile::back_key(&ctx);
+        if key && self.session.as_mut().is_some_and(|s| s.close_viewer()) { return None; }
+        let drag = if !(single && !self.list_open && !self.rail.any_drawer()) { None } else if key {
+            let menu = self.session.as_ref().is_some_and(|s| s.lift.is_some());
+            if !menu && composer::dismiss_phone_panel(&ctx) { None } else { Some(mobile::BackDrag::Released(true)) }
+        } else { mobile::back_drag(&ctx) };
         // The touch menu is open: the swipe closes it and goes no further.
         let drag = match &mut self.session {
             Some(s) if drag.is_some() && s.lift.is_some() => {
@@ -2136,6 +2146,7 @@ impl App {
                 && let Some(messages) = &s.messages
                 && !stale
             {
+                composer::timeline_pull(ui, timeline_view);
                 let (now, still) = (std::time::Instant::now(), mobile::reduce_motion());
                 s.flash.clear_if_over(now, still);
                 if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }

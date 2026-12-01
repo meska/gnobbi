@@ -238,6 +238,9 @@ pub fn touch() -> bool {
     *TOUCH_ON.get_or_init(|| cfg!(any(target_os = "ios", target_os = "android")) || matrix_desktop::hooks::var_os("GNOBBI_EGUI_TOUCH").is_some())
 }
 
+/// Phone-sized touch UI (a narrow desktop window is not a phone).
+pub fn phone(ctx: &egui::Context) -> bool { touch() && ctx.content_rect().width() <= 600. }
+
 /// Hover states apply: a desktop, or an iPad with a trackpad/mouse pointer over the window (never a finger). egui-winit reports the pointer.
 pub fn hover(ctx: &egui::Context) -> bool {
     !touch() || ctx.data(|d| d.get_temp::<bool>(egui::Id::new("winit_pointer_hover"))).unwrap_or(false)
@@ -578,6 +581,20 @@ pub fn haptic_tick() {
             let _: () = msg_send![&*tick, impactOccurred];
         }
     }
+}
+
+/// Android's Back button (winit: BrowserBack) on a phone: taken from the events, true when it was pressed.
+pub fn back_key(ctx: &egui::Context) -> bool {
+    let mut back = false;
+    if phone(ctx) {
+        ctx.input_mut(|i| i.events.retain(|e| {
+            if let egui::Event::Key { key: egui::Key::BrowserBack, pressed: true, repeat, .. } = e {
+                back |= !repeat;
+                false
+            } else { true }
+        }));
+    }
+    back
 }
 
 /// The iOS back gesture, frame by frame: a touch that went down at the left edge and moves right.
@@ -995,7 +1012,7 @@ mod tests {
             for i in 0..5 {
                 let (tray, focus, _) = step(&format!("keyboard going {i}"), if i < 1 { 347. } else { 0. }, vec![]);
                 assert!(tray.open() && !focus, "ratio {ratio}");
-                if i >= 1 { assert!((tray.height() - 347. * ratio).abs() < 1., "ratio {ratio}: the panel takes the keyboard's height in egui points, got {}", tray.height()); }
+                if i >= 1 { assert!((tray.height(h * ratio) - 347. * ratio).abs() < 1., "ratio {ratio}: the panel takes the keyboard's height in egui points, got {}", tray.height(h * ratio)); }
             }
             // Panel -> keyboard: the keyboard takes its time to show.
             let (tray, focus, _) = tap("tap keyboard", 0., button);
@@ -1003,7 +1020,7 @@ mod tests {
             for i in 0..4 { step(&format!("waiting for the keyboard {i}"), 0., vec![]); }
             for i in 0..3 {
                 let (tray, focus, _) = step(&format!("keyboard back {i}"), 347., vec![]);
-                assert!(!tray.open() && tray.height() == 0. && focus, "ratio {ratio}");
+                assert!(!tray.open() && tray.height(h * ratio) == 0. && focus, "ratio {ratio}");
             }
             // Panel -> tap on the field: the keyboard comes back and the panel gives way.
             tap("tap emoji again", 347., button);
@@ -1017,6 +1034,156 @@ mod tests {
             }
             set_keyboard(0.);
         }
+        FORCE_TOUCH.set(false);
+    }
+    /// The phone panel at 436 wide through the real bar and insets: the bar's bottom edge is the same with the keyboard, the panel and the keyboard again;
+    /// with no keyboard ever seen the panel is 40 % of the screen; a pull down on the timeline closes the panel, or the keyboard.
+    #[test]
+    fn phone_panel_at_436_keeps_the_bar_put_falls_back_to_40_percent_and_closes_on_a_pull() {
+        use crate::composer_state::Tray;
+        let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        FORCE_TOUCH.set(true);
+        for ratio in [1.0f32, 383. / 440.] {
+            let ctx = crate::icons::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.));
+            let insets = std::cell::RefCell::new(Insets::default());
+            let (id, button) = (egui::Id::new("composer-text"), egui::Id::new("composer-emoji-button"));
+            let step = |kb: f32, events: Vec<egui::Event>| {
+                set_keyboard(kb);
+                let mut raw = egui::RawInput { screen_rect: Some(screen), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: 34., left: 0., right: 0. })), events, ..Default::default() };
+                insets.borrow_mut().apply_with_ratio(&mut raw, ratio);
+                let bar_bottom = std::cell::Cell::new(0.);
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let mut ui = safe_ui(ui, egui::Color32::BLACK);
+                    // read_response can retain widget rects from a discarded pass, so use the panel rect here.
+                    let panel_rect = crate::composer::panel(egui::Frame::NONE).show(&mut ui, |ui| {
+                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
+                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    }).response.rect;
+                    let strip = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("composer-tray-strip"))).unwrap_or(0.);
+                    bar_bottom.set(panel_rect.bottom() - strip);
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(&mut ui, |ui| {
+                        let timeline = ui.available_rect_before_wrap();
+                        assert!((timeline.bottom() - panel_rect.top()).abs() < 0.5);
+                        crate::composer::timeline_pull(ui, timeline);
+                    });
+                });
+                out.textures_delta.clear();
+                let tray: Tray = ctx.data(|d| d.get_temp(egui::Id::new(crate::composer::TRAY_ID))).unwrap_or_default();
+                (tray, ctx.memory(|m| m.has_focus(id)), bar_bottom.get())
+            };
+            let tap = |kb: f32, target: egui::Id| {
+                let pos = ctx.read_response(target).unwrap().rect.center();
+                let b = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                step(kb, vec![egui::Event::PointerMoved(pos)]);
+                step(kb, vec![b(true)]);
+                step(kb, vec![b(false)]);
+                step(kb, vec![])
+            };
+            // A pull from the timeline (y = 200, above the bar) 60 points down; `kb` is what the keyboard shows meanwhile.
+            let pull = |kb: f32| {
+                let (from, to) = (egui::pos2(200., 200.), egui::pos2(205., 260.));
+                let b = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                step(kb, vec![egui::Event::PointerMoved(from)]);
+                step(kb, vec![b(true, from)]);
+                step(kb, vec![egui::Event::PointerMoved(to)]);
+                step(kb, vec![b(false, to)])
+            };
+            for _ in 0..4 { step(0., vec![]); }
+            // No keyboard seen yet: the panel is 40 % of the content, and the bar sits right above it.
+            tap(0., button);
+            let (tray, _, bottom) = step(0., vec![]);
+            let content = ctx.content_rect();
+            assert!(tray.open() && (tray.height(content.height()) - 0.4 * content.height()).abs() < 0.01, "ratio {ratio}: fallback is 40 % of the screen");
+            let strip = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("composer-tray-strip"))).unwrap();
+            assert_eq!(strip, 0.4 * content.height());
+            assert!((bottom - (content.bottom() - strip)).abs() <= 1., "ratio {ratio}: the bar ends at the panel's top");
+            let (tray, ..) = pull(0.);
+            assert!(!tray.open(), "ratio {ratio}: a pull down closes the panel");
+            // Keyboard -> panel -> keyboard: the bar does not move.
+            ctx.memory_mut(|m| m.request_focus(id));
+            for _ in 0..4 { step(347., vec![]); }
+            let (tray, focus, y0) = step(347., vec![]);
+            assert!(!tray.open() && focus);
+            tap(347., button);
+            for i in 0..5 { let (tray, _, y) = step(if i < 1 { 347. } else { 0. }, vec![]); assert!(tray.open() && (y - y0).abs() <= 1., "ratio {ratio}: panel frame {i}, open {}, bar at {y}, was {y0}", tray.open()); }
+            tap(0., button);
+            for _ in 0..4 { step(0., vec![]); }
+            for _ in 0..3 { let (tray, focus, y) = step(347., vec![]); assert!(!tray.open() && focus && (y - y0).abs() <= 1., "ratio {ratio}: keyboard again, bar at {y}, was {y0}"); }
+            // The keyboard is up: the pull puts it away.
+            let (_, focus, _) = pull(347.);
+            assert!(!focus, "ratio {ratio}: a pull down drops the text focus (the keyboard closes)");
+            set_keyboard(0.);
+        }
+        FORCE_TOUCH.set(false);
+    }
+
+    fn back_event(pressed: bool) -> egui::Event { egui::Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE } }
+
+    /// One pass of `f` at `width` wide with the events; a panel open since the frame before is on screen.
+    fn pass<R>(ctx: &egui::Context, width: f32, events: Vec<egui::Event>, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("composer-tray-seen"), frame));
+        let (mut got, mut f) = (None, Some(f));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.))), events, ..Default::default() }, |ui| got = Some(f.take().unwrap()(ui)));
+        out.textures_delta.clear();
+        got.unwrap()
+    }
+
+    fn open_panel(ctx: &egui::Context) {
+        let mut tray = crate::composer_state::Tray::default();
+        tray.toggle(0., 0.);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::composer::TRAY_ID), tray));
+    }
+
+    fn panel_is_open(ctx: &egui::Context) -> bool {
+        ctx.data(|d| d.get_temp::<crate::composer_state::Tray>(egui::Id::new(crate::composer::TRAY_ID))).unwrap_or_default().open()
+    }
+
+    /// Android's Back (winit: BrowserBack) is a phone's: a wide window leaves the event alone, a repeat or a release is no press.
+    #[test]
+    fn back_key_is_taken_on_a_phone_only() {
+        FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        assert!(pass(&ctx, 436., vec![back_event(true)], |ui| back_key(ui.ctx())), "phone: pressed");
+        assert!(!pass(&ctx, 436., vec![back_event(false)], |ui| back_key(ui.ctx())), "a release is no press");
+        assert!(!pass(&ctx, 700., vec![back_event(true)], |ui| back_key(ui.ctx())), "wider than a phone: not taken");
+        assert!(pass(&ctx, 700., vec![back_event(true)], |ui| ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::BrowserBack, .. })))), "and left in the events");
+        FORCE_TOUCH.set(false);
+    }
+
+    /// A pull down on the timeline closes the panel; one from the back edge (the swipe's), a sideways one and a diagonal one do not; neither does a wide window.
+    #[test]
+    fn only_a_vertical_pull_from_inside_the_timeline_closes_the_panel() {
+        FORCE_TOUCH.set(true);
+        let pull = |width: f32, from: egui::Pos2, to: egui::Pos2| {
+            let ctx = crate::icons::test_context();
+            open_panel(&ctx);
+            let b = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(from)], vec![b(true, from)], vec![egui::Event::PointerMoved(to)]] {
+                pass(&ctx, width, events, |ui| crate::composer::timeline_pull(ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))));
+            }
+            !panel_is_open(&ctx)
+        };
+        assert!(pull(436., egui::pos2(200., 200.), egui::pos2(205., 260.)), "vertical: closes");
+        assert!(!pull(436., egui::pos2(5., 200.), egui::pos2(10., 260.)), "from the back edge: the swipe's");
+        assert!(!pull(436., egui::pos2(200., 200.), egui::pos2(300., 260.)), "diagonal: not a pull");
+        assert!(!pull(436., egui::pos2(200., 200.), egui::pos2(300., 205.)), "sideways");
+        assert!(!pull(700., egui::pos2(200., 200.), egui::pos2(205., 260.)), "wider than a phone: no panel");
+        FORCE_TOUCH.set(false);
+    }
+
+    /// The panel counts as open for Back only while its bar is on screen: with a side panel over the chat the first Back leaves.
+    #[test]
+    fn back_does_not_close_a_panel_that_is_not_on_screen() {
+        FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        open_panel(&ctx);
+        let seen = ctx.cumulative_frame_nr();
+        for _ in 0..4 { ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear(); }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("composer-tray-seen"), seen));
+        assert!(!crate::composer::dismiss_phone_panel(&ctx), "bar not drawn for a few frames");
         FORCE_TOUCH.set(false);
     }
 }

@@ -1,8 +1,8 @@
 //! State of the phone composer, no drawing: which of mic/send shows, and the hand-over between the on-screen keyboard and the
 //! Emoji | Sticker panel (Telegram's: the panel takes the keyboard's place at the same height, so nothing jumps).
 
-/// Panel height when no keyboard was ever seen (hardware keyboard, first open): a common phone keyboard.
-const DEFAULT_HEIGHT: f32 = 300.;
+/// Panel height when no keyboard was ever seen (hardware keyboard, first open): this share of the screen, about a phone keyboard.
+const DEFAULT_SHARE: f32 = 0.4;
 
 /// The one button that shares the slot at the right of the bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,9 +72,11 @@ impl Tray {
     /// The bar is not in the room any more: no panel, nothing reserved.
     pub fn close(&mut self) { self.panel = false; self.closing = false; self.opening = false; }
 
-    /// Height the tray fills (the keyboard's): the panel while it is open, blank while the keyboard is on its way, else 0.
-    pub fn height(&self) -> f32 {
-        if !self.panel && !self.opening { 0. } else if self.kept > 0. { self.kept } else { DEFAULT_HEIGHT }
+    pub fn has_keyboard_height(&self) -> bool { self.kept > 0. }
+
+    /// Height the tray fills (the keyboard's, else `DEFAULT_SHARE` of `screen`): the panel while it is open, blank while the keyboard is on its way, else 0.
+    pub fn height(&self, screen: f32) -> f32 {
+        if !self.panel && !self.opening { 0. } else if self.kept > 0. { self.kept } else { DEFAULT_SHARE * screen }
     }
 }
 
@@ -95,16 +97,16 @@ mod tests {
         let mut t = Tray::default();
         t.observe(336., 0.);
         assert_eq!(t.toggle(336., 0.), Handover::ToPanel);
-        assert!(t.open() && t.height() == 336.);
+        assert!(t.open() && t.height(852.) == 336.);
         // The keyboard is still sliding down: its height neither closes the panel nor changes the height.
         t.observe(200., 0.);
-        assert!(t.open() && t.height() == 336.);
+        assert!(t.open() && t.height(852.) == 336.);
         t.observe(0., 0.);
-        assert!(t.open() && t.height() == 336.);
+        assert!(t.open() && t.height(852.) == 336.);
         assert_eq!(t.toggle(0., 0.), Handover::ToKeyboard);
-        assert!(!t.open() && t.height() == 336., "blank until the keyboard arrives");
+        assert!(!t.open() && t.height(852.) == 336., "blank until the keyboard arrives");
         t.observe(336., 0.);
-        assert!(!t.open() && t.height() == 0.);
+        assert!(!t.open() && t.height(852.) == 0.);
     }
 
     #[test]
@@ -122,7 +124,8 @@ mod tests {
         let mut t = Tray::default();
         assert_eq!(t.toggle(0., 0.), Handover::ToPanel);
         for _ in 0..3 { t.observe(0., 0.); }
-        assert!(t.open() && t.height() == DEFAULT_HEIGHT);
+        assert!(t.open() && t.height(852.) == 0.4 * 852.);
+        assert_eq!(t.height(1000.), 400., "the share follows the screen: no state kept");
     }
 
     #[test]
@@ -147,10 +150,10 @@ mod tests {
             let first = t.toggle(kb, 0.);
             assert_eq!(first, Handover::ToPanel, "round {i}");
             t.observe(0., 0.);
-            assert!(t.open() && t.height() == 336., "round {i}");
+            assert!(t.open() && t.height(852.) == 336., "round {i}");
             assert_eq!(t.toggle(0., 0.), Handover::ToKeyboard);
             t.observe(336., 0.);
-            assert!(!t.open() && t.height() == 0., "round {i}");
+            assert!(!t.open() && t.height(852.) == 0., "round {i}");
         }
     }
 
@@ -162,7 +165,7 @@ mod tests {
         t.observe(0., 0.);
         // Rotation: iOS reports no keyboard while the panel is up; the panel must not close or lose its height.
         for _ in 0..5 { t.observe(0., 0.); }
-        assert!(t.open() && t.height() == 336.);
+        assert!(t.open() && t.height(852.) == 336.);
     }
 
     #[test]
@@ -171,7 +174,7 @@ mod tests {
         t.observe(336., 0.);
         t.observe(200., 0.); // landscape keyboard
         t.toggle(200., 0.);
-        assert_eq!(t.height(), 200.);
+        assert_eq!(t.height(852.), 200.);
     }
 
     #[test]
@@ -181,16 +184,16 @@ mod tests {
         t.toggle(336., 0.);
         t.observe(0., 0.);
         assert_eq!(t.toggle(0., 5.), Handover::ToKeyboard);
-        assert!(!t.open() && t.height() == 336., "blank space where the keyboard will be");
+        assert!(!t.open() && t.height(852.) == 336., "blank space where the keyboard will be");
         t.observe(0., 5.5);
-        assert_eq!(t.height(), 336.);
+        assert_eq!(t.height(852.), 336.);
         t.observe(336., 5.6);
-        assert!(t.height() == 0., "keyboard is here: the space is its own");
+        assert!(t.height(852.) == 0., "keyboard is here: the space is its own");
         t.toggle(336., 6.);
         t.observe(0., 6.);
         t.toggle(0., 7.);
         t.observe(0., 8.5);
-        assert!(t.height() == 0., "no keyboard came (hardware keyboard): stop waiting");
+        assert!(t.height(852.) == 0., "no keyboard came (hardware keyboard): stop waiting");
     }
 
     #[test]
@@ -199,6 +202,6 @@ mod tests {
         t.observe(336., 0.);
         t.toggle(336., 0.);
         t.close();
-        assert!(!t.open() && t.height() == 0.);
+        assert!(!t.open() && t.height(852.) == 0.);
     }
 }

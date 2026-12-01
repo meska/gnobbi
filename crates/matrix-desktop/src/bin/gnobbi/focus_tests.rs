@@ -148,3 +148,89 @@ fn harness_control_a_plain_focus_request_takes_the_text() {
     type_ciao(&ctx, &mut app);
     assert_eq!(chat_draft(&app), "ciao");
 }
+
+/// One frame at phone width: the panel's bar counts as drawn in the frame before.
+fn phone_frame<R>(ctx: &egui::Context, events: Vec<egui::Event>, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(id("composer-tray-seen"), frame));
+    let (mut got, mut f) = (None, Some(f));
+    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), events, ..Default::default() }, |ui| got = Some(f.take().unwrap()(ui)));
+    out.textures_delta.clear();
+    got.unwrap()
+}
+
+fn back_key() -> Vec<egui::Event> {
+    // The release too: a key still down would not count as pressed again.
+    [true, false].map(|pressed| egui::Event::Key { key: egui::Key::BrowserBack, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }).into()
+}
+
+fn panel_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<crate::composer_state::Tray>(id(composer::TRAY_ID))).unwrap_or_default().open()
+}
+
+/// Android's Back through the app: the viewer first, then the message menu, then the panel, then the chat.
+#[test]
+fn back_closes_the_topmost_thing_first() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    app.list_open = false;
+    let mut tray = crate::composer_state::Tray::default();
+    tray.toggle(0., 0.);
+    ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), tray));
+    let s = app.session.as_mut().unwrap();
+    s.viewer = Some(crate::viewer::Viewer::new(matrix_domain::EventId::new("$photo:t.invalid"), false, "photo".into()));
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
+    let target = ScopedTimelineId { scope, id: matrix_domain::TimelineId::Server(matrix_domain::EventId::new("$demo-1:fixture.invalid")) };
+    let rect = egui::Rect::from_min_size(egui::pos2(50., 300.), egui::vec2(200., 40.));
+    s.lift = Some(crate::touch_menu::Lift::new(target, rect, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 700.))));
+    let back = |app: &mut App| phone_frame(&ctx, back_key(), |ui| app.back_swipe(ui, true));
+    assert_eq!(back(&mut app), None);
+    assert!(app.session.as_ref().unwrap().viewer.is_none() && app.session.as_ref().unwrap().lift.is_some() && panel_open(&ctx) && !app.list_open, "viewer closed, the rest stays");
+    assert_eq!(back(&mut app), None);
+    assert!(panel_open(&ctx) && !app.list_open, "menu closed (the panel below it stays)");
+    app.session.as_mut().unwrap().lift = None;
+    assert_eq!(back(&mut app), None);
+    assert!(!panel_open(&ctx), "panel closed"); assert!(!app.list_open, "list_open after panel close");
+    assert_eq!(back(&mut app), Some(mobile::BackDrag::Released(true)));
+    assert!(app.list_open, "the chat leaves for the list");
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// A panel whose bar is covered by a side panel is not there to close: the first Back leaves the chat.
+#[test]
+fn back_leaves_the_chat_at_once_when_the_panel_is_not_on_screen() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    app.list_open = false;
+    let mut tray = crate::composer_state::Tray::default();
+    tray.toggle(0., 0.);
+    ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), tray));
+    for _ in 0..4 { phone_frame(&ctx, vec![], |_| {}); }
+    ctx.data_mut(|d| d.insert_temp(id("composer-tray-seen"), 0u64));
+    let mut got = None;
+    ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), events: back_key(), ..Default::default() }, |ui| got = app.back_swipe(ui, true)).textures_delta.clear();
+    assert_eq!((got, app.list_open), (Some(mobile::BackDrag::Released(true)), true));
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// A pull down on the timeline, drawn by the app, closes the panel.
+#[test]
+fn the_apps_timeline_closes_the_panel_on_a_pull() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    app.list_open = false;
+    let mut tray = crate::composer_state::Tray::default();
+    tray.toggle(0., 0.);
+    ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), tray));
+    let t = app.tokens.clone();
+    let (from, to) = (egui::pos2(200., 200.), egui::pos2(205., 260.));
+    let b = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![], vec![egui::Event::PointerMoved(from)], vec![b(true, from)], vec![egui::Event::PointerMoved(to)]] {
+        phone_frame(&ctx, events, |ui| app.timeline_panel(ui, &t, false));
+    }
+    assert!(!panel_open(&ctx), "the pull closed the panel");
+    crate::mobile::FORCE_TOUCH.set(false);
+}

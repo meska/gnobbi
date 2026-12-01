@@ -2813,6 +2813,15 @@ impl Session {
         self.shared_more_for_viewer();
     }
 
+    /// Close the picture viewer; false when none was open.
+    pub fn close_viewer(&mut self) -> bool {
+        if self.viewer.is_none() { return false; }
+        self.media.cancel_original();
+        self.avatar_full = None;
+        self.viewer = None;
+        true
+    }
+
     pub fn show_viewer(&mut self, ctx: &egui::Context) {
         if self.viewer.is_none() { return; }
         let items = self.viewer_items();
@@ -2821,7 +2830,7 @@ impl Session {
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         match action {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
-            crate::viewer::Action::Close => { self.media.cancel_original(); self.avatar_full = None; self.viewer = None; }
+            crate::viewer::Action::Close => { self.close_viewer(); }
             crate::viewer::Action::Save(path) => {
                 if path.exists() {
                     self.notice = Some(i18n::t("Choose a file that does not exist yet").to_owned());
