@@ -310,12 +310,18 @@ impl AccountMark {
     }
 }
 
+fn slot_key(slot: usize) -> matrix_domain::AccountId {
+    matrix_domain::AccountId::new(slot as u64)
+}
+
 /// The other running accounts and the merged-list state, when «Non lette» or «Tutte le chat» lists every account: slot 0 is the shown
 /// account, slot `n` is `parked[n - 1]`. A click on a row of another account leaves `(index in parked, room)` in `open`.
 pub(crate) struct Unified<'a> {
     pub parked: &'a mut [crate::Parked],
     pub cache: &'a mut matrix_desktop::UnifiedList,
     pub open: &'a mut Option<(usize, matrix_domain::RoomScope)>,
+    /// A message of `parked[n]` chosen in «Messaggi».
+    pub hit: &'a mut Option<(usize, matrix_engine::operations::MessageHit)>,
 }
 
 impl Unified<'_> {
@@ -373,7 +379,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         // Enter opens the first match, Escape clears the search: the keyboard way to change room.
         if r.has_focus() {
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                if let Some(Unified { parked, cache, open }) = unified.as_mut() {
+                if let Some(Unified { parked, cache, open, .. }) = unified.as_mut() {
                     let sidebar = &session.sidebar;
                     let first = cache.rows(Unified::sidebars((sidebar, &session.user), parked), sidebar.unread_view(), &session.query).first().copied();
                     if let Some((slot, i)) = first {
@@ -418,12 +424,17 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
     let (mut scroll_ui, bottom) = crate::mobile::extend_list(ui, crate::layout::compact(ui.ctx()));
     let mut margin = ui.spacing().scroll.content_margin;
     margin.bottom = margin.bottom.saturating_add(bottom.round() as i8);
-    if let Some(Unified { parked, cache, open }) = unified {
+    if let Some(Unified { parked, cache, open, hit: unified_hit }) = unified {
         let rows = cache.rows(Unified::sidebars((&session.sidebar, &session.user), parked), session.sidebar.unread_view(), &session.query);
         let (mut pick, mut opened) = (None, None);
         // Taken out of the session while the rows draw: a row's menu needs its session mutably.
         let search = std::mem::replace(&mut session.all_search, matrix_engine::operations::MessageSearchState::Idle);
-        let found = crate::message_hits::section(&search, session.query.trim());
+        let term = session.query.trim().to_owned();
+        // Keyed by slot (0 = shown, n = parked[n - 1]): catalog and worker ids may be missing or repeat, the slot never does.
+        let answers: Vec<_> = std::iter::once((Some(slot_key(0)), &search)).chain(parked.iter().enumerate().map(|(i, p)| (Some(slot_key(i + 1)), &p.session.all_search))).collect();
+        let all = crate::message_hits::Merged::of(&answers, &term);
+        drop(answers);
+        let found = all.section();
         let waited = session.search_wait.elapsed(matches!(found, crate::message_hits::Section::Searching), 0, std::time::Instant::now());
         let shown = session.sidebar.selected().map(|r| r.scope.clone());
         let mut menu_pick = None;
@@ -458,7 +469,11 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                 for &row in rows {
                     draw(ui, row, &mut pick, &mut menu_pick, &mut *session, &mut *parked);
                 }
-                opened = crate::message_hits::show(ui, &found, |_, hit| crate::message_hits::Origin { room: session.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id), avatars: &session.avatars, account: None }, waited, t);
+                // Every row carries its account's mark: two accounts may show the same room.
+                opened = crate::message_hits::show(ui, &found, |i, hit| {
+                    let owner = match all.slot_of(i) { Some(slot) if slot > 0 => parked.get(slot - 1).map_or(&*session, |p| &p.session), _ => &*session };
+                    crate::message_hits::Origin { room: owner.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id), avatars: &owner.avatars, account: Some(AccountMark::of(owner)) }
+                }, waited, t);
             });
             crate::touch_list::after(scroll_ui.ctx(), &area);
         }
@@ -473,10 +488,15 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             chosen = true;
         }
         match opened {
-            Some(crate::message_hits::Out::Open(_, hit)) => {
-                if session.open_message_hit(&hit) { chosen = true; }
+            Some(crate::message_hits::Out::Open(i, hit)) => match all.slot_of(i) {
+                // Another account: the app switches to it at the end of this frame (`App::open_account_hit`).
+                Some(slot) if slot > 0 => { *unified_hit = Some((slot - 1, *hit)); chosen = true; }
+                _ => if session.open_message_hit(&hit) { chosen = true; },
+            },
+            Some(crate::message_hits::Out::More) => {
+                session.more_all_messages();
+                parked.iter_mut().for_each(|p| p.session.more_all_messages());
             }
-            Some(crate::message_hits::Out::More) => session.more_all_messages(),
             None => {}
         }
         return chosen;

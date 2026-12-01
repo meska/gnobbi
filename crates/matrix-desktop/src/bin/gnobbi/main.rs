@@ -161,6 +161,8 @@ struct App {
     /// The merged chat list of «Non lette» / «Tutte le chat» over every account, and the room a click on another account's row chose.
     merged: matrix_desktop::UnifiedList,
     merged_open: Option<(usize, matrix_domain::RoomScope)>,
+    /// A message of another account chosen in the merged list's «Messaggi».
+    merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
     trust: Option<Vec<u8>>,
     /// A parked account to bring forward at the end of the frame (a click on one of its notifications).
     wake: Option<usize>,
@@ -274,7 +276,7 @@ impl App {
                 }
             }
         }
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
@@ -310,16 +312,15 @@ impl App {
         s.open_room(&scope);
     }
 
-    /// «Apri risultato» of the multi-account message search: the account of the hit comes forward (`switch_to`, the one switch
-    /// there is) and its room opens on the message. An account already shown is not switched; one closed since the search
-    /// (or a room that is gone) does nothing and says nothing. True when the room is opening.
-    pub(crate) fn open_account_hit(&mut self, hit: &matrix_engine::account_search::AccountHit) -> bool {
-        if self.session.as_ref().is_none_or(|s| s.account != Some(hit.account))
-            && let Some(i) = self.parked.iter().position(|p| p.session.account == Some(hit.account))
-        {
-            self.switch_to(i);
+    /// «Apri risultato» of the multi-account message search: `parked[i]` (the account that found the message) comes forward
+    /// (`switch_to`, the one switch there is) and its room opens on the message. An account that is gone, or a room that is,
+    /// does nothing and says nothing. True when the room is opening.
+    pub(crate) fn open_account_hit(&mut self, parked: usize, hit: &matrix_engine::operations::MessageHit) -> bool {
+        if parked >= self.parked.len() {
+            return false;
         }
-        self.session.as_mut().is_some_and(|s| s.account == Some(hit.account) && s.open_message_hit(&hit.hit))
+        self.switch_to(parked);
+        self.session.as_mut().is_some_and(|s| s.open_message_hit(hit))
     }
 
     fn reset_account_ui(&mut self) {
@@ -736,7 +737,11 @@ impl eframe::App for App {
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
         let mut wake = None;
+        // Under the merged list the other accounts search their own index for the shown account's term; otherwise they do not search.
+        let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
+        session.search_from = None;
         for (i, p) in self.parked.iter_mut().enumerate() {
+            p.session.search_from = Some(if merged { session.query.clone() } else { String::new() });
             p.session.reading = (false, false, self.prefs.read_receipts);
             p.session.presence_event = presence;
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
@@ -1706,6 +1711,9 @@ impl App {
             if let Some(p) = self.parked.get_mut(i) { p.session.sidebar.set_space(Some(scope)); }
             self.switch_to(i);
         }
+        if let Some((i, hit)) = self.merged_hit.take() {
+            self.open_account_hit(i, &hit);
+        }
         let (pick, list_only) = account_switch_effect(pick_account, &self.root, list_only);
         if let Some(root) = pick {
             self.rail.one_account = true;
@@ -1841,7 +1849,7 @@ impl App {
             }
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
             let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
-            let unified = merged.then(|| list::Unified { parked: &mut self.parked, cache: &mut self.merged, open: &mut self.merged_open });
+            let unified = merged.then(|| list::Unified { parked: &mut self.parked, cache: &mut self.merged, open: &mut self.merged_open, hit: &mut self.merged_hit });
             if !single || show_list {
                 // One column: the list takes the whole width left of the rail and the chat is not drawn; a tap on a row, the open one too, goes to the chat.
                 let list_fill = list_fill(t);

@@ -29,6 +29,62 @@ pub(crate) fn section<'a>(state: &'a MessageSearchState, term: &str) -> Section<
     }
 }
 
+/// The «Messaggi» of every open account as one section: the hits in the engine's merge order, each tied to its account.
+pub(crate) struct Merged {
+    accounts: Vec<matrix_domain::AccountId>,
+    hits: Vec<MessageHit>,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Hidden,
+    Searching,
+    Failed,
+    Empty,
+    Hits(MoreHits),
+}
+
+impl Merged {
+    /// `answers`: the shown account first. Its own state decides whether the section shows at all (a term too short for the engine hides it);
+    /// an account with nothing to say (no answer yet for this term, worker ended, index unusable) is skipped without a word.
+    pub(crate) fn of(answers: &[(Option<matrix_domain::AccountId>, &MessageSearchState)], term: &str) -> Self {
+        let secs: Vec<_> = answers.iter().map(|(a, s)| (*a, section(s, term))).collect();
+        let kind_of = |f: fn(&Section) -> bool| secs.iter().any(|(_, s)| f(s));
+        let per: Vec<(matrix_domain::AccountId, &[MessageHit])> = secs.iter().filter_map(|(a, s)| Some((((*a)?), match s { Section::Hits(h, _) => *h, _ => return None }))).collect();
+        let merged = matrix_engine::account_search::merge(&per);
+        let more = |m: MoreHits| secs.iter().any(|(_, s)| matches!(s, Section::Hits(_, x) if *x == m));
+        let kind = if matches!(secs.first(), Some((_, Section::Hidden)) | None) {
+            Kind::Hidden
+        } else if !merged.is_empty() {
+            Kind::Hits(if more(MoreHits::Available) { MoreHits::Available } else if more(MoreHits::Loading) { MoreHits::Loading } else if more(MoreHits::Failed) { MoreHits::Failed } else { MoreHits::None })
+        } else if kind_of(|s| matches!(s, Section::Searching)) {
+            Kind::Searching
+        } else if kind_of(|s| matches!(s, Section::Empty)) {
+            Kind::Empty
+        } else {
+            Kind::Failed
+        };
+        let (accounts, hits) = merged.into_iter().map(|h| (h.account, h.hit)).unzip();
+        Self { accounts, hits, kind }
+    }
+
+    pub(crate) fn section(&self) -> Section<'_> {
+        match self.kind {
+            Kind::Hidden => Section::Hidden,
+            Kind::Searching => Section::Searching,
+            Kind::Failed => Section::Failed,
+            Kind::Empty => Section::Empty,
+            Kind::Hits(more) => Section::Hits(&self.hits, more),
+        }
+    }
+
+    /// The slot (0 = shown account, n = `parked[n - 1]`) the hit at `index` was found by.
+    pub(crate) fn slot_of(&self, index: usize) -> Option<usize> {
+        self.accounts.get(index).map(|a| a.as_u64() as usize)
+    }
+}
+
 pub(crate) enum Out {
     /// The hit and its place in the section's hits.
     Open(usize, Box<MessageHit>),
@@ -268,6 +324,31 @@ mod tests {
 
     fn hit(sender: &str, excerpt: &str, matches: Vec<std::ops::Range<usize>>) -> MessageHit {
         MessageHit { room_id: "!r:s".into(), event_id: "$e".into(), sender: "@a:s".into(), sender_name: sender.into(), ts: 1, excerpt: excerpt.into(), matches, thread_root: None }
+    }
+
+    fn results(term: &str, hits: Vec<MessageHit>) -> MessageSearchState {
+        MessageSearchState::Results { term: term.into(), source: matrix_engine::operations::MessageSource::LocalCache, hits, more: MoreHits::None, partial: false }
+    }
+
+    #[test]
+    fn merged_section_keeps_one_row_per_account_and_skips_silent_accounts() {
+        use matrix_domain::AccountId;
+        let (a, b) = (AccountId::new(1), AccountId::new(2));
+        let (mine, theirs) = (results("ciao", vec![hit("x", "ciao", vec![0..4])]), results("ciao", vec![hit("x", "ciao", vec![0..4])]));
+        let m = Merged::of(&[(Some(a), &mine), (Some(b), &theirs)], "ciao");
+        assert!(matches!(m.section(), Section::Hits(h, _) if h.len() == 2));
+        assert_eq!((m.slot_of(0), m.slot_of(1)), (Some(1), Some(2)));
+        // The other account has no answer for this term: its silence changes nothing.
+        let idle = MessageSearchState::Idle;
+        assert!(matches!(Merged::of(&[(Some(a), &mine), (Some(b), &idle)], "ciao").section(), Section::Hits(h, _) if h.len() == 1));
+        // The shown account decides whether the section shows; others still searching keep the ghost rows when nothing is found.
+        assert!(matches!(Merged::of(&[(Some(a), &idle), (Some(b), &theirs)], "ciao").section(), Section::Hidden));
+        let none = MessageSearchState::NoResults { term: "ciao".into(), source: matrix_engine::operations::MessageSource::LocalCache };
+        let busy = MessageSearchState::Searching { term: "ciao".into() };
+        assert!(matches!(Merged::of(&[(Some(a), &none), (Some(b), &busy)], "ciao").section(), Section::Searching));
+        assert!(matches!(Merged::of(&[(Some(a), &none), (Some(b), &idle)], "ciao").section(), Section::Empty));
+        let bad = MessageSearchState::Error { term: "ciao".into() };
+        assert!(matches!(Merged::of(&[(Some(a), &bad), (Some(b), &bad)], "ciao").section(), Section::Failed));
     }
 
     /// Seven points a character.

@@ -454,6 +454,8 @@ pub struct Session {
     /// When the link's open began (the jump has `LINK_LIMIT` from here) and the SDK fetch of its event still in flight.
     link_started: Option<std::time::Instant>,
     link_check: Option<(matrix_domain::RoomScope, EventId)>,
+    /// The term of the shown account's field while this account is parked under the merged list: it searches its own index for it.
+    pub search_from: Option<String>,
     /// A message chosen in `all_search` of a room that is not open yet: the jump waits for the room.
     jump_after_open: Option<(matrix_domain::RoomScope, (EventId, bool))>,
     /// The message a jump landed on and when: drawn lit for a moment.
@@ -715,6 +717,7 @@ impl Session {
             link_jump: None,
             link_started: None,
             link_check: None,
+            search_from: None,
             jump_after_open: None,
             flash: Default::default(),
             jump_term: None,
@@ -1832,7 +1835,7 @@ impl Session {
             self.search_sent = wanted;
         }
         // The room list's field also searches the messages of every room (the engine ignores a term that is too short).
-        let wanted = self.query.trim().to_owned();
+        let wanted = self.all_term().to_owned();
         if self.op_pending.is_none() && wanted != self.all_sent {
             self.op_queue.retain(|op| !matches!(op, OperationCommand::MoreAllMessages));
             self.op_pending = Some(OperationCommand::SearchAllMessages { term: wanted.clone() });
@@ -2502,7 +2505,7 @@ impl Session {
                 S::Idle => None,
                 S::Searching { term } | S::Results { term, .. } | S::NoResults { term, .. } | S::Error { term } => Some(term.as_str()),
             };
-            if term.is_none_or(|t| t == self.query.trim()) {
+            if term.is_none_or(|t| t == self.all_term()) {
                 self.all_search = state;
                 changed = true;
             }
@@ -2693,11 +2696,17 @@ impl Session {
         }
     }
 
+    /// The term the messages of every room are searched for: the field's, or the shown account's one while parked.
+    pub fn all_term(&self) -> &str {
+        self.search_from.as_deref().unwrap_or(&self.query).trim()
+    }
+
     /// The next page of the messages under the room list's field.
     pub fn more_all_messages(&mut self) {
         use matrix_engine::operations::{MessageSearchState as S, MoreHits};
+        let wanted = self.all_term().to_owned();
         if let S::Results { term, more: more @ (MoreHits::Available | MoreHits::Failed), .. } = &mut self.all_search
-            && term == self.query.trim()
+            && *term == wanted
         {
             *more = MoreHits::Loading;
             self.op_queue.push(OperationCommand::MoreAllMessages);
