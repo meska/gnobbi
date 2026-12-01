@@ -310,6 +310,18 @@ impl App {
         s.open_room(&scope);
     }
 
+    /// «Apri risultato» of the multi-account message search: the account of the hit comes forward (`switch_to`, the one switch
+    /// there is) and its room opens on the message. An account already shown is not switched; one closed since the search
+    /// (or a room that is gone) does nothing and says nothing. True when the room is opening.
+    pub(crate) fn open_account_hit(&mut self, hit: &matrix_engine::account_search::AccountHit) -> bool {
+        if self.session.as_ref().is_none_or(|s| s.account != Some(hit.account))
+            && let Some(i) = self.parked.iter().position(|p| p.session.account == Some(hit.account))
+        {
+            self.switch_to(i);
+        }
+        self.session.as_mut().is_some_and(|s| s.account == Some(hit.account) && s.open_message_hit(&hit.hit))
+    }
+
     fn reset_account_ui(&mut self) {
         (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.poll_form, self.confirm) = Default::default();
         self.rail.settings = false;
