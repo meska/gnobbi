@@ -1,3 +1,26 @@
+diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/authentication/matrix/login_builder.rs b/src/authentication/matrix/login_builder.rs
+--- a/src/authentication/matrix/login_builder.rs	2026-12-01 11:38:09
++++ b/src/authentication/matrix/login_builder.rs	2026-12-01 11:38:09
+@@ -29,7 +29,7 @@
+ use super::MatrixAuth;
+ #[cfg(feature = "sso-login")]
+ use crate::utils::local_server::LocalServerBuilder;
+-use crate::{Result, config::RequestConfig};
++use crate::Result;
+ 
+ /// The login method.
+ ///
+@@ -184,8 +184,8 @@
+             refresh_token: self.request_refresh_token,
+         });
+ 
+-        let response =
+-            client.send(request).with_request_config(RequestConfig::short_retry()).await?;
++        // Gnobbi: the client's own request config applies (upstream forced short_retry, which waits out a 429 Retry-After).
++        let response = client.send(request).await?;
+         self.auth
+             .receive_login_response(
+                 &response,
 diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/config/request.rs b/src/config/request.rs
 --- a/src/config/request.rs	2006-07-24 03:21:28
 +++ b/src/config/request.rs	2026-11-12 00:17:03

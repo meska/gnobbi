@@ -29,7 +29,7 @@ use tracing::{info, instrument};
 use super::MatrixAuth;
 #[cfg(feature = "sso-login")]
 use crate::utils::local_server::LocalServerBuilder;
-use crate::{Result, config::RequestConfig};
+use crate::Result;
 
 /// The login method.
 ///
@@ -184,8 +184,8 @@ impl LoginBuilder {
             refresh_token: self.request_refresh_token,
         });
 
-        let response =
-            client.send(request).with_request_config(RequestConfig::short_retry()).await?;
+        // Gnobbi: the client's own request config applies (upstream forced short_retry, which waits out a 429 Retry-After).
+        let response = client.send(request).await?;
         self.auth
             .receive_login_response(
                 &response,

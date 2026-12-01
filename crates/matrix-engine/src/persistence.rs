@@ -90,13 +90,11 @@ impl AccountStore {
         .await
         .map_err(|_| AuthError::Transport)?
         .map_err(|error| {
-            if matches!(
-                error.client_api_error_kind(),
-                Some(matrix_sdk::ruma::api::error::ErrorKind::Forbidden)
-            ) {
-                AuthError::CredentialsRejected
-            } else {
-                AuthError::LoginFailed
+            use matrix_sdk::ruma::api::error::ErrorKind;
+            match error.client_api_error_kind() {
+                Some(ErrorKind::Forbidden) => AuthError::CredentialsRejected,
+                Some(ErrorKind::LimitExceeded { .. }) => AuthError::RateLimited,
+                _ => AuthError::LoginFailed,
             }
         })?;
         Self::subscribe_event_cache(&client)?;

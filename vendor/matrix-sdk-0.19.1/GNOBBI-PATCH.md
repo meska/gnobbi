@@ -3,7 +3,7 @@
 - Version: 0.19.1 (Apache-2.0).
 - Official archive: https://static.crates.io/crates/matrix-sdk/matrix-sdk-0.19.1.crate
 - Archive SHA-256: `2afc652a144822f6fbe24084e08bc59cb483fd0b504396d492131dec0749396e`, verified against the original Cargo.lock registry checksum before vendoring.
-- Upstream source files modified: `src/config/request.rs`, `src/error.rs`, `src/http_client/native.rs`, `src/media.rs`, `src/room/mod.rs`, `src/event_cache/caches/thread/mod.rs`, `src/event_cache/caches/thread/pagination.rs`, `src/event_cache/tasks.rs`, `src/encryption/mod.rs`.
+- Upstream source files modified: `src/authentication/matrix/login_builder.rs`, `src/config/request.rs`, `src/error.rs`, `src/http_client/native.rs`, `src/media.rs`, `src/room/mod.rs`, `src/event_cache/caches/thread/mod.rs`, `src/event_cache/caches/thread/pagination.rs`, `src/event_cache/tasks.rs`, `src/encryption/mod.rs`.
 
 ## Local patch
 
@@ -16,6 +16,7 @@
 - Thread auto-subscribe task (`event_cache/tasks.rs`): subscribes only when the event notifies AND highlights (mention or keyword). Upstream subscribed on any notifying thread event, so a plain reply (`.m.rule.message`) re-followed a thread the user had just unfollowed.
 - `wasm.rs` is unchanged; the configuration field and setter do not exist on wasm. No dependency changes, custom auth or crypto.
 - `Media::get_media_preview` sends with `RequestConfig::new().retry_limit(1).timeout(15 s)` (both endpoints). Upstream used the client defaults, so a page the server cannot fetch (404 -> Synapse 502) was retried with backoff for minutes. Upstream issue or PR: none known.
+- `LoginBuilder::send` uses the client's request config instead of forcing `RequestConfig::short_retry()`. Upstream's three attempts wait out a 429 `Retry-After`, so a rate-limited login ran into the caller's deadline and looked like a network failure; now the 429 `M_LIMIT_EXCEEDED` is returned at once. Upstream issue or PR: none known.
 - Added distribution files only: this document and `LICENSE`.
 - The published archive omits LICENSE. The added license is copied from the exact upstream revision recorded in the archive's `.cargo_vcs_info.json`: https://raw.githubusercontent.com/matrix-org/matrix-rust-sdk/b18166c68bb958a21f0bca8b2d8320cb53583362/LICENSE
 - `../matrix-sdk-0.19.1.patch` is generated using `diff -ruN` from the extracted official archive to this directory, excluding the two added distribution files (`GNOBBI-PATCH.md`, `LICENSE`). All other upstream files remain byte-identical.

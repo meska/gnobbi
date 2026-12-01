@@ -1967,8 +1967,8 @@ fn disposable_login_rate_limit_has_operation_deadline() {
         )
         .await;
         assert!(
-            matches!(outcome, Ok(Err(AuthError::Transport))),
-            "SDK login retry/backoff must not escape whole-operation deadline"
+            matches!(outcome, Ok(Err(AuthError::RateLimited))),
+            "a 429 is reported as rate limiting, within the whole-operation deadline"
         );
     });
 }
@@ -2368,4 +2368,44 @@ fn stored_login_on_typed_loopback_http_restores_over_plain_http() {
         assert_eq!(restored.whoami().await.unwrap().user_id(), "@meska:me.comsrl.com");
     });
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A homeserver that answers the login request with 429 M_LIMIT_EXCEEDED and a long Retry-After (like Tuwunel after failed logins).
+async fn rate_limited_homeserver() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut chunk = [0u8; 4096];
+            let n = s.read(&mut chunk).await.unwrap_or(0);
+            let (status, body) = if String::from_utf8_lossy(&chunk[..n]).contains("/login") {
+                (429, r#"{"errcode":"M_LIMIT_EXCEEDED","error":"Too many requests","retry_after_ms":30000}"#)
+            } else {
+                (200, r#"{"versions":["v1.11"]}"#)
+            };
+            let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\nretry-after: 30\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let _ = s.write_all(reply.as_bytes()).await;
+            let _ = s.shutdown().await;
+        }
+    });
+    url
+}
+
+#[test]
+fn login_429_is_rate_limited_not_a_transport_failure() {
+    runtime().block_on(async {
+        let url = rate_limited_homeserver().await;
+        let plain = AccountSession::password_login(AccountId::new(30), HomeserverUrl::parse(&url).unwrap(), "@alice:example.org", "pw").await;
+        assert!(matches!(plain, Err(AuthError::RateLimited)));
+        let root = std::env::temp_dir().join(format!("gnobbi-429-{}", std::process::id()));
+        crate::fsx::create_private_dir(&root).unwrap();
+        let durable = AccountStore::create(&root, AccountId::new(31))
+            .unwrap()
+            .password_login(HomeserverUrl::parse(&url).unwrap(), "@alice:example.org", "pw", "a passphrase of 16+ chars")
+            .await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(matches!(durable, Err(AuthError::RateLimited)));
+    });
 }
