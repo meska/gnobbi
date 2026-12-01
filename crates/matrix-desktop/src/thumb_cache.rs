@@ -123,4 +123,33 @@ mod tests {
         assert!(cap_bytes(true) < cap_bytes(false));
         assert_eq!(rgba_bytes(320, 240), 307_200);
     }
+
+    /// Resident set size in MB via ps (macOS and Linux); None where ps is missing.
+    fn rss_mb() -> Option<f64> {
+        let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().ok()?;
+        Some(String::from_utf8(out.stdout).ok()?.trim().parse::<f64>().ok()? / 1024.0)
+    }
+
+    /// Scrolling 600 real RGBA buffers (~600 MB if all kept) past the 96 MB cap: the byte counter and the
+    /// process RSS stop growing at the cap instead of following the picture count.
+    #[test]
+    fn scrolling_many_pictures_keeps_rss_near_the_cap() {
+        let (w, h) = (512usize, 512usize); // 1 MiB decoded each
+        let mut c = ThumbCache::new(DESKTOP_CAP_BYTES);
+        let mut rows = vec![("before", 0usize, rss_mb())];
+        for i in 1..=600usize {
+            c.insert(format!("img{i}"), vec![(i % 251) as u8; rgba_bytes(w, h)], rgba_bytes(w, h));
+            assert!(c.used() <= DESKTOP_CAP_BYTES);
+            if i == 100 || i == 300 || i == 600 { rows.push(("scroll", i, rss_mb())); }
+        }
+        // back into the room: the oldest are gone (miss), the newest hit
+        assert!(c.get("img1").is_none() && c.get("img600").is_some());
+        rows.push(("after", 600, rss_mb()));
+        for r in &rows { eprintln!("RSS {:>6} n={:<4} {:?} MB", r.0, r.1, r.2.map(|v| v.round())); }
+        assert_eq!(c.len(), 96);
+        if let (Some(a), Some(b), Some(z)) = (rows[2].2, rows[3].2, rows[4].2) {
+            // 300 -> 600 pictures adds ~300 MB of input but RSS must not follow (allocator slack allowed)
+            assert!(z - a < 48.0 && b - a < 48.0, "rss grew with picture count: {a} -> {b} -> {z}");
+        }
+    }
 }
