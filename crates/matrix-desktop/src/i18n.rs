@@ -453,6 +453,19 @@ mod tests {
     }
 
     #[test]
+    fn invitation_actions_are_localized() {
+        assert_eq!(tr("it", "", "Accept"), "Accetta");
+        assert_eq!(tr("it", "", "Decline"), "Rifiuta");
+        for l in LANGUAGES.iter().filter(|l| l.code != "en") {
+            let (catalog, errors) = parse(l.source, l.plural_forms);
+            assert!(errors.is_empty(), "{}: {errors:?}", l.code);
+            for key in ["Accept", "Decline"] {
+                assert!(catalog.get("").is_some_and(|rows| rows.contains_key(key)), "{}: {key}", l.code);
+            }
+        }
+    }
+
+    #[test]
     fn poll_and_weekday_keys_exist_in_every_catalog() {
         for l in LANGUAGES.iter().filter(|l| l.code != "en") {
             let (c, _) = parse(l.source, l.plural_forms);
