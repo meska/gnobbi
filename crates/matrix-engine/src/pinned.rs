@@ -103,11 +103,30 @@ pub async fn unsubscribe(slot: &RoomListSlot) {
     }
 }
 
+/// The pins as the server has them (`/state`, then each event): the first answer, before the sync service is up and the room's
+/// subscription has brought the state to the SDK cache (tens of seconds after the start, the bar would stay empty meanwhile).
+async fn from_server(room: &Room) -> Vec<PinnedEntry> {
+    use futures_util::StreamExt;
+    let Ok(Some(ids)) = room.load_pinned_events().await else { return Vec::new() };
+    // shortcut: the SDK's own limit is 100 pins and 10 requests at once; the cache replaces this list as soon as it has the state.
+    let events: Vec<_> = futures_util::stream::iter(ids.into_iter().rev().take(100).map(|id| async move { room.load_or_fetch_event(&id, None).await.ok() }))
+        .buffer_unordered(10)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    entries(&events)
+}
+
 /// Follows the pinned events of `scope` and sends the list (with the pin right) once and after every change,
 /// as `OperationResult::Pinned`; abort the handle to stop (then `unsubscribe` or follow another room). Ends by itself when the room or its cache is gone.
 pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_domain::RoomScope, out: tokio::sync::mpsc::UnboundedSender<crate::operations::OperationResult>, mut rooms: RoomListSlot) -> Following {
     Following(tokio::spawn(async move {
         let Some(room) = (scope.account_id == account).then(|| RoomId::parse(scope.room_id.as_str()).ok()).flatten().and_then(|id| client.get_room(&id)) else { return };
+        let seed = from_server(&room).await;
+        let seeded = !seed.is_empty();
+        if seeded && out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries: seed, may_pin: may_pin(&client, &room).await }).is_err() {
+            return;
+        }
         // Only a subscribed room carries `m.room.pinned_events` in its sliding-sync required state; the call replaces the previous subscription.
         let Ok(service) = rooms.wait_for(Option::is_some).await.map(|s| s.clone()) else { return };
         if let Some(service) = service {
@@ -115,9 +134,12 @@ pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_d
         }
         let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, room.room_id()).await else { return };
         loop {
-            let may_pin = may_pin(&client, &room).await;
-            if out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries, may_pin }).is_err() {
-                return;
+            // An empty cache whose room has not had the state yet is «not known», not «nothing pinned»: it must not wipe the server's list.
+            if !(seeded && entries.is_empty() && room.pinned_event_ids().is_none()) {
+                let may_pin = may_pin(&client, &room).await;
+                if out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries, may_pin }).is_err() {
+                    return;
+                }
             }
             match watch.changed().await {
                 Some(next) => entries = next,

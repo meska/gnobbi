@@ -263,7 +263,11 @@ fn row(ui: &mut egui::Ui, i: usize, pin: &Pin, can_unpin: bool, t: &DesignTokens
 /// the messages already on screen when that sender wrote one (else the user id's name part, with initials).
 fn pins(s: &crate::session::Session) -> Vec<Pin> {
     let known: Vec<&matrix_engine::history::HistorySender> = s.messages.as_ref().map_or(&[][..], |m| m.events()).iter().filter_map(|e| e.sender.as_ref()).collect();
-    s.pins.entries().iter().map(|e| {
+    pins_of(&s.pins, &known, &s.avatars)
+}
+
+fn pins_of(list: &matrix_domain::pinned::PinnedList, known: &[&matrix_engine::history::HistorySender], avatars: &crate::avatar::Avatars) -> Vec<Pin> {
+    list.entries().iter().map(|e| {
         let who = known.iter().find(|h| h.id == e.sender);
         let sender = who.and_then(|h| h.name.clone()).unwrap_or_else(|| e.sender.trim_start_matches('@').split(':').next().unwrap_or_default().to_owned());
         Pin {
@@ -271,7 +275,7 @@ fn pins(s: &crate::session::Session) -> Vec<Pin> {
             initials: sender.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(),
             sender,
             color: matrix_desktop::AVATAR_FALLBACK,
-            avatar: crate::avatar::lookup(&s.avatars, who.and_then(|h| h.avatar.as_deref())),
+            avatar: crate::avatar::lookup(avatars, who.and_then(|h| h.avatar.as_deref())),
             text: e.text.clone(),
             kind: match e.kind {
                 matrix_domain::pinned::PinKind::Text => Kind::Text,
@@ -452,6 +456,60 @@ mod tests {
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    // The whole way of the bar, as the app runs it: `follow` (the engine task of the open room) answers, the answer goes into the
+    // session's `PinnedList`, `pins_of` turns it into rows and `bar` draws them. The sync service is not up (its slot stays empty) and the
+    // room has no state from the SDK yet: the server's own list must still reach the bar.
+    #[test]
+    fn the_bar_shows_the_pins_the_server_has_before_the_sync_service_is_up() {
+        use matrix_engine::{operations::OperationResult, sdk::{Client, RoomState, SessionMeta, SessionTokens, authentication::matrix::MatrixSession, ruma::{owned_device_id, owned_room_id, owned_user_id}}};
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || for mut socket in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).unwrap_or(0);
+            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_owned();
+            let body = if line.contains("/versions") {
+                r#"{"versions":["v1.11"]}"#.to_owned()
+            } else if line.contains("/sync") {
+                r#"{"next_batch":"s1","rooms":{"join":{"!r:fake.test":{"state":{"events":[]},"timeline":{"events":[]}}}}}"#.to_owned()
+            } else if line.contains("/state/m.room.pinned_events") {
+                r#"{"pinned":["$p:fake.test"]}"#.to_owned()
+            } else if line.contains("/event/") {
+                r#"{"type":"m.room.message","event_id":"$p:fake.test","room_id":"!r:fake.test","sender":"@anna:fake.test","origin_server_ts":1700000000000,"content":{"msgtype":"m.text","body":"Domenica pranzo dalla nonna"}}"#.to_owned()
+            } else {
+                r#"{"errcode":"M_NOT_FOUND","error":"not here"}"#.to_owned()
+            };
+            let status = if body.contains("errcode") { "404 Not Found" } else { "200 OK" };
+            let _ = write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let entries = rt.block_on(async {
+            let client = Client::builder().homeserver_url(&url).build().await.unwrap();
+            let session = MatrixSession { meta: SessionMeta { user_id: owned_user_id!("@bob:fake.test"), device_id: owned_device_id!("BOBDEVICE") }, tokens: SessionTokens { access_token: "t".into(), refresh_token: None } };
+            client.matrix_auth().restore_session(session, Default::default()).await.unwrap();
+            client.sync_once(matrix_engine::sdk::config::SyncSettings::default()).await.unwrap();
+            assert!(client.get_room(&owned_room_id!("!r:fake.test")).is_some_and(|r| r.state() == RoomState::Joined));
+            let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fake.test") };
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let (_service, slot) = tokio::sync::watch::channel(None);
+            let _following = matrix_engine::pinned::follow(client, matrix_domain::AccountId::new(1), scope, tx, slot);
+            match tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await {
+                Ok(Some(OperationResult::Pinned { entries, .. })) => entries,
+                other => panic!("no pins reached the session: {:?}", other.map(|r| r.is_some())),
+            }
+        });
+        let mut list = matrix_domain::pinned::PinnedList::default();
+        list.set(entries);
+        let pins = pins_of(&list, &[], &Default::default());
+        assert_eq!(pins.len(), 1);
+        let ctx = context();
+        let mut drawn = None;
+        run(&ctx, Vec2::new(1280., 800.), vec![], |ui| drawn = bar(ui, &pins, 0, &matrix_desktop::DARK));
+        assert!(ctx.read_response(egui::Id::unique(BAR_ID)).is_some(), "the bar is on screen");
+        assert_eq!(words(&pins[0]), "Domenica pranzo dalla nonna");
     }
 
     #[test]
