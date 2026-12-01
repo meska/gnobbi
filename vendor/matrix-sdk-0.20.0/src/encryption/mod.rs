@@ -1217,6 +1217,19 @@ impl Encryption {
         Ok(())
     }
 
+    /// Gnobbi: the cross-signing and backup secrets of this device, to put back with
+    /// [`Self::import_secrets_bundle`] when an identity reset is abandoned. Errors as the crypto store's
+    /// `export_secrets_bundle` (no private cross-signing keys on this device, store failure).
+    pub async fn export_secrets_bundle(
+        &self,
+    ) -> Result<SecretsBundle, matrix_sdk_base::crypto::store::SecretsBundleExportError> {
+        let olm_machine = self.client.olm_machine().await;
+        let olm_machine = olm_machine
+            .as_ref()
+            .ok_or(matrix_sdk_base::crypto::store::SecretsBundleExportError::MissingCrossSigningKeys)?;
+        olm_machine.store().export_secrets_bundle().await
+    }
+
     pub(crate) async fn import_secrets_bundle_impl(
         &self,
         bundle: &SecretsBundle,

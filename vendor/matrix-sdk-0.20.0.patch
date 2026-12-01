@@ -131,10 +131,12 @@ diff -ruN a/src/config/request.rs b/src/config/request.rs
 diff -ruN a/src/encryption/mod.rs b/src/encryption/mod.rs
 --- a/src/encryption/mod.rs	2006-07-24 01:21:28.000000000 +0000
 +++ b/src/encryption/mod.rs	2026-12-01 15:44:28.000000000 +0000
-@@ -638,6 +638,21 @@
+@@ -636,6 +636,21 @@
+ impl Client {
+     pub(crate) async fn olm_machine(&self) -> RwLockReadGuard<'_, Option<OlmMachine>> {
          self.base_client().olm_machine().await
-     }
-
++    }
++
 +    /// Gnobbi: decrypts one room event with the stored Olm machine; no `Room` (so no state store) needed.
 +    /// `None` when there is no machine or the session key is not in the crypto store.
 +    pub async fn decrypt_room_event_raw(
@@ -148,11 +150,29 @@ diff -ruN a/src/encryption/mod.rs b/src/encryption/mod.rs
 +            matrix_sdk_base::crypto::RoomEventDecryptionResult::Decrypted(d) => Some(d.event),
 +            matrix_sdk_base::crypto::RoomEventDecryptionResult::UnableToDecrypt(_) => None,
 +        }
+     }
+ 
+     pub(crate) async fn mark_request_as_sent(
+@@ -1202,6 +1217,19 @@
+         Ok(())
+     }
+ 
++    /// Gnobbi: the cross-signing and backup secrets of this device, to put back with
++    /// [`Self::import_secrets_bundle`] when an identity reset is abandoned. Errors as the crypto store's
++    /// `export_secrets_bundle` (no private cross-signing keys on this device, store failure).
++    pub async fn export_secrets_bundle(
++        &self,
++    ) -> Result<SecretsBundle, matrix_sdk_base::crypto::store::SecretsBundleExportError> {
++        let olm_machine = self.client.olm_machine().await;
++        let olm_machine = olm_machine
++            .as_ref()
++            .ok_or(matrix_sdk_base::crypto::store::SecretsBundleExportError::MissingCrossSigningKeys)?;
++        olm_machine.store().export_secrets_bundle().await
 +    }
 +
-     pub(crate) async fn mark_request_as_sent(
+     pub(crate) async fn import_secrets_bundle_impl(
          &self,
-         request_id: &TransactionId,
+         bundle: &SecretsBundle,
 diff -ruN a/src/error.rs b/src/error.rs
 --- a/src/error.rs	2006-07-24 01:21:28.000000000 +0000
 +++ b/src/error.rs	2026-12-01 15:44:28.000000000 +0000
