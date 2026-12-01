@@ -1754,9 +1754,10 @@ impl RoomSync {
             .into_iter()
             .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited | RoomState::Knocked))
         {
-            // A joined room whose `m.room.create` has not arrived is a bare placeholder (not yet known as a space, no
-            // children): it is published with the next batch instead of flashing an empty space.
-            if room.state() == RoomState::Joined && room.create_content().is_none() {
+            // A joined room the SDK has only seen as a room_id (not yet synced) is a bare placeholder (not yet known as a
+            // space, no children): it is published with the next batch instead of flashing an empty space. Not keyed on
+            // `create_content()`: it stays `None` for a create the SDK cannot read (e.g. `m.federate: "no"`).
+            if room.state() == RoomState::Joined && !room.is_state_partially_or_fully_synced() {
                 continue;
             }
             let id = room.room_id().as_str().to_owned();
