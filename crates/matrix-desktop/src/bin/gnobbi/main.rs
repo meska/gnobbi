@@ -3146,7 +3146,8 @@ const NO_INDEX_LOG: &str = "matrix_sdk_search=off";
 fn room_open_log(dir: &std::path::Path) {
     let Ok(file) = std::fs::File::create(dir.join("room-open.log")) else { return };
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("matrix_engine::room_sync=info")).add_directive(NO_INDEX_LOG.parse().unwrap());
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(file)).try_init();
+    // tracing-subscriber reports write failures with eprintln!, which panics on a closed stderr.
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).log_internal_errors(false).with_writer(std::sync::Mutex::new(file)).try_init();
 }
 
 fn main() -> eframe::Result {
@@ -3165,7 +3166,7 @@ fn main() -> eframe::Result {
             std::thread::spawn(move || std::io::BufReader::new(rd).lines().map_while(Result::ok).for_each(|l| log::info!("{l}")));
         }
         if std::env::var_os("RUST_LOG").is_some() {
-            let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive(NO_INDEX_LOG.parse().unwrap())).with_writer(std::io::stderr).try_init();
+            let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive(NO_INDEX_LOG.parse().unwrap())).with_writer(std::io::stderr).log_internal_errors(false).try_init();
         }
     }
     // Updater (Windows/Linux): the Windows helper mode and `--self-test` must run before anything else.
