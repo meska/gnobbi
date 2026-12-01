@@ -1984,7 +1984,8 @@ pub(crate) fn latest_event_ts(latest: &matrix_sdk_ui::timeline::LatestEventValue
 /// Preview, date and «the preview is an engine label» of a room row: from the SDK latest event; when it has none
 /// (e.g. not decryptable) and the room is unread, the «New message» label and the date of `activity_fallback`.
 /// The SDK never offers an undecryptable, deleted or foreign state event as latest (matrix-sdk `latest_event/builder.rs`),
-/// so for those it falls back to the user's own join: with unread that value is necessarily stale and is treated as none.
+/// so for those it falls back to the user's own join: that value is necessarily stale and is treated as none (with unread the
+/// «New message» label and the fallback date, without it nothing: the join's date is not the date of anything the user sees).
 // The unit cases below prove the mapping only; the app's behaviour with those events is in tests/sliding_adapter.rs.
 pub(crate) fn row_preview(
     latest: &matrix_sdk_ui::timeline::LatestEventValue,
@@ -1996,7 +1997,10 @@ pub(crate) fn row_preview(
 ) -> (Option<String>, Option<u64>, bool) {
     use matrix_sdk_ui::timeline::{LatestEventValue as L, TimelineItemContent as C};
     let stale_join = matches!(latest, L::Remote { content: C::MembershipChange(_) | C::ProfileChange(_), .. } | L::Local { content: C::MembershipChange(_) | C::ProfileChange(_), .. });
-    if (matches!(latest, L::None) || stale_join) && unread {
+    if stale_join && !unread {
+        // The join's date is when the room was created or joined, not when something happened: show nothing.
+        (None, None, false)
+    } else if (matches!(latest, L::None) || stale_join) && unread {
         (Some("New message".to_owned()), Some(activity_fallback(seen, room, stamp, now)), true)
     } else {
         let text = latest_event_text(latest);

@@ -478,10 +478,11 @@ fn every_kind_of_last_event_gets_a_label_and_its_own_date() {
             ("reaction", "the message", false),
             ("edit", "edited text", false),
             ("call", "Call", false),
-            ("state", "Room update", false),
+            // A foreign state event is no candidate of the SDK: its latest is Alice's join, whose date is not the event's: no preview, no date.
+            ("state", "", false),
             // The SDK offers no deleted event: its latest is Alice's join. A server that keeps the unread count of a deleted
             // message (Tuwunel) shows the new-message label and the fresh date, one that drops it (Synapse) the plain join.
-            ("deleted", "New message|Room update", false),
+            ("deleted", "New message|", false),
             ("undecryptable", "New message", true),
         ];
         tokio::select! {
@@ -528,24 +529,26 @@ fn every_kind_of_last_event_gets_a_label_and_its_own_date() {
                     "device_id": "NOSUCHDEVICE", "sender_key": "nokey", "session_id": "nosession"})).await;
 
                 // Wait for the expected preview of every room, then check each one (a failure names the case).
-                let want = |s: &Seen| cases.iter().all(|(c, p, _)| s.rooms.get(rooms[c].room_id().as_str()).is_some_and(|r| r.info.preview.as_deref().is_some_and(|v| p.split('|').any(|p| p == v))));
+                let want = |s: &Seen| cases.iter().all(|(c, p, _)| s.rooms.get(rooms[c].room_id().as_str()).is_some_and(|r| p.split('|').any(|p| r.info.preview.as_deref().unwrap_or("") == p)));
                 pump_until(&mut rx, &mut seen, "previews", want).await;
                 for (case, preview, unread) in cases {
                     let info = &seen.rooms[rooms[case].room_id().as_str()];
                     eprintln!("last-event {case}: preview={:?} label={} ts+{:?} unread={}", info.info.preview, info.info.preview_is_label, info.info.last_event_ts.map(|t| t as i64 - t0 as i64), info.unread);
-                    assert_eq!(info.info.preview_is_label, !matches!(case, "poll" | "reaction" | "edit"), "{case}: label flag");
+                    assert_eq!(info.info.preview_is_label, info.info.preview.is_some() && !matches!(case, "poll" | "reaction" | "edit"), "{case}: label flag");
                     // «New message» for a deleted message also needs the date of this moment, not Alice's join.
                     if case == "deleted" {
-                        assert_eq!(info.info.preview.as_deref(), Some(if info.unread > 0 { "New message" } else { "Room update" }), "deleted: label follows unread");
+                        assert_eq!(info.info.preview.as_deref(), Some("New message").filter(|_| info.unread > 0), "deleted: label follows unread");
                     } else if unread {
                         // Server-side counting differs by event type and server; only the one the fix is about is required.
                         assert!(info.unread > 0, "{case}: the case needs an unread room");
                     }
-                    let ts = info.info.last_event_ts.unwrap_or_else(|| panic!("{case}: no date for {preview}"));
-                    // The date is the event's, not the older join of Alice (a state event is not a candidate of the SDK: its row keeps Alice's join date, not asserted).
-                    if !matches!(case, "state") && !(case == "deleted" && info.unread == 0) {
-                        assert!(ts >= t0, "{case}: date {ts} is older than the event ({t0})");
+                    if preview.is_empty() || (case == "deleted" && info.unread == 0) {
+                        assert_eq!((info.info.preview.as_deref(), info.info.last_event_ts), (None, None), "{case}: nothing from the own join");
+                        continue;
                     }
+                    let ts = info.info.last_event_ts.unwrap_or_else(|| panic!("{case}: no date for {preview}"));
+                    // The date is the event's, not the older join of Alice.
+                    assert!(ts >= t0, "{case}: date {ts} is older than the event ({t0})");
                 }
             } => {}
         }
