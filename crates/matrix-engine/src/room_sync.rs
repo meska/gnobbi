@@ -829,7 +829,7 @@ impl RoomListWorker {
                                     OperationResult::PresenceRead { user, presence }
                                 }
                                 OperationCommand::PublishPresence { share_online } => {
-                                    crate::presence::publish(&operation_client, share_online).await;
+                                    crate::presence::publish(&operation_client, if share_online { matrix_sdk::ruma::presence::PresenceState::Online } else { matrix_sdk::ruma::presence::PresenceState::Offline }).await;
                                     OperationResult::PresencePublished
                                 }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
