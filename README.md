@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/banner-dark.png">
+  <img src="screenshots/banner-light.png" alt="Gnobbi" width="100%">
+</picture>
+
 # Gnobbi
 
 Open source [Matrix](https://matrix.org/) client for desktop and mobile, written in Rust with an [egui](https://github.com/emilk/egui) (eframe) interface. Gnobbi talks directly to your homeserver, with no gateways or middle services: account, messages and keys stay between the client and the server you chose.
