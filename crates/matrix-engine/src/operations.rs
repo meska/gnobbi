@@ -26,6 +26,8 @@ pub enum OperationError {
     WrongScope,
     InvalidInput,
     Unavailable,
+    /// The server knows the endpoint but not the event or room (`M_NOT_FOUND`); only reports tell it from `Unavailable`.
+    NotFound,
     Forbidden,
     Transport,
     /// A file over the size a feature accepts.
@@ -237,7 +239,7 @@ pub struct SpaceDeleted {
 pub fn space_error_line(error: OperationError) -> &'static str {
     match error {
         OperationError::Forbidden => "Not allowed by the server",
-        OperationError::Unavailable | OperationError::WrongScope | OperationError::InvalidInput => "Space not found",
+        OperationError::Unavailable | OperationError::NotFound | OperationError::WrongScope | OperationError::InvalidInput => "Space not found",
         OperationError::Transport | OperationError::TooLarge | OperationError::Unsupported => "Operation failed, try again",
     }
 }
@@ -1542,6 +1544,13 @@ pub(crate) fn classify(error: &matrix_sdk::Error) -> OperationError {
     }
 }
 
+/// Like `classify`, but a report answered `M_NOT_FOUND` means the event or room is unknown (or hidden, e.g. its author is ignored),
+/// while a 404 `M_UNRECOGNIZED` stays the server without the endpoint.
+#[cfg(feature = "sdk")]
+fn classify_report(error: &matrix_sdk::Error) -> OperationError {
+    if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) { OperationError::NotFound } else { classify(error) }
+}
+
 #[cfg(feature = "sdk")]
 async fn timeout_create(
     create: impl std::future::Future<Output = matrix_sdk::Result<matrix_sdk::Room>>,
@@ -1917,6 +1926,7 @@ pub fn report_outcome(report: Result<(), OperationError>, ignore: Option<Result<
 pub fn report_error_line(error: OperationError) -> &'static str {
     match error {
         OperationError::Unavailable => "Reporting is not supported by this server",
+        OperationError::NotFound => "Not found on this server",
         OperationError::Forbidden => "Not allowed by the server",
         _ => "Operation failed, try again",
     }
@@ -1938,7 +1948,7 @@ pub async fn report_message(
     let sent = tokio::time::timeout(WAIT, room.report_content(event, report_reason(reason)))
         .await
         .map_err(|_| OperationError::Transport)
-        .and_then(|r| r.map(drop).map_err(|e| classify(&e)));
+        .and_then(|r| r.map(drop).map_err(|e| classify_report(&e)));
     let ignored = match (&sent, ignore_sender) {
         (Ok(()), Some(user)) => Some(set_ignored(client, user, true).await),
         _ => None,
@@ -1954,7 +1964,7 @@ pub async fn report_room(client: &matrix_sdk::Client, account: matrix_domain::Ac
     let sent = tokio::time::timeout(WAIT, room.report_room(reason))
         .await
         .map_err(|_| OperationError::Transport)
-        .and_then(|r| r.map(drop).map_err(|e| classify(&e)));
+        .and_then(|r| r.map(drop).map_err(|e| classify_report(&e)));
     report_outcome(sent, None)
 }
 
@@ -2763,6 +2773,16 @@ mod tests {
     fn a_server_without_the_report_endpoint_is_unavailable() {
         assert_eq!(classify(&api_error(404, Some(ErrorKind::Unrecognized))), OperationError::Unavailable);
         assert_eq!(classify(&api_error(502, None)), OperationError::Transport);
+    }
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn a_report_of_an_unknown_event_is_not_found_but_other_404s_keep_their_meaning() {
+        let (missing, absent) = (api_error(404, Some(ErrorKind::NotFound)), api_error(404, Some(ErrorKind::Unrecognized)));
+        assert_eq!(classify_report(&missing), OperationError::NotFound);
+        assert_eq!(classify_report(&absent), OperationError::Unavailable);
+        assert_eq!(classify_report(&api_error(403, Some(ErrorKind::Forbidden))), OperationError::Forbidden);
+        assert_eq!(classify(&missing), OperationError::Unavailable, "other operations are unchanged");
+        assert_eq!(report_error_line(OperationError::NotFound), "Not found on this server");
     }
     #[cfg(feature = "sdk")]
     #[test]

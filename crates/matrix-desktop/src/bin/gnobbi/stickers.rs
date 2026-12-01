@@ -949,7 +949,7 @@ pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'st
         E::TooLarge => "File too large for a sticker",
         E::Unsupported => "This file cannot be a sticker",
         E::Forbidden => "Not allowed by the server",
-        E::Unavailable => "Message or pack not found",
+        E::Unavailable | E::NotFound => "Message or pack not found",
         E::Transport => "Server error, stickers not saved",
         E::WrongScope | E::InvalidInput => "Stickers not saved",
     }

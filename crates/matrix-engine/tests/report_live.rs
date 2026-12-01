@@ -167,9 +167,11 @@ fn reports_reach_the_server_admin() {
         assert!(status == 200 && ignored.contains(&alice_mxid), "alice not ignored: {status} {ignored}");
         // After «ignore» the server hides alice's events from bob: a new report of one is a 404, not a missing endpoint.
         let hidden = b.report(&scope, &events[3], "dopo ignora", None).await;
+        assert_eq!(hidden, Err(OperationError::NotFound));
         println!("[report dopo aver ignorato l'autore] {hidden:?} -> «{}»", hidden.map_err(report_error_line).err().unwrap_or_default());
         // S6: an event the server does not know, and a room the client does not know.
         let unknown = b.report(&scope, "$inesistente:matrix-desktop.test", "x", None).await;
+        assert_eq!(unknown, Err(OperationError::NotFound));
         println!("[evento inesistente] {unknown:?} -> «{}»", unknown.map_err(report_error_line).err().unwrap_or_default());
         let other = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!nonc:matrix-desktop.test") };
         let nowhere = b.ask(OperationCommand::Report { scope: other, event: events[0].clone(), reason: String::new(), ignore_sender: None }).await;
