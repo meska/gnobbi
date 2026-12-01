@@ -128,6 +128,15 @@ pub fn can_upgrade(levels: &matrix_sdk::ruma::events::room::power_levels::RoomPo
     levels.user_can_send_state(user, matrix_sdk::ruma::events::StateEventType::RoomTombstone)
 }
 
+/// Who sent a pending invitation (SDK `Room::invite_details`). Name and picture are None when the SDK has no member for the id.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Inviter {
+    pub user_id: String,
+    pub name: Option<String>,
+    /// mxc URI; not downloaded here.
+    pub avatar: Option<String>,
+}
+
 /// Snapshot from SDK state after /sync. No remote payload formatting traits.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RoomInfo {
@@ -159,6 +168,8 @@ pub struct RoomInfo {
     /// The user has an invitation to this room and has not answered it. Listed by the SDK
     /// filter; the other fields describe the room as the invite shows it.
     pub invited: bool,
+    /// Sender of that invitation; None when not invited or the invite event is not in the store.
+    pub inviter: Option<Inviter>,
     /// The user asked to enter (knock) and nobody has answered yet; the room stays in the list.
     pub knocked: bool,
     pub joined_members: u64,

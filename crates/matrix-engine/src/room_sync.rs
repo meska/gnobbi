@@ -1847,6 +1847,7 @@ impl RoomSync {
                         forwarded: forwarded.is_some(),
                         last_event_ts,
                         invited: room.state() == RoomState::Invited,
+                        inviter: room_inviter(&room).await,
                         knocked: room.state() == RoomState::Knocked,
                         topic: room.topic(),
                         topic_view: room_topic_view(&room).await,
@@ -2101,6 +2102,20 @@ async fn room_topic_view(room: &matrix_sdk::Room) -> Option<crate::rich_text::To
 }
 
 /// Avatar to show: the room's own, else for a 1:1 DM the other person's (as Element X does).
+/// Local store only (`get_member_no_sync`): no request is made for it.
+async fn room_inviter(room: &matrix_sdk::Room) -> Option<crate::Inviter> {
+    if room.state() != RoomState::Invited {
+        return None;
+    }
+    let invite = room.invite_details().await.ok()?;
+    let member = invite.inviter.as_ref();
+    Some(crate::Inviter {
+        user_id: invite.inviter_id.to_string(),
+        name: member.and_then(|m| m.display_name()).map(str::to_owned),
+        avatar: member.and_then(|m| m.avatar_url()).map(|u| u.to_string()),
+    })
+}
+
 async fn room_avatar(room: &matrix_sdk::Room) -> Option<String> {
     // The sliding-sync avatar may be server-derived, so read the actual state event.
     if let Ok(Some(event)) = room

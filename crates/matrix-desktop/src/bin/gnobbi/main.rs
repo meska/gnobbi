@@ -36,6 +36,7 @@ mod desktop_entry;
 mod highlight;
 mod icons;
 mod info;
+mod invite;
 mod knocks;
 mod join;
 mod layout;
@@ -959,6 +960,8 @@ impl eframe::App for App {
         report::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         link_card::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        invite::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         live_location::demo(&ctx, &t);
         #[cfg(debug_assertions)]
@@ -2135,26 +2138,19 @@ impl App {
             }
             let invite = self.session.as_ref().and_then(|s| s.sidebar.selected_invite().map(|r| (r.scope.clone(), r.name.clone(), r.info.knocked)));
             if let (Some((scope, name, knocked)), Some(s)) = (invite, &mut self.session) {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() / 3.);
-                    ui.heading(crate::list::clean_single_line(&name));
-                    ui.add_space(12.);
-                    if knocked {
+                if knocked {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() / 3.);
+                        ui.heading(crate::list::clean_single_line(&name));
+                        ui.add_space(12.);
                         ui.label(i18n::t("Request sent"));
                         if ui.button(i18n::t("Cancel request")).clicked() {
                             s.leave_room(scope);
                         }
-                    } else {
-                        ui.horizontal(|ui| {
-                            if ui.button(i18n::t("Accept")).clicked() {
-                                s.answer_invite(scope.clone(), true);
-                            }
-                            if ui.button(i18n::t("Decline")).clicked() {
-                                s.answer_invite(scope, false);
-                            }
-                        });
-                    }
-                });
+                    });
+                } else if let Some(answer) = s.sidebar.selected_invite().and_then(|room| invite::show(ui, &invite::Invite::of(room, &s.avatars, s.sidebar.invite_state(&room.scope)), t)) {
+                    s.answer_invite(scope, answer == invite::Answer::Accept);
+                }
             } else if let Some(s) = &mut self.session
                 && let Some(messages) = &s.messages
                 && !stale

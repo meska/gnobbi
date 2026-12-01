@@ -1056,6 +1056,7 @@ impl Session {
         if let Some(crate::space::SpaceView { children: Some(Ok(c)), .. }) = &self.space_view { wanted.extend(c.children.iter().filter_map(|c| c.avatar_url.clone())); }
         wanted.extend(self.sidebar.selected().into_iter().flat_map(|r| &r.info.public_read_receipts).flat_map(|r| &r.users).filter_map(|u| u.avatar.clone()));
         wanted.extend(self.verification.as_ref().and_then(|v| v.profile_avatar()).map(str::to_owned));
+        wanted.extend(self.sidebar.selected_invite().and_then(|r| r.info.inviter.as_ref()).and_then(|i| i.avatar.clone()));
         wanted.extend(crate::stickers::urls(&self.stickers).map(str::to_owned));
         wanted.extend(self.poll_votes.iter().filter_map(|s| s.votes.as_ref()).flat_map(|v| &v.options).flat_map(|o| &o.voters).filter_map(|v| v.avatar_url.as_ref()).map(|m| m.to_string()));
         if let (Some(_), matrix_engine::search::SearchState::Results { hits, .. }) = (&self.explore, &self.public_rooms) { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); }
@@ -2109,6 +2110,10 @@ impl Session {
                 }
                 return Some(true);
             }
+            OperationResult::InviteAnswered { scope, result, .. } => {
+                self.sidebar.invite_answered(scope, result.is_ok());
+                return Some(true);
+            }
             OperationResult::Knocked { target, result } => {
                 if *result == Err(matrix_engine::operations::OperationError::Forbidden) {
                     self.knock_rooms.remove(target); // the rule changed since it was read
@@ -2420,8 +2425,14 @@ impl Session {
         }
     }
 
+    /// One click answers; nothing is sent while an answer to the same invitation is running.
     pub fn answer_invite(&mut self, scope: matrix_domain::RoomScope, accept: bool) {
-        self.op_queue.push(OperationCommand::AnswerInvite { scope, accept });
+        if !accept {
+            self.sidebar.answer_invite(&scope, false); // the list's two-click reject: the screen's button is the deliberate one
+        }
+        if let Some(accept) = self.sidebar.answer_invite(&scope, accept) {
+            self.op_queue.push(OperationCommand::AnswerInvite { scope, accept });
+        }
     }
 
     /// The next page of the messages under the room list's field.
