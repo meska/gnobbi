@@ -199,7 +199,6 @@ pub fn spans(ui: &mut egui::Ui, span: &mut Span, t: &DesignTokens) {
     const GAP: f32 = 6.;
     let size = vec2(((ui.available_width() - 2. * GAP) / 3.).floor(), crate::metrics::button());
     ui.horizontal(|ui| {
-        calm(ui);
         ui.spacing_mut().item_spacing.x = GAP;
         for s in Span::ALL {
             let on = *span == s;
@@ -233,7 +232,6 @@ pub fn actions(ui: &mut egui::Ui, ready: bool, live: bool, span: &mut Span, t: &
     }
     let wide = vec2(ui.available_width(), high);
     ui.scope(|ui| {
-        calm(ui);
         ui.spacing_mut().item_spacing.y = 8.;
         if ui.add_sized(wide, accent(i18n::t("Send current location"))).clicked() {
             press = Some(Press::Send);
@@ -248,13 +246,6 @@ pub fn actions(ui: &mut egui::Ui, ready: bool, live: bool, span: &mut Span, t: &
         }
     });
     press
-}
-
-/// A focused or pressed button keeps the hover fill and its ring: the app's accent fill would hide light or red words.
-fn calm(ui: &mut egui::Ui) {
-    let w = &mut ui.visuals_mut().widgets;
-    w.active.weak_bg_fill = w.hovered.weak_bg_fill;
-    w.active.bg_fill = w.hovered.bg_fill;
 }
 
 /// The state at a glance: a ringed accent dot while live, the pause sign, an empty ring once ended.
@@ -274,7 +265,6 @@ fn dot(painter: &egui::Painter, c: egui::Pos2, state: State, t: &DesignTokens) {
 /// «Stop» filling `rect`, off while `stopping`. A screen reader hears what it stops.
 fn stop(ui: &mut egui::Ui, rect: Rect, stopping: bool, t: &DesignTokens) -> bool {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    calm(&mut child);
     if stopping {
         child.disable();
     }

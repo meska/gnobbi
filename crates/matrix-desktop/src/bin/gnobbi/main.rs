@@ -99,8 +99,8 @@ fn visuals(t: &DesignTokens, dark: bool) -> Visuals {
     v.widgets.inactive.weak_bg_fill = rgb(t.input);
     v.widgets.hovered.bg_fill = rgb(t.selected);
     v.widgets.hovered.weak_bg_fill = rgb(t.selected);
-    v.widgets.active.bg_fill = rgb(t.accent);
-    v.widgets.active.weak_bg_fill = rgb(t.accent);
+    v.widgets.active.bg_fill = rgb(t.selected);
+    v.widgets.active.weak_bg_fill = rgb(t.selected);
     v.widgets.open.bg_fill = rgb(t.selected);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(10);
@@ -3635,6 +3635,9 @@ mod tests {
             let v = visuals(&t, theme.is_dark());
             assert_eq!(v.panel_fill, rgb(t.timeline));
             assert_eq!(v.window_fill, rgb(t.surface));
+            assert_eq!(v.widgets.active.bg_fill, rgb(t.selected), "{theme:?}");
+            assert_eq!(v.widgets.active.weak_bg_fill, rgb(t.selected), "{theme:?}");
+            assert!(v.widgets.active.bg_stroke.width > 0., "{theme:?}");
         }
     }
 }
