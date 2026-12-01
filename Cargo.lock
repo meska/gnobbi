@@ -3955,6 +3955,7 @@ dependencies = [
  "sha2 0.10.9",
  "sys-locale",
  "tokio",
+ "tracing",
  "tracing-subscriber",
  "tray-icon",
  "unicode-normalization",

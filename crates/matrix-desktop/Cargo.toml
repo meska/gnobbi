@@ -119,6 +119,7 @@ tray-icon = { version = "=0.27.0", default-features = false, features = ["ksni"]
 zbus = { version = "=5.19.0", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
+tracing = "=0.1.44"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time", "macros", "sync"] }
 
 [[bin]]
