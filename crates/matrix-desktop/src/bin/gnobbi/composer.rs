@@ -1001,7 +1001,7 @@ mod tests {
             let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(w, h));
             bar.click("composer-attach");
             for _ in 0..3 { bar.frame(vec![]); }
-            assert_eq!(bar.menu_rows().len(), 5);
+            assert_eq!(bar.menu_rows().len(), 4);
             let cell = bar.ctx.read_response(eframe::egui::Id::new(("gallery-cell", "asset-0"))).map(|r| r.rect);
             let cell = cell.unwrap_or_else(|| panic!("no grid at {w}x{h}: one row of cells of 44 pt or more fits"));
             assert!(cell.width() >= 44. && cell.height() >= 44., "{cell:?} at {w}x{h}");
@@ -1022,7 +1022,7 @@ mod tests {
         let bar = Bar::new(436.);
         bar.click("composer-attach");
         for _ in 0..3 { bar.frame(vec![]); }
-        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Media, File, Location, Poll]));
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
