@@ -296,11 +296,8 @@ impl PasswordSignIn {
         self,
         source: Option<&dyn ProtectionSource>,
     ) -> Result<AccountSession, SignInError> {
-        let discovery = match self.trust_root.as_deref() {
-            Some(pem) => Discovery::with_trusted_root(pem),
-            None => Discovery::new(),
-        }
-        .map_err(|_| SignInError::Discovery)?;
+        let discovery = Discovery::for_homeserver(&self.homeserver, self.trust_root.as_deref())
+            .map_err(|_| SignInError::Discovery)?;
         let result = discovery
             .resolve(self.homeserver, self.bare_name)
             .await
@@ -319,7 +316,7 @@ impl PasswordSignIn {
         if !result.sliding_sync {
             return Err(SignInError::NoSlidingSync);
         }
-        let mut http = crate::auth::secure_http_builder();
+        let mut http = crate::auth::http_builder_for(&result.homeserver);
         if let Some(pem) = self.trust_root.as_deref() {
             let cert = reqwest::Certificate::from_pem(pem).map_err(|_| SignInError::InvalidTrustRoot)?;
             http = crate::auth::with_trust_roots(http, vec![cert]);

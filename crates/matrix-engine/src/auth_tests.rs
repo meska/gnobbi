@@ -2281,52 +2281,58 @@ fn bare_localpart_matches_whoami_of_any_server_name() {
     assert!(super::check_login_name("").is_err());
 }
 
+/// A plain-HTTP loopback homeserver answering login, versions and whoami; the receiver gets the login body.
+async fn plain_homeserver() -> (String, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let text = loop {
+                let mut chunk = [0u8; 4096];
+                let n = s.read(&mut chunk).await.unwrap_or(0);
+                buf.extend_from_slice(&chunk[..n]);
+                let t = String::from_utf8_lossy(&buf).to_string();
+                let Some(i) = t.find("\r\n\r\n") else {
+                    if n == 0 { break t } else { continue }
+                };
+                let len = t[..i].to_lowercase().lines()
+                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                    .unwrap_or(0usize);
+                if buf.len() >= i + 4 + len || n == 0 { break t }
+            };
+            // Typed host is 127.0.0.1; the server_name is another one.
+            let body = if text.contains("/login") {
+                if let Some(tx) = tx.take() {
+                    let _ = tx.send(text.split("\r\n\r\n").nth(1).unwrap_or("").to_owned());
+                }
+                r#"{"user_id":"@meska:me.comsrl.com","access_token":"t","device_id":"D"}"#
+            } else if text.contains("versions") {
+                r#"{"versions":["v1.11"]}"#
+            } else if text.contains("whoami") {
+                r#"{"user_id":"@meska:me.comsrl.com","device_id":"D"}"#
+            } else {
+                "{}"
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(reply.as_bytes()).await;
+            let _ = s.shutdown().await;
+        }
+    });
+    (url, rx)
+}
+
 #[test]
 fn bare_localpart_goes_to_login_as_typed_and_server_completes_it() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     runtime().block_on(async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let mut tx = Some(tx);
-        tokio::spawn(async move {
-            loop {
-                let (mut s, _) = listener.accept().await.unwrap();
-                let mut buf = Vec::new();
-                let text = loop {
-                    let mut chunk = [0u8; 4096];
-                    let n = s.read(&mut chunk).await.unwrap_or(0);
-                    buf.extend_from_slice(&chunk[..n]);
-                    let t = String::from_utf8_lossy(&buf).to_string();
-                    let Some(i) = t.find("\r\n\r\n") else {
-                        if n == 0 { break t } else { continue }
-                    };
-                    let len = t[..i].to_lowercase().lines()
-                        .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
-                        .unwrap_or(0usize);
-                    if buf.len() >= i + 4 + len || n == 0 { break t }
-                };
-                // Typed host is 127.0.0.1; the server_name is another one.
-                let body = if text.contains("/login") {
-                    if let Some(tx) = tx.take() {
-                        let _ = tx.send(text.split("\r\n\r\n").nth(1).unwrap_or("").to_owned());
-                    }
-                    r#"{"user_id":"@meska:me.comsrl.com","access_token":"t","device_id":"D"}"#
-                } else if text.contains("versions") {
-                    r#"{"versions":["v1.11"]}"#
-                } else if text.contains("whoami") {
-                    r#"{"user_id":"@meska:me.comsrl.com","device_id":"D"}"#
-                } else {
-                    "{}"
-                };
-                let reply = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = s.write_all(reply.as_bytes()).await;
-                let _ = s.shutdown().await;
-            }
-        });
+        let (url, rx) = plain_homeserver().await;
         let session = AccountSession::password_login(
             AccountId::new(16),
             HomeserverUrl::parse(&url).unwrap(),
@@ -2340,4 +2346,26 @@ fn bare_localpart_goes_to_login_as_typed_and_server_completes_it() {
         assert_eq!(body["identifier"]["user"], "meska");
         assert_eq!(session.whoami().await.unwrap().user_id(), "@meska:me.comsrl.com");
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn stored_login_on_typed_loopback_http_restores_over_plain_http() {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::current_exe().unwrap().parent().unwrap().join(format!("loopback-http-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let passphrase = "long disposable loopback fixture passphrase";
+    runtime().block_on(async {
+        let (url, _login) = plain_homeserver().await;
+        let session = AccountStore::create(&root, AccountId::new(19))
+            .unwrap()
+            .password_login(HomeserverUrl::parse(&url).unwrap(), "@meska:me.comsrl.com", "unused-fixture-password", passphrase)
+            .await
+            .expect("login");
+        drop(session);
+        // `restore` keeps a saved login when the server is unreachable: whoami is what proves plain HTTP went through.
+        let restored = AccountStore::open(&root, AccountId::new(19)).unwrap().restore(passphrase).await.expect("restore");
+        assert_eq!(restored.whoami().await.unwrap().user_id(), "@meska:me.comsrl.com");
+    });
+    std::fs::remove_dir_all(&root).unwrap();
 }

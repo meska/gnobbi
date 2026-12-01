@@ -77,7 +77,7 @@ pub(crate) const DEVICE_NAME: &str = if cfg!(target_os = "macos") {
 
 pub fn secure_http_builder() -> reqwest::ClientBuilder {
     let http = reqwest::Client::builder()
-        // Plain HTTP is allowed only because `HomeserverUrl::parse` admits it for loopback hosts; every request goes to a validated homeserver URL.
+        .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10));
     // Android: rustls-platform-verifier is not initialised there, so verify against the embedded roots.
@@ -88,6 +88,12 @@ pub fn secure_http_builder() -> reqwest::ClientBuilder {
             .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
     );
     http
+}
+
+/// The client of one homeserver: HTTPS only, unless it is a typed loopback `http://` address
+/// (the only `http` a `HomeserverUrl` can hold).
+pub(crate) fn http_builder_for(homeserver: &HomeserverUrl) -> reqwest::ClientBuilder {
+    secure_http_builder().https_only(!homeserver.as_str().starts_with("http://"))
 }
 
 /// Extra trust for a private homeserver, added to the platform roots (Android: to the embedded
@@ -112,7 +118,7 @@ impl AccountSession {
         user_id: &str,
         password: &str,
     ) -> Result<Self, AuthError> {
-        let http = secure_http_builder()
+        let http = http_builder_for(&homeserver)
             .build()
             .map_err(|_| AuthError::Transport)?;
         Self::password_login_with_http(account_id, homeserver, user_id, password, http).await

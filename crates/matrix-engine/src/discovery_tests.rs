@@ -474,3 +474,58 @@ fn apex_with_delegation_resolves_for_name_and_for_url_but_a_prefixed_url_is_not_
         Err(DiscoveryError::HttpStatus(404))
     ));
 }
+
+/// Counts the connections a plain-HTTP loopback listener receives; answers each with `reply`.
+fn plain_listener(reply: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = hits.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            seen.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (url, hits)
+}
+
+#[test]
+fn https_homeserver_client_never_speaks_plain_http() {
+    let (plain, hits) = plain_listener("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+    // The fixture answers every well-known with `302 Location: http://127.0.0.1/never`.
+    let f = Fixture::start("unsafe-redirect-http");
+    let pem = std::fs::read(f.root.join("ca.pem")).unwrap();
+    let homeserver = HomeserverUrl::parse(&f.base).unwrap();
+    let http = crate::auth::with_trust_roots(crate::auth::http_builder_for(&homeserver), vec![reqwest::Certificate::from_pem(&pem).unwrap()])
+        .no_proxy()
+        .build()
+        .unwrap();
+    // The redirect to http is handed back, not followed.
+    let response = run(async { http.get(format!("{}/.well-known/matrix/client", f.base)).send().await }).unwrap();
+    assert_eq!(response.status().as_u16(), 302);
+    assert!(response.headers()[reqwest::header::LOCATION].to_str().unwrap().starts_with("http://"));
+    assert_eq!(f.requests().len(), 1);
+    // A plain-HTTP address is refused before any connection, loopback included.
+    let error = run(async { http.get(&plain).send().await }).unwrap_err();
+    assert!(error.is_builder(), "{error:?}");
+    // Same for the clients that know no homeserver (tiles, federation probe).
+    assert!(run(async { secure_http_builder().no_proxy().build().unwrap().get(&plain).send().await }).unwrap_err().is_builder());
+    assert!(run(Discovery::new().unwrap().probe_url(HomeserverUrl::parse(&plain).unwrap())).is_err());
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn typed_loopback_http_homeserver_is_probed_over_plain_http() {
+    let (plain, hits) = plain_listener(concat!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 55\r\nconnection: close\r\n\r\n",
+        r#"{"versions":["v1.11"],"flows":[{"type":"m.login.pwd"}]}"#
+    ));
+    let homeserver = HomeserverUrl::parse(&plain).unwrap();
+    let result = run(Discovery::for_homeserver(&homeserver, None).unwrap().probe_url(homeserver)).unwrap();
+    assert_eq!(result.login_flows.len(), 1);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}

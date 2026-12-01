@@ -54,7 +54,7 @@ impl AccountStore {
         password: &str,
         passphrase: &str,
     ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
-        let http = crate::auth::secure_http_builder()
+        let http = crate::auth::http_builder_for(&homeserver)
             .build()
             .map_err(|_| crate::auth::AuthError::Transport)?;
         self.password_login_with_http(homeserver, user_id, password, passphrase, http)
@@ -128,10 +128,10 @@ impl AccountStore {
         self,
         passphrase: &str,
     ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
-        let http = crate::auth::secure_http_builder()
-            .build()
-            .map_err(|_| crate::auth::AuthError::Transport)?;
-        self.restore_with_http(passphrase, http).await
+        self.restore_with(passphrase, |homeserver| {
+            crate::auth::http_builder_for(homeserver).build().map_err(|_| crate::auth::AuthError::Transport)
+        })
+        .await
     }
 
     /// Explicit per-connection CA opt-in, e.g. a private homeserver's root.
@@ -144,10 +144,12 @@ impl AccountStore {
     ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
         let cert =
             reqwest::Certificate::from_pem(pem).map_err(|_| crate::auth::AuthError::Transport)?;
-        let http = crate::auth::with_trust_roots(crate::auth::secure_http_builder(), vec![cert])
-            .build()
-            .map_err(|_| crate::auth::AuthError::Transport)?;
-        self.restore_with_http(passphrase, http).await
+        self.restore_with(passphrase, |homeserver| {
+            crate::auth::with_trust_roots(crate::auth::http_builder_for(homeserver), vec![cert])
+                .build()
+                .map_err(|_| crate::auth::AuthError::Transport)
+        })
+        .await
     }
 
     pub(crate) async fn restore_with_http(
@@ -155,12 +157,22 @@ impl AccountStore {
         passphrase: &str,
         http: reqwest::Client,
     ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
+        self.restore_with(passphrase, |_| Ok(http)).await
+    }
+
+    /// The HTTP client is built once the sealed homeserver is known: only a loopback `http://` one may speak plain HTTP.
+    async fn restore_with(
+        self,
+        passphrase: &str,
+        http: impl FnOnce(&crate::discovery::HomeserverUrl) -> Result<reqwest::Client, crate::auth::AuthError>,
+    ) -> Result<crate::auth::AccountSession, crate::auth::AuthError> {
         use crate::auth::{AccountSession, AuthError};
         let value = self.unseal(passphrase).map_err(|_| AuthError::Storage)?;
         let homeserver = crate::discovery::HomeserverUrl::parse(
             value["homeserver"].as_str().ok_or(AuthError::Storage)?,
         )
         .map_err(|_| AuthError::Storage)?;
+        let http = http(&homeserver)?;
         let sdk_session: matrix_sdk::authentication::matrix::MatrixSession =
             serde_json::from_value(value["session"].clone()).map_err(|_| AuthError::Storage)?;
         let expected = sdk_session.meta.clone();

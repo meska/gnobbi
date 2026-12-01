@@ -132,28 +132,33 @@ pub struct Discovery {
 use crate::auth::secure_http_builder;
 impl Discovery {
     pub fn new() -> Result<Self, DiscoveryError> {
-        Ok(Self {
-            http: secure_http_builder()
-                .build()
-                .map_err(|_| DiscoveryError::Transport)?,
-        })
+        Self::build(secure_http_builder(), None)
     }
 
     /// Explicit additional trust for a private homeserver; hostname and expiry
     /// verification remain enabled. Never accepts a server-discovered certificate.
     pub fn with_trusted_root(pem: &[u8]) -> Result<Self, DiscoveryError> {
-        if pem.len() > 1048576 {
-            return Err(DiscoveryError::InvalidResponse);
+        Self::build(secure_http_builder(), Some(pem))
+    }
+
+    /// For signing in to `homeserver`: plain HTTP only when it is a typed loopback address.
+    pub fn for_homeserver(homeserver: &HomeserverUrl, trust_root: Option<&[u8]>) -> Result<Self, DiscoveryError> {
+        Self::build(crate::auth::http_builder_for(homeserver), trust_root)
+    }
+
+    fn build(mut http: reqwest::ClientBuilder, trust_root: Option<&[u8]>) -> Result<Self, DiscoveryError> {
+        if let Some(pem) = trust_root {
+            if pem.len() > 1048576 {
+                return Err(DiscoveryError::InvalidResponse);
+            }
+            let certs = reqwest::Certificate::from_pem_bundle(pem)
+                .map_err(|_| DiscoveryError::InvalidResponse)?;
+            if certs.is_empty() {
+                return Err(DiscoveryError::InvalidResponse);
+            }
+            http = crate::auth::with_trust_roots(http, certs);
         }
-        let certs = reqwest::Certificate::from_pem_bundle(pem)
-            .map_err(|_| DiscoveryError::InvalidResponse)?;
-        if certs.is_empty() {
-            return Err(DiscoveryError::InvalidResponse);
-        }
-        Ok(Self {
-            http: crate::auth::with_trust_roots(secure_http_builder(), certs)
-                .build().map_err(|_| DiscoveryError::Transport)?,
-        })
+        Ok(Self { http: http.build().map_err(|_| DiscoveryError::Transport)? })
     }
 
     pub(crate) fn with_http(http: reqwest::Client) -> Self {
