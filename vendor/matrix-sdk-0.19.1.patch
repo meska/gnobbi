@@ -466,8 +466,38 @@ diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/http_client/native.r
  struct BytesChunks {
 diff -ruN --exclude=GNOBBI-PATCH.md --exclude=LICENSE a/src/media.rs b/src/media.rs
 --- a/src/media.rs	2006-07-24 03:21:28
-+++ b/src/media.rs	2026-11-12 00:17:04
-@@ -804,98 +804,110 @@
++++ b/src/media.rs	2026-12-01 11:18:30
+@@ -48,6 +48,11 @@
+     client::futures::SendMediaUploadRequest, config::RequestConfig,
+ };
+ 
++/// A preview the server cannot build (404 page -> 502) must fail fast, not be retried with backoff.
++fn preview_request_config() -> RequestConfig {
++    RequestConfig::new().retry_limit(1).timeout(Duration::from_secs(15))
++}
++
+ /// A conservative upload speed of 1Mbps
+ const DEFAULT_UPLOAD_SPEED: u64 = 125_000;
+ /// 5 min minimal upload request timeout, used to clamp the request timeout.
+@@ -671,7 +676,7 @@
+                 authenticated_media::get_media_preview::v1::Request::new(url.to_owned());
+             request.ts = ts;
+ 
+-            Ok(self.client.send(request).await?.data)
++            Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
+         } else {
+             // The whole block is `allow(deprecated)`: both the endpoint and its
+             // `ts` field are deprecated since Matrix 1.11, and we only reach
+@@ -682,7 +687,7 @@
+                 let mut request = media::get_media_preview::v3::Request::new(url.to_owned());
+                 request.ts = ts;
+ 
+-                Ok(self.client.send(request).await?.data)
++                Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
+             }
+         }
+     }
+@@ -804,98 +809,110 @@
  #[derive(Debug, Clone)]
  pub struct DefaultMediaFetcher;
  
