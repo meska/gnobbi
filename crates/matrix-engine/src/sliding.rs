@@ -201,6 +201,7 @@ pub async fn run(
     let service = std::sync::Arc::new(service);
     let _stop = StopOnDrop(service.clone());
     let room_list = service.room_list_service();
+    sync.room_list.send_replace(Some(room_list.clone()));
     let Ok(list) = room_list.all_rooms().await else {
         let _ = emit(sender, RoomListEvent::Status(RoomSyncStatus::SyncFailed)).await;
         return;

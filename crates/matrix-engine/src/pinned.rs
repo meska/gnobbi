@@ -10,7 +10,7 @@ use matrix_domain::pinned::PinnedEntry;
 use matrix_sdk::{
     Client, Room,
     event_cache::{EventCacheDropHandles, EventCacheError, PinnedEventsCache},
-    ruma::{EventId, RoomId, events::{StateEventType, room::power_levels::RoomPowerLevels}, UserId},
+    ruma::{EventId, OwnedEventId, RoomId, events::{StateEventType, room::{pinned_events::RoomPinnedEventsEventContent, power_levels::RoomPowerLevels}}, UserId},
 };
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
@@ -92,11 +92,27 @@ impl Drop for Following {
     }
 }
 
+/// The running sync's room list service (`None` until it exists).
+pub type RoomListSlot = tokio::sync::watch::Receiver<Option<Arc<matrix_sdk_ui::RoomListService>>>;
+
+/// Drops the room subscription (no room is open).
+pub async fn unsubscribe(slot: &RoomListSlot) {
+    let service = slot.borrow().clone();
+    if let Some(service) = service {
+        service.set_room_subscriptions(&[]).await;
+    }
+}
+
 /// Follows the pinned events of `scope` and sends the list (with the pin right) once and after every change,
-/// as `OperationResult::Pinned`; abort the handle to stop. Ends by itself when the room or its cache is gone.
-pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_domain::RoomScope, out: tokio::sync::mpsc::UnboundedSender<crate::operations::OperationResult>) -> Following {
+/// as `OperationResult::Pinned`; abort the handle to stop (then `unsubscribe` or follow another room). Ends by itself when the room or its cache is gone.
+pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_domain::RoomScope, out: tokio::sync::mpsc::UnboundedSender<crate::operations::OperationResult>, mut rooms: RoomListSlot) -> Following {
     Following(tokio::spawn(async move {
         let Some(room) = (scope.account_id == account).then(|| RoomId::parse(scope.room_id.as_str()).ok()).flatten().and_then(|id| client.get_room(&id)) else { return };
+        // Only a subscribed room carries `m.room.pinned_events` in its sliding-sync required state; the call replaces the previous subscription.
+        let Ok(service) = rooms.wait_for(Option::is_some).await.map(|s| s.clone()) else { return };
+        if let Some(service) = service {
+            service.set_room_subscriptions(&[room.room_id()]).await;
+        }
         let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, room.room_id()).await else { return };
         loop {
             let may_pin = may_pin(&client, &room).await;
@@ -123,12 +139,33 @@ pub async fn set(client: &Client, account: matrix_domain::AccountId, scope: &mat
 
 /// Pin; Ok(false) when it already was pinned.
 pub async fn pin(room: &Room, event_id: &EventId) -> matrix_sdk::Result<bool> {
-    room.pin_event(event_id).await
+    rewrite(room, event_id, true).await
 }
 
 /// Unpin; Ok(false) when it was not pinned.
 pub async fn unpin(room: &Room, event_id: &EventId) -> matrix_sdk::Result<bool> {
-    room.unpin_event(event_id).await
+    rewrite(room, event_id, false).await
+}
+
+/// The list after pinning/unpinning `id`; None when it is already in the wanted state.
+fn changed_list(mut list: Vec<OwnedEventId>, id: &EventId, on: bool) -> Option<Vec<OwnedEventId>> {
+    let at = list.iter().position(|e| e == id);
+    match (on, at) {
+        (true, None) => list.push(id.to_owned()),
+        (false, Some(at)) => drop(list.remove(at)),
+        _ => return None,
+    }
+    Some(list)
+}
+
+// shortcut: `Room::pin_event`/`unpin_event` edit the list kept in the local room state, which lags the server until the next sync:
+// two quick pins (or unpins) overwrite each other. The list is read from the server each time; one request more, no lost entry.
+// Upgrade to the SDK calls when they read the server state.
+async fn rewrite(room: &Room, id: &EventId, on: bool) -> matrix_sdk::Result<bool> {
+    let list = room.load_pinned_events().await?.unwrap_or_default();
+    let Some(list) = changed_list(list, id, on) else { return Ok(false) };
+    room.send_state_event(RoomPinnedEventsEventContent::new(list)).await?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -167,5 +204,17 @@ mod tests {
         let me = UserId::parse("@member:x").unwrap();
         assert_eq!(pin_action(can_pin(&pl, &me), false), None);
         assert_eq!(pin_action(can_pin(&pl, &me), true), None);
+    }
+
+    #[test]
+    fn quick_pins_keep_every_entry_and_the_last_unpin_empties() {
+        let id = |s: &str| EventId::parse(format!("${s}")).unwrap();
+        let list = changed_list(vec![id("a")], &id("b"), true).unwrap();
+        let list = changed_list(list, &id("c"), true).unwrap();
+        assert_eq!(list, [id("a"), id("b"), id("c")]);
+        assert_eq!(changed_list(list.clone(), &id("b"), true), None);
+        assert_eq!(changed_list(list, &id("d"), false), None);
+        let list = changed_list(vec![id("a")], &id("a"), false).unwrap();
+        assert!(list.is_empty());
     }
 }

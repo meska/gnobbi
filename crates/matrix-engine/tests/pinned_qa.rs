@@ -98,11 +98,6 @@ fn pinned_scenarios() {
         let (sa, sb) = (SyncService::builder(a.clone()).build().await.unwrap(), SyncService::builder(b.clone()).build().await.unwrap());
         sa.start().await;
         sb.start().await;
-        // PINNED_SUBSCRIBE=1: subscribe both clients to the room as a room opened with the SDK list service would be (adds m.room.pinned_events to the sliding-sync required state).
-        if std::env::var("PINNED_SUBSCRIBE").is_ok() {
-            sa.room_list_service().set_room_subscriptions(&[&id]).await;
-            sb.room_list_service().set_room_subscriptions(&[&id]).await;
-        }
         let ra = until("alice room", 40, async || a.get_room(&id)).await;
         let rb = until("bob room", 40, async || b.get_room(&id)).await;
         let mut ev: Vec<OwnedEventId> = Vec::new();
@@ -120,9 +115,9 @@ fn pinned_scenarios() {
         }
         let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id.as_str()) };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let _watch = pinned::follow(b.clone(), AccountId::new(1), scope.clone(), tx);
+        let _watch = pinned::follow(b.clone(), AccountId::new(1), scope.clone(), tx, tokio::sync::watch::channel(Some(sb.room_list_service())).1);
         let (txa, mut rxa) = tokio::sync::mpsc::unbounded_channel();
-        let _watch_a = pinned::follow(a.clone(), AccountId::new(1), scope.clone(), txa);
+        let _watch_a = pinned::follow(a.clone(), AccountId::new(1), scope.clone(), txa, tokio::sync::watch::channel(Some(sa.room_list_service())).1);
         let set = |c: &Client, e: &OwnedEventId, on| { let (c, e, scope) = (c.clone(), e.clone(), scope.clone()); async move {
             let mut r = Err(OperationError::Transport);
             for _ in 0..4 {

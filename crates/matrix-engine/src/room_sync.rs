@@ -439,6 +439,7 @@ impl RoomListWorker {
                     let timelines = Timelines::default();
                     let operation_timelines = timelines.clone();
                     let operation_state = sync.operation_state.clone();
+                    let room_list = sync.room_list.subscribe();
                     let operation_stop = cancelled.clone();
                     let mut operations_task = tokio::spawn(async move {
                         let mut clean = true;
@@ -1127,7 +1128,11 @@ impl RoomListWorker {
                                     OperationResult::PackPreview { room, result }
                                 }
                                 OperationCommand::WatchPinned { scope } => {
-                                    _pinned = scope.map(|scope| crate::pinned::follow(operation_client.clone(), account, scope, join_progress_tx.clone()));
+                                    // The SDK subscription (required state with `m.room.pinned_events`) follows the open room only.
+                                    if scope.is_none() {
+                                        crate::pinned::unsubscribe(&room_list).await;
+                                    }
+                                    _pinned = scope.map(|scope| crate::pinned::follow(operation_client.clone(), account, scope, join_progress_tx.clone(), room_list.clone()));
                                     continue;
                                 }
                                 OperationCommand::SetPinned { scope, event, on } => {
@@ -1429,6 +1434,8 @@ pub struct RoomSync {
     spaces: Option<matrix_sdk_ui::spaces::SpaceService>,
     timelines: Timelines,
     operation_state: std::sync::Arc<tokio::sync::Mutex<crate::operations::OperationJournal>>,
+    /// The SDK room list service of the running sync (set by `sliding::run`), for the open room's subscription.
+    pub(crate) room_list: tokio::sync::watch::Sender<Option<std::sync::Arc<matrix_sdk_ui::RoomListService>>>,
 }
 
 impl RoomSync {
@@ -1503,6 +1510,7 @@ impl RoomSync {
             spaces: None,
             timelines: Default::default(),
             operation_state: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
+            room_list: tokio::sync::watch::channel(None).0,
         }
     }
 
