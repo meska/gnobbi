@@ -317,8 +317,10 @@ fn read_row(ui: &mut egui::Ui, h: f32, readers: &[matrix_engine::history::Histor
 /// Runs a chosen entry. Delete and «close poll» act on the second tap.
 pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
     match action {
-        Action::Reply => s.begin(crate::composer::Mode::Reply),
-        Action::Edit => s.begin(crate::composer::Mode::Edit),
+        Action::Reply | Action::Edit => {
+            s.begin(if action == Action::Reply { crate::composer::Mode::Reply } else { crate::composer::Mode::Edit });
+            crate::composer::ask_focus(ctx, "");
+        }
         Action::Thread => {
             let root = s.ops.selection().and_then(|id| match &id.id {
                 matrix_domain::TimelineId::Server(id) => Some(id.clone()),
@@ -327,6 +329,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             s.close_menu();
             if let Some(root) = root {
                 s.open_thread(root);
+                crate::composer::ask_focus(ctx, crate::composer::THREAD);
             }
         }
         Action::Forward => {
@@ -673,9 +676,6 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         Some(Pick::React(emoji)) => s.react(emoji),
         Some(Pick::Do(action)) => {
             apply(ctx, s, action);
-            if matches!(action, Action::Reply | Action::Edit) {
-                ctx.memory_mut(|m| m.request_focus(egui::Id::new("composer-text"))); // on a phone: the keyboard comes up
-            }
         }
         None if scrim.inner.clicked() || pulled => s.close_menu(),
         None => {}

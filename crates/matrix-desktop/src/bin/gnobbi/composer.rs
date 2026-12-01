@@ -27,6 +27,11 @@ pub enum Mode {
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
 
+/// Which composer (its salt) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
+const FOCUS_ASK: &str = "composer-focus-ask";
+
+pub fn ask_focus(ctx: &egui::Context, salt: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), salt.to_owned())); }
+
 /// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar without the Emoji and Sticker buttons and without Poll and Location in the attach menu.
 pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
     let avatars = stickers.as_ref().map(|(_, a)| *a);
@@ -159,6 +164,11 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let text_h = scroll.content_size.y.min(max_h);
         ui.allocate_space(egui::vec2(w + 8., text_h));
         let out = scroll.inner;
+        let ask = egui::Id::new(FOCUS_ASK);
+        if ui.data(|d| d.get_temp::<String>(ask)).as_deref() == Some(salt) {
+            ui.data_mut(|d| d.remove::<String>(ask));
+            ui.memory_mut(|m| m.request_focus(id)); // on a phone: the keyboard comes up, as with a tap
+        }
         crate::mention_popup::show(ui, id, out.response.rect, draft, members, mentions, avatars, t);
         // The picker restores focus to the composer after inserting at its saved selection.
         // Icons stay at the bottom of a tall box.
