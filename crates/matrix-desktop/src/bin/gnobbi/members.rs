@@ -266,8 +266,8 @@ pub fn publish_avatars(ui: &egui::Ui, rows: impl Iterator<Item = Option<String>>
     });
 }
 
-/// The first `PREVIEW` members (admins and moderators come first) and «Members · N» when there are more, then «Bloccati».
-/// `all` is set when «Members · N» is clicked.
+/// The first `PREVIEW` members (admins and moderators come first) and «All members  N ›» when there are more, then «Bloccati».
+/// `all` is set when that row is clicked.
 pub fn preview(ui: &mut egui::Ui, list: &MemberList, admin: Option<&Admin>, me: &str, all: &mut bool, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Option<Act> {
     let perms = admin.map(|a| a.perms).unwrap_or_default();
     let mut act = invite(ui, perms);
@@ -281,10 +281,20 @@ pub fn preview(ui: &mut egui::Ui, list: &MemberList, admin: Option<&Admin>, me: 
         let n = list.len() as u64;
         let line = ui.horizontal(|ui| {
             ui.set_min_height(row_h());
+            ui.spacing_mut().item_spacing.x = 0.;
             ui.add_space(14.);
-            ui.label(RichText::new(i18n::t("Members")).strong());
+            let icon = crate::metrics::get().icon;
+            // The icon sits in the avatar's column, the label starts where the names do.
+            let (r, _) = ui.allocate_exact_size(egui::vec2(28., icon), egui::Sense::hover());
+            crate::icons::paint(ui.painter(), r.center(), crate::icons::Icon::Users, false, icon, rgb(t.accent));
+            ui.add_space(10.);
+            ui.label(RichText::new(i18n::t("All members")).color(rgb(t.accent)));
             ui.with_layout(crate::dir::row_rev(Align::Center), |ui| {
                 ui.add_space(14.);
+                // Painted, not a label: `paint` mirrors the chevron in RTL.
+                let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(icon), egui::Sense::hover());
+                crate::icons::paint(ui.painter(), r.center(), crate::icons::Icon::CaretRight, false, icon, rgb(t.secondary));
+                ui.add_space(6.);
                 ui.label(RichText::new(n.to_string()).color(rgb(t.secondary)));
             });
         }).response;
