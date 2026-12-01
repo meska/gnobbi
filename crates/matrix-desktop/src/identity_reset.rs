@@ -15,8 +15,9 @@ pub enum Step {
     Password { error: Option<ResetError> },
     /// OAuth: the approval page to open.
     Link(SafeWebUrl),
-    /// Password sent, or approval awaited in the browser.
-    Working,
+    /// Password sent, or approval awaited in the browser. `cancel`: only while the approval is awaited; after the
+    /// password the server may already have replaced the identity, and the new key must come out.
+    Working { cancel: bool },
     /// The new recovery key, shown once; only «Fatto» (after copy/save/«I kept it elsewhere») drops it.
     Key { secret: RecoverySecret, kept: bool },
     Failed(ResetError),
@@ -38,6 +39,11 @@ impl DeviceVerification {
         self.identity.get_or_insert(Step::Confirm);
     }
 
+    /// A command is still on its way: a password typed now would be taken and lost.
+    pub fn identity_busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
     fn send_identity(&mut self, step: Step, command: VerificationCommand) -> bool {
         if self.pending.is_some() {
             return false;
@@ -55,7 +61,7 @@ impl DeviceVerification {
         let account_id = self.account;
         !password.is_empty()
             && matches!(self.identity, Some(Step::Password { .. }))
-            && self.send_identity(Step::Working, VerificationCommand::ConfirmIdentityReset { account_id, password: Some(DevicePassword::new(std::mem::take(&mut *password))) })
+            && self.send_identity(Step::Working { cancel: false }, VerificationCommand::ConfirmIdentityReset { account_id, password: Some(DevicePassword::new(std::mem::take(&mut *password))) })
     }
 
     /// «Apri link»: the approval page to open; the engine starts waiting for the approval.
@@ -63,12 +69,12 @@ impl DeviceVerification {
         let Some(Step::Link(url)) = &self.identity else { return None };
         let url = url.clone();
         let account_id = self.account;
-        self.send_identity(Step::Working, VerificationCommand::ConfirmIdentityReset { account_id, password: None }).then_some(url)
+        self.send_identity(Step::Working { cancel: true }, VerificationCommand::ConfirmIdentityReset { account_id, password: None }).then_some(url)
     }
 
     /// Closes the flow at any step but the key (that one ends with `confirm_identity_key_saved`).
     pub fn cancel_identity_reset(&mut self) {
-        if matches!(self.identity, Some(Step::Key { .. }) | None) {
+        if matches!(self.identity, Some(Step::Key { .. } | Step::Working { cancel: false }) | None) {
             return;
         }
         if !matches!(self.identity, Some(Step::Confirm | Step::Failed(_))) {
@@ -84,14 +90,19 @@ impl DeviceVerification {
     }
 
     pub(crate) fn apply_identity(&mut self, event: VerificationEvent) {
-        // After a cancel the late answers of the engine find no flow and are dropped.
+        // A new key is never dropped, even after «Annulla»: the identity was replaced and this is the only time it is shown.
+        if let VerificationEvent::IdentityResetDone { result: Ok(secret), .. } = event {
+            self.identity = Some(Step::Key { secret, kept: false });
+            return;
+        }
+        // After a cancel the other late answers of the engine find no flow and are dropped.
         let Some(step) = &mut self.identity else { return };
         match event {
             VerificationEvent::IdentityResetAuth { auth: ResetAuth::Password, .. } => *step = Step::Password { error: None },
             VerificationEvent::IdentityResetAuth { auth: ResetAuth::OAuth { approval_url }, .. } => {
-                *step = SafeWebUrl::parse(&approval_url).map_or(Step::Failed(ResetError::Unsupported), Step::Link);
+                // Only https: the page asks for the account's approval.
+                *step = SafeWebUrl::parse(&approval_url).filter(|u| u.as_str().starts_with("https://")).map_or(Step::Failed(ResetError::Unsupported), Step::Link);
             }
-            VerificationEvent::IdentityResetDone { result: Ok(secret), .. } => *step = Step::Key { secret, kept: false },
             VerificationEvent::IdentityResetDone { result: Err(ResetError::Cancelled), .. } => self.identity = None,
             VerificationEvent::IdentityResetDone { result: Err(ResetError::WrongPassword), .. } => *step = Step::Password { error: Some(ResetError::WrongPassword) },
             VerificationEvent::IdentityResetDone { result: Err(error), .. } => *step = Step::Failed(error),
@@ -157,6 +168,47 @@ mod tests {
         v.open_identity_reset();
         v.start_identity_reset();
         v.apply(auth(a, ResetAuth::OAuth { approval_url: "javascript:alert(1)".into() }));
+        assert!(matches!(v.identity, Some(Step::Failed(ResetError::Unsupported))));
+    }
+
+    #[test]
+    fn a_new_key_is_shown_even_after_cancel_and_the_password_cannot_be_cancelled() {
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        v.open_identity_reset();
+        v.start_identity_reset();
+        v.cancel_identity_reset();
+        assert!(v.identity.is_none() && matches!(v.pending.take(), Some(VerificationCommand::CancelIdentityReset { .. })), "«Annulla» while starting");
+
+        v.open_identity_reset();
+        v.start_identity_reset();
+        v.pending = None;
+        v.apply(auth(a, ResetAuth::Password));
+        assert!(v.submit_identity_password("pw".to_owned().into()));
+        v.pending = None;
+        v.cancel_identity_reset();
+        assert!(matches!(v.identity, Some(Step::Working { cancel: false })) && v.pending.is_none(), "no way out after the password");
+
+        v.apply(done(a, Err(ResetError::Failed)));
+        v.cancel_identity_reset();
+        v.open_identity_reset();
+        v.start_identity_reset();
+        v.pending = None;
+        v.apply(auth(a, ResetAuth::OAuth { approval_url: "https://mas.example/reset".into() }));
+        assert!(v.open_identity_link().is_some());
+        v.cancel_identity_reset();
+        assert!(v.identity.is_none());
+        v.apply(done(a, Ok(RecoverySecret::fixture("EsTx abcd"))));
+        assert!(matches!(v.identity, Some(Step::Key { kept: false, .. })), "the server had already accepted: the key is shown");
+    }
+
+    #[test]
+    fn an_approval_page_must_be_https() {
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        v.open_identity_reset();
+        v.start_identity_reset();
+        v.apply(auth(a, ResetAuth::OAuth { approval_url: "http://mas.example/reset".into() }));
         assert!(matches!(v.identity, Some(Step::Failed(ResetError::Unsupported))));
     }
 }

@@ -19,6 +19,11 @@
 	Open in new window	Открыть в новом окне
 	Add to a space…	Добавить в пространство…
 	Leave {name}?	Выйти из {name}?
+	Reset identity	Сбросить идентичность
+	Previous encrypted messages will no longer be readable	Прежние зашифрованные сообщения станет невозможно прочитать
+	Resetting…	Сброс…
+	Identity reset, recovery key not created: regenerate it in Devices	Идентичность сброшена, ключ восстановления не создан: создайте его заново в разделе «Устройства»
+	Reset identity of {user}?	Сбросить идентичность {user}?
 	Leave	Выйти
 	Add to a space	Добавить в пространство
 	Add	Добавить
@@ -297,10 +302,6 @@ menu	Bring All to Front	Все окна — на передний план
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Настроить
-	Reset identity	Сбросить идентичность
-	Previous encrypted messages will no longer be readable	Прежние зашифрованные сообщения станет невозможно прочитать
-	Resetting…	Сброс…
-	Identity reset, recovery key not created: regenerate it in Devices	Идентичность сброшена, ключ восстановления не создан: создайте его заново в разделе «Устройства»
 	Sizes	Размеры
 	Text size	Размер текста
 	Buttons and icons size	Размер кнопок и значков

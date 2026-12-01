@@ -159,7 +159,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
-                    reset_identity = nav_row(ui, tr("Reset identity"), crate::icons::Icon::ShieldCheck, t).clicked();
+                    reset_identity = nav_row(ui, tr("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
                     section(ui, tr("Chat"), t);
                     changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
                     changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);

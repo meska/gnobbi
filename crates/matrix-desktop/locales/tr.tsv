@@ -18,6 +18,11 @@
 	Open in new window	Yeni pencerede aç
 	Add to a space…	Bir alana ekle…
 	Leave {name}?	{name} sohbetinden ayrılınsın mı?
+	Reset identity	Kimliği sıfırla
+	Previous encrypted messages will no longer be readable	Önceki şifreli iletiler artık okunamayacak
+	Resetting…	Sıfırlanıyor…
+	Identity reset, recovery key not created: regenerate it in Devices	Kimlik sıfırlandı, kurtarma anahtarı oluşturulamadı: Cihazlar'dan yeniden oluşturun
+	Reset identity of {user}?	{user} kimliği sıfırlansın mı?
 	Leave	Ayrıl
 	Add to a space	Bir alana ekle
 	Add	Ekle
@@ -272,10 +277,6 @@ menu	Zoom	Yakınlaştır
 menu	Bring All to Front	Tümünü öne getir
 @plural	Gnobbi, {n} unread	Gnobbi, {n} okunmamış|Gnobbi, {n} okunmamış
 	Customize	Özelleştir
-	Reset identity	Kimliği sıfırla
-	Previous encrypted messages will no longer be readable	Önceki şifreli iletiler artık okunamayacak
-	Resetting…	Sıfırlanıyor…
-	Identity reset, recovery key not created: regenerate it in Devices	Kimlik sıfırlandı, kurtarma anahtarı oluşturulamadı: Cihazlar'dan yeniden oluşturun
 	Sizes	Boyutlar
 	Text size	Metin boyutu
 	Buttons and icons size	Düğme ve simge boyutu

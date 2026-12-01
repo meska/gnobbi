@@ -18,6 +18,11 @@
 	Open in new window	Megnyitás új ablakban
 	Add to a space…	Hozzáadás térhez…
 	Leave {name}?	Kilépsz innen: {name}?
+	Reset identity	Identitás visszaállítása
+	Previous encrypted messages will no longer be readable	A korábbi titkosított üzenetek többé nem lesznek olvashatók
+	Resetting…	Visszaállítás…
+	Identity reset, recovery key not created: regenerate it in Devices	Az identitás visszaállt, a helyreállítási kulcs nem jött létre: hozza létre újra az Eszközök között
+	Reset identity of {user}?	Visszaállítod {user} identitását?
 	Leave	Kilépés
 	Add to a space	Hozzáadás térhez
 	Add	Hozzáadás
@@ -272,10 +277,6 @@ menu	Zoom	Nagyítás
 menu	Bring All to Front	Összes előtérbe hozása
 @plural	Gnobbi, {n} unread	Gnobbi, {n} olvasatlan|Gnobbi, {n} olvasatlan
 	Customize	Testreszabás
-	Reset identity	Identitás visszaállítása
-	Previous encrypted messages will no longer be readable	A korábbi titkosított üzenetek többé nem lesznek olvashatók
-	Resetting…	Visszaállítás…
-	Identity reset, recovery key not created: regenerate it in Devices	Az identitás visszaállt, a helyreállítási kulcs nem jött létre: hozza létre újra az Eszközök között
 	Sizes	Méretek
 	Text size	Szövegméret
 	Buttons and icons size	Gombok és ikonok mérete

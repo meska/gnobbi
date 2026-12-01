@@ -423,9 +423,12 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
     use matrix_desktop::identity_reset::{Step, error_text};
     let title = i18n::t("Reset identity");
     let (mut start, mut cancel, mut done, mut open, mut password) = (false, false, false, false, None);
+    // A password typed while the last command is still on its way would be taken and lost.
+    let busy = v.identity_busy();
+    let question = v.profile().map_or_else(|| title.to_owned(), |(user, _)| i18n::t("Reset identity of {user}?").replace("{user}", &crate::list::clean_single_line(user)));
     match &mut v.identity {
         None => return None,
-        Some(Step::Confirm) => match crate::list::confirm_modal(ctx, egui::Id::new("identity-reset"), title, title, |ui| {
+        Some(Step::Confirm) => match crate::list::confirm_modal(ctx, egui::Id::new("identity-reset"), &question, title, |ui| {
             ui.label(i18n::t("Previous encrypted messages will no longer be readable"));
         }) {
             Some(true) => start = true,
@@ -441,20 +444,23 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
                             ui.spinner();
                             ui.label(i18n::t("Resetting…"));
                         });
+                        cancel = ui.button(i18n::t("Cancel")).clicked();
                     }
-                    Step::Working => {
+                    Step::Working { cancel: can_cancel } => {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(i18n::t("Resetting…"));
                         });
-                        cancel = ui.button(i18n::t("Cancel")).clicked();
+                        if *can_cancel {
+                            cancel = ui.button(i18n::t("Cancel")).clicked();
+                        }
                     }
                     Step::Password { error } => {
                         let r = ui.add(crate::metrics::line(&mut f.password).password(true).hint_text(i18n::t("Password")));
                         if let Some(e) = error {
                             ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
                         }
-                        let ready = !f.password.is_empty();
+                        let ready = !f.password.is_empty() && !busy;
                         ui.horizontal_wrapped(|ui| {
                             if ui.add_enabled(ready, egui::Button::new(title)).clicked() || (r.lost_focus() && ready && ctx.input(|i| i.key_pressed(egui::Key::Enter))) {
                                 password = Some(zeroize::Zeroizing::new(std::mem::take(&mut f.password)));

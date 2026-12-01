@@ -18,6 +18,11 @@
 	Open in new window	새 창에서 열기
 	Add to a space…	스페이스에 추가…
 	Leave {name}?	{name}에서 나갈까요?
+	Reset identity	ID 재설정
+	Previous encrypted messages will no longer be readable	이전의 암호화된 메시지를 더 이상 읽을 수 없습니다
+	Resetting…	재설정 중…
+	Identity reset, recovery key not created: regenerate it in Devices	ID는 재설정되었지만 복구 키가 생성되지 않았습니다. 기기에서 다시 생성하세요
+	Reset identity of {user}?	{user}의 ID를 재설정할까요?
 	Leave	나가기
 	Add to a space	스페이스에 추가
 	Add	추가
@@ -272,10 +277,6 @@ menu	Zoom	확대/축소
 menu	Bring All to Front	모두 앞으로 가져오기
 @plural	Gnobbi, {n} unread	Gnobbi, 읽지 않음 {n}개
 	Customize	사용자 지정
-	Reset identity	ID 재설정
-	Previous encrypted messages will no longer be readable	이전의 암호화된 메시지를 더 이상 읽을 수 없습니다
-	Resetting…	재설정 중…
-	Identity reset, recovery key not created: regenerate it in Devices	ID는 재설정되었지만 복구 키가 생성되지 않았습니다. 기기에서 다시 생성하세요
 	Sizes	크기
 	Text size	글자 크기
 	Buttons and icons size	버튼 및 아이콘 크기

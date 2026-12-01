@@ -19,6 +19,11 @@
 	Open in new window	在新窗口中打开
 	Add to a space…	添加到空间…
 	Leave {name}?	离开 {name}？
+	Reset identity	重置身份
+	Previous encrypted messages will no longer be readable	之前的加密消息将无法再读取
+	Resetting…	正在重置…
+	Identity reset, recovery key not created: regenerate it in Devices	身份已重置，但未创建恢复密钥：请在“设备”中重新生成
+	Reset identity of {user}?	重置 {user} 的身份？
 	Leave	离开
 	Add to a space	添加到空间
 	Add	添加
@@ -297,10 +302,6 @@ menu	Bring All to Front	全部置于前面
 
 # Phosphor icons, sizes and Personalizza
 	Customize	自定义
-	Reset identity	重置身份
-	Previous encrypted messages will no longer be readable	之前的加密消息将无法再读取
-	Resetting…	正在重置…
-	Identity reset, recovery key not created: regenerate it in Devices	身份已重置，但未创建恢复密钥：请在“设备”中重新生成
 	Sizes	尺寸
 	Text size	文字大小
 	Buttons and icons size	按钮和图标大小

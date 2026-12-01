@@ -18,6 +18,11 @@
 	Open in new window	فتح في نافذة جديدة
 	Add to a space…	إضافة إلى مساحة…
 	Leave {name}?	مغادرة {name}؟
+	Reset identity	إعادة تعيين الهوية
+	Previous encrypted messages will no longer be readable	لن يمكن قراءة الرسائل المشفرة السابقة بعد الآن
+	Resetting…	جارٍ إعادة التعيين…
+	Identity reset, recovery key not created: regenerate it in Devices	تمت إعادة تعيين الهوية ولم يتم إنشاء مفتاح الاسترداد: أنشئه من جديد في الأجهزة
+	Reset identity of {user}?	إعادة تعيين هوية {user}؟
 	Leave	مغادرة
 	Add to a space	إضافة إلى مساحة
 	Add	إضافة
@@ -237,10 +242,6 @@ menu	Minimize	تصغير
 menu	Zoom	تكبير
 menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Customize	تخصيص
-	Reset identity	إعادة تعيين الهوية
-	Previous encrypted messages will no longer be readable	لن يمكن قراءة الرسائل المشفرة السابقة بعد الآن
-	Resetting…	جارٍ إعادة التعيين…
-	Identity reset, recovery key not created: regenerate it in Devices	تمت إعادة تعيين الهوية ولم يتم إنشاء مفتاح الاسترداد: أنشئه من جديد في الأجهزة
 	Sizes	الأحجام
 	Text size	حجم النص
 	Buttons and icons size	حجم الأزرار والأيقونات

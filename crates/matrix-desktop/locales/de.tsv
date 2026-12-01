@@ -19,6 +19,11 @@
 	Open in new window	In neuem Fenster öffnen
 	Add to a space…	Zu einem Space hinzufügen …
 	Leave {name}?	{name} verlassen?
+	Reset identity	Identität zurücksetzen
+	Previous encrypted messages will no longer be readable	Frühere verschlüsselte Nachrichten sind nicht mehr lesbar
+	Resetting…	Wird zurückgesetzt …
+	Identity reset, recovery key not created: regenerate it in Devices	Identität zurückgesetzt, Wiederherstellungsschlüssel nicht erstellt: unter Geräte neu erzeugen
+	Reset identity of {user}?	Identität von {user} zurücksetzen?
 	Leave	Verlassen
 	Add to a space	Zu einem Space hinzufügen
 	Add	Hinzufügen
@@ -297,10 +302,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 
 # Phosphor icons, sizes and Personalizza
 	Customize	Anpassen
-	Reset identity	Identität zurücksetzen
-	Previous encrypted messages will no longer be readable	Frühere verschlüsselte Nachrichten sind nicht mehr lesbar
-	Resetting…	Wird zurückgesetzt …
-	Identity reset, recovery key not created: regenerate it in Devices	Identität zurückgesetzt, Wiederherstellungsschlüssel nicht erstellt: unter Geräte neu erzeugen
 	Sizes	Größen
 	Text size	Textgröße
 	Buttons and icons size	Größe von Schaltflächen und Symbolen

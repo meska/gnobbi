@@ -2502,6 +2502,8 @@ impl App {
         }
         secret_clip::tick(ui.ctx());
         let account = self.session.as_ref().and_then(|s| s.account);
+        // Taken here, not inside the `if let`: with no verification service the request must not wait for a later frame.
+        let reset_identity = std::mem::take(&mut self.rail.reset_identity);
         if let Some(s) = &mut self.session
             && let Some(v) = &mut s.verification
         {
@@ -2539,7 +2541,7 @@ impl App {
             devices::dialogs(ui.ctx(), v, &mut self.device_fields);
             verify::popup(ui.ctx(), v, t);
             devices::new_key(ui.ctx(), v);
-            if std::mem::take(&mut self.rail.reset_identity) {
+            if reset_identity {
                 v.open_identity_reset();
             }
             if let Some(url) = devices::identity_reset(ui.ctx(), v, &mut self.device_fields) {

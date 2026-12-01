@@ -18,6 +18,11 @@
 	Open in new window	Abrir em uma nova janela
 	Add to a space…	Adicionar a um espaço…
 	Leave {name}?	Sair de {name}?
+	Reset identity	Redefinir identidade
+	Previous encrypted messages will no longer be readable	As mensagens criptografadas anteriores não poderão mais ser lidas
+	Resetting…	Redefinindo…
+	Identity reset, recovery key not created: regenerate it in Devices	Identidade redefinida, chave de recuperação não criada: gere-a de novo em Dispositivos
+	Reset identity of {user}?	Redefinir a identidade de {user}?
 	Leave	Sair
 	Add to a space	Adicionar a um espaço
 	Add	Adicionar
@@ -272,10 +277,6 @@ menu	Zoom	Zoom
 menu	Bring All to Front	Trazer tudo para a frente
 @plural	Gnobbi, {n} unread	Gnobbi, {n} não lida|Gnobbi, {n} não lidas
 	Customize	Personalizar
-	Reset identity	Redefinir identidade
-	Previous encrypted messages will no longer be readable	As mensagens criptografadas anteriores não poderão mais ser lidas
-	Resetting…	Redefinindo…
-	Identity reset, recovery key not created: regenerate it in Devices	Identidade redefinida, chave de recuperação não criada: gere-a de novo em Dispositivos
 	Sizes	Tamanhos
 	Text size	Tamanho do texto
 	Buttons and icons size	Tamanho de botões e ícones
