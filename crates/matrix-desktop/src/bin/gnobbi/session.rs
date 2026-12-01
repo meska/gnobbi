@@ -2259,6 +2259,7 @@ impl Session {
 
     /// A directory row of a room that takes requests.
     pub fn knock_public(&mut self, room: &matrix_engine::operations::DirectoryRoom, reason: &str) {
+        self.sidebar.name_request(&room.room_id, &room.name);
         self.start_knock(room.room_id.clone(), vec![room.origin.clone()], reason);
     }
 

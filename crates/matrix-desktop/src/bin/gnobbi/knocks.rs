@@ -102,6 +102,7 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
                     }
                     if !asking && crate::touch_list::tapped(&ui.button(RichText::new(i18n::t("Decline")).color(rgb(t.error)))) {
                         k.declining = Some((r.user_id.clone(), String::new()));
+                        ui.memory_mut(|m| m.request_focus(egui::Id::new(("decline-reason", &r.user_id))));
                     }
                 });
                 if off {
@@ -112,7 +113,7 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
                 let mut decided = None;
                 ui.horizontal(|ui| {
                     ui.add_space(16. + 36.);
-                    ui.add_sized([(ui.available_width() - 16.).max(0.), crate::metrics::button()], crate::metrics::line(reason).hint_text(i18n::t("Reason")));
+                    ui.add_sized([(ui.available_width() - 16.).max(0.), crate::metrics::button()], crate::metrics::line(reason).id(egui::Id::new(("decline-reason", &r.user_id))).hint_text(i18n::t("Reason")));
                 });
                 ui.horizontal(|ui| {
                     ui.add_space(16. + 36.);

@@ -207,18 +207,19 @@ fn shutdown_receive_closes_intake_before_draining_with_a_live_producer() {
 fn room_label_prefers_the_computed_name_and_uses_the_id_last() {
     use matrix_sdk::RoomDisplayName as N;
     let id = "!AHaFoh:example.org";
-    assert_eq!(room_label(Some(N::Named("Team".into())), id), "Team");
+    assert_eq!(room_label(Some(N::Named("Team".into())), id, false), "Team");
     assert_eq!(
-        room_label(Some(N::Aliased("#team:example.org".into())), id),
+        room_label(Some(N::Aliased("#team:example.org".into())), id, false),
         "#team:example.org"
     );
     assert_eq!(
-        room_label(Some(N::Calculated("Anna, Luca".into())), id),
+        room_label(Some(N::Calculated("Anna, Luca".into())), id, false),
         "Anna, Luca"
     );
-    assert_eq!(room_label(Some(N::EmptyWas("Anna".into())), id), "Anna");
-    assert_eq!(room_label(Some(N::Empty), id), "Stanza vuota");
-    assert_eq!(room_label(None, id), id);
+    assert_eq!(room_label(Some(N::EmptyWas("Anna".into())), id, false), "Anna");
+    assert_eq!(room_label(Some(N::Empty), id, false), "Stanza vuota");
+    assert_eq!(room_label(None, id, false), id);
+    assert_eq!(room_label(Some(N::Empty), id, true), id, "a request has no name yet: the id, never «Stanza vuota»");
 }
 
 fn label_of(json: serde_json::Value) -> String {

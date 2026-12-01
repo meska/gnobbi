@@ -1493,7 +1493,7 @@ impl App {
         let side = self.side_on_top_now(ui, single);
         let covered = side.is_some();
         // One column with a room: the chat slides over the list; while it is on the way both pages are drawn, each in its shifted rect.
-        let sliding = single && !self.rail.any_drawer() && self.session.as_ref().is_some_and(|s| s.sidebar.selected().is_some());
+        let sliding = single && !self.rail.any_drawer() && self.session.as_ref().is_some_and(|s| s.sidebar.has_page());
         // shortcut: a side panel (info, member, search, thread) is part of the chat page, so the page does not follow the finger while one is on top (the swipe closes it on release); give the panels their own page to animate them.
         let held = match drag { Some(mobile::BackDrag::Moving(p)) if !covered => Some(p), _ => None };
         let both = self.nav.step(sliding, self.list_open, held, std::time::Instant::now(), mobile::reduce_motion());
@@ -1593,7 +1593,7 @@ impl App {
                     side = side_on_top(s.info_open || s.chat_profile.is_some(), s.profile.is_some(), s.search_open, s.thread.is_some());
                 }
                 // Without a room there is nothing to show but the list.
-                self.list_open |= room.is_none();
+                self.list_open |= !s.sidebar.has_page();
             }
         }
         side

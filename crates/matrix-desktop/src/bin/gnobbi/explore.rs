@@ -61,6 +61,11 @@ fn action(joined: bool, knocked: bool, knock: bool, join: Option<&JoinState>) ->
 }
 
 impl Explore {
+    /// The reason belongs to one request: sending it empties the field.
+    fn take_reason(&mut self) -> String {
+        std::mem::take(&mut self.reason)
+    }
+
     pub fn new() -> Self {
         Self { fresh: true, ..Default::default() }
     }
@@ -178,7 +183,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             }
             (Action::Open, None) => {}
             (Action::Requested, Some(scope)) => s.leave_room(scope),
-            (_, _) if room.knock() => s.knock_public(&room, &e.reason),
+            (_, _) if room.knock() => s.knock_public(&room, &e.take_reason()),
             _ => s.join_public(&room),
         }
     }
@@ -295,6 +300,13 @@ mod tests {
         assert_eq!(action(false, false, false, Some(&JoinState::Joining)), Action::Joining);
         assert_eq!(action(false, false, false, Some(&JoinState::StillJoining)), Action::Joining);
         assert_eq!(action(false, false, false, Some(&JoinState::Failed(Cause::RoomMissing))), Action::Retry("Room not found"));
+    }
+
+    #[test]
+    fn the_reason_goes_with_one_request_only() {
+        let mut e = Explore { reason: "Vorrei leggere".into(), ..Default::default() };
+        assert_eq!(e.take_reason(), "Vorrei leggere");
+        assert_eq!(e.take_reason(), "", "the next room gets none");
     }
 
     #[test]

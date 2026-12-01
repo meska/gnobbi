@@ -127,6 +127,8 @@ pub struct Sidebar {
     revision: u64,
     /// Every id under each joined space, at any depth; dropped only when a room comes or goes or a space's children change.
     reach: std::cell::OnceCell<std::collections::HashMap<RoomId, std::collections::HashSet<RoomId>>>,
+    /// Directory names of the rooms the user asked to enter: a request has no room state, so its row would show the id.
+    request_names: std::collections::HashMap<RoomId, String>,
 }
 
 /// Ids reachable from `root` through `children` (rooms and subspaces, any depth), once each; a cycle ends at the visited set.
@@ -179,6 +181,7 @@ impl Sidebar {
             counts: (0, 0),
             revision: next_revision(),
             reach: Default::default(),
+            request_names: Default::default(),
         }
     }
 
@@ -215,10 +218,14 @@ impl Sidebar {
             self.answering.remove(&summary.scope);
             self.failed.remove(&summary.scope);
         }
+        let name = match self.request_names.get(&summary.scope.room_id) {
+            Some(known) if summary.info.knocked && summary.name == summary.scope.room_id.as_str() => known.clone(),
+            _ => summary.name,
+        };
         let row = SidebarRoom {
             scope: summary.scope,
-            initials: summary.name.chars().take(2).collect(),
-            name: summary.name,
+            initials: name.chars().take(2).collect(),
+            name,
             preview: summary.info.preview.clone().unwrap_or_default(),
             time: "",
             color: crate::AVATAR_FALLBACK,
@@ -316,6 +323,7 @@ impl Sidebar {
             counts: (0, 0),
             revision: next_revision(),
             reach: Default::default(),
+            request_names: Default::default(),
         }
     }
 
@@ -566,6 +574,16 @@ impl Sidebar {
                 _ => i18n::t("Connection failed"),
             });
         }
+    }
+
+    /// The name the directory showed for a room being asked to enter.
+    pub fn name_request(&mut self, room_id: &str, name: &str) {
+        self.request_names.insert(RoomId::new(room_id), name.to_owned());
+    }
+
+    /// A row is under the cursor, conversation or invitation: on a phone that is a page of its own.
+    pub fn has_page(&self) -> bool {
+        self.selected.is_some()
     }
 
     /// The invitation or request under the cursor, if the cursor is on one.
@@ -1488,6 +1506,20 @@ mod invite_tests {
         sidebar.select(&scope(account, "!inv:127.0.0.1:8448"));
         assert!(sidebar.selected().is_none(), "an invitation is not an open conversation");
         assert!(sidebar.selected_invite().is_some());
+    }
+
+    #[test]
+    fn a_request_row_opens_a_page_and_takes_the_directory_name() {
+        let account = AccountId::new(1);
+        let mut sidebar = Sidebar::connected(account);
+        sidebar.name_request("!k:t.invalid", "Cantina");
+        let request = RoomInfo { invited: true, knocked: true, ..Default::default() };
+        upsert(&mut sidebar, account, "!k:t.invalid", "!k:t.invalid", request.clone());
+        assert_eq!(names(&sidebar), ["Cantina"]);
+        sidebar.select(&scope(account, "!k:t.invalid"));
+        assert!(sidebar.selected().is_none() && sidebar.has_page(), "the phone must leave the list for it");
+        upsert(&mut sidebar, account, "!k:t.invalid", "Cantina vera", request);
+        assert_eq!(names(&sidebar), ["Cantina vera"], "the name from the server wins once it arrives");
     }
 
     #[test]
