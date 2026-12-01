@@ -58,6 +58,8 @@ mod live_location;
 mod tiles;
 mod poll;
 mod rail;
+#[cfg(test)]
+mod focus_tests;
 mod reactions;
 mod rows;
 mod roomedit;
