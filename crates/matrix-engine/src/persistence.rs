@@ -232,7 +232,7 @@ impl AccountStore {
                     .timeout(std::time::Duration::from_secs(10)),
             )
             .sqlite_store(&self.path, Some(passphrase))
-            .search_index_store(self.search_store(passphrase)?)
+            .search_index_store(self.search_store(passphrase).await?)
             .build()
             .await
             .map_err(|_| crate::auth::AuthError::Storage)?;
@@ -249,17 +249,42 @@ impl AccountStore {
         Ok(client)
     }
 
-    /// The message index, in its own private directory, encrypted with the store's passphrase.
-    fn search_store(&self, passphrase: &str) -> Result<matrix_sdk::search_index::SearchIndexStoreKind, crate::auth::AuthError> {
+    /// The message index, in its own private directory, encrypted with a random key kept in the account's SDK state store
+    /// (itself sealed by the store passphrase): the passphrase never reaches the index.
+    async fn search_store(&self, passphrase: &str) -> Result<matrix_sdk::search_index::SearchIndexStoreKind, crate::auth::AuthError> {
+        use crate::auth::AuthError;
         let dir = self.search_dir();
+        let key = self.search_key(passphrase, &dir).await?;
         match crate::fsx::create_private_dir(&dir) {
             Ok(()) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Self::private_directory(&dir).map_err(|_| crate::auth::AuthError::Storage)?,
-            Err(_) => return Err(crate::auth::AuthError::Storage),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Self::private_directory(&dir).map_err(|_| AuthError::Storage)?,
+            Err(_) => return Err(AuthError::Storage),
         }
         #[cfg(target_os = "ios")]
-        crate::search_index::protect(&dir).map_err(|_| crate::auth::AuthError::Storage)?;
-        Ok(crate::search_index::store_kind(&dir, passphrase))
+        crate::search_index::protect(&dir).map_err(|_| AuthError::Storage)?;
+        Ok(crate::search_index::store_kind(&dir, &key))
+    }
+
+    /// The index key: 32 random bytes (hex) made at the first opening. An index found without a stored key was made
+    /// with the old passphrase-derived key: it is deleted first (the key is saved after, so a crash in between repeats
+    /// the deletion) and the backfill rebuilds it.
+    async fn search_key(&self, passphrase: &str, dir: &Path) -> Result<zeroize::Zeroizing<String>, crate::auth::AuthError> {
+        use matrix_sdk::{SqliteStateStore, StateStore};
+        use crate::auth::AuthError;
+        const NAME: &[u8] = b"gnobbi.search_index_key";
+        let state = SqliteStateStore::open(&self.path, Some(passphrase)).await.map_err(|_| AuthError::Storage)?;
+        if let Some(saved) = state.get_custom_value(NAME).await.map_err(|_| AuthError::Storage)? {
+            return String::from_utf8(saved).map(zeroize::Zeroizing::new).map_err(|_| AuthError::Storage);
+        }
+        let mut random = zeroize::Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *random).map_err(|_| AuthError::Storage)?;
+        let key: zeroize::Zeroizing<String> = zeroize::Zeroizing::new(random.iter().map(|b| format!("{b:02x}")).collect());
+        match fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(AuthError::Storage),
+            _ => (),
+        }
+        state.set_custom_value(NAME, key.as_bytes().to_vec()).await.map_err(|_| AuthError::Storage)?;
+        Ok(key)
     }
 
     pub fn create(root: &Path, account_id: AccountId) -> Result<Self, StoreError> {

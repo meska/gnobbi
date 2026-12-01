@@ -13,7 +13,7 @@ mac-vault = ["sdk", "dep:security-framework", "dep:getrandom"]
 ios-vault = ["sdk", "dep:security-framework", "dep:getrandom"]
 android-vault = ["sdk", "dep:jni", "dep:ndk-context", "dep:getrandom"]
 windows-vault = ["sdk", "dep:windows", "dep:getrandom"]
-sdk = ["dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse"]
+sdk = ["dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse", "dep:getrandom"]
 
 [dependencies]
 # Push content: the notification extension's reader (iOS NSE, Android FCM service) and the contract test on AccountStore::seal (persistence_tests.rs).

@@ -1,5 +1,5 @@
 //! The account's message index: the SDK's search index (tantivy, one per room) in a directory next to
-//! the account store, encrypted at rest with the store's own passphrase (AES-256-CTR + HMAC per file,
+//! the account store, encrypted at rest with a random key kept in the SDK state store (AES-256-CTR + HMAC per file,
 //! `EncryptedDirectory`). The SDK feeds it with every event that enters the event cache; this module
 //! adds what the SDK does not do: indexing what the cache already holds, and a bounded, interruptible
 //! backfill of the room history. Logout removes the directory with the rest of the account.
@@ -24,11 +24,11 @@ const MARKERS: &str = "rooms.txt";
 
 /// Where the SDK keeps the index: encrypted on disk. Windows cannot name a directory after a room ID
 /// (`!a:b`), so there it stays in memory and is built again at each start.
-pub fn store_kind(dir: &Path, passphrase: &str) -> SearchIndexStoreKind {
+pub fn store_kind(dir: &Path, key: &str) -> SearchIndexStoreKind {
     if cfg!(windows) {
         return SearchIndexStoreKind::InMemory;
     }
-    SearchIndexStoreKind::EncryptedDirectory(dir.to_owned(), passphrase.to_owned())
+    SearchIndexStoreKind::EncryptedDirectory(dir.to_owned(), key.to_owned())
 }
 
 /// iOS: the index (and whatever the SDK creates in it later, files inherit the class of their directory) is readable only

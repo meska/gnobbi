@@ -325,13 +325,101 @@ fn sealed_session_is_readable_by_the_nse() {
     assert!(gnobbi_nse::unseal(&store.path, PASSPHRASE).is_err());
 }
 
+fn block<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+}
+
+fn index_key(store: &AccountStore) -> String {
+    let dir = store.search_dir();
+    block(store.search_key(PASSPHRASE, &dir)).ok().unwrap().to_string()
+}
+
+#[test]
+fn index_key_is_random_per_account_and_kept_across_restarts() {
+    let root = TestRoot::new("search-key");
+    let (a, b) = (AccountStore::create(&root.0, AccountId::new(1)).unwrap(), AccountStore::create(&root.0, AccountId::new(2)).unwrap());
+    let (ka, kb) = (index_key(&a), index_key(&b));
+    assert_eq!(ka.len(), 64);
+    assert_ne!(ka, kb, "same passphrase, different keys");
+    assert!(!ka.contains(PASSPHRASE));
+    assert_eq!(index_key(&a), ka, "the saved key comes back");
+    drop(a);
+    let a = AccountStore::open(&root.0, AccountId::new(1)).unwrap();
+    assert_eq!(index_key(&a), ka, "also after a restart");
+}
+
+#[test]
+fn index_made_with_the_old_key_is_deleted_once_and_reopens_with_the_saved_key() {
+    let root = TestRoot::new("search-migrate");
+    let store = AccountStore::create(&root.0, AccountId::new(3)).unwrap();
+    let room = store.search_dir().join("!room:example.org");
+    fs::create_dir_all(&room).unwrap();
+    fs::write(room.join("meta.json"), b"old").unwrap();
+    // No saved key yet: this is an index of the old passphrase-derived key.
+    assert!(block(store.search_store(PASSPHRASE)).is_ok());
+    assert!(!room.exists(), "the old index is gone, the backfill rebuilds it");
+    fs::create_dir_all(&room).unwrap();
+    assert!(block(store.search_store(PASSPHRASE)).is_ok());
+    assert!(room.exists(), "with the key saved, the index is kept");
+}
+
+#[test]
+fn indexed_message_is_found_after_restart_with_the_saved_key() {
+    use matrix_sdk::{authentication::matrix::MatrixSession, ruma::{room_id, serde::Raw, user_id}, SessionMeta, SessionTokens};
+    let root = TestRoot::new("search-restart");
+    let url = crate::discovery::HomeserverUrl::parse("https://example.invalid").unwrap();
+    let room_id = room_id!("!r:example.org");
+    let store = AccountStore::create(&root.0, AccountId::new(4)).unwrap();
+    // A saved joined room, as a previous sync leaves it.
+    block(async {
+        let state = matrix_sdk::SqliteStateStore::open(&store.path, Some(PASSPHRASE)).await.unwrap();
+        let mut changes = matrix_sdk::StateChanges::default();
+        changes.add_room(matrix_sdk::RoomInfo::new(room_id, matrix_sdk::RoomState::Joined));
+        matrix_sdk::StateStore::save_changes(&state, &changes).await.unwrap();
+    });
+    drop(store);
+    let open = || {
+        let store = AccountStore::open(&root.0, AccountId::new(4)).unwrap();
+        let client = block(async {
+            let client = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.ok().unwrap();
+            let meta = SessionMeta { user_id: user_id!("@a:example.org").to_owned(), device_id: "DEV".into() };
+            let tokens = SessionTokens { access_token: "t".into(), refresh_token: None };
+            client.restore_session(MatrixSession { meta, tokens }).await.unwrap();
+            client
+        });
+        (store, client)
+    };
+    let (store, client) = open();
+    block(async {
+        let event = Raw::from_json_string(
+            r#"{"type":"m.room.message","event_id":"$e:example.org","sender":"@a:example.org","origin_server_ts":1700000000000,"content":{"msgtype":"m.text","body":"ciao mondo"}}"#.to_owned(),
+        )
+        .unwrap();
+        let event = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(event);
+        // The index reads edits from the event cache: the message has to be there, as after a sync.
+        use matrix_sdk::linked_chunk::{ChunkIdentifier, LinkedChunkId, Position, Update};
+        let chunk = ChunkIdentifier::new(0);
+        client.event_cache_store().lock().await.unwrap().as_clean().unwrap().handle_linked_chunk_updates(
+            LinkedChunkId::Room(room_id),
+            vec![Update::NewItemsChunk { previous: None, new: chunk, next: None }, Update::PushItems { at: Position::new(chunk, 0), items: vec![event.clone()] }],
+        ).await.unwrap();
+        assert!(crate::search_index::index_events(&client, room_id, vec![event]).await);
+        let found = client.get_room(room_id).unwrap().search("ciao mo", 10, None).await.unwrap();
+        assert_eq!(found.events.len(), 1);
+    });
+    drop((client, store));
+    let (_store, client) = open();
+    let found = block(client.get_room(room_id).unwrap().search("ciao mo", 10, None)).unwrap();
+    assert_eq!(found.events.len(), 1, "the reopened index reads with the saved key");
+}
+
 #[test]
 fn message_index_is_private_per_account_and_forgotten_at_logout() {
     let root = TestRoot::new("search-index");
     let (a, b) = (AccountStore::create(&root.0, AccountId::new(1)).unwrap(), AccountStore::create(&root.0, AccountId::new(2)).unwrap());
     assert_ne!(a.search_dir(), b.search_dir());
     for store in [&a, &b] {
-        assert!(store.search_store(PASSPHRASE).is_ok());
+        assert!(block(store.search_store(PASSPHRASE)).is_ok());
         let mode = fs::metadata(store.search_dir()).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700, "the index is owner-only");
         // What the SDK leaves in it: a directory per room, files inside.
@@ -340,7 +428,7 @@ fn message_index_is_private_per_account_and_forgotten_at_logout() {
         fs::write(room.join("meta.json"), b"x").unwrap();
     }
     // A second call finds the directory again; it is not an error.
-    assert!(a.search_store(PASSPHRASE).is_ok());
+    assert!(block(a.search_store(PASSPHRASE)).is_ok());
     a.forget().unwrap();
     assert!(!a.search_dir().exists(), "logout removes the index");
     assert!(b.search_dir().join("!room:example.org/meta.json").exists(), "another account keeps its own");
