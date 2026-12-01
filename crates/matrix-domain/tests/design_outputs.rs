@@ -50,6 +50,7 @@ fn kotlin_matches_the_rust_constants_for_all_themes() {
             ("INPUT", p.input), ("DISABLED", p.disabled),
             ("SELECTION", p.selection), ("MENTION_ROW", p.mention_row), ("ERROR", p.error),
             ("ON_ACCENT", p.on_accent), ("NOTICE", p.notice), ("ON_NOTICE", p.on_notice), ("AVATAR_TEXT", p.avatar_text),
+            ("WALLPAPER_A", p.wallpaper_a), ("WALLPAPER_B", p.wallpaper_b), ("WALLPAPER_C", p.wallpaper_c), ("WALLPAPER_D", p.wallpaper_d),
         ] {
             has(&kotlin, &format!("const val {kotlin_name} = {v:#08x}L"));
         }

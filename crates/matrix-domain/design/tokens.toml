@@ -15,6 +15,9 @@ text_gap = 4
 list_row_pad_y = 6   # desktop chat list (compact); row_pad_y/text_gap stay for Android
 list_text_gap = 2
 
+[wallpaper]          # chat background: `wallpaper_a..d` are the gradient corners, clockwise from top left
+ink_opacity = 7      # % alpha of the pattern, which is drawn in the accent colour
+
 [constants]
 scrim = "0x00000066"
 avatar_fallback = "0x53936b"
@@ -43,6 +46,10 @@ on_accent = "0xffffff"
 notice = "0xe8b400"
 on_notice = "0x101b14"
 avatar_text = "0x101b14"
+wallpaper_a = "0xe2eee3"
+wallpaper_b = "0xf4f0e2"
+wallpaper_c = "0xd6f0f0"
+wallpaper_d = "0xe6effb"
 
 [themes.day]
 label = "Giorno"
@@ -66,6 +73,10 @@ on_accent = "0xffffff"
 notice = "0xe8b400"
 on_notice = "0x101b14"
 avatar_text = "0x101b14"
+wallpaper_a = "0xf2f6f0"
+wallpaper_b = "0xfbf3ea"
+wallpaper_c = "0xe4f1f9"
+wallpaper_d = "0xe9effc"
 
 [themes.dark]
 label = "Scuro"
@@ -89,6 +100,10 @@ on_accent = "0x101922"
 notice = "0x5b3fd6"
 on_notice = "0xffffff"
 avatar_text = "0x101b14"
+wallpaper_a = "0x091d12"
+wallpaper_b = "0x12170a"
+wallpaper_c = "0x061c1e"
+wallpaper_d = "0x0a1626"
 
 [themes.night]
 label = "Notte"
@@ -112,3 +127,7 @@ on_accent = "0x000000"
 notice = "0x5b3fd6"
 on_notice = "0xffffff"
 avatar_text = "0x101b14"
+wallpaper_a = "0x030a05"
+wallpaper_b = "0x070803"
+wallpaper_c = "0x010809"
+wallpaper_d = "0x04060d"

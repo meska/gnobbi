@@ -21,6 +21,10 @@ pub struct Palette {
     pub notice: u32,
     pub on_notice: u32,
     pub avatar_text: u32,
+    pub wallpaper_a: u32,
+    pub wallpaper_b: u32,
+    pub wallpaper_c: u32,
+    pub wallpaper_d: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +56,7 @@ pub const SPACING_ROW_PAD_Y: f32 = 12.;
 pub const SPACING_TEXT_GAP: f32 = 4.;
 pub const SPACING_LIST_ROW_PAD_Y: f32 = 6.;
 pub const SPACING_LIST_TEXT_GAP: f32 = 2.;
+pub const WALLPAPER_INK_OPACITY: f32 = 7.;
 pub const SCRIM: u32 = 0x00000066;
 pub const AVATAR_FALLBACK: u32 = 0x53936b;
 
@@ -81,6 +86,10 @@ pub const THEMES: [ThemeTokens; 4] = [
             notice: 0xe8b400,
             on_notice: 0x101b14,
             avatar_text: 0x101b14,
+            wallpaper_a: 0xe2eee3,
+            wallpaper_b: 0xf4f0e2,
+            wallpaper_c: 0xd6f0f0,
+            wallpaper_d: 0xe6effb,
         },
     },
     ThemeTokens {
@@ -107,6 +116,10 @@ pub const THEMES: [ThemeTokens; 4] = [
             notice: 0xe8b400,
             on_notice: 0x101b14,
             avatar_text: 0x101b14,
+            wallpaper_a: 0xf2f6f0,
+            wallpaper_b: 0xfbf3ea,
+            wallpaper_c: 0xe4f1f9,
+            wallpaper_d: 0xe9effc,
         },
     },
     ThemeTokens {
@@ -133,6 +146,10 @@ pub const THEMES: [ThemeTokens; 4] = [
             notice: 0x5b3fd6,
             on_notice: 0xffffff,
             avatar_text: 0x101b14,
+            wallpaper_a: 0x091d12,
+            wallpaper_b: 0x12170a,
+            wallpaper_c: 0x061c1e,
+            wallpaper_d: 0x0a1626,
         },
     },
     ThemeTokens {
@@ -159,6 +176,10 @@ pub const THEMES: [ThemeTokens; 4] = [
             notice: 0x5b3fd6,
             on_notice: 0xffffff,
             avatar_text: 0x101b14,
+            wallpaper_a: 0x030a05,
+            wallpaper_b: 0x070803,
+            wallpaper_c: 0x010809,
+            wallpaper_d: 0x04060d,
         },
     },
 ];

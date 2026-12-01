@@ -12,6 +12,7 @@ object DesignTokens {
     const val SPACING_TEXT_GAP = 4.0
     const val SPACING_LIST_ROW_PAD_Y = 6.0
     const val SPACING_LIST_TEXT_GAP = 2.0
+    const val WALLPAPER_INK_OPACITY = 7.0
     const val SCRIM = 0x00000066L
     const val AVATAR_FALLBACK = 0x53936bL
 
@@ -37,6 +38,10 @@ object DesignTokens {
         const val NOTICE = 0xe8b400L
         const val ON_NOTICE = 0x101b14L
         const val AVATAR_TEXT = 0x101b14L
+        const val WALLPAPER_A = 0xe2eee3L
+        const val WALLPAPER_B = 0xf4f0e2L
+        const val WALLPAPER_C = 0xd6f0f0L
+        const val WALLPAPER_D = 0xe6effbL
     }
     object Day {
         const val LABEL = "Giorno"
@@ -60,6 +65,10 @@ object DesignTokens {
         const val NOTICE = 0xe8b400L
         const val ON_NOTICE = 0x101b14L
         const val AVATAR_TEXT = 0x101b14L
+        const val WALLPAPER_A = 0xf2f6f0L
+        const val WALLPAPER_B = 0xfbf3eaL
+        const val WALLPAPER_C = 0xe4f1f9L
+        const val WALLPAPER_D = 0xe9effcL
     }
     object Dark {
         const val LABEL = "Scuro"
@@ -83,6 +92,10 @@ object DesignTokens {
         const val NOTICE = 0x5b3fd6L
         const val ON_NOTICE = 0xffffffL
         const val AVATAR_TEXT = 0x101b14L
+        const val WALLPAPER_A = 0x091d12L
+        const val WALLPAPER_B = 0x12170aL
+        const val WALLPAPER_C = 0x061c1eL
+        const val WALLPAPER_D = 0x0a1626L
     }
     object Night {
         const val LABEL = "Notte"
@@ -106,5 +119,9 @@ object DesignTokens {
         const val NOTICE = 0x5b3fd6L
         const val ON_NOTICE = 0xffffffL
         const val AVATAR_TEXT = 0x101b14L
+        const val WALLPAPER_A = 0x030a05L
+        const val WALLPAPER_B = 0x070803L
+        const val WALLPAPER_C = 0x010809L
+        const val WALLPAPER_D = 0x04060dL
     }
 }

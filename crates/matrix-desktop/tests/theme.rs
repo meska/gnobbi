@@ -226,3 +226,40 @@ fn notice_is_readable_and_distinct_from_accent_badge_error_and_success() {
     }
     assert!(failures.is_empty(), "notice:\n{}", failures.join("\n"));
 }
+
+/// Chat background: text also sits straight on it (day lines, status rows, times of bubble-less messages), so each
+/// gradient corner, bare and under a stroke of the pattern (accent at the token opacity), keeps 4.5:1 like `timeline`;
+/// the bubbles stay as distinguishable from it as the tests above ask of `timeline`.
+#[test]
+fn wallpaper_keeps_text_and_bubbles_as_readable_as_the_plain_timeline() {
+    let ink = f64::from(matrix_domain::design::WALLPAPER_INK_OPACITY) / 100.;
+    let over = |bg: u32, fg: u32| {
+        [16, 8, 0].into_iter().fold(0, |c, s| {
+            let (b, f) = (f64::from((bg >> s) & 255), f64::from((fg >> s) & 255));
+            c | ((b + (f - b) * ink).round() as u32) << s
+        })
+    };
+    assert_eq!(over(0x000000, 0xffffff), 0x121212);
+    let mut failures = vec![];
+    for (theme, accent) in Theme::ALL.into_iter().flat_map(|t| Accent::ALL.map(|a| (t, a))) {
+        let t = theme.tokens_with(accent);
+        let who = format!("{} / {}", theme.label(), accent.name());
+        for stop in t.wallpaper {
+            for bg in [stop, over(stop, t.accent)] {
+                for (f, fc) in [("text", t.text), ("secondary", t.secondary), ("accent", t.accent), ("error", t.error)] {
+                    let r = contrast(fc, bg);
+                    if r < 4.5 {
+                        failures.push(format!("{who} {f} {fc:06x} / {bg:06x}: {r:.2} < 4.5"));
+                    }
+                }
+            }
+            for (b, bc, floor) in [("outgoing", t.outgoing, 5.), ("received", t.surface, 2.5)] {
+                let d = delta_e(bc, stop);
+                if d < floor {
+                    failures.push(format!("{who} {b} {bc:06x} / {stop:06x}: ΔE {d:.1} < {floor}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "sfondo chat:\n{}", failures.join("\n"));
+}

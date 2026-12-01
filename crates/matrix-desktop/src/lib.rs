@@ -164,6 +164,8 @@ pub struct DesignTokens {
     pub notice: u32,
     pub on_notice: u32,
     pub avatar_text: u32,
+    /// Chat background gradient: corners clockwise from top left.
+    pub wallpaper: [u32; 4],
 }
 
 
@@ -238,6 +240,7 @@ const fn from_design(p: matrix_domain::design::Palette) -> DesignTokens {
         timeline: p.timeline, thread_background: p.thread_background, outgoing: p.outgoing, selected: p.selected, border: p.border, input: p.input,
         disabled: p.disabled, selection: p.selection, mention_row: p.mention_row, error: p.error,
         on_accent: p.on_accent, notice: p.notice, on_notice: p.on_notice, avatar_text: p.avatar_text,
+        wallpaper: [p.wallpaper_a, p.wallpaper_b, p.wallpaper_c, p.wallpaper_d],
     }
 }
 

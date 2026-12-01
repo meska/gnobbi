@@ -7,7 +7,8 @@ here = pathlib.Path(__file__).resolve().parent
 src = tomllib.loads((here / "tokens.toml").read_text(encoding="utf-8"))
 THEME_ORDER = ["classic", "day", "dark", "night"]
 COLORS = ["surface", "text", "secondary", "placeholder", "accent", "timeline", "thread_background", "outgoing", "selected",
-          "border", "input", "disabled", "selection", "mention_row", "error", "on_accent", "notice", "on_notice", "avatar_text"]
+          "border", "input", "disabled", "selection", "mention_row", "error", "on_accent", "notice", "on_notice", "avatar_text",
+          "wallpaper_a", "wallpaper_b", "wallpaper_c", "wallpaper_d"]
 assert list(src["themes"]) == THEME_ORDER, "themes must be classic, day, dark, night"
 for t in src["themes"].values():
     assert set(t) == {"label", "dark", *COLORS}, "theme keys differ from the colour list"
@@ -31,6 +32,7 @@ def rust():
           "pub const LAYOUT: Layout = Layout {"]
     o += [f"    {k}: {v}.," for k, v in src["layout"].items()] + ["};", ""]
     o += [f"pub const SPACING_{k.upper()}: f32 = {v}.;" for k, v in src["spacing"].items()]
+    o += [f"pub const WALLPAPER_{k.upper()}: f32 = {v}.;" for k, v in src["wallpaper"].items()]
     o += [f"pub const {k.upper()}: u32 = {hexv(v)};" for k, v in src["constants"].items()]
     o += [f'pub const {k.upper()}: &str = "{v}";' for k, v in src["strings"].items()]
     o += ["", "/// Classic, Day, Dark, Night.", "pub const THEMES: [ThemeTokens; 4] = ["]
@@ -47,6 +49,7 @@ def kotlin():
          "package chat.gnobbi.design", "", "object DesignTokens {"]
     o += [f"    const val LAYOUT_{k.upper()} = {v}.0" for k, v in src["layout"].items()]
     o += [f"    const val SPACING_{k.upper()} = {v}.0" for k, v in src["spacing"].items()]
+    o += [f"    const val WALLPAPER_{k.upper()} = {v}.0" for k, v in src["wallpaper"].items()]
     # Kotlin hex literals above Int.MAX need the L suffix.
     o += [f"    const val {k.upper()} = {hexv(v)}L" for k, v in src["constants"].items()]
     o += [f'    const val {k.upper()} = "{v}"' for k, v in src["strings"].items()]
