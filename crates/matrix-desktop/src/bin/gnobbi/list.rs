@@ -188,7 +188,7 @@ const ONLINE: u32 = 0x3fb950;
 
 /// The look of one room row (avatar, name, stamp, preview, badge, mark), the same in a single account's list and in the merged one;
 /// `account` adds the small picture of the account over the room avatar (merged list with more than one account).
-fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &matrix_desktop::SidebarRoom, mark_id: egui::Id, avatars: &crate::avatar::Avatars, selected: bool, account: Option<&AccountMark>, live: (Option<String>, bool), t: &DesignTokens) {
+pub(crate) fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &matrix_desktop::SidebarRoom, mark_id: egui::Id, avatars: &crate::avatar::Avatars, selected: bool, account: Option<&AccountMark>, live: (Option<String>, bool), t: &DesignTokens) {
     let row_color = if selected { rgb(t.selected) } else if crate::touch_list::pressed(ui, resp) { rgb(t.input) } else { crate::list_fill(t) };
     if selected || crate::touch_list::pressed(ui, resp) {
         ui.painter().rect_filled(rect, 0., row_color);
@@ -204,10 +204,7 @@ fn paint_row(ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response, room: &
         ui.painter().circle_filled(o, 5., rgb(ONLINE));
     }
     if let Some(m) = account {
-        // A ring in the list colour keeps the small picture apart from the room's.
-        let o = flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.));
-        ui.painter().circle_filled(o, 10., row_color);
-        crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), &m.avatar, &m.initial, 9., rgb(t.on_accent));
+        m.paint(ui, flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.)), row_color, t);
     }
     let p = ui.painter();
     let text_left = rect.left() + 68.;
@@ -294,10 +291,23 @@ pub fn leave_modal(ctx: &egui::Context, session: &mut crate::session::Session) {
 }
 
 /// The account a row of the merged list belongs to: its picture and initial, and its name for screen readers.
-struct AccountMark {
-    avatar: crate::avatar::Avatar,
-    initial: String,
-    name: String,
+pub(crate) struct AccountMark {
+    pub avatar: crate::avatar::Avatar,
+    pub initial: String,
+    pub name: String,
+}
+
+impl AccountMark {
+    pub(crate) fn of(owner: &crate::session::Session) -> Self {
+        let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
+        Self { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() }
+    }
+
+    /// The small picture at `o`, the lower corner of a 40 pt avatar; a ring in the row's colour keeps it apart from that one.
+    pub(crate) fn paint(&self, ui: &egui::Ui, o: egui::Pos2, row_color: Color32, t: &DesignTokens) {
+        ui.painter().circle_filled(o, 10., row_color);
+        crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), &self.avatar, &self.initial, 9., rgb(t.on_accent));
+    }
 }
 
 /// The other running accounts and the merged-list state, when «Non lette» or «Tutte le chat» lists every account: slot 0 is the shown
@@ -414,6 +424,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         // Taken out of the session while the rows draw: a row's menu needs its session mutably.
         let search = std::mem::replace(&mut session.all_search, matrix_engine::operations::MessageSearchState::Idle);
         let found = crate::message_hits::section(&search, session.query.trim());
+        let waited = session.search_wait.elapsed(matches!(found, crate::message_hits::Section::Searching), 0, std::time::Instant::now());
         let shown = session.sidebar.selected().map(|r| r.scope.clone());
         let mut menu_pick = None;
         let draw = |ui: &mut egui::Ui, (slot, i): (usize, usize), pick: &mut Option<(usize, matrix_domain::RoomScope)>, menu_pick: &mut Option<(usize, matrix_domain::RoomScope, crate::session::RoomAction)>, session: &mut crate::session::Session, parked: &mut [crate::Parked]| {
@@ -421,8 +432,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             let room = &owner.sidebar.rooms()[i];
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
             let resp = crate::metrics::clickable(resp);
-            let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
-            let mark = AccountMark { avatar: owner.own_avatar(), initial: who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned()), name: who.clone() };
+            let mark = AccountMark::of(owner);
             let spoken = format!("{}, {}", room.name, mark.name);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &spoken));
             paint_row(ui, rect, &resp, room, egui::Id::new(("row-mark", slot, i)), &owner.avatars, slot == 0 && shown.as_ref() == Some(&room.scope), matrix_desktop::shows_account_mark(slot).then_some(&mark), (owner.typers.line(&room.scope), crate::session::is_online(&owner.presence, room.info.dm_user_id.as_deref())), t);
@@ -448,7 +458,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                 for &row in rows {
                     draw(ui, row, &mut pick, &mut menu_pick, &mut *session, &mut *parked);
                 }
-                opened = crate::message_hits::show(ui, &found, |id| session.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == id), &session.avatars, t);
+                opened = crate::message_hits::show(ui, &found, |_, hit| crate::message_hits::Origin { room: session.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id), avatars: &session.avatars, account: None }, waited, t);
             });
             crate::touch_list::after(scroll_ui.ctx(), &area);
         }
@@ -463,7 +473,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             chosen = true;
         }
         match opened {
-            Some(crate::message_hits::Out::Open(hit)) => {
+            Some(crate::message_hits::Out::Open(_, hit)) => {
                 if session.open_message_hit(&hit) { chosen = true; }
             }
             Some(crate::message_hits::Out::More) => session.more_all_messages(),
@@ -502,6 +512,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
     };
     // Messages of every room under the matching chats: the list is short then (a term filters it), so no virtual rows.
     let found = crate::message_hits::section(&session.all_search, session.query.trim());
+    let waited = session.search_wait.elapsed(matches!(found, crate::message_hits::Section::Searching), 0, std::time::Instant::now());
     let mut opened = None;
     if matches!(found, crate::message_hits::Section::Hidden) {
         let area = egui::ScrollArea::vertical().content_margin(margin).auto_shrink(false).show_rows(&mut scroll_ui, ROW, visible.len(), |ui, range| {
@@ -515,7 +526,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             for &index in &visible {
                 draw(ui, index);
             }
-            opened = crate::message_hits::show(ui, &found, |id| sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == id), &session.avatars, t);
+            opened = crate::message_hits::show(ui, &found, |_, hit| crate::message_hits::Origin { room: sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.room_id), avatars: &session.avatars, account: None }, waited, t);
         });
         crate::touch_list::after(scroll_ui.ctx(), &area);
     }
@@ -524,7 +535,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         chosen = true;
     }
     match opened {
-        Some(crate::message_hits::Out::Open(hit)) => {
+        Some(crate::message_hits::Out::Open(_, hit)) => {
             if session.open_message_hit(&hit) { chosen = true; }
         }
         Some(crate::message_hits::Out::More) => session.more_all_messages(),

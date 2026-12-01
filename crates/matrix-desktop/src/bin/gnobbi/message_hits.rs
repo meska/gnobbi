@@ -1,5 +1,6 @@
 //! «Messaggi»: under the chats that match the room list's search field, the messages of every room that
-//! match it, as in Telegram: chat avatar and name, date, then who wrote and the text with the term marked.
+//! match it, as in Telegram: chat avatar and name, date, then who wrote and the text with the term marked. With more than one
+//! account open each row carries the small picture of its account, as the rows of the merged chat list do.
 use crate::list::rgb;
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Vec2, text::{LayoutJob, TextFormat}};
 use matrix_desktop::{DesignTokens, SidebarRoom, i18n};
@@ -13,22 +14,32 @@ pub(crate) enum Section<'a> {
     Hidden,
     Searching,
     Failed,
+    Empty,
     Hits(&'a [MessageHit], MoreHits),
 }
 
-/// Nothing for a state of another term (it would flash old results while typing) or without matches.
+/// Nothing for a state of another term (it would flash old results while typing).
 pub(crate) fn section<'a>(state: &'a MessageSearchState, term: &str) -> Section<'a> {
     match state {
         MessageSearchState::Searching { term: t } if t == term => Section::Searching,
         MessageSearchState::Error { term: t } if t == term => Section::Failed,
         MessageSearchState::Results { term: t, hits, more, .. } if t == term && !hits.is_empty() => Section::Hits(hits, *more),
+        MessageSearchState::Results { term: t, .. } | MessageSearchState::NoResults { term: t, .. } if t == term => Section::Empty,
         _ => Section::Hidden,
     }
 }
 
 pub(crate) enum Out {
-    Open(Box<MessageHit>),
+    /// The hit and its place in the section's hits.
+    Open(usize, Box<MessageHit>),
     More,
+}
+
+/// Where a hit comes from: its chat and the pictures of that chat's account; `account` = the mark of the account (more than one open).
+pub(crate) struct Origin<'a> {
+    pub room: Option<&'a SidebarRoom>,
+    pub avatars: &'a crate::avatar::Avatars,
+    pub account: Option<crate::list::AccountMark>,
 }
 
 /// Where the visible text starts, as in Telegram: the beginning of the excerpt while the first matched word fits
@@ -90,19 +101,26 @@ pub(crate) fn line(hit: &MessageHit, size: f32, who: Color32, text: Color32, mar
     job
 }
 
-fn label(chat: &str, hit: &MessageHit, date: Option<&str>) -> String {
+/// The account is spoken right after the chat, as on the rows of the merged list; it is not text on screen.
+fn label(chat: &str, account: Option<&str>, hit: &MessageHit, date: Option<&str>) -> String {
+    let chat = account.map_or_else(|| chat.to_owned(), |a| format!("{chat}, {a}"));
     format!("{chat}, {}, {}, {}", hit.sender_name, date.unwrap_or_default(), hit.excerpt)
 }
 
-fn row(ui: &mut egui::Ui, hit: &MessageHit, room: Option<&SidebarRoom>, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> egui::Response {
+fn row(ui: &mut egui::Ui, hit: &MessageHit, from: &Origin<'_>, t: &DesignTokens) -> egui::Response {
+    let (room, avatars) = (from.room, from.avatars);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
     let resp = crate::metrics::clickable(resp);
-    if crate::touch_list::pressed(ui, &resp) {
+    let pressed = crate::touch_list::pressed(ui, &resp);
+    if pressed {
         ui.painter().rect_filled(rect, 0., rgb(t.input));
     }
     let (flip, place) = (|p: egui::Pos2| crate::dir::flip_pos(rect, p), |p: egui::Pos2, g: &egui::Galley| crate::dir::place(rect, p, g.size().x));
     let (name, color, initials, avatar) = room.map_or(("", 0x808080, "", None), |r| (r.name.as_str(), r.color, r.initials.as_str(), r.info.avatar.as_deref()));
     crate::avatar::paint(ui, flip(egui::pos2(rect.left() + 36., rect.center().y)), 40., rgb(color), &crate::avatar::lookup(avatars, avatar), initials, 15., rgb(t.avatar_text));
+    if let Some(m) = &from.account {
+        m.paint(ui, flip(egui::pos2(rect.left() + 36. + 14., rect.center().y + 14.)), if pressed { rgb(t.input) } else { crate::list_fill(t) }, t);
+    }
     let text_left = rect.left() + 68.;
     let date = matrix_desktop::time_fmt::last_message_stamp(Some(hit.ts));
     let date_w = date.as_ref().map_or(0., |d| ui.painter().layout_no_wrap(d.clone(), FontId::proportional(12.), rgb(t.secondary)).size().x);
@@ -115,12 +133,23 @@ fn row(ui: &mut egui::Ui, hit: &MessageHit, room: Option<&SidebarRoom>, avatars:
     let job = line(hit, 13., rgb(t.text), rgb(t.secondary), rgb(t.accent), (rect.right() - 12. - text_left).max(20.), &measure);
     let body = ui.painter().layout_job(job);
     ui.painter().galley(place(egui::pos2(text_left, rect.top() + 29.), &body), body, rgb(t.secondary));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label(name, hit, date.as_deref())));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label(name, from.account.as_ref().map(|m| m.name.as_str()), hit, date.as_deref())));
     resp
 }
 
-/// The header and the rows; the chat of each hit comes from `room`.
-pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, room: impl Fn(&str) -> Option<&'a SidebarRoom>, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Option<Out> {
+/// Ghost rows while a search runs: no spinner, and nothing at all for a search that answers at once (they fade in after a moment).
+fn ghosts(ui: &mut egui::Ui, rows: usize, waited: std::time::Duration, t: &DesignTokens) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), rows as f32 * ROW), Sense::hover());
+    let motion = crate::loading::motion(ui);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::loading::skeleton_list(ui, crate::list_fill(t), ROW, crate::loading::stage(waited).ghosts, motion, i18n::t("Searching"), t));
+    if motion.is_some() || waited < crate::loading::LINE_DELAY + crate::loading::FADE {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(8));
+    }
+}
+
+/// The header and the rows; `origin` tells where the hit at an index comes from. `waited`: for how long the search has been
+/// running, `None` once every account answered; with hits already on screen one ghost row follows them.
+pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, origin: impl Fn(usize, &MessageHit) -> Origin<'a>, waited: Option<std::time::Duration>, t: &DesignTokens) -> Option<Out> {
     let mut out = None;
     let (header, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEADER), Sense::hover());
     let title = ui.painter().layout_no_wrap(i18n::t("Messages").to_owned(), FontId::proportional(13.), rgb(t.secondary));
@@ -128,20 +157,22 @@ pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, room: impl Fn(&
     ui.painter().galley(crate::dir::place(header, at, title.size().x), title, rgb(t.secondary));
     match section {
         Section::Hidden => {}
-        Section::Searching => {
-            ui.vertical_centered(|ui| ui.spinner());
-        }
-        Section::Failed => {
+        Section::Searching => ghosts(ui, 3, waited.unwrap_or_default(), t),
+        Section::Failed | Section::Empty => {
+            let (text, color) = if matches!(section, Section::Failed) { (i18n::t("Search failed"), rgb(t.error)) } else { (i18n::t("No results"), rgb(t.secondary)) };
             ui.horizontal(|ui| {
                 ui.add_space(16.);
-                ui.colored_label(rgb(t.error), i18n::t("Search failed"));
+                ui.colored_label(color, text);
             });
         }
         Section::Hits(hits, more) => {
-            for hit in *hits {
-                if crate::touch_list::tapped(&row(ui, hit, room(&hit.room_id), avatars, t)) {
-                    out = Some(Out::Open(Box::new(hit.clone())));
+            for (i, hit) in hits.iter().enumerate() {
+                if crate::touch_list::tapped(&row(ui, hit, &origin(i, hit), t)) {
+                    out = Some(Out::Open(i, Box::new(hit.clone())));
                 }
+            }
+            if let Some(waited) = waited {
+                ghosts(ui, 1, waited, t);
             }
             match more {
                 MoreHits::Available | MoreHits::Failed => {
@@ -161,6 +192,74 @@ pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, room: impl Fn(&
         }
     }
     out
+}
+
+/// Test hook GNOBBI_EGUI_VIEW=hits[-loading|-pending|-empty|-failed|-one]: the section alone, with made-up chats of two accounts,
+/// under two rows of the merged list. GNOBBI_DEBUG_LOADING_T = seconds the search has been running.
+#[cfg(debug_assertions)]
+pub(crate) fn demo(ctx: &egui::Context, t: &DesignTokens) {
+    use crate::{avatar::Avatar, list::AccountMark};
+    use matrix_domain::{AccountId, RoomId, RoomScope};
+    let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
+    let Some(state) = view.strip_prefix("hits") else { return };
+    thread_local!(static PICTURES: std::cell::RefCell<Option<(egui::TextureHandle, egui::TextureHandle)>> = const { std::cell::RefCell::new(None) });
+    let texture = |name: &str, rgb: &[u8]| ctx.load_texture(name, egui::ColorImage::from_rgb([2, 2], rgb), egui::TextureOptions::LINEAR);
+    let (family, marta) = PICTURES.with_borrow_mut(|p| p.get_or_insert_with(|| (texture("hits-demo-room", &[0xd9, 0xc0, 0x7a, 0xc8, 0x7a, 0x5a, 0x6a, 0x9f, 0xc8, 0x3f, 0x7a, 0x55]), texture("hits-demo-account", &[0xe8, 0x8a, 0x9a, 0xf2, 0xc2, 0x6b, 0x9a, 0x6a, 0xc8, 0xe8, 0x6a, 0x6a]))).clone());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let ago = |minutes: u64| now.saturating_sub(minutes * 60_000);
+    let room = |id: &str, name: &str, avatar: Option<&str>, preview: &str, minutes: u64| {
+        let mut info = matrix_engine::RoomInfo { last_event_ts: Some(ago(minutes)), ..Default::default() };
+        info.avatar = avatar.map(str::to_owned);
+        SidebarRoom { scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) }, name: name.to_owned(), initials: matrix_desktop::initials(name), preview: preview.to_owned(), time: "", color: matrix_desktop::AVATAR_FALLBACK, unread: 0, info }
+    };
+    let rooms = [
+        room("!f", "Famiglia", Some("mxc://demo/f"), "", 3),
+        room("!c", "Condominio via Roma 12", None, "", 50),
+        room("!p", "Paolo Neri", None, "", 60 * 26),
+        room("!s", "Amministrazione e contabilità dello studio associato Verdi", None, "", 60 * 24 * 40),
+        room("!b", "Bollette e scadenze", None, "Paolo: fatto, grazie", 12),
+    ];
+    let avatars: crate::avatar::Avatars = [("mxc://demo/f".to_owned(), Avatar::Ready(family))].into();
+    let found = |room: &str, sender: &str, text: &str, minutes: u64| {
+        let at = text.find("bollett").unwrap_or(0);
+        MessageHit { room_id: room.to_owned(), event_id: "$e".into(), sender: "@a:s".into(), sender_name: sender.into(), ts: ago(minutes), excerpt: text.into(), matches: vec![at..at + 8], thread_root: None }
+    };
+    // (hit, account): the chat with Paolo is in both accounts, one row each.
+    let hits = [
+        (found("!f", "Anna", "Ho pagato la bolletta della luce ieri sera", 3), 0),
+        (found("!c", "Amministratore", "Buongiorno a tutti, ricordo che entro venerdì va saldata la bolletta dell'acqua", 50), 1),
+        (found("!p", "Paolo Neri", "Mi giri la bolletta del gas?", 60 * 26), 0),
+        (found("!p", "Paolo Neri", "Mi giri la bolletta del gas?", 60 * 26), 1),
+        (found("!s", "Giovanna De Angelis Montefiore", "In allegato le bollette del trimestre", 60 * 24 * 40), 1),
+    ];
+    let mark = |account: usize| if account == 0 { AccountMark { avatar: Avatar::Ready(marta.clone()), initial: "M".into(), name: "Marta Verdi".into() } } else { AccountMark { avatar: Avatar::Missing, initial: "S".into(), name: "Studio Verdi".into() } };
+    let only: Vec<MessageHit> = hits.iter().map(|h| h.0.clone()).collect();
+    let waited = std::time::Duration::from_secs_f64(matrix_desktop::hooks::var("GNOBBI_DEBUG_LOADING_T").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5));
+    let (section, waited) = match state {
+        "-loading" => (Section::Searching, Some(waited)),
+        "-pending" => (Section::Hits(&only[..2], MoreHits::None), Some(waited)),
+        "-empty" => (Section::Empty, None),
+        "-failed" => (Section::Failed, None),
+        _ => (Section::Hits(&only, MoreHits::Available), None),
+    };
+    let (all, safe) = (ctx.viewport_rect(), ctx.content_rect());
+    egui::Area::new(egui::Id::new("hits-demo")).order(egui::Order::Middle).fixed_pos(all.min).show(ctx, |ui| {
+        egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::chat_background(t));
+        ui.allocate_rect(all, Sense::hover());
+        let list = if crate::layout::compact(ctx) { safe } else { egui::Rect::from_min_size(safe.min, Vec2::new(320., safe.height())) };
+        egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(list.with_min_y(all.top()).with_max_y(all.bottom()), 0., crate::list_fill(t));
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        crate::dir::scope(&mut ui, |ui| {
+            // The chat that matches by name, as the merged list draws it: another account's row has the mark, the shown one's has not.
+            for (i, shown) in [(4, false), (2, true)] {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click());
+                crate::list::paint_row(ui, rect, &resp, &rooms[i], egui::Id::new(("hits-demo-row", i)), &avatars, false, (!shown && state != "-one").then(|| mark(1)).as_ref(), (None, false), t);
+            }
+            let origin = |i: usize, hit: &MessageHit| Origin { room: rooms.iter().find(|r| r.scope.room_id.as_str() == hit.room_id), avatars: &avatars, account: (state != "-one").then(|| mark(hits[i].1)) };
+            show(ui, &section, origin, waited, t);
+        });
+    });
 }
 
 #[cfg(test)]
@@ -221,16 +320,84 @@ mod tests {
         let results = |term: &str, n: usize| MessageSearchState::Results { term: term.into(), source: matrix_engine::operations::MessageSource::LocalCache, hits: vec![hit("A", "x", vec![]); n], more: MoreHits::None, partial: false };
         assert!(matches!(section(&results("ciao", 2), "ciao"), Section::Hits(h, _) if h.len() == 2));
         assert!(matches!(section(&results("cia", 2), "ciao"), Section::Hidden));
-        assert!(matches!(section(&results("ciao", 0), "ciao"), Section::Hidden));
+        assert!(matches!(section(&results("ciao", 0), "ciao"), Section::Empty));
+        assert!(matches!(section(&results("cia", 0), "ciao"), Section::Hidden));
         assert!(matches!(section(&MessageSearchState::Searching { term: "ciao".into() }, "ciao"), Section::Searching));
         assert!(matches!(section(&MessageSearchState::Error { term: "ciao".into() }, "ciao"), Section::Failed));
-        assert!(matches!(section(&MessageSearchState::NoResults { term: "ciao".into(), source: matrix_engine::operations::MessageSource::LocalCache }, "ciao"), Section::Hidden));
+        assert!(matches!(section(&MessageSearchState::NoResults { term: "ciao".into(), source: matrix_engine::operations::MessageSource::LocalCache }, "ciao"), Section::Empty));
         assert!(matches!(section(&MessageSearchState::Idle, "ciao"), Section::Hidden));
     }
 
     #[test]
-    fn the_screen_reader_reads_chat_sender_date_and_text() {
-        assert_eq!(label("Famiglia", &hit("Anna", "ciao a tutti", vec![]), Some("Lun")), "Famiglia, Anna, Lun, ciao a tutti");
+    fn the_screen_reader_reads_chat_account_sender_date_and_text() {
+        assert_eq!(label("Famiglia", None, &hit("Anna", "ciao a tutti", vec![]), Some("Lun")), "Famiglia, Anna, Lun, ciao a tutti");
+        assert_eq!(label("Famiglia", Some("Marta Verdi"), &hit("Anna", "ciao a tutti", vec![]), Some("Lun")), "Famiglia, Marta Verdi, Anna, Lun, ciao a tutti");
+    }
+
+    /// What one frame of the section paints at `width`: the texts and the circles.
+    fn painted(width: f32, found: &Section<'_>, mark: bool, waited: Option<std::time::Duration>) -> (Vec<(String, egui::Rect)>, Vec<(egui::Pos2, f32)>, f32) {
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let none = Default::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
+        let mut top = 0.;
+        let mut output = ctx.run_ui(input, |ui| {
+            top = ui.cursor().top();
+            let origin = |_, _: &MessageHit| Origin { room: None, avatars: &none, account: mark.then(|| crate::list::AccountMark { avatar: crate::avatar::Avatar::Missing, initial: "M".into(), name: "Marta Verdi".into() }) };
+            show(ui, found, origin, waited, &t);
+        });
+        output.textures_delta.clear();
+        let (mut texts, mut circles) = (vec![], vec![]);
+        for s in &output.shapes {
+            match &s.shape {
+                egui::Shape::Text(g) => texts.push((g.galley.text().to_owned(), g.visual_bounding_rect())),
+                egui::Shape::Circle(c) => circles.push((c.center, c.radius)),
+                _ => {}
+            }
+        }
+        (texts, circles, top)
+    }
+
+    #[test]
+    fn the_account_mark_is_whole_on_a_phone_and_no_text_runs_under_it_or_names_the_account() {
+        let hits = vec![hit("Anna Maria Rossi", "una frase molto lunga che non entra in una riga stretta e finisce con ciao", vec![70..74])];
+        for width in [436., 1280.] {
+            let (texts, circles, top) = painted(width, &Section::Hits(&hits, MoreHits::None), true, None);
+            // Ring 10, picture 8.5, over the lower corner of the 40 pt chat avatar.
+            let ring = circles.iter().find(|c| c.1 == 10.).expect("ring");
+            assert!(circles.iter().any(|c| c.1 == 8.5 && c.0 == ring.0));
+            // Inside the row: the chat avatar is centred in it, 6 pt from its edges.
+            let chat = circles.iter().find(|c| c.1 == 20.).expect("chat avatar");
+            assert!(ring.0.x - 10. >= 0. && ring.0.y + 10. <= chat.0.y + ROW / 2., "{ring:?} {chat:?}");
+            for (text, rect) in texts.iter().filter(|(_, r)| r.top() >= top + HEADER) {
+                assert!(!text.contains("Marta"), "{text}");
+                assert!(text == "M" || rect.left() >= ring.0.x + 10., "{text} {rect:?}");
+                assert!(rect.right() <= width, "{text} {rect:?}");
+            }
+            assert!(painted(width, &Section::Hits(&hits, MoreHits::None), false, None).1.iter().all(|c| c.1 != 10.), "one account: no mark");
+        }
+    }
+
+    #[test]
+    fn a_running_search_keeps_room_for_its_ghost_rows() {
+        let slow = Some(std::time::Duration::from_secs(1));
+        let height = |found: &Section<'_>, waited| {
+            let ctx = crate::icons::test_context();
+            let t = matrix_desktop::Theme::Dark.tokens();
+            let (none, mut h) = (Default::default(), 0.);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let start = ui.cursor().top();
+                show(ui, found, |_, _| Origin { room: None, avatars: &none, account: None }, waited, &t);
+                h = ui.cursor().top() - start;
+            });
+            output.textures_delta.clear();
+            h
+        };
+        // Room is kept from the first frame: the rows under it do not jump when the ghosts fade in.
+        assert!(height(&Section::Searching, None) >= HEADER + 3. * ROW);
+        let hits = vec![hit("Anna", "ciao", vec![0..4])];
+        let (done, more) = (height(&Section::Hits(&hits, MoreHits::None), None), height(&Section::Hits(&hits, MoreHits::None), slow));
+        assert!(more >= done + ROW, "{done} {more}");
     }
 
     #[test]
@@ -240,7 +407,7 @@ mod tests {
             let (h, t) = (h.clone(), t);
             crate::touch_list::pad::Pad::new(move |ui, range, seen| {
                 for _ in range {
-                    let r = row(ui, &h, None, &Default::default(), &t);
+                    let r = row(ui, &h, &Origin { room: None, avatars: &Default::default(), account: None }, &t);
                     seen.tapped.set(seen.tapped.get() | crate::touch_list::tapped(&r));
                 }
             })
@@ -269,10 +436,11 @@ mod tests {
         let hits = vec![hit("Anna", "ciao mondo", vec![0..4]), hit("Luca", "altro ciao", vec![6..10])];
         let found = Section::Hits(&hits, MoreHits::Available);
         let mut height = 0.;
+        let none = Default::default();
         let mut out = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let start = ui.cursor().top();
-            out = show(ui, &found, |_| None, &Default::default(), &t);
+            out = show(ui, &found, |_, _| Origin { room: None, avatars: &none, account: None }, None, &t);
             height = ui.cursor().top() - start;
         });
         output.textures_delta.clear();

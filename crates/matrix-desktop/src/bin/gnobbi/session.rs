@@ -446,6 +446,8 @@ pub struct Session {
     jump_counted: Option<EventId>,
     /// Messages of every room that match the room list's search field, and the term already sent for them.
     pub all_search: matrix_engine::operations::MessageSearchState,
+    /// Since when `all_search` has been searching: the ghost rows of «Messaggi» fade in from it.
+    pub search_wait: crate::loading::Clock,
     all_sent: String,
     /// The event a link asked for: if its jump gives up, the notice says so (a search hit keeps the generic one).
     link_jump: Option<EventId>,
@@ -708,6 +710,7 @@ impl Session {
             jump_pages: 0,
             jump_counted: None,
             all_search: matrix_engine::operations::MessageSearchState::Idle,
+            search_wait: Default::default(),
             all_sent: String::new(),
             link_jump: None,
             link_started: None,
