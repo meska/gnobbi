@@ -124,6 +124,24 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
     }
 }
 
+/// «Save» on a picture or video: the download arrow on a dark disc in the media's bottom right corner, `lift` above what sits on that edge.
+fn save_disc(ui: &mut egui::Ui, media: egui::Rect, lift: f32, key: &str) -> bool {
+    const DISC: f32 = 28.;
+    let c = media.right_bottom() - Vec2::new(8. + DISC / 2., 8. + DISC / 2. + lift);
+    // A low picture: the disc never leaves it by the top.
+    let c = egui::pos2(c.x, c.y.max(media.top() + DISC / 2.).min(media.bottom() - DISC / 2.));
+    let hit = egui::Rect::from_center_size(c, Vec2::splat(crate::mobile::target(DISC)));
+    let resp = crate::metrics::clickable(ui.interact(hit, ui.scope_id().with(("save-disc", key)), egui::Sense::click()));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Save")));
+    let p = ui.painter();
+    p.circle_filled(c, DISC / 2., Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 190 } else { 150 }));
+    if resp.has_focus() {
+        p.circle_stroke(c, DISC / 2., ui.visuals().selection.stroke);
+    }
+    crate::icons::paint(p, c, crate::icons::Icon::DownloadSimple, false, 16., Color32::WHITE);
+    resp.clicked()
+}
+
 /// Where the menu was asked for on the bubble `rect` this frame: a right click, or a long press (`acts.held` then carries the bubble).
 /// Read from the input, not a widget over the bubble: a click-sensing widget on top would swallow the clicks of the link and the download button.
 fn menu_at(ui: &egui::Ui, rect: egui::Rect, e: &DemoEvent, acts: &mut Acts) -> Option<egui::Pos2> {
@@ -383,6 +401,72 @@ mod tests {
             }
             assert_eq!(opened, expected, "popup over the bubble: {popup}");
         }
+    }
+
+    /// Draws the bubble of a named picture (`loaded`: with its thumbnail, else the waiting tile), then clicks `off` from the disc's centre.
+    /// Gives the media's rect, the disc's centre and radius, whether the name was written, whether «save» and the viewer were asked.
+    fn picture_bubble(loaded: bool, touch: bool, reacted: bool, off: egui::Vec2) -> (egui::Rect, egui::Pos2, f32, bool, bool, bool) {
+        use egui::{Event, PointerButton::Primary, Shape};
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut e = super::test_media("$p", matrix_engine::history::MediaKind::Image, "Image", None);
+        e.attachment_name = Some("image.png".into());
+        e.media.as_mut().unwrap().dims = Some((400, 300));
+        if reacted {
+            e.reactions.push(matrix_engine::history::Reaction { key: "👍".into(), count: 1, mine: false, pending: false, senders: Vec::new() });
+        }
+        let mut pictures = super::Pictures::new();
+        if loaded {
+            pictures.insert(matrix_domain::EventId::new("$p"), ctx.load_texture("p", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+        }
+        let (mut media, mut disc, mut radius, mut named, mut saved, mut viewer) = (egui::Rect::NOTHING, egui::Pos2::ZERO, 0., false, false, false);
+        for step in 0..4 {
+            let pos = disc + off;
+            let events = match step {
+                2 => vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: Primary, pressed: true, modifiers: Default::default() }],
+                3 => vec![Event::PointerButton { pos, button: Primary, pressed: false, modifiers: Default::default() }],
+                _ => vec![],
+            };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
+            let mut acts = super::Acts::default();
+            let mut out = ctx.run_ui(input, |ui| {
+                saved |= super::row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT).1;
+            });
+            viewer |= acts.picture.is_some();
+            for s in &out.shapes {
+                match &s.shape {
+                    Shape::Circle(c) if c.radius == 14. => (disc, radius) = (c.center, c.radius),
+                    Shape::Rect(r) if r.rect.width() > 100. && r.rect.height() > 100. && r.corner_radius == egui::CornerRadius::same(8) => media = r.rect,
+                    Shape::Text(t) => named |= t.galley.text().contains("image.png"),
+                    _ => {}
+                }
+            }
+            out.textures_delta.clear();
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        (media, disc, radius, named, saved, viewer)
+    }
+
+    #[test]
+    fn a_picture_carries_only_the_save_disc_in_its_bottom_right_corner() {
+        for (loaded, touch) in [(false, false), (true, false), (true, true)] {
+            let (media, disc, radius, named, saved, viewer) = picture_bubble(loaded, touch, false, egui::Vec2::ZERO);
+            let what = format!("loaded {loaded}, touch {touch}: media {media:?}, disc {disc:?}");
+            assert!(!named, "the file name is not written; {what}");
+            assert!(radius > 0. && media.is_positive(), "{what}");
+            assert!(media.contains_rect(egui::Rect::from_center_size(disc, egui::Vec2::splat(2. * radius))), "inside the picture; {what}");
+            assert_eq!((media.right() - disc.x - radius, media.bottom() - disc.y - radius), (8., 8.), "8 from the right and bottom edges; {what}");
+            assert!(saved && !viewer, "a click on the disc saves and does not open the viewer; {what}");
+        }
+        // The finger's target is 44 pt around the 28 pt disc; the mouse's is the disc.
+        let near = egui::vec2(-20., -20.);
+        assert!(picture_bubble(true, true, false, near).4);
+        let (.., saved, viewer) = picture_bubble(true, false, false, near);
+        assert!(!saved && viewer, "beside the disc the mouse opens the picture");
+        // Reaction pills sit on the bottom edge: the disc moves up, clear of them.
+        let (media, disc, radius, ..) = picture_bubble(true, false, true, egui::Vec2::ZERO);
+        assert_eq!(media.bottom() - disc.y - radius, 8. + crate::reactions::pill_h() / 2.);
     }
 
     #[test]
@@ -824,6 +908,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     use matrix_engine::history::MediaKind;
                     let video = media.kind == MediaKind::Video;
                     let side = if sticker { 192. } else { 320. };
+                    let can_save = e.attachment_name.is_some() && !e.redacted;
+                    // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
+                    let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
                     if !album.is_empty() {
                         crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t);
                     } else if media.kind == MediaKind::File {
@@ -840,6 +927,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t("image").into())));
                                 }
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
+                                save |= can_save && save_disc(ui, rect, lift, id.as_str());
                             }
                             None if (media.dims.is_some() || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
@@ -850,9 +938,21 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
                                 }
                                 crate::media_cards::tile_pill(ui, rect, e, acts);
+                                save |= can_save && save_disc(ui, rect, lift, id.as_str());
                             }
                             None => {
-                                if crate::metrics::clickable(ui.add(egui::Label::new(RichText::new(media.translated(|k| i18n::t(k).to_owned())).color(rgb(t.secondary))).sense(egui::Sense::click()))).clicked() && video { acts.picture = Some((id.clone(), true, e.attachment_name.clone().unwrap_or_else(|| i18n::t("video").into()))); }
+                                let mut label = |ui: &mut egui::Ui| {
+                                    if crate::metrics::clickable(ui.add(egui::Label::new(RichText::new(media.translated(|k| i18n::t(k).to_owned())).color(rgb(t.secondary))).sense(egui::Sense::click()))).clicked() && video { acts.picture = Some((id.clone(), true, e.attachment_name.clone().unwrap_or_else(|| i18n::t("video").into()))); }
+                                };
+                                // No picture to put the disc on: the plain icon beside the label.
+                                if can_save {
+                                    ui.horizontal(|ui| {
+                                        label(ui);
+                                        save |= crate::icons::button(ui, crate::icons::Icon::DownloadSimple, false, i18n::t("Save")).clicked();
+                                    });
+                                } else {
+                                    label(ui);
+                                }
                             }
                         }
                     }
@@ -909,6 +1009,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 } else if let Some(name) = &e.attachment_name
                     && !e.redacted
                     && album.is_empty() // an album is saved from the viewer, picture by picture
+                    && !pills_over_media(e) // a picture or video carries the save disc on itself
                     && ui.button(crate::icons::with_label(crate::icons::Icon::DownloadSimple, name)).clicked()
                 {
                     save = true;
