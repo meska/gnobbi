@@ -1696,12 +1696,8 @@ impl App {
                 if narrow && icons::button(ui, if single { icons::Icon::CaretLeft } else { icons::Icon::List }, false, if single { i18n::t("Back") } else { i18n::t("Chat list") }).clicked() {
                     self.list_open = true;
                 }
-                if let Some((initials, color)) = &badge {
-                    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(32.), egui::Sense::hover());
-                    avatar::paint(ui, rect.center(), 32., rgb(*color), head_pic.as_ref().unwrap_or(&avatar::Avatar::Missing), initials, 13., rgb(t.avatar_text));
-                    ui.add_space(4.);
-                }
-                ui.with_layout(dir::row_rev(egui::Align::Center), |ui| {
+                let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: head_pic.as_ref(), title: title.as_deref().unwrap_or(state), status: status.as_deref() };
+                head(ui, &heading, t, |ui| {
                     ui.add_space(if single { 4. } else { 12. });
                     if has_room && let Some(s) = &mut self.session { list::header_menu(ui, s, t); }
                     if has_room && icons::button(ui, icons::Icon::Info, info_on, i18n::t("Info")).clicked()
@@ -1716,15 +1712,6 @@ impl App {
                         s.search_open = !s.search_open;
                         s.info_open = false;
                     }
-                    // Last, so the title gets what the buttons leave and is cut with an ellipsis instead of running under them.
-                    ui.with_layout(dir::row(egui::Align::Center), |ui| {
-                        ui.vertical(|ui| {
-                            ui.add(egui::Label::new(crate::list::clean_single_line(title.as_deref().unwrap_or(state))).truncate());
-                            if let Some(status) = &status {
-                                ui.add(egui::Label::new(egui::RichText::new(status).size(12.).color(rgb(t.secondary))).truncate());
-                            }
-                        });
-                    });
                 });
             });
         }));
@@ -3384,9 +3371,71 @@ fn recovery_screen(ui: &mut egui::Ui, t: &DesignTokens, who: Option<(&str, Optio
     (retry, again, out)
 }
 
+/// What the header shows next to the buttons: avatar, title and the optional second line.
+struct Heading<'a> {
+    badge: Option<(&'a str, u32)>,
+    pic: Option<&'a avatar::Avatar>,
+    title: &'a str,
+    status: Option<&'a str>,
+}
+
+/// Avatar, then the buttons from the far side (`trailing`), then the text block, all on the avatar's centre line. Last, so the title gets
+/// what the buttons leave and is cut with an ellipsis instead of running under them. Returns the avatar and the text block rectangles.
+fn head(ui: &mut egui::Ui, h: &Heading, t: &DesignTokens, trailing: impl FnOnce(&mut egui::Ui)) -> (Option<egui::Rect>, egui::Rect) {
+    let mut avatar_rect = None;
+    if let Some((initials, color)) = h.badge {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(32.), egui::Sense::hover());
+        avatar::paint(ui, rect.center(), 32., rgb(color), h.pic.unwrap_or(&avatar::Avatar::Missing), initials, 13., rgb(t.avatar_text));
+        ui.add_space(4.);
+        avatar_rect = Some(rect);
+    }
+    let text = ui.with_layout(dir::row_rev(egui::Align::Center), |ui| {
+        trailing(ui);
+        ui.with_layout(dir::row(egui::Align::Center), |ui| {
+            // egui puts a column at the top of the row, so it is centred by hand from the height it had the pass before.
+            dir::v_center(ui, |ui| {
+                let mut rect = ui.add(egui::Label::new(crate::list::clean_single_line(h.title)).truncate()).rect;
+                if let Some(status) = h.status {
+                    rect = rect.union(ui.add(egui::Label::new(egui::RichText::new(status).size(12.).color(rgb(t.secondary))).truncate()).rect);
+                }
+                rect
+            })
+        }).inner
+    }).inner;
+    (avatar_rect, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Avatar, text block and right-hand buttons of the chat header share one centre line, with one and two lines of text, wide and narrow.
+    #[test]
+    fn header_text_and_buttons_are_centred_on_the_avatar() {
+        let t = matrix_desktop::DARK;
+        for width in [1280., 436.] {
+            for status in [None, Some("last seen 5 minutes ago")] {
+                let ctx = crate::icons::test_context();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.));
+                let (mut avatar_rect, mut text, mut button) = (None, egui::Rect::NOTHING, egui::Rect::NOTHING);
+                for _ in 0..4 { // the text column is centred from the height it had the pass before
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(bar(&t)).show(ui, |ui| {
+                            ui.horizontal_centered(|ui| {
+                                let h = Heading { badge: Some(("FB", 0x4a7fb5)), pic: None, title: "The Fedibar ☕ - Chiacchiere OT", status };
+                                (avatar_rect, text) = head(ui, &h, &t, |ui| { button = icons::button(ui, icons::Icon::Info, false, "Info").rect; });
+                            });
+                        });
+                    });
+                    out.textures_delta.clear();
+                }
+                let centre = avatar_rect.unwrap().center().y;
+                assert!((text.center().y - centre).abs() <= 1., "text {} vs avatar {centre} ({width}, {status:?})", text.center().y);
+                assert!((button.center().y - centre).abs() <= 1., "button {} vs avatar {centre} ({width}, {status:?})", button.center().y);
+            }
+        }
+    }
 
     /// Rectangles (text, buttons, frames) the «Account unavailable» screen paints at `width`, except the full-window background.
     fn recovery_rects(width: f32, who: Option<(&str, Option<&str>)>, line: &str) -> Vec<egui::Rect> {

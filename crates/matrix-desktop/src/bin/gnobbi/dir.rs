@@ -53,6 +53,24 @@ pub fn wrapped<R>(ui: &mut Ui, rtl: bool, add: impl FnOnce(&mut Ui) -> R) -> egu
     ui.allocate_ui_with_layout(size, row_of(rtl, Align::Center).with_main_wrap(true), add)
 }
 
+/// A column centred on the height of the row it sits in (egui lays a column from the row's top). The column's height is taken from the
+/// previous pass, so the first frame is top-aligned and the next one repaints. The inner result is what `add` returns.
+pub fn v_center<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.id().with("v-center");
+    let known = ui.data(|d| d.get_temp::<f32>(id));
+    let top = known.map_or(0., |h| ((ui.available_height() - h) / 2.).max(0.));
+    let out = ui.vertical(|ui| {
+        ui.add_space(top);
+        add(ui)
+    });
+    let height = out.response.rect.height() - top;
+    if known.is_none_or(|h| (h - height).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, height));
+        ui.request_repaint();
+    }
+    out.inner
+}
+
 /// Puts the content of a panel, window or popup in reading direction. LTR: the ui as it is.
 pub fn scope<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     if !rtl() {
