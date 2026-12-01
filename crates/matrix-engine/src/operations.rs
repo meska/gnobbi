@@ -511,9 +511,9 @@ pub enum OperationCommand {
     ReadPresence {
         user: String,
     },
-    /// Publish our own presence: online only with `share_online`; answered with `OperationResult::PresencePublished`.
+    /// Publish our own presence (the machine of `presence::Machine` decides it); answered with `OperationResult::PresencePublished`.
     PublishPresence {
-        share_online: bool,
+        state: matrix_sdk::ruma::presence::PresenceState,
     },
 }
 /// One explicit change of the personal groups. `tag` is the full tag name (`m.favourite`,

@@ -390,9 +390,11 @@ pub struct Session {
     /// Our own typing notices, and who types where (for the room line and the chat list).
     typing_sender: matrix_desktop::typing::Sender,
     pub typers: matrix_desktop::typing::Typers,
-    /// DM peers' presence; `presence_shared` is what we published.
+    /// DM peers' presence; ours is decided by `presence_machine`, fed with `presence_event` (set by the window once per frame).
     pub presence: Presences,
-    presence_shared: bool,
+    presence_machine: matrix_engine::presence::Machine,
+    presence_t0: std::time::Instant,
+    pub presence_event: Option<matrix_engine::presence::Event>,
     /// Member whose card is open and what the engine answered about them.
     pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
@@ -633,7 +635,9 @@ impl Session {
             typing_sender: Default::default(),
             typers: Default::default(),
             presence: Default::default(),
-            presence_shared: false,
+            presence_machine: matrix_engine::presence::Machine::new(false, std::time::Duration::ZERO),
+            presence_t0: std::time::Instant::now(),
+            presence_event: None,
             space_placed: None,
             profile: None,
             rights: None,
@@ -1641,13 +1645,17 @@ impl Session {
         }
     }
 
-    /// Publishes our presence when the option changes and asks for the DM peers' one, a single read at a time (the selected chat first).
+    /// Publishes our presence when the machine changes state and asks for the DM peers' one, a single read at a time (the selected chat first).
     /// shortcut: every DM peer is polled each `PRESENCE_EVERY`, fine for a few dozen chats; upgrade to visible rows only if lists grow.
     fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
         const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
         let mut changed = false;
-        if let Some(share_online) = matrix_desktop::typing::presence_change(&mut self.presence_shared, self.reading.2) {
-            self.op_queue.push(OperationCommand::PublishPresence { share_online });
+        // Frames already come at least every `PRESENCE_EVERY` (below), so the idle threshold needs no timer of its own.
+        let t = now.duration_since(self.presence_t0);
+        let from_option = self.presence_machine.set_share_online(self.reading.2, t);
+        let from_event = self.presence_event.take().and_then(|e| self.presence_machine.event(e, t));
+        if let Some(state) = from_event.or(from_option) {
+            self.op_queue.push(OperationCommand::PublishPresence { state });
             changed = true;
         }
         let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });

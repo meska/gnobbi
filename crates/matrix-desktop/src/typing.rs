@@ -108,12 +108,6 @@ pub fn line(names: &[String]) -> Option<String> {
     })
 }
 
-/// What to publish as our presence: `Some(share)` only when the option differs from what we published (`shared` starts false: option off at start = nothing sent; on→off clears it).
-/// shortcut: Synapse drops a second update within 10 s (rc_presence.per_user), so a quick on→off can stay online; not retried.
-pub fn presence_change(shared: &mut bool, enabled: bool) -> Option<bool> {
-    (std::mem::replace(shared, enabled) != enabled).then_some(enabled)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,16 +121,6 @@ mod tests {
     }
     fn secs(t0: Instant, s: f32) -> Instant {
         t0 + Duration::from_millis((s * 1000.0).round() as u64)
-    }
-
-    #[test]
-    fn presence_is_published_only_on_changes_and_never_for_an_off_start() {
-        let mut shared = false;
-        assert_eq!(presence_change(&mut shared, false), None);
-        assert_eq!(presence_change(&mut shared, true), Some(true));
-        assert_eq!(presence_change(&mut shared, true), None);
-        assert_eq!(presence_change(&mut shared, false), Some(false));
-        assert_eq!(presence_change(&mut shared, false), None);
     }
 
     #[test]

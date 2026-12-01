@@ -27,6 +27,7 @@ pub fn transition(state: State, event: Event) -> (State, Action) {
 static CONTROLS: Mutex<Vec<WorkerControl>> = Mutex::new(Vec::new());
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static RESUMED: AtomicBool = AtomicBool::new(false);
+static AWAY: AtomicBool = AtomicBool::new(false);
 
 /// Every started account worker, so the platform observer can end them without the window.
 pub fn register(control: WorkerControl) {
@@ -49,6 +50,17 @@ pub fn all_released() -> bool {
 
 pub fn background() {
     RESUMED.store(false, Ordering::Release);
+    AWAY.store(true, Ordering::Release);
+}
+
+/// The app came to the foreground (also from the grace period, when nothing was released).
+pub fn foreground() {
+    AWAY.store(false, Ordering::Release);
+}
+
+/// In the background, released or not: the presence goes offline.
+pub fn away() -> bool {
+    AWAY.load(Ordering::Acquire)
 }
 
 pub fn resume() {

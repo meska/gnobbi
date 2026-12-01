@@ -202,6 +202,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
     });
     let ctx = ctx.clone();
     let front = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+        crate::suspend::foreground();
         let action = LIFE.with(|l| {
             let mut l = l.borrow_mut();
             let (state, action) = transition(l.0, Event::Foregrounded);

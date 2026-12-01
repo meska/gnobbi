@@ -173,6 +173,7 @@ struct App {
     /// OS text scale (1.0 when unknown), read at start and when the window regains focus.
     system_scale: f32,
     was_focused: bool,
+    was_away: bool,
     session: Option<Session>,
     /// Test hook: GNOBBI_EGUI_SHOT=<file.png> saves what the window paints after a few frames and exits.
     shot: Option<(std::path::PathBuf, std::time::Instant)>,
@@ -255,7 +256,7 @@ impl App {
                 }
             }
         }
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
@@ -394,6 +395,23 @@ impl App {
     }
 
     /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
+    /// What the presence machine hears this frame: input and focus from egui, minimized or tray-hidden, the mobile lifecycle.
+    fn presence_event(&mut self, ctx: &egui::Context) -> Option<matrix_engine::presence::Event> {
+        use matrix_engine::presence::Event;
+        let (focused, minimized, input) = ctx.input(|i| {
+            (i.focused, i.viewport().minimized == Some(true), i.events.iter().any(|e| !matches!(e, egui::Event::WindowFocused(false) | egui::Event::PointerGone)))
+        });
+        let away = suspend::away();
+        let back = std::mem::replace(&mut self.was_away, away) && !away;
+        if away || (cfg!(target_os = "android") && !focused) {
+            Some(Event::Closed)
+        } else if minimized || !self.window_visible {
+            Some(Event::Hidden)
+        } else {
+            (input || back).then_some(Event::Active)
+        }
+    }
+
     fn sign_out_step(&mut self, ctx: &egui::Context) {
         let Some(so) = &mut self.sign_out else { return };
         let dir = so.dir.clone();
@@ -600,6 +618,7 @@ impl eframe::App for App {
             let (_, again) = self.reopening.take().unwrap();
             self.reopen_account(again);
         }
+        let presence = self.presence_event(ctx);
         let Some(session) = &mut self.session else {
             self.selection_step();
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -641,12 +660,14 @@ impl eframe::App for App {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         matrix_desktop::push::set_enabled(self.prefs.notifications);
         session.link_previews = self.prefs.link_previews;
+        session.presence_event = presence;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
         let mut wake = None;
         for (i, p) in self.parked.iter_mut().enumerate() {
             p.session.reading = (false, false, self.prefs.read_receipts);
+            p.session.presence_event = presence;
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification
                 && let Some((id, name)) = v.profile()
@@ -705,6 +726,13 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         if let Some(s) = &mut self.session {
             s.remember_scroll();
+        }
+        // Each worker tells the server «offline» when it stops; the close waits for that one second at most.
+        let controls: Vec<_> = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.control()).collect();
+        controls.iter().for_each(|c| c.stop());
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while !controls.iter().all(|c| c.is_done()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

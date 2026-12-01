@@ -15,7 +15,7 @@ use matrix_engine::{
         reqwest::Certificate,
         ruma::{
             api::client::room::create_room::v3::{Request as CreateRoomRequest, RoomPreset},
-            assign, OwnedUserId, RoomId as SdkRoomId,
+            assign, presence::PresenceState, OwnedUserId, RoomId as SdkRoomId,
         },
         sliding_sync::VersionBuilder,
     },
@@ -115,7 +115,7 @@ impl Peer {
     }
 
     async fn publish(&mut self, share_online: bool) {
-        self.ask(OperationCommand::PublishPresence { share_online }, |r| matches!(r, OperationResult::PresencePublished)).await;
+        self.ask(OperationCommand::PublishPresence { state: if share_online { PresenceState::Online } else { PresenceState::Offline } }, |r| matches!(r, OperationResult::PresencePublished)).await;
     }
 
     /// Next typing line for `scope` within `secs`; None = none came.

@@ -187,6 +187,8 @@ impl RoomListWorker {
                     };
                     let mut sync = RoomSync::new(session);
                     let client = sync.session.client.as_ref().unwrap().clone();
+                    // The SDK default is online: until the shell says otherwise (its privacy option), no sync may publish it.
+                    let _ = client.set_presence(matrix_sdk::ruma::presence::PresenceState::Offline, None, false).await;
                     let account = sync.session.account_id();
                     let media_client = client.clone();
                     let push_task = tokio::spawn(crate::push::keep_registered(
@@ -828,8 +830,8 @@ impl RoomListWorker {
                                     let presence = crate::presence::read(&operation_client, &user).await;
                                     OperationResult::PresenceRead { user, presence }
                                 }
-                                OperationCommand::PublishPresence { share_online } => {
-                                    crate::presence::publish(&operation_client, if share_online { matrix_sdk::ruma::presence::PresenceState::Online } else { matrix_sdk::ruma::presence::PresenceState::Offline }).await;
+                                OperationCommand::PublishPresence { state } => {
+                                    crate::presence::publish(&operation_client, state).await;
                                     OperationResult::PresencePublished
                                 }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
@@ -1214,6 +1216,8 @@ impl RoomListWorker {
                     };
                     let _ = until_stopped(&cancelled, work).await;
                     cancelled.store(true, std::sync::atomic::Ordering::Release);
+                    // Close, sign-out, tray «Quit», iOS release: explicit offline, best effort, before the session can be revoked.
+                    let _ = tokio::time::timeout(Duration::from_secs(1), crate::presence::publish(&queue_client, matrix_sdk::ruma::presence::PresenceState::Offline)).await;
                     verification_task.abort();
                     let _ = verification_task.await;
                     history_task.abort();
