@@ -367,7 +367,7 @@ pub struct Session {
     pub typers: matrix_desktop::typing::Typers,
     /// DM peers' presence; `presence_shared` is what we published.
     pub presence: Presences,
-    presence_shared: Option<bool>,
+    presence_shared: bool,
     /// Member whose card is open and what the engine answered about them.
     pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
@@ -599,7 +599,7 @@ impl Session {
             typing_sender: Default::default(),
             typers: Default::default(),
             presence: Default::default(),
-            presence_shared: None,
+            presence_shared: false,
             space_placed: None,
             profile: None,
             rights: None,
@@ -1592,9 +1592,8 @@ impl Session {
     fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
         const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
         let mut changed = false;
-        if self.presence_shared != Some(self.reading.2) {
-            self.presence_shared = Some(self.reading.2);
-            self.op_queue.push(OperationCommand::PublishPresence { share_online: self.reading.2 });
+        if let Some(share_online) = matrix_desktop::typing::presence_change(&mut self.presence_shared, self.reading.2) {
+            self.op_queue.push(OperationCommand::PublishPresence { share_online });
             changed = true;
         }
         let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });
