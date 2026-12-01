@@ -1296,7 +1296,6 @@ struct EventsOptions {
     return_key: Option<KeyboardShortcut>,
 }
 
-/// Check for (keyboard) events to edit the cursor and/or text.
 /// One step of the floating-cursor gesture; `End` returns the character to place the caret on.
 ///
 /// Maps by displacement, not by absolute point: UIKit's point isn't anchored to our text, so the
@@ -1329,6 +1328,7 @@ fn floating_cursor_step(
     }
 }
 
+/// Check for (keyboard) events to edit the cursor and/or text.
 fn events(
     ui: &crate::Ui,
     state: &mut TextEditState,
@@ -1384,6 +1384,10 @@ fn events(
     for event in &events {
         // Gnobbi: iOS floating cursor (space-bar trackpad); only the focused editor gets here.
         if let Event::FloatingCursor(step) = event {
+            // A live preedit must not be left behind as committed text: no gesture starts during one.
+            if state.cursor_purpose.is_ime_composition() && matches!(step, FloatingCursor::Begin(_)) {
+                continue;
+            }
             if let Some(ccursor) =
                 floating_cursor_step(&mut state.floating_cursor, *step, galley, &cursor_range)
             {

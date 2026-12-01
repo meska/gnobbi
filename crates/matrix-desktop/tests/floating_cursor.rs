@@ -1,5 +1,5 @@
 //! iOS floating cursor (space-bar trackpad): the focused TextEdit places its caret by displacement.
-use eframe::egui::{Context, Event, FloatingCursor, Id, RawInput, Rect, TextEdit, pos2, vec2};
+use eframe::egui::{Context, Event, FloatingCursor, ImeEvent, Id, RawInput, Rect, TextEdit, pos2, vec2};
 
 struct Field {
     ctx: Context,
@@ -88,4 +88,15 @@ fn end_without_begin_and_events_without_focus_do_nothing() {
         unfocused.gesture(vec![start(), FloatingCursor::Update(pos2(0.0, 0.0)), FloatingCursor::End]),
         before
     );
+}
+
+#[test]
+fn gesture_during_a_composition_does_not_duplicate_the_preedit() {
+    let mut f = Field::new("hello ", true);
+    let preedit = |t: &str| Event::Ime(ImeEvent::Preedit { text: t.into(), active_range_chars: None });
+    f.frame(vec![preedit("xy")]);
+    assert_eq!(f.text, "hello xy");
+    f.gesture(vec![start(), FloatingCursor::Update(pos2(0.0, 500.0)), FloatingCursor::End]);
+    f.frame(vec![preedit("xyz")]);
+    assert_eq!(f.text, "hello xyz");
 }
