@@ -100,6 +100,8 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         });
                     }
                     crate::settings::section(ui, i18n::t("Keys"), t);
+                    // Android: the share sheet takes only the engine's received files, so there is no way out for the file; no button.
+                    if !cfg!(target_os = "android") {
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 110.).max(80.);
                         ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
@@ -107,8 +109,13 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                             crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
                         }
                     });
+                    }
                     export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
                     if let Some(page) = &mut v.keys {
+                        // iOS: the temporary file leaves through the share sheet, once; its path means nothing to the user.
+                        if cfg!(target_os = "ios") {
+                            share_once_exported(matches!(page.line, Some((_, false))), f, |p| crate::pick::share(p, "other"));
+                        }
                         // The refill copy is for the GPUI fields; here nothing refills, so nothing is kept.
                         page.held = None;
                         if let Some((text, error)) = &page.line {
@@ -232,7 +239,6 @@ pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) 
     }
 }
 
-/// Opens the export page and queues the export, or leaves the password error on the page.
 /// The save dialog answered: export to the chosen path. No path (cancelled, or still open) leaves everything as is,
 /// the typed password included. `start` is injected so tests need no engine.
 fn export_picked(v: &mut DeviceVerification, f: &mut Fields, picked: Option<std::path::PathBuf>, start: impl FnOnce(&mut DeviceVerification, std::path::PathBuf, &zeroize::Zeroizing<String>)) {
@@ -243,6 +249,14 @@ fn export_picked(v: &mut DeviceVerification, f: &mut Fields, picked: Option<std:
     start(v, path, &pass);
 }
 
+/// A finished export is handed to `share` once: the path is taken, so the next frame finds nothing to share.
+fn share_once_exported(done: bool, f: &mut Fields, share: impl FnOnce(&std::path::Path)) {
+    if let Some(path) = f.export_path.take_if(|_| done) {
+        share(&path);
+    }
+}
+
+/// Opens the export page and queues the export, or leaves the password error on the page.
 pub fn start_export(v: &mut DeviceVerification, path: std::path::PathBuf, pass: &zeroize::Zeroizing<String>) {
     use matrix_desktop::key_export::{KeysKind, KeysPage, check_password};
     let mut page = KeysPage::new(KeysKind::Export);
@@ -407,6 +421,19 @@ mod tests {
         export_picked(&mut v, &mut f, Some("/scelto/k.txt".into()), |_, p, pass| seen = Some((p, pass.to_string())));
         assert_eq!(seen, Some(("/scelto/k.txt".into(), "segreta".to_string())));
         assert!(f.export_pass.is_empty());
+    }
+
+    #[test]
+    fn finished_export_is_shared_once() {
+        let mut f = fields();
+        f.export_path = Some("/tmp/gnobbi-keys.txt".into());
+        let mut shared = Vec::new();
+        share_once_exported(false, &mut f, |p| shared.push(p.to_owned()));
+        assert!(shared.is_empty() && f.export_path.is_some());
+        for _ in 0..2 {
+            share_once_exported(true, &mut f, |p| shared.push(p.to_owned()));
+        }
+        assert_eq!(shared, vec![std::path::PathBuf::from("/tmp/gnobbi-keys.txt")]);
     }
 
     #[test]
