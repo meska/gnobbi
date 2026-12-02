@@ -26,11 +26,22 @@ enum Pick {
 pub struct Explore {
     term: String,
     pick: Pick,
+    /// The account's own server name: the picker's first value.
+    home: String,
     other: String,
     spaces: bool,
     fresh: bool,
     /// Optional text that goes with a request to enter.
     reason: String,
+}
+
+/// The one line a list without rows shows: loading (with spinner), empty, or the server's error.
+fn status_row(state: &SearchState<DirectoryRoom>) -> Status {
+    match state {
+        SearchState::NoResults { .. } => Status::NoResults,
+        SearchState::Error { error, .. } => Status::Error(*error),
+        _ => Status::Searching,
+    }
 }
 
 /// What a row offers: the room is ours, a join or a request runs, the request waits for an answer
@@ -66,12 +77,22 @@ impl Explore {
         std::mem::take(&mut self.reason)
     }
 
-    pub fn new() -> Self {
-        Self { fresh: true, ..Default::default() }
+    pub fn new(home: &str) -> Self {
+        Self { fresh: true, home: home.to_owned(), ..Default::default() }
     }
 
     pub fn set_term(&mut self, term: &str) {
         self.term = term.to_owned();
+    }
+
+    /// The name the picker shows for the selected server.
+    fn shown(&self) -> &str {
+        match self.pick {
+            Pick::Own if !self.home.is_empty() => &self.home,
+            Pick::Own => i18n::t("Your server"),
+            Pick::MatrixOrg => "matrix.org",
+            Pick::Other => i18n::t("Other server…"),
+        }
     }
 
     /// `Ok(None)` = the account's own server; `Err` = the typed name is not a server name.
@@ -107,13 +128,10 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         }
         ui.add_space(12.);
         ui.horizontal(|ui| {
-            let label = match e.pick {
-                Pick::Own => i18n::t("Your server"),
-                Pick::MatrixOrg => "matrix.org",
-                Pick::Other => i18n::t("Other server…"),
-            };
+            let label = e.shown().to_owned();
             let combo = egui::ComboBox::from_id_salt("explore-server").selected_text(label).show_ui(ui, |ui| {
-                ui.selectable_value(&mut e.pick, Pick::Own, i18n::t("Your server"));
+                let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
+                ui.selectable_value(&mut e.pick, Pick::Own, own);
                 ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
                 ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
             });
@@ -139,14 +157,6 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         };
         match &state {
             _ if request.is_none() => {}
-            SearchState::Idle | SearchState::Searching { .. } => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    line(ui, Status::Searching.text(), t.secondary);
-                });
-            }
-            SearchState::NoResults { .. } => line(ui, Status::NoResults.text(), t.secondary),
-            SearchState::Error { error, .. } => line(ui, Status::Error(*error).text(), t.error),
             SearchState::Results { hits, more: m, .. } => {
                 egui::ScrollArea::vertical().max_height(380.).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
@@ -170,6 +180,15 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
                         }
                         _ => more |= ui.button(more_text(*m)).clicked(),
                     }
+                });
+            }
+            other => {
+                let status = status_row(other);
+                ui.horizontal(|ui| {
+                    if status == Status::Searching {
+                        ui.spinner();
+                    }
+                    line(ui, status.text(), if matches!(status, Status::Error(_)) { t.error } else { t.secondary });
                 });
             }
         }
@@ -275,8 +294,27 @@ mod tests {
     }
 
     #[test]
+    fn opens_on_the_home_server_never_on_other() {
+        let e = Explore::new("gnobbi.chat");
+        assert_eq!(e.shown(), "gnobbi.chat");
+        assert!(e.pick != Pick::Other);
+        assert_eq!(e.request().map(|r| r.1), Some(None)); // the SDK queries the home server
+    }
+
+    #[test]
+    fn empty_loading_and_error_each_show_their_row() {
+        use matrix_engine::search::SearchError;
+        let t = String::new;
+        assert_eq!(status_row(&SearchState::Idle), Status::Searching);
+        assert_eq!(status_row(&SearchState::Searching { term: t() }), Status::Searching);
+        assert_eq!(status_row(&SearchState::NoResults { term: t() }), Status::NoResults);
+        assert_eq!(status_row(&SearchState::Error { term: t(), error: SearchError::Unreachable }), Status::Error(SearchError::Unreachable));
+        assert_eq!(Status::NoResults.text(), "No results");
+    }
+
+    #[test]
     fn request_follows_term_server_and_kind() {
-        let mut e = Explore::new();
+        let mut e = Explore::new("");
         assert_eq!(e.request(), Some((String::new(), None, Some(matrix_engine::operations::DirectoryKind::Rooms))));
         e.term = " rust ".into();
         e.pick = Pick::MatrixOrg;

@@ -2522,7 +2522,8 @@ impl Session {
 
     pub fn open_explore(&mut self) {
         self.public_rooms = matrix_engine::search::SearchState::Idle;
-        self.explore = Some(crate::explore::Explore::new());
+        let home = self.verification.as_ref().and_then(|v| v.profile()).and_then(|(id, _)| matrix_engine::signin::server_of_id(id)).unwrap_or_default();
+        self.explore = Some(crate::explore::Explore::new(home));
     }
 
     pub fn more_rooms(&mut self) {
