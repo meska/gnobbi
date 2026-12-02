@@ -36,6 +36,8 @@ pub struct Tray {
     opening: bool,
     /// When `opening` began.
     since: f64,
+    /// The picker's search field has the focus: its keyboard is not the message keyboard, the panel stays.
+    search: bool,
 }
 
 /// A keyboard that does not show up (hardware keyboard) stops being waited for after this many seconds.
@@ -48,7 +50,7 @@ impl Tray {
             self.closing = false;
         } else {
             self.opening = false;
-            if self.panel && !self.closing {
+            if self.panel && !self.closing && !self.search {
                 self.panel = false; // the field was tapped: the keyboard is back and the panel gives way
             }
         }
@@ -61,6 +63,7 @@ impl Tray {
     /// The Emoji/Keyboard button was tapped.
     pub fn toggle(&mut self, keyboard: f32, now: f64) -> Handover {
         self.panel = !self.panel;
+        self.search = false;
         self.closing = self.panel && keyboard > 0.;
         self.opening = !self.panel && keyboard <= 0.;
         self.since = now;
@@ -70,19 +73,23 @@ impl Tray {
     pub fn open(&self) -> bool { self.panel }
 
     /// The picker's search field took the focus: the keyboard that follows belongs to the search, the panel stays.
-    pub fn search_focus(&mut self) { /* stub: RED */ }
+    pub fn search_focus(&mut self) { self.search = self.panel; }
 
     /// The panel is open with the search field's keyboard up.
-    pub fn search(&self) -> bool { false /* stub: RED */ }
+    pub fn search(&self) -> bool { self.search }
 
-    /// Esc or a tap outside the search field: the keyboard goes, the full panel stays.
-    pub fn dismiss_search(&mut self) -> bool { false /* stub: RED */ }
+    /// Esc or a tap outside the search field: the keyboard goes, the full panel stays. False when no search was active.
+    pub fn dismiss_search(&mut self) -> bool {
+        let was = self.search;
+        if was { self.search = false; self.closing = true; }
+        was
+    }
 
     /// Android Back: first the search and its keyboard, then the panel. False when there was nothing to close.
-    pub fn back(&mut self) -> bool { let was = self.panel; self.close(); was /* stub: RED */ }
+    pub fn back(&mut self) -> bool { self.dismiss_search() || { let was = self.panel; self.close(); was } }
 
     /// The bar is not in the room any more: no panel, nothing reserved.
-    pub fn close(&mut self) { self.panel = false; self.closing = false; self.opening = false; }
+    pub fn close(&mut self) { self.panel = false; self.search = false; self.closing = false; self.opening = false; }
 
     pub fn has_keyboard_height(&self) -> bool { self.kept > 0. }
 

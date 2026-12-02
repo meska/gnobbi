@@ -155,6 +155,9 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     if phone_panel {
         if ui.data(|d| d.get_temp::<u64>(seen_id)).is_some_and(|seen| seen + 1 < frame) { tray.close(); }
         ui.data_mut(|d| d.insert_temp(seen_id, frame));
+        // The picker's search field (`metrics::search` leaves the frame it had focus) owns the keyboard that follows: the panel stays; focus lost = Esc or a tap outside.
+        let focus = ui.data(|d| d.get_temp::<u64>(egui::Id::new(SEARCH_FOCUS_ID))).is_some_and(|f| f + 1 >= frame);
+        if focus { tray.search_focus(); } else { tray.dismiss_search(); }
         tray.observe(keyboard, now);
     }
     if extra > 0 && ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false) {
@@ -402,17 +405,27 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
 /// Ctx key of the phone's `Tray` (keyboard/panel hand-over).
 pub const TRAY_ID: &str = "composer-tray";
 
+/// Ctx key (u64 frame) of the last frame a picker search field had the focus.
+pub const SEARCH_FOCUS_ID: &str = "picker-search-focus";
+
 /// Close the room panel without asking for the keyboard; also cancel an in-flight handover.
-pub fn dismiss_phone_panel(ctx: &egui::Context) -> bool {
+pub fn dismiss_phone_panel(ctx: &egui::Context) -> bool { phone_panel_step(ctx, |t| { let was = t.open(); t.close(); was }) }
+
+/// Android Back on the room panel: the search and its keyboard first (the full panel stays), then the panel. False when there was nothing to close.
+pub fn back_phone_panel(ctx: &egui::Context) -> bool { phone_panel_step(ctx, Tray::back) }
+
+fn phone_panel_step(ctx: &egui::Context, step: impl FnOnce(&mut Tray) -> bool) -> bool {
     let (id, frame) = (egui::Id::new(TRAY_ID), ctx.cumulative_frame_nr());
-    ctx.data_mut(|d| {
+    let done = ctx.data_mut(|d| {
         let mut tray: Tray = d.get_temp(id).unwrap_or_default();
         // A panel whose bar was not drawn lately (a side panel covers it) is not on screen: Back has nothing to close there.
-        let open = tray.open() && d.get_temp::<u64>(egui::Id::new("composer-tray-seen")).is_some_and(|seen| seen + 1 >= frame);
-        tray.close();
+        let seen = tray.open() && d.get_temp::<u64>(egui::Id::new("composer-tray-seen")).is_some_and(|seen| seen + 1 >= frame);
+        let done = step(&mut tray) && seen;
         d.insert_temp(id, tray);
-        open
-    })
+        done
+    });
+    if done { ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) }); } // the search field lets go of its keyboard
+    done
 }
 
 /// A downward drag starting on the timeline dismisses the composer input without claiming the scroll.
