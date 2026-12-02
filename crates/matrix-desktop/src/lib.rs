@@ -17,6 +17,7 @@ pub mod a11y_dump;
 pub mod http;
 pub mod crash_log;
 pub mod composer_image;
+pub mod paste_files;
 
 pub mod i18n;
 pub mod new_chat;
