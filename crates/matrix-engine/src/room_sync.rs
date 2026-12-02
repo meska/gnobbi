@@ -2905,6 +2905,31 @@ pub(crate) fn poll_from_parts<'a>(
     }
 }
 
+/// What a membership item says. `M::None` is an event the SDK could not compare with a previous
+/// one (first join, backfill without `prev_content`): its own membership decides, never a blank row.
+fn member_status(
+    change: matrix_sdk_ui::timeline::MembershipChange,
+    membership: Option<&matrix_sdk::ruma::events::room::member::MembershipState>,
+    sender_is_subject: bool,
+) -> Option<crate::status_line::Status> {
+    use crate::status_line::Status;
+    use matrix_sdk::ruma::events::room::member::MembershipState as S;
+    use matrix_sdk_ui::timeline::MembershipChange as M;
+    Some(match change {
+        M::Joined | M::InvitationAccepted => Status::Joined,
+        M::Left => Status::Left,
+        M::None if membership == Some(&S::Join) => Status::Joined,
+        M::None if membership == Some(&S::Leave) => crate::status_line::unclassified_leave(sender_is_subject),
+        M::Banned | M::KickedAndBanned => Status::Banned,
+        M::Unbanned => Status::Unbanned,
+        M::Kicked => Status::Kicked,
+        M::Invited => Status::Invited,
+        M::InvitationRejected => Status::InvitationRejected,
+        M::InvitationRevoked => Status::InvitationRevoked,
+        _ => return None,
+    })
+}
+
 /// A status row from a membership, profile or room-state item; `None` for kinds we do not word
 /// (unknown or hidden state stays out of the timeline).
 async fn status_row(
@@ -2913,30 +2938,25 @@ async fn status_row(
     id: &matrix_sdk::ruma::EventId,
 ) -> Option<crate::history::HistoryEvent> {
     use crate::status_line::{Status, StatusRow};
-    use matrix_sdk::ruma::events::{StateEventContentChange::Original, room::member::MembershipState};
-    use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as State, MembershipChange as M, TimelineItemContent as C};
+    use matrix_sdk::ruma::events::StateEventContentChange::Original;
+    use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as State, TimelineItemContent as C};
     let actor = history_sender(room, event.sender()).await;
     let label = |s: &crate::history::HistorySender| crate::status_line::display_label(s.name.as_deref(), &s.id);
     // `shown` is the person whose avatar leads the row; `subject` is who the sentence is about.
     let mut reason = None;
     let (status, shown, subject) = match event.content() {
         C::MembershipChange(change) => {
-            let status = match change.change()? {
-                M::Joined | M::InvitationAccepted => Status::Joined,
-                M::Left => Status::Left,
-                M::None if matches!(change.content(), Original { content, .. } if content.membership == MembershipState::Leave) => {
-                    crate::status_line::unclassified_leave(event.sender() == change.user_id())
-                }
-                M::Banned | M::KickedAndBanned => Status::Banned,
-                M::Unbanned => Status::Unbanned,
-                M::Kicked => Status::Kicked,
-                M::Invited => Status::Invited,
-                M::InvitationRejected => Status::InvitationRejected,
-                M::InvitationRevoked => Status::InvitationRevoked,
-                _ => return None,
+            let membership = match change.content() {
+                Original { content, .. } => Some(&content.membership),
+                _ => None,
             };
+            let status = member_status(change.change()?, membership, event.sender() == change.user_id())?;
             let mut who = history_sender(room, change.user_id()).await;
             who.name = who.name.or_else(|| change.display_name());
+            // The event's own `avatar_url` leads when the member is not in the store yet (first join).
+            if who.avatar.is_none() {
+                who.avatar = change.avatar_url().map(|u| u.to_string());
+            }
             let name = label(&who);
             reason = match change.content() {
                 Original { content, .. } => content.reason.clone(),
@@ -3660,5 +3680,32 @@ mod place_tests {
         for bad in ["", "geo:", "geo:abc,def", "geo:91,0", "geo:0,181", "geo:1,2;crs=other", "https://x/1,2", "geo:1", "geo:NaN,1", "geo:1e3,1", "\u{0}\u{ffff}"] {
             assert!(place(bad, "x").is_none(), "{bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod member_status_tests {
+    use super::member_status;
+    use crate::status_line::{Status, display_label};
+    use matrix_sdk::ruma::events::room::member::MembershipState as S;
+    use matrix_sdk_ui::timeline::MembershipChange as M;
+
+    #[test]
+    fn join_with_displayname_shows_the_name() {
+        assert_eq!(member_status(M::Joined, Some(&S::Join), true), Some(Status::Joined));
+        assert_eq!(display_label(Some("Marco"), "@marco:x.test"), "Marco");
+    }
+
+    #[test]
+    fn join_without_displayname_falls_back_to_the_mxid() {
+        // First join, no previous event: the SDK says `None`, the content says join.
+        assert_eq!(member_status(M::None, Some(&S::Join), true), Some(Status::Joined));
+        assert_eq!(display_label(None, "@marco:x.test"), "marco");
+    }
+
+    #[test]
+    fn empty_content_is_never_a_blank_row() {
+        assert_eq!(member_status(M::None, None, true), None); // no row at all rather than an empty one
+        assert_eq!(display_label(Some(""), ""), ""); // the UI words «A user»
     }
 }
