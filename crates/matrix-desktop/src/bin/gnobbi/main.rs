@@ -2126,7 +2126,7 @@ impl App {
     /// The timeline (or the invite) in the central panel.
     fn timeline_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, covered: bool) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(chat_background(t))).show(ui, |ui| dir::scope(ui, |ui| {
-            wallpaper::paint(ui, ui.max_rect(), t, wallpaper::Variant::current());
+            wallpaper::paint(ui, ui.max_rect(), t, self.prefs.wallpaper);
             // The click that changes room lands before `drive_history` swaps the messages: drawing the old room under the new room's scroll state moved it to the bottom and saved that as its reading position.
             // A side panel has taken the whole width: nothing is laid out in the sliver left.
             if covered {

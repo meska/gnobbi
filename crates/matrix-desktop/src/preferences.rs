@@ -93,6 +93,39 @@ impl AutoNight {
     }
 }
 
+/// «Sfondo chat»: the pattern under the bubbles (the gradient follows the theme); `None` keeps the plain fill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wallpaper {
+    #[default]
+    Gnomes,
+    Woods,
+    Waves,
+    None,
+}
+
+impl Wallpaper {
+    pub const ALL: [Wallpaper; 4] = [Wallpaper::Gnomes, Wallpaper::Woods, Wallpaper::Waves, Wallpaper::None];
+    fn name(self) -> &'static str {
+        match self {
+            Wallpaper::Gnomes => "gnomes",
+            Wallpaper::Woods => "woods",
+            Wallpaper::Waves => "waves",
+            Wallpaper::None => "none",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Wallpaper::Gnomes => crate::i18n::t("Gnomes"),
+            Wallpaper::Woods => crate::i18n::t("Woods"),
+            Wallpaper::Waves => crate::i18n::t("Waves"),
+            Wallpaper::None => crate::i18n::t("None"),
+        }
+    }
+    fn parse(s: &str) -> Option<Wallpaper> {
+        Self::ALL.into_iter().find(|w| w.name() == s)
+    }
+}
+
 /// «Dimensione testo»: scales the whole interface (egui zoom factor on top of the display's own scale), so text, icons, buttons,
 /// spacing and rail grow together and never truncate. `System` follows the OS text-size setting; the others are fixed overrides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -359,6 +392,7 @@ pub struct Preferences {
     /// «Conferme di lettura»: on by default, also when the saved value is missing or not a boolean.
     pub read_receipts: bool,
     pub auto_night: AutoNight,
+    pub wallpaper: Wallpaper,
     pub font: FontChoice,
     pub icon: IconChoice,
     /// «Nascondi messaggi eliminati»: on by default, also when the saved value is missing or not a boolean.
@@ -420,6 +454,7 @@ impl Default for Preferences {
             debug: false,
             read_receipts: true,
             auto_night: AutoNight::Off,
+            wallpaper: Wallpaper::default(),
             font: FontChoice::Sans,
             icon: IconChoice::MinimalMark,
             hide_redacted: true,
@@ -546,6 +581,11 @@ impl Preferences {
                 .and_then(Value::as_str)
                 .and_then(AutoNight::parse)
                 .unwrap_or_default(),
+            wallpaper: map
+                .get("wallpaper")
+                .and_then(Value::as_str)
+                .and_then(Wallpaper::parse)
+                .unwrap_or_default(),
             font: map
                 .get("font")
                 .and_then(Value::as_str)
@@ -671,7 +711,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }

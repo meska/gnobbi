@@ -1,4 +1,4 @@
-use matrix_desktop::{Accent, AppDirs, AutoNight, FontChoice, Preferences, Theme};
+use matrix_desktop::{Accent, AppDirs, AutoNight, FontChoice, Preferences, Theme, Wallpaper};
 use std::path::PathBuf;
 
 /// A child spawned while another test holds a settings lock inherits that fd until exec, so the
@@ -76,6 +76,7 @@ fn roundtrip_keeps_values() {
         debug: true,
         read_receipts: false,
         auto_night: AutoNight::Schedule,
+        wallpaper: Wallpaper::Waves,
         font: FontChoice::Serif,
         icon: matrix_desktop::IconChoice::Monster,
         hide_redacted: false,
@@ -668,4 +669,15 @@ fn unified_all_is_off_by_default_also_for_files_saved_before_it_existed() {
     assert!(saved.unified_all && Preferences::load(&d).unified_all, "on survives a reload");
     let saved = Preferences::update(&d, |p| p.unified_all = false).unwrap();
     assert!(!saved.unified_all && !Preferences::load(&d).unified_all, "off survives a reload");
+}
+
+#[test]
+fn wallpaper_defaults_to_gnomes_when_missing_or_unknown() {
+    let _gate = no_spawn();
+    let d = dirs(&tmp("wallpaper-bad"));
+    std::fs::create_dir_all(&d.config).unwrap();
+    for body in ["{}", r#"{"wallpaper":"nope"}"#, r#"{"wallpaper":3}"#] {
+        std::fs::write(d.config.join("settings.json"), body).unwrap();
+        assert_eq!(Preferences::load(&d).wallpaper, Wallpaper::Gnomes, "{body}");
+    }
 }

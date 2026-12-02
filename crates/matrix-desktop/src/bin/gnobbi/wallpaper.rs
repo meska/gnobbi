@@ -4,40 +4,19 @@
 use crate::list::rgb;
 use eframe::egui::{self, Color32, Mesh, Rect, Shape, TextureHandle, TextureOptions, TextureWrapMode, epaint::Vertex, pos2};
 use matrix_desktop::DesignTokens;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Gradient cells per side (see the design spec): one quad would show the diagonal.
 const CELLS: usize = 8;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Variant {
-    #[default]
-    Gnomes,
-    Woods,
-    Waves,
-    /// Plain `timeline` fill, as before the wallpaper.
-    None,
-}
+pub use matrix_desktop::Wallpaper as Variant;
 
-impl Variant {
-    fn svg(self) -> Option<&'static str> {
-        match self {
-            Variant::Gnomes => Some(include_str!("../../../assets/wallpaper/gnomes.svg")),
-            Variant::Woods => Some(include_str!("../../../assets/wallpaper/woods.svg")),
-            Variant::Waves => Some(include_str!("../../../assets/wallpaper/waves.svg")),
-            Variant::None => None,
-        }
-    }
-
-    /// The variant in use. No setting yet: gnomes, or `GNOBBI_EGUI_WALLPAPER=woods|waves|none` in test builds.
-    pub fn current() -> Variant {
-        static V: OnceLock<Variant> = OnceLock::new();
-        *V.get_or_init(|| match matrix_desktop::hooks::var("GNOBBI_EGUI_WALLPAPER").as_deref() {
-            Ok("woods") => Variant::Woods,
-            Ok("waves") => Variant::Waves,
-            Ok("none") => Variant::None,
-            _ => Variant::Gnomes,
-        })
+fn svg(v: Variant) -> Option<&'static str> {
+    match v {
+        Variant::Gnomes => Some(include_str!("../../../assets/wallpaper/gnomes.svg")),
+        Variant::Woods => Some(include_str!("../../../assets/wallpaper/woods.svg")),
+        Variant::Waves => Some(include_str!("../../../assets/wallpaper/waves.svg")),
+        Variant::None => None,
     }
 }
 
@@ -100,7 +79,7 @@ static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 fn build(ctx: &egui::Context, old: Option<Built>, key: Key, rect: Rect) -> Built {
     BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tile = old.and_then(|o| o.tile).filter(|(v, p, ..)| (*v, *p) == (key.variant, key.ppp)).or_else(|| {
-        let (img, points) = raster(key.variant.svg()?, ctx.pixels_per_point())?;
+        let (img, points) = raster(svg(key.variant)?, ctx.pixels_per_point())?;
         let opts = TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
         Some((key.variant, key.ppp, ctx.load_texture("chat-wallpaper", img, opts), points))
     });
@@ -174,7 +153,7 @@ mod tests {
     #[test]
     fn every_variant_rasterises_something() {
         for v in [Variant::Gnomes, Variant::Woods, Variant::Waves] {
-            let (img, points) = raster(v.svg().unwrap(), 2.).unwrap();
+            let (img, points) = raster(svg(v).unwrap(), 2.).unwrap();
             assert_eq!(img.size[0] as f32, points * 2., "{v:?}");
             assert!(img.pixels.iter().any(|p| p.a() > 0) && img.pixels.iter().any(|p| p.a() == 0), "{v:?}");
         }

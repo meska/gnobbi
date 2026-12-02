@@ -2,7 +2,7 @@
 use crate::settings::{choice, section};
 use eframe::egui::{self, Vec2};
 use matrix_desktop::i18n::{self, t as tr};
-use matrix_desktop::{Accent, AppDirs, AutoNight, Density, DesignTokens, IconChoice, Preferences, TextSize, Theme};
+use matrix_desktop::{Accent, AppDirs, AutoNight, Density, DesignTokens, IconChoice, Preferences, TextSize, Theme, Wallpaper};
 
 /// Draws the drawer; returns the new preferences when something changed (already saved). `system` is the OS text scale.
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, system: f32, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
@@ -47,6 +47,11 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                         changed |= ui.selectable_value(&mut p.accent, None, tr("System")).changed();
                         for a in Accent::ALL {
                             changed |= ui.selectable_value(&mut p.accent, Some(a), a.label()).changed();
+                        }
+                    });
+                    choice(ui, tr("Chat background"), p.wallpaper.label(), |ui| {
+                        for w in Wallpaper::ALL {
+                            changed |= ui.selectable_value(&mut p.wallpaper, w, w.label()).changed();
                         }
                     });
                     choice(ui, tr("Icon"), p.icon.label(), |ui| {

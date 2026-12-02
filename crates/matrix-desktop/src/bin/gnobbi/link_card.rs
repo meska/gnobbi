@@ -111,7 +111,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let (all, safe) = (ctx.viewport_rect(), ctx.content_rect());
     egui::Area::new(egui::Id::unique("link-preview-demo")).order(egui::Order::Middle).fixed_pos(all.min).show(ctx, |ui| {
         egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::chat_background(t));
-        crate::wallpaper::paint(ui, all, t, crate::wallpaper::Variant::current());
+        crate::wallpaper::paint(ui, all, t, Default::default());
         ui.allocate_rect(all, Sense::hover());
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(safe.shrink2(Vec2::new(12., 10.))));
         ui.spacing_mut().item_spacing.y = 8.;
