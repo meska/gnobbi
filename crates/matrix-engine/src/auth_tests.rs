@@ -21,6 +21,7 @@ include!("member_writes_tests.rs");
 include!("member_roles_tests.rs");
 include!("profile_edit_tests.rs");
 include!("member_names_tests.rs");
+include!("join_live_tests.rs");
 include!("recovery_tests.rs");
 include!("media_tests.rs");
 include!("media_cache_tests.rs");
