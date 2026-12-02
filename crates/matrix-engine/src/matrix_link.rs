@@ -94,6 +94,8 @@ mod tests {
             ("https://matrix.to/#/@u:s.org", user.clone()),
             ("https://matrix.to/#/#alias:s.org", room_link("#alias:s.org", &[], None)),
             ("https://matrix.to/#/!id:s.org?via=a.org", room_link("!id:s.org", &["a.org"], None)),
+            ("https://matrix.to/#/%23matrix:matrix.org/$ev", room_link("#matrix:matrix.org", &[], Some("$ev"))),
+            ("matrix:r/matrix:matrix.org/e/ev", room_link("#matrix:matrix.org", &[], Some("$ev"))),
             ("https://matrix.to/#/!id:s.org/$ev?via=a.org", room_link("!id:s.org", &["a.org"], Some("$ev"))),
         ] {
             assert_eq!(parse_matrix_link(raw), Ok(want), "{raw}");
