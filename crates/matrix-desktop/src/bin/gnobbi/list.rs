@@ -560,10 +560,10 @@ fn released_after_press(ctx: &egui::Context) -> bool {
     up
 }
 
-/// The room menu opens by our long press (`long`, which already honours the finger that stops a fling) or, off touch, by a right click:
-/// on touch egui turns a finger held 0.8 s into `secondary_clicked()` too, late and without the haptic tick.
+/// The room menu opens by our long press (`long`, which already honours the finger that stops a fling) or by a right click, also on touch (iPad mouse/trackpad):
+/// `clicked_by`, not `secondary_clicked()`, which on touch also fires for a finger held 0.8 s, late and without the haptic tick.
 fn opens_menu(resp: &egui::Response, long: bool) -> bool {
-    long || (!crate::mobile::touch() && resp.secondary_clicked())
+    long || resp.clicked_by(egui::PointerButton::Secondary)
 }
 
 /// The room-menu popup of a row: opened by a right click, or by `long`. Its id belongs to the room, not to the row's place in the list:
@@ -784,6 +784,28 @@ mod tests {
         assert!(open_after_each_frame.iter().skip(2).all(|o| *o), "the menu stays open from the long press on, also in the frame of the release and when the row moves: {open_after_each_frame:?}");
         assert!(egui::Popup::is_any_open(&ctx), "the long press opens the room menu");
         assert!(!opened && swallowed, "and the release of the finger is kept from opening the room");
+    }
+
+    /// On touch (iPad with a mouse or trackpad) a real right click opens the menu; a finger held 0.8 s opens it once, by our long press.
+    #[test]
+    fn on_touch_a_right_click_opens_the_menu_and_a_held_finger_is_not_a_second_open() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let p = egui::pos2(100., 100.);
+        let mut pad = chat_pad();
+        pad.frame(0.016, vec![egui::Event::PointerMoved(p)]);
+        pad.frame(0.016, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() }]);
+        pad.frame(0.016, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
+        assert!(pad.seen.menu.get(), "the right click opens the menu on touch");
+        // The finger case: our long press opens it at HOLD (0.5 s); egui's own `long_touched` comes at 0.8 s and must change nothing.
+        let mut pad = chat_pad();
+        let opened_at = std::cell::Cell::new(None::<usize>);
+        pad.down(p);
+        for n in 0..60 {
+            pad.wait(0.016);
+            if pad.seen.menu.get() && opened_at.get().is_none() { opened_at.set(Some(n)); }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(pad.seen.menu.get() && opened_at.get().is_some_and(|n| (n as f64) * 0.016 < 0.7), "open once by our long press, before egui's 0.8 s: {:?}", opened_at.get());
     }
 
     /// A pad of chat rows drawn the way the list draws them: tap to open, long press for the menu, the release of a long press swallowed.

@@ -1378,6 +1378,16 @@ mod tests {
         assert_eq!((none, draft.as_str()), (None, "ab\n"));
     }
 
+    /// Android: the on-screen Return reaches the composer as `soft_key_events` builds it, and with touch active it adds a line instead of sending.
+    #[test]
+    fn on_touch_the_soft_keyboard_return_adds_a_line_and_never_sends() {
+        let events = crate::soft_key_events(matrix_desktop::soft_keyboard::Key::Enter).to_vec();
+        crate::mobile::FORCE_TOUCH.set(true);
+        let (sent, draft, ..) = run("ab", events);
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert_eq!((sent, draft.as_str()), (None, "ab\n"));
+    }
+
     #[test]
     fn single_row_text_and_icons_share_a_centre_line_with_a_small_right_margin() {
         let (_, _, text_y, icon_y, panel_right, mic_right, panel_bottom, mic_bottom) = run("", vec![]);

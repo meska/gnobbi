@@ -143,7 +143,7 @@ impl Viewer {
         if key(egui::Key::ArrowLeft) && let Some(p) = previous { action = Action::Go(p.clone()); }
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
         let screen = frame(ctx.content_rect(), cfg!(target_os = "macos"));
-        let phone = crate::layout::compact(ctx);
+        let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
         let floating = !crate::mobile::touch();
         // The whole window (on a phone the safe area), above everything, on the panel colour.

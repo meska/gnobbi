@@ -1,6 +1,6 @@
 #![allow(clippy::unnecessary_cast)]
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -77,6 +77,8 @@ pub struct WinitViewState {
     // System edit menu (Cut/Copy/Paste/Select All) on long press and double tap in a text field.
     edit_menu: RefCell<Option<Retained<UIEditMenuInteraction>>>,
     edit_menu_at: Cell<CGPoint>,
+    // Touches of a secondary click (see `secondary_button`), dropped from Began to Ended.
+    dropped_touches: RefCell<HashSet<u64>>,
 }
 
 declare_class!(
@@ -273,6 +275,11 @@ impl WinitAutofillField {
     }
 }
 
+/// A secondary click of a mouse or trackpad also arrives as a touch; it is the `secondaryClick:` recognizer's, not a tap.
+fn secondary_button(event: Option<&UIEvent>) -> bool {
+    event.is_some_and(|e| unsafe { e.buttonMask() }.contains(UIEventButtonMask::Secondary))
+}
+
 declare_class!(
     pub(crate) struct WinitView;
 
@@ -389,26 +396,26 @@ declare_class!(
         }
 
         #[method(touchesBegan:withEvent:)]
-        fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
+        fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
             // A tap ends the composition, as in `UITextField`, and may move the caret.
             self.commit_marked();
             self.reset_ime();
-            self.handle_touches(touches)
+            self.handle_touches(touches, event)
         }
 
         #[method(touchesMoved:withEvent:)]
-        fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[method(touchesEnded:withEvent:)]
-        fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_ended(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[method(touchesCancelled:withEvent:)]
-        fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.handle_touches(touches)
+        fn touches_cancelled(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.handle_touches(touches, event)
         }
 
         #[method(pinchGesture:)]
@@ -713,8 +720,17 @@ declare_class!(
         // them from the on-screen Return, which only inserts text. Other keys keep UIKit's own path (insertText:).
         #[method(pressesBegan:withEvent:)]
         fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
-            if !self.handle_return(presses, true) {
+            // With marked text (IME) UIKit gets the Return that confirms the composition.
+            if !self.ivars().ime.borrow().marked().is_empty() || !self.handle_return(presses, true) {
                 let _: () = unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] };
+            }
+        }
+
+        // A cancelled Return (app switch) ends like a released one: it must not leave Shift held.
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !self.handle_return(presses, false) {
+                let _: () = unsafe { msg_send![super(self), pressesCancelled: presses, withEvent: event] };
             }
         }
 
@@ -1297,6 +1313,7 @@ impl WinitView {
             ime_deletes: RefCell::new(VecDeque::new()),
             edit_menu: RefCell::new(None),
             edit_menu_at: Cell::new(CGPoint { x: 0.0, y: 0.0 }),
+            dropped_touches: RefCell::new(HashSet::new()),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
 
@@ -1519,7 +1536,7 @@ impl WinitView {
         }
     }
 
-    fn handle_touches(&self, touches: &NSSet<UITouch>) {
+    fn handle_touches(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
         let window = self.window().unwrap();
         let mut touch_events = Vec::new();
         let os_supports_force = app_state::os_capabilities().force_touch;
@@ -1557,6 +1574,14 @@ impl WinitView {
             };
             let touch_id = touch as *const UITouch as u64;
             let phase = touch.phase();
+            // Decided at Began, when the button is down; at Ended the mask is empty, so the touch is remembered.
+            let mut dropped = self.ivars().dropped_touches.borrow_mut();
+            let ended = matches!(phase, UITouchPhase::Ended | UITouchPhase::Cancelled);
+            if (phase == UITouchPhase::Began && secondary_button(event)) || dropped.contains(&touch_id) {
+                if ended { dropped.remove(&touch_id); } else { dropped.insert(touch_id); }
+                continue;
+            }
+            drop(dropped);
             let phase = match phase {
                 UITouchPhase::Began => TouchPhase::Started,
                 UITouchPhase::Moved => TouchPhase::Moved,

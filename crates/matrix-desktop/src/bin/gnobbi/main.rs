@@ -122,7 +122,7 @@ struct Parked<S = Session> {
     recorded: bool,
 }
 
-/// Narrow layout shows rail 76 + chat; the chat needs ≥360.
+/// Below this the window is one column; the chat needs ≥360 next to the rail.
 const MIN_WIDTH: f32 = 436.;
 const MIN_HEIGHT: f32 = 420.;
 
@@ -692,27 +692,13 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         #[cfg(target_os = "android")]
         {
-            use matrix_desktop::soft_keyboard::{Input, Key};
+            use matrix_desktop::soft_keyboard::Input;
             let waker = ctx.clone();
             matrix_desktop::soft_keyboard::set_waker(move || waker.request_repaint());
             for input in matrix_desktop::soft_keyboard::take() {
                 match input {
                     Input::Text(t) => raw.events.push(egui::Event::Text(t)),
-                    Input::Key(k) => {
-                        let key = match k {
-                            Key::Backspace => egui::Key::Backspace,
-                            Key::Delete => egui::Key::Delete,
-                            Key::Enter => egui::Key::Enter,
-                            Key::Tab => egui::Key::Tab,
-                            Key::Left => egui::Key::ArrowLeft,
-                            Key::Right => egui::Key::ArrowRight,
-                            Key::Up => egui::Key::ArrowUp,
-                            Key::Down => egui::Key::ArrowDown,
-                        };
-                        for pressed in [true, false] {
-                            raw.events.push(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE });
-                        }
-                    }
+                    Input::Key(k) => raw.events.extend(soft_key_events(k)),
                 }
             }
         }
@@ -1547,12 +1533,11 @@ impl App {
         };
         // One layout switch: Compact = one column (list, or chat, or a side panel); the old «narrow» middle tier is gone.
         let single = layout::compact(ui.ctx());
-        let narrow = single;
-        if !narrow {
+        if !single {
             self.list_open = false;
         }
         // Test hook: GNOBBI_EGUI_VIEW=list shows the list of a narrow window without a click.
-        if narrow && matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("list") {
+        if single && matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() == Ok("list") {
             self.list_open = true;
         }
         let drag = self.back_swipe(ui, single);
@@ -1570,7 +1555,7 @@ impl App {
             list_dx = mobile::nav_offsets(1. - rail::pages_open(ui.ctx()).1, screen_width, dir::rtl()).0;
         }
         let show_list = self.list_open || both;
-        let (pick_account, list_only) = self.rail_and_list(ui, t, (narrow, single), both, list_dx, show_list);
+        let (pick_account, list_only) = self.rail_and_list(ui, t, single, both, list_dx, show_list);
         if let Some((i, scope)) = self.merged_open.take() {
             self.open_merged_room(i, scope);
         }
@@ -1596,7 +1581,7 @@ impl App {
             mobile::nav_layer(ui, chat_dx)
         });
         let ui: &mut egui::Ui = match &mut over { Some(layer) => layer, None => ui };
-        self.header(ui, t, state, narrow, single);
+        self.header(ui, t, state, single);
         self.info_panel(ui, t, single, side);
         self.member_panel(ui, t, single);
         self.search_panel(ui, t, single, side);
@@ -1682,7 +1667,7 @@ impl App {
     }
 
     /// The spaces rail and the room list left of the chat: the account picked in the rail menu and whether only the list is on screen.
-    fn rail_and_list(&mut self, ui: &mut egui::Ui, t: &DesignTokens, (narrow, single): (bool, bool), both: bool, list_dx: f32, show_list: bool) -> (Option<std::path::PathBuf>, bool) {
+    fn rail_and_list(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool, both: bool, list_dx: f32, show_list: bool) -> (Option<std::path::PathBuf>, bool) {
         // The shown account sits on top of the spaces rail: a click lists the others, each with a dot below it (filled = unread).
         let mut pick_account = None;
         let mut list_only = false;
@@ -1706,15 +1691,15 @@ impl App {
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
             let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
             let unified = merged.then(|| list::Unified { parked: &mut self.parked, cache: &mut self.merged, open: &mut self.merged_open });
-            if !narrow || show_list {
-                // Narrow: the list takes the whole width left of the rail and the chat is not drawn; a tap on a row, the open one too, goes to the chat.
+            if !single || show_list {
+                // One column: the list takes the whole width left of the rail and the chat is not drawn; a tap on a row, the open one too, goes to the chat.
                 let list_fill = list_fill(t);
-                if narrow {
+                if single {
                     narrow_list(ui, session, &mut self.list_open, self.dirs.as_ref(), list_fill, unified, t);
                 } else {
                     wide_list(ui, session, &mut self.prefs, self.dirs.as_ref(), list_fill, unified, t);
                 }
-                if narrow && !both {
+                if single && !both {
                     list_only = true;
                 }
             }
@@ -1758,7 +1743,7 @@ impl App {
     }
 
     /// The header bar of the chat.
-    fn header(&mut self, ui: &mut egui::Ui, t: &DesignTokens, state: &str, narrow: bool, single: bool) {
+    fn header(&mut self, ui: &mut egui::Ui, t: &DesignTokens, state: &str, single: bool) {
         let has_room = self.session.as_ref().is_some_and(|s| s.messages.is_some());
         let (info_on, search_on) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
         let title = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| r.name.clone()));
@@ -1766,13 +1751,13 @@ impl App {
         let badge = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| (r.initials.clone(), r.color)));
         let head_pic = self.session.as_ref().map(|s| avatar::lookup(&s.avatars, s.sidebar.selected().and_then(|r| r.info.avatar.as_deref())));
         // A phone turned on its side with the keyboard up: the header would take what is left of the height (the composer needs it).
-        let type_in_landscape = mobile::touch() && mobile::keyboard() > 0. && ui.ctx().content_rect().aspect_ratio() > 1.;
+        let type_in_landscape = header_hidden(mobile::touch() && mobile::keyboard() > 0., ui.ctx().content_rect().height());
         if !type_in_landscape {
         egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(if single { 4. } else { 16. });
                 // One column: the list is the previous screen, so the button reads «back».
-                if narrow && icons::button(ui, if single { icons::Icon::CaretLeft } else { icons::Icon::List }, false, if single { i18n::t("Back") } else { i18n::t("Chat list") }).clicked() {
+                if single && icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
                     self.list_open = true;
                 }
                 let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: head_pic.as_ref(), title: title.as_deref().unwrap_or(state), status: status.as_deref() };
@@ -3386,6 +3371,28 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
     pick_account
 }
 
+/// A key of the Android on-screen keyboard as egui events. `physical_key: None`: it is not a hardware key, so the composer keeps Return as a new line.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn soft_key_events(k: matrix_desktop::soft_keyboard::Key) -> [egui::Event; 2] {
+    use matrix_desktop::soft_keyboard::Key;
+    let key = match k {
+        Key::Backspace => egui::Key::Backspace,
+        Key::Delete => egui::Key::Delete,
+        Key::Enter => egui::Key::Enter,
+        Key::Tab => egui::Key::Tab,
+        Key::Left => egui::Key::ArrowLeft,
+        Key::Right => egui::Key::ArrowRight,
+        Key::Up => egui::Key::ArrowUp,
+        Key::Down => egui::Key::ArrowDown,
+    };
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE })
+}
+
+/// Height left above the keyboard under which the header gives way to the composer: an iPhone on its side (~190 pt), not an iPad (~430 pt).
+const HEADER_MIN_HEIGHT: f32 = 300.;
+
+fn header_hidden(keyboard_open: bool, height_left: f32) -> bool { keyboard_open && height_left < HEADER_MIN_HEIGHT }
+
 /// Narrow window: the list takes the whole width left of the rail; a tap on a row, the open one too, goes to the chat.
 fn narrow_list(ui: &mut egui::Ui, session: &mut Session, list_open: &mut bool, dirs: Option<&AppDirs>, list_fill: egui::Color32, unified: Option<list::Unified>, t: &DesignTokens) {
         dir::panel_start("list-narrow").exact_size(ui.available_width()).resizable(false).show_separator_line(false).frame(bar(t).fill(list_fill)).show(ui, |ui| dir::scope(ui, |ui| {
@@ -3752,6 +3759,13 @@ mod tests {
         assert_eq!(account_row_label(Some(""), Some("Saved"), Some("@m:s")), "Saved");
         assert_eq!(account_row_label(Some("  "), Some("  "), Some("@m:s")), "@m:s");
         assert_eq!(account_row_label(None, None, None), "?");
+    }
+
+    #[test]
+    fn header_gives_way_to_the_composer_only_on_a_short_screen_with_the_keyboard_up() {
+        assert!(!header_hidden(true, 834. - 400.), "iPad 1194x834 landscape, keyboard 400: header stays");
+        assert!(header_hidden(true, 393. - 200.), "iPhone 852x393 landscape, keyboard up: header goes");
+        assert!(!header_hidden(false, 393.), "no keyboard: header stays");
     }
 
     #[test]
