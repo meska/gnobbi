@@ -1110,9 +1110,17 @@ impl App {
             let wanted = matrix_desktop::hooks::var("GNOBBI_EGUI_ROOM").ok();
             let pick = |s: &Session| {
                 let rooms = s.sidebar.rooms();
-                let by_name = wanted.as_deref().and_then(|w| s.sidebar.visible_indices().iter().copied().find(|&i| rooms[i].name == w));
-                by_name.or_else(|| s.sidebar.visible_indices().first().copied())
+                hook_room(s.sidebar.visible_indices().iter().map(|&i| (i, rooms[i].name.as_str())), wanted.as_deref())
             };
+            if let Some(w) = wanted.as_deref() {
+                // Only the named room is ever opened; after 30 s without it the hook gives up.
+                static SINCE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                static GAVE_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if pick(s).is_none() && SINCE.get_or_init(std::time::Instant::now).elapsed().as_secs() >= 30 && !GAVE_UP.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    matrix_domain::qeprintln!("gnobbi: GNOBBI_EGUI_ROOM {w:?} not in the room list after 30 s; no room selected");
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(500)); // an idle list still gets checked
+            }
             let target = wanted.as_deref().and_then(|w| s.sidebar.rooms().iter().find(|r| r.name == w).map(|r| r.scope.clone()));
             if (s.sidebar.selected().is_none() || target.as_ref().is_some_and(|t| s.sidebar.selected().map(|r| &r.scope) != Some(t)))
                 && let Some(first) = pick(s)
@@ -3482,9 +3490,26 @@ fn head(ui: &mut egui::Ui, h: &Heading, t: &DesignTokens, trailing: impl FnOnce(
     (avatar_rect, text)
 }
 
+/// Test hook GNOBBI_EGUI_ROOM: the index of the room named exactly `wanted`; with no name, the first. Never another room.
+fn hook_room<'a>(mut visible: impl Iterator<Item = (usize, &'a str)>, wanted: Option<&str>) -> Option<usize> {
+    match wanted {
+        Some(w) => visible.find(|&(_, n)| n == w).map(|(i, _)| i),
+        None => visible.next().map(|(i, _)| i),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_room_picks_only_the_exact_name() {
+        let rooms = [(3, "Recipes"), (5, "Weekend trip")];
+        assert_eq!(hook_room(rooms.into_iter(), Some("Design team")), None);
+        assert_eq!(hook_room(rooms.into_iter(), Some("Weekend")), None);
+        assert_eq!(hook_room(rooms.into_iter().chain([(7, "Design team")]), Some("Design team")), Some(7));
+        assert_eq!(hook_room(rooms.into_iter(), None), Some(3));
+    }
 
     /// Avatar, text block and right-hand buttons of the chat header share one centre line, with one and two lines of text, wide and narrow.
     #[test]
