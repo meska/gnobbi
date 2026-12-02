@@ -264,6 +264,15 @@ pub fn confirm_modal(ctx: &egui::Context, id: egui::Id, question: &str, go: &str
     step.or_else(|| modal.should_close().then_some(false))
 }
 
+/// An encrypted picture «Add to my stickers» asks here before anything is downloaded or uploaded.
+pub fn sticker_ask_modal(ctx: &egui::Context, session: &mut crate::session::Session) {
+    let Some((id, animated)) = session.sticker_ask.clone() else { return };
+    if let Some(go) = confirm_modal(ctx, egui::Id::new("sticker-unencrypted"), i18n::t("The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?"), i18n::t("Save"), |_| {}) {
+        session.sticker_ask = None;
+        if go { session.sticker_save(id, animated); }
+    }
+}
+
 /// The question of the confirmation for a room or space: «Uscire da <nome>?».
 pub fn leave_question(name: &str) -> String {
     i18n::t("Leave {name}?").replace("{name}", &clean_single_line(name))

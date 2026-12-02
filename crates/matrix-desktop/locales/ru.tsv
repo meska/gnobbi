@@ -740,3 +740,4 @@ menu	Bring All to Front	Все окна — на передний план
 	Add ({n})	Добавить ({n})
 	Not added: {n}	Не добавлено: {n}
 	Document	Документ
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	Стикер будет сохранён на вашем сервере как незашифрованный файл, как и все стикеры. Продолжить?

@@ -740,3 +740,4 @@ menu	Bring All to Front	全部置于前面
 	Add ({n})	添加 ({n})
 	Not added: {n}	未添加：{n}
 	Document	文档
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	贴纸将作为未加密文件保存到你的服务器，与所有贴纸一样。是否继续？

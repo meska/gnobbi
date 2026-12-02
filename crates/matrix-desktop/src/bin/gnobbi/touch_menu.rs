@@ -348,10 +348,11 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
         }
         Action::Sticker => {
             let id = picture(s);
-            let animated = selected(s).and_then(|e| e.media.as_ref()).is_some_and(|m| m.animated);
+            let media = selected(s).and_then(|e| e.media.as_ref());
+            let (animated, encrypted) = media.map_or((false, false), |m| (m.animated, m.encrypted));
             s.close_menu();
             if let Some(id) = id {
-                s.sticker_from_message(id, animated);
+                s.sticker_from_message(id, animated, encrypted);
             }
         }
         // Only the entry so far: the wiring pins and unpins.

@@ -467,7 +467,7 @@ mod tests {
             media: Some(matrix_engine::history::Media {
                 kind: MediaKind::Image,
                 label: "Image".into(),
-                animated: false,
+                animated: false, encrypted: false,
                 thumb: None,
                 dims: Some((400, 300)),
                 album: album.map(|id| matrix_engine::sending::Album { id: id.into(), index, count: 3 }),

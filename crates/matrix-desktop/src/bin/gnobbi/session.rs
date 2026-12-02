@@ -221,6 +221,8 @@ pub struct Session {
     pub stickers: crate::stickers::Panel,
     /// The message whose picture is being fetched for the sticker editor.
     pub sticker_from: Option<EventId>,
+    /// An encrypted picture waits for the «saved unencrypted» confirmation: (message, animated).
+    pub sticker_ask: Option<(EventId, bool)>,
     /// Spaces for the room whose menu was opened last; `None` inside until the engine answers.
     pub space_choices: Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>,
     /// «Aggiungi a uno spazio» window: the room and the space picked so far.
@@ -705,6 +707,7 @@ impl Session {
             receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
+            sticker_ask: None,
             space_choices: None,
             space_pick: None,
             forward: None,
@@ -929,7 +932,16 @@ impl Session {
 
     /// «Add to my stickers» on a picture or sticker message: its original, then the editor.
     /// An `animated` one (GIF, WebP) is saved as it is, with its own mxc, never through the editor's PNG.
-    pub fn sticker_from_message(&mut self, id: EventId, animated: bool) {
+    /// An `encrypted` one first asks: the sticker goes up as an unencrypted file, and nothing is read or sent before the answer.
+    pub fn sticker_from_message(&mut self, id: EventId, animated: bool, encrypted: bool) {
+        if encrypted {
+            self.sticker_ask = Some((id, animated));
+        } else {
+            self.sticker_save(id, animated);
+        }
+    }
+
+    pub fn sticker_save(&mut self, id: EventId, animated: bool) {
         let Some(scope) = self.draft_scope.clone() else { return };
         if animated {
             self.stickers.edit(matrix_engine::stickers::PackEdit::AddMessage { pack: None, default_name: i18n::t("Stickers").to_owned(), room: scope.room_id.as_str().to_owned(), event: id.as_str().to_owned() });
@@ -3886,7 +3898,7 @@ mod leave_tests {
     /// One frame of the modal; returns the texts drawn with their centre.
     fn frame(ctx: &egui::Context, s: &mut Session, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 500.))), events, ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| crate::list::leave_modal(ui.ctx(), s));
+        let mut out = ctx.run_ui(input, |ui| { crate::list::leave_modal(ui.ctx(), s); crate::list::sticker_ask_modal(ui.ctx(), s); });
         out.textures_delta.clear();
         fn walk(shape: &egui::epaint::Shape, into: &mut Vec<(String, egui::Pos2)>) {
             match shape {
@@ -3937,6 +3949,33 @@ mod leave_tests {
         assert!(s.sidebar.is_leaving(&bots()) && has(&s, &bots()), "the row waits, nothing is removed before the ok");
         s.leave_room(bots());
         assert_eq!(leaves(&s), 1, "no second request while one is in flight");
+    }
+
+    fn saves(s: &Session) -> usize { s.stickers.edits.len() + usize::from(s.sticker_from.is_some()) }
+
+    #[test]
+    fn an_encrypted_picture_asks_first_and_cancel_downloads_and_uploads_nothing() {
+        let (ctx, mut s) = (crate::icons::test_context(), session());
+        s.draft_scope = Some(bots());
+        s.sticker_from_message(EventId::new("$e:t.invalid"), true, true);
+        assert!(s.sticker_ask.is_some() && saves(&s) == 0, "asking only");
+        let q = i18n::t("The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?");
+        assert!(seen(&ctx, &mut s).iter().any(|(t, _)| *t == q), "the question is on screen");
+        click(&ctx, &mut s, &i18n::t("Cancel"));
+        assert!(s.sticker_ask.is_none() && saves(&s) == 0, "no AddMessage, no original requested");
+    }
+
+    #[test]
+    fn save_after_the_question_sends_the_edit_and_a_plain_picture_never_asks() {
+        let (ctx, mut s) = (crate::icons::test_context(), session());
+        s.draft_scope = Some(bots());
+        s.sticker_from_message(EventId::new("$e:t.invalid"), true, true);
+        click(&ctx, &mut s, &i18n::t("Save"));
+        assert!(s.sticker_ask.is_none());
+        assert_eq!(saves(&s), 1);
+        s.sticker_from_message(EventId::new("$f:t.invalid"), true, false);
+        assert!(s.sticker_ask.is_none(), "plain: no question");
+        assert_eq!(saves(&s), 2, "and saved at once");
     }
 
     #[test]

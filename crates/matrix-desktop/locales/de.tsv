@@ -752,3 +752,4 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Join requests ({n})	Beitrittsanfragen ({n})
 room_access	On request	Auf Anfrage
 room_access	Invite only	Nur auf Einladung
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	Der Sticker wird wie alle Sticker als unverschlüsselte Datei auf deinem Server gespeichert. Fortfahren?

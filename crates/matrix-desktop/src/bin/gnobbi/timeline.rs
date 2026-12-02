@@ -101,7 +101,7 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
         text: String::new(), outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
         highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
         video: None, audio: None, poll: None, attachment_name: None, attachment_size: size, sender: None, time: String::new(),
-        media: Some(matrix_engine::history::Media { kind, label: label.into(), animated: false, dims: None, album: None, thumb: None }),
+        media: Some(matrix_engine::history::Media { kind, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None }),
     }
 }
 

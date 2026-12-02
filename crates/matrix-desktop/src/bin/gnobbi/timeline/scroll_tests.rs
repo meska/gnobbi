@@ -168,7 +168,7 @@ fn album_item(index: u8) -> DemoEvent {
     e.media = Some(matrix_engine::history::Media {
         kind: matrix_engine::history::MediaKind::Image,
         label: "Image".into(),
-        animated: false,
+        animated: false, encrypted: false,
         dims: Some((400, 300)),
         thumb: None,
         album: Some(matrix_engine::sending::Album { id: "a".into(), index, count: 3 }),
@@ -490,7 +490,7 @@ fn the_wheel_right_after_a_jump_lets_go_of_the_target() {
 fn media_row(name: &str, kind: matrix_engine::history::MediaKind) -> DemoEvent {
     // No info.w/h: `Media` carries only kind/label/animated today, so the row is measured with the GUESS placeholder.
     let mut e = msg(name, 1);
-    e.media = Some(matrix_engine::history::Media { kind, label: "Image".into(), animated: false, dims: None, album: None, thumb: None });
+    e.media = Some(matrix_engine::history::Media { kind, label: "Image".into(), animated: false, encrypted: false, dims: None, album: None, thumb: None });
     e
 }
 

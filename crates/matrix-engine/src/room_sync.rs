@@ -2510,7 +2510,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             // Shown as an inline image; the alt text stays in the accessible label, never as caption.
             MsgLikeKind::Sticker(sticker) => {
                 let animated = crate::history::can_animate(sticker.content().info.mimetype.as_deref());
-                media = Some(crate::history::Media { kind: crate::history::MediaKind::Image, label: "Sticker".into(), animated, dims: None, album: None, thumb: None });
+                media = Some(crate::history::Media { kind: crate::history::MediaKind::Image, label: "Sticker".into(), animated, encrypted: false, dims: None, album: None, thumb: None });
                 String::new()
             }
             MsgLikeKind::Poll(state) => {
@@ -3284,7 +3284,7 @@ fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
         }.as_str())),
         _ => None,
     };
-    Some(Media { kind, label: message_label(msgtype), animated, dims, album: None, thumb })
+    Some(Media { kind, label: message_label(msgtype), animated, encrypted: matches!(msgtype, MessageType::Image(i) if matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_))), dims, album: None, thumb })
 }
 
 /// Caption of an attachment, from the SDK only (`caption()` is None when the body is the file name):

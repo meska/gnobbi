@@ -655,3 +655,4 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Add ({n})	추가 ({n})
 	Not added: {n}	추가되지 않음: {n}개
 	Document	문서
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	스티커는 모든 스티커와 마찬가지로 암호화되지 않은 파일로 서버에 저장됩니다. 계속할까요?

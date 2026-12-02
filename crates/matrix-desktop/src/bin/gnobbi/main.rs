@@ -2260,6 +2260,7 @@ impl App {
             space::window(ui.ctx(), s, t);
             space::exit_window(ui.ctx(), s, t);
             list::leave_modal(ui.ctx(), s);
+            list::sticker_ask_modal(ui.ctx(), s);
             space::delete_window(ui.ctx(), s, t);
             members::windows(ui.ctx(), s, t);
             report::window(ui.ctx(), s, t);
