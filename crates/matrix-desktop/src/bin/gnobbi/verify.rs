@@ -373,13 +373,15 @@ fn sample() -> Qr {
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=verify-<step>: the dialog alone, for screenshots without an account. Steps: choose, choose-nocam,
-/// fallback, show, scan, scanned, waiting, emoji, decimals, request, leave, done, failed, failed-emoji.
+/// fallback, show, scan, scanned, waiting, waiting-for[-recovery] (target «iPhone di Anna», single device), waiting-long[-recovery] (very long
+/// name, built like the engine does via `waiting_status`), emoji, decimals, request, leave, done, failed, failed-emoji.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     let Some(state) = view.strip_prefix("verify-") else { return };
     let qr = sample();
     let emoji: Vec<(String, String)> = [("🐶", "Dog"), ("🔑", "Key"), ("🎩", "Hat"), ("☂️", "Umbrella"), ("🚀", "Rocket"), ("🎸", "Guitar"), ("⏳", "Hourglass")].map(|(a, b)| (a.to_owned(), b.to_owned())).into();
+    let mut waiting_for = None;
     let step = match state {
         "choose" => Step::Choose { qr: true, camera: true },
         "choose-nocam" => Step::Choose { qr: true, camera: false },
@@ -388,6 +390,17 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         "scan" => Step::Scan { frame: None, show: true },
         "scanned" => Step::Scanned,
         "waiting" => Step::Waiting(Some(i18n::t("Waiting for the other device"))),
+        "waiting-for" | "waiting-for-recovery" | "waiting-long" | "waiting-long-recovery" => {
+            let (id, name) = if state.starts_with("waiting-long") {
+                ("ABCDEFGHIJ", "Gnobbi su MacBook Pro 16 pollici di Maria Antonietta Rossi-Bianchi (ufficio, terzo piano, stanza riunioni)")
+            } else {
+                ("QWERTYUIOP", "iPhone di Anna")
+            };
+            let target = matrix_engine::verification::VerificationTargetInfo::Device(matrix_engine::verification::TargetDevice::new(id, Some(name)));
+            let (text, detail, platform) = matrix_desktop::waiting_status(&target, id);
+            waiting_for = Some((text, detail, platform));
+            Step::WaitingFor { text: &waiting_for.as_ref().unwrap().0, detail: waiting_for.as_ref().unwrap().1.as_deref(), icon: platform_icon(waiting_for.as_ref().unwrap().2), recovery: state.ends_with("recovery") }
+        }
         "emoji" => Step::Emoji(&emoji),
         "decimals" => Step::Decimals((4821, 1093, 7716)),
         "request" => Step::Request,
