@@ -522,6 +522,14 @@ fn take_paste(ui: &egui::Ui, panel: &mut Panel) {
             true
         }
     }));
+    for path in crate::composer::take_pasted_files(ui, pasted.is_some()) {
+        use std::io::Read as _;
+        let mut data = Vec::new();
+        let limit = matrix_desktop::composer_image::MAX_IMAGE_BYTES as u64;
+        if std::fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut data)).is_ok() && data.len() as u64 <= limit {
+            panel.add_picture(&data);
+        }
+    }
     if let Some(image) = pasted {
         let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
         panel.add_rgba(image.size[0] as u32, image.size[1] as u32, rgba);

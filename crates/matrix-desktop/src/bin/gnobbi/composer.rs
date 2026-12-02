@@ -77,6 +77,9 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     }
     let image_input = take_image_input(ui, nid("composer-text"), if recording.is_some() { Mode::Edit } else { mode }, false, draft);
     let inserting_image = image_input.is_some();
+    if mode != Mode::Edit && ui.memory(|m| m.has_focus(nid("composer-text"))) {
+        picked.extend(take_pasted_files(ui, inserting_image));
+    }
     if let Some(result) = image_input {
         match result {
             Ok(image) => {
@@ -657,6 +660,20 @@ fn clipboard_gif() -> Option<Vec<u8>> {
     (bytes.starts_with(b"GIF8") && bytes.len() <= matrix_desktop::composer_image::MAX_IMAGE_BYTES).then_some(bytes)
 }
 
+/// A pasted text that names existing files (a screenshot tool puts only a path or `file://` URI on the clipboard) is consumed
+/// and returned instead of being typed. `image_won`: a picture came with it, so its path text is dropped and not attached.
+pub fn take_pasted_files(ui: &egui::Ui, image_won: bool) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    ui.input_mut(|i| i.events.retain(|e| {
+        let egui::Event::Paste(text) = e else { return true };
+        match matrix_desktop::paste_files::classify_fs(text) {
+            matrix_desktop::paste_files::Pasted::Files(f) => { if !image_won { files.extend(f); } false }
+            matrix_desktop::paste_files::Pasted::Text => true,
+        }
+    }));
+    files
+}
+
 /// Image events belong only to the focused composer. Text paste remains in egui's event stream.
 fn take_image_input(ui: &egui::Ui, id: egui::Id, mode: Mode, occupied: bool, draft: &mut String) -> Option<Result<egui::ColorImage, String>> {
     if !ui.memory(|m| m.has_focus(id)) { return None; }
@@ -719,6 +736,25 @@ mod image_tests {
         });
         output.textures_delta.clear();
         (result, text_paste)
+    }
+
+    #[test]
+    fn pasted_file_paths_become_files_and_a_picture_wins() {
+        let ctx = crate::icons::test_context();
+        let path = std::env::current_exe().unwrap();
+        let text = path.to_string_lossy().into_owned();
+        let run = |events: Vec<egui::Event>, won: bool| {
+            let (mut files, mut left) = (vec![], 0);
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                files = take_pasted_files(ui, won);
+                left = ui.input(|i| i.events.len());
+            });
+            output.textures_delta.clear();
+            (files, left)
+        };
+        assert_eq!(run(vec![egui::Event::Paste(text.clone())], false), (vec![path], 0));
+        assert_eq!(run(vec![egui::Event::Paste(text)], true), (vec![], 0));
+        assert_eq!(run(vec![egui::Event::Paste("hello".into())], false), (vec![], 1));
     }
 
     #[test]
