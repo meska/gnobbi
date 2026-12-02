@@ -892,12 +892,13 @@ mod copy_button_tests {
     /// - info.rs: the helper itself (1 + 1);
     /// - secret_clip.rs: the clipboard write with the timed wipe, called by the helper's closure (recovery key);
     /// - touch_menu.rs: the long-press menu entry «Copy», which closes the menu (1 + 1);
-    /// - main.rs: the text button «Copy link» of a modal that closes (0 + 1).
+    /// - main.rs: the text button «Copy link» of a modal that closes (0 + 1);
+    /// - stickers.rs: the text button «Copy link» of a shared sticker pack, a labelled button with no icon swap (0 + 1).
     #[test]
     fn no_copy_button_bypasses_the_helper() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/gnobbi");
         // file -> (Icon::Copy, .copy_text() occurrences)
-        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 1)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (1, 1)), ("main.rs", (0, 1))]);
+        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 1)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (1, 1)), ("main.rs", (0, 1)), ("stickers.rs", (0, 1))]);
         let mut stack = vec![dir.clone()];
         let mut seen = 0;
         let mut offenders = Vec::new();
