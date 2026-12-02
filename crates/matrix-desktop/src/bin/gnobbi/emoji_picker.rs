@@ -11,16 +11,22 @@ const SIDE_PAD: f32 = 8.;
 const SEARCH_GAP: f32 = 4.;
 const TAB_GLYPH: f32 = 18.;
 const CELL_GLYPH: f32 = 24.;
+/// Cell width of a 436 pt phone at normal zoom (420 pt of grid, 9 columns): the glyph is `CELL_GLYPH` there and keeps that share of the cell at any zoom.
+const PHONE_CELL: f32 = 420. / 9.;
 
 pub struct Grid {
     pub columns: usize,
     pub cell: Vec2,
+    pub glyph: f32,
 }
 
 impl Grid {
     fn new(width: f32, side: f32) -> Self {
         let columns = ((width / side).floor() as usize).max(1);
-        Self { columns, cell: egui::vec2(width / columns as f32, side) }
+        let cell = egui::vec2(width / columns as f32, side);
+        // Touch: zoom changes the column count, so the glyph follows the stretched cell instead of leaving it as air.
+        let glyph = if mobile::touch() { CELL_GLYPH * cell.x / PHONE_CELL } else { CELL_GLYPH };
+        Self { columns, cell, glyph }
     }
 
     /// Filter entries before splitting them into rows, so unsupported glyphs leave no holes.
@@ -40,7 +46,7 @@ impl Grid {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             for &emoji in items {
-                let r = metrics::emoji_cell(ui, self.cell, CELL_GLYPH, emoji.name(), emoji.as_str(), on(emoji.as_str()), true, t);
+                let r = metrics::emoji_cell(ui, self.cell, self.glyph, emoji.name(), emoji.as_str(), on(emoji.as_str()), true, t);
                 if r.clicked() { select(emoji); }
             }
         });
@@ -230,6 +236,26 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn phone_glyph_keeps_its_share_of_the_cell_at_every_zoom() {
+        mobile::FORCE_TOUCH.set(true);
+        let at = |zoom: f32| Grid::new(436. / zoom - 2. * SIDE_PAD, mobile::target(DESKTOP_CELL));
+        let normal = at(1.);
+        assert_eq!((normal.columns, normal.glyph), (9, CELL_GLYPH));
+        for zoom in [1., 1.25, 1.3, 1.6] {
+            let grid = at(zoom);
+            assert!(((grid.glyph / grid.cell.x) / (CELL_GLYPH / PHONE_CELL) - 1.).abs() < 0.05, "{zoom}");
+            assert!((grid.cell.x * grid.columns as f32 - (436. / zoom - 2. * SIDE_PAD)).abs() < 0.01, "{zoom}");
+        }
+        assert!(at(1.25).glyph * 1.25 > normal.glyph); // bigger on screen, not just more spaced
+        mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn desktop_glyph_is_fixed() {
+        assert_eq!(Grid::new(384., 36.).glyph, CELL_GLYPH);
+    }
+
     #[test]
     fn grid_fits_available_width() {
         for (width, side) in [(384., 36.), (388., 48.), (204., 48.)] {
