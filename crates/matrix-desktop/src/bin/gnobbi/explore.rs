@@ -110,6 +110,33 @@ impl Explore {
     }
 }
 
+/// Server picker and Rooms/Spaces switch: they wrap to a second line when the row is too narrow, labels are never cut.
+fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> Vec<egui::Rect> {
+    let mut rects = vec![];
+    ui.horizontal_wrapped(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let label = e.shown().to_owned();
+        let combo = egui::ComboBox::from_id_salt("explore-server").selected_text(label).show_ui(ui, |ui| {
+            let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
+            ui.selectable_value(&mut e.pick, Pick::Own, own);
+            ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+            ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+        });
+        rects.push(combo.response.rect);
+        crate::metrics::clickable(combo.response);
+        if e.pick == Pick::Other {
+            rects.push(ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(150.)).rect);
+        }
+        ui.visuals_mut().selection.bg_fill = rgb(t.selection);
+        ui.visuals_mut().selection.stroke = egui::Stroke::new(1., rgb(t.text));
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        rects.push(ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms")).rect);
+        rects.push(ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces")).rect);
+    });
+    rects
+}
+
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let Some(mut e) = s.explore.take() else { return };
     let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -127,27 +154,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             field.request_focus();
         }
         ui.add_space(12.);
-        ui.horizontal(|ui| {
-            let label = e.shown().to_owned();
-            let combo = egui::ComboBox::from_id_salt("explore-server").selected_text(label).show_ui(ui, |ui| {
-                let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
-                ui.selectable_value(&mut e.pick, Pick::Own, own);
-                ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
-                ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
-            });
-            crate::metrics::clickable(combo.response);
-            if e.pick == Pick::Other {
-                ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(150.));
-            }
-            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                ui.visuals_mut().selection.bg_fill = rgb(t.selection);
-                ui.visuals_mut().selection.stroke = egui::Stroke::new(1., rgb(t.text));
-                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
-                ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms"));
-            });
-        });
+        controls(ui, &mut e, t);
         if e.pick == Pick::Other && !e.other.trim().is_empty() && let Err(err) = e.server() {
             ui.colored_label(rgb(t.error), err.text());
         }
@@ -290,6 +297,40 @@ mod tests {
             }
             assert!(contrast(rgb(t.secondary), rgb(t.input)) >= 4.5);
             assert!(contrast(rgb(t.input), button_color(&t, 22)) >= 1.25);
+        }
+    }
+
+    #[test]
+    fn the_controls_wrap_without_overlap_or_cut_labels() {
+        for (width, zoom) in [(436., 1.), (436., 1.25), (1280., 1.), (1280., 1.25), (320., 1.25)] {
+            for pick in [Pick::Own, Pick::Other] {
+                let ctx = crate::icons::test_context();
+                let w = f32::min(460., width / zoom - 32.);
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width / zoom, 400.));
+                let mut e = Explore::new("gnobbi.chat");
+                e.pick = pick;
+                let mut rects = vec![];
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    ui.set_width(w);
+                    rects = controls(ui, &mut e, &matrix_desktop::DARK);
+                    assert!(ui.min_rect().right() <= w + 8., "{width}x{zoom}: row {} wider than {w}", ui.min_rect().right());
+                });
+                out.textures_delta.clear();
+                assert!(rects.len() >= 3);
+                for (i, a) in rects.iter().enumerate() {
+                    assert!(a.right() <= screen.right(), "{width}x{zoom}: widget {i} outside the window");
+                    for b in &rects[i + 1..] {
+                        assert!(!a.intersects(*b), "{width}x{zoom}: {a:?} overlaps {b:?}");
+                    }
+                }
+                // a label is never cut: the button is at least as wide as its text
+                let font = egui::TextStyle::Button.resolve(&ctx.global_style());
+                for (r, label) in rects[rects.len() - 2..].iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
+                    let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+                    assert!(text <= r.width(), "{width}x{zoom}: «{label}» {text} > {}", r.width());
+                }
+            }
         }
     }
 
