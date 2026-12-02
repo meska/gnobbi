@@ -2168,20 +2168,15 @@ impl App {
                 s.heights.fetch = s.fetch();
                 s.heights.request = s.page_request();
                 // Scroll state per room: one shared id carried the old room's offset into the new one (jump on switch).
-                // The room this one replaces: «Messaggi precedenti» opens it (joining when needed).
-                let previous = room.and_then(|r| r.info.predecessor.clone());
-                let mut open_previous = false;
-                if let Some(id) = &previous {
-                    let join = s.joins.get(id.as_str());
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(!join.is_some_and(|j| j.is_running()), egui::Button::new(i18n::t("Earlier messages"))).clicked() { open_previous = true; }
-                        if let Some(line) = join.and_then(|j| j.line()).filter(|_| join.is_some_and(|j| j.is_running() || j.error().is_some())) {
-                            ui.label(egui::RichText::new(line).color(if join.is_some_and(|j| j.error().is_some()) { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
-                        }
-                    });
-                }
+                // The room this one replaces: the «Previous room» row at the start of the history opens it (joining when needed).
+                let previous = room.and_then(|r| r.info.predecessor.clone()).filter(|id| timeline::previous_room_shows(s.history_status(), Some(id)));
+                acts.previous = previous.as_deref().map(|id| {
+                    let join = s.joins.get(id);
+                    let failed = join.is_some_and(|j| j.error().is_some());
+                    timeline::PreviousRoom { busy: join.is_some_and(|j| j.is_running()), failed, line: join.and_then(|j| j.line()).filter(|_| join.is_some_and(|j| j.is_running()) || failed) }
+                });
                 let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
-                if let (true, Some(id)) = (open_previous, &previous) { s.open_chain_room(id); }
+                if let (true, Some(id)) = (acts.open_previous, &previous) { s.open_chain_room(id); }
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }

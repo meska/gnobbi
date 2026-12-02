@@ -8,6 +8,19 @@ use matrix_desktop::{DemoEvent, DesignTokens, i18n};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Scrub { Start, Move, End, Click }
 
+/// The upgrade link at the top of the history.
+#[derive(Clone, Default)]
+pub struct PreviousRoom {
+    pub busy: bool,
+    pub line: Option<&'static str>,
+    pub failed: bool,
+}
+
+/// The «Previous room» row shows only where the history starts (everything loaded, no page left) and the room replaces another.
+pub fn previous_room_shows(status: matrix_desktop::HistoryStatus, predecessor: Option<&str>) -> bool {
+    status == matrix_desktop::HistoryStatus::Start && predecessor.is_some()
+}
+
 /// Poll clicks of this frame: (poll start, option index).
 #[derive(Default)]
 pub struct Acts {
@@ -33,6 +46,10 @@ pub struct Acts {
     /// Veil strength of the lit message (0..1) and the searched word to mark in it.
     pub flash_alpha: f32,
     pub flash_term: Option<String>,
+    /// Set by the app before drawing, only at the start of the history: the room this one replaces (its join progress or error, and whether that error is red).
+    pub previous: Option<PreviousRoom>,
+    /// Set by `show`: the «Previous room» row was pressed.
+    pub open_previous: bool,
     /// The long press of this frame, if it landed on this list (set by `show`).
     pub press: Option<egui::Pos2>,
     /// Set by the app before drawing: the message the touch menu lifts over the dimmed chat, and how far (0..1).
@@ -157,6 +174,13 @@ pub(crate) fn link_parts(text: &str) -> Vec<(&str, Option<matrix_desktop::SafeWe
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_previous_room_row_shows_only_at_the_start_of_a_replacing_room() {
+        use matrix_desktop::HistoryStatus::*;
+        assert!(super::previous_room_shows(Start, Some("!old:t")));
+        assert!(!super::previous_room_shows(Start, None));
+        for s in [More, Loading, Failed, Empty] { assert!(!super::previous_room_shows(s, Some("!old:t")), "pages pending: no row"); }
+    }
 
     #[test]
     fn the_download_button_shows_only_where_the_settings_hold_the_file_back() {
@@ -1242,6 +1266,15 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if let (Line::Busy { .. }, Some(d)) = (line, crate::loading::redraw_in(waited, motion.is_none())) {
                 ui.ctx().request_repaint_after(d);
             }
+        }
+        if let Some(link) = acts.previous.clone().filter(|_| ui.is_rect_visible(band)) {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(band).layout(egui::Layout::left_to_right(Align::Center).with_main_align(Align::Center)), |ui| {
+                let label = crate::icons::with_label(crate::icons::Icon::ArrowUp, i18n::t("Previous room"));
+                acts.open_previous |= ui.add_enabled(!link.busy, egui::Button::new(label).frame(false)).clicked();
+                if let Some(line) = link.line {
+                    ui.label(RichText::new(line).color(if link.failed { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
+                }
+            });
         }
         // The anchor: the first row not entirely above the view (a page that just arrived does not count: the reader stays on the row they were on).
         let mut above_n = 0;

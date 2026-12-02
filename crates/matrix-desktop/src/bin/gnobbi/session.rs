@@ -1460,6 +1460,7 @@ impl Session {
     }
 
     pub fn page_request(&self) -> u32 { self.history.requests() }
+    pub fn history_status(&self) -> matrix_desktop::HistoryStatus { self.history.status() }
 
     /// «Retry» on a failed history load: the same request again (a failed live read is taken up by the next refresh).
     pub fn retry_history(&mut self) {
