@@ -54,6 +54,14 @@ impl Form {
         *self = Form { hooked: self.hooked, profile: std::mem::take(&mut self.profile), ..Default::default() };
     }
 
+    /// The card is now on `profile`'s folder: what was edited on another account is dropped first, so it never lands on this one.
+    fn follow(&mut self, profile: &std::path::Path) {
+        if !self.profile.as_os_str().is_empty() && self.profile != profile {
+            self.discard();
+        }
+        profile.clone_into(&mut self.profile);
+    }
+
     /// A file from the picker or dropped on the window opens the retouch window; `profile` is the account's private folder.
     pub fn pick(&mut self, path: PathBuf, profile: &std::path::Path, ctx: &egui::Context) {
         profile.clone_into(&mut self.profile);
@@ -129,9 +137,7 @@ fn ask_gnome(f: &mut Form, female: bool, make: impl FnOnce(u32) -> Editor) {
 fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::Path, logout: &mut bool, t: &DesignTokens) -> bool {
     let Some(v) = &mut s.verification else { return false };
     let Some(shown) = v.profile().cloned() else { return false };
-    if f.profile != profile {
-        profile.clone_into(&mut f.profile);
-    }
+    f.follow(profile);
     // Until the server's answer arrives nothing is editable, so no control appears and then vanishes.
     let (can_name, can_photo) = s.profile_caps.unwrap_or((false, false));
     if f.seeded.as_ref() != Some(&shown) {
@@ -760,6 +766,17 @@ mod tests {
         assert!(!saved_state(&f) && super::draft(&dir).exists(), "same account: the draft stays");
         drawer(&ctx, true, &other, &mut f);
         assert!(saved_state(&f) && !super::draft(&dir).exists(), "the old account's draft is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_card_moving_to_another_account_drops_what_was_edited_on_the_old_one() {
+        let (mut f, dir) = edited("follow");
+        let other = std::env::temp_dir().join(format!("gnobbi-restore-follow-other-{}", std::process::id()));
+        f.follow(&dir);
+        assert!(!saved_state(&f) && super::draft(&dir).exists(), "same account: kept");
+        f.follow(&other);
+        assert!(saved_state(&f) && !super::draft(&dir).exists() && f.profile == other);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
