@@ -3850,6 +3850,9 @@ fn translate_mouse_button(button: winit::event::MouseButton) -> Option<egui::Poi
 fn key_from_winit_key(key: &winit::keyboard::Key) -> Option<egui::Key> {
     match key {
         winit::keyboard::Key::Named(named_key) => key_from_named_key(*named_key),
+        // Meska patch: the iOS on-screen Return arrives as Character("\n") (not Named(Enter)); without
+        // this egui drops it. Not printable, so no duplicate Text event.
+        winit::keyboard::Key::Character(str) if matches!(str.as_str(), "\n" | "\r") => Some(egui::Key::Enter),
         winit::keyboard::Key::Character(str) => egui::Key::from_name(str.as_str()),
         winit::keyboard::Key::Unidentified(_) | winit::keyboard::Key::Dead(_) => None,
     }
