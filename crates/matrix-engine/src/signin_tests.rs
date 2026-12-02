@@ -775,3 +775,63 @@ fn disposable_signin_with_bare_server_name() {
         assert_eq!(session.whoami().await.unwrap().user_id(), "@alice:matrix-desktop.test");
     });
 }
+
+/// Vault-route sign-in of alice on a new device; returns the events up to and including the recovery decision.
+#[cfg(unix)]
+fn signin_decision(root_name: &str, config: &serde_json::Value) -> Vec<crate::signin::SignInEvent> {
+    use crate::signin::{RecoveryState, Secret, SignInCommand, SignInEvent, interactive_with_source};
+    let parent = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
+    let pem = std::fs::read(config["ca"].as_str().unwrap()).unwrap();
+    runtime().block_on(async {
+        let (mut ui, pending) = interactive_with_source(parent.join(root_name), Some(pem), Box::new(VaultFake(Default::default(), None)));
+        let consumer = async {
+            ui.events.recv().await.unwrap();
+            assert!(ui.commands.try_send(SignInCommand::VaultPassword {
+                homeserver: config["url"].as_str().unwrap().into(),
+                user: "@alice:matrix-desktop.test".into(),
+                password: Secret::new(config["alice_password"].as_str().unwrap().into()).unwrap(),
+            }).is_ok());
+            let mut seen = vec![ui.events.recv().await.unwrap()];
+            seen.push(ui.events.recv().await.unwrap());
+            if seen[1] == SignInEvent::Recovery(RecoveryState::Offered) {
+                assert!(ui.commands.try_send(SignInCommand::DeferRecovery).is_ok());
+                seen.push(ui.events.recv().await.unwrap());
+            }
+            seen
+        };
+        let (session, seen) = tokio::join!(pending.run(), consumer);
+        drop(session.unwrap());
+        seen
+    })
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py --filter disposable_signin_decision"]
+fn disposable_signin_decision_new_account_skips_the_recovery_screen() {
+    use crate::signin::{RecoveryState, SignInEvent};
+    let seen = signin_decision("decision-new", &fixture());
+    assert!(matches!(seen[0], SignInEvent::Authenticated(_)), "{seen:?}");
+    assert_eq!(seen[1], SignInEvent::Recovery(RecoveryState::Deferred), "{seen:?}");
+    assert_eq!(seen.len(), 2, "no Offered, so no screen: {seen:?}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py --filter disposable_signin_decision"]
+fn disposable_signin_decision_backup_from_another_device_shows_the_recovery_screen() {
+    use crate::signin::{RecoveryState, SignInEvent};
+    let config = fixture();
+    // The "other device": its own session enables cross-signing, secret storage and key backup.
+    runtime().block_on(async {
+        let other = login(&config, "alice", 26).await;
+        let client = other.client.as_ref().unwrap();
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
+        client.encryption().bootstrap_cross_signing(None).await.unwrap();
+        client.encryption().recovery().enable().wait_for_backups_to_upload().await.unwrap();
+    });
+    let seen = signin_decision("decision-backup", &config);
+    assert!(matches!(seen[0], SignInEvent::Authenticated(_)), "{seen:?}");
+    assert_eq!(seen[1], SignInEvent::Recovery(RecoveryState::Offered), "{seen:?}");
+    assert_eq!(seen[2], SignInEvent::Recovery(RecoveryState::Deferred), "{seen:?}");
+}
