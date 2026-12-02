@@ -673,3 +673,6 @@ menu	Bring All to Front	Traer todo al frente
 room_access	On request	Con solicitud
 room_access	Invite only	Solo por invitación
 	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	El sticker se guardará como archivo sin cifrar en tu servidor, como todos los stickers. ¿Continuar?
+	Share	Compartir
+	Show in folder	Mostrar en la carpeta
+	Download	Descargar

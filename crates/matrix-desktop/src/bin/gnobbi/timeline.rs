@@ -232,6 +232,60 @@ mod tests {
     }
 
     #[test]
+    fn in_arabic_the_file_card_icons_stay_inside_the_card_and_the_window_and_can_be_pressed() {
+        use matrix_engine::history::MediaKind::File;
+        // The language is process-wide and the other tests read it: this one runs in a process of its own.
+        if std::env::var_os("GNOBBI_ARABIC_CHILD").is_none() {
+            let me = std::env::current_exe().unwrap();
+            let out = std::process::Command::new(me).env("GNOBBI_ARABIC_CHILD", "1").args(["--exact", "timeline::tests::in_arabic_the_file_card_icons_stay_inside_the_card_and_the_window_and_can_be_pressed", "--test-threads=1"]).output().unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed("ar"), None);
+        let (name, tokens) = ("Relazione annuale con un nome davvero molto lungo che non sta nella card.pdf", matrix_desktop::Theme::Dark.tokens());
+        let labels = [i18n::t("Open"), i18n::t("Save"), i18n::t("Show in folder")];
+        // Every icon sits to the far side of the name (left of it, reading right to left), inside `bounds`, and none covers another.
+        let check = |what: &str, nodes: &[(bool, String, egui::Rect)], bounds: egui::Rect| {
+            let name = nodes.iter().find(|n| n.1.contains("Relazione")).expect("the name").2;
+            let mut icons: Vec<_> = nodes.iter().filter(|n| n.0).collect();
+            icons.sort_by(|a, b| b.2.right().total_cmp(&a.2.right())); // reading order, right to left
+            assert_eq!(icons.iter().map(|n| n.1.as_str()).collect::<Vec<_>>(), labels, "{what}");
+            for (i, (_, label, r)) in icons.iter().enumerate() {
+                assert!(bounds.contains_rect(*r), "{what}: «{label}» {r:?} is outside {bounds:?}");
+                assert!(r.right() <= name.left() + 0.5, "{what}: «{label}» {r:?} is not at the end of the name {name:?}");
+                assert!(icons[i + 1..].iter().all(|o| !r.shrink(0.5).intersects(o.2)), "{what}: «{label}» covers another icon");
+            }
+        };
+        crate::mobile::FORCE_TOUCH.set(true);
+        let (mut card, mut inside) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let nodes = crate::media_cards::probe::bounds(egui::vec2(260., 200.), |ui| {
+            card = ui.with_layout(crate::dir::col(), |ui| { crate::media_cards::file_card(ui, Some(5 << 20), name, None, None, true, &tokens); ui.min_rect() }).inner;
+            inside = ui.max_rect();
+        });
+        crate::mobile::FORCE_TOUCH.set(false);
+        check("card, 260 pt", &nodes, card.intersect(inside));
+        for (width, touch, outgoing) in [(436., true, false), (436., true, true), (1280., false, false), (1280., false, true)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let draw = |acts: &mut super::Acts, save: &mut bool, ui: &mut egui::Ui| {
+                let mut e = super::test_media("$f", File, "File", Some(1 << 20));
+                (e.attachment_name, e.outgoing) = (Some(name.into()), outgoing);
+                acts.saved.insert(matrix_domain::EventId::new("$f"));
+                let (pictures, avatars) = (super::Pictures::default(), Default::default());
+                ui.with_layout(crate::dir::col(), |ui| { *save |= super::row(ui, &e, &pictures, &avatars, acts, None, (false, false), false, None, &[], &[], &tokens).1; });
+            };
+            let what = format!("row, {width} pt, outgoing={outgoing}");
+            let nodes = crate::media_cards::probe::bounds(egui::vec2(width, 300.), |ui| draw(&mut super::Acts::default(), &mut false, ui));
+            check(&what, &nodes, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.)));
+            for (label, index) in labels.into_iter().zip(0..) {
+                let (mut acts, mut save) = (super::Acts::default(), false);
+                crate::media_cards::probe::press(egui::vec2(width, 300.), Some(label), |ui| draw(&mut acts, &mut save, ui));
+                assert_eq!([acts.open_file.is_some(), save, acts.reveal_file.is_some()], [index == 0, index == 1, index == 2], "{what}: pressing «{label}»");
+            }
+            crate::mobile::FORCE_TOUCH.set(false);
+        }
+    }
+
+    #[test]
     fn a_picture_row_is_not_given_the_file_card_icons() {
         use matrix_engine::history::MediaKind::Image;
         let e = super::test_media("$p", Image, "Image", Some(1 << 20));

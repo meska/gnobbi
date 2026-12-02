@@ -382,9 +382,11 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
         ui.spacing_mut().item_spacing.x = 10.;
         let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
         file_glyph(ui, glyph, name, t);
-        ui.vertical(|ui| {
-            // The text takes what the icons leave: a long name is cut before them, and they sit at the end of the card.
-            ui.set_width((ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.));
+        // The text takes what the icons leave: a long name is cut before them, and they sit at the end of the card. An exact width in
+        // the reading direction: a `ui.vertical` is left-aligned and in a right-to-left row would push the icons out of the card.
+        let width = (ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.);
+        ui.allocate_ui_with_layout(vec2(width, 0.), crate::dir::col(), |ui| {
+            ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 2.;
             ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(name)).strong()).truncate());
             match transfer {
@@ -454,6 +456,25 @@ pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &Des
 #[cfg(test)]
 pub mod probe {
     use super::*;
+
+    /// `(is a button, name, rect)` of every named node of a screen of `size`, as the screen reader sees it.
+    pub fn bounds(size: Vec2, mut draw: impl FnMut(&mut egui::Ui)) -> Vec<(bool, String, Rect)> {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut out = None;
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)), ..Default::default() };
+            let mut frame = ctx.run_ui(raw, |ui| draw(ui));
+            frame.textures_delta.clear();
+            out = Some(frame);
+        }
+        let nodes = out.unwrap().platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+        nodes.filter_map(|(_, n)| {
+            let b = n.bounds()?;
+            Some((n.role() == egui::accesskit::Role::Button, n.label().or(n.value())?.to_owned(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))))
+        }).collect()
+    }
 
     /// `(names of the buttons, texts that appear while the pointer rests on the pressed one, i.e. its tooltip)`. `press` is the screen-reader name of the
     /// button to press; `draw` is called once per frame and keeps what the screen reports.
