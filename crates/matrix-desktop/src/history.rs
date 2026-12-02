@@ -376,9 +376,11 @@ impl DemoHistory {
                     || row.location != event.location
                     || row.media != event.media
                     || row.redacted != event.redacted
+                    || row.reply_to != event.reply_to
                     || row.reactions != event.reactions)
             {
                 row.reactions.clone_from(&event.reactions);
+                row.reply_to.clone_from(&event.reply_to);
                 row.media.clone_from(&event.media);
                 row.poll.clone_from(&event.poll);
                 row.location = event.location;
