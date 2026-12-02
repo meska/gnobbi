@@ -12,6 +12,8 @@ pub enum Scrub { Start, Move, End, Click }
 #[derive(Default)]
 pub struct Acts {
     pub vote: Option<(matrix_domain::EventId, usize)>,
+    /// «See votes»: the poll whose voters to show.
+    pub votes: Option<matrix_domain::EventId>,
     /// The play/pause button of a voice note was pressed.
     pub play: Option<matrix_domain::EventId>,
     /// The waveform of a voice note was clicked or dragged: (note, 0..=1 along the bars, phase).
@@ -735,8 +737,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 } else if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
                     && !e.redacted
                 {
-                    if let Some(ix) = crate::poll::bubble(ui, poll, t) {
-                        acts.vote = Some((id.clone(), ix));
+                    match crate::poll::bubble(ui, poll, t) {
+                        Some(crate::poll::Click::Vote(ix)) => acts.vote = Some((id.clone(), ix)),
+                        Some(crate::poll::Click::Votes) => acts.votes = Some(id.clone()),
+                        None => {}
                     }
                 } else if e.redacted {
                     ui.label(RichText::new(i18n::t("Message deleted")).italics().color(rgb(t.secondary)));

@@ -641,6 +641,11 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Anonymous poll	Sondage anonyme
 	Closed	Clos
 @plural	{n} vote	{n} vote|{n} votes
+	Poll results	Résultats du sondage
+	No votes	Aucun vote
+	Show less	Afficher moins
+@plural	Show {n} more	Afficher plus ({n})|Afficher plus ({n})
+	See votes ({n})	Voir les votes ({n})
 	Generate gnome	Générer un gnome
 	Generate female gnome	Générer une gnome
 	Update	Mettre à jour

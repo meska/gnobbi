@@ -727,6 +727,11 @@ menu	Bring All to Front	全部置于前面
 	Anonymous poll	匿名投票
 	Closed	已结束
 @plural	{n} vote	{n} 票
+	Poll results	投票结果
+	No votes	暂无投票
+	Show less	收起
+@plural	Show {n} more	显示更多 ({n})
+	See votes ({n})	查看投票 ({n})
 	Generate gnome	生成地精
 	Generate female gnome	生成女地精
 # forward_picker

@@ -727,6 +727,11 @@ menu	Bring All to Front	Всички най-отпред
 	Anonymous poll	Анонимна анкета
 	Closed	Затворена
 @plural	{n} vote	{n} глас|{n} гласа
+	Poll results	Резултати от анкетата
+	No votes	Няма гласове
+	Show less	Покажи по-малко
+@plural	Show {n} more	Покажи още ({n})|Покажи още ({n})
+	See votes ({n})	Виж гласовете ({n})
 	Generate gnome	Генерирай гном
 	Generate female gnome	Генерирай гномка
 # forward_picker

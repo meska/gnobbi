@@ -641,6 +641,11 @@ menu	Bring All to Front	すべてを手前に移動
 	Anonymous poll	匿名投票
 	Closed	終了
 @plural	{n} vote	{n}票
+	Poll results	アンケート結果
+	No votes	投票なし
+	Show less	表示を減らす
+@plural	Show {n} more	さらに表示 ({n})
+	See votes ({n})	投票を見る ({n})
 	Generate gnome	ノームを生成
 	Generate female gnome	ノーム（女）を生成
 # forward_picker

@@ -641,6 +641,11 @@ menu	Bring All to Front	Všechna okna do popředí
 	Anonymous poll	Anonymní anketa
 	Closed	Ukončena
 @plural	{n} vote	{n} hlas|{n} hlasy|{n} hlasů
+	Poll results	Výsledky ankety
+	No votes	Žádné hlasy
+	Show less	Zobrazit méně
+@plural	Show {n} more	Zobrazit další ({n})|Zobrazit další ({n})|Zobrazit další ({n})
+	See votes ({n})	Zobrazit hlasy ({n})
 	Generate gnome	Vytvořit skřítka
 	Generate female gnome	Vytvořit skřítku
 # forward_picker

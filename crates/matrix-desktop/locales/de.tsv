@@ -726,6 +726,11 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Anonymous poll	Anonyme Umfrage
 	Closed	Beendet
 @plural	{n} vote	{n} Stimme|{n} Stimmen
+	Poll results	Umfrageergebnisse
+	No votes	Keine Stimmen
+	Show less	Weniger anzeigen
+@plural	Show {n} more	Mehr anzeigen ({n})|Mehr anzeigen ({n})
+	See votes ({n})	Stimmen ansehen ({n})
 	Generate gnome	Gnom erzeugen
 	Generate female gnome	Gnomin erzeugen
 	Update	Aktualisieren

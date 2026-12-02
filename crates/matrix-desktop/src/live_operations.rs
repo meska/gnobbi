@@ -345,6 +345,7 @@ impl LiveOperations {
             | OperationResult::RoomVersionAdvice { .. }
             | OperationResult::RoomUpgraded { .. }
             | OperationResult::MemberRights { .. }
+            | OperationResult::PollVotes { .. }
             | OperationResult::Moderated { .. }
             | OperationResult::Thread { .. }
             | OperationResult::ThreadRead { .. }

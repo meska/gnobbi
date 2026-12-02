@@ -727,6 +727,11 @@ menu	Bring All to Front	Lägg alla överst
 	Anonymous poll	Anonym omröstning
 	Closed	Avslutad
 @plural	{n} vote	{n} röst|{n} röster
+	Poll results	Omröstningsresultat
+	No votes	Inga röster
+	Show less	Visa färre
+@plural	Show {n} more	Visa fler ({n})|Visa fler ({n})
+	See votes ({n})	Visa rösterna ({n})
 	Generate gnome	Skapa tomte
 	Generate female gnome	Skapa tomtekvinna
 # forward_picker

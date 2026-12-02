@@ -642,6 +642,11 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Anonymous poll	Névtelen szavazás
 	Closed	Lezárva
 @plural	{n} vote	{n} szavazat|{n} szavazat
+	Poll results	A szavazás eredménye
+	No votes	Nincs szavazat
+	Show less	Kevesebb megjelenítése
+@plural	Show {n} more	Továbbiak megjelenítése ({n})|Továbbiak megjelenítése ({n})
+	See votes ({n})	Szavazatok megtekintése ({n})
 	Generate gnome	Manó készítése
 	Generate female gnome	Mannó készítése
 # forward_picker

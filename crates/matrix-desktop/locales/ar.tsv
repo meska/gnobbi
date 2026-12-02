@@ -642,6 +642,11 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Anonymous poll	استطلاع مجهول
 	Closed	مغلق
 @plural	{n} vote	{n} صوت|{n} صوت|{n} صوتان|{n} أصوات|{n} صوتًا|{n} صوت
+	Poll results	نتائج الاستطلاع
+	No votes	لا أصوات
+	Show less	عرض أقل
+@plural	Show {n} more	عرض المزيد ({n})|عرض المزيد ({n})|عرض المزيد ({n})|عرض المزيد ({n})|عرض المزيد ({n})|عرض المزيد ({n})
+	See votes ({n})	عرض الأصوات ({n})
 	Generate gnome	إنشاء قزم
 	Generate female gnome	إنشاء قزمة
 # forward_picker

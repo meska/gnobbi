@@ -249,20 +249,7 @@ fn voter(ui: &mut egui::Ui, option: &str, v: &PollVoter, row_h: f32, avatars: &c
     crate::touch_list::tapped(&resp)
 }
 
-/// Debug builds, GNOBBI_EGUI_VIEW=poll-votes[-long|-open|-multi|-anon|-empty]: the screen alone with a made-up poll,
-/// for screenshots without an account. «Show more» answers taps.
-#[cfg(debug_assertions)]
-pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
-    thread_local!(static DEMO: std::cell::RefCell<Option<(PollVotesViewModel, Vec<String>)>> = const { std::cell::RefCell::new(None) });
-    let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
-    let Some(state) = view.strip_prefix("poll-votes") else { return };
-    DEMO.with_borrow_mut(|d| {
-        let (vm, unfolded) = d.get_or_insert_with(|| fixture(state.trim_start_matches('-')));
-        show(ctx, vm, unfolded, &Default::default(), t);
-    });
-}
-
-#[cfg(any(debug_assertions, test))]
+#[cfg(test)]
 fn fixture(state: &str) -> (PollVotesViewModel, Vec<String>) {
     const NAMES: [&str; 14] = ["Anna Rossi", "Luca Bianchi", "", "Maria Antonietta Degli Esposti Castiglioni", "Paolo Verdi", "Giulia", "Elena Ferri", "Marco", "Nonna Pina", "Sara Colombo", "Davide Greco", "Chiara", "Franco Moretti", "Ilaria Conti"];
     let voter = |i: usize| PollVoter {

@@ -469,6 +469,9 @@ pub enum OperationCommand {
     RecommendedRoomVersion,
     /// Upgrade the room to the recommended version; answered with `OperationResult::RoomUpgraded` (the new room).
     UpgradeRoom { scope: RoomScope },
+    /// Who voted what in the poll started by `event_id`; answered with `OperationResult::PollVotes`.
+    #[cfg(feature = "sdk")]
+    PollVotes { scope: RoomScope, event_id: String },
     /// What the current user may do to `user_id` in this room (moderation entries of the profile).
     MemberRights { scope: RoomScope, user_id: String },
     /// A moderation action on `user_id` in a room or space; answered with `OperationResult::Moderated`.
@@ -614,6 +617,13 @@ pub enum OperationResult {
     /// `Ok(false)`: the report went out but the sender could not be ignored.
     Reported {
         result: Result<bool, OperationError>,
+    },
+    /// `None`: the room or the poll is not there (any more).
+    #[cfg(feature = "sdk")]
+    PollVotes {
+        scope: RoomScope,
+        event_id: String,
+        votes: Option<crate::poll_votes::PollVotesViewModel>,
     },
     MemberRights {
         scope: RoomScope,

@@ -728,6 +728,11 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Anonymous poll	Bình chọn ẩn danh
 	Closed	Đã đóng
 @plural	{n} vote	{n} phiếu|{n} phiếu
+	Poll results	Kết quả bình chọn
+	No votes	Chưa có phiếu
+	Show less	Thu gọn
+@plural	Show {n} more	Xem thêm ({n})|Xem thêm ({n})
+	See votes ({n})	Xem phiếu bầu ({n})
 	Generate gnome	Tạo chú lùn
 	Generate female gnome	Tạo cô lùn
 # forward_picker

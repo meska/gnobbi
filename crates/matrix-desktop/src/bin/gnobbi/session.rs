@@ -192,6 +192,15 @@ pub struct Upload {
     pub room: Option<matrix_domain::RoomScope>,
 }
 
+/// The «Poll results» screen: the poll, its voters once the engine has answered, the options with a long list unfolded.
+pub struct PollVotesScreen {
+    pub event: EventId,
+    pub votes: Option<matrix_engine::poll_votes::PollVotesViewModel>,
+    pub unfolded: Vec<String>,
+    /// The poll as the timeline showed it when the voters were last asked for.
+    seen: Option<matrix_domain::Poll>,
+}
+
 pub struct Session {
     pub form: SignInForm,
     reconnecting: bool,
@@ -331,6 +340,8 @@ pub struct Session {
     /// Name the alerts carry as title (the account's own name once known).
     pub account_name: String,
     pub poll_open: bool,
+    /// The «Poll results» screen of one poll.
+    pub poll_votes: Option<PollVotesScreen>,
     pub thread: Option<ThreadState>,
     pub verification: Option<matrix_desktop::DeviceVerification>,
     ver_route: Option<(matrix_engine::Sender<matrix_engine::verification::VerificationCommand>, Receiver<matrix_engine::verification::VerificationEvent>)>,
@@ -598,6 +609,7 @@ impl Session {
             _notify_worker: notify_worker,
             account_name: String::new(),
             poll_open: false,
+            poll_votes: None,
             thread: None,
             verification: None,
             ver_route,
@@ -899,6 +911,7 @@ impl Session {
         changed |= self.drive_media(ctx);
         changed |= self.drive_stickers();
         changed |= self.drive_avatars(ctx);
+        self.refresh_poll_votes();
         changed
     }
 
@@ -1037,6 +1050,7 @@ impl Session {
         wanted.extend(self.sidebar.selected().into_iter().flat_map(|r| &r.info.public_read_receipts).flat_map(|r| &r.users).filter_map(|u| u.avatar.clone()));
         wanted.extend(self.verification.as_ref().and_then(|v| v.profile_avatar()).map(str::to_owned));
         wanted.extend(crate::stickers::urls(&self.stickers).map(str::to_owned));
+        wanted.extend(self.poll_votes.iter().filter_map(|s| s.votes.as_ref()).flat_map(|v| &v.options).flat_map(|o| &o.voters).filter_map(|v| v.avatar_url.as_ref()).map(|m| m.to_string()));
         if let (Some(_), matrix_engine::search::SearchState::Results { hits, .. }) = (&self.explore, &self.public_rooms) { wanted.extend(hits.iter().filter_map(|h| h.avatar_url.clone())); }
         for mxc in wanted {
             if budget > 0 && self.avatar_wanted(&mxc) {
@@ -2169,6 +2183,14 @@ impl Session {
             }
             return changed;
         }
+        if let OperationResult::PollVotes { event_id, votes, .. } = result {
+            let Some(screen) = self.poll_votes.as_mut().filter(|s| s.event.as_str() == event_id) else { return false };
+            match votes {
+                Some(v) => screen.votes = Some(v),
+                None => self.poll_votes = None, // the poll is not there any more
+            }
+            return true;
+        }
         if let OperationResult::PresenceRead { user, presence } = &result {
             self.presence.insert(user.clone(), (std::time::Instant::now(), *presence));
             return true;
@@ -2480,6 +2502,28 @@ impl Session {
             let body = if i == last { std::mem::take(&mut body) } else { String::new() };
             self.op_queue.push(OperationCommand::ThreadSend { scope: scope.clone(), root: th.root.clone(), reply_to: reply_to.clone(), body, attachment });
         }
+    }
+
+    /// Opens «Poll results» for the poll started by `target`; the screen appears when the engine answers.
+    pub fn open_poll_votes(&mut self, target: EventId) {
+        let Some(scope) = self.draft_scope.clone() else { return };
+        let seen = self.poll_of(&target);
+        self.op_queue.push(OperationCommand::PollVotes { scope, event_id: target.as_str().to_owned() });
+        self.poll_votes = Some(PollVotesScreen { event: target, votes: None, unfolded: Vec::new(), seen });
+    }
+
+    fn poll_of(&self, target: &EventId) -> Option<matrix_domain::Poll> {
+        self.messages.as_ref()?.events().iter().find(|e| e.id.id == TimelineId::Server(target.clone())).and_then(|e| e.poll.clone())
+    }
+
+    /// The poll under an open screen changed in the timeline (a vote came, it ended): asks for the voters again.
+    fn refresh_poll_votes(&mut self) {
+        let Some(screen) = &self.poll_votes else { return };
+        let now = self.poll_of(&screen.event);
+        if now == screen.seen { return; }
+        let (Some(scope), Some(screen)) = (self.draft_scope.clone(), &mut self.poll_votes) else { return };
+        screen.seen = now;
+        self.op_queue.push(OperationCommand::PollVotes { scope, event_id: screen.event.as_str().to_owned() });
     }
 
     /// Votes for option `ix` of the poll started by `target` (the engine replaces own votes; the same option again withdraws).

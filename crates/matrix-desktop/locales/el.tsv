@@ -727,6 +727,11 @@ menu	Bring All to Front	Όλα μπροστά
 	Anonymous poll	Ανώνυμη δημοσκόπηση
 	Closed	Έκλεισε
 @plural	{n} vote	{n} ψήφος|{n} ψήφοι
+	Poll results	Αποτελέσματα δημοσκόπησης
+	No votes	Καμία ψήφος
+	Show less	Εμφάνιση λιγότερων
+@plural	Show {n} more	Εμφάνιση περισσότερων ({n})|Εμφάνιση περισσότερων ({n})
+	See votes ({n})	Προβολή ψήφων ({n})
 	Generate gnome	Δημιουργία νάνου
 	Generate female gnome	Δημιουργία νάνας
 # forward_picker

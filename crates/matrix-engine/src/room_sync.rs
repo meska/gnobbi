@@ -772,6 +772,10 @@ impl RoomListWorker {
                                     let result = crate::operations::upgrade_room(&operation_client, account, &scope).await;
                                     OperationResult::RoomUpgraded { result }
                                 }
+                                OperationCommand::PollVotes { scope, event_id } => {
+                                    let votes = crate::poll_votes::poll_votes_in(&operation_client, &operation_timelines, account, &scope, &event_id).await;
+                                    OperationResult::PollVotes { scope, event_id, votes }
+                                }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
                                         &operation_client,

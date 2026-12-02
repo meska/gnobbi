@@ -727,6 +727,11 @@ menu	Bring All to Front	Усі вікна на передній план
 	Anonymous poll	Анонімне опитування
 	Closed	Закрито
 @plural	{n} vote	{n} голос|{n} голоси|{n} голосів
+	Poll results	Результати опитування
+	No votes	Немає голосів
+	Show less	Показати менше
+@plural	Show {n} more	Показати ще ({n})|Показати ще ({n})|Показати ще ({n})
+	See votes ({n})	Переглянути голоси ({n})
 	Generate gnome	Створити гнома
 	Generate female gnome	Створити гномиху
 # forward_picker

@@ -641,6 +641,11 @@ menu	Bring All to Front	Traer todo al frente
 	Anonymous poll	Encuesta anónima
 	Closed	Cerrada
 @plural	{n} vote	{n} voto|{n} votos
+	Poll results	Resultados de la encuesta
+	No votes	Sin votos
+	Show less	Mostrar menos
+@plural	Show {n} more	Mostrar más ({n})|Mostrar más ({n})
+	See votes ({n})	Ver los votos ({n})
 	Generate gnome	Generar gnomo
 	Generate female gnome	Generar gnoma
 	Update	Actualizar

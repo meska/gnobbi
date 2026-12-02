@@ -642,6 +642,11 @@ menu	Bring All to Front	העברת הכול לחזית
 	Anonymous poll	סקר אנונימי
 	Closed	סגור
 @plural	{n} vote	{n} קול|{n} קולות|{n} קולות
+	Poll results	תוצאות הסקר
+	No votes	אין קולות
+	Show less	הצג פחות
+@plural	Show {n} more	הצג עוד ({n})|הצג עוד ({n})|הצג עוד ({n})
+	See votes ({n})	הצג קולות ({n})
 	Generate gnome	צור גמד
 	Generate female gnome	צור גמדה
 # forward_picker

@@ -642,6 +642,11 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Anonymous poll	Enquete anônima
 	Closed	Encerrada
 @plural	{n} vote	{n} voto|{n} votos
+	Poll results	Resultados da enquete
+	No votes	Sem votos
+	Show less	Mostrar menos
+@plural	Show {n} more	Mostrar mais ({n})|Mostrar mais ({n})
+	See votes ({n})	Ver votos ({n})
 	Generate gnome	Gerar gnomo
 	Generate female gnome	Gerar gnoma
 # forward_picker

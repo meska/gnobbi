@@ -126,6 +126,22 @@ pub async fn poll_votes(room: &matrix_sdk::Room, timeline: &Timeline, event_id: 
     Some(view_model(room, &state.results()).await)
 }
 
+/// `poll_votes` for the room of `scope` (a joined room of this account) and the event id as the UI holds it.
+pub(crate) async fn poll_votes_in(
+    client: &matrix_sdk::Client,
+    timelines: &crate::room_sync::Timelines,
+    account: matrix_domain::AccountId,
+    scope: &matrix_domain::RoomScope,
+    event_id: &str,
+) -> Option<PollVotesViewModel> {
+    if scope.account_id != account {
+        return None;
+    }
+    let room = client.get_room(matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok()?.as_ref())?;
+    let timeline = timelines.get(&room).await.ok()?;
+    poll_votes(&room, &timeline, &EventId::parse(event_id).ok()?).await
+}
+
 /// New view-model each time the votes of the poll change (the SDK timeline re-aggregates on every
 /// `m.poll.response`, edit and end). Ends when the timeline is dropped.
 pub async fn poll_votes_updates(

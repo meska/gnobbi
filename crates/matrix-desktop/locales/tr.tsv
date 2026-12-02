@@ -642,6 +642,11 @@ menu	Bring All to Front	Tümünü öne getir
 	Anonymous poll	Anonim anket
 	Closed	Kapandı
 @plural	{n} vote	{n} oy|{n} oy
+	Poll results	Anket sonuçları
+	No votes	Oy yok
+	Show less	Daha az göster
+@plural	Show {n} more	Daha fazla göster ({n})|Daha fazla göster ({n})
+	See votes ({n})	Oyları gör ({n})
 	Generate gnome	Cüce oluştur
 	Generate female gnome	Dişi cüce oluştur
 # forward_picker

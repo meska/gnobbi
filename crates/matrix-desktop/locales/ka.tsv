@@ -727,6 +727,11 @@ menu	Bring All to Front	ყველა წინ
 	Anonymous poll	ანონიმური გამოკითხვა
 	Closed	დახურულია
 @plural	{n} vote	{n} ხმა|{n} ხმა
+	Poll results	გამოკითხვის შედეგები
+	No votes	ხმები არ არის
+	Show less	ნაკლების ჩვენება
+@plural	Show {n} more	მეტის ჩვენება ({n})|მეტის ჩვენება ({n})
+	See votes ({n})	ხმების ნახვა ({n})
 	Generate gnome	გნომის გენერაცია
 	Generate female gnome	გნომის (მდედრ.) გენერაცია
 # forward_picker

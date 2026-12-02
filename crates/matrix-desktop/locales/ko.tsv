@@ -642,6 +642,11 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Anonymous poll	익명 투표
 	Closed	종료됨
 @plural	{n} vote	{n}표
+	Poll results	투표 결과
+	No votes	투표 없음
+	Show less	간단히 보기
+@plural	Show {n} more	더 보기 ({n})
+	See votes ({n})	투표 보기 ({n})
 	Generate gnome	노움 생성
 	Generate female gnome	노움(여) 생성
 # forward_picker

@@ -58,8 +58,6 @@ mod place;
 mod live_location;
 mod tiles;
 mod poll;
-// No caller outside the debug view until the engine wiring lands.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
 mod poll_votes;
 mod rail;
 #[cfg(test)]
@@ -826,7 +824,7 @@ impl eframe::App for App {
                     }
                 }
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                    && !session.new_open && session.explore.is_none() && !session.poll_open && session.edit.is_none()
+                    && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && session.edit.is_none()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
                     if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about) = (false, false, false, false, false, false); }
@@ -843,7 +841,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -977,8 +975,6 @@ impl eframe::App for App {
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
-        #[cfg(debug_assertions)]
-        poll_votes::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         composer::demo(&ctx, chat_background(&t), bar(&t), &t);
         #[cfg(debug_assertions)]
@@ -1595,6 +1591,7 @@ impl App {
         // Back closes what is on top first: the viewer, then (below) the message menu, the panel, the chat.
         let key = mobile::back_key(&ctx);
         if key && self.session.as_mut().is_some_and(|s| s.close_viewer()) { return None; }
+        if key && self.session.as_mut().is_some_and(|s| s.poll_votes.take().is_some()) { return None; }
         let drag = if !(single && !self.list_open && !self.rail.any_drawer()) { None } else if key {
             let menu = self.session.as_ref().is_some_and(|s| s.lift.is_some());
             if !menu && composer::dismiss_phone_panel(&ctx) { None } else { Some(mobile::BackDrag::Released(true)) }
@@ -2187,7 +2184,7 @@ impl App {
                     Some(lift) => {
                         lift.rect = acts.lift_rect.unwrap_or(lift.rect);
                         lift.view = acts.view.unwrap_or(lift.view);
-                        (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None);
+                        (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
                         acts.react = Default::default();
                         (None, None, None)
                     }
@@ -2225,6 +2222,7 @@ impl App {
                 if let Some((id, ix)) = acts.vote {
                     s.vote(id, ix);
                 }
+                if let Some(id) = acts.votes.take() { s.open_poll_votes(id); }
                 s.reaction_acts(std::mem::take(&mut acts.react), ui.ctx(), t);
                 if acts.open_link.is_some() {
                     self.pending_web = acts.open_link;
@@ -2335,6 +2333,20 @@ impl App {
             && s.poll_open
         {
             poll::show(ui.ctx(), s, &mut self.poll_form, t);
+        }
+        if let Some(s) = &mut self.session
+            && let Some(screen) = &mut s.poll_votes
+            && let Some(vm) = &screen.votes
+        {
+            match poll_votes::show(ui.ctx(), vm, &mut screen.unfolded, &s.avatars, t) {
+                Some(poll_votes::Action::Close) => s.poll_votes = None,
+                Some(poll_votes::Action::Voter { option, voter }) => {
+                    let user = vm.options[option].voters[voter].user_id.to_string();
+                    s.poll_votes = None;
+                    s.open_profile_from_chat(user);
+                }
+                None => {}
+            }
         }
         if let Some(s) = &mut self.session
             && let Some(url) = location::show(ui.ctx(), s, t)

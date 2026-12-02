@@ -12,9 +12,18 @@ const GAP: f32 = 8.;
 const BAR_H: f32 = 4.;
 
 /// The poll inside a bubble, as wide as the bubble: header, question, one row per option, footer.
-/// Returns the index of the option clicked in this frame.
-pub fn bubble(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> Option<usize> {
-    draw(ui, poll, t).0
+/// What was clicked in this frame.
+pub enum Click { Vote(usize), Votes }
+
+pub fn bubble(ui: &mut egui::Ui, poll: &Poll, t: &DesignTokens) -> Option<Click> {
+    let vote = draw(ui, poll, t).0.map(Click::Vote);
+    // Who voted what: only where the counts are shown, and only when someone voted.
+    if poll.results_visible() && poll.voters > 0 {
+        let label = i18n::t("See votes ({n})").replace("{n}", &poll.voters.to_string());
+        let button = egui::Button::new(RichText::new(label).color(rgb(t.accent))).frame(false).min_size(Vec2::new(0., crate::metrics::button()));
+        if crate::metrics::clickable(ui.add(button)).clicked() { return Some(Click::Votes); }
+    }
+    vote
 }
 
 /// `bubble` plus the rectangle of every option row (for the layout test).
@@ -232,6 +241,34 @@ mod tests {
         assert_eq!(click(&ctx, &poll(false, false), at), Some(1));
         assert_eq!(click(&ctx, &poll(true, false), at), Some(1), "the vote can be changed");
         assert_eq!(click(&ctx, &poll(false, true), at), None, "a closed poll takes no vote");
+    }
+
+    /// One frame of the whole `bubble` (button included): its answer and the bottom of what it drew.
+    fn bubble_frame(ctx: &egui::Context, poll: &Poll, events: Vec<egui::Event>) -> (Option<Click>, f32) {
+        let (mut got, mut bottom) = (None, 0.);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400., 600.))), events, ..Default::default() };
+        ctx.run_ui(input, |ui| { ui.set_width(280.); got = bubble(ui, poll, &matrix_desktop::LIGHT); bottom = ui.min_rect().bottom(); }).textures_delta.clear();
+        (got, bottom)
+    }
+
+    #[test]
+    fn see_votes_is_there_when_the_counts_are_shown_and_someone_voted() {
+        let ctx = crate::icons::test_context();
+        let mut seen = |poll: &Poll| {
+            let at = egui::pos2(20., bubble_frame(&ctx, poll, vec![]).1 - 10.);
+            let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let mut got = None;
+            for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)]] { got = bubble_frame(&ctx, poll, events).0.or(got); }
+            matches!(got, Some(Click::Votes))
+        };
+        assert!(seen(&poll(true, false)));
+        assert!(seen(&poll(false, true)), "a closed poll too");
+        let mut hidden = poll(false, false);
+        hidden.disclosed = false;
+        assert!(!seen(&hidden), "the counts of an anonymous open poll are hidden: so are the voters");
+        let mut nobody = poll(false, false);
+        nobody.voters = 0;
+        assert!(!seen(&nobody));
     }
 
     #[test]
