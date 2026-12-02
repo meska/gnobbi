@@ -519,13 +519,7 @@ impl DeviceVerification {
             && !self.deciding
             && (self.failed
                 || self.snapshot.as_ref().is_none_or(|s| {
-                    matches!(
-                        s.state,
-                        VerificationState::Verified
-                            | VerificationState::Cancelled
-                            | VerificationState::Mismatched
-                            | VerificationState::Failed
-                    )
+                    s.state.is_final()
                 }))
     }
     pub fn begin(&mut self, index: usize) -> bool {
@@ -821,7 +815,7 @@ impl DeviceVerification {
             Verified => view(t("Verification"), PopupBody::Outcome(t("Verified")), vec![Ok]),
             Cancelled => view(t("Verification"), PopupBody::Outcome(t("Verification cancelled")), vec![Ok]),
             Mismatched => view(t("Verification"), PopupBody::Outcome(t("The emoji don't match")), vec![Ok]),
-            Failed => view(t("Verification"), PopupBody::Outcome(t("Verification failed")), vec![Ok]),
+            Failed | TargetGone => view(t("Verification"), PopupBody::Outcome(t("Verification failed")), vec![Ok]),
             _ => view(t("Verification"), PopupBody::Waiting, vec![Cancel]),
         }
     }
@@ -954,10 +948,7 @@ impl DeviceVerification {
 }
 
 fn is_final(state: VerificationState) -> bool {
-    matches!(
-        state,
-        VerificationState::Verified | VerificationState::Cancelled | VerificationState::Mismatched | VerificationState::Failed
-    )
+    state.is_final()
 }
 
 #[cfg(test)]
@@ -970,7 +961,7 @@ mod profile_tests {
         let mut v = DeviceVerification::new(account);
         let snapshot = |id: &str, state| VerificationSnapshot {
             account_id: account, user_id: "@a:x".into(), device_id: "DEV".into(),
-            flow_id: id.into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
+            flow_id: id.into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true, target: matrix_engine::verification::VerificationTargetInfo::AnyOf(vec![]),
         };
         v.apply(VerificationEvent::Snapshot(snapshot("first", VerificationState::Requested)));
         v.apply(VerificationEvent::Snapshot(snapshot("first", VerificationState::Cancelled)));
@@ -988,7 +979,7 @@ mod profile_tests {
         let mut v = DeviceVerification::new(account);
         let snap = |user: &str, state| VerificationSnapshot {
             account_id: account, user_id: user.into(), device_id: "DEV".into(),
-            flow_id: "same".into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
+            flow_id: "same".into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true, target: matrix_engine::verification::VerificationTargetInfo::AnyOf(vec![]),
         };
         v.apply(VerificationEvent::Snapshot(snap("@a:x", VerificationState::Requested)));
         v.apply(VerificationEvent::Snapshot(snap("@a:x", VerificationState::Cancelled)));

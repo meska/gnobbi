@@ -367,15 +367,16 @@ impl VerificationFlow {
             | VerificationRequestState::Ready { other_device_data, .. } => Some(other_device_data.device_id().to_owned()),
             _ => sas.as_ref().map(|sas| sas.other_device().device_id().to_owned()).or_else(|| qr.as_ref().map(|qr| qr.other_device().device_id().to_owned())),
         });
+        let devices = self.client.encryption().get_user_devices(&self.user_id).await.map_err(|_| VerificationError::Transport)?;
+        let own = self.client.device_id();
+        let known: Vec<_> = devices
+            .devices()
+            .filter(|d| Some(d.device_id()) != own)
+            .map(|d| (d.device_id().to_string(), d.display_name().map(str::to_owned)))
+            .collect();
+        let target = target_info(device_id.as_deref().map(|id| id.as_str()), &known);
         let device_verified = match &device_id {
-            Some(id) => self
-                .client
-                .encryption()
-                .get_device(&self.user_id, id)
-                .await
-                .map_err(|_| VerificationError::Transport)?
-                .ok_or(VerificationError::UnknownDevice)?
-                .is_verified(),
+            Some(id) => devices.get(id).is_some_and(|d| d.is_verified()),
             None => self
                 .client
                 .encryption()
@@ -388,7 +389,7 @@ impl VerificationFlow {
         let methods = self.request.their_supported_methods().unwrap_or_default();
         let mut sas_emoji = None;
         let mut shown_qr = None;
-        let state = if self.failed {
+        let mut state = if self.failed {
             VerificationState::Failed
         } else if let Some(qr) = qr {
             match qr.state() {
@@ -424,6 +425,9 @@ impl VerificationFlow {
                 _ => VerificationState::Waiting,
             }
         };
+        if target == VerificationTargetInfo::Gone && !state.is_final() {
+            state = VerificationState::TargetGone;
+        }
         Ok(VerificationSnapshot {
             account_id: self.account_id,
             user_id: self.user_id.to_string(),
@@ -435,6 +439,7 @@ impl VerificationFlow {
             qr: shown_qr,
             peer_scans: methods.contains(&VerificationMethod::QrCodeScanV1),
             peer_shows: methods.contains(&VerificationMethod::QrCodeShowV1),
+            target,
         })
     }
 }
@@ -533,7 +538,7 @@ pub(crate) async fn run_service(
                     VerificationCommand::Release { target } if target.account_id == account_id => {
                         if active.as_ref().is_some_and(|flow| target.user_id == flow.user_id.as_str() && target.flow_id == flow.request.flow_id()) {
                             if let Some(mut flow) = active.take()
-                                && flow.snapshot().await.is_ok_and(|s| !matches!(s.state, VerificationState::Verified | VerificationState::Cancelled | VerificationState::Mismatched | VerificationState::Failed))
+                                && flow.snapshot().await.is_ok_and(|s| !s.state.is_final())
                                 && let Err(error) = flow.perform(VerificationAction::Cancel).await {
                                 matrix_domain::qeprintln!("Failed to cancel a closed verification request: {error:?}");
                             }
@@ -891,6 +896,30 @@ mod rename_tests {
         assert_eq!((d("BLANK").last_seen_ts, d("BLANK").last_seen_ip, d("BLANK").display_name), (None, None, None));
         // Device unknown to the server list (devices() failed): still described, nothing invented.
         assert_eq!((d("NOMETA").last_seen_ts, d("NOMETA").last_seen_ip, d("NOMETA").display_name), (None, None, None));
+    }
+
+    #[test]
+    fn target_name_id_fallback_and_many() {
+        let k = |id: &str, n: Option<&str>| (id.to_owned(), n.map(str::to_owned));
+        let known = [k("A", Some(" Pixel 8 (Android) ")), k("B", None), k("C", Some("  "))];
+        let dev = |id| target_info(Some(id), &known);
+        let d = |l: &str, p| VerificationTargetInfo::Device(TargetDevice { label: l.into(), platform: p });
+        assert_eq!(dev("A"), d("Pixel 8 (Android)", DevicePlatform::Android));
+        assert_eq!(dev("B"), d("B", DevicePlatform::Unknown));
+        assert_eq!(dev("C"), d("C", DevicePlatform::Unknown));
+        assert_eq!(dev("GONE"), VerificationTargetInfo::Gone);
+        let VerificationTargetInfo::AnyOf(all) = target_info(None, &known) else { panic!() };
+        assert_eq!(all.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(), ["Pixel 8 (Android)", "B", "C"]);
+        assert_eq!(target_info(None, &[]), VerificationTargetInfo::AnyOf(vec![]));
+    }
+
+    #[test]
+    fn platform_from_name_guesses() {
+        use DevicePlatform::*;
+        for (n, p) in [("Gnobbi (iPhone)", Ios), ("iPad", Ios), ("Gnobbi Android", Android), ("Element Web: Firefox", Web), ("Gnobbi (macOS)", Desktop), ("Windows PC", Desktop), ("xyz", Unknown), ("", Unknown)] {
+            assert_eq!(platform_from_name(n), p, "{n}");
+        }
+        assert!(VerificationState::TargetGone.is_final() && !VerificationState::Ready.is_final());
     }
 }
 

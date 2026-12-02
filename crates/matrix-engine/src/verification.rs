@@ -81,6 +81,78 @@ pub enum VerificationState {
     Cancelled,
     Mismatched,
     Failed,
+    /// The device we asked is no longer known (signed out or deleted): nobody will answer.
+    TargetGone,
+}
+
+impl VerificationState {
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Verified | Self::Cancelled | Self::Mismatched | Self::Failed | Self::TargetGone)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevicePlatform {
+    Ios,
+    Android,
+    Web,
+    Desktop,
+    Unknown,
+}
+
+/// Best-effort guess from the free-text device name, only to pick an icon.
+pub fn platform_from_name(name: &str) -> DevicePlatform {
+    let n = name.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| n.contains(k));
+    if has(&["iphone", "ipad", "ios"]) {
+        DevicePlatform::Ios
+    } else if has(&["android"]) {
+        DevicePlatform::Android
+    } else if has(&["firefox", "chrome", "safari", "edge", "web", "browser"]) {
+        DevicePlatform::Web
+    } else if has(&["macos", "mac", "windows", "linux", "desktop", "ubuntu"]) {
+        DevicePlatform::Desktop
+    } else {
+        DevicePlatform::Unknown
+    }
+}
+
+/// Display name, or the device ID when the name is absent or blank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetDevice {
+    pub label: String,
+    pub platform: DevicePlatform,
+}
+
+impl TargetDevice {
+    pub fn new(device_id: &str, name: Option<&str>) -> Self {
+        match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => Self { label: n.to_owned(), platform: platform_from_name(n) },
+            None => Self { label: device_id.to_owned(), platform: DevicePlatform::Unknown },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerificationTargetInfo {
+    /// A specific device: «In attesa di <label>».
+    Device(TargetDevice),
+    /// Request to the whole identity: any of these (possibly empty → «un altro tuo dispositivo»).
+    AnyOf(Vec<TargetDevice>),
+    /// The requested device is no longer in the SDK's device list.
+    Gone,
+}
+
+/// `known` is (device_id, display_name) of the user's devices without this session.
+pub fn target_info(device_id: Option<&str>, known: &[(String, Option<String>)]) -> VerificationTargetInfo {
+    let dev = |(id, name): &(String, Option<String>)| TargetDevice::new(id, name.as_deref());
+    match device_id {
+        Some(id) => known
+            .iter()
+            .find(|(k, _)| k == id)
+            .map_or(VerificationTargetInfo::Gone, |d| VerificationTargetInfo::Device(dev(d))),
+        None => VerificationTargetInfo::AnyOf(known.iter().map(dev).collect()),
+    }
 }
 
 /// Identifiers and comparison values are private UI data, not diagnostics.
@@ -102,6 +174,8 @@ pub struct VerificationSnapshot {
     pub peer_scans: bool,
     /// The peer can show a code (`m.qr_code.show.v1`): «Scan the code» makes sense.
     pub peer_shows: bool,
+    /// Who the request is waiting for (name/ID, platform hint), for «In attesa di …».
+    pub target: VerificationTargetInfo,
 }
 
 /// Dark modules of a QR code, row by row (`width * width` entries); the UI adds the quiet zone.

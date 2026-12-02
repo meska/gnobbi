@@ -13,7 +13,7 @@ fn snapshot(state: State) -> VerificationSnapshot {
         flow_id: "flow-one".into(),
         state,
         device_verified: false,
-        sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
+        sas_emoji: None, qr: None, peer_scans: true, peer_shows: true, target: matrix_engine::verification::VerificationTargetInfo::AnyOf(vec![]),
     }
 }
 
