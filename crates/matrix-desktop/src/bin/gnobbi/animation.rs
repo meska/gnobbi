@@ -123,4 +123,91 @@ mod tests {
         assert_eq!(take_wanted(), None);
         clear();
     }
+
+    /// 40 MB of frames: three of them go over the 96 MiB cap.
+    fn big() -> Frames {
+        Frames { width: 1000, height: 1000, rgba: (0..10).map(|_| vec![0u8; 4_000_000]).collect(), delays_ms: vec![20; 10], scaled: false }
+    }
+
+    fn tex(ctx: &egui::Context) -> egui::TextureHandle {
+        ctx.load_texture("t", egui::ColorImage::example(), Default::default())
+    }
+
+    /// Still playing, or at least somebody asks for its frames again (either fix is fine).
+    fn alive(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle) -> bool {
+        step(ctx, key, tex, true) || take_wanted().as_deref() == Some(key)
+    }
+
+    // REGRESSION (animations freeze): the cache drops the oldest animation even while it is on screen, and never reloads it.
+    #[test]
+    fn visible_animation_survives_going_over_the_cache_cap() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("a".into(), big());
+        assert!(step(&ctx, "a", &t, true));
+        insert("b".into(), big());
+        insert("c".into(), big());
+        assert!(alive(&ctx, "a", &t), "a is painted with play=true but is frozen: evicted and never asked for again");
+        clear();
+    }
+
+    // Same, many cycles later: the frame shown still changes with time.
+    #[test]
+    fn frame_still_changes_after_many_cycles_and_eviction_pressure() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("a".into(), two_frames());
+        for k in 0..20 {
+            insert(format!("filler{k}"), big()); // keeps pushing the cache over the cap
+            assert!(alive(&ctx, "a", &t), "frozen after {k} fillers");
+        }
+        clear();
+    }
+
+    // Hover/touch must restart a stopped animation each time, not just the first time (`asked` is never cleared).
+    #[test]
+    fn hover_restarts_an_animation_stopped_again() {
+        clear();
+        hover("a");
+        assert_eq!(take_wanted().as_deref(), Some("a"));
+        insert("a".into(), big());
+        insert("b".into(), big());
+        insert("c".into(), big()); // "a" stopped again
+        hover("a");
+        assert_eq!(take_wanted().as_deref(), Some("a"), "second hover on a stopped animation does nothing");
+        clear();
+    }
+
+    // Guard (green today, must stay so): not playing (off screen, minimized) -> no repaint request at all.
+    #[test]
+    fn not_playing_asks_no_repaint() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("a".into(), two_frames());
+        for _ in 0..3 {
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear(); // the first passes ask for repaints of their own
+        }
+        let mut out = ctx.run_ui(Default::default(), |ui| assert!(!step(ui.ctx(), "a", &t, false)));
+        out.textures_delta.clear();
+        let d = out.viewport_output.values().next().unwrap().repaint_delay;
+        assert!(d > Duration::from_secs(1), "repaint requested while not playing: {d:?}");
+        clear();
+    }
+
+    // Guard: works without a fixed 100 ms tick (19e97ce3): the step itself asks for a repaint within the frame duration.
+    #[test]
+    fn playing_asks_repaint_within_the_frame_duration() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("a".into(), two_frames());
+        let mut out = ctx.run_ui(Default::default(), |ui| assert!(step(ui.ctx(), "a", &t, true)));
+        out.textures_delta.clear();
+        let d = out.viewport_output.values().next().unwrap().repaint_delay;
+        assert!(d <= Duration::from_millis(20), "repaint_delay={d:?}");
+        clear();
+    }
 }

@@ -188,4 +188,21 @@ mod tests {
         assert_eq!(frame_at(&d, 180 + 40), (1, 40));
         assert_eq!(frame_at(&[], 5).0, 0);
     }
+
+    // Guard: a GIF with loop count 1 (NETSCAPE) still repeats forever while visible.
+    #[test]
+    fn finite_loop_count_still_repeats_forever() {
+        let mut out = Vec::new();
+        {
+            let mut e = image::codecs::gif::GifEncoder::new(&mut out);
+            e.set_repeat(image::codecs::gif::Repeat::Finite(1)).unwrap();
+            for i in 0..3u8 {
+                e.encode_frame(image::Frame::from_parts(image::RgbaImage::from_pixel(4, 3, image::Rgba([i * 80, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(40, 1))).unwrap();
+            }
+        }
+        let f = decode(&out).unwrap();
+        assert!(out.windows(11).any(|w| w == b"NETSCAPE2.0"));
+        let total: u64 = f.delays_ms.iter().map(|d| u64::from(*d)).sum();
+        assert_eq!(frame_at(&f.delays_ms, 50 * total + 45).0, 1);
+    }
 }
