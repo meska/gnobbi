@@ -175,6 +175,8 @@ struct App {
     new_form: newchat::Form,
     device_fields: devices::Fields,
     password_fields: password::Fields,
+    /// A change was handed to the engine and the dialog has not failed: when it closes, the change went through.
+    password_sent: bool,
     account_form: accounts::Form,
     poll_form: poll::Form,
     confirm: Option<&'static str>,
@@ -272,7 +274,7 @@ impl App {
                 }
             }
         }
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
@@ -309,7 +311,7 @@ impl App {
     }
 
     fn reset_account_ui(&mut self) {
-        (self.new_form, self.device_fields, self.poll_form, self.confirm) = Default::default();
+        (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.poll_form, self.confirm) = Default::default();
         self.rail.settings = false;
         self.rail.accounts = false;
         self.rail.devices = false;
@@ -405,12 +407,38 @@ impl App {
 
     /// «Cambia password» over the settings; «‹» returns to the settings. What was typed is wiped as soon as the page goes.
     fn password_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
-        // PLACEHOLDER, to be wired to the engine: the state must come from `DeviceVerification::password_change()` (busy, error; Done when
-        // it closes after a try) and `out.submit` must call `submit_password_change` with the three fields. Until then the page
-        // only draws: always idle, the button does nothing.
-        let state = password::State::Idle;
+        let sent = &mut self.password_sent;
+        let verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
+        if let Some(v) = verification {
+            if !self.rail.password {
+                v.close_password_change();
+                *sent = false;
+            } else if v.password_change().is_none() && !*sent {
+                v.open_password_change();
+            }
+        }
+        let verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
+        let change = verification.as_ref().and_then(|v| v.password_change());
+        let error = change.and_then(|c| c.error);
+        if error.is_some() {
+            *sent = false;
+        }
+        let state = match change {
+            Some(c) if c.busy => password::State::Busy,
+            Some(_) => error.map_or(password::State::Idle, password::State::Failed),
+            None if *sent => password::State::Done,
+            None => password::State::Idle,
+        };
         let out = password::show(ctx, self.rail.panel, self.rail.password, &mut self.password_fields, state, t);
-        let _ = out.submit;
+        if out.submit && let Some(v) = self.session.as_mut().and_then(|s| s.verification.as_mut()) {
+            // Copies go to the engine; the fields stay for a retry after a local refusal and are wiped once it is accepted.
+            let z = |s: &str| zeroize::Zeroizing::new(s.to_owned());
+            let f = &self.password_fields;
+            if v.submit_password_change(z(&f.current), z(&f.new), z(&f.confirm)) {
+                *sent = true;
+                self.password_fields.wipe();
+            }
+        }
         if out.back {
             self.rail.set_settings(true);
         } else if out.closed {
@@ -501,7 +529,7 @@ impl App {
                 let p = self.parked.remove(0);
                 self.session = Some(p.session);
                 (self.root, self.recorded) = (p.root, p.recorded);
-                (self.new_form, self.device_fields, self.poll_form, self.confirm) = Default::default();
+                (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.poll_form, self.confirm) = Default::default();
                 self.rail.settings = false;
                 self.rail.devices = false;
                 self.rail.customize = false;
