@@ -189,6 +189,15 @@ pub fn tree(sidebar: &Sidebar, layout: &RailLayout, open: &HashSet<String>, all:
     walk.rows
 }
 
+/// The rail's rows for the sidebars of every running account, the shown one first. With `merged` (`unified_applies`) the spaces of
+/// all accounts are listed; otherwise the shown account's alone.
+// shortcut: not wired into `show` yet and ignores `merged`; the fix of «Lista unica» for spaces replaces the body and the call in `rail_panel`.
+#[allow(dead_code)]
+pub fn rows_for(sidebars: &[&Sidebar], merged: bool, layout: &RailLayout) -> Vec<Row> {
+    let _ = merged;
+    tree(sidebars[0], layout, &HashSet::new(), false, None)
+}
+
 /// The row and every row under it.
 fn subtree(rows: &[Row], at: usize) -> std::ops::Range<usize> {
     at..at + 1 + rows[at + 1..].iter().take_while(|r| r.depth > rows[at].depth).count()
@@ -821,6 +830,21 @@ mod tests {
 
     fn at(rows: &[Row], name: &str) -> usize {
         rows.iter().position(|r| r.name == name).unwrap()
+    }
+
+    /// «Lista unica» / «Mostra le stanze di tutti gli account»: the spaces of the rail follow `unified_applies`, on the phone (touch,
+    /// one column) as on the desktop. Today every layout draws the shown account's spaces only.
+    #[test]
+    fn spaces_of_every_account_show_when_the_list_is_unified_touch_and_desktop() {
+        let (shown, other) = (sidebar(&[("work", 0, Some(&[]))]), sidebar(&[("club", 0, Some(&[]))]));
+        let names = |merged| rows_for(&[&shown, &other], merged, &RailLayout::default()).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        for touch in [true, false] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let merged = matrix_desktop::unified_applies(true, false, false, 1, false);
+            assert_eq!(names(merged), ["work", "club"], "touch={touch}: unified on shows the spaces of both accounts");
+            assert_eq!(names(matrix_desktop::unified_applies(false, false, false, 1, false)), ["work"], "touch={touch}: unified off shows the shown account's only");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
