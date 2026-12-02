@@ -350,7 +350,8 @@ fn disposable_each_new_pack_has_its_own_plain_read_only_room_hidden_from_the_lis
         assert!(rooms.len() >= 2, "{listed}");
         let hidden = hidden_rooms(&client).await;
         let room = rooms.last().unwrap();
-        assert!(rooms.iter().all(|r| hidden.iter().any(|h| h.as_str() == r)), "{hidden:?}");
+        // Only the two rooms made here: earlier tests of the same process leave theirs in the list.
+        assert!(rooms[rooms.len() - 2..].iter().all(|r| hidden.iter().any(|h| h.as_str() == r)), "{hidden:?}");
         let (status, _) = room_request_status(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.encryption/"), serde_json::json!({})).await;
         assert_eq!(status, 404, "pack room must not be encrypted");
         let pack = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({})).await;
@@ -388,7 +389,13 @@ fn disposable_a_shared_pack_is_joinable_by_link_but_not_listed_and_unsharing_clo
         let shared = |client: &matrix_sdk::Client| { let (client, scope) = (client.clone(), scope.clone()); async move { packs(&client, account, &scope).await.unwrap().into_iter().find(|p| p.name == "Condiviso") } };
         // Nothing is asked: the pack stays closed and can be shared.
         assert_eq!((rule(&config).await.as_str(), shared(&client).await.map(|p| p.shared)), ("invite", Some(Some(false))));
+        // Not shared: a stranger reads neither the pack nor the members.
+        let read = |who: &'static str, path: &'static str| { let (config, room) = (config.clone(), room.clone()); async move { room_request_status(&config, who, reqwest::Method::GET, &format!("rooms/{room}/{path}"), serde_json::json!({})).await.0 } };
+        // Synapse answers 403, Tuwunel 404: both refuse.
+        let closed = |status: u16| matches!(status, 403 | 404);
+        assert!(closed(read("carol", "state/m.room.image_pack/").await) && closed(read("carol", "members").await));
         edit(&client, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+        assert_eq!(read("carol", "state/m.room.image_pack/").await, 200, "shared: readable by link");
         let pack = shared(&client).await.unwrap();
         assert_eq!((rule(&config).await.as_str(), pack.shared), ("public", Some(true)));
         let directory = room_request(&config, "alice", reqwest::Method::GET, "publicRooms", serde_json::json!({})).await;
@@ -402,6 +409,7 @@ fn disposable_a_shared_pack_is_joinable_by_link_but_not_listed_and_unsharing_clo
         assert_eq!((rule(&config).await.as_str(), shared(&client).await.map(|p| p.shared)), ("invite", Some(Some(false))));
         let (status, _) = room_request_status(&config, "carol", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
         assert_eq!(status, 403);
+        assert!(closed(read("carol", "state/m.room.image_pack/").await), "unshared: closed again");
         eprintln!("STICKER PACK SHARE ok");
     });
 }
@@ -463,11 +471,12 @@ fn disposable_a_pack_link_joins_imports_only_that_pack_updates_live_and_is_remov
         // Another pack in the same room: the link brings only the plain one.
         room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.image_pack/extra"), serde_json::json!({"images": {"b": {"url": "mxc://matrix-desktop.test/extra1"}}, "pack": {"display_name": "Extra"}})).await;
         let link = format!("https://matrix.to/#/{room}?via=matrix-desktop.test");
-        // Invite-only (what a pack room is before it is shared): readable, not joinable.
-        assert_eq!(preview(&bob, &link).await.expect("pack readable without joining").stickers.len(), 1);
+        // Not shared: neither readable nor joinable.
+        assert!(preview(&bob, &link).await.is_err(), "an unshared pack must not preview");
         assert_eq!(edit(&bob, PackEdit::Import { room: link.clone() }).await, Err(E::Forbidden));
         // Shared: anyone with the link joins.
-        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.join_rules"), serde_json::json!({"join_rule": "public"})).await;
+        edit(&alice, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+        assert_eq!(preview(&bob, &link).await.expect("shared pack readable without joining").stickers.len(), 1);
         edit(&bob, PackEdit::Import { room: link.clone() }).await.expect("joined and imported");
         crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
         crate::stickers::forget_made(); // alice and bob share this process: «made here» must not make bob an author
@@ -500,6 +509,24 @@ fn disposable_a_pack_link_joins_imports_only_that_pack_updates_live_and_is_remov
         assert_eq!(edit(&bob, PackEdit::Import { room: plain.into() }).await, Err(E::Unavailable));
         let joined = room_request(&config, "bob", reqwest::Method::GET, "joined_rooms", serde_json::json!({})).await;
         assert!(!joined["joined_rooms"].as_array().unwrap().iter().any(|r| r == empty.as_str() || r == plain), "{joined}");
+        let listed = room_request(&config, "bob", reqwest::Method::GET, "user/@bob:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({})).await;
+        assert!(!listed["rooms"].as_array().unwrap().iter().any(|r| r == room.as_str()), "a pack room left is not hidden any more: {listed}");
+        // I1: a normal chat that happens to carry a pack stays in bob's list after he pastes its id.
+        let chat_room = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "chat con pack", "preset": "private_chat", "invite": ["@bob:matrix-desktop.test"],
+            "initial_state": [{"type": "m.room.image_pack", "state_key": "", "content": {"images": {"a": {"url": "mxc://matrix-desktop.test/chat1"}}, "pack": {"display_name": "Nella chat"}}}]})).await;
+        let chat_room = chat_room["room_id"].as_str().unwrap().to_owned();
+        edit(&bob, PackEdit::Import { room: chat_room.clone() }).await.expect("chat joined and pack imported");
+        crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
+        assert!(!hidden_rooms(&bob).await.iter().any(|h| h.as_str() == chat_room), "a normal chat is not a pack room");
+        // I2: a group made by bob with a pack of its own stays listed while someone else is in it; alone, it is the old library.
+        for (invite, hidden) in [(vec!["@alice:matrix-desktop.test"], false), (vec![], true)] {
+            let group = room_request(&config, "bob", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "gruppo", "preset": "private_chat", "invite": invite})).await;
+            let group = group["room_id"].as_str().unwrap().to_owned();
+            room_request(&config, "bob", reqwest::Method::PUT, &format!("rooms/{group}/state/m.room.image_pack/emo"), serde_json::json!({"images": {"a": {"url": "mxc://matrix-desktop.test/g1"}}, "pack": {"display_name": "emo"}})).await;
+            edit(&bob, PackEdit::Enable { pack: format!("{group}/emo"), on: true }).await.expect("enabled");
+            crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
+            assert_eq!(hidden_rooms(&bob).await.iter().any(|h| h.as_str() == group), hidden, "group invited={invite:?}");
+        }
         eprintln!("STICKER LINK ok");
     });
 }

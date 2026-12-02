@@ -266,7 +266,8 @@ impl Panel {
     /// A tap on a `matrix.to/#/!id?via=…` link opens the pack sheet; `false` for any other link, or one already found not to be a pack.
     pub fn open_link(&mut self, url: &matrix_desktop::SafeWebUrl) -> bool {
         use matrix_domain::MatrixLink;
-        if self.reopened.as_ref() == Some(url) {
+        // Remembered for one tap only: a passing network error must not turn the link into a web link for good.
+        if self.reopened.take_if(|r| r == url).is_some() {
             return false;
         }
         match matrix_engine::matrix_link::parse_matrix_link(url.as_str()) {

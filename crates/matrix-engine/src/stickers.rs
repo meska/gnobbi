@@ -415,7 +415,7 @@ mod sdk {
 
     async fn can_edit(client: &matrix_sdk::Client, room: &OwnedRoomId) -> bool {
         // A pack room made here a moment ago: we gave ourselves the power, the sync has not brought its levels yet.
-        if MADE.lock().is_ok_and(|made| made.contains(room)) {
+        if made_here(client, room) {
             return true;
         }
         let Some(room) = client.get_room(room).filter(|r| r.state() == matrix_sdk::RoomState::Joined) else { return false };
@@ -452,19 +452,32 @@ mod sdk {
         timed(client.account().set_account_data_raw(kind, matrix_sdk::ruma::serde::Raw::from_json(raw))).await.map(drop)
     }
 
-    /// The old shared library: the enabled room this account created; the lowest id when there are several.
+    /// Takes `room` out of the hidden list (a pack room we left).
+    async fn forget_pack_room(client: &matrix_sdk::Client, room: &OwnedRoomId) -> Result<(), OperationError> {
+        let kind = GlobalAccountDataEventType::from(PACK_ROOMS);
+        let old = timed(client.account().fetch_account_data(kind.clone())).await?;
+        let rooms: Vec<_> = old.and_then(|r| serde_json::from_str(r.json().get()).ok()).map(|d| pack_rooms_in(&d)).unwrap_or_default().into_iter().filter(|r| r != room).collect();
+        let raw = serde_json::value::to_raw_value(&json!({"rooms": rooms})).map_err(|_| OperationError::InvalidInput)?;
+        timed(client.account().set_account_data_raw(kind, matrix_sdk::ruma::serde::Raw::from_json(raw))).await.map(drop)
+    }
+
+    /// The old shared library: the enabled room this account created and is alone in; the lowest id when there are several.
     fn library_in(client: &matrix_sdk::Client, data: &Value) -> Option<OwnedRoomId> {
         let me = client.user_id()?;
         let mut rooms: Vec<_> = enabled_pairs(data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).collect();
         rooms.sort();
         rooms.dedup();
         rooms.into_iter().find(|id| {
-            client.get_room(id).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined && r.creators().is_some_and(|c| c.iter().any(|u| u.as_str() == me.as_str())))
+            client.get_room(id).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined && r.joined_members_count() <= 1 && r.invited_members_count() == 0 && r.creators().is_some_and(|c| c.iter().any(|u| u.as_str() == me.as_str())))
         })
     }
 
     /// Pack rooms just made here: hidden from the room list before the sync brings the account data.
     static MADE: std::sync::Mutex<Vec<OwnedRoomId>> = std::sync::Mutex::new(Vec::new());
+
+    fn made_here(client: &matrix_sdk::Client, room: &OwnedRoomId) -> bool {
+        MADE.lock().is_ok_and(|made| made.contains(room)) && client.get_room(room).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined)
+    }
 
     #[cfg(test)]
     pub fn forget_made() {
@@ -507,9 +520,6 @@ mod sdk {
         (request.preset, request.visibility) = (Some(RoomPreset::PrivateChat), Visibility::Private);
         let levels = serde_json::value::to_raw_value(&pack_power_levels()).map_err(|_| OperationError::InvalidInput)?;
         request.power_level_content_override = Some(matrix_sdk::ruma::serde::Raw::from_json(levels));
-        // Readable by id without joining: the sheet of a pack link shows the pack before the user joins.
-        let visibility = serde_json::value::to_raw_value(&json!({"type": "m.room.history_visibility", "state_key": "", "content": {"history_visibility": "world_readable"}})).map_err(|_| OperationError::InvalidInput)?;
-        request.initial_state.push(matrix_sdk::ruma::serde::Raw::from_json(visibility));
         let made = timed(client.create_room(request)).await?;
         let room = made.room_id().to_owned();
         if let Ok(mut made_here) = MADE.lock() {
@@ -531,7 +541,7 @@ mod sdk {
 
     /// A pack alone in a room of its own that this account made: only these can be shared.
     async fn shareable(client: &matrix_sdk::Client, room: &OwnedRoomId) -> bool {
-        if MADE.lock().is_ok_and(|made| made.contains(room)) {
+        if made_here(client, room) {
             return true;
         }
         match client.account().account_data_raw(GlobalAccountDataEventType::from(PACK_ROOMS)).await {
@@ -555,7 +565,10 @@ mod sdk {
             return Err(OperationError::Unsupported);
         }
         let room = client.get_room(&room).ok_or(OperationError::Unavailable)?;
-        timed(room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": if on { "public" } else { "invite" }}))).await.map(drop)
+        // Readable by id without joining (the sheet of a pack link) only while shared; closing first so no new access slips in.
+        let (rule, history) = if on { ("public", "world_readable") } else { ("invite", "shared") };
+        timed(room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": rule}))).await?;
+        timed(room.send_state_event_raw("m.room.history_visibility", "", json!({"history_visibility": history}))).await.map(drop)
     }
 
     /// The room a link or an address names, with the servers to join through.
@@ -586,6 +599,14 @@ mod sdk {
         }
     }
 
+    /// True when `me` cannot send messages in the room whose `state` this is (`events_default` above my level): a pack room, not a chat.
+    pub fn read_only_for(state: &[Value], me: &str) -> bool {
+        let Some(levels) = state.iter().find(|e| e["type"] == "m.room.power_levels").map(|e| &e["content"]) else { return false };
+        let level = |v: &Value| v.as_i64().or_else(|| v.as_str()?.parse().ok());
+        let mine = level(&levels["users"][me]).or_else(|| level(&levels["users_default"])).unwrap_or(0);
+        level(&levels["events_default"]).unwrap_or(0) > mine
+    }
+
     async fn room_state(client: &matrix_sdk::Client, id: &OwnedRoomId) -> Result<Vec<Value>, OperationError> {
         let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
         Ok(state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect())
@@ -600,7 +621,7 @@ mod sdk {
         }
     }
 
-    /// What the sheet of a pack link shows before the user joins: read from the room's state (a pack room is world-readable).
+    /// What the sheet of a pack link shows before the user joins: read from the room's state (a shared pack room is world-readable).
     pub async fn preview(client: &matrix_sdk::Client, room: &str) -> Result<StickerPack, OperationError> {
         let (target, _) = room_target(room)?;
         let id = room_id_of(client, &target).await?;
@@ -620,7 +641,7 @@ mod sdk {
             let state = room_state(client, &id).await?;
             let pack = choose_pack(id.as_str(), &state)?;
             // A chat room whose pack is imported stays in the list: only a pack room (its pack has the empty key) is hidden.
-            if !member && pack.id.ends_with('/') {
+            if !member && pack.id.ends_with('/') && read_only_for(&state, client.user_id().map_or("", |u| u.as_str())) {
                 remember_pack_room(client, &id).await?;
             }
             enable(client, &pack.id, true).await
@@ -644,6 +665,9 @@ mod sdk {
         };
         if let Some(joined) = client.get_room(&room).filter(|r| listed && r.state() == matrix_sdk::RoomState::Joined) {
             timed(joined.leave()).await?;
+        }
+        if listed {
+            forget_pack_room(client, &room).await?;
         }
         enable(client, pack, false).await
     }
@@ -1144,6 +1168,16 @@ mod sdk {
             for none in [vec![], vec![ev("", json!({}))], vec![json!({"type": "m.room.name", "state_key": "", "content": {"name": "x"}})]] {
                 assert_eq!(choose_pack("!r:x", &none), Err(OperationError::Unavailable));
             }
+        }
+
+        #[test]
+        fn only_a_room_read_only_for_me_counts_as_a_pack_room() {
+            let state = |content: Value| vec![json!({"type": "m.room.power_levels", "state_key": "", "content": content})];
+            assert!(read_only_for(&state(pack_power_levels()), "@bob:x"));
+            assert!(!read_only_for(&state(json!({"users_default": 0})), "@bob:x"), "a chat: everyone writes");
+            assert!(!read_only_for(&state(json!({"events_default": 50, "users": {"@bob:x": 50}})), "@bob:x"), "my level is enough");
+            assert!(read_only_for(&state(json!({"events_default": 50, "users": {"@bob:x": 49}})), "@bob:x"));
+            assert!(!read_only_for(&[], "@bob:x"), "no levels: not a pack room");
         }
 
         #[test]
