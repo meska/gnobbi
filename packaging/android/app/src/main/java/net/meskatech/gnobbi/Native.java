@@ -29,6 +29,8 @@ final class Native {
 
     private static native void nativeOnLocation(int status, double lat, double lon, double accuracy);
 
+    private static native void nativeOnShot(String path);
+
     private static native void nativeOnToken(String token);
 
     private static native void nativeOnUnifiedEndpoint(String endpoint);
@@ -134,6 +136,17 @@ final class Native {
             nativeOnPicked(String.join("\n", paths));
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "pick not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The camera app's picture for the verification code (empty path: none); the engine reads and deletes it. */
+    static void onShot(String path) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnShot(path);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "picture not delivered to the engine: native side unavailable");
+            new java.io.File(path).delete(); // the engine would have deleted it; nobody else will
         }
     }
 

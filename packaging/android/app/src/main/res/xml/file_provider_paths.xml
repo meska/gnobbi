@@ -4,4 +4,6 @@
     <files-path name="received" path=".local/share/gnobbi/" />
     <!-- The staged update APK (`direct` flavor): the app cache is <files>/.cache/gnobbi, the updater uses updates/. -->
     <files-path name="updates" path=".cache/gnobbi/updates/" />
+    <!-- The picture the camera app takes to read a verification code (MainActivity.takePhoto); the engine deletes it. -->
+    <cache-path name="shot" path="shot/" />
 </paths>

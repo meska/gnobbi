@@ -647,6 +647,9 @@ async fn services_at_comparison(
     let received = service_snapshot("step 2 b", &mut b, |s| *s == State::Requested).await;
     assert_eq!(received.flow_id, asked.flow_id);
     b.0.send(Command::Act { target: received.target(), action: Action::Accept }).await.unwrap_or_else(|_| panic!("command rejected"));
+    // Both sides are QR-capable, so the emoji flow is the user's explicit choice.
+    let ready = service_snapshot("step 2b a", &mut a, |s| *s == State::Ready).await;
+    a.0.send(Command::Act { target: ready.target(), action: Action::StartSas }).await.unwrap_or_else(|_| panic!("command rejected"));
     let left = service_snapshot("step 3 a", &mut a, |s| matches!(s, State::Compare { .. })).await;
     let right = service_snapshot("step 4 b", &mut b, |s| matches!(s, State::Compare { .. })).await;
     assert_eq!(left.state, right.state, "same decimals");
@@ -695,4 +698,208 @@ fn disposable_verification_user_request_mismatch_and_cancel_through_the_service(
         tasks
     });
     tasks.iter().for_each(|t| t.abort());
+}
+
+// QR flow between two real sessions: alice shows the code, bob scans it (the picture is rendered
+// from the shown modules and read back by `read_qr`, as a phone camera shot would be).
+/// A code needs the master keys of both people: bootstrap cross-signing on both, then let each learn the other's.
+async fn signed_pair(config: &serde_json::Value) -> (AccountSession, matrix_sdk::Client) {
+    let (alice, peer) = verification_pair(config).await;
+    let client = alice.client.as_ref().unwrap();
+    for c in [client, &peer] {
+        c.encryption().bootstrap_cross_signing_if_needed(None).await.expect("bootstrap cross-signing");
+    }
+    for _ in 0..3 {
+        verification_sync(client).await;
+        peer_sync(&peer).await;
+    }
+    (alice, peer)
+}
+
+async fn qr_ready(config: &serde_json::Value) -> (AccountSession, matrix_sdk::Client, crate::verification::VerificationFlow, crate::verification::VerificationFlow) {
+    use crate::verification::{VerificationAction as Action, VerificationState as State};
+    let (alice, peer) = signed_pair(config).await;
+    let bob = AccountSession { account_id: AccountId::new(24), client: Some(peer.clone()), store: None };
+    let client = alice.client.as_ref().unwrap();
+    let flow = alice.request_device_verification(peer.user_id().unwrap().as_str(), peer.device_id().unwrap().as_str()).await.unwrap();
+    let id = flow.snapshot().await.unwrap().flow_id;
+    peer_sync(&peer).await;
+    let mut incoming = bob.receive_device_verification(client.user_id().unwrap().as_str(), &id).await.unwrap();
+    incoming.perform(Action::Accept).await.unwrap();
+    verification_sync(client).await;
+    assert_eq!(flow.snapshot().await.unwrap().state, State::Ready);
+    (alice, peer, flow, incoming)
+}
+
+fn qr_photo(m: &crate::verification::QrMatrix) -> Vec<u8> {
+    let (scale, quiet) = (6, 4);
+    let side = ((m.width + 2 * quiet) * scale) as u32;
+    let picture = image::GrayImage::from_fn(side, side, |x, y| {
+        let (c, r) = (x as usize / scale, y as usize / scale);
+        let inside = (quiet..quiet + m.width).contains(&c) && (quiet..quiet + m.width).contains(&r);
+        image::Luma([if inside && m.dark[(r - quiet) * m.width + c - quiet] { 0 } else { 255 }])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+async fn qr_shown(alice: &AccountSession, flow: &mut crate::verification::VerificationFlow) -> Vec<u8> {
+    use crate::verification::VerificationAction as Action;
+    flow.perform(Action::ShowQr).await.unwrap();
+    let matrix = flow.snapshot().await.unwrap().qr.expect("the code is shown after ShowQr");
+    let _ = alice;
+    crate::verification::read_qr(&qr_photo(&matrix)).expect("the shown code reads back from a picture")
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_qr_scan_and_confirm_verifies_both_devices() {
+    runtime().block_on(async {
+        use crate::verification::{VerificationAction as Action, VerificationState as State};
+        let config = fixture();
+        let (alice, peer, mut flow, mut incoming) = qr_ready(&config).await;
+        let client = alice.client.as_ref().unwrap();
+        let code = qr_shown(&alice, &mut flow).await;
+        incoming.scan_qr(&code).await.unwrap();
+        verification_sync(client).await;
+        peer_sync(&peer).await;
+        assert_eq!(flow.snapshot().await.unwrap().state, State::QrScanned, "the shower is asked to confirm");
+        assert!(!flow.snapshot().await.unwrap().device_verified, "no trust before the confirmation");
+        flow.perform(Action::ConfirmQrScan).await.unwrap();
+        for _ in 0..2 {
+            peer_sync(&peer).await;
+            verification_sync(client).await;
+        }
+        let (l, r) = (flow.snapshot().await.unwrap(), incoming.snapshot().await.unwrap());
+        assert_eq!((l.state, r.state), (State::Verified, State::Verified));
+        assert!(l.device_verified && r.device_verified);
+        assert_eq!(l.device_id, peer.device_id().unwrap().as_str());
+        assert!(l.qr.is_none() && r.qr.is_none(), "the code is gone once the flow ended");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_qr_cancel_after_scan_trusts_nobody() {
+    runtime().block_on(async {
+        use crate::verification::{VerificationAction as Action, VerificationState as State};
+        let config = fixture();
+        let (alice, peer, mut flow, mut incoming) = qr_ready(&config).await;
+        let client = alice.client.as_ref().unwrap();
+        let code = qr_shown(&alice, &mut flow).await;
+        incoming.scan_qr(&code).await.unwrap();
+        verification_sync(client).await;
+        flow.perform(Action::Cancel).await.unwrap();
+        peer_sync(&peer).await;
+        for s in [flow.snapshot().await.unwrap(), incoming.snapshot().await.unwrap()] {
+            assert_eq!(s.state, State::Cancelled);
+            assert!(!s.device_verified);
+        }
+        // «Expired»: the flow is over, a late scan of the same code is refused and trusts nothing.
+        assert_eq!(incoming.scan_qr(&code).await, Err(crate::verification::VerificationError::InvalidState));
+        assert!(!incoming.snapshot().await.unwrap().device_verified);
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_qr_invalid_code_keeps_the_emoji_fallback() {
+    runtime().block_on(async {
+        use crate::verification::{VerificationAction as Action, VerificationError as Error, VerificationState as State};
+        let config = fixture();
+        let (alice, peer, mut flow, mut incoming) = qr_ready(&config).await;
+        let client = alice.client.as_ref().unwrap();
+        // Not a verification code, and a well-formed code that belongs to nobody's flow.
+        assert_eq!(incoming.scan_qr(b"https://example.org/not-a-code").await, Err(Error::InvalidQr));
+        let other = matrix_sdk::encryption::verification::QrVerificationData::from(
+            matrix_sdk_crypto::matrix_sdk_qrcode::VerificationData::new(
+                "other-flow".to_owned(),
+                matrix_sdk_crypto::vodozemac::Ed25519SecretKey::new().public_key(),
+                matrix_sdk_crypto::vodozemac::Ed25519SecretKey::new().public_key(),
+                matrix_sdk::ruma::serde::Base64::new(vec![9; 16]),
+            ),
+        );
+        let wrong = incoming.scan_qr(&other.to_bytes().unwrap()).await;
+        assert_eq!(wrong, Err(Error::InvalidQr), "a code for another flow is not accepted");
+        assert!(!incoming.snapshot().await.unwrap().device_verified);
+        // The flow is still usable: the emoji comparison completes.
+        if incoming.snapshot().await.unwrap().state == State::Ready {
+            flow.perform(Action::StartSas).await.unwrap();
+            peer_sync(&peer).await;
+            incoming.perform(Action::AcceptSas).await.unwrap();
+            for _ in 0..2 { verification_sync(client).await; peer_sync(&peer).await; }
+            let (l, r) = (flow.snapshot().await.unwrap(), incoming.snapshot().await.unwrap());
+            assert!(matches!(l.state, State::Compare { .. }) && l.sas_emoji == r.sas_emoji, "same emoji after a bad scan");
+            flow.perform(Action::Confirm).await.unwrap();
+            peer_sync(&peer).await;
+            incoming.perform(Action::Confirm).await.unwrap();
+            for _ in 0..2 { verification_sync(client).await; peer_sync(&peer).await; }
+            assert_eq!(flow.snapshot().await.unwrap().state, State::Verified);
+            assert_eq!(incoming.snapshot().await.unwrap().state, State::Verified);
+        } else {
+            panic!("a rejected scan must not end the flow: {:?}", incoming.snapshot().await.unwrap().state);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_peer_without_qr_gets_no_code_and_uses_emoji() {
+    runtime().block_on(async {
+        use crate::verification::{VerificationAction as Action, VerificationError as Error, VerificationState as State};
+        use matrix_sdk::ruma::events::key::verification::VerificationMethod;
+        let config = fixture();
+        let (alice, peer) = signed_pair(&config).await;
+        let client = alice.client.as_ref().unwrap();
+        let mut flow = alice.request_device_verification(peer.user_id().unwrap().as_str(), peer.device_id().unwrap().as_str()).await.unwrap();
+        let id = flow.snapshot().await.unwrap().flow_id;
+        peer_sync(&peer).await;
+        // The other device only knows SAS (an older client).
+        let request = peer.encryption().get_verification_request(client.user_id().unwrap(), &id).await.unwrap();
+        request.accept_with_methods(vec![VerificationMethod::SasV1]).await.unwrap();
+        verification_sync(client).await;
+        assert_eq!(flow.snapshot().await.unwrap().state, State::Ready);
+        assert_eq!(flow.perform(Action::ShowQr).await, Err(Error::InvalidState), "no code is offered to a peer without QR");
+        assert!(flow.snapshot().await.unwrap().qr.is_none());
+        flow.perform(Action::StartSas).await.unwrap();
+        peer_sync(&peer).await;
+        let sas = peer.encryption().get_verification(client.user_id().unwrap(), &id).await.unwrap().sas().unwrap();
+        sas.accept().await.unwrap();
+        for _ in 0..2 { verification_sync(client).await; peer_sync(&peer).await; }
+        assert!(matches!(flow.snapshot().await.unwrap().state, State::Compare { .. }));
+        flow.perform(Action::Confirm).await.unwrap();
+        peer_sync(&peer).await;
+        sas.confirm().await.unwrap();
+        for _ in 0..2 { verification_sync(client).await; peer_sync(&peer).await; }
+        assert_eq!(flow.snapshot().await.unwrap().state, State::Verified);
+        assert!(sas.is_done());
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_qr_needs_cross_signing_and_emoji_still_works() {
+    runtime().block_on(async {
+        use crate::verification::{VerificationAction as Action, VerificationError as Error, VerificationState as State};
+        let config = fixture();
+        // Fresh accounts, no cross-signing: no code can be made, the flow itself stays alive.
+        let (alice, peer) = verification_pair(&config).await;
+        let client = alice.client.as_ref().unwrap();
+        let mut flow = alice.request_device_verification(peer.user_id().unwrap().as_str(), peer.device_id().unwrap().as_str()).await.unwrap();
+        let id = flow.snapshot().await.unwrap().flow_id;
+        peer_sync(&peer).await;
+        let bob = AccountSession { account_id: AccountId::new(24), client: Some(peer.clone()), store: None };
+        let mut incoming = bob.receive_device_verification(client.user_id().unwrap().as_str(), &id).await.unwrap();
+        incoming.perform(Action::Accept).await.unwrap();
+        verification_sync(client).await;
+        assert_eq!(flow.snapshot().await.unwrap().state, State::Ready);
+        assert_eq!(flow.perform(Action::ShowQr).await, Err(Error::InvalidState));
+        assert_eq!(flow.snapshot().await.unwrap().state, State::Ready, "the engine flow is not failed by the refusal");
+        flow.perform(Action::StartSas).await.unwrap();
+        peer_sync(&peer).await;
+        incoming.perform(Action::AcceptSas).await.unwrap();
+        for _ in 0..2 { verification_sync(client).await; peer_sync(&peer).await; }
+        assert!(matches!(flow.snapshot().await.unwrap().state, State::Compare { .. }));
+    });
 }

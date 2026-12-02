@@ -366,9 +366,43 @@ public class MainActivity extends NativeActivity {
         return true;
     }
 
+    private static final int SHOT = 0x4751;
+
+    /**
+     * Called by the engine over JNI: the camera app takes one picture of the other device's verification code. No CAMERA permission
+     * is declared on purpose: with it declared and not granted the camera intent fails, without it the camera app has its own.
+     * The answer is Native.onShot with the picture's path, empty when closed.
+     */
+    public boolean takePhoto() {
+        runOnUiThread(() -> {
+            File dir = new File(getCacheDir(), "shot");
+            dir.mkdirs();
+            new File(dir, "code.jpg").delete(); // a leftover of a process that died with the camera open
+            Uri uri = FileProvider.getUriForFile(this, "net.meskatech.gnobbi.files", new File(dir, "code.jpg"));
+            Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            camera.setClipData(ClipData.newRawUri("", uri)); // returns void: cannot sit in the chain
+            try {
+                startActivityForResult(camera, SHOT);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Native.onShot("");
+            }
+        });
+        return true;
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == SHOT) {
+            File file = new File(new File(getCacheDir(), "shot"), "code.jpg");
+            if (result == RESULT_OK && file.isFile()) {
+                Native.onShot(file.getPath());
+            } else {
+                file.delete(); // cancelled: a half-written file must not stay
+                Native.onShot("");
+            }
+            return;
+        }
         if (code != PICK) return;
         List<Uri> uris = new ArrayList<>();
         if (result == RESULT_OK && data != null) {

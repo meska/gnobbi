@@ -249,6 +249,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - futures-task 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - futures-util 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - fuzzy-matcher 0.3.7 — MIT — https://github.com/lotabout/fuzzy-matcher
+- g2gen 1.2.2 — MIT/Apache-2.0 — https://github.com/WanzenBug/g2p
+- g2p 1.2.2 — MIT/Apache-2.0 — https://github.com/WanzenBug/g2p
+- g2poly 1.2.2 — MIT/Apache-2.0 — https://github.com/WanzenBug/g2p
 - generator 0.8.11 — MIT/Apache-2.0 — https://github.com/Xudong-Huang/generator-rs.git
 - generic-array 0.14.7 — MIT — https://github.com/fizyk20/generic-array.git
 - geo-types 0.7.21 — MIT OR Apache-2.0 — https://github.com/georust/geo
@@ -385,6 +388,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - matrix-sdk-common 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-crypto 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-indexeddb 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-qrcode 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-search 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (word-start and accent-insensitive plain-text search, newest first); provenance, modified file and license in vendor/matrix-sdk-search-0.20.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-search-0.20.0.patch.
 - matrix-sdk-sqlite 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-store-encryption 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
@@ -538,6 +542,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - pulldown-cmark 0.13.6 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pulldown-cmark-escape 0.11.0 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pxfm 0.1.30 — BSD-3-Clause OR Apache-2.0 — https://github.com/awxkee/pxfm
+- qrcode 0.14.1 — MIT OR Apache-2.0 — https://github.com/kennytm/qrcode-rust
 - quick-error 2.0.1 — MIT/Apache-2.0 — http://github.com/tailhook/quick-error
 - quick-xml 0.41.0 — MIT — https://github.com/tafia/quick-xml
 - quinn 0.11.12 — MIT OR Apache-2.0 — https://github.com/quinn-rs/quinn
@@ -589,6 +594,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - roxmltree 0.20.0 — MIT OR Apache-2.0 — https://github.com/RazrFalcon/roxmltree
 - roxmltree 0.21.2 — MIT OR Apache-2.0 — https://github.com/RazrFalcon/roxmltree
 - rpassword 7.5.5 — Apache-2.0 — https://github.com/conradkleinespel/rpassword
+- rqrr 0.11.0 — (MIT OR Apache-2.0) AND ISC — https://github.com/WanzenBug/rqrr
 - rtoolbox 0.0.6 — Apache-2.0 — https://github.com/conradkleinespel/rtoolbox
 - ruma 0.18.0 — MIT — https://github.com/ruma/ruma
 - ruma-client-api 0.26.0 — MIT — https://github.com/ruma/ruma

@@ -83,7 +83,7 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 block2 = "0.6"
 # One position reading (CLLocationManager) for «Location» in the attach sheet.
 objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIActivityViewController", "UIActivity", "block2", "UIApplication", "UIPopoverPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow", "UIScene", "UIWindowScene", "UIScreen", "UIDevice", "UIDocumentPickerViewController", "UIPresentationController", "UIImage", "objc2-uniform-type-identifiers"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIActivityViewController", "UIActivity", "block2", "UIApplication", "UIPopoverPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow", "UIScene", "UIWindowScene", "UIScreen", "UIDevice", "UIDocumentPickerViewController", "UIPresentationController", "UIImage", "UIImagePickerController", "UINavigationController", "objc2-core-foundation", "objc2-uniform-type-identifiers"] }
 # PHPicker and UTType for the multiple selection (already in the tree through robius-file-picker).
 objc2-photos-ui = { version = "0.3", default-features = false, features = ["std", "PHPicker"] }
 # The recent pictures and videos of the attach popup's grid (PhotoKit).

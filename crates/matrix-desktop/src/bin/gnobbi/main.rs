@@ -19,6 +19,7 @@ mod attach;
 mod gallery;
 mod avatar;
 mod avatar_editor;
+mod camera;
 mod pick;
 mod composer;
 mod composer_state;

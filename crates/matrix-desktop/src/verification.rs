@@ -81,9 +81,15 @@ pub enum PopupButton {
     No,
     Ok,
     Close,
+    /// Read the other device's code with the camera.
+    Scan,
+    /// Show our code.
+    Show,
+    /// Compare emoji instead.
+    Emoji,
 }
 impl PopupButton {
-    pub const ALL: [PopupButton; 9] = [
+    pub const ALL: [PopupButton; 12] = [
         Self::Accept,
         Self::Decline,
         Self::Cancel,
@@ -93,6 +99,9 @@ impl PopupButton {
         Self::No,
         Self::Ok,
         Self::Close,
+        Self::Scan,
+        Self::Show,
+        Self::Emoji,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -105,6 +114,9 @@ impl PopupButton {
             Self::No => "No",
             Self::Ok => "OK",
             Self::Close => t("Close"),
+            Self::Scan => t("Scan the code"),
+            Self::Show => t("Show the code"),
+            Self::Emoji => t("Compare emoji"),
         }
     }
     pub fn index(self) -> usize {
@@ -125,6 +137,16 @@ pub enum PopupBody {
     /// The peer negotiated only decimals.
     Decimals((u16, u16, u16)),
     Outcome(&'static str),
+    /// The ways to verify: show the code, scan the other one, compare emoji.
+    Choose,
+    /// Our code, for the other device to read.
+    ShowQr(matrix_engine::verification::QrMatrix),
+    /// The camera is open on the other device's code.
+    Scan,
+    /// The other device read our code: the user confirms it says so.
+    Scanned,
+    /// What was read is not a code for this verification; the emoji can still be compared.
+    InvalidQr,
 }
 
 /// Everything the popup draws, derived from the SDK snapshot; never from our own trust logic.
@@ -169,6 +191,12 @@ pub struct DeviceVerification {
     recovery_disabled: Option<bool>,
     /// The offer was answered or accepted in this session.
     offer_asked: bool,
+    /// This device has a camera to read a code with (the app says so).
+    camera: bool,
+    /// The camera is open on the other device's code.
+    scanning: bool,
+    /// The last code read was not for this verification.
+    invalid_qr: bool,
 }
 impl DeviceVerification {
     pub fn new(account: AccountId) -> Self {
@@ -197,7 +225,43 @@ impl DeviceVerification {
             keys: None,
             recovery_disabled: None,
             offer_asked: false,
+            camera: false,
+            scanning: false,
+            invalid_qr: false,
         }
+    }
+    /// Whether this device can read a code; without a camera only «Mostra il codice» and the emoji are offered.
+    pub fn set_camera(&mut self, camera: bool) {
+        self.camera = camera;
+    }
+    pub fn camera(&self) -> bool {
+        self.camera
+    }
+    /// The camera should be open now.
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
+    /// The camera was closed without a picture.
+    pub fn scan_cancelled(&mut self) {
+        self.scanning = false;
+        self.popup_focus = 0;
+    }
+    /// Nothing usable was read: the dialog says so and offers the emoji.
+    pub fn scan_failed(&mut self) {
+        self.scanning = false;
+        self.invalid_qr = true;
+        self.popup_focus = 0;
+    }
+    /// Queues the bytes of the code read by the camera.
+    pub fn scan_bytes(&mut self, bytes: Vec<u8>) -> bool {
+        let Some(s) = self.snapshot.as_ref().filter(|s| self.scanning && s.state == VerificationState::Ready) else { return false };
+        if self.pending.is_some() || self.failed {
+            return false;
+        }
+        self.pending = Some(VerificationCommand::ScanQr { target: s.target(), bytes });
+        self.scanning = false;
+        self.deciding = true;
+        true
     }
     /// (user id, display name) from the SDK; None until the first sync starts.
     /// `mxc` of the account's own picture, if the server has one.
@@ -487,6 +551,8 @@ impl DeviceVerification {
         self.popup = true;
         self.confirming = false;
         self.abandoned = false;
+        self.scanning = false;
+        self.invalid_qr = false;
         self.popup_focus = 0;
     }
     /// «Verifica utente»: ask the whole user, not one device.
@@ -530,6 +596,8 @@ impl DeviceVerification {
                 }
                 if self.snapshot.as_ref().is_none_or(|s| s.state != snapshot.state) {
                     self.confirming = false;
+                    self.scanning = false;
+                    self.invalid_qr = false;
                     self.popup_focus = 0;
                 }
                 self.snapshot = Some(snapshot);
@@ -585,6 +653,20 @@ impl DeviceVerification {
                     matrix_engine::verification::VerificationError::InvalidName => t("Invalid name"),
                     _ => t("Failed. Try again."),
                 });
+            }
+            VerificationEvent::Error { account_id, error }
+                if account_id == self.account
+                    && (error == matrix_engine::verification::VerificationError::InvalidQr
+                        // A refused step on a Ready flow (no code can be made) leaves the emoji available.
+                        || (error == matrix_engine::verification::VerificationError::InvalidState
+                            && self.deciding
+                            && self.snapshot.as_ref().is_some_and(|s| s.state == VerificationState::Ready))) =>
+            {
+                // The flow is still usable: say so and offer the emoji instead of ending the verification.
+                self.pending = None;
+                self.deciding = false;
+                self.scanning = false;
+                self.invalid_qr = true;
             }
             VerificationEvent::KeysRecovery { account_id, state } if account_id == self.account => {
                 self.key_recovery = Some(state);
@@ -658,6 +740,8 @@ impl DeviceVerification {
             }
             VerificationAction::Cancel => !is_final(snapshot.state),
             VerificationAction::Accept => snapshot.state == Requested,
+            VerificationAction::StartSas | VerificationAction::ShowQr => snapshot.state == Ready,
+            VerificationAction::ConfirmQrScan => snapshot.state == QrScanned,
             _ => false,
         }
     }
@@ -709,6 +793,31 @@ impl DeviceVerification {
                 },
                 vec![Match, NoMatch],
             ),
+            Ready if self.invalid_qr => view(t("Verification"), PopupBody::InvalidQr, vec![Emoji, Ok]),
+            Ready if self.deciding => view(t("Verification"), PopupBody::Waiting, vec![Cancel]),
+            Ready if self.scanning => {
+                let mut buttons = vec![Emoji, Cancel];
+                if s.qr.is_none() && s.peer_scans {
+                    buttons.insert(0, Show);
+                }
+                view(t("Verification"), PopupBody::Scan, buttons)
+            }
+            Ready => {
+                let mut buttons = vec![Emoji, Cancel];
+                if self.camera && s.peer_shows {
+                    buttons.insert(0, Scan);
+                }
+                match s.qr.clone() {
+                    Some(qr) => view(t("Verification"), PopupBody::ShowQr(qr), buttons),
+                    None => {
+                        if s.peer_scans {
+                            buttons.insert(0, Show);
+                        }
+                        view(t("Verification"), PopupBody::Choose, buttons)
+                    }
+                }
+            }
+            QrScanned if !self.deciding => view(t("Did the other device read the code?"), PopupBody::Scanned, vec![Yes, No]),
             Verified => view(t("Verification"), PopupBody::Outcome(t("Verified")), vec![Ok]),
             Cancelled => view(t("Verification"), PopupBody::Outcome(t("Verification cancelled")), vec![Ok]),
             Mismatched => view(t("Verification"), PopupBody::Outcome(t("The emoji don't match")), vec![Ok]),
@@ -764,6 +873,8 @@ impl DeviceVerification {
         }
         self.popup = false;
         self.confirming = false;
+        self.scanning = false;
+        self.invalid_qr = false;
         if live && !self.act(VerificationAction::Cancel) {
             self.abandoned = true;
         }
@@ -779,7 +890,31 @@ impl DeviceVerification {
             Accept => return self.act(VerificationAction::Accept),
             Match => return self.act(VerificationAction::Confirm),
             NoMatch => return self.act(VerificationAction::Mismatch),
+            Yes if self.snapshot.as_ref().is_some_and(|s| s.state == VerificationState::QrScanned) => {
+                return self.act(VerificationAction::ConfirmQrScan);
+            }
+            Scan if self.camera && !self.scanning => {
+                self.scanning = true;
+                self.popup_focus = 0;
+            }
+            Scan => return false,
+            Show => {
+                self.scanning = false;
+                return self.act(VerificationAction::ShowQr);
+            }
+            Emoji => {
+                self.scanning = false;
+                self.invalid_qr = false;
+                return self.act(VerificationAction::StartSas);
+            }
+            // The unreadable code is acknowledged: back to the choice, the flow goes on.
+            Ok if self.invalid_qr => {
+                self.invalid_qr = false;
+                self.popup_focus = 0;
+            }
             Decline | Cancel | Yes => self.close_now(),
+            // «The other device did not read it»: the verification ends.
+            No if self.snapshot.as_ref().is_some_and(|s| s.state == VerificationState::QrScanned) => self.close_now(),
             No => {
                 self.confirming = false;
                 self.popup_focus = 0;
@@ -835,7 +970,7 @@ mod profile_tests {
         let mut v = DeviceVerification::new(account);
         let snapshot = |id: &str, state| VerificationSnapshot {
             account_id: account, user_id: "@a:x".into(), device_id: "DEV".into(),
-            flow_id: id.into(), state, device_verified: false, sas_emoji: None,
+            flow_id: id.into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
         };
         v.apply(VerificationEvent::Snapshot(snapshot("first", VerificationState::Requested)));
         v.apply(VerificationEvent::Snapshot(snapshot("first", VerificationState::Cancelled)));
@@ -853,7 +988,7 @@ mod profile_tests {
         let mut v = DeviceVerification::new(account);
         let snap = |user: &str, state| VerificationSnapshot {
             account_id: account, user_id: user.into(), device_id: "DEV".into(),
-            flow_id: "same".into(), state, device_verified: false, sas_emoji: None,
+            flow_id: "same".into(), state, device_verified: false, sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
         };
         v.apply(VerificationEvent::Snapshot(snap("@a:x", VerificationState::Requested)));
         v.apply(VerificationEvent::Snapshot(snap("@a:x", VerificationState::Cancelled)));

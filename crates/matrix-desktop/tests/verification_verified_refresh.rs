@@ -28,7 +28,7 @@ fn verified_snapshot_refreshes_the_device_list_after_ok() {
         flow_id: "flow".into(),
         state,
         device_verified: state == VerificationState::Verified,
-        sas_emoji: None,
+        sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
     };
     panel.apply(VerificationEvent::Snapshot(snapshot(
         VerificationState::Requested,
@@ -66,7 +66,7 @@ fn verification_refresh_waits_for_an_existing_command() {
         flow_id: "flow".into(),
         state,
         device_verified: state == VerificationState::Verified,
-        sas_emoji: None,
+        sas_emoji: None, qr: None, peer_scans: true, peer_shows: true,
     };
     panel.apply(VerificationEvent::Snapshot(snapshot(
         VerificationState::Requested,

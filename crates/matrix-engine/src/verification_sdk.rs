@@ -3,9 +3,48 @@ use crate::auth::AccountSession;
 use matrix_sdk::{
     Client,
     encryption::verification::{
-        SasState, SasVerification, VerificationRequest, VerificationRequestState,
+        QrVerification, QrVerificationData, QrVerificationState, SasState, ScanError, SasVerification,
+        VerificationRequest, VerificationRequestState,
     },
+    ruma::events::key::verification::VerificationMethod,
 };
+
+/// SAS plus the QR roles this device can play (it reads codes only where there is a camera); a peer without QR stays on SAS (see `advance`).
+fn methods() -> Vec<VerificationMethod> {
+    let mut methods = vec![VerificationMethod::SasV1, VerificationMethod::QrCodeShowV1, VerificationMethod::ReciprocateV1];
+    // Tests play the phone that scans the code shown by the desktop.
+    if cfg!(any(test, target_os = "ios", target_os = "android")) {
+        methods.push(VerificationMethod::QrCodeScanV1);
+    }
+    methods
+}
+
+fn qr_matrix(qr: &QrVerification) -> Option<QrMatrix> {
+    Some(modules(&qr.to_qr_code().ok()?))
+}
+
+fn modules(code: &matrix_sdk_crypto::matrix_sdk_qrcode::qrcode::QrCode) -> QrMatrix {
+    QrMatrix {
+        width: code.width(),
+        dark: code.to_colors().into_iter().map(|c| c.select(true, false)).collect(),
+    }
+}
+
+/// The bytes of the first QR code found in a photo (any format the engine decodes), for `ScanQr`; `None` if there is none.
+/// A photo over 1600 px is shrunk first: a phone picture is far larger than a code needs; a small one is left as it is.
+pub fn read_qr(photo: &[u8]) -> Option<Vec<u8>> {
+    let mut img = image::load_from_memory(photo).ok()?;
+    if img.width().max(img.height()) > 1600 {
+        img = img.thumbnail(1600, 1600);
+    }
+    let luma = img.to_luma8();
+    let (w, h) = (luma.width() as usize, luma.height() as usize);
+    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| luma.as_raw()[y * w + x]);
+    prepared.detect_grids().into_iter().find_map(|grid| {
+        let mut bytes = Vec::new();
+        grid.decode_to(&mut bytes).ok().map(|_| bytes)
+    })
+}
 
 /// One exact transaction (and device, once known). No manual trust override or key export.
 pub struct VerificationFlow {
@@ -103,7 +142,7 @@ impl AccountSession {
             .map_err(|error| map_delete_error(&error))
     }
 
-    /// Request only SAS v1 from an explicitly selected, already tracked device.
+    /// Request SAS and QR from an explicitly selected, already tracked device.
     pub async fn request_device_verification(
         &self,
         user_id: &str,
@@ -124,9 +163,7 @@ impl AccountSession {
             .map_err(|_| VerificationError::Transport)?
             .ok_or(VerificationError::UnknownDevice)?;
         let request = device
-            .request_verification_with_methods(vec![
-                matrix_sdk::ruma::events::key::verification::VerificationMethod::SasV1,
-            ])
+            .request_verification_with_methods(methods())
             .await
             .map_err(|_| VerificationError::Transport)?;
         Ok(VerificationFlow {
@@ -139,7 +176,7 @@ impl AccountSession {
         })
     }
 
-    /// «Verifica utente»: SAS-only request to the user's cross-signing identity.
+    /// «Verifica utente»: SAS and QR request to the user's cross-signing identity.
     pub async fn request_user_verification(
         &self,
         user_id: &str,
@@ -151,9 +188,7 @@ impl AccountSession {
             .await
             .ok_or(VerificationError::UnknownDevice)?;
         let request = identity
-            .request_verification_with_methods(vec![
-                matrix_sdk::ruma::events::key::verification::VerificationMethod::SasV1,
-            ])
+            .request_verification_with_methods(methods())
             .await
             .map_err(|_| VerificationError::Transport)?;
         Ok(VerificationFlow {
@@ -203,6 +238,37 @@ impl VerificationFlow {
             .and_then(|verification| verification.sas())
     }
 
+    async fn qr(&self) -> Option<QrVerification> {
+        self.client
+            .encryption()
+            .get_verification(&self.user_id, self.request.flow_id())
+            .await
+            .and_then(|verification| verification.qr())
+    }
+
+    /// Bytes scanned from the other device's code. Unreadable or not-for-this-flow bytes are `InvalidQr` and leave the
+    /// flow usable; keys that do not match are an attack or a wrong device: the SDK does not cancel, so we do, and the flow fails.
+    pub async fn scan_qr(&mut self, bytes: &[u8]) -> Result<(), VerificationError> {
+        if self.failed || self.snapshot().await?.state != VerificationState::Ready {
+            return Err(VerificationError::InvalidState);
+        }
+        let data = QrVerificationData::from_bytes(bytes).map_err(|_| VerificationError::InvalidQr)?;
+        match self.request.scan_qr_code(data).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(VerificationError::InvalidState),
+            Err(matrix_sdk::Error::QrCodeScanError(e)) if matches!(*e, ScanError::KeyMismatch { .. }) => {
+                let _ = self.request.cancel().await;
+                self.failed = true;
+                Err(VerificationError::InvalidState)
+            }
+            Err(matrix_sdk::Error::QrCodeScanError(_)) => Err(VerificationError::InvalidQr),
+            Err(_) => {
+                self.failed = true;
+                Err(VerificationError::Transport)
+            }
+        }
+    }
+
     /// Explicit user decisions only. Confirm is refused until SAS is displayable.
     pub async fn perform(&mut self, action: VerificationAction) -> Result<(), VerificationError> {
         use VerificationAction::*;
@@ -227,11 +293,7 @@ impl VerificationFlow {
                 self.request.cancel().await
             }
             Accept if state == VerificationState::Requested => {
-                self.request
-                    .accept_with_methods(vec![
-                        matrix_sdk::ruma::events::key::verification::VerificationMethod::SasV1,
-                    ])
-                    .await
+                self.request.accept_with_methods(methods()).await
             }
             StartSas if state == VerificationState::Ready => match self.request.start_sas().await {
                 Ok(Some(_)) => return Ok(()),
@@ -241,6 +303,18 @@ impl VerificationFlow {
                     return Err(VerificationError::Transport);
                 }
             },
+            ShowQr if state == VerificationState::Ready => match self.request.generate_qr_code().await {
+                Ok(Some(_)) => return Ok(()),
+                // No code can be made (peer cannot read it, or no cross-signing keys): the flow stays usable for the emoji.
+                Ok(None) => return Err(VerificationError::InvalidState),
+                Err(_) => {
+                    self.failed = true;
+                    return Err(VerificationError::Transport);
+                }
+            },
+            ConfirmQrScan if state == VerificationState::QrScanned => {
+                self.qr().await.ok_or(VerificationError::InvalidState)?.confirm().await
+            }
             AcceptSas => {
                 let sas = self.sas().await.ok_or(VerificationError::InvalidState)?;
                 if !matches!(sas.state(), SasState::Started { .. }) {
@@ -271,7 +345,11 @@ impl VerificationFlow {
             return Ok(());
         }
         if self.request.we_started() {
-            if self.snapshot().await?.state == VerificationState::Ready {
+            // Fallback: a peer that cannot do QR goes straight to the emoji; otherwise the user picks.
+            let peer_qr = self.request.their_supported_methods().is_some_and(|m| {
+                m.contains(&VerificationMethod::QrCodeShowV1) || m.contains(&VerificationMethod::QrCodeScanV1)
+            });
+            if !peer_qr && self.snapshot().await?.state == VerificationState::Ready {
                 return self.perform(VerificationAction::StartSas).await;
             }
         } else if self.sas().await.is_some_and(|sas| matches!(sas.state(), SasState::Started { .. })) {
@@ -282,11 +360,12 @@ impl VerificationFlow {
 
     pub async fn snapshot(&self) -> Result<VerificationSnapshot, VerificationError> {
         let sas = self.sas().await;
+        let qr = self.qr().await;
         // A whole-user request learns its device from the SDK once the peer answers.
         let device_id = self.device_id.clone().or_else(|| match self.request.state() {
             VerificationRequestState::Requested { other_device_data, .. }
             | VerificationRequestState::Ready { other_device_data, .. } => Some(other_device_data.device_id().to_owned()),
-            _ => sas.as_ref().map(|sas| sas.other_device().device_id().to_owned()),
+            _ => sas.as_ref().map(|sas| sas.other_device().device_id().to_owned()).or_else(|| qr.as_ref().map(|qr| qr.other_device().device_id().to_owned())),
         });
         let device_verified = match &device_id {
             Some(id) => self
@@ -306,9 +385,23 @@ impl VerificationFlow {
                 .flatten()
                 .is_some_and(|identity| identity.is_verified()),
         };
+        let methods = self.request.their_supported_methods().unwrap_or_default();
         let mut sas_emoji = None;
+        let mut shown_qr = None;
         let state = if self.failed {
             VerificationState::Failed
+        } else if let Some(qr) = qr {
+            match qr.state() {
+                QrVerificationState::Started => {
+                    shown_qr = qr_matrix(&qr);
+                    VerificationState::Ready
+                }
+                QrVerificationState::Scanned => VerificationState::QrScanned,
+                QrVerificationState::Confirmed => VerificationState::Confirmed,
+                QrVerificationState::Done { .. } if device_verified => VerificationState::Verified,
+                QrVerificationState::Cancelled(info) => cancellation_state(info.cancel_code()),
+                _ => VerificationState::Negotiating,
+            }
         } else if let Some(sas) = sas {
             match sas.state() {
                 SasState::KeysExchanged { decimals, emojis } => {
@@ -339,6 +432,9 @@ impl VerificationFlow {
             state,
             device_verified,
             sas_emoji,
+            qr: shown_qr,
+            peer_scans: methods.contains(&VerificationMethod::QrCodeScanV1),
+            peer_shows: methods.contains(&VerificationMethod::QrCodeShowV1),
         })
     }
 }
@@ -425,6 +521,12 @@ pub(crate) async fn run_service(
                     VerificationCommand::Act { target, action } if target.account_id == account_id => {
                         match &mut active {
                             Some(flow) if target.user_id == flow.user_id.as_str() && target.flow_id == flow.request.flow_id() => flow.perform(action).await,
+                            _ => Err(VerificationError::UnknownFlow),
+                        }
+                    }
+                    VerificationCommand::ScanQr { target, bytes } if target.account_id == account_id => {
+                        match &mut active {
+                            Some(flow) if target.user_id == flow.user_id.as_str() && target.flow_id == flow.request.flow_id() => flow.scan_qr(&bytes).await,
                             _ => Err(VerificationError::UnknownFlow),
                         }
                     }
@@ -789,5 +891,49 @@ mod rename_tests {
         assert_eq!((d("BLANK").last_seen_ts, d("BLANK").last_seen_ip, d("BLANK").display_name), (None, None, None));
         // Device unknown to the server list (devices() failed): still described, nothing invented.
         assert_eq!((d("NOMETA").last_seen_ts, d("NOMETA").last_seen_ip, d("NOMETA").display_name), (None, None, None));
+    }
+}
+
+#[cfg(test)]
+mod qr_tests {
+    use super::*;
+    use matrix_sdk_crypto::{matrix_sdk_qrcode::VerificationData, vodozemac::Ed25519SecretKey};
+
+    /// The code we hand to the UI must read back, from rendered pixels, as the same verification data.
+    #[test]
+    fn shown_qr_reads_back_to_the_same_data() {
+        let data = QrVerificationData::from(VerificationData::new(
+            "flow-1".to_owned(),
+            Ed25519SecretKey::new().public_key(),
+            Ed25519SecretKey::new().public_key(),
+            matrix_sdk::ruma::serde::Base64::new(vec![7; 16]),
+        ));
+        let m = modules(&data.to_qr_code().unwrap());
+        assert_eq!(m.dark.len(), m.width * m.width);
+        let (scale, quiet) = (4, 4);
+        let side = ((m.width + 2 * quiet) * scale) as u32;
+        let picture = image::GrayImage::from_fn(side, side, |x, y| {
+            let (col, row) = (x as usize / scale, y as usize / scale);
+            let inside = (quiet..quiet + m.width).contains(&col) && (quiet..quiet + m.width).contains(&row);
+            image::Luma([if inside && m.dark[(row - quiet) * m.width + col - quiet] { 0 } else { 255 }])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let bytes = read_qr(png.get_ref()).expect("a code in the picture");
+        assert_eq!(bytes, data.to_bytes().unwrap());
+        assert_eq!(QrVerificationData::from_bytes(&bytes).unwrap().flow_id(), "flow-1");
+    }
+
+    #[test]
+    fn a_picture_without_a_code_reads_nothing() {
+        assert!(read_qr(b"not a picture").is_none());
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::GrayImage::from_pixel(64, 64, image::Luma([255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        assert!(read_qr(png.get_ref()).is_none());
+    }
+
+    #[test]
+    fn garbage_is_not_a_verification_qr() {
+        assert!(QrVerificationData::from_bytes(b"https://example.org").is_err());
     }
 }

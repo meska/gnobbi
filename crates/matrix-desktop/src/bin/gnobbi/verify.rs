@@ -94,7 +94,7 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
             Step::Choose { qr, camera } => {
                 // The first one is the accent button: the camera on a phone, the code on a desktop (it seldom has a camera).
                 let mut first = true;
-                for way in ways(*qr, *qr && *camera) {
+                for way in ways(*qr, *camera) {
                     add(method(ui, way, std::mem::take(&mut first), t));
                 }
                 add(row(ui, None, (i18n::t("Cancel"), Press::Cancel), t));
@@ -262,17 +262,37 @@ fn camera(ui: &mut egui::Ui, side: f32, frame: Option<egui::TextureId>) {
     }
 }
 
-/// The dialog of the flow in progress, from the popup model of `DeviceVerification`.
+/// The dialog of the flow in progress, from the popup model of `DeviceVerification`; also runs the camera the model asks for.
 pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t: &DesignTokens) {
     use matrix_desktop::{PopupBody, PopupButton};
+    v.set_camera(crate::camera::available());
+    if v.scanning() {
+        match crate::camera::poll(ctx) {
+            None => {}
+            Some(crate::camera::Scan::Cancelled) => v.scan_cancelled(),
+            // A photo without a code is as good as a wrong code.
+            Some(crate::camera::Scan::NoCode) => v.scan_failed(),
+            Some(crate::camera::Scan::Code(bytes)) => { v.scan_bytes(bytes); }
+        }
+    }
     let Some(view) = v.popup_view() else { return };
     let peer = v.snapshot().map(|s| format!("{} · {}", s.user_id, s.device_id)).unwrap_or_default();
+    let qr;
     let step = match &view.body {
         PopupBody::Waiting => Step::Waiting(None),
         PopupBody::Request(_) => Step::Request,
         PopupBody::Empty => Step::Leave,
         PopupBody::Emoji(list) => Step::Emoji(list),
         PopupBody::Decimals(d) => Step::Decimals(*d),
+        PopupBody::Choose => Step::Choose { qr: view.buttons.contains(&PopupButton::Show), camera: view.buttons.contains(&PopupButton::Scan) },
+        PopupBody::ShowQr(m) => {
+            qr = Qr { side: m.width, dark: m.dark.clone() };
+            Step::Show { qr: &qr, camera: view.buttons.contains(&PopupButton::Scan) }
+        }
+        // The system camera draws its own picture: here the dialog waits behind it.
+        PopupBody::Scan => Step::Scan { frame: None, show: view.buttons.contains(&PopupButton::Show) },
+        PopupBody::Scanned => Step::Scanned,
+        PopupBody::InvalidQr => Step::Failed { text: i18n::t("Invalid code"), emoji: true },
         // The model only hands the outcome over as its text.
         PopupBody::Outcome(text) if *text == i18n::t("Verified") => Step::Done,
         PopupBody::Outcome(text) => Step::Failed { text, emoji: false },
@@ -287,10 +307,14 @@ pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t:
         Some(Press::Cancel) => PopupButton::Cancel,
         Some(Press::Ok) => PopupButton::Ok,
         Some(Press::Close) => PopupButton::Close,
-        // The QR methods are not wired to the engine yet: `popup_view` never offers them.
-        Some(Press::Scan | Press::Show | Press::Emoji) | None => return,
+        Some(Press::Scan) => PopupButton::Scan,
+        Some(Press::Show) => PopupButton::Show,
+        Some(Press::Emoji) => PopupButton::Emoji,
+        None => return,
     };
-    v.popup_press(button);
+    if v.popup_press(button) && button == PopupButton::Scan {
+        crate::camera::start(ctx);
+    }
 }
 
 /// A made-up code with the three finder squares, for the screenshots.
@@ -317,7 +341,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let step = match state {
         "choose" => Step::Choose { qr: true, camera: true },
         "choose-nocam" => Step::Choose { qr: true, camera: false },
-        "fallback" => Step::Choose { qr: false, camera: true },
+        "fallback" => Step::Choose { qr: false, camera: false },
         "show" => Step::Show { qr: &qr, camera: crate::mobile::touch() },
         "scan" => Step::Scan { frame: None, show: true },
         "scanned" => Step::Scanned,

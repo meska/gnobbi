@@ -12,6 +12,8 @@ pub enum VerificationError {
     WrongScope,
     Busy,
     InvalidName,
+    /// Scanned bytes that are not a verification QR code, or not for this flow.
+    InvalidQr,
 }
 
 /// What «Modifica profilo» does with the picture; the path is read once by the engine and never logged.
@@ -55,6 +57,10 @@ impl std::fmt::Debug for DevicePassword {
 pub enum VerificationAction {
     Accept,
     StartSas,
+    /// Ready only: build the QR code the other device scans (`m.qr_code.show.v1`).
+    ShowQr,
+    /// The other device scanned our code: the user confirms it was them (`m.reciprocate.v1`).
+    ConfirmQrScan,
     AcceptSas,
     Confirm,
     Cancel,
@@ -67,6 +73,8 @@ pub enum VerificationState {
     Requested,
     Ready,
     Negotiating,
+    /// Our QR code was scanned by the other device; waiting for `ConfirmQrScan`.
+    QrScanned,
     Compare { decimals: (u16, u16, u16) },
     Confirmed,
     Verified,
@@ -88,13 +96,33 @@ pub struct VerificationSnapshot {
     /// Seven (symbol, SDK description) pairs while comparing; `None` if the peer negotiated only
     /// decimals. Kept out of `VerificationState` so that stays `Copy`.
     pub sas_emoji: Option<Vec<(String, String)>>,
+    /// The QR code to show once `ShowQr` ran, until the flow ends.
+    pub qr: Option<QrMatrix>,
+    /// The peer can read a code (`m.qr_code.scan.v1`): «Show the code» makes sense.
+    pub peer_scans: bool,
+    /// The peer can show a code (`m.qr_code.show.v1`): «Scan the code» makes sense.
+    pub peer_shows: bool,
+}
+
+/// Dark modules of a QR code, row by row (`width * width` entries); the UI adds the quiet zone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct QrMatrix {
+    pub width: usize,
+    pub dark: Vec<bool>,
+}
+
+/// The modules are the verification secret: only the size is ever printed.
+impl std::fmt::Debug for QrMatrix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "QrMatrix({}x{})", self.width, self.width)
+    }
 }
 
 #[cfg(feature = "sdk")]
 #[path = "verification_sdk.rs"]
 mod sdk;
 #[cfg(feature = "sdk")]
-pub use sdk::VerificationFlow;
+pub use sdk::{VerificationFlow, read_qr};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerificationTarget {
@@ -146,6 +174,11 @@ pub enum VerificationCommand {
     Act {
         target: VerificationTarget,
         action: VerificationAction,
+    },
+    /// Bytes read from the other device's QR code (`m.qr_code.scan.v1`); needs state `Ready`.
+    ScanQr {
+        target: VerificationTarget,
+        bytes: Vec<u8>,
     },
     /// Release the flow once its popup is closed.
     Release { target: VerificationTarget },
