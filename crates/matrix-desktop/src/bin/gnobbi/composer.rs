@@ -836,6 +836,80 @@ mod image_tests {
     }
 }
 
+#[cfg(all(test, unix))]
+mod paste_path_tests {
+    use super::*;
+
+    /// Runs the whole composer over a few frames, the events arriving on the last one: (queued files, draft, picture pasted).
+    fn run(events: Vec<egui::Event>) -> (Vec<std::path::PathBuf>, String, bool) {
+        let ctx = crate::icons::test_context();
+        let (mut draft, mut picked, mut picture) = (String::new(), Vec::new(), false);
+        for frame in 0..4 {
+            let events = if frame == 3 { events.clone() } else { vec![] };
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.))), events, ..Default::default() }, |ui| {
+                ui.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
+                let (mut cancel, mut acts, mut poll, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, None, None);
+                let mut got = Vec::new();
+                show(ui, "", &mut draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut got, &mut pasted, None, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
+                if frame == 3 { picked = got; picture = matches!(pasted, Some(Pasted::Picture(_))); }
+            });
+            output.textures_delta.clear();
+        }
+        (picked, draft, picture)
+    }
+
+    /// Files made by the test itself, in a directory of its own.
+    fn files(tag: &str, names: &[&str]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+        let dir = std::env::temp_dir().join(format!("gnobbi-paste-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = names.iter().map(|n| { let p = dir.join(n); std::fs::write(&p, b"x").unwrap(); p }).collect();
+        (dir, paths)
+    }
+
+    fn paste(s: impl Into<String>) -> egui::Event { egui::Event::Paste(s.into()) }
+    fn text(p: &std::path::Path) -> String { p.to_string_lossy().into_owned() }
+
+    #[test]
+    fn a_pasted_path_or_file_uri_is_queued_and_the_field_stays_empty() {
+        let (dir, f) = files("uri", &["a b.png"]);
+        let uri = format!("file://{}", f[0].display());
+        assert_eq!(run(vec![paste(text(&f[0]))]), (f.clone(), String::new(), false));
+        assert_eq!(run(vec![paste(uri)]), (f, String::new(), false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn several_pasted_lines_queue_several_files() {
+        let (dir, f) = files("lines", &["a.png", "b.png"]);
+        let both = format!("{}\n{}\n", text(&f[0]), format_args!("file://{}", f[1].display()));
+        assert_eq!(run(vec![paste(both)]), (f, String::new(), false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_path_or_mixed_text_stays_text_and_queues_nothing() {
+        let (dir, f) = files("mixed", &["a.png"]);
+        let missing = text(&dir.join("nope.png"));
+        assert_eq!(run(vec![paste(missing.clone())]), (vec![], missing, false));
+        let mixed = format!("{}\nhello", text(&f[0]));
+        assert_eq!(run(vec![paste(mixed.clone())]), (vec![], mixed, false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_with_a_path_in_the_same_frame_is_one_picture_and_no_text() {
+        let (dir, f) = files("picture", &["a.png"]);
+        let image = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([2, 1], egui::Color32::RED)));
+        assert_eq!(run(vec![image, paste(text(&f[0]))]), (vec![], String::new(), true));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plain_text_is_pasted_as_text() {
+        assert_eq!(run(vec![paste("hello")]), (vec![], "hello".to_owned(), false));
+    }
+}
+
 /// Markdown marks the send path already turns into `formatted_body`: Cmd/Ctrl+B bold, +I italic, +Shift+X strike, +E code.
 /// Wraps the selection (or inserts an empty pair with the cursor inside).
 fn format_shortcuts(ui: &egui::Ui, id: egui::Id, draft: &mut String) {

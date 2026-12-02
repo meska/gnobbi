@@ -1170,6 +1170,30 @@ pub fn import_error_line(error: matrix_engine::operations::OperationError) -> &'
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_pasted_file_path_goes_to_the_editor_and_text_or_a_missing_path_does_not() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-paste-sticker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.png");
+        std::fs::write(&file, b"x").unwrap();
+        let ctx = crate::icons::test_context();
+        let run = |text: String| {
+            let (mut panel, mut left) = (Panel::default(), 0);
+            let mut output = ctx.run_ui(egui::RawInput { events: vec![egui::Event::Paste(text)], ..Default::default() }, |ui| {
+                take_paste(ui, &mut panel);
+                left = ui.input(|i| i.events.len());
+            });
+            output.textures_delta.clear();
+            (panel.loading.is_some(), left)
+        };
+        assert_eq!(run(file.to_string_lossy().into_owned()), (true, 0));
+        assert_eq!(run(format!("file://{}", file.display())), (true, 0));
+        assert_eq!(run("hello".into()), (false, 1));
+        assert_eq!(run(dir.join("nope.png").to_string_lossy().into_owned()), (false, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_failed_pack_edit_says_why_and_every_line_is_translated() {
         use matrix_engine::operations::OperationError as E;
