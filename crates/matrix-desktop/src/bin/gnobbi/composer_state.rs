@@ -69,6 +69,18 @@ impl Tray {
 
     pub fn open(&self) -> bool { self.panel }
 
+    /// The picker's search field took the focus: the keyboard that follows belongs to the search, the panel stays.
+    pub fn search_focus(&mut self) { /* stub: RED */ }
+
+    /// The panel is open with the search field's keyboard up.
+    pub fn search(&self) -> bool { false /* stub: RED */ }
+
+    /// Esc or a tap outside the search field: the keyboard goes, the full panel stays.
+    pub fn dismiss_search(&mut self) -> bool { false /* stub: RED */ }
+
+    /// Android Back: first the search and its keyboard, then the panel. False when there was nothing to close.
+    pub fn back(&mut self) -> bool { let was = self.panel; self.close(); was /* stub: RED */ }
+
     /// The bar is not in the room any more: no panel, nothing reserved.
     pub fn close(&mut self) { self.panel = false; self.closing = false; self.opening = false; }
 
@@ -203,5 +215,62 @@ mod tests {
         t.toggle(336., 0.);
         t.close();
         assert!(!t.open() && t.height(852.) == 0.);
+    }
+
+    #[test]
+    fn focusing_the_picker_search_keeps_the_panel_and_its_height_when_the_keyboard_arrives() {
+        let mut t = Tray::default();
+        t.observe(336., 0.);
+        t.toggle(336., 0.);
+        t.observe(0., 0.);
+        t.search_focus();
+        t.observe(340., 0.);
+        assert!(t.open() && t.search() && t.height(852.) == 336.);
+        t.observe(340., 0.);
+        assert!(t.open() && t.search(), "stays so while the keyboard stays");
+    }
+
+    #[test]
+    fn esc_or_a_tap_outside_the_search_returns_to_the_full_panel_without_keyboard() {
+        let mut t = Tray::default();
+        t.observe(336., 0.);
+        t.toggle(336., 0.);
+        t.observe(0., 0.);
+        t.search_focus();
+        t.observe(340., 0.);
+        assert!(t.dismiss_search());
+        t.observe(200., 0.); // the keyboard is still sliding down
+        t.observe(0., 0.);
+        assert!(t.open() && !t.search() && t.height(852.) == 336.);
+        assert!(!t.dismiss_search(), "nothing left to dismiss");
+    }
+
+    #[test]
+    fn only_the_keyboard_icon_leaves_the_panel_for_the_message_keyboard() {
+        let mut t = Tray::default();
+        t.observe(336., 0.);
+        t.toggle(336., 0.);
+        t.observe(0., 0.);
+        t.search_focus();
+        t.observe(340., 0.);
+        assert_eq!(t.toggle(340., 1.), Handover::ToKeyboard);
+        assert!(!t.open() && !t.search());
+    }
+
+    #[test]
+    fn android_back_closes_search_and_keyboard_first_then_the_panel() {
+        let mut t = Tray::default();
+        t.observe(336., 0.);
+        t.toggle(336., 0.);
+        t.observe(0., 0.);
+        t.search_focus();
+        t.observe(340., 0.);
+        assert!(t.back());
+        assert!(t.open() && !t.search(), "first step: the panel stays");
+        t.observe(0., 0.);
+        assert!(t.open());
+        assert!(t.back());
+        assert!(!t.open() && !t.search(), "second step: the panel closes");
+        assert!(!t.back(), "third Back is the app's");
     }
 }
