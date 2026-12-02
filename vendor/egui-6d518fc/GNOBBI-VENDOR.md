@@ -24,3 +24,6 @@ Drop it when egui-winit/winit handle this upstream.
 - `FloatingCursor::Begin` is ignored while an IME composition is live (otherwise the preedit stays as text and the next one is inserted again). Limit: in a single-line field narrower than its text the floating caret can be drawn outside the field and the field scrolls only at `End`.
 - Tests: `cargo test -p matrix-desktop --test floating_cursor` (the vendored egui workspace has no tests of its own).
 Drop it when egui handles the floating cursor upstream.
+
+## Local patch: copy of the last AccessKit tree (test hook)
+`Context::keep_accesskit_update()` enables AccessKit and keeps a clone of each frame's `TreeUpdate`; `Context::last_accesskit_update()` returns it. Used only by `GNOBBI_EGUI_A11Y_DUMP` (matrix-desktop `a11y_dump`): without a screen reader egui builds no tree, and the app cannot see `PlatformOutput` from `ui`. Off by default, no cost otherwise.

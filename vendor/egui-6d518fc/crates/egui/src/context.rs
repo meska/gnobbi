@@ -450,6 +450,8 @@ struct ContextImpl {
     embed_viewports: bool,
 
     is_accesskit_enabled: bool,
+    keep_accesskit: bool,
+    last_accesskit: Option<accesskit::TreeUpdate>,
 
     loaders: Arc<Loaders>,
 
@@ -3275,6 +3277,9 @@ impl ContextImpl {
                     tree_id: accesskit::TreeId::ROOT,
                     focus: focus_id,
                 });
+                if self.keep_accesskit {
+                    self.last_accesskit.clone_from(&platform_output.accesskit_update);
+                }
             }
         }
 
@@ -4314,6 +4319,19 @@ impl Context {
     /// Enable generation of AccessKit tree updates in all future frames.
     pub fn enable_accesskit(&self) {
         self.write(|ctx| ctx.is_accesskit_enabled = true);
+    }
+
+    /// Enable AccessKit and keep a copy of the last full tree update, for test hooks (no screen reader needed).
+    pub fn keep_accesskit_update(&self) {
+        self.write(|ctx| {
+            ctx.is_accesskit_enabled = true;
+            ctx.keep_accesskit = true;
+        });
+    }
+
+    /// The last tree update built since [`Self::keep_accesskit_update`].
+    pub fn last_accesskit_update(&self) -> Option<accesskit::TreeUpdate> {
+        self.read(|ctx| ctx.last_accesskit.clone())
     }
 
     /// Disable generation of AccessKit tree updates in all future frames.

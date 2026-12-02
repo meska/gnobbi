@@ -743,6 +743,7 @@ impl eframe::App for App {
             CONFIRM.call_once(|| { std::thread::spawn(matrix_desktop::update::startup::confirm_update); });
         }
         let ctx = ui.ctx().clone();
+        if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
         self.refresh(&ctx);
         ctx.request_repaint_after(Duration::from_secs(60));
         if let Some((path, frame)) = &mut self.shot {
@@ -750,6 +751,13 @@ impl eframe::App for App {
             if frame.elapsed().as_secs() >= secs && !self.shot_sent {
                 self.shot_sent = true;
                 let path = path.clone();
+                if let Some(out) = matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP") {
+                    if let Some(tree) = ctx.last_accesskit_update() {
+                        let size = ctx.content_rect().size();
+                        let json = matrix_desktop::a11y_dump::to_json(&tree, ctx.pixels_per_point(), (size.x, size.y));
+                        let _ = std::fs::write(out, serde_json::to_vec_pretty(&json).unwrap_or_default());
+                    }
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                     let [w, h] = img.size;
                     let rgba: Vec<u8> = img.pixels.iter().flat_map(|p| p.to_array()).collect();
