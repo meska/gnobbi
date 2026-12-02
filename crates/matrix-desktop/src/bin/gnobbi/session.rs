@@ -435,6 +435,8 @@ pub struct Session {
     pub all_search: matrix_engine::operations::MessageSearchState,
     all_sent: String,
     /// A message chosen in `all_search` of a room that is not open yet: the jump waits for the room.
+    /// The event a link asked for: if its jump gives up, the notice says so (a search hit keeps the generic one).
+    link_jump: Option<EventId>,
     jump_after_open: Option<(matrix_domain::RoomScope, (EventId, bool))>,
     /// The message a jump landed on and when: drawn lit for a moment.
     pub flash: crate::highlight::Highlight,
@@ -682,6 +684,7 @@ impl Session {
             jump_counted: None,
             all_search: matrix_engine::operations::MessageSearchState::Idle,
             all_sent: String::new(),
+            link_jump: None,
             jump_after_open: None,
             flash: Default::default(),
             jump_term: None,
@@ -1491,7 +1494,7 @@ impl Session {
             if jump_unavailable(self.history.status(), self.jump_pages, found) {
                 self.search_jump = None;
                 self.jump_term = None;
-                self.notice = Some(i18n::t("Message not available").to_owned());
+                self.notice = Some(i18n::t(if self.link_jump.take().is_some() { "Message not found or inaccessible" } else { "Message not available" }).to_owned());
             }
         }
         if self.pending.is_none() && self.messages.is_some() {
@@ -2586,6 +2589,18 @@ impl Session {
         };
         self.jump_term = hit.matches.first().and_then(|r| hit.excerpt.get(r.clone())).map(str::to_owned);
         let jump = (EventId::new(hit.thread_root.as_deref().unwrap_or(&hit.event_id)), hit.thread_root.is_some());
+        self.jump_in_room(scope, jump);
+        true
+    }
+
+    /// Opens the room of a link and jumps to its event: the search's loop pages back (SDK) until it shows up or gives up with a notice.
+    pub fn open_link_event(&mut self, scope: matrix_domain::RoomScope, event: &str) {
+        self.jump_term = None;
+        self.link_jump = Some(EventId::new(event));
+        self.jump_in_room(scope, (EventId::new(event), false));
+    }
+
+    fn jump_in_room(&mut self, scope: matrix_domain::RoomScope, jump: (EventId, bool)) {
         if self.sidebar.selected().is_some_and(|r| r.scope == scope) {
             self.search_jump = Some(jump);
         } else {
@@ -2593,7 +2608,6 @@ impl Session {
             self.sidebar.select_outside_view(&scope);
         }
         self.notice = None;
-        true
     }
 
     pub fn more_messages(&mut self) {

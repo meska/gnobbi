@@ -1034,7 +1034,7 @@ impl App {
     /// Opens the `matrix:`/matrix.to link given at launch once the first account has its rooms (product code, not a test hook).
     fn open_pending_link(&mut self) {
         let Some(s) = &self.session else { return };
-        // shortcut: no jump to the message of the link; a room in no account opens the «Unisciti» form, never an autojoin. Give up after 60 s.
+        // A room in no account opens the «Unisciti» form, never an autojoin. Give up after 60 s.
         if let Some((link, _)) = &self.pending_link
             && s.account.is_some()
             && !s.sidebar.rooms().is_empty()
@@ -1042,20 +1042,20 @@ impl App {
             use matrix_domain::MatrixLink;
             let link = link.clone();
             match &link {
-                MatrixLink::Room { target, .. } => {
+                MatrixLink::Room { target, event, .. } => {
                     fn keys(s: &Session) -> Vec<link_route::RoomKey<'_>> { s.sidebar.rooms().iter().map(|r| (r.scope.room_id.as_str(), r.info.aliases.as_slice())).collect() }
                     // Catalog order, not `parked` order (switching reshuffles it); accounts without a catalog id go last.
                     let mut order: Vec<usize> = (0..self.parked.len()).collect();
                     order.sort_by_key(|&i| self.parked[i].session.catalog_id.map_or(u64::MAX, |id| id.as_u64()));
                     let others: Vec<_> = order.iter().map(|&i| keys(&self.parked[i].session)).collect();
                     match link_route::pick(target, keys(s), others) {
-                        link_route::Route::Shown => self.select_link_room(target),
+                        link_route::Route::Shown => self.select_link_room(target, event.as_deref()),
                         link_route::Route::Other(n) => {
                             self.switch_to(order[n]);
-                            self.select_link_room(target);
+                            self.select_link_room(target, event.as_deref());
                         }
                         link_route::Route::None => {
-                            if let Some(s) = &mut self.session { s.new_open = true; }
+                            if let Some(s) = &mut self.session { s.new_open = true; s.notice = Some(i18n::t("Could not resolve room").to_owned()); }
                             self.new_form.prefill_join(target);
                         }
                     }
@@ -1070,15 +1070,17 @@ impl App {
             self.pending_link = None;
         } else if self.pending_link.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() > 60) {
             self.pending_link = None;
+            if let Some(s) = &mut self.session { s.notice = Some(i18n::t("Link timed out").to_owned()); }
         }
     }
 
     /// Selects the room named by a link (room id or alias) in the shown account; it is known to be there.
-    fn select_link_room(&mut self, target: &str) {
+    fn select_link_room(&mut self, target: &str, event: Option<&str>) {
         let Some(s) = &mut self.session else { return };
         let Some(scope) = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == target || r.info.aliases.iter().any(|a| a == target)).map(|r| r.scope.clone()) else { return };
-        if !s.sidebar.select(&scope) {
-            s.sidebar.select_outside_view(&scope);
+        match event {
+            Some(event) => s.open_link_event(scope, event),
+            None => if !s.sidebar.select(&scope) { s.sidebar.select_outside_view(&scope); },
         }
     }
 
