@@ -1,6 +1,6 @@
 //! Emoji picker data without UI: groups, search and recents (persisted in `settings.json`).
 //! Names are English only (no cheap Italian source). Glyph filter for the UI: `.filter(|e| fonts.has_glyphs(&font, e.as_str()))`
-//! (egui `Fonts::has_glyphs`); with a full Noto Color Emoji font nothing is dropped.
+//! (egui `Fonts::has_glyphs`, ignoring U+FE0F, absent from the font); the few codepoints newer than the bundled Noto stay dropped.
 
 use crate::{AppDirs, EMOJI_SET};
 use emojis::{Emoji, Group};

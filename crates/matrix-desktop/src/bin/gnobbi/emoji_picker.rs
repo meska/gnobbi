@@ -25,7 +25,11 @@ impl Grid {
 
     /// Filter entries before splitting them into rows, so unsupported glyphs leave no holes.
     pub fn can_draw(ui: &egui::Ui, emoji: &Emoji) -> bool {
-        ui.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(CELL_GLYPH), emoji.as_str()))
+        // U+FE0F (variation selector) is in no emoji font's cmap, yet it must not veto the sequence.
+        // Keycaps (digit + U+20E3) lay out as the plain text digit (13.5 wide), not the coloured key: leave them out.
+        if emoji.as_str().contains('\u{20E3}') { return false; }
+        let text: String = emoji.as_str().chars().filter(|&c| c != '\u{FE0F}').collect();
+        ui.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(CELL_GLYPH), &text))
     }
 
     pub fn heading(ui: &mut egui::Ui, key: &str, t: &DesignTokens) {
@@ -160,8 +164,8 @@ pub fn picker(ui: &mut egui::Ui, id: egui::Id, size: Vec2, on: &dyn Fn(&str) -> 
     ui.push_id(id, |ui| show(ui, size, query, active, t, |ui, grid, q, jump| {
         let q = q.trim();
         let (rows, scroll_id): (&[Row], _) = if q.is_empty() {
-            let recent = recents(|r| r.items().to_vec());
-            if layout.as_ref().is_none_or(|l| l.columns != grid.columns || l.recent != recent) {
+            let recent = recents(|r| layout.as_ref().is_none_or(|l| l.columns != grid.columns || l.recent != r.items()).then(|| r.items().to_vec()));
+            if let Some(recent) = recent {
                 *layout = Some(Arc::new(Layout::build(ui, grid.columns, recent)));
             }
             let l = layout.as_ref().unwrap();
@@ -281,6 +285,20 @@ mod tests {
         eprintln!("drawn {drawn} of {total}");
         assert!(total > 1000, "layout holds {total}");
         assert!(drawn > 0 && drawn * 10 < total, "drawn {drawn} of {total}");
+    }
+
+    #[test]
+    fn variation_selector_does_not_hide_emoji() {
+        let ctx = emoji_context();
+        let mut dropped = vec![];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for e in ["❤️", "🏳️‍🌈"] { assert!(Grid::can_draw(ui, emojis::get(e).unwrap()), "{e}"); }
+            dropped = emoji_catalog::all().filter(|e| !Grid::can_draw(ui, e)).map(|e| e.as_str().to_owned()).collect();
+            assert!(!Grid::can_draw(ui, emojis::get("1️⃣").unwrap()));
+        });
+        out.textures_delta.clear();
+        dropped.retain(|e| !e.contains('\u{20E3}')); // keycaps are left out on purpose
+        assert!(dropped.len() < 20, "{dropped:?}");
     }
 
     #[test]
