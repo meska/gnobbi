@@ -909,6 +909,8 @@ impl eframe::App for App {
                 ui.add(egui::Label::new(line).wrap());
             });
         }
+        // Windows not drawn this frame (recovery, sign-in) read nothing: `chat_windows` writes the flags back when it draws.
+        for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) { s.windows_unseen(); }
         if self.open_failed() {
             self.account_recovery(ui, &t);
         } else if self.session.as_ref().is_some_and(|s| s.account.is_some() && !s.recovering()) {

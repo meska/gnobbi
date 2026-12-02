@@ -509,7 +509,6 @@ pub struct Session {
     pub phrase: String,
 }
 
-/// A new message in the open room is read after this quiet time, so a burst sends one receipt.
 /// The open room and the windows on `scope` read it again.
 fn history_activity(history: &mut HistorySession, windows: &mut matrix_desktop::chat_windows::ChatWindows<crate::chat_window::ChatWindow>, scope: &matrix_domain::RoomScope) {
     history.activity(scope);
@@ -518,6 +517,7 @@ fn history_activity(history: &mut HistorySession, windows: &mut matrix_desktop::
     }
 }
 
+/// A new message in the open room is read after this quiet time, so a burst sends one receipt.
 const READ_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Session {
@@ -1099,9 +1099,9 @@ impl Session {
         }
         if let Some(mxc) = crate::animation::take_wanted() { source.request_animated(mxc, self.avatar_chan.0.clone()); }
         changed |= self.drive_previews(source.as_ref());
-        let Some(messages) = &self.messages else { return changed };
         let thread = self.thread.iter().filter_map(|th| th.history.as_ref());
-        for mxc in messages.sender_avatar_mxcs().chain(thread.flat_map(|h| h.sender_avatar_mxcs())) {
+        let windows = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref());
+        for mxc in self.messages.iter().chain(thread).chain(windows).flat_map(|h| h.sender_avatar_mxcs()) {
             if self.avatar_wanted(mxc) {
                 self.avatars.insert(mxc.to_owned(), Avatar::Loading);
                 source.request(mxc.to_owned(), self.avatar_chan.0.clone());
@@ -1185,6 +1185,26 @@ impl Session {
             self.media.mark_videos(videos);
             self.media.next_inline(scope.clone(), wanted);
         }
+        // The windows' rows: the same picks, thumbnails only, each asked with its own window's scope.
+        let (policy, net) = self.auto;
+        for (scope, w) in self.windows.iter() {
+            let Some(messages) = &w.messages else { continue };
+            let on_screen = w.heights.on_screen.iter().collect();
+            let media = &self.media;
+            let MediaPick { videos, mut wanted, .. } = pick_media(messages.events().iter().rev(), &on_screen, policy, net, |id| media.fetched(id));
+            for e in messages.events() {
+                if let (Some(key), TimelineId::Server(id)) = (e.media.as_ref().and_then(|m| m.thumb.as_deref()), &e.id.id)
+                    && !self.pictures.contains_key(id)
+                    && let Some(tex) = self.thumbs.get(key)
+                {
+                    self.pictures.insert(id.clone(), tex);
+                    changed = true;
+                }
+            }
+            wanted.retain(|id| !self.pictures.contains_key(id));
+            self.media.mark_videos(videos);
+            self.media.next_inline(scope.clone(), wanted);
+        }
         if !self.uploads.is_empty() {
             if let Some(control) = self.send_control.lock().unwrap().as_ref() {
                 for (id, sent, total) in control.uploads() {
@@ -1265,7 +1285,8 @@ impl Session {
                         let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
                         // shortcut: no cap on thumbnails, freed only on room change (as in the chat); cap when long grids show memory growth.
                         let tex = ctx.load_texture(id.as_str(), image, Default::default());
-                        let key = self.messages.as_ref().and_then(|m| m.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id))).and_then(|e| e.media.as_ref()?.thumb.clone());
+                        let rows = self.messages.iter().chain(self.windows.iter().filter_map(|(_, w)| w.messages.as_ref())).flat_map(|m| m.events());
+                        let key = rows.into_iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).and_then(|e| e.media.as_ref()?.thumb.clone());
                         if let (Some(key), None) = (key, &p.anim) {
                             self.thumbs.insert(key, tex.clone(), matrix_desktop::thumb_cache::rgba_bytes(p.width as usize, p.height as usize));
                         }
@@ -1342,7 +1363,9 @@ impl Session {
             self.close_shared(request.tag.scope().clone());
             self.audio = None;
             self.audio_seek = None;
-            self.pictures.clear();
+            // The windows keep the pictures of their rows.
+            let kept: std::collections::HashSet<&EventId> = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref()).flat_map(|m| m.events()).filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id), _ => None }).collect();
+            self.pictures.retain(|id, _| kept.contains(id));
             crate::animation::clear();
             self.members = None;
             self.members_failed = false;
@@ -1592,15 +1615,16 @@ impl Session {
         changed
     }
 
-    /// A new event in `scope`: when it is the room on screen, its receipt is owed again after the debounce.
-    /// shortcut: trailing debounce only, a message every <500 ms without a pause never sends the receipt; upgrade with a maximum wait if that room shows up.
     /// Opens the room in its own window; already open: the window comes forward (see `ChatWindows::take_raise`).
     pub fn open_window(&mut self, scope: matrix_domain::RoomScope) {
-        let from_main = self.draft_scope.as_ref() == Some(&scope);
+        // A message being edited or replied to stays in the main composer with its text.
+        let from_main = self.draft_scope.as_ref() == Some(&scope) && self.target.is_none();
         self.windows.open(scope.clone(), || {
             // The draft of a room belongs to whoever shows it.
-            let draft = if from_main { std::mem::take(&mut self.draft) } else { self.drafts.remove(&scope).unwrap_or_default() };
-            crate::chat_window::ChatWindow::new(&scope, draft)
+            let (draft, mentions) = if from_main { (std::mem::take(&mut self.draft), std::mem::take(&mut self.mentions)) } else { (self.drafts.remove(&scope).unwrap_or_default(), Vec::new()) };
+            let mut w = crate::chat_window::ChatWindow::new(&scope, draft);
+            w.mentions = mentions;
+            w
         });
     }
 
@@ -1608,6 +1632,11 @@ impl Session {
     pub fn return_draft(&mut self, scope: matrix_domain::RoomScope, draft: String) {
         if draft.is_empty() { return; }
         if self.draft_scope.as_ref() == Some(&scope) { self.draft = draft; } else { self.drafts.insert(scope, draft); }
+    }
+
+    /// The windows are about to be drawn, or not: whoever draws them sets `reading` again, so a window left undrawn never reads.
+    pub fn windows_unseen(&mut self) {
+        for (_, w) in self.windows.iter_mut() { w.reading = (false, false); }
     }
 
     /// Feeds each window's history and queues its read receipt (the badge in the list clears from the SDK's answer).
@@ -1633,6 +1662,8 @@ impl Session {
         changed
     }
 
+    /// A new event in `scope`: when it is the room on screen, its receipt is owed again after the debounce.
+    /// shortcut: trailing debounce only, a message every <500 ms without a pause never sends the receipt; upgrade with a maximum wait if that room shows up.
     fn room_activity(&mut self, scope: &matrix_domain::RoomScope) {
         if self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
             self.read_dirty = true;
@@ -4068,6 +4099,190 @@ mod leave_tests {
         let w = s.windows.close(&bots()).unwrap();
         s.return_draft(bots(), w.draft + "!");
         assert_eq!(s.drafts[&bots()], "hello!");
+    }
+
+    fn other() -> RoomScope { scope("!other:t.invalid") }
+
+    fn image_row(id: &str) -> matrix_desktop::DemoEvent {
+        crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))
+    }
+
+    fn window_with_rows(s: &mut Session, room: RoomScope, rows: Vec<matrix_desktop::DemoEvent>) {
+        s.open_window(room.clone());
+        let (_, w) = s.windows.iter_mut().find(|(sc, _)| **sc == room).unwrap();
+        let mut history = DemoHistory::new(room, 0);
+        for r in rows { history = DemoHistory::seeded(history.events().first().map_or(r.id.scope.clone(), |e| e.id.scope.clone()), r); }
+        w.messages = Some(history);
+    }
+
+    #[test]
+    fn a_window_on_another_room_asks_for_its_thumbnail_and_keeps_its_pictures_when_the_main_room_changes() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        window_with_rows(&mut s, bots(), vec![image_row("$pic:t.invalid")]);
+        let id = EventId::new("$pic:t.invalid");
+        s.windows.iter_mut().next().unwrap().1.heights.on_screen = vec![id.clone()];
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&id), "the window's picture is asked for although the main room is another");
+        // Pictures: the window's row stays, a row of the old main room goes.
+        let tex = || ctx.load_texture("t", egui::ColorImage::example(), Default::default());
+        s.pictures.insert(id.clone(), tex());
+        s.pictures.insert(EventId::new("$gone:t.invalid"), tex());
+        s.sidebar.select_outside_view(&bots());
+        s.drive_history();
+        assert_eq!(s.pictures.keys().collect::<Vec<_>>(), [&id]);
+    }
+
+    #[test]
+    fn a_window_picture_already_in_the_thumbnail_cache_comes_back_without_a_request() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let mut row = image_row("$cached:t.invalid");
+        row.media.as_mut().unwrap().thumb = Some("mxc://t/thumb".into());
+        window_with_rows(&mut s, bots(), vec![row]);
+        let tex = ctx.load_texture("t", egui::ColorImage::example(), Default::default());
+        s.thumbs.insert("mxc://t/thumb".into(), tex, 16);
+        s.drive_media(&ctx);
+        assert!(s.pictures.contains_key(&EventId::new("$cached:t.invalid")));
+        assert!(s.media.event().is_none());
+    }
+
+    fn sender_row(id: &str, avatar: &str) -> matrix_desktop::DemoEvent {
+        let mut row = image_row(id);
+        row.media = None;
+        row.sender = Some(matrix_engine::history::HistorySender::new("@peer:t.invalid", None).with_avatar(Some(avatar.into())));
+        row
+    }
+
+    /// Records the pictures asked for.
+    struct Asked(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+    impl matrix_engine::avatar::AvatarSource for Asked {
+        fn request(&self, mxc: String, _: std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>) { self.0.lock().unwrap().push(mxc); }
+        fn request_large(&self, _: String, _: std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>) {}
+        fn request_original(&self, _: String, _: std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>) {}
+        fn request_animated(&self, _: String, _: std::sync::mpsc::Sender<matrix_engine::avatar::AvatarPicture>) {}
+        fn request_link_preview(&self, _: String, _: std::sync::mpsc::Sender<(String, Option<matrix_engine::link_preview::LinkPreview>)>) {}
+    }
+
+    #[test]
+    fn the_senders_of_a_window_get_their_avatars_while_the_main_room_is_another() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        *s.avatar_slot.lock().unwrap() = Some(Box::new(Asked(asked.clone())));
+        window_with_rows(&mut s, bots(), vec![sender_row("$a:t.invalid", "mxc://t/peer")]);
+        s.drive_avatars(&ctx);
+        assert!(asked.lock().unwrap().contains(&"mxc://t/peer".to_owned()));
+    }
+
+    fn event(id: &str) -> matrix_engine::history::HistoryEvent {
+        matrix_engine::history::HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: EventId::new(id), body: "text".into(), outgoing: false,
+            timestamp_ms: 1, sender: matrix_engine::history::HistorySender::new("@peer:t.invalid", None), video: None, audio: None,
+            styles: Vec::new(), mentions: Vec::new(), highlighted: false, thread: None, thread_root: None, reply_to: None,
+            status: false, status_row: None, reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        }
+    }
+
+    fn answer(tag: &matrix_engine::RequestTag, id: &str) -> matrix_engine::history::HistoryResult {
+        matrix_engine::history::HistoryResult { tag: tag.clone(), page: Ok(matrix_engine::history::HistoryPage { tag: tag.clone(), events: vec![event(id)], next: None, local: Vec::new() }) }
+    }
+
+    fn ids(h: &Option<DemoHistory>) -> Vec<String> {
+        h.iter().flat_map(|m| m.events()).filter_map(|e| match &e.id.id { TimelineId::Server(i) => Some(i.as_str().to_owned()), _ => None }).collect()
+    }
+
+    #[test]
+    fn two_views_on_one_room_each_get_their_own_page_and_a_closed_window_answer_is_dropped() {
+        use std::num::NonZeroUsize;
+        let mut s = session();
+        let (tx_req, mut rx_req) = matrix_engine::bounded::<matrix_engine::history::HistoryRequest>(NonZeroUsize::new(8).unwrap());
+        let (mut tx_res, rx_res) = matrix_engine::bounded::<matrix_engine::history::HistoryResult>(NonZeroUsize::new(8).unwrap());
+        s.route = Some((tx_req, rx_res));
+        s.sidebar.select_outside_view(&bots());
+        s.drive_history();
+        s.open_window(bots());
+        s.drive_history();
+        s.drive_windows(&egui::Context::default());
+        let (main_tag, win_tag) = (rx_req.try_recv().expect("main request").tag, rx_req.try_recv().expect("window request").tag);
+        // The window's answer first: it must not land in the main room.
+        tx_res.try_send(answer(&win_tag, "$w:t.invalid")).ok().unwrap();
+        tx_res.try_send(answer(&main_tag, "$m:t.invalid")).ok().unwrap();
+        s.drive_history();
+        assert_eq!(ids(&s.messages), ["$m:t.invalid"]);
+        assert_eq!(ids(&s.windows.iter().next().unwrap().1.messages), ["$w:t.invalid"]);
+        // The window is closed: its late answer touches nobody.
+        s.windows.close(&bots());
+        tx_res.try_send(answer(&win_tag, "$late:t.invalid")).ok().unwrap();
+        s.drive_history();
+        assert_eq!(ids(&s.messages), ["$m:t.invalid"]);
+    }
+
+    #[test]
+    fn a_window_reads_its_room_only_with_focus_at_the_bottom_after_the_debounce() {
+        let (mut s, ctx) = (session(), egui::Context::default());
+        s.account = Some(AccountId::new(1));
+        s.open_window(bots());
+        let marks = |s: &Session| matches!(&s.op_pending, Some(OperationCommand::MarkRoom { scope, read: true, .. }) if *scope == bots());
+        let mut set = |s: &mut Session, reading, after: Option<std::time::Instant>| {
+            let w = &mut s.windows.iter_mut().next().unwrap().1;
+            (w.reading, w.read_dirty, w.read_after) = (reading, true, after);
+        };
+        for reading in [(false, true), (true, false), (false, false)] {
+            set(&mut s, reading, None);
+            s.drive_windows(&ctx);
+            assert!(!marks(&s), "no receipt with {reading:?}");
+        }
+        set(&mut s, (true, true), Some(std::time::Instant::now() + std::time::Duration::from_secs(60)));
+        s.drive_windows(&ctx);
+        assert!(!marks(&s), "debounce still running");
+        set(&mut s, (true, true), Some(std::time::Instant::now()));
+        s.drive_windows(&ctx);
+        assert!(marks(&s));
+        assert!(!s.windows.iter().next().unwrap().1.read_dirty, "owed once");
+    }
+
+    #[test]
+    fn windows_not_drawn_do_not_read() {
+        let mut s = session();
+        s.open_window(bots());
+        s.windows.iter_mut().next().unwrap().1.reading = (true, true);
+        s.windows_unseen();
+        assert_eq!(s.windows.iter().next().unwrap().1.reading, (false, false));
+    }
+
+    #[test]
+    fn a_window_sends_to_its_own_room_while_the_main_one_shows_another() {
+        use std::num::NonZeroUsize;
+        let mut s = session();
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        let (tx, mut rx) = matrix_engine::bounded_writes::<matrix_engine::sending::SendRequest>(NonZeroUsize::new(4).unwrap(), |_| true);
+        let (_tx_events, rx_events) = matrix_engine::bounded::<matrix_engine::sending::SendEvent>(NonZeroUsize::new(4).unwrap());
+        s.send = Some((tx, rx_events));
+        s.send_to(bots(), "hi".into(), None, Vec::new());
+        let request = rx.try_recv().expect("sent");
+        assert_eq!((request.scope, request.body.as_str()), (bots(), "hi"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn opening_a_window_takes_the_draft_with_its_mentions_unless_a_reply_or_edit_is_open() {
+        let mention = || matrix_engine::sending::Mention { user_id: "@a:t.invalid".into(), label: "@A".into() };
+        let mut s = session();
+        s.sidebar.select_outside_view(&bots());
+        s.drive_history();
+        (s.draft, s.mentions) = ("hi @A".into(), vec![mention()]);
+        s.open_window(bots());
+        let w = s.windows.iter().next().unwrap().1;
+        assert_eq!((w.draft.as_str(), w.mentions.len()), ("hi @A", 1));
+        assert!(s.draft.is_empty() && s.mentions.is_empty());
+        // A reply in progress stays in the main composer.
+        s.windows.close(&bots());
+        let target = matrix_domain::ScopedTimelineId { scope: bots(), id: TimelineId::Server(EventId::new("$t:t.invalid")) };
+        (s.draft, s.target) = ("edit text".into(), Some((target, crate::composer::Mode::Edit)));
+        s.open_window(bots());
+        assert_eq!(s.draft, "edit text");
+        assert!(s.windows.iter().next().unwrap().1.draft.is_empty());
     }
 
     fn put(s: &mut Session, id: &str, name: &str, info: RoomInfo) {

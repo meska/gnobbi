@@ -1,8 +1,12 @@
 //! Secondary window of one room: history and composer only, on the account's own session (no second login).
 //! Immediate viewport: it draws with `&mut Session`, so the timeline and the composer are the main window's own.
-use crate::{composer, timeline, wallpaper};
+use crate::timeline;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use crate::{composer, wallpaper};
 use eframe::egui;
-use matrix_desktop::{DemoHistory, DesignTokens, HistorySession};
+use matrix_desktop::{DemoHistory, HistorySession};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use matrix_desktop::DesignTokens;
 use matrix_domain::RoomScope;
 use matrix_engine::history::{HistoryRequest, HistoryResult};
 use std::time::{Duration, Instant};

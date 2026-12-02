@@ -430,7 +430,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             dim_leaving(ui, rect, owner.sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {
-                if new_window_click(ui) { *menu_pick = Some((slot, room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { *pick = Some((slot, room.scope.clone())); }
+                if new_window_click(ui) && !room.info.pending() { *menu_pick = Some((slot, room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { *pick = Some((slot, room.scope.clone())); }
             }
             // Another account's room: no space entries (the space window belongs to the shown account), the rest works on its own session.
             if !room.info.pending() && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, &owner.space_choices, &mut owner.space_pick, t) {
@@ -481,7 +481,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             dim_leaving(ui, rect, sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {
-                if new_window_click(ui) { action = Some((room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { pick = Some(room.scope.clone()); }
+                if new_window_click(ui) && !room.info.pending() { action = Some((room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { pick = Some(room.scope.clone()); }
             }
             if opens_menu(&resp, long) {
                 action = Some((room.scope.clone(), crate::session::RoomAction::Spaces));
