@@ -643,6 +643,14 @@ impl PendingSignIn {
             .send(SignInEvent::Authenticated(session.account_id()))
             .await
             .map_err(closed)?;
+        // Nothing to recover (new account): enter the app as if «Continue without recovery» was pressed.
+        if !session.should_offer_recovery().await {
+            self.events
+                .send(SignInEvent::Recovery(RecoveryState::Deferred))
+                .await
+                .map_err(closed)?;
+            return Ok(session);
+        }
         self.events
             .send(SignInEvent::Recovery(RecoveryState::Offered))
             .await

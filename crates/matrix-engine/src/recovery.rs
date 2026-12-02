@@ -89,6 +89,38 @@ pub fn recovery_disabled(client: &matrix_sdk::Client) -> Option<bool> {
     }
 }
 
+/// Whether the post-login «Cronologia cifrata» screen is worth showing. Skips only for a brand-new account:
+/// no backup and no secret storage. `None` (error, timeout, not looked yet) always shows it, never losing a recovery.
+/// `storage` is the server's default secret-storage key, only consulted while the SDK state is still `Unknown`.
+pub fn should_offer_recovery(
+    state: matrix_sdk::encryption::recovery::RecoveryState,
+    storage: Option<bool>,
+    backup: Option<bool>,
+) -> bool {
+    use matrix_sdk::encryption::recovery::RecoveryState as State;
+    let no_storage = match state {
+        State::Disabled => true,
+        State::Unknown => storage == Some(false),
+        _ => false,
+    };
+    !(backup == Some(false) && no_storage)
+}
+
+impl AccountSession {
+    /// Asks the server (SDK) what there is to recover; see `should_offer_recovery`.
+    pub async fn should_offer_recovery(&self) -> bool {
+        let Some(client) = self.client.as_ref() else { return true };
+        let encryption = client.encryption();
+        let check = async {
+            let backup = encryption.backups().fetch_exists_on_server().await.ok();
+            let storage = encryption.secret_storage().fetch_default_key_id().await.ok().map(|k| k.is_some());
+            (storage, backup)
+        };
+        let (storage, backup) = tokio::time::timeout(Duration::from_secs(15), check).await.unwrap_or((None, None));
+        should_offer_recovery(encryption.recovery().state(), storage, backup)
+    }
+}
+
 /// Caller must arrange secure, explicit delivery; this is not a UI DTO.
 /// No automatic clipboard, file, diagnostic or screenshot integration.
 pub struct RecoverySecret(zeroize::Zeroizing<String>);
@@ -398,5 +430,26 @@ impl AccountSession {
         })
         .await
         .map_err(|_| SetupError::Deadline)?
+    }
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::should_offer_recovery as offer;
+    use matrix_sdk::encryption::recovery::RecoveryState::{Disabled, Enabled, Incomplete, Unknown};
+    #[test]
+    fn skips_only_for_a_new_account() {
+        assert!(!offer(Disabled, None, Some(false)));
+        assert!(!offer(Unknown, Some(false), Some(false)));
+        assert!(offer(Disabled, None, Some(true)));
+        assert!(offer(Unknown, Some(true), Some(false)));
+        assert!(offer(Incomplete, Some(false), Some(false)));
+        assert!(offer(Enabled, Some(true), Some(false)));
+    }
+    #[test]
+    fn errors_and_missing_answers_show_it() {
+        assert!(offer(Disabled, None, None));
+        assert!(offer(Unknown, None, Some(false)));
+        assert!(offer(Unknown, Some(false), None));
     }
 }
