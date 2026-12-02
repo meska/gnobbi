@@ -543,6 +543,8 @@ pub struct Heights {
     go_bottom: bool,
     /// Rows at the last frame: more rows at the bottom means a new message.
     len: usize,
+    /// Scroll offset at the end of the last frame: where the list is held while a message menu is open.
+    offset: f32,
     /// `restore` is the first unread row: it opens a quarter of the viewport below the top, with some context above.
     pub restore_unread: bool,
     /// The row the «new messages» line stands above (kept until the room is left).
@@ -1269,8 +1271,14 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         area = area.vertical_scroll_offset((top_of(&heights.rows, at) + heights.rows[at] / 2. - ui.available_height() / 2.).max(0.));
     }
     // `at_bottom` has 200 px of slack but egui only follows the end from the exact end: re-glue by hand when new rows arrive.
-    let follow = follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
-    heights.len = events.len();
+    // A message menu is open: the list holds still (no fling left over from the finger, no following the end, no jump) until it closes.
+    let locked = acts.lift.is_some();
+    let follow = !locked && follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
+    if !locked { heights.len = events.len(); } // the rows that came meanwhile still count as new once the menu closes
+    if locked {
+        // A requested offset also zeroes the velocity that the drag the menu stopped has just handed over.
+        area = area.vertical_scroll_offset(heights.offset).scroll_source(egui::scroll_area::ScrollSource::NONE);
+    }
     let go_bottom = heights.go_bottom;
     let now = std::time::Instant::now();
     let motion = crate::loading::motion(ui);
@@ -1288,7 +1296,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.gaps.push(gap);
         heights.slots.push(if row_mode && new_rows.contains(&i) { 0. } else { heights.rows[i] + gap });
     }
-    let out = area.stick_to_bottom(!restoring && pinned.is_none()).show_viewport(ui, |ui, view| {
+    let out = area.stick_to_bottom(!restoring && pinned.is_none() && !locked).show_viewport(ui, |ui, view| {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         if hide {
             ui.set_invisible();
@@ -1378,7 +1386,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             save = Some((id.clone(), name.clone()));
         }
             let measured = ui.cursor().top() - top;
-            if jump == Some(i) {
+            if jump == Some(i) && !locked {
                 let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().top()));
                 ui.scroll_to_rect(rect, Some(Align::Center));
             }
@@ -1436,7 +1444,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 ui.add_space(comp.max(0.));
                 ui.scroll_with_delta(Vec2::new(0., -comp));
             }
-        } else if pinned.is_none() && (go_bottom || follow || (changed && heights.at_bottom && !hide && !restoring)) {
+        } else if !locked && pinned.is_none() && (go_bottom || follow || (changed && heights.at_bottom && !hide && !restoring)) {
             ui.scroll_to_cursor(Some(Align::BOTTOM));
         }
     });
@@ -1458,6 +1466,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if heights.watching {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
     }
+    heights.offset = out.state.clamped_offset().y;
     heights.at_bottom = out.content_size.y - (out.state.offset().y + out.inner_rect.height()) <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX;
     if hide {
         heights.passes += 1;
