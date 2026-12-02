@@ -10,8 +10,11 @@ import android.view.inputmethod.InputConnection;
 
 /**
  * NativeActivity offers the IME no InputConnection, so Gboard sends raw key events and anything outside the key map
- * (€ • é, emoji) is lost. This 1x1 focused view gives it one. VISIBLE_PASSWORD + NO_SUGGESTIONS keeps Gboard from composing:
- * it commits finished text (commitText) and sends DEL/ENTER as key events; the engine's text field does the editing.
+ * (€ • é, emoji) is lost. This 1x1 focused view gives it one. NO_SUGGESTIONS keeps Gboard from composing
+ * (VISIBLE_PASSWORD did too, but hid the emoji key; checked on Gboard API 35): it commits finished text (commitText)
+ * and sends DEL/ENTER as key events; the engine's text field does the editing.
+ * This view serves every field, secret ones included (passwords, passphrase, recovery key), so IME_FLAG_NO_PERSONALIZED_LEARNING
+ * stops the keyboard learning from them; NO_SUGGESTIONS alone is no protection.
  * shortcut: no autocorrect or predictions, upgrade by mapping setComposingText to egui Ime events.
  */
 final class ImeView extends View {
@@ -43,9 +46,9 @@ final class ImeView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
-        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         return new BaseInputConnection(this, false) {
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
