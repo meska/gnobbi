@@ -104,15 +104,10 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         let width = (ui.available_width() - 110.).max(80.);
                         ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
                         if ui.button(i18n::t("Export keys")).clicked() && !f.export_pass.is_empty() {
-                            let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
-                            let path = std::path::Path::new(&home).join("Downloads").join(i18n::t("gnobbi-keys.txt"));
-                            let _ = std::fs::create_dir_all(path.parent().unwrap());
-                            f.export_path = Some(path.clone());
-                            let pass = zeroize::Zeroizing::new(std::mem::take(&mut f.export_pass));
-                            // The engine reauthenticates legacy profiles by phrase; this page has no phrase field, so it answers «Frase di sblocco errata» there.
-                            start_export(v, path, &pass);
+                            crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
                         }
                     });
+                    export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
                     if let Some(page) = &mut v.keys {
                         // The refill copy is for the GPUI fields; here nothing refills, so nothing is kept.
                         page.held = None;
@@ -238,6 +233,16 @@ pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) 
 }
 
 /// Opens the export page and queues the export, or leaves the password error on the page.
+/// The save dialog answered: export to the chosen path. No path (cancelled, or still open) leaves everything as is,
+/// the typed password included. `start` is injected so tests need no engine.
+fn export_picked(v: &mut DeviceVerification, f: &mut Fields, picked: Option<std::path::PathBuf>, start: impl FnOnce(&mut DeviceVerification, std::path::PathBuf, &zeroize::Zeroizing<String>)) {
+    let Some(path) = picked else { return };
+    f.export_path = Some(path.clone());
+    let pass = zeroize::Zeroizing::new(std::mem::take(&mut f.export_pass));
+    // The engine reauthenticates legacy profiles by phrase; this page has no phrase field, so it answers «Frase di sblocco errata» there.
+    start(v, path, &pass);
+}
+
 pub fn start_export(v: &mut DeviceVerification, path: std::path::PathBuf, pass: &zeroize::Zeroizing<String>) {
     use matrix_desktop::key_export::{KeysKind, KeysPage, check_password};
     let mut page = KeysPage::new(KeysKind::Export);
@@ -388,6 +393,29 @@ mod tests {
         assert_eq!(kind_of("Element iOS"), Kind::Phone);
         assert_eq!(kind_of("Firefox su Linux"), Kind::Web);
         assert_eq!(kind_of("ABCDEFGHIJ"), Kind::Other);
+    }
+
+    fn fields() -> Fields {
+        Fields { export_pass: "segreta".into(), ..Fields::default() }
+    }
+
+    #[test]
+    fn chosen_path_is_exported() {
+        let mut v = DeviceVerification::new(matrix_domain::AccountId::new(7));
+        let mut f = fields();
+        let mut seen = None;
+        export_picked(&mut v, &mut f, Some("/scelto/k.txt".into()), |_, p, pass| seen = Some((p, pass.to_string())));
+        assert_eq!(seen, Some(("/scelto/k.txt".into(), "segreta".to_string())));
+        assert!(f.export_pass.is_empty());
+    }
+
+    #[test]
+    fn cancelled_dialog_keeps_the_password() {
+        let mut v = DeviceVerification::new(matrix_domain::AccountId::new(7));
+        let mut f = fields();
+        export_picked(&mut v, &mut f, None, |_, _, _| panic!("no export"));
+        assert_eq!(f.export_pass, "segreta");
+        assert!(v.keys.is_none());
     }
 }
 
