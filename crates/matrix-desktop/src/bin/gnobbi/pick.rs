@@ -100,7 +100,7 @@ pub fn load_gallery(max: usize) {
 
 /// Runs `f` with the activity on a JNI-attached thread; None when there is no activity or the call failed.
 #[cfg(target_os = "android")]
-fn call_activity<T>(f: impl FnOnce(&mut jni::Env, &jni::objects::JObject) -> Result<T, jni::errors::Error>) -> Option<T> {
+pub(crate) fn call_activity<T>(f: impl FnOnce(&mut jni::Env, &jni::objects::JObject) -> Result<T, jni::errors::Error>) -> Option<T> {
     use jni::objects::JObject;
     let (Ok(vm_ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return None };
     // SAFETY: as in mobile::set_bar_icons.

@@ -302,6 +302,28 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    /** Called over JNI by `secret_clip`: the text goes to the clipboard, marked sensitive (no preview, no sync) from API 33. */
+    public boolean copySecret(String text) {
+        return copySecret(this, text);
+    }
+
+    static boolean copySecret(Context context, String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = ClipData.newPlainText(null, text);
+            if (Build.VERSION.SDK_INT >= 33) {
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+                clip.getDescription().setExtras(extras);
+            }
+            cm.setPrimaryClip(clip);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w("Gnobbi", "copy failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     /** Called by the engine over JNI: the received file (with the attachment's name) goes to the system chooser. */
     public boolean shareFile(String path, String name) {
         return share(this, path, name);

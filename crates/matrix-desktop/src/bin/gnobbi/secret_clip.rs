@@ -33,9 +33,24 @@ pub fn copy(ctx: &eframe::egui::Context, text: &str) {
     ctx.request_repaint_after(Duration::from_secs(matrix_desktop::key_export::CLIPBOARD_SECONDS));
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub fn copy(ctx: &eframe::egui::Context, text: &str) {
     ctx.copy_text(text.to_owned());
+}
+
+/// egui-winit has no clipboard on Android (`ctx.copy_text` stays inside the app), so it goes to `ClipboardManager` through
+/// `MainActivity.copySecret`, flagged sensitive on API 33+. Only the success is logged, never the text.
+#[cfg(target_os = "android")]
+pub fn copy(ctx: &eframe::egui::Context, text: &str) {
+    use jni::{jni_sig, jni_str};
+    let done = crate::pick::call_activity(|env, activity| {
+        let text = env.new_string(text)?;
+        env.call_method(activity, jni_str!("copySecret"), jni_sig!("(Ljava/lang/String;)Z"), &[(&text).into()])?.z()
+    });
+    if done != Some(true) {
+        log::warn!("gnobbi clipboard: copy failed");
+        ctx.copy_text(text.to_owned());
+    }
 }
 
 /// Every frame: wipes the clipboard once the delay is over and the text is still ours.
