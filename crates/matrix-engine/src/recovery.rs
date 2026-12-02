@@ -452,4 +452,39 @@ mod offer_tests {
         assert!(offer(Unknown, None, Some(false)));
         assert!(offer(Unknown, Some(false), None));
     }
+    #[test]
+    fn backup_on_server_shows_it_in_every_state() {
+        for state in [Disabled, Enabled, Incomplete, Unknown] {
+            for storage in [None, Some(false), Some(true)] {
+                assert!(offer(state.clone(), storage, Some(true)), "{state:?} {storage:?}");
+            }
+        }
+    }
+    #[test]
+    fn incomplete_and_enabled_show_it_even_without_a_backup() {
+        for state in [Incomplete, Enabled] {
+            for storage in [None, Some(false), Some(true)] {
+                assert!(offer(state.clone(), storage, Some(false)), "{state:?} {storage:?}");
+            }
+        }
+    }
+    #[test]
+    fn disabled_ignores_the_storage_answer() {
+        // State is authoritative once known: a failed storage lookup must not hide a real «no backup» skip, nor show a new account.
+        for storage in [None, Some(false), Some(true)] {
+            assert!(!offer(Disabled, storage, Some(false)), "{storage:?}");
+        }
+    }
+    #[test]
+    fn whole_matrix_skips_only_two_shapes() {
+        for state in [Disabled, Enabled, Incomplete, Unknown] {
+            for storage in [None, Some(false), Some(true)] {
+                for backup in [None, Some(false), Some(true)] {
+                    let skip = backup == Some(false)
+                        && (matches!(state, Disabled) || (matches!(state, Unknown) && storage == Some(false)));
+                    assert_eq!(offer(state.clone(), storage, backup), !skip, "{state:?} {storage:?} {backup:?}");
+                }
+            }
+        }
+    }
 }
