@@ -252,9 +252,17 @@ pub fn start(ctx: &eframe::egui::Context, title: &str, images_only: bool) {
     ask_android(ctx, title, if images_only { 2 } else { 0 }, false);
 }
 
+/// Android: `MainActivity.saveFile` opens `ACTION_CREATE_DOCUMENT`; the answer is a `/proc/self/fd/N` path onto the chosen document
+/// (the app cannot write a `content://` URI with std::fs), through `Native.onPicked` like the pickers.
 #[cfg(target_os = "android")]
-pub fn save_start(_ctx: &eframe::egui::Context, key: &str, _name: &str) {
-    store(key, None);
+pub fn save_start(ctx: &eframe::egui::Context, key: &str, name: &str) {
+    use jni::{jni_sig, jni_str};
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((key.to_owned(), ctx.clone(), false));
+    let res = call_activity(|env, activity| {
+        let name = env.new_string(name)?;
+        env.call_method(activity, jni_str!("saveFile"), jni_sig!("(Ljava/lang/String;)Z"), &[(&name).into()])?.z()
+    });
+    if !matches!(res, Some(true)) { android_done(Vec::new()); }
 }
 
 /// Photos from the library (PHPicker) for images, any file (UIDocumentPicker) otherwise.

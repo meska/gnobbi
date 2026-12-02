@@ -354,6 +354,7 @@ public class MainActivity extends NativeActivity {
     }
 
     private static final int PICK = 0x4750;
+    private static final int SAVE = 0x4751;
     /** The preview takes up to 10 files (attach.rs MAX_ITEMS). */
     private static final int PICK_MAX = 10;
     private long pickLimit;
@@ -388,7 +389,7 @@ public class MainActivity extends NativeActivity {
         return true;
     }
 
-    private static final int SHOT = 0x4751;
+    private static final int SHOT = 0x4752;
 
     /**
      * Called by the engine over JNI: the camera app takes one picture of the other device's verification code. No CAMERA permission
@@ -412,6 +413,35 @@ public class MainActivity extends NativeActivity {
         return true;
     }
 
+    /**
+     * Called by the engine over JNI: the system «save as» dialog (ACTION_CREATE_DOCUMENT, no storage permission) for a file called
+     * `name`. The answer is Native.onPicked with one path, or none when the dialog was closed (see openSave).
+     */
+    public boolean saveFile(String name) {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, name), SAVE);
+            } catch (ActivityNotFoundException e) {
+                Native.onPicked(new String[0]);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * The chosen document opened for writing (truncated); the descriptor is detached and handed over as a `/proc/self/fd/N` path:
+     * the engine writes with std::fs, which cannot take a content:// URI, and `key_export::write_key_file` takes the descriptor over
+     * (reopening the path fails with EACCES). Nothing closes it but that write: a save that never writes leaks one descriptor.
+     */
+    static String openSave(ContentResolver resolver, Uri uri) {
+        try (android.os.ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "wt")) {
+            return fd == null ? "" : "/proc/self/fd/" + fd.detachFd();
+        } catch (IOException | RuntimeException e) {
+            Log.w("Gnobbi", "save: " + e.getClass().getSimpleName());
+            return "";
+        }
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
@@ -423,6 +453,12 @@ public class MainActivity extends NativeActivity {
                 file.delete(); // cancelled: a half-written file must not stay
                 Native.onShot("");
             }
+            return;
+        }
+        if (code == SAVE) {
+            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+            ContentResolver resolver = getContentResolver();
+            new Thread(() -> { String path = uri == null ? "" : openSave(resolver, uri); Native.onPicked(path.isEmpty() ? new String[0] : new String[] {path}); }).start();
             return;
         }
         if (code != PICK) return;

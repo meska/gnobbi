@@ -354,12 +354,22 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
     if ui.button(i18n::t("Save to file")).clicked() {
         crate::pick::save_start(ui.ctx(), i18n::t("Save to file"), i18n::t("gnobbi-recovery-key.txt"));
     }
-    if let Some(path) = crate::pick::done(i18n::t("Save to file"))
-        && write_key_file(&path, key).is_ok()
-    {
-        *kept = true;
-        crate::pick::share(&path, "other");
+    let failed = ui.id().with("save-failed");
+    if let Some(path) = crate::pick::done(i18n::t("Save to file")) {
+        let saved = save_key_file(&path, key, kept);
+        ui.data_mut(|d| d.insert_temp(failed, !saved));
+        if saved { crate::pick::share(&path, "other"); }
     }
+    if ui.data(|d| d.get_temp::<bool>(failed)).unwrap_or(false) {
+        ui.colored_label(ui.visuals().error_fg_color, i18n::t("Could not save the file"));
+    }
+}
+
+/// Writes the key file; `kept` is set only when that worked.
+fn save_key_file(path: &std::path::Path, key: &str, kept: &mut bool) -> bool {
+    let written = matrix_desktop::key_export::write_key_file(path, key);
+    *kept |= written.is_ok();
+    written.is_ok()
 }
 
 /// The new recovery key, shown once: readable, selectable, with «Copia» and «Salva su file»; «Fatto» wipes it.
@@ -400,6 +410,16 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_key_write_does_not_keep_the_key() {
+        let mut kept = false;
+        assert!(!save_key_file(std::path::Path::new("/nonexistent-dir/key.txt"), "EsTx abcd", &mut kept));
+        assert!(!kept);
+        let ok = std::env::temp_dir().join(format!("gnobbi-key-{}.txt", std::process::id()));
+        assert!(save_key_file(&ok, "EsTx abcd", &mut kept) && kept);
+        let _ = std::fs::remove_file(ok);
+    }
 
     #[test]
     fn platform_comes_from_the_name() {

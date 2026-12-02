@@ -700,6 +700,7 @@ message	Unpin	Sgancia
 	Copy recovery key	Copia chiave di recupero
 	Save it now: it will not be shown again	Salvala ora: non verrà più mostrata
 	Save to file	Salva su file
+	Could not save the file	Impossibile salvare il file
 	gnobbi-recovery-key.txt	gnobbi-chiave-di-recupero.txt
 	Regenerating…	Rigenerazione…
 	I kept it elsewhere	L'ho conservata altrove
