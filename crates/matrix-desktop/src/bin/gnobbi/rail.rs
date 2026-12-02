@@ -47,6 +47,8 @@ pub struct State {
     /// «Send feedback» was tapped; the shell hands it to the session and clears it.
     pub feedback: bool,
     pub moving: Option<Move>,
+    /// A space of a parked account was tapped: its index among the parked and the space; the shell brings that account forward.
+    pub foreign: Option<(usize, RoomScope)>,
     /// Why the last move did not happen.
     pub error: Option<String>,
     /// Where the rail was drawn last; the drawer slides out from its right edge.
@@ -96,6 +98,8 @@ pub struct Row {
     pub editable: bool,
     /// Its move is on the way to the server.
     pub busy: bool,
+    /// 0 = the shown account; n = parked account n-1 (the spaces of every account are listed with «Lista unica»).
+    pub account: usize,
 }
 
 impl Row {
@@ -131,7 +135,7 @@ impl Walk<'_> {
             // Folded parent: its badge also counts what sits in the subspaces, each room once.
             let unread = if children.is_empty() || open { entry.unread } else { self.deep_unread(&id) };
             let (editable, busy) = (self.editable.contains(&id), self.busy == Some(id.as_str()));
-            self.rows.push(Row { scope, name: entry.name, avatar: entry.avatar, selected: entry.selected, unread, depth, parent: parent.map(str::to_owned), has_children: !children.is_empty(), open, hidden, editable, busy });
+            self.rows.push(Row { scope, name: entry.name, avatar: entry.avatar, selected: entry.selected, unread, depth, parent: parent.map(str::to_owned), has_children: !children.is_empty(), open, hidden, editable, busy, account: 0 });
         }
         for child in children {
             self.push(child, depth + 1, Some(&id), show && open);
@@ -191,11 +195,10 @@ pub fn tree(sidebar: &Sidebar, layout: &RailLayout, open: &HashSet<String>, all:
 
 /// The rail's rows for the sidebars of every running account, the shown one first. With `merged` (`unified_applies`) the spaces of
 /// all accounts are listed; otherwise the shown account's alone.
-// shortcut: not wired into `show` yet and ignores `merged`; the fix of «Lista unica» for spaces replaces the body and the call in `rail_panel`.
-#[allow(dead_code)]
-pub fn rows_for(sidebars: &[&Sidebar], merged: bool, layout: &RailLayout) -> Vec<Row> {
-    let _ = merged;
-    tree(sidebars[0], layout, &HashSet::new(), false, None)
+// shortcut: every account is arranged by the shown account's layout (the order of spaces it has no entry for is the server's).
+pub fn rows_for(sidebars: &[&Sidebar], merged: bool, layout: &RailLayout, open: &HashSet<String>, all: bool, moving: Option<&Move>) -> Vec<Row> {
+    let shown = if merged { sidebars } else { &sidebars[..1] };
+    shown.iter().enumerate().flat_map(|(account, s)| tree(s, layout, open, all, moving.filter(|_| account == 0)).into_iter().map(move |r| Row { account, ..r })).collect()
 }
 
 /// The row and every row under it.
@@ -329,7 +332,7 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
 
 /// The rail below the account picture. `account` is the catalog id the layout is stored under; `placed` the engine's answer to a move;
 /// `totals` the badges of «Non lette» (rooms) and «Tutte le chat» (messages), summed over every account.
-pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline::Avatars, state: &mut State, account: u64, placed: Option<Result<(), OperationError>>, totals: (u64, u64), t: &DesignTokens) {
+pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline::Avatars, state: &mut State, account: u64, placed: Option<Result<(), OperationError>>, totals: (u64, u64), parked: &[&Sidebar], t: &DesignTokens) {
     // Test hooks: GNOBBI_EGUI_VIEW=rail-open unfolds every parent space, rail-edit shows «Organizza spazi», rail-drag / rail-line also a held row.
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     if matches!(view.as_str(), "rail-edit" | "rail-drag" | "rail-line") {
@@ -338,7 +341,8 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     let layout = state.layouts.get(account);
     settle(state, sidebar, &layout, placed);
     state.panel = Some(ui.max_rect());
-    let rows = tree(sidebar, &layout, &state.open, view == "rail-open", state.moving.as_ref());
+    let sidebars: Vec<&Sidebar> = std::iter::once(&*sidebar).chain(parked.iter().copied()).collect();
+    let rows = rows_for(&sidebars, !parked.is_empty(), &layout, &state.open, view == "rail-open", state.moving.as_ref());
     let (unread_rooms, all) = totals;
     let (unread_view, in_space) = (sidebar.unread_view(), sidebar.active_space().is_some());
     ui.spacing_mut().item_spacing.y = 0.;
@@ -365,7 +369,10 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
                 if row.has_children && !(row.selected && state.open.remove(id)) {
                     state.open.insert(id.to_owned());
                 }
-                sidebar.set_space(Some(row.scope.clone()));
+                match row.account.checked_sub(1) {
+                    Some(i) => state.foreign = Some((i, row.scope.clone())),
+                    None => _ = sidebar.set_space(Some(row.scope.clone())),
+                }
             }
         }
     });
@@ -837,7 +844,7 @@ mod tests {
     #[test]
     fn spaces_of_every_account_show_when_the_list_is_unified_touch_and_desktop() {
         let (shown, other) = (sidebar(&[("work", 0, Some(&[]))]), sidebar(&[("club", 0, Some(&[]))]));
-        let names = |merged| rows_for(&[&shown, &other], merged, &RailLayout::default()).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        let names = |merged| rows_for(&[&shown, &other], merged, &RailLayout::default(), &HashSet::new(), false, None).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
         for touch in [true, false] {
             crate::mobile::FORCE_TOUCH.set(touch);
             let merged = matrix_desktop::unified_applies(true, false, false, 1, false);

@@ -1563,6 +1563,10 @@ impl App {
         if let Some((i, scope)) = self.merged_open.take() {
             self.open_merged_room(i, scope);
         }
+        if let Some((i, scope)) = self.rail.foreign.take() {
+            if let Some(p) = self.parked.get_mut(i) { p.session.sidebar.set_space(Some(scope)); }
+            self.switch_to(i);
+        }
         let (pick, list_only) = account_switch_effect(pick_account, &self.root, list_only);
         if let Some(root) = pick {
             self.rail.one_account = true;
@@ -1690,7 +1694,10 @@ impl App {
             let ui: &mut egui::Ui = match &mut under { Some(layer) => layer, None => &mut *ui };
             if !single || show_list {
                 if single { mobile::rail_background(ui, chat_background(t), list_dx); }
-                pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &others, (&active_label, &active_id), t);
+                // «Lista unica»: the rail holds the spaces of every account, also while a space is open (the list then narrows, the rail does not).
+                let every = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), false);
+                let sidebars: Vec<&matrix_desktop::Sidebar> = if every { self.parked.iter().map(|p| &p.session.sidebar).collect() } else { Vec::new() };
+                pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &sidebars, &others, (&active_label, &active_id), t);
             }
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
             let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
@@ -3327,7 +3334,7 @@ fn discard_new_profile(dirs: &AppDirs, dir: &std::path::Path) {
 }
 
 /// The spaces rail: the shown account on top (a click lists the others), then the spaces.
-fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::State, account: u64, totals: (u64, u64), others: &[(std::path::PathBuf, String, String, avatar::Avatar, Option<u64>)], (active_label, active_id): (&str, &str), t: &DesignTokens) -> Option<std::path::PathBuf> {
+fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::State, account: u64, totals: (u64, u64), parked: &[&matrix_desktop::Sidebar], others: &[(std::path::PathBuf, String, String, avatar::Avatar, Option<u64>)], (active_label, active_id): (&str, &str), t: &DesignTokens) -> Option<std::path::PathBuf> {
     let mut pick_account = None;
     dir::panel_start("rail").exact_size(rail::WIDTH).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(chat_background(t))).show(ui, |ui| {
         ui.add_space(8.);
@@ -3374,7 +3381,7 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
         }
         resp.on_hover_text(name);
         let placed = session.space_placed.take();
-        rail::show(ui, &mut session.sidebar, &session.avatars, rail_state, account, placed, totals, t);
+        rail::show(ui, &mut session.sidebar, &session.avatars, rail_state, account, placed, totals, parked, t);
     });
     pick_account
 }
