@@ -14,6 +14,8 @@ pub struct Qr {
 pub enum Step<'a> {
     /// A spinner and what is being waited for, if there is something to say.
     Waiting(Option<&'a str>),
+    /// «In attesa di <name>» under the title, the device ID after it; `recovery`: «Usa la chiave di recupero» next to «Annulla».
+    WaitingFor { text: &'a str, detail: Option<&'a str>, icon: Option<Icon>, recovery: bool },
     /// The peer asks: «Accept», «Decline».
     Request,
     /// `qr` false: the other device has no QR, only the emoji are offered. `camera` false: nothing to scan with.
@@ -44,6 +46,7 @@ pub enum Press {
     Yes,
     No,
     Cancel,
+    UseRecoveryKey,
     Ok,
     /// Esc.
     Close,
@@ -73,7 +76,17 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
             ui.heading(title);
-            if !peer.is_empty() {
+            if let Step::WaitingFor { text, detail, icon, .. } = step {
+                ui.horizontal(|ui| {
+                    if let Some(icon) = icon {
+                        ui.label(icons::rich(*icon, false, m.secondary).color(rgb(t.secondary)));
+                    }
+                    ui.add(egui::Label::new(RichText::new(*text).size(m.secondary).color(rgb(t.secondary))).truncate());
+                    if let Some(detail) = detail {
+                        ui.add(egui::Label::new(RichText::new(*detail).size(m.secondary * 0.85).color(rgb(t.secondary))).truncate());
+                    }
+                });
+            } else if !peer.is_empty() {
                 ui.add(egui::Label::new(RichText::new(peer).size(m.secondary).color(rgb(t.secondary))).truncate());
             }
         });
@@ -89,6 +102,15 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
                     ui.add_space(4.);
                 });
                 add(row(ui, None, (i18n::t("Cancel"), Press::Cancel), t));
+            }
+            Step::WaitingFor { recovery, .. } => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(12.);
+                    ui.add(egui::Spinner::new().size(28.));
+                    ui.add_space(4.);
+                });
+                let primary = recovery.then(|| (i18n::t("Use the recovery key"), Press::UseRecoveryKey));
+                add(row(ui, primary, (i18n::t("Cancel"), Press::Cancel), t));
             }
             Step::Request => add(row(ui, Some((i18n::t("Accept"), Press::Accept)), (i18n::t("Decline"), Press::Decline), t)),
             Step::Choose { qr, camera } => {
@@ -262,6 +284,16 @@ fn camera(ui: &mut egui::Ui, side: f32, frame: Option<egui::TextureId>) {
     }
 }
 
+fn platform_icon(platform: matrix_desktop::DevicePlatform) -> Option<Icon> {
+    use matrix_desktop::DevicePlatform::*;
+    match platform {
+        Ios | Android => Some(Icon::DeviceMobile),
+        Web => Some(Icon::Globe),
+        Desktop => Some(Icon::Desktop),
+        Unknown => None,
+    }
+}
+
 /// The dialog of the flow in progress, from the popup model of `DeviceVerification`; also runs the camera the model asks for.
 pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t: &DesignTokens) {
     use matrix_desktop::{PopupBody, PopupButton};
@@ -280,6 +312,12 @@ pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t:
     let qr;
     let step = match &view.body {
         PopupBody::Waiting => Step::Waiting(None),
+        PopupBody::WaitingFor { text, detail, platform } => Step::WaitingFor {
+            text,
+            detail: detail.as_deref(),
+            icon: platform_icon(*platform),
+            recovery: view.buttons.contains(&PopupButton::UseRecoveryKey),
+        },
         PopupBody::Request(_) => Step::Request,
         PopupBody::Empty => Step::Leave,
         PopupBody::Emoji(list) => Step::Emoji(list),
@@ -297,6 +335,9 @@ pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t:
         PopupBody::Outcome(text) if *text == i18n::t("Verified") => Step::Done,
         PopupBody::Outcome(text) => Step::Failed { text, emoji: false },
     };
+    if let Some(ms) = v.fallback_in_ms() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(ms + 50));
+    }
     let button = match body(ctx, &peer, &step, t) {
         Some(Press::Accept) => PopupButton::Accept,
         Some(Press::Decline) => PopupButton::Decline,
@@ -305,6 +346,7 @@ pub fn popup(ctx: &egui::Context, v: &mut matrix_desktop::DeviceVerification, t:
         Some(Press::Yes) => PopupButton::Yes,
         Some(Press::No) => PopupButton::No,
         Some(Press::Cancel) => PopupButton::Cancel,
+        Some(Press::UseRecoveryKey) => PopupButton::UseRecoveryKey,
         Some(Press::Ok) => PopupButton::Ok,
         Some(Press::Close) => PopupButton::Close,
         Some(Press::Scan) => PopupButton::Scan,

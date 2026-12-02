@@ -3,8 +3,34 @@ use crate::i18n::{plural, t};
 use matrix_domain::AccountId;
 use matrix_engine::verification::{
     VerificationAction, VerificationCommand, VerificationEvent, VerificationSnapshot,
-    VerificationState,
+    DevicePlatform, VerificationState, VerificationTargetInfo,
 };
+
+/// Seconds of silence after which «Usa la chiave di recupero» appears next to «Annulla».
+pub const WAIT_FALLBACK_SECS: u64 = 20;
+/// With more devices than this, the line says «un altro tuo dispositivo» instead of listing them.
+const MAX_LISTED: usize = 3;
+
+fn system_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The status line of a request waiting on `target`; `device_id` is the peer's ID when it is a single device.
+pub fn waiting_status(target: &VerificationTargetInfo, device_id: &str) -> (String, Option<String>, DevicePlatform) {
+    let waiting = |name: &str| t("Waiting for {name}").replace("{name}", name);
+    match target {
+        VerificationTargetInfo::Device(d) => {
+            let detail = (d.label != device_id).then(|| device_id.to_owned());
+            (waiting(&d.label), detail, d.platform)
+        }
+        VerificationTargetInfo::AnyOf(list) if (1..=MAX_LISTED).contains(&list.len()) => {
+            let names = list.iter().map(|d| d.label.as_str()).collect::<Vec<_>>().join(", ");
+            let platform = if let [one] = list.as_slice() { one.platform } else { DevicePlatform::Unknown };
+            (waiting(&names), None, platform)
+        }
+        _ => (t("Waiting for another of your devices").to_owned(), None, DevicePlatform::Unknown),
+    }
+}
 
 /// Row title as in Element: the display name, else the ID.
 pub fn device_title(d: &matrix_engine::verification::VerificationDevice) -> &str {
@@ -75,6 +101,8 @@ pub enum PopupButton {
     Accept,
     Decline,
     Cancel,
+    /// After `WAIT_FALLBACK_SECS` of silence: give up on the other device and enter the recovery key.
+    UseRecoveryKey,
     Match,
     NoMatch,
     Yes,
@@ -89,10 +117,11 @@ pub enum PopupButton {
     Emoji,
 }
 impl PopupButton {
-    pub const ALL: [PopupButton; 12] = [
+    pub const ALL: [PopupButton; 13] = [
         Self::Accept,
         Self::Decline,
         Self::Cancel,
+        Self::UseRecoveryKey,
         Self::Match,
         Self::NoMatch,
         Self::Yes,
@@ -108,6 +137,7 @@ impl PopupButton {
             Self::Accept => t("Accept"),
             Self::Decline => t("Decline"),
             Self::Cancel => t("Cancel"),
+            Self::UseRecoveryKey => t("Use the recovery key"),
             Self::Match => t("They match"),
             Self::NoMatch => t("They don't match"),
             Self::Yes => t("Yes"),
@@ -128,6 +158,8 @@ impl PopupButton {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupBody {
     Waiting,
+    /// «In attesa di <name>»; `detail` is the device ID shown as secondary text.
+    WaitingFor { text: String, detail: Option<String>, platform: DevicePlatform },
     /// Title and buttons only («Annullare la verifica?»).
     Empty,
     /// «user · device» of the peer that asked.
@@ -197,8 +229,34 @@ pub struct DeviceVerification {
     scanning: bool,
     /// The last code read was not for this verification.
     invalid_qr: bool,
+    /// Milliseconds clock; replaced in tests.
+    clock: fn() -> u64,
+    /// When the popup started waiting.
+    waiting_since: u64,
 }
 impl DeviceVerification {
+    /// Tests drive the fallback timeout with their own clock.
+    pub fn set_clock(&mut self, clock: fn() -> u64) {
+        self.clock = clock;
+    }
+    /// The recovery key can replace the other device only if the server has a recovery to enter.
+    fn fallback_due(&self) -> bool {
+        (self.clock)().saturating_sub(self.waiting_since) >= WAIT_FALLBACK_SECS * 1000
+            && crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete) == Some(crate::key_export::OfferKind::Enter)
+    }
+    /// Milliseconds until the fallback may appear (for a repaint), None once due or when not waiting.
+    pub fn fallback_in_ms(&self) -> Option<u64> {
+        let due = self.waiting_since + WAIT_FALLBACK_SECS * 1000;
+        let now = (self.clock)();
+        (self.popup && now < due).then(|| due - now)
+    }
+    fn waiting_buttons(&self) -> Vec<PopupButton> {
+        let mut buttons = vec![PopupButton::Cancel];
+        if self.fallback_due() {
+            buttons.push(PopupButton::UseRecoveryKey);
+        }
+        buttons
+    }
     pub fn new(account: AccountId) -> Self {
         Self {
             popup: false,
@@ -228,6 +286,8 @@ impl DeviceVerification {
             camera: false,
             scanning: false,
             invalid_qr: false,
+            clock: system_ms,
+            waiting_since: 0,
         }
     }
     /// Whether this device can read a code; without a camera only «Mostra il codice» and the emoji are offered.
@@ -548,6 +608,7 @@ impl DeviceVerification {
         self.scanning = false;
         self.invalid_qr = false;
         self.popup_focus = 0;
+        self.waiting_since = (self.clock)();
     }
     /// «Verifica utente»: ask the whole user, not one device.
     pub fn begin_user(&mut self, user_id: String) -> bool {
@@ -770,7 +831,7 @@ impl DeviceVerification {
             return view(t("Verification"), PopupBody::Outcome(t("Verification failed")), vec![Ok]);
         }
         let Some(s) = self.snapshot.as_ref() else {
-            return view(t("Verification"), PopupBody::Waiting, vec![Cancel]);
+            return view(t("Verification"), PopupBody::Waiting, self.waiting_buttons());
         };
         match s.state {
             Requested => view(
@@ -815,8 +876,13 @@ impl DeviceVerification {
             Verified => view(t("Verification"), PopupBody::Outcome(t("Verified")), vec![Ok]),
             Cancelled => view(t("Verification"), PopupBody::Outcome(t("Verification cancelled")), vec![Ok]),
             Mismatched => view(t("Verification"), PopupBody::Outcome(t("The emoji don't match")), vec![Ok]),
-            Failed | TargetGone => view(t("Verification"), PopupBody::Outcome(t("Verification failed")), vec![Ok]),
-            _ => view(t("Verification"), PopupBody::Waiting, vec![Cancel]),
+            Failed => view(t("Verification"), PopupBody::Outcome(t("Verification failed")), vec![Ok]),
+            TargetGone => view(t("Verification"), PopupBody::Outcome(t("The device is no longer available")), vec![Ok]),
+            _ if self.deciding => view(t("Verification"), PopupBody::Waiting, self.waiting_buttons()),
+            _ => {
+                let (text, detail, platform) = waiting_status(&s.target, &s.device_id);
+                view(t("Verification"), PopupBody::WaitingFor { text, detail, platform }, self.waiting_buttons())
+            }
         }
     }
     /// Tab order of the popup: its buttons, then the X.
@@ -909,6 +975,11 @@ impl DeviceVerification {
             Decline | Cancel | Yes => self.close_now(),
             // «The other device did not read it»: the verification ends.
             No if self.snapshot.as_ref().is_some_and(|s| s.state == VerificationState::QrScanned) => self.close_now(),
+            UseRecoveryKey => {
+                self.close_now();
+                // The recovery-key dialog is due again, even if it was dismissed earlier.
+                self.offer_asked = false;
+            }
             No => {
                 self.confirming = false;
                 self.popup_focus = 0;

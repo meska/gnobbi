@@ -390,3 +390,64 @@ fn tab_cycles_inside_the_popup_and_enter_style_press_follows_the_focus() {
     panel.popup_close();
     assert_eq!(panel.popup_focused(), None);
 }
+
+fn devices(list: &[(&str, Option<&str>)]) -> Vec<matrix_engine::verification::TargetDevice> {
+    list.iter().map(|(id, name)| matrix_engine::verification::TargetDevice::new(id, *name)).collect()
+}
+
+#[test]
+fn waiting_line_names_the_device_or_falls_back_to_its_id() {
+    use matrix_engine::verification::{DevicePlatform, VerificationTargetInfo as Info};
+    let one = |name| Info::Device(devices(&[("ABCD", name)]).remove(0));
+    let (text, detail, platform) = matrix_desktop::waiting_status(&one(Some("Gnobbi (iPhone)")), "ABCD");
+    assert_eq!((text.as_str(), detail.as_deref(), platform), ("Waiting for Gnobbi (iPhone)", Some("ABCD"), DevicePlatform::Ios));
+    // No name: the ID is the label and is not repeated as detail.
+    let (text, detail, _) = matrix_desktop::waiting_status(&one(None), "ABCD");
+    assert_eq!((text.as_str(), detail), ("Waiting for ABCD", None));
+    // Several devices: the names when few, else a generic line.
+    let two = Info::AnyOf(devices(&[("A", Some("Phone")), ("B", None)]));
+    assert_eq!(matrix_desktop::waiting_status(&two, "").0, "Waiting for Phone, B");
+    let many = Info::AnyOf(devices(&[("A", None), ("B", None), ("C", None), ("D", None)]));
+    assert_eq!(matrix_desktop::waiting_status(&many, "").0, "Waiting for another of your devices");
+    assert_eq!(matrix_desktop::waiting_status(&Info::AnyOf(vec![]), "").0, "Waiting for another of your devices");
+}
+
+static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000);
+
+#[test]
+fn recovery_key_action_appears_only_after_the_timeout_and_only_with_something_to_recover() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let account_id = AccountId::new(7);
+    let mut panel = DeviceVerification::new(account_id);
+    panel.set_clock(|| NOW.load(Relaxed));
+    panel.apply(Event::RecoveryDisabled { account_id, disabled: false });
+    panel.apply(Event::KeysComplete { account_id, complete: false });
+    assert!(panel.begin_user("@alice:fixture.invalid".into()));
+    let mut waiting = snapshot(State::Waiting);
+    waiting.target = matrix_engine::verification::VerificationTargetInfo::Device(devices(&[("PEER", Some("Gnobbi (iPhone)"))]).remove(0));
+    panel.apply(Event::Snapshot(waiting));
+    assert!(matches!(panel.popup_view().unwrap().body, PopupBody::WaitingFor { .. }));
+    NOW.fetch_add(matrix_desktop::WAIT_FALLBACK_SECS * 1000 - 1, Relaxed);
+    assert_eq!(panel.popup_view().unwrap().buttons, vec![PopupButton::Cancel], "not before the timeout");
+    NOW.fetch_add(1, Relaxed);
+    assert_eq!(panel.popup_view().unwrap().buttons, vec![PopupButton::Cancel, PopupButton::UseRecoveryKey]);
+    // Nothing to recover on the server: the action never shows.
+    let mut fresh = DeviceVerification::new(account_id);
+    fresh.set_clock(|| NOW.load(Relaxed));
+    fresh.apply(Event::RecoveryDisabled { account_id, disabled: true });
+    assert!(fresh.begin_user("@alice:fixture.invalid".into()));
+    NOW.fetch_add(60_000, Relaxed);
+    assert_eq!(fresh.popup_view().unwrap().buttons, vec![PopupButton::Cancel]);
+    // Pressing it closes the dialog.
+    assert!(panel.popup_press(PopupButton::UseRecoveryKey));
+    assert!(panel.popup_view().is_none());
+}
+
+#[test]
+fn a_target_that_is_gone_shows_one_line_and_does_not_wait() {
+    let mut panel = DeviceVerification::new(AccountId::new(7));
+    assert!(panel.begin_user("@alice:fixture.invalid".into()));
+    panel.apply(Event::Snapshot(snapshot(State::TargetGone)));
+    let view = panel.popup_view().unwrap();
+    assert_eq!((view.body, view.buttons), (PopupBody::Outcome("The device is no longer available"), vec![PopupButton::Ok]));
+}

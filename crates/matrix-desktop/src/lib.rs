@@ -58,7 +58,8 @@ pub use link_requests::{LinkMenu, LinkSource, MessageLinkRequests, MessageLinkTa
 pub mod inactive;
 pub mod key_export;
 pub mod app_id;
-pub use verification::{DeviceVerification, PopupBody, PopupButton, PopupView, device_detail, device_label, device_title};
+pub use matrix_engine::verification::DevicePlatform;
+pub use verification::{DeviceVerification, WAIT_FALLBACK_SECS, waiting_status, PopupBody, PopupButton, PopupView, device_detail, device_label, device_title};
 mod signin_form;
 pub use signin_form::{FormStatus, SetupPhase, SignInForm, SignInSource, visible_fields};
 mod account_catalog;
