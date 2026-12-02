@@ -182,6 +182,50 @@ mod tests {
         for s in [More, Loading, Failed, Empty] { assert!(!super::previous_room_shows(s, Some("!old:t")), "pages pending: no row"); }
     }
 
+    /// Draws the timeline for a few frames with `previous`, optionally pressing where the «Previous room» row is: (row drawn, row pressed).
+    fn previous_row(previous: Option<super::PreviousRoom>, press: bool) -> (bool, bool) {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        let ctx = crate::icons::test_context();
+        let history = matrix_desktop::DemoHistory::new(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!new:t.invalid") }, 3);
+        let (mut heights, pictures, avatars, readers) = (super::Heights::default(), Default::default(), Default::default(), Default::default());
+        let mut acts = super::Acts { previous, ..Default::default() };
+        let mut frame = |events: Vec<egui::Event>, acts: &mut super::Acts| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 600.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { super::show(ui, 0, history.events(), &history, &mut heights, &pictures, &avatars, acts, 2, &readers, &matrix_desktop::LIGHT, None, None); });
+            out.textures_delta.clear();
+            fn walk(s: &egui::epaint::Shape, into: &mut Option<egui::Pos2>) {
+                match s {
+                    // The label in the current language (other tests may leave a locale set).
+                    egui::epaint::Shape::Text(t) if t.galley.text().contains(matrix_desktop::i18n::t("Previous room")) => *into = Some(t.pos + t.galley.rect.center().to_vec2()),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                    _ => {}
+                }
+            }
+            let mut at = None;
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut at));
+            at
+        };
+        // A room opens unpainted until measured: let it settle (3 short rows fit: the top band is in view).
+        let mut at = None;
+        for _ in 0..8 {
+            at = frame(vec![], &mut acts).or(at);
+        }
+        at = frame(vec![], &mut acts);
+        if let (true, Some(at)) = (press, at) {
+            let b = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] { frame(events, &mut acts); }
+        }
+        (at.is_some(), acts.open_previous)
+    }
+
+    #[test]
+    fn the_previous_room_row_is_drawn_and_pressable_only_when_the_app_hands_it_over() {
+        assert_eq!(previous_row(None, true), (false, false), "no predecessor or pages pending: nothing drawn, nothing to press");
+        assert_eq!(previous_row(Some(super::PreviousRoom::default()), false), (true, false), "at the start: drawn, not pressed yet");
+        assert_eq!(previous_row(Some(super::PreviousRoom::default()), true), (true, true), "a tap opens the previous room");
+        assert_eq!(previous_row(Some(super::PreviousRoom { busy: true, ..Default::default() }), true), (true, false), "join running: the row is off, a second tap does nothing");
+    }
+
     #[test]
     fn the_download_button_shows_only_where_the_settings_hold_the_file_back() {
         use super::AutoView;
