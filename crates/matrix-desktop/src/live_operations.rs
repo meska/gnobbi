@@ -339,6 +339,7 @@ impl LiveOperations {
             | OperationResult::SpaceLeft { .. }
             | OperationResult::SpaceDeleted { .. }
             | OperationResult::Forwarded { .. }
+            | OperationResult::LinkSent { .. }
             | OperationResult::Profile { .. }
             | OperationResult::Ignored { .. }
             | OperationResult::Reported { .. }

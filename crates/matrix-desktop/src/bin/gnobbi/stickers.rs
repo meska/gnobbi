@@ -160,6 +160,8 @@ pub struct Manage {
     open: Option<String>,
     rename: Option<(String, String)>,
     delete: Option<String>,
+    /// The pack whose «Share pack» confirmation is open.
+    share: Option<String>,
     new_name: String,
     import: String,
     picked: Option<(Sticker, bool)>,
@@ -184,6 +186,8 @@ pub struct Panel {
     query: String,
     /// Changes asked by the user, taken by the session.
     pub edits: Vec<PackEdit>,
+    /// A shared pack's link to send in a chat: the session opens the chat picker for it.
+    pub send_link: Option<String>,
     pub busy: bool,
     pub error: Option<&'static str>,
     pub editor: Option<Editor>,
@@ -800,7 +804,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                         }
                         if crate::icons::button(ui, if open { Icon::CaretUp } else { Icon::CaretDown }, false, &p.name).clicked() {
                             m.open = (!open).then(|| p.id.clone());
-                            (m.rename, m.delete, m.picked, m.renaming) = (None, None, None, None);
+                            (m.rename, m.delete, m.share, m.picked, m.renaming) = (None, None, None, None, None);
                         }
                         ui.label(RichText::new(p.stickers.len().to_string()).small().color(rgb(t.secondary)));
                         ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(&p.name).truncate()));
@@ -839,6 +843,40 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                             m.delete = None;
                         }
                     });
+                }
+                if let Some(on) = p.shared {
+                    ui.horizontal_wrapped(|ui| {
+                        if !on {
+                            if ui.add_enabled(!busy, egui::Button::new(i18n::t("Share pack"))).clicked() {
+                                m.share = Some(p.id.clone());
+                            }
+                            return;
+                        }
+                        ui.label(RichText::new(i18n::t("Shared")).color(rgb(t.secondary)));
+                        if let Some(link) = p.link.clone() {
+                            if ui.button(i18n::t("Copy link")).clicked() {
+                                ctx.copy_text(link.clone());
+                            }
+                            if ui.button(i18n::t("Send in a chat")).clicked() {
+                                panel.send_link = Some(link);
+                            }
+                        }
+                        if ui.add_enabled(!busy, egui::Button::new(i18n::t("Stop sharing"))).clicked() {
+                            act = Some(Act::Edit(PackEdit::Share { pack: p.id.clone(), on: false }));
+                        }
+                    });
+                    if !on && m.share.as_deref() == Some(p.id.as_str()) {
+                        ui.label(i18n::t("Anyone with the link will be able to see and use all the stickers in this pack and receive the ones you add. Copies already downloaded cannot be taken back."));
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(!busy, egui::Button::new(i18n::t("Share"))).clicked() {
+                                act = Some(Act::Edit(PackEdit::Share { pack: p.id.clone(), on: true }));
+                                m.share = None;
+                            }
+                            if ui.button(i18n::t("Cancel")).clicked() {
+                                m.share = None;
+                            }
+                        });
+                    }
                 }
                 let favourite = m.picked.as_ref().is_some_and(|(s, _)| panel.local.is_favourite(s));
                 actions(ui, &mut m.picked, Some(&mut m.renaming), Some(p), &own, favourite, false, textures, &mut act);
@@ -941,7 +979,7 @@ pub fn fixture(ctx: &egui::Context, panel: &mut Panel, textures: &mut Avatars) -
             textures.insert(url.clone(), Avatar::Ready(ctx.load_texture(&url, image, Default::default())));
             Sticker { shortcode: format!("s{i}"), body: format!("{name} {i}"), url, mimetype: Some("image/png".into()), width: Some(w as u32), height: Some(h as u32), size: None }
         }).collect();
-        packs.push(StickerPack { id: format!("!fixture:x/p{p}"), name: (*name).to_owned(), avatar: None, own: p != 1, enabled: p != 3, stickers });
+        packs.push(StickerPack { id: format!("!fixture:x/p{p}"), name: (*name).to_owned(), avatar: None, own: p != 1, enabled: p != 3, shared: match p { 0 => Some(false), 2 => Some(true), _ => None }, link: (p == 2).then(|| matrix_engine::stickers::share_link("!fixture", "x")), stickers });
     }
     panel.packs = Some(Ok(packs));
     true
@@ -1022,7 +1060,7 @@ mod tests {
     }
 
     fn pack(id: &str) -> StickerPack {
-        StickerPack { id: id.into(), name: id.to_uppercase(), avatar: None, own: true, enabled: true, stickers: (0..7).map(sticker).collect() }
+        StickerPack { id: id.into(), name: id.to_uppercase(), avatar: None, own: true, enabled: true, shared: None, link: None, stickers: (0..7).map(sticker).collect() }
     }
 
     #[test]
@@ -1365,5 +1403,43 @@ mod tests {
             assert_eq!((pack.as_deref(), shortcode.as_str()), (Some("a"), typed.unwrap_or("sticker2")));
             assert!(panel.editor.is_none() && panel.busy);
         }
+    }
+
+    /// Draws the «Stickers» window with pack `a` open and its share sheet asked; presses the button named `label`.
+    fn press_in_share_sheet(label: &str) -> Panel {
+        fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(s) if s.galley.text() == label => Some(s.visual_bounding_rect().center()),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, label)),
+                _ => None,
+            }
+        }
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let textures = Avatars::default();
+        let mut panel = Panel::default();
+        panel.packs = Some(Ok(vec![StickerPack { shared: Some(false), ..pack("a") }]));
+        panel.manage = Some(Manage { open: Some("a".into()), share: Some("a".into()), ..Default::default() });
+        let mut draw = |panel: &mut Panel, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| manage(ui.ctx(), panel, &textures, &t));
+            out.textures_delta.clear();
+            out
+        };
+        draw(&mut panel, Vec::new());
+        let out = draw(&mut panel, Vec::new());
+        let pos = out.shapes.iter().find_map(|c| find(&c.shape, i18n::t(label))).expect("button drawn");
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)], Vec::new()] {
+            draw(&mut panel, events);
+        }
+        panel
+    }
+
+    #[test]
+    fn cancelling_the_share_sheet_changes_nothing_and_confirming_shares_that_pack() {
+        let cancelled = press_in_share_sheet("Cancel");
+        assert!(cancelled.edits.is_empty() && cancelled.manage.is_some_and(|m| m.share.is_none()));
+        let confirmed = press_in_share_sheet("Share");
+        assert_eq!(confirmed.edits, [PackEdit::Share { pack: "a".into(), on: true }]);
     }
 }

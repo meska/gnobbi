@@ -36,6 +36,15 @@ pub struct StickerPack {
     /// Listed in `m.image_pack.rooms`.
     pub enabled: bool,
     pub stickers: Vec<Sticker>,
+    /// `None`: cannot be shared (not the account's own, or in a room that holds other packs); `Some(on)`: anyone with the link can join.
+    pub shared: Option<bool>,
+    /// Where it can be joined, set with `shared`.
+    pub link: Option<String>,
+}
+
+/// `https://matrix.to/#/!id:server?via=server` for the pack in room `room`; `server` is the account's own (new room IDs carry none).
+pub fn share_link(room: &str, server: &str) -> String {
+    format!("https://matrix.to/#/{room}?via={server}")
 }
 
 /// One explicit change of the packs; `pack` is a `StickerPack::id`.
@@ -53,6 +62,8 @@ pub enum PackEdit {
     RenameSticker { pack: String, shortcode: String, to: String },
     Create { name: String },
     Rename { pack: String, name: String },
+    /// Anyone with the link may join (`join_rule: public`, never listed in the directory) or no one (`invite`); only a pack alone in its room.
+    Share { pack: String, on: bool },
     Delete { pack: String },
     Enable { pack: String, on: bool },
     /// Enables every sticker pack of a room the account can read (`!id` or `#alias`).
@@ -142,6 +153,8 @@ mod sdk {
             own,
             enabled,
             stickers,
+            shared: None,
+            link: None,
         })
     }
 
@@ -511,6 +524,35 @@ mod sdk {
         Ok(pack)
     }
 
+    /// A pack alone in a room of its own that this account made: only these can be shared.
+    async fn shareable(client: &matrix_sdk::Client, room: &OwnedRoomId) -> bool {
+        if MADE.lock().is_ok_and(|made| made.contains(room)) {
+            return true;
+        }
+        match client.account().account_data_raw(GlobalAccountDataEventType::from(PACK_ROOMS)).await {
+            Ok(Some(raw)) => pack_rooms_in(&serde_json::from_str(raw.json().get()).unwrap_or_default()).contains(room),
+            _ => false,
+        }
+    }
+
+    /// The room's join rule as the server has it now; `None` when it cannot be read.
+    async fn is_public(client: &matrix_sdk::Client, room: &OwnedRoomId) -> Option<bool> {
+        let request = matrix_sdk::ruma::api::client::state::get_state_event_for_key::v3::Request::new(room.clone(), StateEventType::RoomJoinRules, String::new());
+        let answer = timed(async { client.send(request).await }).await.ok()?;
+        let content: Value = serde_json::from_str(answer.event_or_content.get()).ok()?;
+        Some(content["join_rule"] == "public")
+    }
+
+    /// Public = whoever has the link joins (read-only: the pack room's power levels); it is never put in the room directory.
+    async fn share(client: &matrix_sdk::Client, pack: &str, on: bool) -> Result<(), OperationError> {
+        let (room, _) = split(pack)?;
+        if !shareable(client, &room).await || !can_edit(client, &room).await {
+            return Err(OperationError::Unsupported);
+        }
+        let room = client.get_room(&room).ok_or(OperationError::Unavailable)?;
+        timed(room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": if on { "public" } else { "invite" }}))).await.map(drop)
+    }
+
     async fn import(client: &matrix_sdk::Client, room: &str) -> Result<(), OperationError> {
         let room = room.trim();
         let id = if room.starts_with('#') {
@@ -678,10 +720,12 @@ mod sdk {
             }
             PackEdit::Delete { pack } => {
                 let (room, key) = split(&pack)?;
+                let _ = share(client, &pack, false).await; // a deleted pack must not leave an open room behind
                 // No `images`: the pack is gone for every reader; then it leaves the account's list.
                 write_pack(client, &room, key, json!({})).await?;
                 enable(client, &pack, false).await
             }
+            PackEdit::Share { pack, on } => share(client, &pack, on).await,
             PackEdit::Enable { pack, on } => enable(client, &pack, on).await,
             PackEdit::Import { room } => import(client, &room).await,
         }
@@ -759,7 +803,11 @@ mod sdk {
             }
             let Ok(content) = read_pack(client, &room_id, &key).await else { continue };
             let room_name = client.get_room(&room_id).and_then(|r| r.cached_display_name()).map(|n| n.to_string()).unwrap_or_default();
-            if let Some(pack) = parse_pack(&format!("{room_id}/{key}"), &room_name, &content, can_edit(client, &room_id).await, enabled) {
+            if let Some(mut pack) = parse_pack(&format!("{room_id}/{key}"), &room_name, &content, can_edit(client, &room_id).await, enabled) {
+                if pack.own && shareable(client, &room_id).await {
+                    pack.shared = is_public(client, &room_id).await;
+                    pack.link = client.user_id().map(|me| share_link(room_id.as_str(), me.server_name().as_str()));
+                }
                 out.push(pack);
             }
         }

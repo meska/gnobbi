@@ -224,10 +224,16 @@ fn failure(keys: &[String], names: &[(String, String)]) -> String {
     if failed.is_empty() { i18n::t("Failed").to_owned() } else { i18n::t("Not forwarded to {name}").replace("{name}", &failed.join(", ")) }
 }
 
+/// What goes to the chosen chats.
+enum What {
+    Message(matrix_domain::RoomScope, matrix_domain::EventId),
+    /// A pack's link, as a plain message.
+    Link(String),
+}
+
 /// «Inoltra» in progress: the message and the picker over the chats of the account.
 pub struct Open {
-    scope: matrix_domain::RoomScope,
-    event: matrix_domain::EventId,
+    what: What,
     picker: Picker,
     finished: bool,
     /// The chats of the request in flight: the answer of an earlier one is not this picker's.
@@ -238,12 +244,35 @@ pub struct Open {
 
 impl Open {
     pub fn new(scope: matrix_domain::RoomScope, event: matrix_domain::EventId) -> Self {
-        Self { scope, event, picker: Picker { query: String::new(), chats: Vec::new(), selected: Vec::new(), phase: Phase::Loading }, finished: false, sent: Vec::new(), names: Vec::new() }
+        Self::with(What::Message(scope, event))
+    }
+
+    /// The same picker for the link of a shared sticker pack.
+    pub fn link(link: String) -> Self {
+        Self::with(What::Link(link))
+    }
+
+    fn with(what: What) -> Self {
+        Self { what, picker: Picker { query: String::new(), chats: Vec::new(), selected: Vec::new(), phase: Phase::Loading }, finished: false, sent: Vec::new(), names: Vec::new() }
     }
 
     /// The engine's answer, one result per chat: the ones that took it leave the choice, the others stay ticked for a retry.
     pub fn done(&mut self, scope: &matrix_domain::RoomScope, event: &matrix_domain::EventId, results: &[(String, Result<(), matrix_engine::forward::ForwardError>)]) {
-        if *scope != self.scope || *event != self.event || !results.iter().map(|(room, _)| room).eq(self.sent.iter()) {
+        if !matches!(&self.what, What::Message(s, e) if s == scope && e == event) {
+            return;
+        }
+        self.answered(results);
+    }
+
+    /// The answer to `Open::link`'s request.
+    pub fn link_done(&mut self, link: &str, results: &[(String, Result<(), matrix_engine::forward::ForwardError>)]) {
+        if matches!(&self.what, What::Link(l) if l == link) {
+            self.answered(results);
+        }
+    }
+
+    fn answered(&mut self, results: &[(String, Result<(), matrix_engine::forward::ForwardError>)]) {
+        if !results.iter().map(|(room, _)| room).eq(self.sent.iter()) {
             return;
         }
         self.picker.selected.retain(|key| results.iter().any(|(room, r)| room == key && r.is_err()));
@@ -276,8 +305,11 @@ pub fn drive(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTok
         Some(Action::Forward) => {
             open.picker.phase = Phase::Sending;
             open.sent = open.picker.selected.clone();
-            let (scope, event, rooms) = (open.scope.clone(), open.event.clone(), open.picker.selected.clone());
-            s.forward_send(scope, event, rooms);
+            let rooms = open.picker.selected.clone();
+            match &open.what {
+                What::Message(scope, event) => { let (scope, event) = (scope.clone(), event.clone()); s.forward_send(scope, event, rooms) }
+                What::Link(link) => { let link = link.clone(); s.link_send(link, rooms) }
+            }
         }
         None => {}
     }

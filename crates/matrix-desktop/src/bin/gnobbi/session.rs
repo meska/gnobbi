@@ -926,7 +926,7 @@ impl Session {
         if cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_DEBUG_STICKER_FIXTURE").is_some() {
             self.stickers.edits.clear(); // painted packs, nothing to ask or change on a server
             self.stickers.busy = false;
-            let demo = |name: &str, n: usize| matrix_engine::stickers::StickerPack { id: format!("!fixture:x/{name}"), name: name.to_owned(), avatar: None, own: false, enabled: false, stickers: vec![matrix_engine::stickers::Sticker { shortcode: "a".into(), body: "a".into(), url: "mxc://fixture/a".into(), mimetype: None, width: None, height: None, size: None }; n] };
+            let demo = |name: &str, n: usize| matrix_engine::stickers::StickerPack { id: format!("!fixture:x/{name}"), name: name.to_owned(), avatar: None, own: false, enabled: false, shared: None, link: None, stickers: vec![matrix_engine::stickers::Sticker { shortcode: "a".into(), body: "a".into(), url: "mxc://fixture/a".into(), mimetype: None, width: None, height: None, size: None }; n] };
             self.stickers.room_packs.entry(scope).or_insert_with(|| Ok(vec![demo("GIF", 9), demo("Gatti", 1)]));
             return false;
         }
@@ -935,6 +935,9 @@ impl Session {
         }
         for edit in self.stickers.edits.drain(..) {
             self.op_queue.push(OperationCommand::StickerEdit { edit });
+        }
+        if let Some(link) = self.stickers.send_link.take() {
+            self.forward = Some(crate::forward_picker::Open::link(link));
         }
         if open && self.stickers.fetched.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(30)) {
             self.stickers.fetched = Some(std::time::Instant::now());
@@ -1760,6 +1763,10 @@ impl Session {
             }
             OperationResult::Forwarded { scope, target, results } => {
                 if let Some(open) = &mut self.forward { open.done(scope, target, results); }
+                return Some(true);
+            }
+            OperationResult::LinkSent { link, results } => {
+                if let Some(open) = &mut self.forward { open.link_done(link, results); }
                 return Some(true);
             }
             OperationResult::SpaceChoices { scope, result } => {
@@ -3124,6 +3131,11 @@ impl Session {
     /// The chosen chats of the open picker get the message; their send queues show it as any sent one.
     pub fn forward_send(&mut self, scope: matrix_domain::RoomScope, target: EventId, rooms: Vec<String>) {
         self.op_queue.push(OperationCommand::Forward { scope, target, rooms });
+    }
+
+    /// A sticker pack's link, as a plain message, into each of `rooms`.
+    pub fn link_send(&mut self, link: String, rooms: Vec<String>) {
+        self.op_queue.push(OperationCommand::SendLink { link, rooms });
     }
 
     pub fn delete(&mut self) {

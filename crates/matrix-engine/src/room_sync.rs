@@ -1009,6 +1009,14 @@ impl RoomListWorker {
                                     });
                                     continue;
                                 }
+                                OperationCommand::SendLink { link, rooms } => {
+                                    let client = operation_client.clone();
+                                    joins.spawn(async move {
+                                        let results = crate::forward::send_text(&client, &link, &rooms).await;
+                                        OperationResult::LinkSent { link, results }
+                                    });
+                                    continue;
+                                }
                                 OperationCommand::DeleteSpace { scope } => {
                                     let result = crate::operations::delete_space(&operation_client, account, &scope).await;
                                     OperationResult::SpaceDeleted { scope, result }

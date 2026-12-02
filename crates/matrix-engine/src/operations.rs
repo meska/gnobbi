@@ -419,6 +419,11 @@ pub enum OperationCommand {
         target: EventId,
         rooms: Vec<String>,
     },
+    /// «Condividi pack» → «Invia in una chat»: `link` as a plain message into each room of `rooms`; answered with `OperationResult::LinkSent`.
+    SendLink {
+        link: String,
+        rooms: Vec<String>,
+    },
     /// «Elimina spazio» (soft delete, Matrix has no real one): unlink the children, kick the members, leave and forget.
     DeleteSpace {
         scope: RoomScope,
@@ -675,6 +680,11 @@ pub enum OperationResult {
     Forwarded {
         scope: RoomScope,
         target: EventId,
+        results: Vec<(String, Result<(), crate::forward::ForwardError>)>,
+    },
+    #[cfg(feature = "sdk")]
+    LinkSent {
+        link: String,
         results: Vec<(String, Result<(), crate::forward::ForwardError>)>,
     },
     UserSearch {

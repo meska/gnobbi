@@ -348,6 +348,21 @@ pub async fn forward(
     results
 }
 
+/// `text` as a plain message into each room of `rooms`, through the room's send queue (encrypted when the room is); one result per room.
+#[cfg(feature = "sdk")]
+pub async fn send_text(client: &matrix_sdk::Client, text: &str, rooms: &[String]) -> Vec<(String, Result<(), ForwardError>)> {
+    let mut results = Vec::with_capacity(rooms.len());
+    for id in rooms {
+        let room = matrix_sdk::ruma::OwnedRoomId::try_from(id.as_str()).ok().and_then(|id| client.get_room(&id));
+        let outcome = match room {
+            Some(room) => room.send_queue().send(matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(text).into()).await.map(drop).map_err(|_| ForwardError::Transport),
+            None => Err(ForwardError::UnknownRoom),
+        };
+        results.push((id.clone(), outcome));
+    }
+    results
+}
+
 /// `forward` for the message `target` of `scope`, looked up in the room's timeline or in one of its open threads; every room fails alike when it is not found.
 #[cfg(feature = "sdk")]
 pub(crate) async fn forward_event(

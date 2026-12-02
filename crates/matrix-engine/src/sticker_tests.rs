@@ -372,6 +372,42 @@ fn disposable_each_new_pack_has_its_own_plain_read_only_room_hidden_from_the_lis
 
 #[test]
 #[ignore = "requires disposable Synapse"]
+fn disposable_a_shared_pack_is_joinable_by_link_but_not_listed_and_unsharing_closes_it() {
+    use crate::stickers::{PackEdit, edit, packs};
+    runtime().block_on(async {
+        let config = fixture();
+        let alice = login(&config, "alice", 330).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        edit(&client, PackEdit::Create { name: "Condiviso".into() }).await.expect("pack created");
+        let listed = room_request(&config, "alice", reqwest::Method::GET, "user/@alice:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({})).await;
+        let room = listed["rooms"].as_array().unwrap().last().unwrap().as_str().unwrap().to_owned();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
+        let rule = |config: &serde_json::Value| { let (config, room) = (config.clone(), room.clone()); async move { room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.join_rules/"), serde_json::json!({})).await["join_rule"].as_str().unwrap().to_owned() } };
+        let shared = |client: &matrix_sdk::Client| { let (client, scope) = (client.clone(), scope.clone()); async move { packs(&client, account, &scope).await.unwrap().into_iter().find(|p| p.name == "Condiviso") } };
+        // Nothing is asked: the pack stays closed and can be shared.
+        assert_eq!((rule(&config).await.as_str(), shared(&client).await.map(|p| p.shared)), ("invite", Some(Some(false))));
+        edit(&client, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+        let pack = shared(&client).await.unwrap();
+        assert_eq!((rule(&config).await.as_str(), pack.shared), ("public", Some(true)));
+        let directory = room_request(&config, "alice", reqwest::Method::GET, "publicRooms", serde_json::json!({})).await;
+        assert!(!directory["chunk"].as_array().unwrap().iter().any(|r| r["room_id"] == room.as_str()), "{directory}");
+        assert_eq!(pack.link.as_deref(), Some(format!("https://matrix.to/#/{room}?via=matrix-desktop.test").as_str()));
+        // Whoever has the link joins, and reads only.
+        room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        let (status, _) = room_request_status(&config, "bob", reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({"images": {}})).await;
+        assert_eq!(status, 403);
+        edit(&client, PackEdit::Share { pack: format!("{room}/"), on: false }).await.expect("unshared");
+        assert_eq!((rule(&config).await.as_str(), shared(&client).await.map(|p| p.shared)), ("invite", Some(Some(false))));
+        let (status, _) = room_request_status(&config, "carol", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        assert_eq!(status, 403);
+        eprintln!("STICKER PACK SHARE ok");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse"]
 fn disposable_room_packs_are_offered_until_one_is_enabled_in_plain_and_encrypted_rooms() {
     use crate::stickers::{PackEdit, edit, packs, room_packs};
     runtime().block_on(async {
