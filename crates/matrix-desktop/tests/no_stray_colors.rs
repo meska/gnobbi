@@ -20,3 +20,15 @@ fn ui_sources_hold_no_literal_colours() {
     }
     assert!(found.is_empty(), "literal colours outside lib.rs:\n{}", found.join("\n"));
 }
+
+/// The background files live under `src/bin/gnobbi`, which the scan above does not reach: their colours come from the tokens only.
+#[test]
+fn wallpaper_sources_hold_no_literal_colours() {
+    for name in ["wallpaper.rs", "customize.rs"] {
+        let path = format!("{}/src/bin/gnobbi/{name}", env!("CARGO_MANIFEST_DIR"));
+        let code = fs::read_to_string(&path).unwrap();
+        let code = code.split("#[cfg(test)]").next().unwrap();
+        let hex = code.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| l.contains("0x") && l.chars().filter(char::is_ascii_hexdigit).count() >= 6 && (l.contains("rgb") || l.contains("Color32")));
+        assert!(!hex && !code.contains("Color32::from_rgb(0") && !code.contains("Color32::from_rgb(1") && !code.contains("Color32::from_rgb(2"), "{name}: literal colour");
+    }
+}

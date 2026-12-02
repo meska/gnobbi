@@ -74,10 +74,11 @@ fn raster(svg: &str, ppp: f32) -> Option<(egui::ColorImage, f32)> {
     Some((egui::ColorImage { size: [side as usize; 2], source_size: egui::vec2(side as f32, side as f32), pixels: px }, points))
 }
 
-static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+// Per thread: parallel tests must not count each other's builds.
+thread_local!(static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 fn build(ctx: &egui::Context, old: Option<Built>, key: Key, rect: Rect) -> Built {
-    BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    BUILDS.with(|b| b.set(b.get() + 1));
     let tile = old.and_then(|o| o.tile).filter(|(v, p, ..)| (*v, *p) == (key.variant, key.ppp)).or_else(|| {
         let (img, points) = raster(svg(key.variant)?, ctx.pixels_per_point())?;
         let opts = TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
@@ -163,7 +164,7 @@ mod tests {
     fn cache_is_rebuilt_only_when_the_inputs_change() {
         let ctx = egui::Context::default();
         let size = egui::vec2(400., 600.);
-        let n = || BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+        let n = || BUILDS.with(|b| b.get());
         run(&ctx, size, &LIGHT, Variant::Gnomes, false, 0);
         let first = n();
         for s in 0..5 {
@@ -182,6 +183,19 @@ mod tests {
         accent.accent ^= 0x0000ff;
         run(&ctx, egui::vec2(500., 600.), &accent, Variant::Woods, false, 0);
         assert_eq!(n(), first + 4, "accent");
+    }
+
+    /// Reduce motion: the background has no animation, so painting it asks for no more repaints than not painting it.
+    #[test]
+    fn painting_requests_no_repaint() {
+        let delay = |v: Variant| {
+            let ctx = egui::Context::default();
+            let out = (0..4).map(|_| run(&ctx, egui::vec2(300., 300.), &LIGHT, v, false, 0)).next_back().unwrap();
+            out.viewport_output.values().map(|o| o.repaint_delay).min().unwrap()
+        };
+        for v in [Variant::Gnomes, Variant::Woods, Variant::Waves] {
+            assert_eq!(delay(v), delay(Variant::None), "{v:?}");
+        }
     }
 
     #[test]
