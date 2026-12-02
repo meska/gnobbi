@@ -38,6 +38,18 @@ pub enum DeviceDeleteError {
     Transport,
 }
 
+/// Why the account password could not be changed. One-line user messages live in the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordChangeError {
+    LoggedOut,
+    /// Server offers no m.login.password flow (SSO/OIDC).
+    Unavailable,
+    WrongPassword,
+    /// No answer from the server.
+    NoConnection,
+    Failed,
+}
+
 /// Password typed by the user for one call. Wiped on drop; Debug never prints it.
 // The inner value is read only by the SDK adapter.
 #[cfg_attr(not(feature = "sdk"), allow(dead_code))]
@@ -289,6 +301,12 @@ pub enum VerificationCommand {
         account_id: AccountId,
         phrase: Option<crate::signin::Secret>,
     },
+    /// Change the account password (UIA with the current one). The answer is `PasswordChanged` or `PasswordChangeFailed`.
+    ChangePassword {
+        account_id: AccountId,
+        current: DevicePassword,
+        new: DevicePassword,
+    },
     /// Sign out other devices in one request (UIA password). On success a fresh `Devices` event follows.
     DeleteDevice {
         account_id: AccountId,
@@ -372,6 +390,13 @@ pub enum VerificationEvent {
         result: Result<(), crate::operations::OperationError>,
         /// One Italian line for the UI when `result` is an error.
         message: Option<&'static str>,
+    },
+    PasswordChanged {
+        account_id: AccountId,
+    },
+    PasswordChangeFailed {
+        account_id: AccountId,
+        error: PasswordChangeError,
     },
     /// Sign-out succeeded but the list could not be re-read: the UI drops the row itself.
     DeviceDeleted {

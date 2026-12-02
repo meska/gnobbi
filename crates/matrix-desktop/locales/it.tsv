@@ -949,3 +949,4 @@ room_access	Invite only	Solo su invito
 # matrix links
 	Message not found or inaccessible	Messaggio non trovato o non accessibile
 	Link timed out	Tempo per aprire il link scaduto
+	Passwords do not match	Le password non coincidono

@@ -35,7 +35,7 @@ async fn fake(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String
                     break t;
                 }
             };
-            let (status, body) = if text.contains("delete_devices") {
+            let (status, body) = if text.contains("delete_devices") || text.contains("account/password") {
                 log.lock().unwrap().push(text.split("\r\n\r\n").nth(1).unwrap_or("").to_owned());
                 script.next().unwrap_or((500, "{}"))
             } else {
@@ -55,6 +55,7 @@ async fn fake(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String
 async fn session(url: &str) -> AccountSession {
     let client = matrix_sdk::Client::builder()
         .homeserver_url(url)
+        .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
         .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_0])
         .build()
         .await
@@ -115,6 +116,39 @@ fn delete_device_404_unrecognized_means_unavailable() {
     assert_eq!(bodies.len(), 1);
 }
 
+fn change(script: Vec<(u16, &'static str)>) -> (Result<(), crate::verification::PasswordChangeError>, Vec<String>) {
+    runtime().block_on(async {
+        let (url, seen) = fake(script).await;
+        let s = session(&url).await;
+        let r = s.change_password(DevicePassword::new("hunter2".into()), DevicePassword::new("newpass".into())).await;
+        let bodies = seen.lock().unwrap().clone();
+        (r, bodies)
+    })
+}
+
+#[test]
+fn change_password_sends_uia_session_and_current_password_on_second_call() {
+    let (r, bodies) = change(vec![(401, UIA_PASSWORD), (200, "{}")]);
+    assert_eq!(r, Ok(()));
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[1].contains("newpass") && bodies[1].contains("m.login.password") && bodies[1].contains("hunter2") && bodies[1].contains("S1"));
+}
+
+#[test]
+fn change_password_errors_are_typed() {
+    use crate::verification::PasswordChangeError as E;
+    let again = r#"{"errcode":"M_FORBIDDEN","error":"Invalid password","flows":[{"stages":["m.login.password"]}],"params":{},"session":"S1"}"#;
+    assert_eq!(change(vec![(401, UIA_PASSWORD), (401, again)]).0, Err(E::WrongPassword));
+    assert_eq!(change(vec![(401, UIA_SSO)]).0, Err(E::Unavailable));
+    assert_eq!(change(vec![(401, UIA_PASSWORD), (400, r#"{"errcode":"M_UNKNOWN","error":"x"}"#)]).0, Err(E::Failed));
+    // nothing listens: no connection
+    let r = runtime().block_on(async {
+        let s = session("http://127.0.0.1:1").await;
+        s.change_password(DevicePassword::new("a".into()), DevicePassword::new("b".into())).await
+    });
+    assert_eq!(r, Err(E::NoConnection));
+}
+
 #[test]
 fn password_never_appears_in_debug_output() {
     let p = DevicePassword::new("hunter2".into());
@@ -138,6 +172,7 @@ fn live_device_management_on_a_real_homeserver() {
             async move {
                 let client = matrix_sdk::Client::builder()
                     .homeserver_url(url)
+        .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
                     .add_root_certificates(vec![matrix_sdk::reqwest::Certificate::from_pem(&ca).unwrap()])
                     .build()
                     .await

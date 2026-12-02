@@ -142,6 +142,39 @@ impl AccountSession {
             .map_err(|error| map_delete_error(&error))
     }
 
+    /// Change the account password with `Account::change_password`; UIA password stage with the current one.
+    /// Other devices are signed out by the server (spec default).
+    pub async fn change_password(
+        &self,
+        current: DevicePassword,
+        new: DevicePassword,
+    ) -> Result<(), PasswordChangeError> {
+        use matrix_sdk::ruma::api::client::uiaa::{AuthData, AuthType, MatrixUserIdentifier, Password, UserIdentifier};
+        let client = self.client.as_ref().ok_or(PasswordChangeError::LoggedOut)?;
+        let user_id = client.user_id().ok_or(PasswordChangeError::LoggedOut)?;
+        let account = client.account();
+        let info = match account.change_password(&new.0, None).await {
+            Ok(_) => return Ok(()),
+            Err(error) => match error.as_uiaa_response() {
+                Some(info) => info.clone(),
+                None => return Err(map_password_error(&error)),
+            },
+        };
+        if !info.flows.iter().any(|flow| flow.stages == [AuthType::Password]) {
+            return Err(PasswordChangeError::Unavailable);
+        }
+        let mut auth = Password::new(
+            UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id.to_string())),
+            current.0.to_string(),
+        );
+        auth.session = info.session;
+        account
+            .change_password(&new.0, Some(AuthData::Password(auth)))
+            .await
+            .map(|_| ())
+            .map_err(|error| map_password_error(&error))
+    }
+
     /// Request SAS and QR from an explicitly selected, already tracked device.
     pub async fn request_device_verification(
         &self,
@@ -216,6 +249,20 @@ fn map_delete_error(error: &matrix_sdk::HttpError) -> DeviceDeleteError {
         DeviceDeleteError::Rejected
     } else {
         DeviceDeleteError::Transport
+    }
+}
+
+fn map_password_error(error: &matrix_sdk::Error) -> PasswordChangeError {
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    // A wrong password comes back as a new UIA challenge or M_FORBIDDEN.
+    if error.as_uiaa_response().is_some() || matches!(error.client_api_error_kind(), Some(ErrorKind::Forbidden)) {
+        PasswordChangeError::WrongPassword
+    } else if matches!(error.client_api_error_kind(), Some(ErrorKind::Unrecognized)) {
+        PasswordChangeError::Unavailable
+    } else if error.as_client_api_error().is_some() {
+        PasswordChangeError::Failed
+    } else {
+        PasswordChangeError::NoConnection
     }
 }
 
@@ -608,6 +655,14 @@ pub(crate) async fn run_service(
                             Err(kind) => tracing::info!("recovery_reset failed kind={kind:?}"),
                         }
                         if events.send(VerificationEvent::RecoveryKeyReset { account_id, result }).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::ChangePassword { account_id: requested, current, new } if requested == account_id => {
+                        let event = match session.change_password(current, new).await {
+                            Ok(()) => VerificationEvent::PasswordChanged { account_id },
+                            Err(error) => VerificationEvent::PasswordChangeFailed { account_id, error },
+                        };
+                        if events.send(event).await.is_err() { break; }
                         Ok(())
                     }
                     VerificationCommand::DeleteDevice { account_id: requested, device_ids, password } if requested == account_id => {

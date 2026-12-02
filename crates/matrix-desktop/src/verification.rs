@@ -190,6 +190,13 @@ pub struct PopupView {
     pub buttons: Vec<PopupButton>,
 }
 
+/// «Cambia password» in flight or failed: the one-line outcome of the last try.
+#[derive(Default)]
+pub struct PasswordChange {
+    pub busy: bool,
+    pub error: Option<&'static str>,
+}
+
 pub struct DeviceVerification {
     popup: bool,
     /// «Annullare la verifica?» asked inside the popup while comparing.
@@ -201,6 +208,7 @@ pub struct DeviceVerification {
     /// Flow the user closed: a late snapshot of it must not reopen the popup.
     closed_flow: Option<matrix_engine::verification::VerificationTarget>,
     delete: Option<DeleteDialog>,
+    password: Option<PasswordChange>,
     rename: Option<RenameDialog>,
     account: AccountId,
     snapshot: Option<VerificationSnapshot>,
@@ -277,6 +285,7 @@ impl DeviceVerification {
             abandoned: false,
             closed_flow: None,
             delete: None,
+            password: None,
             rename: None,
             account,
             snapshot: None,
@@ -453,6 +462,41 @@ impl DeviceVerification {
             return false;
         }
         self.pending = Some(VerificationCommand::SaveProfile { account_id: self.account, name, avatar });
+        true
+    }
+    pub fn password_change(&self) -> Option<&PasswordChange> {
+        self.password.as_ref()
+    }
+    pub fn open_password_change(&mut self) {
+        self.password = Some(PasswordChange::default());
+    }
+    pub fn close_password_change(&mut self) {
+        self.password = None;
+    }
+    /// Queues the change. False (with the one-line error set) when the fields are empty or the two new passwords
+    /// differ, and false while another command waits or a try is in flight. Passwords live only in the command.
+    pub fn submit_password_change(
+        &mut self,
+        mut current: zeroize::Zeroizing<String>,
+        mut new: zeroize::Zeroizing<String>,
+        confirm: zeroize::Zeroizing<String>,
+    ) -> bool {
+        use matrix_engine::verification::DevicePassword;
+        let Some(dialog) = self.password.as_mut().filter(|d| !d.busy) else { return false };
+        if current.is_empty() || new.is_empty() || self.pending.is_some() {
+            return false;
+        }
+        if *new != *confirm {
+            dialog.error = Some(t("Passwords do not match"));
+            return false;
+        }
+        dialog.busy = true;
+        dialog.error = None;
+        self.pending = Some(VerificationCommand::ChangePassword {
+            account_id: self.account,
+            current: DevicePassword::new(std::mem::take(&mut *current)),
+            new: DevicePassword::new(std::mem::take(&mut *new)),
+        });
         true
     }
     /// «Disconnetti» is live only with a typed password and no request in flight; the view checks it before emptying the field.
@@ -710,6 +754,19 @@ impl DeviceVerification {
                     d.error = Some(match error {
                         Unavailable => t("Not available with this account"),
                         WrongPassword => t("Incorrect password"),
+                        _ => t("Failed. Try again."),
+                    });
+                }
+            }
+            VerificationEvent::PasswordChanged { account_id } if account_id == self.account => self.password = None,
+            VerificationEvent::PasswordChangeFailed { account_id, error } if account_id == self.account => {
+                use matrix_engine::verification::PasswordChangeError::*;
+                if let Some(d) = self.password.as_mut() {
+                    d.busy = false;
+                    d.error = Some(match error {
+                        WrongPassword => t("Incorrect password"),
+                        NoConnection => t("No connection"),
+                        Unavailable => t("Not available with this account"),
                         _ => t("Failed. Try again."),
                     });
                 }
@@ -1052,6 +1109,35 @@ fn is_final(state: VerificationState) -> bool {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn password_change_validates_locally_and_maps_errors() {
+        use matrix_engine::verification::PasswordChangeError;
+        use zeroize::Zeroizing as Z;
+        let z = |s: &str| Z::new(s.to_owned());
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        assert!(!v.submit_password_change(z("old"), z("n"), z("n")), "dialog not open");
+        v.open_password_change();
+        assert!(!v.submit_password_change(z("old"), z("n1"), z("n2")));
+        assert!(v.pending.is_none());
+        assert_eq!(v.password_change().unwrap().error, Some("Passwords do not match"));
+        assert!(v.submit_password_change(z("old"), z("n"), z("n")));
+        assert!(matches!(v.pending, Some(VerificationCommand::ChangePassword { .. })));
+        assert!(!v.submit_password_change(z("old"), z("n"), z("n")), "busy");
+        for (e, line) in [
+            (PasswordChangeError::WrongPassword, "Incorrect password"),
+            (PasswordChangeError::NoConnection, "No connection"),
+            (PasswordChangeError::Failed, "Failed. Try again."),
+        ] {
+            v.apply(VerificationEvent::PasswordChangeFailed { account_id: a, error: e });
+            let d = v.password_change().unwrap();
+            assert!(!d.busy);
+            assert_eq!(d.error, Some(line));
+        }
+        v.apply(VerificationEvent::PasswordChanged { account_id: a });
+        assert!(v.password_change().is_none());
+    }
 
     #[test]
     fn terminal_popup_keeps_its_flow_when_another_snapshot_arrives() {
