@@ -91,19 +91,15 @@ pub fn recovery_disabled(client: &matrix_sdk::Client) -> Option<bool> {
 
 /// Whether the post-login «Cronologia cifrata» screen is worth showing. Skips only for a brand-new account:
 /// no backup and no secret storage. `None` (error, timeout, not looked yet) always shows it, never losing a recovery.
-/// `storage` is the server's default secret-storage key, only consulted while the SDK state is still `Unknown`.
+/// `storage` is the server's default secret-storage key; skipping needs it to be `Some(false)` with a `Disabled`/`Unknown` SDK state.
 pub fn should_offer_recovery(
     state: matrix_sdk::encryption::recovery::RecoveryState,
     storage: Option<bool>,
     backup: Option<bool>,
 ) -> bool {
     use matrix_sdk::encryption::recovery::RecoveryState as State;
-    let no_storage = match state {
-        State::Disabled => true,
-        State::Unknown => storage == Some(false),
-        _ => false,
-    };
-    !(backup == Some(false) && no_storage)
+    // The state may be stale (old SDK state): a storage answer other than Some(false) always shows the screen.
+    !(backup == Some(false) && storage == Some(false) && matches!(state, State::Disabled | State::Unknown))
 }
 
 impl AccountSession {
@@ -439,8 +435,10 @@ mod offer_tests {
     use matrix_sdk::encryption::recovery::RecoveryState::{Disabled, Enabled, Incomplete, Unknown};
     #[test]
     fn skips_only_for_a_new_account() {
-        assert!(!offer(Disabled, None, Some(false)));
+        assert!(!offer(Disabled, Some(false), Some(false)));
         assert!(!offer(Unknown, Some(false), Some(false)));
+        assert!(offer(Disabled, None, Some(false)));
+        assert!(offer(Disabled, Some(true), Some(false)));
         assert!(offer(Disabled, None, Some(true)));
         assert!(offer(Unknown, Some(true), Some(false)));
         assert!(offer(Incomplete, Some(false), Some(false)));
@@ -469,19 +467,17 @@ mod offer_tests {
         }
     }
     #[test]
-    fn disabled_ignores_the_storage_answer() {
-        // State is authoritative once known: a failed storage lookup must not hide a real «no backup» skip, nor show a new account.
-        for storage in [None, Some(false), Some(true)] {
-            assert!(!offer(Disabled, storage, Some(false)), "{storage:?}");
+    fn disabled_with_storage_error_or_on_server_shows_it() {
+        for storage in [None, Some(true)] {
+            assert!(offer(Disabled, storage, Some(false)), "{storage:?}");
         }
     }
     #[test]
-    fn whole_matrix_skips_only_two_shapes() {
+    fn whole_matrix_skips_only_one_shape() {
         for state in [Disabled, Enabled, Incomplete, Unknown] {
             for storage in [None, Some(false), Some(true)] {
                 for backup in [None, Some(false), Some(true)] {
-                    let skip = backup == Some(false)
-                        && (matches!(state, Disabled) || (matches!(state, Unknown) && storage == Some(false)));
+                    let skip = backup == Some(false) && storage == Some(false) && matches!(state, Disabled | Unknown);
                     assert_eq!(offer(state.clone(), storage, backup), !skip, "{state:?} {storage:?} {backup:?}");
                 }
             }

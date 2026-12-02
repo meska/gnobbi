@@ -382,12 +382,7 @@ fn disposable_signin_vault_route_logs_in_without_a_phrase_and_defers_recovery() 
             );
             assert!(ui.commands.try_send(login(config["alice_password"].as_str().unwrap())).is_ok());
             assert!(matches!(ui.events.recv().await, Some(SignInEvent::Authenticated(_))));
-            assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Offered)));
-            // This account has no secret storage: the recovery key route does not exist.
-            assert!(ui.commands.try_send(SignInCommand::EnterRecovery(Secret::new("EsTc 1111 2222 3333".into()).unwrap())).is_ok());
-            assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Pending)));
-            assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Unsupported)));
-            assert!(ui.commands.try_send(SignInCommand::DeferRecovery).is_ok());
+            // No backup and no secret storage: nothing to recover, so the screen is skipped.
             assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Deferred)));
         };
         let (session, ()) = tokio::join!(pending.run(), consumer);
@@ -636,7 +631,7 @@ fn setup_refused(root_name: &str, seed: fn(&matrix_sdk::Client) -> std::pin::Pin
 #[test]
 #[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
 fn disposable_signin_setup_recovery_creates_backup_and_a_second_device_restores_the_exact_event() {
-    use crate::signin::{RecoveryState, Secret, SetupEvent, SignInCommand, SignInEvent, SignInMode, SignInPrompt, interactive_with_source};
+    use crate::signin::{RecoveryState, Secret, SignInCommand, SignInEvent, SignInMode, SignInPrompt, interactive_with_source};
     let config = fixture();
     let parent = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
     let pem = std::fs::read(config["ca"].as_str().unwrap()).unwrap();
@@ -654,16 +649,11 @@ fn disposable_signin_setup_recovery_creates_backup_and_a_second_device_restores_
                 password: Secret::new(config["alice_password"].as_str().unwrap().into()).unwrap(),
             }).is_ok());
             assert!(matches!(ui.events.recv().await, Some(SignInEvent::Authenticated(_))));
-            assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Offered)));
-            assert!(ui.commands.try_send(SignInCommand::SetupRecovery).is_ok());
-            assert!(matches!(ui.setup.recv().await, Some(SetupEvent::Pending)));
-            let Some(SetupEvent::Ready(key)) = ui.setup.recv().await else { panic!("setup must be ready") };
-            assert!(ui.commands.try_send(SignInCommand::DeferRecovery).is_ok());
             assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Deferred)));
-            key.expose().to_owned()
         };
-        let (session, key) = tokio::join!(pending.run(), consumer);
+        let (session, ()) = tokio::join!(pending.run(), consumer);
         let mut session = session.unwrap();
+        let key = session.setup_recovery().await.expect("setup recovery").expose().to_owned();
         let client = session.client.as_ref().unwrap().clone();
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let event = client.get_room(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).unwrap()
@@ -731,10 +721,35 @@ fn disposable_signin_setup_recovery_refuses_secret_storage_without_a_backup() {
 #[test]
 #[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
 fn disposable_signin_setup_recovery_never_replaces_an_identity_this_device_cannot_sign_with() {
-    let kind = setup_refused("setup-foreign-identity", |client| Box::pin(async move {
+    use crate::signin::{RecoveryState, Secret, SignInCommand, SignInEvent, interactive_with_source};
+    let config = fixture();
+    let parent = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
+    let pem = std::fs::read(config["ca"].as_str().unwrap()).unwrap();
+    let before = runtime().block_on(async {
+        let seeder = login(&config, "alice", 25).await;
+        let client = seeder.client.as_ref().unwrap();
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
         client.encryption().bootstrap_cross_signing(None).await.unwrap();
-    }));
-    assert_eq!(kind, crate::signin::SetupFailure::IdentityRequired);
+        setup_wire(&config).await
+    });
+    runtime().block_on(async {
+        let (mut ui, pending) = interactive_with_source(parent.join("setup-foreign-identity"), Some(pem), Box::new(VaultFake(Default::default(), None)));
+        let consumer = async {
+            ui.events.recv().await.unwrap();
+            assert!(ui.commands.try_send(SignInCommand::VaultPassword {
+                homeserver: config["url"].as_str().unwrap().into(),
+                user: "@alice:matrix-desktop.test".into(),
+                password: Secret::new(config["alice_password"].as_str().unwrap().into()).unwrap(),
+            }).is_ok());
+            assert!(matches!(ui.events.recv().await, Some(SignInEvent::Authenticated(_))));
+            // Only cross-signing, no backup or storage: the screen is skipped, the session still refuses to replace the identity.
+            assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Deferred)));
+        };
+        let (session, ()) = tokio::join!(pending.run(), consumer);
+        let mut session = session.unwrap();
+        assert!(matches!(session.setup_recovery().await, Err(crate::recovery::SetupError::IdentityRequired)));
+        assert!(setup_wire(&config).await == before, "a refused setup must not touch the server");
+    });
 }
 
 #[cfg(unix)]
