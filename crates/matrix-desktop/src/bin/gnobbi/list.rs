@@ -430,7 +430,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             dim_leaving(ui, rect, owner.sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {
-                *pick = Some((slot, room.scope.clone()));
+                if new_window_click(ui) { *menu_pick = Some((slot, room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { *pick = Some((slot, room.scope.clone())); }
             }
             // Another account's room: no space entries (the space window belongs to the shown account), the rest works on its own session.
             if !room.info.pending() && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, &owner.space_choices, &mut owner.space_pick, t) {
@@ -481,7 +481,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             dim_leaving(ui, rect, sidebar.is_leaving(&room.scope), t);
             let long = pressed_here(ui, rect, press);
             if crate::touch_list::tapped(&resp) && !swallow {
-                pick = Some(room.scope.clone());
+                if new_window_click(ui) { action = Some((room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { pick = Some(room.scope.clone()); }
             }
             if opens_menu(&resp, long) {
                 action = Some((room.scope.clone(), crate::session::RoomAction::Spaces));
@@ -573,6 +573,11 @@ fn row_popup(resp: &egui::Response, long: bool, room: &matrix_domain::RoomScope)
     egui::Popup::menu(resp).id(egui::Id::new(("room-menu", room))).open_memory(opens_menu(resp, long).then_some(egui::SetOpenCommand::Bool(true))).at_pointer_fixed()
 }
 
+/// Ctrl (Cmd on macOS) held on a click of a room row: the room opens in its own window instead of being selected.
+fn new_window_click(ui: &egui::Ui) -> bool {
+    cfg!(not(any(target_os = "ios", target_os = "android"))) && !crate::mobile::touch() && ui.input(|i| i.modifiers.command)
+}
+
 /// The room menu on `menu` (a context menu or a pinned one); what the user picked. Shared by the single list and the multi-account list.
 fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>, pick: &mut Option<(matrix_domain::RoomScope, Option<matrix_domain::RoomScope>)>, t: &DesignTokens) -> Option<crate::session::RoomAction> {
     let mut action = None;
@@ -585,10 +590,13 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Op
         if crate::mobile::touch() { ui.spacing_mut().interact_size.y = crate::touch_menu::ROW; } // finger-high rows, like the message menu
         let (pinned, low) = (room.pinned(), room.info.tags.iter().any(|t| t == "m.lowpriority"));
         for (icon, label, choice) in [
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            (Icon::ArrowSquareOut, i18n::t("Open in new window"), RoomAction::OpenWindow),
             (read_icon(room.unread, room.info.marked_unread), mark_read_entry(room.unread, room.info.marked_unread), RoomAction::Mark(room.unread > 0 || room.info.marked_unread)),
             if pinned { (Icon::PushPinSlash, i18n::t("Unpin"), RoomAction::Tag("m.favourite")) } else { (Icon::PushPin, i18n::t("Pin to top"), RoomAction::Tag("m.favourite")) },
             if low { (Icon::ArrowUp, i18n::t("Remove from low priority"), RoomAction::Tag("m.lowpriority")) } else { (Icon::Archive, i18n::t("Mark as low priority"), RoomAction::Tag("m.lowpriority")) },
         ] {
+            if matches!(choice, RoomAction::OpenWindow) && crate::mobile::touch() { continue; }
             if menu_item(ui, icon, label, None, t).clicked() { action = Some(choice); ui.close(); }
         }
         if let Some((asked, Some(choices))) = &choices && asked == &room.scope {
@@ -749,6 +757,8 @@ mod tests {
             out.textures_delta.clear();
         };
         for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, secondary, true)], vec![button(at, secondary, false)], vec![], vec![]] { step(events, &mut found, &mut action); }
+        let top = found.iter().filter(|(t, _)| t.chars().count() > 1).min_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap();
+        assert!(top.0.ends_with(&*matrix_desktop::i18n::t("Open in new window")), "the first entry opens a window: {found:?}");
         let go = found.iter().find(|(t, _)| t.ends_with(&*matrix_desktop::i18n::t("Leave"))).unwrap_or_else(|| panic!("the menu has «Leave»: {found:?}")).1;
         for events in [vec![egui::Event::PointerMoved(go)], vec![button(go, primary, true)], vec![button(go, primary, false)], vec![]] { step(events, &mut found, &mut action); }
         assert!(matches!(action, Some(crate::session::RoomAction::Leave)));
