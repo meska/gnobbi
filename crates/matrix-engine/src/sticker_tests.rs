@@ -530,3 +530,226 @@ fn disposable_a_pack_link_joins_imports_only_that_pack_updates_live_and_is_remov
         eprintln!("STICKER LINK ok");
     });
 }
+
+// ---- Federated sticker-pack QA (two homeservers, tools/fed_sticker_probe.py, FED_CONFIG) ----
+fn fed_cfg() -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(std::env::var("FED_CONFIG").expect("FED_CONFIG")).unwrap()).unwrap()
+}
+
+struct FedUser { id: String, srv: String, who: String, account: matrix_domain::AccountId, client: matrix_sdk::Client }
+
+async fn fed_user(cfg: &serde_json::Value, srv: &str, who: &str, n: u64) -> FedUser {
+    let (s, u) = (&cfg[srv], &cfg[srv]["users"][who]);
+    let mut tries = 0;
+    let session = loop {
+        let r = AccountSession::password_login_with_http(AccountId::new(n), HomeserverUrl::parse(s["url"].as_str().unwrap()).unwrap(), u["id"].as_str().unwrap(), u["pw"].as_str().unwrap(), http(cfg)).await;
+        match r { Err(_) if tries < 2 => { tries += 1; tokio::time::sleep(std::time::Duration::from_secs(2)).await } r => break r.expect("fed login") }
+    };
+    FedUser { id: u["id"].as_str().unwrap().into(), srv: srv.into(), who: who.into(), account: session.account_id(), client: session.client.unwrap() }
+}
+
+async fn fed_raw(cfg: &serde_json::Value, u: &FedUser, method: reqwest::Method, path: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
+    let r = http(cfg).request(method, format!("{}_matrix/client/v3/{path}", cfg[&u.srv]["url"].as_str().unwrap()))
+        .bearer_auth(cfg[&u.srv]["users"][&u.who]["tok"].as_str().unwrap()).header("Content-Type", "application/json").body(body.to_string())
+        .timeout(std::time::Duration::from_secs(90)).send().await.expect("fed request");
+    let status = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    (status, serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
+}
+
+async fn fed_last_pack_room(cfg: &serde_json::Value, u: &FedUser) -> String {
+    let (_, d) = fed_raw(cfg, u, reqwest::Method::GET, &format!("user/{}/account_data/chat.gnobbi.pack_rooms", u.id), serde_json::json!({})).await;
+    d["rooms"].as_array().unwrap().last().unwrap().as_str().unwrap().to_owned()
+}
+
+async fn fed_shape(u: &FedUser) -> Vec<(String, bool, bool, usize)> {
+    let chat = RoomScope { account_id: u.account, room_id: matrix_domain::RoomId::new("!none:fed.test") };
+    crate::stickers::packs(&u.client, u.account, &chat).await.unwrap().iter().map(|p| (p.name.clone(), p.own, p.enabled, p.stickers.len())).collect()
+}
+
+#[test]
+#[ignore = "requires two federated homeservers (tools/fed_sticker_probe.py)"]
+fn disposable_fed_sticker_pack_both_directions() {
+    use crate::{operations::OperationError as E, stickers::{PackEdit, edit, forget_made, hidden_rooms, packs, preview, prepare}};
+    use std::time::{Duration, Instant};
+    runtime().block_on(async {
+        let cfg = fed_cfg();
+        let (alice, bob) = (fed_user(&cfg, "a", "alice", 500).await, fed_user(&cfg, "b", "bob", 501).await);
+        let (carol_a, carol_b) = (fed_user(&cfg, "a", "carol", 502).await, fed_user(&cfg, "b", "carol", 503).await);
+        let mut fails: Vec<String> = Vec::new();
+        for (label, owner, rcv) in [("A->B", &alice, &bob), ("B->A", &bob, &alice)] {
+            let mut check = |name: &str, ok: bool, detail: String| { println!("CHECK {label} {name}: {} {detail}", if ok { "ok" } else { "FAIL" }); if !ok { fails.push(format!("{label} {name}")); } };
+            let closed = |s: u16| matches!(s, 403 | 404);
+            let r = prepare(300, 200, &[200u8; 300 * 200 * 4], false).unwrap();
+            let name = format!("Gatti {}", label.replace("->", "a"));
+            // A fresh homeserver can miss the client's timeout on the first request: one retry, as the other fixtures do.
+            let mut made = edit(&owner.client, PackEdit::Create { name: name.clone() }).await;
+            if made == Err(E::Transport) { tokio::time::sleep(Duration::from_secs(3)).await; made = edit(&owner.client, PackEdit::Create { name: name.clone() }).await; }
+            made.expect("pack created");
+            let room = fed_last_pack_room(&cfg, owner).await;
+            edit(&owner.client, PackEdit::Add { pack: Some(format!("{room}/")), default_name: name.clone(), shortcode: "uno".into(), png: r.png.clone(), side: r.side }).await.expect("sticker added");
+            crate::room_sync::RoomSync::sliding_catch_up(&owner.client).await.unwrap();
+            let osrv = cfg[&owner.srv]["name"].as_str().unwrap().to_owned();
+            let link = format!("https://matrix.to/#/{room}?via={osrv}");
+            // Not shared yet: strangers of both servers read neither the pack nor the members; the receiver can neither preview nor join.
+            for c in [&carol_a, &carol_b] {
+                for path in ["state/m.room.image_pack/", "members"] {
+                    let (s, _) = fed_raw(&cfg, c, reqwest::Method::GET, &format!("rooms/{room}/{path}"), serde_json::json!({})).await;
+                    check(&format!("never shared: {} reads {path}", c.srv), closed(s), format!("status {s}"));
+                }
+            }
+            check("never shared: receiver cannot preview", preview(&rcv.client, &link).await.is_err(), String::new());
+            let imp = edit(&rcv.client, PackEdit::Import { room: link.clone() }).await;
+            check("never shared: receiver cannot import", imp.is_err(), format!("{imp:?}"));
+            // Share.
+            edit(&owner.client, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+            crate::room_sync::RoomSync::sliding_catch_up(&owner.client).await.unwrap();
+            let scope = RoomScope { account_id: owner.account, room_id: matrix_domain::RoomId::new(&room) };
+            let mine = packs(&owner.client, owner.account, &scope).await.unwrap().into_iter().find(|p| p.name == name).unwrap();
+            check("link", mine.link.as_deref() == Some(link.as_str()) && mine.shared == Some(true), format!("{:?}", mine.link));
+            let (s, _) = fed_raw(&cfg, if owner.srv == "a" { &carol_a } else { &carol_b }, reqwest::Method::GET, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({})).await;
+            check("shared: stranger reads by link", s == 200, format!("status {s}"));
+            let (_, dir) = fed_raw(&cfg, owner, reqwest::Method::GET, "publicRooms", serde_json::json!({})).await;
+            check("shared: not in the directory", !dir["chunk"].as_array().unwrap().iter().any(|x| x["room_id"] == room.as_str()), String::new());
+            let pv = preview(&rcv.client, &link).await;
+            println!("INFO {label} federated preview: {:?}", pv.as_ref().map(|p| p.stickers.len()));
+            // Join from the link, import only that pack.
+            let t0 = Instant::now();
+            let imp = edit(&rcv.client, PackEdit::Import { room: link.clone() }).await;
+            println!("INFO {label} import took {:.1}s", t0.elapsed().as_secs_f32());
+            check("import from link", imp.is_ok(), format!("{imp:?}"));
+            crate::room_sync::RoomSync::sliding_catch_up(&rcv.client).await.unwrap();
+            forget_made();
+            check("import only the pack, read-only, enabled", fed_shape(rcv).await.iter().filter(|p| p.0 == name).eq([(name.clone(), false, true, 1)].iter()) && fed_shape(rcv).await.iter().filter(|p| !p.1).count() == 1, format!("{:?}", fed_shape(rcv).await));
+            check("pack room hidden from the list", hidden_rooms(&rcv.client).await.iter().any(|h| h.as_str() == room), String::new());
+            // Live update.
+            edit(&owner.client, PackEdit::Add { pack: Some(format!("{room}/")), default_name: name.clone(), shortcode: "due".into(), png: r.png.clone(), side: r.side }).await.expect("second sticker");
+            let t0 = Instant::now();
+            let mut live = false;
+            while t0.elapsed() < Duration::from_secs(30) {
+                crate::room_sync::RoomSync::sliding_catch_up(&rcv.client).await.unwrap();
+                if fed_shape(rcv).await.iter().any(|p| p.0 == name && p.3 == 2) { live = true; break; }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            check("live update reaches the receiver", live, format!("{:.1}s", t0.elapsed().as_secs_f32()));
+            // Read-only for the receiver: server and engine refuse.
+            let w = [
+                fed_raw(&cfg, rcv, reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({"images": {}})).await.0,
+                fed_raw(&cfg, rcv, reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.topic/"), serde_json::json!({"topic": "x"})).await.0,
+                fed_raw(&cfg, rcv, reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/t1"), serde_json::json!({"msgtype": "m.text", "body": "x"})).await.0,
+                fed_raw(&cfg, rcv, reqwest::Method::POST, &format!("rooms/{room}/invite"), serde_json::json!({"user_id": carol_a.id})).await.0,
+            ];
+            check("receiver writes denied by the server", w == [403; 4], format!("{w:?}"));
+            let rm = edit(&rcv.client, PackEdit::Remove { pack: format!("{room}/"), shortcode: "uno".into() }).await;
+            check("engine refuses a sticker removal by the receiver", rm.is_err(), format!("{rm:?}"));
+            // Stop sharing: new entries blocked, strangers read nothing, the one already in keeps his copy.
+            edit(&owner.client, PackEdit::Share { pack: format!("{room}/"), on: false }).await.expect("unshared");
+            for c in [&carol_a, &carol_b] {
+                // The remote copy of the room learns of the change by federation: poll up to 20 s and report the lag.
+                let t0 = Instant::now();
+                let s = loop {
+                    let (s, _) = fed_raw(&cfg, c, reqwest::Method::GET, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({})).await;
+                    if closed(s) || t0.elapsed() > Duration::from_secs(20) { break s; }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                };
+                check(&format!("unshared: {} reads nothing", c.srv), closed(s), format!("status {s} after {:.1}s", t0.elapsed().as_secs_f32()));
+                let (s, _) = fed_raw(&cfg, c, reqwest::Method::POST, &format!("join/{room}?server_name={osrv}"), serde_json::json!({})).await;
+                check(&format!("unshared: {} cannot join", c.srv), closed(s), format!("status {s}"));
+            }
+            let carol_y = if rcv.srv == "a" { &carol_a } else { &carol_b };
+            let revoked = edit(&carol_y.client, PackEdit::Import { room: link.clone() }).await;
+            check("revoked link: import refused", revoked.is_err(), format!("{revoked:?}"));
+            check("unshared: member keeps the pack", fed_shape(rcv).await.iter().any(|p| p.0 == name && p.3 == 2), String::new());
+            // Empty pack and a normal chat carrying a pack.
+            edit(&owner.client, PackEdit::Create { name: "Vuoto".into() }).await.expect("created");
+            let empty = fed_last_pack_room(&cfg, owner).await;
+            fed_raw(&cfg, owner, reqwest::Method::PUT, &format!("rooms/{empty}/state/m.room.join_rules"), serde_json::json!({"join_rule": "public"})).await;
+            let e = edit(&rcv.client, PackEdit::Import { room: format!("https://matrix.to/#/{empty}?via={osrv}") }).await;
+            check("empty pack refused", e == Err(E::Empty), format!("{e:?}"));
+            let (_, chat) = fed_raw(&cfg, owner, reqwest::Method::POST, "createRoom", serde_json::json!({"name": "chat con pack", "preset": "private_chat", "invite": [rcv.id],
+                "initial_state": [{"type": "m.room.image_pack", "state_key": "", "content": {"images": {"a": {"url": format!("mxc://{osrv}/chat1")}}, "pack": {"display_name": "Nella chat"}}}]})).await;
+            let chat = chat["room_id"].as_str().unwrap().to_owned();
+            let e = edit(&rcv.client, PackEdit::Import { room: chat.clone() }).await;
+            crate::room_sync::RoomSync::sliding_catch_up(&rcv.client).await.unwrap();
+            check("normal chat with a pack is not hidden", !hidden_rooms(&rcv.client).await.iter().any(|h| h.as_str() == chat), format!("import {e:?}"));
+            // Remove pack.
+            let e = edit(&rcv.client, PackEdit::Leave { pack: format!("{room}/") }).await;
+            crate::room_sync::RoomSync::sliding_catch_up(&rcv.client).await.unwrap();
+            let (_, j) = fed_raw(&cfg, rcv, reqwest::Method::GET, "joined_rooms", serde_json::json!({})).await;
+            check("remove pack leaves the room", e.is_ok() && !j["joined_rooms"].as_array().unwrap().iter().any(|x| x == room.as_str()), format!("{e:?}"));
+        }
+        assert!(fails.is_empty(), "FAILED: {fails:?}");
+    });
+}
+
+#[test]
+#[ignore = "requires two federated homeservers (tools/fed_sticker_probe.py)"]
+fn disposable_fed_sticker_pack_sync_cost_with_10_pack_rooms() {
+    use crate::stickers::{PackEdit, edit, hidden_rooms, packs, prepare};
+    use std::time::Instant;
+    runtime().block_on(async {
+        let cfg = fed_cfg();
+        let measure = |label: &'static str, cfg: serde_json::Value, n0: u64| async move {
+            let mut rows = Vec::new();
+            for i in 0..3 {
+                let u = fed_user(&cfg, "b", "bob", n0 + i).await;
+                let t = Instant::now();
+                let r = http(&cfg).post(format!("{}_matrix/client/unstable/org.matrix.simplified_msc3575/sync?timeout=0", cfg["b"]["url"].as_str().unwrap()))
+                    .bearer_auth(cfg["b"]["users"]["bob"]["tok"].as_str().unwrap()).header("Content-Type", "application/json").body(body_json().to_string()).send().await.unwrap();
+                let bytes = r.bytes().await.unwrap().len();
+                let raw_ms = t.elapsed().as_millis();
+                let t = Instant::now();
+                crate::room_sync::RoomSync::sliding_catch_up(&u.client).await.unwrap();
+                let sync_ms = t.elapsed().as_millis();
+                let t = Instant::now();
+                let scope = RoomScope { account_id: u.account, room_id: matrix_domain::RoomId::new("!none:fed.test") };
+                let listed = packs(&u.client, u.account, &scope).await.unwrap().len();
+                let hidden = hidden_rooms(&u.client).await.len();
+                rows.push((raw_ms, bytes, sync_ms, t.elapsed().as_millis()));
+                println!("COST {label} run{i}: raw sliding {raw_ms} ms {bytes} B | engine catch_up {sync_ms} ms | packs()+hidden_rooms() {} ms (packs {listed}, hidden {hidden})", t.elapsed().as_millis());
+            }
+            rows
+        };
+        fn body_json() -> serde_json::Value { serde_json::json!({"lists": {"all": {"ranges": [[0, 19]], "timeline_limit": 1, "required_state": [["m.room.name", ""], ["m.room.avatar", ""], ["m.room.canonical_alias", ""], ["m.room.encryption", ""], ["m.room.member", "$ME"]]}}, "conn_id": "cost"}) }
+        let base = measure("0 pack rooms", cfg.clone(), 600).await;
+        let bob = fed_user(&cfg, "b", "bob", 610).await;
+        let r = prepare(300, 200, &[200u8; 300 * 200 * 4], false).unwrap();
+        for i in 0..10 {
+            edit(&bob.client, PackEdit::Create { name: format!("P{i}") }).await.expect("pack");
+            let room = fed_last_pack_room(&cfg, &bob).await;
+            edit(&bob.client, PackEdit::Add { pack: Some(format!("{room}/")), default_name: "x".into(), shortcode: "uno".into(), png: r.png.clone(), side: r.side }).await.expect("sticker");
+        }
+        let ten = measure("10 pack rooms", cfg.clone(), 620).await;
+        let med = |v: &[(u128, usize, u128, u128)], f: fn(&(u128, usize, u128, u128)) -> u128| { let mut x: Vec<u128> = v.iter().map(f).collect(); x.sort(); x[1] };
+        println!("COST_SUMMARY median raw ms {} -> {} | bytes {} -> {} | engine catch_up ms {} -> {} | packs()+hidden ms {} -> {}",
+            med(&base, |r| r.0), med(&ten, |r| r.0), med(&base, |r| r.1 as u128), med(&ten, |r| r.1 as u128), med(&base, |r| r.2), med(&ten, |r| r.2), med(&base, |r| r.3), med(&ten, |r| r.3));
+    });
+}
+
+#[test]
+#[ignore = "requires two federated homeservers (tools/fed_sticker_probe.py); kills server A"]
+fn disposable_fed_sticker_pack_remote_server_down() {
+    use crate::stickers::{PackEdit, edit, preview, prepare};
+    use std::time::Instant;
+    runtime().block_on(async {
+        let cfg = fed_cfg();
+        let (alice, bob) = (fed_user(&cfg, "a", "alice", 700).await, fed_user(&cfg, "b", "bob", 701).await);
+        let r = prepare(300, 200, &[200u8; 300 * 200 * 4], false).unwrap();
+        edit(&alice.client, PackEdit::Add { pack: None, default_name: "Giu".into(), shortcode: "uno".into(), png: r.png, side: r.side }).await.expect("sticker");
+        let room = fed_last_pack_room(&cfg, &alice).await;
+        edit(&alice.client, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+        let link = format!("https://matrix.to/#/{room}?via={}", cfg["a"]["name"].as_str().unwrap());
+        assert!(std::process::Command::new("kill").args(["-9", &cfg["a"]["pid"].as_u64().unwrap().to_string()]).status().unwrap().success());
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let t = Instant::now();
+        let pv = preview(&bob.client, &link).await;
+        println!("DOWN preview: {:?} in {:.1}s", pv.map(|p| p.stickers.len()), t.elapsed().as_secs_f32());
+        let t = Instant::now();
+        let imp = edit(&bob.client, PackEdit::Import { room: link }).await;
+        println!("DOWN import: {imp:?} in {:.1}s", t.elapsed().as_secs_f32());
+        assert!(imp.is_err() && t.elapsed().as_secs() < 90, "{imp:?}");
+        let scope = RoomScope { account_id: bob.account, room_id: matrix_domain::RoomId::new("!none:fed.test") };
+        let listed = crate::stickers::packs(&bob.client, bob.account, &scope).await.unwrap();
+        assert!(listed.is_empty(), "a failed import leaves nothing: {listed:?}");
+    });
+}
