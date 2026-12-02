@@ -300,38 +300,83 @@ mod tests {
         }
     }
 
+    /// Server picker + Rooms/Spaces at every pixels_per_point and window width: no overlap, nothing outside the dialog, no cut label.
+    /// `width` is physical pixels; the dialog is `min(460, points - 32)` wide, like `show`.
+    fn check_controls(width: f32, ppp: f32, pick: Pick, home: &str) -> usize {
+        let ctx = crate::icons::test_context();
+        let points = width / ppp;
+        let w = f32::min(460., points - 32.);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.));
+        let mut e = Explore::new(home);
+        e.pick = pick;
+        e.other = "a-rather-long-homeserver.example.org".into();
+        let mut rects = vec![];
+        let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+            ui.set_width(w);
+            rects = controls(ui, &mut e, &matrix_desktop::DARK);
+            assert!(ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
+        });
+        out.textures_delta.clear();
+        assert_eq!(ctx.pixels_per_point(), ppp);
+        assert!(rects.len() >= 3);
+        for (i, a) in rects.iter().enumerate() {
+            assert!(a.left() >= 0. && a.right() <= screen.right(), "{width}@{ppp}: widget {i} {a:?} outside the window");
+            for b in &rects[i + 1..] {
+                assert!(!a.intersects(*b), "{width}@{ppp}: {a:?} overlaps {b:?}");
+            }
+        }
+        // a label is never cut: the button is at least as wide as its text
+        let font = egui::TextStyle::Button.resolve(&ctx.global_style());
+        for (r, label) in rects[rects.len() - 2..].iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
+            let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+            assert!(text <= r.width(), "{width}@{ppp}: «{label}» {text} > {}", r.width());
+        }
+        let top = rects.iter().map(|r| r.top() as i32).collect::<std::collections::BTreeSet<_>>();
+        top.len() // rows used
+    }
+
     #[test]
     fn the_controls_wrap_without_overlap_or_cut_labels() {
-        for (width, zoom) in [(436., 1.), (436., 1.25), (1280., 1.), (1280., 1.25), (320., 1.25)] {
-            for pick in [Pick::Own, Pick::Other] {
-                let ctx = crate::icons::test_context();
-                let w = f32::min(460., width / zoom - 32.);
-                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width / zoom, 400.));
-                let mut e = Explore::new("gnobbi.chat");
-                e.pick = pick;
-                let mut rects = vec![];
-                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    ui.set_width(w);
-                    rects = controls(ui, &mut e, &matrix_desktop::DARK);
-                    assert!(ui.min_rect().right() <= w + 8., "{width}x{zoom}: row {} wider than {w}", ui.min_rect().right());
-                });
-                out.textures_delta.clear();
-                assert!(rects.len() >= 3);
-                for (i, a) in rects.iter().enumerate() {
-                    assert!(a.right() <= screen.right(), "{width}x{zoom}: widget {i} outside the window");
-                    for b in &rects[i + 1..] {
-                        assert!(!a.intersects(*b), "{width}x{zoom}: {a:?} overlaps {b:?}");
-                    }
-                }
-                // a label is never cut: the button is at least as wide as its text
-                let font = egui::TextStyle::Button.resolve(&ctx.global_style());
-                for (r, label) in rects[rects.len() - 2..].iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
-                    let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
-                    assert!(text <= r.width(), "{width}x{zoom}: «{label}» {text} > {}", r.width());
+        for width in [1280., 600., 436., 320.] {
+            for ppp in [1., 1.25, 1.5, 2.] {
+                for pick in [Pick::Own, Pick::MatrixOrg, Pick::Other] {
+                    check_controls(width, ppp, pick, "gnobbi.chat");
                 }
             }
         }
+        in_every_language();
+    }
+
+    // Not a #[test] of its own: the lib's language is one global and the tests run in parallel.
+    fn in_every_language() {
+        let long = "matrix.mecomsrl.example.org";
+        for lang in ["it", "de", "fr", "ru", "es", "pl"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            // reachable layouts only: the desktop window is never below 436 UI points, a phone never below 300
+            for (width, ppp) in [(436., 1.), (600., 2.), (1280., 1.5), (1280., 2.)] {
+                for pick in [Pick::Own, Pick::Other] {
+                    check_controls(width, ppp, pick, long);
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+    }
+
+    // BUG: the server picker is as wide as its text and is not shortened: a 46-character home server is wider than the dialog at the narrowest phone layout (300 points).
+    #[test]
+    #[ignore = "bug: picker wider than the dialog with a long home server"]
+    fn the_controls_stay_in_the_dialog_with_a_long_home_server() {
+        check_controls(300., 1., Pick::Own, "matrix.a-very-long-homeserver-name.example.org");
+    }
+
+    #[test]
+    fn the_largest_zoom_at_the_narrowest_width_goes_to_a_second_row() {
+        // 320 / 2 = 160 points: dialog 128 wide, the field and the switch cannot share a row
+        assert!(check_controls(320., 2., Pick::Other, "gnobbi.chat") >= 2);
+        assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 1, "wide: one row");
     }
 
     #[test]
