@@ -381,10 +381,11 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let height = tray.height(screen);
         let reserved = ui.ctx().viewport_rect().bottom() - ui.ctx().content_rect().bottom();
         // Keyboard heights include the home indicator; the fallback is measured inside the safe area.
-        let strip = if tray.has_keyboard_height() { (height - reserved).max(0.) } else { height };
+        // Search: the keyboard is up and already out of the layout, so the panel shrinks to the search field and a row or two above it.
+        let strip = if tray.search() { crate::emoji_picker::compact_height() } else if tray.has_keyboard_height() { (height - reserved).max(0.) } else { height };
         if height > 0. {
             if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); }
-            phone_panel_view(ui, row_bottom, strip, tray.open().then(|| nid("composer-text")), draft, &mut stickers, t);
+            phone_panel_view(ui, row_bottom, strip, tray.open().then(|| nid("composer-text")), tray.search(), draft, &mut stickers, t);
         }
         // The bottom panel is as tall as it was last frame: when the strip appears or goes, draw again at once so the bar does not jump for a frame.
         let strip_id = egui::Id::new("composer-tray-strip");
@@ -407,6 +408,8 @@ pub const TRAY_ID: &str = "composer-tray";
 
 /// Ctx key (u64 frame) of the last frame a picker search field had the focus.
 pub const SEARCH_FOCUS_ID: &str = "picker-search-focus";
+/// Ctx key: the picker search field's id.
+pub const SEARCH_ID: &str = "picker-search-id";
 
 /// Close the room panel without asking for the keyboard; also cancel an in-flight handover.
 pub fn dismiss_phone_panel(ctx: &egui::Context) -> bool { phone_panel_step(ctx, |t| { let was = t.open(); t.close(); was }) }
@@ -442,7 +445,7 @@ pub fn timeline_pull(ui: &egui::Ui, timeline: egui::Rect) {
 }
 
 /// The phone panel under the bar: Emoji | Sticker tabs (`id` = the text field; None = blank while the keyboard is on its way).
-fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui::Id>, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
+fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui::Id>, compact: bool, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
     // The bar's row may have grown the ui past the screen: the panel ends at the screen's edge.
     let w = ui.available_width().min(ui.ctx().content_rect().right() - ui.max_rect().left());
     let rect = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), row_bottom), egui::vec2(w, h));
@@ -462,6 +465,15 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui:
     } else {
         emoji_picker(ui, egui::Id::new("composer-phone-emoji-grid"), id, draft, t, egui::vec2(w, body), head);
     }
+    // A touch on the compact panel (an emoji, a tab) must not take the focus from the search field: its keyboard stays and the results go on.
+    // Done after the widgets, which let go of the focus when pressed or released.
+    if compact && ui.input(|i| (i.pointer.any_pressed() || i.pointer.any_released()) && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))) {
+        if let Some(search) = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::new(SEARCH_ID))) {
+            let frame = ui.ctx().cumulative_frame_nr();
+            ui.memory_mut(|m| m.request_focus(search));
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(SEARCH_FOCUS_ID), frame));
+        }
+    }
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker: the composer alone over the sign-in screen
@@ -471,6 +483,14 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
     thread_local!(static DEMO: std::cell::RefCell<Option<(String, crate::stickers::Panel, crate::avatar::Avatars)>> = const { std::cell::RefCell::new(None) });
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     let Some(state) = view.strip_prefix("bar") else { return };
+    // GNOBBI_EGUI_KEYBOARD_SEARCH=<points>: the keyboard of a phone, up while the picker's search field has the focus.
+    if let Some(k) = matrix_desktop::hooks::var("GNOBBI_EGUI_KEYBOARD_SEARCH").ok().and_then(|v| v.parse::<f32>().ok()) {
+        let frame = ctx.cumulative_frame_nr();
+        let focus = ctx.data(|d| d.get_temp::<u64>(egui::Id::new(SEARCH_FOCUS_ID))).is_some_and(|f| f + 2 >= frame);
+        let want = if focus { k } else { 0. };
+        if crate::mobile::keyboard() != want { crate::mobile::set_keyboard(want); ctx.request_repaint(); }
+        ctx.request_repaint_after(std::time::Duration::from_millis(100)); // the real keyboard wakes the app by itself
+    }
     DEMO.with_borrow_mut(|d| {
         let (draft, stickers, avatars) = d.get_or_insert_with(|| {
             ctx.data_mut(|d| { d.insert_temp(egui::Id::new(DOCK_ID), state.starts_with("-panel")); d.insert_temp(egui::Id::new(crate::stickers::TAB_ID), state.starts_with("-panel-sticker")); });

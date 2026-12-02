@@ -141,6 +141,9 @@ pub fn show(ui: &mut egui::Ui, size: Vec2, query: &mut String, active: Option<Gr
     });
 }
 
+/// Height of the phone panel while the search keyboard is up: the field, the separator and two rows of results.
+pub fn compact_height() -> f32 { 3. * mobile::target(DESKTOP_CELL) + 3. * SEARCH_GAP }
+
 static DIRS: OnceLock<AppDirs> = OnceLock::new();
 static RECENTS: Mutex<Option<Recents>> = Mutex::new(None);
 
@@ -286,6 +289,14 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_panel_is_search_plus_two_rows_and_well_under_a_keyboard() {
+        mobile::FORCE_TOUCH.set(true);
+        let h = compact_height();
+        assert!(h >= 3. * mobile::target(DESKTOP_CELL) && h < 0.25 * 852., "{h}");
+        mobile::FORCE_TOUCH.set(false);
+    }
+
     #[test]
     fn phone_glyph_keeps_its_share_of_the_cell_at_every_zoom() {
         mobile::FORCE_TOUCH.set(true);
