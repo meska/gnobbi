@@ -5400,6 +5400,16 @@ mod tests {
         }
     }
 
+    /// iOS virtual Return: winit delivers `KeyEvent { physical_key: Unidentified, logical_key: Character("\n"),
+    /// text: Some("\n"), state: Pressed }` (a KeyEvent cannot be built outside winit, so the translation is tested).
+    /// egui must get an Enter key (physical_key None, as for any virtual key), not nothing.
+    #[test]
+    fn ios_virtual_return_character_newline_is_the_enter_key() {
+        let logical = winit::keyboard::Key::Character("\n".into());
+        assert_eq!(key_from_winit_key(&logical), Some(egui::Key::Enter));
+        assert_eq!(key_from_winit_key(&winit::keyboard::Key::Character("\r".into())), Some(egui::Key::Enter));
+    }
+
     #[test]
     fn letter_keys() {
         use egui::Key;

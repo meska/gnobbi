@@ -1482,6 +1482,19 @@ mod tests {
         assert_eq!((none, draft.as_str()), (None, "ab\n"));
     }
 
+    /// What egui gets for the iOS virtual Return once translated (press + release, `physical_key` None, no Text, no Ime): two taps make two lines and nothing is sent.
+    #[test]
+    fn on_touch_two_virtual_returns_make_two_lines_and_never_send() {
+        use eframe::egui::{Event, Key, Modifiers};
+        let tap = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        crate::mobile::FORCE_TOUCH.set(true);
+        let one = run("ab", vec![tap(true), tap(false)]);
+        let two = run("ab", vec![tap(true), tap(false), tap(true), tap(false)]);
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert_eq!((one.0, one.1.as_str()), (None, "ab\n"));
+        assert_eq!((two.0, two.1.matches('\n').count()), (None, 2), "{:?}", two.1);
+    }
+
     /// Android: the on-screen Return reaches the composer as `soft_key_events` builds it, and with touch active it adds a line instead of sending.
     #[test]
     fn on_touch_the_soft_keyboard_return_adds_a_line_and_never_sends() {
