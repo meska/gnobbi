@@ -85,6 +85,8 @@ jobs:
   linux:
     needs: version
     runs-on: ubuntu-latest
+    env:
+      GNOBBI_BUILD: ${{ needs.version.outputs.build }} # same number as latest.json; also switches the updater on (build.rs)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -115,6 +117,7 @@ jobs:
     needs: version
     runs-on: windows-latest
     env:
+      GNOBBI_BUILD: ${{ needs.version.outputs.build }}
       # rustc overflows its stack on big crates (windows 0.61): 32 MiB thread stacks.
       RUST_MIN_STACK: 33554432
     steps:
