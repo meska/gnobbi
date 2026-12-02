@@ -484,6 +484,29 @@ mod tests {
         }
     }
 
+    /// Placeholders are `{name}` in the source text; a translation keeps exactly those and never a stray `$1`/`%1`.
+    #[test]
+    fn translations_keep_their_placeholders() {
+        // a plural form may spell the count out («un altro»), so {n} is optional there
+        fn holes(s: &str, plural: bool) -> Vec<&str> {
+            let mut v: Vec<&str> = s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|x| x.0)).filter(|h| !(plural && *h == "n")).collect();
+            v.sort_unstable();
+            v
+        }
+        for l in LANGUAGES.iter().filter(|l| !l.source.is_empty()) {
+            for (context, rows) in parse(l.source, l.plural_forms).0 {
+                for (key, value) in rows {
+                    let forms: Vec<&str> = if context == "@plural" { value.split('|').collect() } else { vec![&value] };
+                    for form in forms {
+                        let plural = context == "@plural";
+                        assert_eq!(holes(form, plural), holes(&key, plural), "{} {key}: {form}", l.code);
+                        assert!(!form.contains('$') || key.contains('$'), "{} {key}: {form}", l.code);
+                    }
+                }
+            }
+        }
+    }
+
     /// `t(name)` on the emoji names is not a literal call: the coverage scan cannot see these keys.
     #[test]
     fn emoji_names_are_translated() {
