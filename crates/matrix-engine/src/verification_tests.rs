@@ -903,3 +903,90 @@ fn disposable_verification_qr_needs_cross_signing_and_emoji_still_works() {
         assert!(matches!(flow.snapshot().await.unwrap().state, State::Compare { .. }));
     });
 }
+
+
+/// Alice's session under test (account 23) plus a second alice device `PEER` with a known display name.
+async fn named_peer_pair(config: &serde_json::Value, name: &str) -> (AccountSession, matrix_sdk::Client) {
+    let session = login(config, "alice", 23).await;
+    let client = session.client.as_ref().unwrap();
+    client.encryption().wait_for_e2ee_initialization_tasks().await;
+    let peer = matrix_sdk::Client::builder()
+        .homeserver_url(config["url"].as_str().unwrap())
+        .disable_well_known_lookup(true).respect_login_well_known(false)
+        .http_client(http(config)).build().await.unwrap();
+    peer.matrix_auth().login_username("@alice:matrix-desktop.test", config["alice_password"].as_str().unwrap())
+        .device_id("PEER").initial_device_display_name(name).send().await.unwrap();
+    peer.encryption().wait_for_e2ee_initialization_tasks().await;
+    for _ in 0..2 {
+        peer_sync(&peer).await;
+        verification_sync(client).await;
+    }
+    (session, peer)
+}
+
+/// Re-reads the snapshot until `done` holds: the device list reaches the client through sync, not instantly.
+async fn snapshot_until(
+    flow: &crate::verification::VerificationFlow,
+    client: &matrix_sdk::Client,
+    done: impl Fn(&crate::verification::VerificationSnapshot) -> bool,
+) -> crate::verification::VerificationSnapshot {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let s = flow.snapshot().await.unwrap();
+            if done(&s) {
+                return s;
+            }
+            verification_sync(client).await;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("snapshot never reached the expected target"))
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_target_shows_the_known_device_name() {
+    use crate::verification::{DevicePlatform, TargetDevice, VerificationState as State, VerificationTargetInfo as Target};
+    runtime().block_on(async {
+        let (session, _peer) = named_peer_pair(&fixture(), "Pixel 8 (Android)").await;
+        let flow = session.request_device_verification("@alice:matrix-desktop.test", "PEER").await.unwrap();
+        let s = flow.snapshot().await.unwrap();
+        assert_eq!(s.state, State::Waiting);
+        assert_eq!(s.device_id, "PEER");
+        assert_eq!(s.target, Target::Device(TargetDevice { label: "Pixel 8 (Android)".into(), platform: DevicePlatform::Android }));
+        assert!(!s.device_verified, "asking must not trust the device");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_target_falls_back_to_the_id_when_the_name_is_removed() {
+    use crate::verification::{DevicePlatform, TargetDevice, VerificationTargetInfo as Target};
+    runtime().block_on(async {
+        let (session, peer) = named_peer_pair(&fixture(), "Gnobbi (iPhone)").await;
+        let client = session.client.as_ref().unwrap();
+        let flow = session.request_device_verification("@alice:matrix-desktop.test", "PEER").await.unwrap();
+        assert!(matches!(flow.snapshot().await.unwrap().target, Target::Device(d) if d.label == "Gnobbi (iPhone)"));
+        peer.rename_device("PEER".into(), "").await.unwrap();
+        let s = snapshot_until(&flow, client, |s| !matches!(&s.target, Target::Device(d) if d.label == "Gnobbi (iPhone)")).await;
+        assert_eq!(s.target, Target::Device(TargetDevice { label: "PEER".into(), platform: DevicePlatform::Unknown }));
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_target_gone_when_the_device_is_deleted() {
+    use crate::verification::{DevicePassword, VerificationState as State, VerificationTargetInfo as Target};
+    runtime().block_on(async {
+        let config = fixture();
+        let (session, _peer) = named_peer_pair(&config, "Old laptop").await;
+        let client = session.client.as_ref().unwrap();
+        let flow = session.request_device_verification("@alice:matrix-desktop.test", "PEER").await.unwrap();
+        assert!(matches!(flow.snapshot().await.unwrap().target, Target::Device(_)));
+        session.delete_device("PEER", DevicePassword::new(config["alice_password"].as_str().unwrap().into())).await.unwrap();
+        let s = snapshot_until(&flow, client, |s| s.state == State::TargetGone).await;
+        assert_eq!(s.target, Target::Gone);
+        assert!(!s.device_verified);
+    });
+}
