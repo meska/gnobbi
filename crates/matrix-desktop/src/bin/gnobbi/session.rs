@@ -291,7 +291,8 @@ pub struct Session {
     pub member_query: String,
     /// The member order was refreshed since the info panel opened: rows do not move while it is open.
     pub member_order_fresh: bool,
-    members_requested: Option<matrix_domain::RoomScope>,
+    /// Room and joined count the members list was asked for: a different count from the sync asks again.
+    members_requested: Option<(matrix_domain::RoomScope, u64)>,
     /// The members read of the open room failed (error or timeout): «Retry» instead of the spinner.
     pub members_failed: bool,
     /// A role was changed here: members and rights are read again when the room's next event arrives.
@@ -1846,12 +1847,13 @@ impl Session {
         if !self.info_open && let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) {
             self.close_shared(scope);
         }
+        let joined = self.sidebar.selected().map_or(0, |r| r.info.joined_members);
         if self.op_pending.is_none()
             && let Some(scope) = &self.draft_scope
-            && self.members_requested.as_ref() != Some(scope)
+            && self.members_requested.as_ref() != Some(&(scope.clone(), joined))
         {
             self.op_pending = Some(OperationCommand::Members { scope: scope.clone() });
-            self.members_requested = Some(scope.clone());
+            self.members_requested = Some((scope.clone(), joined));
         }
         // The term in the box follows to the engine; closing the panel sends an empty one, which ends the search.
         let wanted = if self.search_open { self.search_term.trim().to_owned() } else { String::new() };
@@ -4816,6 +4818,23 @@ mod leave_tests {
         assert!(s.sidebar.is_leaving(&bots()) && has(&s, &bots()), "the row waits, nothing is removed before the ok");
         s.leave_room(bots());
         assert_eq!(leaves(&s), 1, "no second request while one is in flight");
+    }
+
+    fn members_reads(s: &Session) -> usize { s.op_queue.iter().chain(s.op_pending.iter()).filter(|c| matches!(c, OperationCommand::Members { .. })).count() }
+
+    #[test]
+    fn the_members_list_is_read_again_when_the_joined_count_changes() {
+        let mut s = session();
+        s.sidebar.select(&bots());
+        s.draft_scope = Some(bots());
+        s.queue_lookups();
+        assert_eq!(members_reads(&s), 1);
+        s.op_pending = None;
+        s.queue_lookups();
+        assert_eq!(members_reads(&s), 0, "same count: no new read");
+        put(&mut s, "!bots:t.invalid", "Bots", RoomInfo { joined_members: 3, preview: Some("x".into()), ..Default::default() });
+        s.queue_lookups();
+        assert_eq!(members_reads(&s), 1, "a join from the sync asks again");
     }
 
     fn saves(s: &Session) -> usize { s.stickers.edits.len() + usize::from(s.sticker_from.is_some()) }
