@@ -982,6 +982,13 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         if let Ok(view) = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW") && view.starts_with("loading-") { loading::demo(&ctx, &view, chat_background(&t), list_fill(&t), &t); }
         if let Some(s) = &mut self.session && s.quick_open { quick_search(&ctx, s, &t); }
+        // A tapped pack link opens the pack sheet; one that is no pack comes back here as an ordinary link.
+        if let (Some(url), Some(s)) = (&self.pending_web, &mut self.session) && s.stickers.open_link(url) {
+            self.pending_web = None;
+        }
+        if let Some(url) = self.session.as_mut().and_then(|s| s.stickers.reopen.take()) {
+            self.pending_web = Some(url);
+        }
         if let Some(url) = self.pending_web.clone() {
             let mut choice = None;
             let modal = egui::Modal::new(egui::Id::unique("confirm-web-link")).show(&ctx, |ui| dir::scope(ui, |ui| {

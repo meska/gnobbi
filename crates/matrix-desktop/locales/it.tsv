@@ -214,8 +214,15 @@ banner	Reply	Risposta
 	New pack	Nuovo pacchetto
 	Create pack	Crea pacchetto
 	Room address	Indirizzo della stanza
-	Import packs from room	Importa i pacchetti della stanza
 	Add pack	Aggiungi pack
+	Add pack from link	Aggiungi pack da link
+	Room address or link	Indirizzo della stanza o link
+	Remove pack	Rimuovi pack
+	Sticker pack	Pack di sticker
+	Pack empty	Pack vuoto
+	Pack no longer shared	Pack non più condiviso
+	Server not reachable	Server non raggiungibile
+	Pack address not valid	Indirizzo del pack non valido
 	Packs not loaded	Pack non caricati
 	Stickers not saved	Sticker non salvati
 	File too large for a sticker	File troppo grande per uno sticker

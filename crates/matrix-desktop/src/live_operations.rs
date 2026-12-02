@@ -360,6 +360,7 @@ impl LiveOperations {
             | OperationResult::LiveStarted { .. }
             | OperationResult::LiveStopped { .. }
             | OperationResult::StickerEdited { .. }
+            | OperationResult::PackPreview { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }
             | OperationResult::MessageSearch { .. }

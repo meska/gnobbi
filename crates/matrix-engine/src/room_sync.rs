@@ -1116,6 +1116,10 @@ impl RoomListWorker {
                                     let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix).await;
                                     OperationResult::LocationSent { scope, result }
                                 }
+                                OperationCommand::PackPreview { room } => {
+                                    let result = crate::stickers::preview(&operation_client, &room).await;
+                                    OperationResult::PackPreview { room, result }
+                                }
                                 OperationCommand::StickerEdit { edit } => {
                                     // Not awaited here: «add to my stickers» downloads, re-encodes and uploads (seconds), the other commands must not wait; the edits wait for each other.
                                     let client = operation_client.clone();

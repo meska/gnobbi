@@ -34,6 +34,8 @@ pub enum OperationError {
     TooLarge,
     /// A file of a kind the feature cannot use.
     Unsupported,
+    /// A sticker pack with no sticker.
+    Empty,
 }
 
 /// User search types live here, outside the `sdk` feature, because the desktop shows them.
@@ -240,7 +242,7 @@ pub fn space_error_line(error: OperationError) -> &'static str {
     match error {
         OperationError::Forbidden => "Not allowed by the server",
         OperationError::Unavailable | OperationError::NotFound | OperationError::WrongScope | OperationError::InvalidInput => "Space not found",
-        OperationError::Transport | OperationError::TooLarge | OperationError::Unsupported => "Operation failed, try again",
+        OperationError::Transport | OperationError::TooLarge | OperationError::Unsupported | OperationError::Empty => "Operation failed, try again",
     }
 }
 
@@ -500,6 +502,8 @@ pub enum OperationCommand {
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix },
     /// One change of the sticker packs; answered with `OperationResult::StickerEdited`.
     StickerEdit { edit: crate::stickers::PackEdit },
+    /// The pack a link (`room`, as for `PackEdit::Import`) leads to; answered with `OperationResult::PackPreview`.
+    PackPreview { room: String },
     /// Follow the live shares of `scope` (the open room; `None` stops); answered with `OperationResult::LiveShares` now and at every change.
     LiveObserve { scope: Option<RoomScope> },
     /// Start sharing the position live in `scope`, read from `position`; answered with `OperationResult::LiveStarted`.
@@ -551,6 +555,10 @@ pub enum OperationResult {
     },
     StickerEdited {
         result: Result<(), OperationError>,
+    },
+    PackPreview {
+        room: String,
+        result: Result<crate::stickers::StickerPack, OperationError>,
     },
     LocationSent {
         scope: RoomScope,

@@ -917,6 +917,10 @@ impl Session {
 
     /// While the Sticker tab is shown: asks for the packs of the open room (again after 30 s) and queues their pictures as avatars.
     fn drive_stickers(&mut self) -> bool {
+        if let Some(sheet) = self.stickers.link.as_mut().filter(|l| !l.asked) {
+            sheet.asked = true;
+            self.op_queue.push(OperationCommand::PackPreview { room: sheet.url_str().to_owned() });
+        }
         let Some(scope) = self.draft_scope.clone() else { return false };
         if self.stickers.scope.as_ref() != Some(&scope) {
             // The account's packs are the same in every room: keep them on screen until the new room's answer.
@@ -1955,6 +1959,10 @@ impl Session {
             }
             OperationResult::RoomPacks { scope, result } => {
                 self.stickers.room_packs.insert(scope.clone(), result.clone().map_err(|_| ()));
+                return Some(true);
+            }
+            OperationResult::PackPreview { room, result } => {
+                self.stickers.previewed(room, result);
                 return Some(true);
             }
             OperationResult::StickerEdited { result } => {

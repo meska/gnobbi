@@ -169,6 +169,16 @@ pub struct Manage {
     renaming: Option<(String, bool)>,
 }
 
+/// The sheet of a pack link tapped in a chat: the pack (read before joining), then «Add pack».
+pub struct LinkSheet {
+    url: matrix_desktop::SafeWebUrl,
+    /// The preview was asked.
+    pub asked: bool,
+    preview: Option<StickerPack>,
+    adding: bool,
+    error: Option<&'static str>,
+}
+
 /// Lives in the session; the composer fills `open`/`chosen`, the session fills `packs` and sends `edits`.
 #[derive(Default)]
 pub struct Panel {
@@ -194,8 +204,20 @@ pub struct Panel {
     /// A picture being prepared on a thread.
     loading: Option<std::sync::mpsc::Receiver<Loaded>>,
     pub manage: Option<Manage>,
+    pub link: Option<LinkSheet>,
+    /// A link that is no pack (or could not be read), to be opened as an ordinary link; and the one already given back.
+    pub reopen: Option<matrix_desktop::SafeWebUrl>,
+    reopened: Option<matrix_desktop::SafeWebUrl>,
+    /// For each edit queued, whether it is an import (its error is worded for a link).
+    imports: std::collections::VecDeque<bool>,
     /// The sticker whose actions are shown, and whether its «move to» list is.
     picked: Option<(Sticker, bool)>,
+}
+
+impl LinkSheet {
+    pub fn url_str(&self) -> &str {
+        self.url.as_str()
+    }
 }
 
 impl Panel {
@@ -218,6 +240,7 @@ impl Panel {
     pub fn edit(&mut self, edit: PackEdit) {
         self.error = None;
         self.busy = true;
+        self.imports.push_back(matches!(edit, PackEdit::Import { .. }));
         self.edits.push(edit);
     }
 
@@ -225,10 +248,46 @@ impl Panel {
     pub fn edited(&mut self, result: &Result<(), matrix_engine::operations::OperationError>) {
         self.busy = !self.edits.is_empty();
         self.fetched = None;
+        let import = self.imports.pop_front().unwrap_or(false);
+        if import && let Some(sheet) = self.link.as_mut().filter(|l| l.adding) {
+            match result {
+                Ok(()) => self.link = None,
+                Err(e) => (sheet.adding, sheet.error) = (false, Some(i18n::t(import_error_line(*e)))),
+            }
+            return;
+        }
         if let Err(e) = result {
-            self.error = Some(i18n::t(edit_error_line(*e)));
+            self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
             // The pack left the box when asked: read the rooms again so a failed one comes back.
             (self.room_packs, self.room_packs_asked) = Default::default();
+        }
+    }
+
+    /// A tap on a `matrix.to/#/!id?via=…` link opens the pack sheet; `false` for any other link, or one already found not to be a pack.
+    pub fn open_link(&mut self, url: &matrix_desktop::SafeWebUrl) -> bool {
+        use matrix_domain::MatrixLink;
+        if self.reopened.as_ref() == Some(url) {
+            return false;
+        }
+        match matrix_engine::matrix_link::parse_matrix_link(url.as_str()) {
+            Ok(MatrixLink::Room { target, event: None, .. }) if target.starts_with('!') && url.as_str().starts_with("https://matrix.to/") => {
+                self.link = Some(LinkSheet { url: url.clone(), asked: false, preview: None, adding: false, error: None });
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The answer to the preview of `link`: shown, or (not a pack, no server) the link opens as any other.
+    pub fn previewed(&mut self, link: &str, result: &Result<StickerPack, matrix_engine::operations::OperationError>) {
+        let Some(sheet) = self.link.as_mut().filter(|l| l.url.as_str() == link) else { return };
+        match result {
+            Ok(pack) => sheet.preview = Some(pack.clone()),
+            Err(_) => {
+                self.reopened = Some(sheet.url.clone());
+                self.reopen = self.reopened.clone();
+                self.link = None;
+            }
         }
     }
 
@@ -285,7 +344,7 @@ impl Panel {
 /// Every picture the tab and the window show (fetched like avatars).
 pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
     let room = panel.room_packs.values().filter_map(|r| r.as_ref().ok()).flatten();
-    let packs = panel.loaded().iter().chain(room);
+    let packs = panel.loaded().iter().chain(room).chain(panel.link.as_ref().and_then(|l| l.preview.as_ref()));
     packs.clone().filter_map(|p| p.avatar.as_deref()).chain(packs.flat_map(|p| &p.stickers).chain(&panel.local.recent).chain(&panel.local.favourites).map(|s| s.url.as_str()))
 }
 
@@ -817,6 +876,10 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                     ui.spacing_mut().item_spacing.x = 0.;
                     if crate::icons::button(ui, Icon::ArrowUp, false, i18n::t("Move up")).clicked() { shift = Some((p.id.clone(), true)); }
                     if crate::icons::button(ui, Icon::ArrowDown, false, i18n::t("Move down")).clicked() { shift = Some((p.id.clone(), false)); }
+                    if !p.own && crate::icons::button(ui, Icon::Trash, false, i18n::t("Remove pack")).clicked() && !busy {
+                        act = Some(Act::Edit(PackEdit::Leave { pack: p.id.clone() }));
+                        m.open = None;
+                    }
                     if p.own {
                         if crate::icons::button(ui, Icon::PencilSimple, false, i18n::t("Rename")).clicked() { (m.rename, m.delete) = (Some((p.id.clone(), p.name.clone())), None); }
                         if crate::icons::button(ui, Icon::Trash, false, i18n::t("Delete pack")).clicked() { (m.delete, m.rename) = (Some(p.id.clone()), None); }
@@ -904,8 +967,8 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
             }
         });
         ui.horizontal(|ui| {
-            ui.add_sized([field, slot], crate::metrics::line(&mut m.import).hint_text(i18n::t("Room address")));
-            if ui.add_enabled_ui(!busy && !m.import.trim().is_empty(), |ui| crate::icons::button(ui, Icon::DownloadSimple, false, i18n::t("Import packs from room"))).inner.clicked() {
+            ui.add_sized([field, slot], crate::metrics::line(&mut m.import).hint_text(i18n::t("Room address or link")));
+            if ui.add_enabled_ui(!busy && !m.import.trim().is_empty(), |ui| crate::icons::button(ui, Icon::DownloadSimple, false, i18n::t("Add pack from link"))).inner.clicked() {
                 act = Some(Act::Edit(PackEdit::Import { room: std::mem::take(&mut m.import).trim().to_owned() }));
             }
         });
@@ -927,6 +990,49 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
     }
 }
 
+/// The sheet of a pack link: name, the first pictures and «Add pack».
+fn link_sheet(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &DesignTokens) {
+    let Some(sheet) = panel.link.as_ref() else { return };
+    let (pack, adding, error) = (sheet.preview.clone(), sheet.adding, sheet.error);
+    let (mut add, mut close) = (false, false);
+    let modal = egui::Modal::new(egui::Id::new("sticker-link")).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+        let w = (ctx.content_rect().width() - 48.).clamp(200., 380.);
+        ui.set_width(w);
+        close = header(ui, pack.as_ref().map_or(i18n::t("Sticker pack"), |p| p.name.as_str()));
+        match &pack {
+            None => drop(ui.spinner()),
+            Some(p) => {
+                ui.label(RichText::new(i18n::plural(p.stickers.len() as u64, "{n} image", "{n} images")).small().color(rgb(t.secondary)));
+                let (cols, side) = grid(w);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+                    for row in p.stickers.iter().take(2 * cols).collect::<Vec<_>>().chunks(cols) {
+                        ui.horizontal(|ui| row.iter().for_each(|s| drop(cell(ui, side, s, textures))));
+                    }
+                });
+            }
+        }
+        if let Some(e) = error {
+            ui.colored_label(ui.visuals().error_fg_color, i18n::t(e));
+        }
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            add = ui.add_enabled(!adding, egui::Button::new(i18n::t("Add pack")).min_size(Vec2::new(0., crate::metrics::button()))).clicked();
+            if adding {
+                ui.spinner();
+            }
+        });
+    }));
+    if add && let Some(sheet) = panel.link.as_mut() {
+        let room = sheet.url.as_str().to_owned();
+        (sheet.adding, sheet.error) = (true, None);
+        panel.edit(PackEdit::Import { room });
+    }
+    if close || modal.should_close() {
+        panel.link = None;
+    }
+}
+
 /// The editor and the «Stickers» window, over everything; also takes the picture picked with «Add sticker».
 pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &DesignTokens) {
     panel.poll_loading(ctx);
@@ -938,6 +1044,7 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
         }
     }
     manage(ctx, panel, textures, t);
+    link_sheet(ctx, panel, textures, t);
     editor(ctx, panel, t);
     if panel.loading.is_some() {
         egui::Area::new(egui::Id::new(LOADING_ID)).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| {
@@ -1031,7 +1138,20 @@ pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'st
         E::Forbidden => "Not allowed by the server",
         E::Unavailable | E::NotFound => "Message or pack not found",
         E::Transport => "Server error, stickers not saved",
+        E::Empty => "Pack empty",
         E::WrongScope | E::InvalidInput => "Stickers not saved",
+    }
+}
+
+/// The one line saying why a pack could not be added from a link or an address.
+pub fn import_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
+    use matrix_engine::operations::OperationError as E;
+    match error {
+        E::Forbidden | E::Unavailable | E::NotFound => "Pack no longer shared",
+        E::Transport => "Server not reachable",
+        E::Empty => "Pack empty",
+        E::InvalidInput | E::WrongScope => "Pack address not valid",
+        E::TooLarge | E::Unsupported => "Stickers not saved",
     }
 }
 
@@ -1051,6 +1171,40 @@ mod tests {
         assert_ne!(edit_error_line(E::TooLarge), edit_error_line(E::Unsupported));
         let it = include_str!("../../../locales/it.tsv");
         for key in ["File too large for a sticker", "This file cannot be a sticker", "Message or pack not found", "Server error, stickers not saved"] {
+            assert!(it.contains(&format!("\t{key}\t")), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_pack_link_opens_the_sheet_adds_with_readable_errors_and_other_links_stay_links() {
+        use matrix_engine::operations::OperationError as E;
+        let url = |s: &str| matrix_desktop::SafeWebUrl::parse(s).unwrap();
+        let link = url("https://matrix.to/#/!pack:s.org?via=s.org");
+        let mut panel = Panel::default();
+        for other in ["https://matrix.to/#/@u:s.org", "https://matrix.to/#/#chat:s.org", "https://matrix.to/#/!r:s.org/$e?via=s.org", "https://example.org/"] {
+            assert!(!panel.open_link(&url(other)), "{other}");
+        }
+        assert!(panel.open_link(&link));
+        // Not a pack (or unreadable): the link comes back once, to open as any other.
+        panel.previewed(link.as_str(), &Err(E::Forbidden));
+        assert!((panel.link.is_none(), panel.reopen.take() == Some(link.clone())) == (true, true));
+        assert!(!panel.open_link(&link));
+        // A pack: the sheet adds it; each failure has its line; success closes.
+        let mut panel = Panel::default();
+        assert!(panel.open_link(&link));
+        panel.previewed(link.as_str(), &Ok(pack("!pack:s.org/")));
+        for (e, line) in [(E::Forbidden, "Pack no longer shared"), (E::Transport, "Server not reachable"), (E::Empty, "Pack empty")] {
+            panel.link.as_mut().unwrap().adding = true;
+            panel.edit(PackEdit::Import { room: link.as_str().to_owned() });
+            panel.edited(&Err(e));
+            assert_eq!(panel.link.as_ref().unwrap().error, Some(i18n::t(line)), "{e:?}");
+        }
+        panel.link.as_mut().unwrap().adding = true;
+        panel.edit(PackEdit::Import { room: link.as_str().to_owned() });
+        panel.edited(&Ok(()));
+        assert!(panel.link.is_none() && panel.error.is_none());
+        let it = include_str!("../../../locales/it.tsv");
+        for key in ["Pack no longer shared", "Server not reachable", "Pack empty", "Remove pack"] {
             assert!(it.contains(&format!("\t{key}\t")), "{key}");
         }
     }

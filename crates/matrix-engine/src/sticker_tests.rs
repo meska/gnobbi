@@ -440,3 +440,66 @@ fn disposable_room_packs_are_offered_until_one_is_enabled_in_plain_and_encrypted
         eprintln!("ROOMPACKS ok");
     });
 }
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_a_pack_link_joins_imports_only_that_pack_updates_live_and_is_removed() {
+    use crate::stickers::{PackEdit, edit, hidden_rooms, packs, preview, prepare};
+    use crate::operations::OperationError as E;
+    runtime().block_on(async {
+        let config = fixture();
+        let alice = login(&config, "alice", 320).await;
+        let bob = login(&config, "bob", 321).await;
+        let (account, bob_account) = (alice.account_id(), bob.account_id());
+        let (alice, bob) = (alice.client.unwrap(), bob.client.unwrap());
+        let ready = || prepare(300, 200, &[200u8; 300 * 200 * 4], false).unwrap();
+        let add = |code: &'static str, pack: Option<String>| { let alice = alice.clone(); async move { let r = ready(); edit(&alice, PackEdit::Add { pack, default_name: "Gatti".into(), shortcode: code.into(), png: r.png, side: r.side }).await.expect("sticker added") } };
+        add("uno", None).await;
+        crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        let scope = |id: &str, a| RoomScope { account_id: a, room_id: matrix_domain::RoomId::new(id) };
+        let mine = packs(&alice, account, &scope("!x:matrix-desktop.test", account)).await.unwrap();
+        let (room, key) = mine[0].id.split_once('/').map(|(r, k)| (r.to_owned(), k.to_owned())).unwrap();
+        assert_eq!(key, "");
+        // Another pack in the same room: the link brings only the plain one.
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.image_pack/extra"), serde_json::json!({"images": {"b": {"url": "mxc://matrix-desktop.test/extra1"}}, "pack": {"display_name": "Extra"}})).await;
+        let link = format!("https://matrix.to/#/{room}?via=matrix-desktop.test");
+        // Invite-only (what a pack room is before it is shared): readable, not joinable.
+        assert_eq!(preview(&bob, &link).await.expect("pack readable without joining").stickers.len(), 1);
+        assert_eq!(edit(&bob, PackEdit::Import { room: link.clone() }).await, Err(E::Forbidden));
+        // Shared: anyone with the link joins.
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/state/m.room.join_rules"), serde_json::json!({"join_rule": "public"})).await;
+        edit(&bob, PackEdit::Import { room: link.clone() }).await.expect("joined and imported");
+        crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
+        crate::stickers::forget_made(); // alice and bob share this process: «made here» must not make bob an author
+        let chat = scope("!none:matrix-desktop.test", bob_account);
+        let got = packs(&bob, bob_account, &chat).await.unwrap();
+        let shape: Vec<_> = got.iter().map(|p| (p.name.as_str(), p.own, p.enabled, p.stickers.len())).collect();
+        assert_eq!(shape, [("Gatti", false, true, 1)], "only the plain pack, read-only");
+        assert!(hidden_rooms(&bob).await.iter().any(|h| h.as_str() == room), "the room is hidden from the list");
+        // The author adds a sticker: the receiver sees it with no action.
+        add("due", None).await;
+        assert_eq!(packs(&bob, bob_account, &chat).await.unwrap()[0].stickers.len(), 2);
+        // Importing again changes nothing.
+        edit(&bob, PackEdit::Import { room: link.clone() }).await.expect("again");
+        assert_eq!(packs(&bob, bob_account, &chat).await.unwrap().len(), 1);
+        // Remove pack: leaves the room and disables the pack; the author's own pack cannot be removed this way.
+        assert_eq!(edit(&alice, PackEdit::Leave { pack: format!("{room}/") }).await, Err(E::Unsupported));
+        edit(&bob, PackEdit::Leave { pack: format!("{room}/") }).await.expect("removed");
+        crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
+        assert!(packs(&bob, bob_account, &chat).await.unwrap().is_empty());
+        let joined = room_request(&config, "bob", reqwest::Method::GET, "joined_rooms", serde_json::json!({})).await;
+        assert!(!joined["joined_rooms"].as_array().unwrap().iter().any(|r| r == room.as_str()), "{joined}");
+        // A shared pack with no sticker is «empty»; a room that is no pack is refused; neither is kept.
+        edit(&alice, PackEdit::Create { name: "Vuoto".into() }).await.expect("created");
+        let data = room_request(&config, "alice", reqwest::Method::GET, "user/@alice:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({})).await;
+        let empty = data["rooms"].as_array().unwrap().last().unwrap().as_str().unwrap().to_owned();
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{empty}/state/m.room.join_rules"), serde_json::json!({"join_rule": "public"})).await;
+        assert_eq!(edit(&bob, PackEdit::Import { room: format!("https://matrix.to/#/{empty}?via=matrix-desktop.test") }).await, Err(E::Empty));
+        let plain = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "chat", "preset": "public_chat"})).await;
+        let plain = plain["room_id"].as_str().unwrap();
+        assert_eq!(edit(&bob, PackEdit::Import { room: plain.into() }).await, Err(E::Unavailable));
+        let joined = room_request(&config, "bob", reqwest::Method::GET, "joined_rooms", serde_json::json!({})).await;
+        assert!(!joined["joined_rooms"].as_array().unwrap().iter().any(|r| r == empty.as_str() || r == plain), "{joined}");
+        eprintln!("STICKER LINK ok");
+    });
+}

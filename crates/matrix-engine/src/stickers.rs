@@ -66,8 +66,10 @@ pub enum PackEdit {
     Share { pack: String, on: bool },
     Delete { pack: String },
     Enable { pack: String, on: bool },
-    /// Enables every sticker pack of a room the account can read (`!id` or `#alias`).
+    /// Joins the room of a link (`matrix.to/#/!id?via=…`, `#alias` or `!id`) and enables its pack (one; the one with the empty key first).
     Import { room: String },
+    /// A pack received by a link: leaves its pack room (only a room listed in `pack_rooms`) and disables it.
+    Leave { pack: String },
 }
 
 /// Lowercase a-z, 0-9 and `_`, 1 to 32 characters.
@@ -505,6 +507,9 @@ mod sdk {
         (request.preset, request.visibility) = (Some(RoomPreset::PrivateChat), Visibility::Private);
         let levels = serde_json::value::to_raw_value(&pack_power_levels()).map_err(|_| OperationError::InvalidInput)?;
         request.power_level_content_override = Some(matrix_sdk::ruma::serde::Raw::from_json(levels));
+        // Readable by id without joining: the sheet of a pack link shows the pack before the user joins.
+        let visibility = serde_json::value::to_raw_value(&json!({"type": "m.room.history_visibility", "state_key": "", "content": {"history_visibility": "world_readable"}})).map_err(|_| OperationError::InvalidInput)?;
+        request.initial_state.push(matrix_sdk::ruma::serde::Raw::from_json(visibility));
         let made = timed(client.create_room(request)).await?;
         let room = made.room_id().to_owned();
         if let Ok(mut made_here) = MADE.lock() {
@@ -553,27 +558,94 @@ mod sdk {
         timed(room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": if on { "public" } else { "invite" }}))).await.map(drop)
     }
 
-    async fn import(client: &matrix_sdk::Client, room: &str) -> Result<(), OperationError> {
-        let room = room.trim();
-        let id = if room.starts_with('#') {
-            let alias = matrix_sdk::ruma::OwnedRoomAliasId::try_from(room).map_err(|_| OperationError::InvalidInput)?;
-            timed(client.resolve_room_alias(&alias)).await?.room_id
-        } else {
-            OwnedRoomId::try_from(room).map_err(|_| OperationError::InvalidInput)?
-        };
-        // The whole state, once, on the user's request: the only way to list a room's packs without knowing their keys.
-        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
-        let mut found = false;
-        for raw in state.room_state {
-            let Ok(event) = serde_json::from_str::<Value>(raw.json().get()) else { continue };
-            let (Some(PACK), Some(key)) = (event["type"].as_str(), event["state_key"].as_str()) else { continue };
-            let pack = format!("{id}/{key}");
-            if parse_pack(&pack, "", &event["content"], false, false).is_some() {
-                enable(client, &pack, true).await?;
-                found = true;
-            }
+    /// The room a link or an address names, with the servers to join through.
+    pub fn room_target(input: &str) -> Result<(String, Vec<String>), OperationError> {
+        let input = input.trim();
+        if input.starts_with('#') || input.starts_with('!') {
+            return Ok((input.to_owned(), Vec::new()));
         }
-        if found { Ok(()) } else { Err(OperationError::Unavailable) }
+        match crate::matrix_link::parse_matrix_link(input) {
+            Ok(matrix_domain::MatrixLink::Room { target, via, .. }) => Ok((target, via)),
+            _ => Err(OperationError::InvalidInput),
+        }
+    }
+
+    /// The one pack a room shares: the one with the empty key (what `create` writes), else the first valid one.
+    /// A room with none is `Unavailable`; a pack with no sticker is `Empty`.
+    pub fn choose_pack(room: &str, state: &[Value]) -> Result<StickerPack, OperationError> {
+        let mut packs: Vec<(bool, StickerPack)> = state
+            .iter()
+            .filter(|e| e["type"] == PACK)
+            .filter_map(|e| Some((e["state_key"].as_str()?.is_empty(), parse_pack(&format!("{room}/{}", e["state_key"].as_str()?), "", &e["content"], true, false)?)))
+            .collect();
+        packs.sort_by_key(|(plain, _)| !plain);
+        match packs.into_iter().next() {
+            Some((_, pack)) if pack.stickers.is_empty() => Err(OperationError::Empty),
+            Some((_, pack)) => Ok(StickerPack { own: false, ..pack }),
+            None => Err(OperationError::Unavailable),
+        }
+    }
+
+    async fn room_state(client: &matrix_sdk::Client, id: &OwnedRoomId) -> Result<Vec<Value>, OperationError> {
+        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
+        Ok(state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect())
+    }
+
+    async fn room_id_of(client: &matrix_sdk::Client, target: &str) -> Result<OwnedRoomId, OperationError> {
+        if target.starts_with('#') {
+            let alias = matrix_sdk::ruma::OwnedRoomAliasId::try_from(target).map_err(|_| OperationError::InvalidInput)?;
+            Ok(timed(client.resolve_room_alias(&alias)).await?.room_id)
+        } else {
+            OwnedRoomId::try_from(target).map_err(|_| OperationError::InvalidInput)
+        }
+    }
+
+    /// What the sheet of a pack link shows before the user joins: read from the room's state (a pack room is world-readable).
+    pub async fn preview(client: &matrix_sdk::Client, room: &str) -> Result<StickerPack, OperationError> {
+        let (target, _) = room_target(room)?;
+        let id = room_id_of(client, &target).await?;
+        choose_pack(id.as_str(), &room_state(client, &id).await?)
+    }
+
+    /// Joins the room of `room` (a link or an address) and enables its pack; a pack room joined this way is hidden from the chat list.
+    async fn import(client: &matrix_sdk::Client, room: &str) -> Result<(), OperationError> {
+        let (target, via) = room_target(room)?;
+        let id = room_id_of(client, &target).await?;
+        let member = client.get_room(&id).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined);
+        if !member {
+            let via: Vec<_> = via.iter().filter_map(|v| matrix_sdk::ruma::ServerName::parse(v).ok()).collect();
+            timed(client.join_room_by_id_or_alias(matrix_sdk::ruma::OwnedRoomOrAliasId::from(id.clone()).as_ref(), &via)).await?;
+        }
+        let taken = async {
+            let state = room_state(client, &id).await?;
+            let pack = choose_pack(id.as_str(), &state)?;
+            // A chat room whose pack is imported stays in the list: only a pack room (its pack has the empty key) is hidden.
+            if !member && pack.id.ends_with('/') {
+                remember_pack_room(client, &id).await?;
+            }
+            enable(client, &pack.id, true).await
+        }
+        .await;
+        // A room joined for a pack that cannot be taken (empty, not a pack) is not kept.
+        if taken.is_err() && !member && let Some(joined) = client.get_room(&id) {
+            let _ = joined.leave().await;
+        }
+        taken
+    }
+
+    async fn leave(client: &matrix_sdk::Client, pack: &str) -> Result<(), OperationError> {
+        let (room, _) = split(pack)?;
+        if can_edit(client, &room).await {
+            return Err(OperationError::Unsupported); // an own pack is deleted, not removed
+        }
+        let listed = match client.account().account_data_raw(GlobalAccountDataEventType::from(PACK_ROOMS)).await {
+            Ok(Some(raw)) => pack_rooms_in(&serde_json::from_str(raw.json().get()).unwrap_or_default()).contains(&room),
+            _ => false,
+        };
+        if let Some(joined) = client.get_room(&room).filter(|r| listed && r.state() == matrix_sdk::RoomState::Joined) {
+            timed(joined.leave()).await?;
+        }
+        enable(client, pack, false).await
     }
 
     /// The sticker a picture message or sticker event stands for, with the encrypted file when its media is encrypted (the url is then the encrypted one).
@@ -728,6 +800,7 @@ mod sdk {
             PackEdit::Share { pack, on } => share(client, &pack, on).await,
             PackEdit::Enable { pack, on } => enable(client, &pack, on).await,
             PackEdit::Import { room } => import(client, &room).await,
+            PackEdit::Leave { pack } => leave(client, &pack).await,
         }
     }
 
@@ -1047,6 +1120,33 @@ mod sdk {
         }
 
         #[test]
+        fn an_address_or_a_link_names_the_room_to_join_through() {
+            let ok = |s: &str, target: &str, via: &[&str]| assert_eq!(room_target(s), Ok((target.to_owned(), via.iter().map(|v| v.to_string()).collect())), "{s}");
+            ok(" #pack:s.org ", "#pack:s.org", &[]);
+            ok("!id:s.org", "!id:s.org", &[]);
+            ok("https://matrix.to/#/!id:s.org?via=a.org&via=b.org", "!id:s.org", &["a.org", "b.org"]);
+            ok("https://matrix.to/#/%23pack:s.org", "#pack:s.org", &[]);
+            ok("matrix:roomid/id:s.org?via=a.org", "!id:s.org", &["a.org"]);
+            for bad in ["", "pack", "@u:s.org", "https://matrix.to/#/@u:s.org", "https://evil.invalid/#/!id:s.org", "http://matrix.to/#/!id:s.org"] {
+                assert_eq!(room_target(bad), Err(OperationError::InvalidInput), "{bad}");
+            }
+        }
+
+        #[test]
+        fn the_pack_of_a_room_is_the_plain_one_else_the_first_and_never_own() {
+            let ev = |key: &str, content: Value| json!({"type": PACK, "state_key": key, "content": content});
+            let image = json!({"a": {"url": "mxc://x/a"}});
+            let state = [ev("z", json!({"images": image, "pack": {"display_name": "Z"}})), ev("", json!({"images": image, "pack": {"display_name": "Plain"}}))];
+            let pack = choose_pack("!r:x", &state).unwrap();
+            assert_eq!((pack.id.as_str(), pack.name.as_str(), pack.own, pack.stickers.len()), ("!r:x/", "Plain", false, 1));
+            assert_eq!(choose_pack("!r:x", &state[..1]).unwrap().id, "!r:x/z");
+            assert_eq!(choose_pack("!r:x", &[ev("", json!({"images": {}}))]), Err(OperationError::Empty));
+            for none in [vec![], vec![ev("", json!({}))], vec![json!({"type": "m.room.name", "state_key": "", "content": {"name": "x"}})]] {
+                assert_eq!(choose_pack("!r:x", &none), Err(OperationError::Unavailable));
+            }
+        }
+
+        #[test]
         fn pack_rooms_give_everything_to_the_author_alone() {
             let levels = pack_power_levels();
             for key in ["state_default", "events_default", "invite", "kick", "ban", "redact"] {
@@ -1154,6 +1254,6 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, edit, hidden_rooms, packs, room_packs, send};
+pub(crate) use sdk::{EditQueue, edit, hidden_rooms, packs, preview, room_packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;
