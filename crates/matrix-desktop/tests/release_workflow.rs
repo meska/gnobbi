@@ -1,4 +1,4 @@
-//! Desktop jobs that update themselves must build with `GNOBBI_BUILD`: without it build.rs leaves the updater off, silently.
+//! Desktop release jobs must embed the same build number as the release manifest.
 use std::fs;
 
 /// Text of one top-level job in the release workflow (up to the next job).
@@ -13,14 +13,29 @@ fn job(workflow: &str, name: &str) -> String {
 }
 
 #[test]
-fn self_updating_desktop_jobs_set_gnobbi_build() {
+fn desktop_release_jobs_set_gnobbi_build() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");
     let workflow = fs::read_to_string(path).unwrap();
-    for name in ["linux", "windows"] {
+    for name in ["linux", "windows", "macos"] {
         let text = job(&workflow, name);
         assert!(
-            text.lines().any(|l| l.trim_start().starts_with("GNOBBI_BUILD:")),
-            "release.yml job `{name}` has no GNOBBI_BUILD: the build would ship with the updater off"
+            text.lines().any(|l| l.trim_start().starts_with("GNOBBI_BUILD: ${{ needs.version.outputs.build }}")),
+            "release.yml job `{name}` has no GNOBBI_BUILD: the build number would not match the manifest"
         );
     }
+}
+
+#[test]
+fn msix_is_a_workflow_artifact_but_not_a_release_asset() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");
+    let workflow = fs::read_to_string(path).unwrap();
+    let windows = job(&workflow, "windows");
+    let release = job(&workflow, "release");
+    let gate = job(&workflow, "gate");
+    assert!(windows.contains("out/*.msix"));
+    let remove = release.find("rm -f assets/*.wack.txt assets/*.msix").unwrap();
+    assert!(remove < release.find("sha256sum ./*").unwrap());
+    assert!(remove < release.find("gh release create nightly ./*").unwrap());
+    assert!(gate.contains("| length) == 7)"));
+    assert!(!gate.contains("-windows-x64.msix"));
 }

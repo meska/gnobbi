@@ -44,7 +44,7 @@ jobs:
           fi
           run=true
           if [[ "$nightly" == true ]]; then
-            body="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '[.[][] | select(.tag_name == "nightly") | select(([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | map(select(. == "SHA256SUMS" or . == "latest.json" or endswith("-linux-x86_64.AppImage") or endswith("-linux-x86_64.tar.gz") or endswith("-windows-x64.zip") or endswith("-windows-x64.msix") or endswith("-macos-arm64.dmg") or endswith("-android-arm64.apk"))) | length) == 8)][0].body // ""')"
+            body="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '[.[][] | select(.tag_name == "nightly") | select(([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | map(select(. == "SHA256SUMS" or . == "latest.json" or endswith("-linux-x86_64.AppImage") or endswith("-linux-x86_64.tar.gz") or endswith("-windows-x64.zip") or endswith("-macos-arm64.dmg") or endswith("-android-arm64.apk"))) | length) == 7)][0].body // ""')"
             previous="$(printf '%s\n' "$body" | sed -n 's/^commit: \([0-9a-f]\{40\}\)\r\{0,1\}$/\1/p')"
             if [[ "$previous" == "$GITHUB_SHA" ]]; then run=false; fi
           fi
@@ -156,6 +156,8 @@ jobs:
   macos:
     needs: version
     runs-on: macos-latest # arm64
+    env:
+      GNOBBI_BUILD: ${{ needs.version.outputs.build }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -255,8 +257,8 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      # Il report WACK serve solo per ispezione CI: mai nella Release.
-      - run: rm -f assets/*.wack.txt
+      # Keep the MSIX as a workflow artifact, not a Release asset or checksum entry.
+      - run: rm -f assets/*.wack.txt assets/*.msix
       - name: Checksums and notes
         if: needs.gate.outputs.nightly != 'true'
         run: |
