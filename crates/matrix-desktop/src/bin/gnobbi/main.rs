@@ -58,6 +58,9 @@ mod place;
 mod live_location;
 mod tiles;
 mod poll;
+// No caller outside the debug view until the engine wiring lands.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+mod poll_votes;
 mod rail;
 #[cfg(test)]
 mod focus_tests;
@@ -974,6 +977,8 @@ impl eframe::App for App {
         about::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
+        #[cfg(debug_assertions)]
+        poll_votes::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         composer::demo(&ctx, chat_background(&t), bar(&t), &t);
         #[cfg(debug_assertions)]

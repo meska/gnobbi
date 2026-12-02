@@ -830,6 +830,10 @@ message	Unpin	Sgancia
 	Anonymous poll	Sondaggio anonimo
 	Closed	Chiuso
 @plural	{n} vote	{n} voto|{n} voti
+	Poll results	Risultati del sondaggio
+	No votes	Nessun voto
+	Show less	Mostra meno
+@plural	Show {n} more	Mostra {n} altro|Mostra altri {n}
 	Generate gnome	Genera gnomo
 	Generate female gnome	Genera gnoma
 	Previous	Precedente
