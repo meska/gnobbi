@@ -1,6 +1,7 @@
 //! App layer shared by the egui frontend (bin `gnobbi`): state, preferences, projections; no UI toolkit.
 
 pub mod build_info;
+pub mod chat_windows;
 
 /// Keeps a console child from flashing a black window when the GUI app launches it (Windows only; no-op elsewhere).
 pub fn no_console_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
