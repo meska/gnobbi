@@ -64,7 +64,7 @@ fn disposable_sticker_made_from_a_picture_is_a_synced_pack_and_reaches_a_second_
             edit(&client, PackEdit::Add { pack: None, default_name: "Miei".into(), shortcode: code.into(), png: ready.png, side: ready.side }).await.expect("sticker added");
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         }
-        // One library, one pack, both stickers: the second add found the pack of the first.
+        // One pack, both stickers: the second add found the pack of the first.
         let listed = packs(&client, account, &scope).await.unwrap();
         assert_eq!(listed.len(), 1, "{listed:?}");
         let pack = &listed[0];
@@ -92,7 +92,7 @@ fn disposable_sticker_made_from_a_picture_is_a_synced_pack_and_reaches_a_second_
         let listed = packs(&client, account, &scope).await.unwrap();
         assert_eq!(listed.len(), 3, "{listed:?}");
         let second = listed.iter().find(|p| p.name == "Secondo").unwrap().id.clone();
-        assert!(second.starts_with(library), "the second pack is in the same library room");
+        assert!(!second.starts_with(library), "the second pack has a room of its own");
         edit(&client, PackEdit::Move { pack: pack.id.clone(), shortcode: "cane".into(), to: second.clone() }).await.expect("moved");
         edit(&client, PackEdit::Rename { pack: second.clone(), name: "Animali".into() }).await.expect("renamed");
         edit(&client, PackEdit::Remove { pack: pack.id.clone(), shortcode: "gatto".into() }).await.expect("removed");
@@ -287,7 +287,7 @@ fn a_big_noise_gif_keeps_its_animation_for_a_sticker() {
 
 #[test]
 #[ignore = "requires disposable Synapse"]
-fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers() {
+fn disposable_two_pack_edits_queued_together_keep_one_pack_room_and_both_stickers() {
     use crate::{sending::{Attachment, SendRequest, fresh_transaction_id, send_text, tests::two_frame_gif}, stickers::{EditQueue, PackEdit, edit, packs}};
     runtime().block_on(async {
         let config = fixture();
@@ -336,33 +336,37 @@ fn disposable_two_pack_edits_queued_together_keep_one_library_and_both_stickers(
 
 #[test]
 #[ignore = "requires disposable Synapse"]
-fn disposable_library_left_in_the_same_session_is_replaced_by_a_new_one() {
-    use crate::stickers::{PackEdit, edit};
+fn disposable_each_new_pack_has_its_own_plain_read_only_room_hidden_from_the_list() {
+    use crate::stickers::{PackEdit, edit, hidden_rooms};
     runtime().block_on(async {
         let config = fixture();
-        let rooms_path = "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms";
-        room_request(&config, "alice", reqwest::Method::PUT, rooms_path, serde_json::json!({"rooms": {}})).await;
         let alice = login(&config, "alice", 304).await;
         let client = alice.client.unwrap();
-        let create = |name: &'static str| edit(&client, PackEdit::Create { name: name.into() });
-        create("A").await.expect("first pack");
-        let libraries = || async { room_request(&config, "alice", reqwest::Method::GET, rooms_path, serde_json::json!({})).await["rooms"].as_object().map_or(Vec::new(), |m| m.keys().cloned().collect::<Vec<_>>()) };
-        let first = libraries().await;
-        assert_eq!(first.len(), 1);
-        // The sync must already know the room: a first sync made after the leave never lists it.
-        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
-        let left = room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{}/leave", first[0]), serde_json::json!({})).await;
-        assert_eq!(left, serde_json::json!({}), "leave answered");
-        let old = matrix_sdk::ruma::OwnedRoomId::try_from(first[0].as_str()).unwrap();
-        for _ in 0..10 {
-            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
-            if client.get_room(&old).is_some_and(|r| r.state() == matrix_sdk::RoomState::Left) { break; }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        for name in ["A", "B"] {
+            edit(&client, PackEdit::Create { name: name.into() }).await.expect("pack created");
         }
-        assert_eq!(client.get_room(&old).map(|r| r.state()), Some(matrix_sdk::RoomState::Left), "the sync saw the leave");
-        create("B").await.expect("a new library after leaving the old one");
-        let now = libraries().await;
-        assert!(now.len() == 2 && now.iter().any(|r| *r != first[0]), "{first:?} -> {now:?}");
+        let listed = room_request(&config, "alice", reqwest::Method::GET, "user/@alice:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({})).await;
+        let rooms: Vec<String> = listed["rooms"].as_array().expect("pack rooms listed").iter().map(|r| r.as_str().unwrap().to_owned()).collect();
+        assert!(rooms.len() >= 2, "{listed}");
+        let hidden = hidden_rooms(&client).await;
+        let room = rooms.last().unwrap();
+        assert!(rooms.iter().all(|r| hidden.iter().any(|h| h.as_str() == r)), "{hidden:?}");
+        let (status, _) = room_request_status(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.encryption/"), serde_json::json!({})).await;
+        assert_eq!(status, 404, "pack room must not be encrypted");
+        let pack = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({})).await;
+        assert_eq!(pack["pack"]["display_name"], "B");
+        // A member with power level 0 reads only.
+        room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{room}/invite"), serde_json::json!({"user_id": "@bob:matrix-desktop.test"})).await;
+        room_request(&config, "bob", reqwest::Method::POST, &format!("rooms/{room}/join"), serde_json::json!({})).await;
+        let bob = |method, path: String, body| { let config = &config; async move { room_request_status(config, "bob", method, &path, body).await.0 } };
+        let denied = [
+            bob(reqwest::Method::PUT, format!("rooms/{room}/state/m.room.image_pack/"), serde_json::json!({"images": {}})).await,
+            bob(reqwest::Method::PUT, format!("rooms/{room}/state/m.room.topic/"), serde_json::json!({"topic": "x"})).await,
+            bob(reqwest::Method::PUT, format!("rooms/{room}/send/m.room.message/t1"), serde_json::json!({"msgtype": "m.text", "body": "x"})).await,
+            bob(reqwest::Method::POST, format!("rooms/{room}/invite"), serde_json::json!({"user_id": "@carol:matrix-desktop.test"})).await,
+        ];
+        assert_eq!(denied, [403; 4]);
+        eprintln!("STICKER PACK ROOM ok");
     });
 }
 

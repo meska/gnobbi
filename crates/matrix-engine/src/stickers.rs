@@ -1,7 +1,8 @@
 //! Sticker packs (spec v1.19 `m.room.image_pack` + `m.image_pack.rooms`) and sending `m.sticker`.
 //! A sticker is sent with only the pack's plain `url` (no re-upload, no `file`), also in encrypted
 //! rooms: Megolm encrypts the event, the pack media is public on the homeserver by spec.
-//! The user's own packs live in a private room the app creates on the first sticker (the «library»);
+//! Every pack of the user's own lives in a private room of its own, listed in the account data `chat.gnobbi.pack_rooms`
+//! so the room list hides it on every device (the old shared «library» room stays readable and hidden);
 //! every pack shown is one enabled in `m.image_pack.rooms`, so other clients using the stable names see the same.
 // shortcut: packs enabled by the account (`m.image_pack.rooms`) plus those of the current room already in the store (sliding sync does
 // not sync custom state, so a room's own pack shows only once enabled); packs of parent spaces are a later card.
@@ -398,6 +399,10 @@ mod sdk {
     }
 
     async fn can_edit(client: &matrix_sdk::Client, room: &OwnedRoomId) -> bool {
+        // A pack room made here a moment ago: we gave ourselves the power, the sync has not brought its levels yet.
+        if MADE.lock().is_ok_and(|made| made.contains(room)) {
+            return true;
+        }
         let Some(room) = client.get_room(room).filter(|r| r.state() == matrix_sdk::RoomState::Joined) else { return false };
         match (room.power_levels().await, client.user_id()) {
             (Ok(levels), Some(me)) => levels.user_can_send_state(me, StateEventType::from(PACK)),
@@ -405,21 +410,34 @@ mod sdk {
         }
     }
 
-    /// The library: the enabled room this account created; the lowest id when there are several.
-    async fn library(client: &matrix_sdk::Client) -> Result<Option<OwnedRoomId>, OperationError> {
-        let data = read_rooms(client).await?;
-        // A library made here a moment ago is ours even before the sync brings its create event.
-        Ok(library_in(client, &data).or_else(|| {
-            let made = MADE.lock().ok()?;
-            enabled_pairs(&data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).filter(|id| made.contains(id) && joined(client, id)).min()
-        }))
+    /// The account data listing the rooms that only hold a sticker pack: `{"rooms": ["!id", ...]}`.
+    const PACK_ROOMS: &str = "chat.gnobbi.pack_rooms";
+
+    pub fn pack_rooms_in(data: &Value) -> Vec<OwnedRoomId> {
+        let rooms = data.get("rooms").and_then(Value::as_array);
+        rooms.into_iter().flatten().filter_map(|r| OwnedRoomId::try_from(r.as_str()?).ok()).collect()
     }
 
-    // A library we left is gone for us: a new one must be made, not the abandoned one reused.
-    fn joined(client: &matrix_sdk::Client, id: &OwnedRoomId) -> bool {
-        client.get_room(id).is_some_and(|r| r.state() == matrix_sdk::RoomState::Joined)
+    /// `data` plus `room` (once); bad content starts a new list.
+    pub fn pack_rooms_with(data: &Value, room: &str) -> Value {
+        let mut rooms: Vec<String> = pack_rooms_in(data).into_iter().map(Into::into).collect();
+        if !rooms.iter().any(|r| r == room) {
+            rooms.push(room.to_owned());
+        }
+        json!({"rooms": rooms})
     }
 
+    /// Hides `room` from the chat list on every device (also the ones that join a pack later through a link).
+    // shortcut: read-modify-write of one list, edits run one at a time on this device; two devices adding at once can lose one, upgrade if it is ever seen.
+    pub async fn remember_pack_room(client: &matrix_sdk::Client, room: &OwnedRoomId) -> Result<(), OperationError> {
+        let kind = GlobalAccountDataEventType::from(PACK_ROOMS);
+        let old = timed(client.account().fetch_account_data(kind.clone())).await?;
+        let old = old.and_then(|r| serde_json::from_str(r.json().get()).ok()).unwrap_or_else(|| json!({}));
+        let raw = serde_json::value::to_raw_value(&pack_rooms_with(&old, room.as_str())).map_err(|_| OperationError::InvalidInput)?;
+        timed(client.account().set_account_data_raw(kind, matrix_sdk::ruma::serde::Raw::from_json(raw))).await.map(drop)
+    }
+
+    /// The old shared library: the enabled room this account created; the lowest id when there are several.
     fn library_in(client: &matrix_sdk::Client, data: &Value) -> Option<OwnedRoomId> {
         let me = client.user_id()?;
         let mut rooms: Vec<_> = enabled_pairs(data).into_iter().filter_map(|(room, _)| OwnedRoomId::try_from(room).ok()).collect();
@@ -430,7 +448,7 @@ mod sdk {
         })
     }
 
-    /// Libraries just made here: hidden from the room list before the sync brings `m.image_pack.rooms` and the create event.
+    /// Pack rooms just made here: hidden from the room list before the sync brings the account data.
     static MADE: std::sync::Mutex<Vec<OwnedRoomId>> = std::sync::Mutex::new(Vec::new());
 
     #[cfg(test)]
@@ -438,46 +456,57 @@ mod sdk {
         MADE.lock().unwrap().clear();
     }
 
-    /// The library as the room list needs it: same recognition as `library`, from the synced account data (no network).
-    pub async fn hidden_library(client: &matrix_sdk::Client) -> Option<OwnedRoomId> {
-        let data = match client.account().account_data_raw(GlobalAccountDataEventType::from(ROOMS)).await {
-            Ok(Some(raw)) => serde_json::from_str(raw.json().get()).unwrap_or_default(),
-            _ => Value::Null,
-        };
-        library_in(client, &data).or_else(|| MADE.lock().ok()?.iter().find(|id| joined(client, id)).cloned())
+    /// Every room that is not a conversation: the listed pack rooms, the old library and the ones made a moment ago.
+    pub fn hidden_set(listed: &Value, old_library: Option<OwnedRoomId>, made: &[OwnedRoomId]) -> std::collections::HashSet<OwnedRoomId> {
+        pack_rooms_in(listed).into_iter().chain(old_library).chain(made.iter().cloned()).collect()
     }
 
-    /// A new enabled pack named `name`, in the library (made now when missing: private, invite-only, not encrypted
-    /// because packs cannot be, federating so it can be shared later).
+    /// The rooms the room list leaves out, from the synced account data (no network).
+    pub async fn hidden_rooms(client: &matrix_sdk::Client) -> std::collections::HashSet<OwnedRoomId> {
+        let read = |kind: &'static str| async move {
+            match client.account().account_data_raw(GlobalAccountDataEventType::from(kind)).await {
+                Ok(Some(raw)) => serde_json::from_str(raw.json().get()).unwrap_or_default(),
+                _ => Value::Null,
+            }
+        };
+        let made = MADE.lock().map(|m| m.clone()).unwrap_or_default();
+        hidden_set(&read(PACK_ROOMS).await, library_in(client, &read(ROOMS).await), &made)
+    }
+
+    /// The `createRoom` power levels of a pack room: the author (the creator, kept at 100 by the server) alone changes anything.
+    pub fn pack_power_levels() -> Value {
+        json!({"users_default": 0, "state_default": 100, "events_default": 100, "invite": 100, "kick": 100, "ban": 100, "redact": 100,
+            "events": {PACK: 100, "im.ponies.room_emotes": 100}})
+    }
+
+    /// A new enabled pack named `name`, alone in a room of its own: private, invite-only, not encrypted (the pack is
+    /// public state and media by spec), federating so it can be shared later; only the author can write or invite.
     async fn create(client: &matrix_sdk::Client, name: &str) -> Result<String, OperationError> {
         use matrix_sdk::ruma::api::client::room::{Visibility, create_room::v3::{Request, RoomPreset}};
         let name = name.trim();
         if name.is_empty() {
             return Err(OperationError::InvalidInput);
         }
-        let room = match library(client).await? {
-            Some(room) => room,
-            None => {
-                let mut request = Request::new();
-                request.name = Some(name.to_owned());
-                (request.preset, request.visibility) = (Some(RoomPreset::PrivateChat), Visibility::Private);
-                let made = timed(client.create_room(request)).await?;
-                if let Ok(mut made_here) = MADE.lock() {
-                    made_here.push(made.room_id().to_owned());
-                }
-                // Until the sync brings its state the room is not recognised as the library, and a second sticker would make another.
-                for _ in 0..25 {
-                    if made.creators().is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                }
-                made.room_id().to_owned()
-            }
-        };
-        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let pack = format!("{room}/p{millis}");
-        write_pack(client, &room, &pack[room.as_str().len() + 1..], json!({"images": {}, "pack": {"display_name": name, "usage": ["sticker"]}})).await?;
+        let mut request = Request::new();
+        request.name = Some(name.to_owned());
+        (request.preset, request.visibility) = (Some(RoomPreset::PrivateChat), Visibility::Private);
+        let levels = serde_json::value::to_raw_value(&pack_power_levels()).map_err(|_| OperationError::InvalidInput)?;
+        request.power_level_content_override = Some(matrix_sdk::ruma::serde::Raw::from_json(levels));
+        let made = timed(client.create_room(request)).await?;
+        let room = made.room_id().to_owned();
+        if let Ok(mut made_here) = MADE.lock() {
+            made_here.push(room.clone());
+        }
+        // A server that encrypts new rooms by default (`encryption_enabled_by_default_for_room_type`) cannot be overridden
+        // from the request, and an encrypted room cannot be turned back: refuse and leave it rather than keep a pack no one can read.
+        let encryption = matrix_sdk::ruma::api::client::state::get_state_event_for_key::v3::Request::new(room.clone(), StateEventType::RoomEncryption, String::new());
+        if timed(async { client.send(encryption).await }).await.is_ok() {
+            let _ = made.leave().await;
+            return Err(OperationError::Unsupported);
+        }
+        remember_pack_room(client, &room).await?;
+        let pack = format!("{room}/");
+        write_pack(client, &room, "", json!({"images": {}, "pack": {"display_name": name, "usage": ["sticker"]}})).await?;
         enable(client, &pack, true).await?;
         Ok(pack)
     }
@@ -717,6 +746,11 @@ mod sdk {
                 }
             }
         }
+        // Own packs in the order they were made (the list is in creation order), the others after them.
+        if let Ok(Some(raw)) = client.account().account_data_raw(GlobalAccountDataEventType::from(PACK_ROOMS)).await {
+            let order = pack_rooms_in(&serde_json::from_str(raw.json().get()).unwrap_or_default());
+            wanted.sort_by_key(|(room, _, _)| order.iter().position(|r| r == room).unwrap_or(usize::MAX));
+        }
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for (room_id, key, enabled) in wanted {
@@ -945,6 +979,35 @@ mod sdk {
         }
 
         #[test]
+        fn hidden_rooms_are_the_listed_ones_the_old_library_and_the_new_ones_without_doubles() {
+            let id = |s: &str| OwnedRoomId::try_from(s).unwrap();
+            let listed = json!({"rooms": ["!a:x", "bad", 3, "!b:x"]});
+            assert_eq!(pack_rooms_in(&listed), [id("!a:x"), id("!b:x")]);
+            for bad in [Value::Null, json!({}), json!({"rooms": "!a:x"}), json!([1])] {
+                assert!(pack_rooms_in(&bad).is_empty(), "{bad}");
+            }
+            let set = hidden_set(&listed, Some(id("!old:x")), &[id("!new:x"), id("!a:x")]);
+            assert_eq!(set, [id("!a:x"), id("!b:x"), id("!old:x"), id("!new:x")].into_iter().collect());
+            assert!(hidden_set(&Value::Null, None, &[]).is_empty(), "a plain chat is never hidden");
+        }
+
+        #[test]
+        fn a_pack_room_is_added_once_and_bad_data_starts_a_list() {
+            let one = pack_rooms_with(&Value::Null, "!a:x");
+            assert_eq!(one, json!({"rooms": ["!a:x"]}));
+            assert_eq!(pack_rooms_with(&pack_rooms_with(&one, "!b:x"), "!a:x"), json!({"rooms": ["!a:x", "!b:x"]}));
+        }
+
+        #[test]
+        fn pack_rooms_give_everything_to_the_author_alone() {
+            let levels = pack_power_levels();
+            for key in ["state_default", "events_default", "invite", "kick", "ban", "redact"] {
+                assert_eq!(levels[key], 100, "{key}");
+            }
+            assert_eq!((levels["users_default"].as_i64(), levels["events"][PACK].as_i64()), (Some(0), Some(100)));
+        }
+
+        #[test]
         fn rooms_merge_keeps_other_packs_and_survives_bad_data() {
             let data = pack(r#"{"rooms":{"!a:x":{"p1":{},"p2":{}},"!b:x":{"q":{}}},"x.keep":1}"#);
             let on = rooms_with(data.clone(), "!c:x", "n", true);
@@ -1043,6 +1106,6 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, edit, hidden_library, packs, room_packs, send};
+pub(crate) use sdk::{EditQueue, edit, hidden_rooms, packs, room_packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;

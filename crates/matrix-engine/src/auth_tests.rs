@@ -1194,6 +1194,19 @@ async fn room_request(
     path: &str,
     body: serde_json::Value,
 ) -> serde_json::Value {
+    let (status, text) = room_request_status(config, actor, method, path, body).await;
+    assert!(status < 300, "room fixture request accepted: status {status} {path}: {text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The status and body of a fixture request, whatever the status (to check what the server refuses).
+async fn room_request_status(
+    config: &serde_json::Value,
+    actor: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: serde_json::Value,
+) -> (u16, String) {
     // The first room request of a fresh Synapse on a loaded host can pass the client's 10 s timeout: creating or joining a
     // room is repeated twice (a second room, or joining again, changes nothing for the fixture); other requests are not.
     let repeat = if path == "createRoom" || path.starts_with("join/") { 2 } else { 0 };
@@ -1217,10 +1230,8 @@ async fn room_request(
             sent => break sent.unwrap(),
         }
     };
-    let status = response.status();
-    let text = response.text().await.unwrap();
-    assert!(status.is_success(), "room fixture request accepted: status {} {path}: {text}", status.as_u16());
-    serde_json::from_str(&text).unwrap()
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
 }
 
 #[test]
