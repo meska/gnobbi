@@ -644,6 +644,7 @@ const TOP: f32 = crate::loading::LINE_H + 2.;
 const TIGHT: f32 = 2.;
 const PAD_X: f32 = 12.;
 const PAD_Y: f32 = 7.;
+const PAD_PIC: f32 = 8.;
 /// Bubble corners: full, and where two bubbles of a group touch.
 const ROUND: u8 = 14;
 const JOINED: u8 = 4;
@@ -879,7 +880,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // The accent veil: its alpha is the highlight's opacity (capped, or the text would drown).
             if flashed { base.lerp_to_gamma(rgb(t.accent), 0.35 * acts.flash_alpha) } else { base }
         };
-        let margin = if bare { egui::Margin::symmetric(0, 2) } else { egui::Margin::symmetric(PAD_X as i8, PAD_Y as i8) };
+        // A picture with no caption sits closer to the bubble's edge (8 pt a side, not the text's 12).
+        let pic_only = e.text.is_empty() && !sticker && album.is_empty() && matches!((&e.media, &e.id.id), (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && pictures.get(id).is_some());
+        let margin = if bare { egui::Margin::symmetric(0, 2) } else { egui::Margin::symmetric(if pic_only { PAD_PIC } else { PAD_X } as i8, PAD_Y as i8) };
         // The copy the touch menu lifts over the dimmed chat (see `show`) casts a soft shadow.
         let lifted = acts.lift.as_ref().filter(|(id, _)| !bare && *id == e.id && ui.layer_id() == crate::touch_menu::lift_layer()).map_or(0., |(_, by)| *by);
         let shadow = egui::Shadow { offset: [0, 4], blur: 20, spread: 0, color: Color32::from_black_alpha((64. * lifted) as u8) };
@@ -887,7 +890,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // Shrink-wrap: as wide as the longest of text, sender and time (at most `max`), not the whole column.
             let preview = (!e.redacted && e.poll.is_none()).then(|| matrix_engine::link_preview::first_url(&e.text)).flatten().and_then(|u| acts.previews.get(u).map(|p| (u, p.clone())));
             let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.location.is_some() || e.thread.is_some() || e.attachment_name.is_some();
-            let inner = max - 2. * PAD_X;
+            let inner = max - 2. * if pic_only { PAD_PIC } else { PAD_X };
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
             let foot_w = foot_width(ui, e, readers.len(), inner);

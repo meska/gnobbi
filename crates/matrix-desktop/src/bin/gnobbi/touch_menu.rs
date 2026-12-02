@@ -105,6 +105,7 @@ pub enum Action {
     Unpin,
     Copy,
     Edit,
+    Save,
     Sticker,
     Share,
     Save,
@@ -127,6 +128,7 @@ impl Action {
             Action::Unpin => Icon::PushPinSlash,
             Action::Copy => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
+            Action::Save => Icon::DownloadSimple,
             Action::Sticker => Icon::Sticker,
             Action::Share => Icon::Export,
             Action::Save => Icon::DownloadSimple,
@@ -148,6 +150,7 @@ impl Action {
             (Action::Unpin, _) => i18n::t_ctx("message", "Unpin"),
             (Action::Copy, _) => i18n::t("Copy"),
             (Action::Edit, _) => i18n::t("Edit"),
+            (Action::Save, _) => i18n::t("Save"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
             (Action::Share, _) => i18n::t("Share"),
             (Action::Save, _) => i18n::t("Save"),
@@ -166,7 +169,7 @@ impl Action {
 /// `picture` = a picture or sticker that can join the own stickers, `end_poll` = `LiveOperations::can_end_poll`,
 /// `pin` = `None` when the user may not pin in this room, else whether the message is pinned now.
 pub fn actions(p: MessagePermissions, text: bool, picture: bool, end_poll: bool, pin: Option<bool>) -> Vec<Action> {
-    [(p.reply, Action::Reply), (p.reply, Action::Thread), (p.forward, Action::Forward), (pin == Some(false), Action::Pin), (pin == Some(true), Action::Unpin), (text, Action::Copy), (p.edit, Action::Edit), (picture, Action::Sticker), (end_poll, Action::EndPoll), (p.redact, Action::Delete)].into_iter().filter_map(|(on, a)| on.then_some(a)).collect()
+    [(p.reply, Action::Reply), (p.reply, Action::Thread), (p.forward, Action::Forward), (pin == Some(false), Action::Pin), (pin == Some(true), Action::Unpin), (text, Action::Copy), (p.edit, Action::Edit), (picture, Action::Save), (picture, Action::Sticker), (end_poll, Action::EndPoll), (p.redact, Action::Delete)].into_iter().filter_map(|(on, a)| on.then_some(a)).collect()
 }
 
 /// The message the menu is open on.
@@ -417,6 +420,14 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             s.close_menu();
             if let Some((scope, target)) = found {
                 s.request_json(scope, target); // the answer (`Session::json_copy`) goes out through `copy_message` on the next poll
+            }
+        }
+        Action::Save => {
+            let id = picture(s);
+            let name = selected(s).and_then(|e| e.attachment_name.clone()).unwrap_or_else(|| "image".to_owned());
+            s.close_menu();
+            if let Some(id) = id {
+                s.save(id, &name);
             }
         }
         Action::Sticker => {
@@ -1193,8 +1204,8 @@ mod tests {
         // A file without a caption: nothing to copy.
         assert_eq!(actions(theirs, false, false, false, None), [Reply, Thread]);
         // A picture or a sticker: it can join the own stickers; with a caption the caption can be copied.
-        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Sticker]);
-        assert_eq!(actions(MessagePermissions { edit: false, ..all }, true, true, false, None), [Reply, Thread, Copy, Sticker, Delete]);
+        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Save, Sticker]);
+        assert_eq!(actions(MessagePermissions { edit: false, ..all }, true, true, false, None), [Reply, Thread, Copy, Save, Sticker, Delete]);
         // Own open poll.
         assert_eq!(actions(MessagePermissions { edit: false, ..all }, false, false, true, None), [Reply, Thread, EndPoll, Delete]);
         // Read-only room, deleted message.
@@ -1275,8 +1286,8 @@ mod tests {
         // (permissions, text to copy, picture or sticker) as `entries` reads them from the message.
         assert_eq!(actions(own, true, false, false, None), [Reply, Thread, Copy, Edit, Delete], "own text");
         assert_eq!(actions(theirs, true, false, false, None), [Reply, Thread, Copy], "someone else's text");
-        assert_eq!(actions(MessagePermissions { edit: false, ..own }, false, true, false, None), [Reply, Thread, Sticker, Delete], "own sticker");
-        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Sticker], "someone else's sticker");
+        assert_eq!(actions(MessagePermissions { edit: false, ..own }, false, true, false, None), [Reply, Thread, Save, Sticker, Delete], "own sticker");
+        assert_eq!(actions(theirs, false, true, false, None), [Reply, Thread, Save, Sticker], "someone else's sticker");
     }
 
     #[test]
