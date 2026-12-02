@@ -421,12 +421,15 @@ public class MainActivity extends NativeActivity {
         runOnUiThread(() -> {
             try {
                 startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, name), SAVE);
-            } catch (ActivityNotFoundException e) {
-                Native.onPicked(new String[0]);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Native.onPicked(new String[] {UNOPENED});
             }
         });
         return true;
     }
+
+    /** A path nothing can open: the answer for a chosen document that would not open, so the save fails visibly (a closed dialog answers no path). */
+    static final String UNOPENED = "/proc/self/fd/-1";
 
     /**
      * The chosen document opened for writing (truncated); the descriptor is detached and handed over as a `/proc/self/fd/N` path:
@@ -435,11 +438,17 @@ public class MainActivity extends NativeActivity {
      */
     static String openSave(ContentResolver resolver, Uri uri) {
         try (android.os.ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "wt")) {
-            return fd == null ? "" : "/proc/self/fd/" + fd.detachFd();
+            return fd == null ? UNOPENED : "/proc/self/fd/" + fd.detachFd();
         } catch (IOException | RuntimeException e) {
             Log.w("Gnobbi", "save: " + e.getClass().getSimpleName());
-            return "";
+            return UNOPENED;
         }
+    }
+
+    static String[] saveResult(ContentResolver resolver, int result, Intent data) {
+        if (result != RESULT_OK) return new String[0];
+        Uri uri = data == null ? null : data.getData();
+        return new String[] {uri == null ? UNOPENED : openSave(resolver, uri)};
     }
 
     @Override
@@ -456,9 +465,8 @@ public class MainActivity extends NativeActivity {
             return;
         }
         if (code == SAVE) {
-            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
             ContentResolver resolver = getContentResolver();
-            new Thread(() -> { String path = uri == null ? "" : openSave(resolver, uri); Native.onPicked(path.isEmpty() ? new String[0] : new String[] {path}); }).start();
+            new Thread(() -> Native.onPicked(saveResult(resolver, result, data))).start();
             return;
         }
         if (code != PICK) return;

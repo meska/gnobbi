@@ -541,6 +541,7 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Copy recovery key	Copier la clé de récupération
 	Save it now: it will not be shown again	Enregistrez-la maintenant : elle ne sera plus affichée
 	Save to file	Enregistrer dans un fichier
+	Could not save the file	Impossible d'enregistrer le fichier
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	Regenerating…	Régénération…
 	I kept it elsewhere	Je l’ai gardée ailleurs

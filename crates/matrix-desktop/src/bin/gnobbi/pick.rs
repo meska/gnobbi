@@ -110,7 +110,7 @@ pub(crate) fn call_activity<T>(f: impl FnOnce(&mut jni::Env, &jni::objects::JObj
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         f(env, &activity)
     });
-    res.map_err(|e| log::warn!("gnobbi gallery: {e:?}")).ok()
+    res.map_err(|_| log::warn!("gnobbi: Android activity call failed")).ok()
 }
 
 /// Desktop has no gallery grid; the tests answer with the ids as paths.
@@ -262,7 +262,7 @@ pub fn save_start(ctx: &eframe::egui::Context, key: &str, name: &str) {
         let name = env.new_string(name)?;
         env.call_method(activity, jni_str!("saveFile"), jni_sig!("(Ljava/lang/String;)Z"), &[(&name).into()])?.z()
     });
-    if !matches!(res, Some(true)) { android_done(Vec::new()); }
+    if !matches!(res, Some(true)) { android_done(vec![PathBuf::from("/proc/self/fd/-1")]); }
 }
 
 /// Photos from the library (PHPicker) for images, any file (UIDocumentPicker) otherwise.

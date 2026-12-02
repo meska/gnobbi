@@ -1,6 +1,6 @@
 //! Clipboard for a secret: marked sensitive where the OS has a flag (macOS, Windows, Linux), and wiped
 //! after `CLIPBOARD_SECONDS` if it still holds the same text. Only a hash of the text is kept.
-//! shortcut: the wipe runs from the frame loop, so it waits for a frame if the window is hidden; iOS only copies.
+//! shortcut: the wipe runs from the frame loop, so it waits for a frame if the window is hidden; iOS and Android only copy (no wipe).
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,7 +41,7 @@ pub fn copy(ctx: &eframe::egui::Context, text: &str) {
 /// egui-winit has no clipboard on Android (`ctx.copy_text` stays inside the app), so it goes to `ClipboardManager` through
 /// `MainActivity.copySecret`, flagged sensitive on API 33+. Only the success is logged, never the text.
 #[cfg(target_os = "android")]
-pub fn copy(ctx: &eframe::egui::Context, text: &str) {
+pub fn copy(_ctx: &eframe::egui::Context, text: &str) {
     use jni::{jni_sig, jni_str};
     let done = crate::pick::call_activity(|env, activity| {
         let text = env.new_string(text)?;
@@ -49,7 +49,6 @@ pub fn copy(ctx: &eframe::egui::Context, text: &str) {
     });
     if done != Some(true) {
         log::warn!("gnobbi clipboard: copy failed");
-        ctx.copy_text(text.to_owned());
     }
 }
 

@@ -41,7 +41,7 @@ pub fn key_file_text(key: &str) -> String {
 #[cfg(unix)]
 fn save_fd(path: &std::path::Path) -> Option<std::fs::File> {
     use std::os::fd::{FromRawFd, OwnedFd};
-    let fd: i32 = path.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok()?;
+    let fd: i32 = path.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok().filter(|fd| *fd >= 0)?;
     // SAFETY: only Android's save dialog produces such a path, from a descriptor detached for this one write.
     cfg!(target_os = "android").then(|| std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
 }

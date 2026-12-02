@@ -541,6 +541,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Copy recovery key	Helyreállítási kulcs másolása
 	Save it now: it will not be shown again	Mentsd el most: többé nem jelenik meg
 	Save to file	Mentés fájlba
+	Could not save the file	A fájl mentése nem sikerült
 	gnobbi-recovery-key.txt	gnobbi-helyreallitasi-kulcs.txt
 	Regenerating…	Újragenerálás…
 	I kept it elsewhere	Máshol megőriztem

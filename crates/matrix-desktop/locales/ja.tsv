@@ -540,6 +540,7 @@ menu	Bring All to Front	すべてを手前に移動
 	Copy recovery key	リカバリーキーをコピー
 	Save it now: it will not be shown again	今すぐ保存してください: 二度と表示されません
 	Save to file	ファイルに保存
+	Could not save the file	ファイルを保存できませんでした
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	Regenerating…	再生成中…
 	I kept it elsewhere	別の場所に保管しました

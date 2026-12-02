@@ -148,6 +148,8 @@ impl Viewer {
         let floating = !crate::mobile::touch();
         // The whole window (on a phone the safe area), above everything, on the panel colour.
         let fill = ctx.global_style().visuals.panel_fill;
+        // Android: the engine saves by path and the save dialog answers a descriptor it cannot use, so no button until that exists.
+        let saves = !self.avatar && !cfg!(target_os = "android");
         egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
             .show(ctx, |ui| {
                 egui::Frame::NONE.fill(fill).show(ui, |ui| {
@@ -157,9 +159,9 @@ impl Viewer {
                     if floating { ui.add_space(8.); }
                     if !floating {
                         if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
-                        if !self.avatar && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { self.save_dialog(ctx); }
+                        if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { self.save_dialog(ctx); }
                     }
-                    if !self.avatar && let Some(path) = crate::pick::done(i18n::t("Save as")) { action = Action::Save(path); }
+                    if saves && let Some(path) = crate::pick::done(i18n::t("Save as")) { action = Action::Save(path); }
                     if (self.video || (cfg!(target_os = "android") && !self.avatar)) && ui.add_enabled(!self.opening, egui::Button::new(i18n::t(if cfg!(target_os = "android") { "Share" } else { "Open" })).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
                         action = Action::Open;
@@ -190,7 +192,7 @@ impl Viewer {
                     }
                 }
                 if floating {
-                    let (close, save) = overlay(ui, screen, !self.avatar);
+                    let (close, save) = overlay(ui, screen, saves);
                     if close { action = Action::Close; }
                     if save { self.save_dialog(ctx); }
                 }

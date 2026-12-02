@@ -592,6 +592,7 @@ menu	Bring All to Front	全部置于前面
 	Copy recovery key	复制恢复密钥
 	Save it now: it will not be shown again	请立即保存：之后将不再显示
 	Save to file	保存到文件
+	Could not save the file	无法保存文件
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	Regenerating…	正在重新生成…
 	I kept it elsewhere	我已另行保存

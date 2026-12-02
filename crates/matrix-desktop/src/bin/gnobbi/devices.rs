@@ -342,7 +342,6 @@ pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &
 /// The one view of a freshly created recovery key (here and in the sign-in step): readable, selectable,
 /// «Copia» (clipboard wiped after `CLIPBOARD_SECONDS`) and «Salva su file»; either one sets `kept`.
 pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
-    use matrix_desktop::key_export::*;
     ui.horizontal_wrapped(|ui| {
         ui.add(egui::Label::new(RichText::new(key).monospace().size(15.)).selectable(true));
         let copy = |ctx: &egui::Context| crate::secret_clip::copy(ctx, key);
@@ -351,10 +350,11 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
         }
     });
     ui.label(i18n::t("Save it now: it will not be shown again"));
+    let failed = save_failed_id(ui, key);
     if ui.button(i18n::t("Save to file")).clicked() {
+        ui.data_mut(|d| d.remove::<bool>(failed));
         crate::pick::save_start(ui.ctx(), i18n::t("Save to file"), i18n::t("gnobbi-recovery-key.txt"));
     }
-    let failed = ui.id().with("save-failed");
     if let Some(path) = crate::pick::done(i18n::t("Save to file")) {
         let saved = save_key_file(&path, key, kept);
         ui.data_mut(|d| d.insert_temp(failed, !saved));
@@ -363,6 +363,11 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
     if ui.data(|d| d.get_temp::<bool>(failed)).unwrap_or(false) {
         ui.colored_label(ui.visuals().error_fg_color, i18n::t("Could not save the file"));
     }
+}
+
+/// The error line belongs to one key and one attempt: the flag is per key (the id hashes it, nothing is stored) and a new click clears it.
+fn save_failed_id(ui: &egui::Ui, key: &str) -> egui::Id {
+    ui.id().with(("save-failed", key))
 }
 
 /// Writes the key file; `kept` is set only when that worked.
@@ -419,6 +424,18 @@ mod tests {
         let ok = std::env::temp_dir().join(format!("gnobbi-key-{}.txt", std::process::id()));
         assert!(save_key_file(&ok, "EsTx abcd", &mut kept) && kept);
         let _ = std::fs::remove_file(ok);
+    }
+
+    #[test]
+    fn save_error_does_not_follow_the_next_key() {
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let first = save_failed_id(ui, "EsTx first");
+            ui.data_mut(|d| d.insert_temp(first, true));
+            assert_ne!(first, save_failed_id(ui, "EsTx second"));
+            assert!(ui.data(|d| d.get_temp::<bool>(save_failed_id(ui, "EsTx second"))).is_none());
+        });
+        out.textures_delta.clear();
     }
 
     #[test]

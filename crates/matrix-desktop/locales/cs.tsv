@@ -540,6 +540,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	Copy recovery key	Kopírovat klíč pro obnovení
 	Save it now: it will not be shown again	Uložte si ho hned: znovu se nezobrazí
 	Save to file	Uložit do souboru
+	Could not save the file	Soubor se nepodařilo uložit
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	Regenerating…	Vytváření nového klíče…
 	I kept it elsewhere	Mám ho uložený jinde
