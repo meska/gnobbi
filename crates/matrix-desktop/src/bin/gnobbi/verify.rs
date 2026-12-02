@@ -14,7 +14,7 @@ pub struct Qr {
 pub enum Step<'a> {
     /// A spinner and what is being waited for, if there is something to say.
     Waiting(Option<&'a str>),
-    /// «In attesa di <name>» under the title, the device ID after it; `recovery`: «Usa la chiave di recupero» next to «Annulla».
+    /// «In attesa di <name>» under the title, the device ID on its own line below it; `recovery`: «Usa la chiave di recupero» next to «Annulla».
     WaitingFor { text: &'a str, detail: Option<&'a str>, icon: Option<Icon>, recovery: bool },
     /// The peer asks: «Accept», «Decline».
     Request,
@@ -82,10 +82,10 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
                         ui.label(icons::rich(*icon, false, m.secondary).color(rgb(t.secondary)));
                     }
                     ui.add(egui::Label::new(RichText::new(*text).size(m.secondary).color(rgb(t.secondary))).truncate());
-                    if let Some(detail) = detail {
-                        ui.add(egui::Label::new(RichText::new(*detail).size(m.secondary * 0.85).color(rgb(t.secondary))).truncate());
-                    }
                 });
+                if let Some(detail) = detail {
+                    ui.add(egui::Label::new(RichText::new(*detail).size(m.secondary * 0.85).color(rgb(t.secondary))).wrap());
+                }
             } else if !peer.is_empty() {
                 ui.add(egui::Label::new(RichText::new(peer).size(m.secondary).color(rgb(t.secondary))).truncate());
             }
@@ -445,6 +445,34 @@ mod tests {
         let r = card(screen, &Step::Show { qr: &qr, camera: true });
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(r.height() <= screen.y, "44 pt buttons: {r:?}");
+    }
+
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, bool)>) {
+        match shape {
+            egui::Shape::Text(s) => out.push((s.galley.text().to_owned(), s.galley.elided)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_long_device_name_is_cut_but_the_device_id_stays_whole() {
+        let (id, name) = ("ABCDEFGHIJ", "N".repeat(80));
+        let ctx = icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let step = Step::WaitingFor { text: &name, detail: Some(id), icon: None, recovery: false };
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280., 800.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { body(ui.ctx(), "", &step, &t); });
+            out.textures_delta.clear();
+            texts.clear();
+            out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        }
+        let elided = |needle: &str| texts.iter().find(|(s, _)| s.contains(needle)).map(|(_, e)| *e);
+        assert_eq!(elided(id), Some(false), "the ID is whole: {texts:?}");
+        assert_eq!(elided("NNN"), Some(true), "the name is cut: {texts:?}");
     }
 
     #[test]
