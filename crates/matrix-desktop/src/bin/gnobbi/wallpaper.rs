@@ -100,7 +100,8 @@ pub fn paint(ui: &egui::Ui, rect: Rect, t: &DesignTokens, variant: Variant) {
     }
     let ctx = ui.ctx();
     let key = Key { variant, corners: t.wallpaper, accent: t.accent, rect: [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v.round() as i32), ppp: ctx.pixels_per_point().to_bits() };
-    let id = egui::Id::new("chat_wallpaper");
+    // One cache per window: two sizes sharing a slot would rebuild the meshes every frame.
+    let id = egui::Id::new(("chat_wallpaper", ctx.viewport_id()));
     let built = match ctx.data(|d| d.get_temp::<Built>(id)) {
         Some(b) if b.key == key => b,
         old => {

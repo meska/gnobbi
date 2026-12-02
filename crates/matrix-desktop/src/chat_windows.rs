@@ -49,6 +49,10 @@ impl<V> ChatWindows<V> {
         self.raise.take()
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&RoomScope, &V)> {
+        self.open.iter().map(|(s, v)| (s, v))
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&RoomScope, &mut V)> {
         self.open.iter_mut().map(|(s, v)| (&*s, v))
     }

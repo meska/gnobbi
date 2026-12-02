@@ -13,6 +13,7 @@ use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
 mod about;
+mod chat_window;
 mod accounts;
 mod animation;
 mod attach;
@@ -913,6 +914,8 @@ impl eframe::App for App {
         } else if self.session.as_ref().is_some_and(|s| s.account.is_some() && !s.recovering()) {
             self.add_from = None;
             self.shell(ui, &t);
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            self.chat_windows(ui.ctx(), &t);
             if self.nav.wants_repaint(self.list_open) {
                 ctx.request_repaint();
             }
@@ -2020,6 +2023,19 @@ impl App {
             s.reaction_acts(std::mem::take(&mut acts.react), ui.ctx(), t);
             if acts.open_link.is_some() { self.pending_web = acts.open_link; }
         }
+    }
+
+    /// The secondary chat windows of every account (desktop, not touch), after the main window is drawn: the main one is never held up by them.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn chat_windows(&mut self, ctx: &egui::Context, t: &DesignTokens) {
+        if mobile::touch() { return; }
+        let wallpaper = self.prefs.wallpaper;
+        let mut link = None;
+        if let Some(s) = &mut self.session { link = chat_window::show(ctx, s, &self.root, wallpaper, t); }
+        for p in &mut self.parked {
+            link = chat_window::show(ctx, &mut p.session, &p.root, wallpaper, t).or(link);
+        }
+        if link.is_some() { self.pending_web = link; }
     }
 
     /// The composer at the bottom of the chat.

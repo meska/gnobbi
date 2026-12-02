@@ -28,6 +28,8 @@ pub enum Mode {
 /// Returns the text to send when Enter was pressed on a non-empty draft; `cancel` is set by the X of the mode bar.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
+/// Salt of the composer in a secondary chat window: the thread bar without its hint, and without the attach and voice buttons (text only).
+pub const WINDOW: &str = "-window";
 
 /// Which composer (its salt) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
 const FOCUS_ASK: &str = "composer-focus-ask";
@@ -44,6 +46,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     let shift_enter = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
     let nid = |base: &str| egui::Id::new(format!("{base}{salt}"));
     let thread = !salt.is_empty();
+    let window = salt == WINDOW;
     // Two composers on screen: Enter belongs to the focused one; the room one also keeps it when nothing is focused.
     let focus = ui.memory(|m| m.focused());
     let mine = focus == Some(nid("composer-text")) || (!thread && focus != Some(egui::Id::new(format!("composer-text{THREAD}"))));
@@ -187,7 +190,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let scroll = egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(0.).id_salt(nid("composer-scroll")).show(&mut child, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, pad as i8)).show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = row; // else the editor is 20 px tall and the text sits at its top
-                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(if thread { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
+                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(if thread && !window { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
             }).inner
         });
         let text_h = scroll.content_size.y.min(max_h);
@@ -216,7 +219,8 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let mut wide = wide.into_iter();
         let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[0]);
-        let attach = icon_at(ui, rect, &format!("composer-attach{salt}"), Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file"));
+        let attach_id = format!("composer-attach{salt}");
+        let attach = if window { ui.interact(rect, egui::Id::new(&attach_id), egui::Sense::hover()) } else { icon_at(ui, rect, &attach_id, Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file")) };
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
         let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
         if let Some(p) = phone {
@@ -360,7 +364,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let accent = ui.visuals().hyperlink_color;
         // Phone: the send button is the one round, filled button of the bar; the rest are plain icons.
         let button = |ui: &mut egui::Ui, id: &str, icon, alpha, active, label| if touch && icon == Icon::PaperPlaneRight { round_at(ui, rect, &format!("{id}{salt}"), icon, Some((accent, on_accent)), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{salt}"), icon, alpha, active, label) };
-        if t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
+        if !window && t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
             *voice = Some(VoiceAct::Start);
         }
         if t > 0. && button(ui, "composer-send", Icon::PaperPlaneRight, t, has_text, i18n::t("Send")).clicked() {

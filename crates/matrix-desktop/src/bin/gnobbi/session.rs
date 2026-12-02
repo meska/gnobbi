@@ -177,6 +177,8 @@ pub enum RoomAction {
     Spaces,
     AddTo(matrix_domain::RoomScope),
     RemoveFrom(matrix_domain::RoomScope),
+    /// Open the room in its own window (or bring the open one forward).
+    OpenWindow,
 }
 
 /// Files read from disk: `(for the thread's composer, [(name, bytes or None when unreadable / too big)])`.
@@ -260,6 +262,8 @@ pub struct Session {
     /// Join requests of the room whose info is open, when the user may review them.
     pub knocks: Option<crate::knocks::State>,
     history: HistorySession,
+    /// Secondary windows, one per room (desktop): each reads the room through its own `HistorySession` on the same routes.
+    pub windows: matrix_desktop::chat_windows::ChatWindows<crate::chat_window::ChatWindow>,
     pending: Option<matrix_engine::history::HistoryRequest>,
     route: Option<(matrix_engine::Sender<matrix_engine::history::HistoryRequest>, Receiver<matrix_engine::history::HistoryResult>)>,
     pub messages: Option<DemoHistory>,
@@ -506,6 +510,14 @@ pub struct Session {
 }
 
 /// A new message in the open room is read after this quiet time, so a burst sends one receipt.
+/// The open room and the windows on `scope` read it again.
+fn history_activity(history: &mut HistorySession, windows: &mut matrix_desktop::chat_windows::ChatWindows<crate::chat_window::ChatWindow>, scope: &matrix_domain::RoomScope) {
+    history.activity(scope);
+    for (s, w) in windows.iter_mut() {
+        if s == scope { w.activity(scope); }
+    }
+}
+
 const READ_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Session {
@@ -559,6 +571,7 @@ impl Session {
             peers: Vec::new(),
             pending_click: None,
             history: HistorySession::new(),
+            windows: Default::default(),
             pending: None,
             route,
             send,
@@ -824,14 +837,15 @@ impl Session {
                             self.op_queue.push(OperationCommand::MemberRights { scope: scope.clone(), user_id: user_id.clone() });
                         }
                     }
-                    self.history.activity(&scope)
+                    history_activity(&mut self.history, &mut self.windows, &scope)
                 }
                 RoomListEvent::Order(order) => self.sidebar.set_order(order),
                 RoomListEvent::Typing(scope, names) => self.typers.set(scope, names),
                 RoomListEvent::Alert(scope, message) => {
                     self.notifications.set_enabled(notifications);
                     self.notifications.set_message_preview(preview);
-                    let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope);
+                    let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope)
+                        || self.windows.iter().any(|(s, w)| *s == scope && w.reading.0);
                     if !reading
                         && let (Some(alert), Some(handle), Some(account)) = (self.notifications.alert(&scope, message), &self.notify, self.account)
                     {
@@ -887,6 +901,7 @@ impl Session {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         changed |= self.drive_history();
+        changed |= self.drive_windows(ctx);
         // The privacy option is the read-receipts one (`reading.2`).
         let now = std::time::Instant::now();
         for (scope, typing) in self.typing_sender.observe(now, self.draft_scope.as_ref(), &self.draft, self.reading.2) {
@@ -1371,7 +1386,7 @@ impl Session {
             while let Ok(event) = rx.try_recv() {
                 use matrix_engine::sending::{SendEvent, SendNotice};
                 // Every word of the send queue (queued, sent, failed, retried) changes a row: read the room now, not at the next sync.
-                self.history.activity(match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
+                history_activity(&mut self.history, &mut self.windows, match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
                 let done = match event {
                     SendEvent::Result(r) => {
                         // A file that did not go out says so: its card was the only sign of it.
@@ -1393,6 +1408,11 @@ impl Session {
             }
         }
         for result in pages {
+            if !self.history.owns(&result.tag) && let Some((_, w)) = self.windows.iter_mut().find(|(_, w)| w.history.owns(&result.tag)) {
+                w.apply(result);
+                changed = true;
+                continue;
+            }
             let live = self.history.is_live(&result.tag);
             let events = if live { self.history.apply_live(result) } else { self.history.apply(result) };
             if let (Some(events), Some(messages)) = (events, &mut self.messages) {
@@ -1574,6 +1594,45 @@ impl Session {
 
     /// A new event in `scope`: when it is the room on screen, its receipt is owed again after the debounce.
     /// shortcut: trailing debounce only, a message every <500 ms without a pause never sends the receipt; upgrade with a maximum wait if that room shows up.
+    /// Opens the room in its own window; already open: the window comes forward (see `ChatWindows::take_raise`).
+    pub fn open_window(&mut self, scope: matrix_domain::RoomScope) {
+        let from_main = self.draft_scope.as_ref() == Some(&scope);
+        self.windows.open(scope.clone(), || {
+            // The draft of a room belongs to whoever shows it.
+            let draft = if from_main { std::mem::take(&mut self.draft) } else { self.drafts.remove(&scope).unwrap_or_default() };
+            crate::chat_window::ChatWindow::new(&scope, draft)
+        });
+    }
+
+    /// A closed window gives its draft back; a non-empty one wins over the one kept meanwhile.
+    pub fn return_draft(&mut self, scope: matrix_domain::RoomScope, draft: String) {
+        if draft.is_empty() { return; }
+        if self.draft_scope.as_ref() == Some(&scope) { self.draft = draft; } else { self.drafts.insert(scope, draft); }
+    }
+
+    /// Feeds each window's history and queues its read receipt (the badge in the list clears from the SDK's answer).
+    fn drive_windows(&mut self, ctx: &egui::Context) -> bool {
+        let mut changed = false;
+        for (scope, w) in self.windows.iter_mut() {
+            w.next_request();
+            if let (Some(request), Some((tx, _))) = (w.pending.take(), &mut self.route) {
+                match tx.try_send(request) {
+                    Ok(()) => changed = true,
+                    Err(matrix_engine::TrySendError::Full(r) | matrix_engine::TrySendError::Busy(r)) => w.pending = Some(r),
+                    Err(matrix_engine::TrySendError::Closed(_)) => {}
+                }
+            }
+            if w.read_due() && self.op_pending.is_none() && self.account.is_some() {
+                w.read_dirty = false;
+                w.read_after = None;
+                self.op_pending = Some(OperationCommand::MarkRoom { scope: scope.clone(), read: true, public: self.reading.2, main_only: true });
+            } else if w.read_dirty && let Some(left) = w.read_after.and_then(|at| at.checked_duration_since(std::time::Instant::now())) {
+                ctx.request_repaint_after(left);
+            }
+        }
+        changed
+    }
+
     fn room_activity(&mut self, scope: &matrix_domain::RoomScope) {
         if self.sidebar.selected().is_some_and(|r| &r.scope == scope) {
             self.read_dirty = true;
@@ -2337,6 +2396,7 @@ impl Session {
             RoomAction::Spaces => { self.space_choices = Some((scope.clone(), None)); Some(OperationCommand::SpaceChoices { scope }) }
             RoomAction::AddTo(space) => Some(OperationCommand::AddToSpace { scope, space }),
             RoomAction::RemoveFrom(space) => Some(OperationCommand::RemoveFromSpace { scope, space }),
+            RoomAction::OpenWindow => { self.open_window(scope); None }
         };
         if let Some(command) = command { self.op_queue.push(command); }
     }
@@ -3208,13 +3268,21 @@ impl Session {
 
     /// Sends the text to the open room; the live view picks up the echo.
     pub fn send(&mut self, body: String) {
-        let (Some(scope), Some((tx, _))) = (self.draft_scope.clone(), &mut self.send) else { return };
+        let Some(scope) = self.draft_scope.clone() else { return };
+        if self.send.is_none() { return; }
+        let (attachment, mentions) = (self.attachment.take(), std::mem::take(&mut self.mentions));
+        self.send_to(scope, body, attachment, mentions);
+    }
+
+    /// Sends the text (and files) to `scope`: the open room, or the one of a secondary window.
+    pub fn send_to(&mut self, scope: matrix_domain::RoomScope, body: String, attachment: Option<crate::attach::Pending>, mentions: Vec<matrix_engine::sending::Mention>) {
+        let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true); // before the first push: the updater must never see the gap between queueing and try_send
         // One request per file, in order; the caption and its mentions ride on the last one (the album's caption).
-        let mut files: Vec<_> = self.attachment.take().map(crate::attach::Pending::into_attachments).unwrap_or_default().into_iter().map(Some).collect();
+        let mut files: Vec<_> = attachment.map(crate::attach::Pending::into_attachments).unwrap_or_default().into_iter().map(Some).collect();
         if files.is_empty() { files.push(None); }
         let last = files.len() - 1;
-        let (mut body, mut mentions) = (body, std::mem::take(&mut self.mentions));
+        let (mut body, mut mentions) = (body, mentions);
         for (i, attachment) in files.into_iter().enumerate() {
             let request = matrix_engine::sending::SendRequest {
                 scope: scope.clone(),
@@ -3969,6 +4037,38 @@ mod leave_tests {
     }
 
     fn bots() -> RoomScope { scope("!bots:t.invalid") }
+
+    #[test]
+    fn a_window_draws_and_stays_while_its_room_is_listed_and_closes_when_it_is_gone() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.open_window(bots());
+        let mut frame = |s: &mut Session| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), crate::wallpaper::Variant::None, &matrix_desktop::DARK); });
+            out.textures_delta.clear();
+        };
+        frame(&mut s);
+        frame(&mut s);
+        assert_eq!(s.windows.len(), 1);
+        s.sidebar.apply_diff(RoomListDiff::Remove(bots()));
+        frame(&mut s);
+        assert!(s.windows.is_empty());
+    }
+
+    #[test]
+    fn a_window_takes_the_room_draft_once_and_gives_it_back_on_close() {
+        let mut s = session();
+        s.drafts.insert(bots(), "hello".into());
+        s.open_window(bots());
+        s.open_window(bots());
+        assert_eq!(s.windows.len(), 1);
+        assert!(!s.drafts.contains_key(&bots()));
+        assert_eq!(s.windows.iter().next().unwrap().1.draft, "hello");
+        assert_eq!(s.windows.take_raise(), Some(bots()));
+        let w = s.windows.close(&bots()).unwrap();
+        s.return_draft(bots(), w.draft + "!");
+        assert_eq!(s.drafts[&bots()], "hello!");
+    }
 
     fn put(s: &mut Session, id: &str, name: &str, info: RoomInfo) {
         s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info })));

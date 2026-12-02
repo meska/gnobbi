@@ -203,6 +203,11 @@ impl HistorySession {
         })
     }
 
+    /// The result answers a request of this view (a page or a live read), not another view's.
+    pub fn owns(&self, tag: &matrix_engine::RequestTag) -> bool {
+        self.views.accepts(tag) || self.live_views.accepts(tag)
+    }
+
     pub fn is_live(&self, tag: &matrix_engine::RequestTag) -> bool {
         self.live_pending && self.live_views.accepts(tag)
     }
@@ -353,5 +358,21 @@ impl HistorySession {
             before: self.next.clone(),
             open: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod owns_tests {
+    use super::*;
+    use matrix_domain::{AccountId, RoomId};
+
+    #[test]
+    fn a_result_belongs_to_the_view_that_asked_and_to_no_other() {
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:x") };
+        let (mut main, mut window) = (HistorySession::new(), HistorySession::new());
+        let main_tag = main.select(Some(scope.clone())).unwrap().tag;
+        let window_tag = window.select(Some(scope)).unwrap().tag;
+        assert!(main.owns(&main_tag) && !main.owns(&window_tag));
+        assert!(window.owns(&window_tag) && !window.owns(&main_tag));
     }
 }
