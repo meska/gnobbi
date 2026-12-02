@@ -5,13 +5,17 @@ use eframe::egui;
 use matrix_engine::anim::{Frames, frame_at};
 use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, time::{Duration, Instant}};
 
-/// Decoded frames kept in all; the oldest animation stops (stays on the frame it shows) past this.
+/// Decoded frames kept in all; past this the oldest animation not on screen goes (a visible one is never dropped).
 const MAX_BYTES: usize = 96 * 1024 * 1024;
+
+/// A player stepped within this long is on screen (a playing one repaints at least every frame).
+const VISIBLE_FOR: Duration = Duration::from_secs(2);
 
 struct Player {
     frames: Frames,
     started: Instant,
     shown: usize,
+    seen: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -32,13 +36,16 @@ thread_local! {
 pub fn insert(key: String, frames: Frames) {
     STATE.with_borrow_mut(|s| {
         s.bytes += frames.bytes();
-        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: Instant::now(), shown: 0 }) {
+        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: Instant::now(), shown: 0, seen: None }) {
             s.bytes -= old.frames.bytes();
         } else {
-            s.order.push_back(key);
+            s.order.push_back(key.clone());
         }
-        while s.bytes > MAX_BYTES && s.order.len() > 1 {
-            if let Some(p) = s.order.pop_front().and_then(|k| s.players.remove(&k)) {
+        s.asked.remove(&key); // the fetch is over: a later hover may ask again if it gets dropped
+        while s.bytes > MAX_BYTES {
+            let hidden = s.order.iter().position(|k| k != &key && s.players[k].seen.is_none_or(|t| t.elapsed() > VISIBLE_FOR));
+            let Some(k) = hidden.and_then(|i| s.order.remove(i)) else { break }; // all on screen: bounded by what is visible
+            if let Some(p) = s.players.remove(&k) {
                 s.bytes -= p.frames.bytes();
             }
         }
@@ -83,6 +90,9 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
     let play = play && !crate::mobile::reduce_motion() && !crate::suspend::is_suspended();
     let next = STATE.with_borrow_mut(|s| {
         let p = s.players.get_mut(key)?;
+        if play {
+            p.seen = Some(Instant::now());
+        }
         if !play {
             p.started = Instant::now();
         }
