@@ -62,11 +62,16 @@ struct Rig {
     /// What the last frame asked for, and the texts it painted with their rectangles.
     acts: Acts,
     texts: Vec<(String, egui::Rect)>,
+    /// What `show` returned as the message the menu was asked for, and the message lifted once it opened (the app's `s.lift`).
+    menu: Option<matrix_domain::ScopedTimelineId>,
+    lift: Option<matrix_domain::ScopedTimelineId>,
+    /// Frame length (s) and where the finger is, for the touch helpers.
+    dt: f64,
 }
 
 impl Rig {
     fn new(rows: usize) -> Self {
-        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.), acts: Acts::default(), texts: Vec::new() };
+        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.), acts: Acts::default(), texts: Vec::new(), menu: None, lift: None, dt: 0.05 };
         rig.settle();
         assert!(rig.heights.ready, "the room never finished opening");
         rig
@@ -76,13 +81,20 @@ impl Rig {
     fn frame(&mut self, input: Vec<egui::Event>) {
         let history = DemoHistory::new(scope(), self.events.len());
         let tokens = matrix_desktop::Theme::Dark.tokens();
-        self.time += 0.05;
+        self.time += self.dt;
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), events: input, time: Some(self.time), ..Default::default() };
         let (events, heights, pictures, avatars, jump) = (&self.events, &mut self.heights, &self.pictures, &self.avatars, self.jump);
-        let mut acts = Acts::default();
+        let mut acts = Acts { lift: self.lift.clone().map(|id| (id, 1.)), ..Default::default() };
+        let mut menu = None;
         let mut out = self.ctx.run_ui(raw, |ui| {
-            show(ui, 0, events, &history, heights, pictures, avatars, &mut acts, 3, &Default::default(), &tokens, jump, None);
+            menu = show(ui, 0, events, &history, heights, pictures, avatars, &mut acts, 3, &Default::default(), &tokens, jump, None).2;
         });
+        // What the app does with the answer (main.rs): a long press lifts the bubble and the finger's drag lets go.
+        if let (Some((id, _)), Some(_), None) = (&menu, acts.held, &self.lift) {
+            self.lift = Some(id.clone());
+            self.ctx.stop_dragging();
+        }
+        self.menu = menu.map(|(id, _)| id);
         self.acts = acts;
         self.texts.clear();
         for clipped in &out.shapes {
@@ -125,6 +137,60 @@ impl Rig {
         self.frame(vec![egui::Event::PointerMoved(egui::pos2(200., 200.))]);
         self.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
         self.settle();
+    }
+
+    /// A finger on the screen, on egui's own clock (`dt` per frame). The app's touch mode, as `touch_list::pad`.
+    fn touch_frame(&mut self, dt: f64, events: Vec<egui::Event>) {
+        let old = std::mem::replace(&mut self.dt, dt);
+        self.frame(events);
+        self.dt = old;
+    }
+
+    fn touch_ev(phase: egui::TouchPhase, pos: egui::Pos2) -> egui::Event {
+        egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos, force: None }
+    }
+
+    fn finger_down(&mut self, p: egui::Pos2) {
+        crate::mobile::FORCE_TOUCH.set(true);
+        crate::touch_list::apply_touch(&self.ctx);
+        self.touch_frame(0.016, vec![Self::touch_ev(egui::TouchPhase::Start, p), egui::Event::PointerMoved(p)]);
+        self.touch_frame(0.016, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+    }
+
+    fn finger_up(&mut self, p: egui::Pos2) {
+        self.touch_frame(0.016, vec![Self::touch_ev(egui::TouchPhase::End, p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        self.touch_frame(0.016, vec![egui::Event::PointerGone]);
+        self.touch_frame(0.016, vec![]);
+    }
+
+    /// The finger rests (no events) for `secs`.
+    fn finger_waits(&mut self, secs: f64) {
+        for _ in 0..(secs / 0.016) as usize {
+            self.touch_frame(0.016, vec![]);
+        }
+    }
+
+    fn finger_drags(&mut self, from: egui::Pos2, to: egui::Pos2, steps: usize) {
+        for k in 1..=steps {
+            let p = from + (to - from) * (k as f32 / steps as f32);
+            self.touch_frame(0.016, vec![Self::touch_ev(egui::TouchPhase::Move, p), egui::Event::PointerMoved(p)]);
+        }
+    }
+
+    /// A quick swipe down (the reader goes up) that leaves the list flinging; asserts that the next frame still scrolls.
+    fn fling_up(&mut self) {
+        let (from, to) = (egui::pos2(200., 60.), egui::pos2(200., 340.));
+        self.finger_down(from);
+        self.finger_drags(from, to, 8);
+        self.finger_up(to);
+        let flying = self.heights.pos.clone();
+        self.touch_frame(0.016, vec![]);
+        assert!(self.heights.pos.is_some() && self.heights.pos != flying, "the list is still flinging");
+    }
+
+    /// Where the view is, on screen: the anchor row and its offset, or (at the end) none.
+    fn view_at(&self) -> Option<(EventId, f32)> {
+        self.heights.pos.clone()
     }
 
     fn last_in_view(&self) -> bool {
@@ -598,4 +664,157 @@ fn several_pages_in_a_row_do_not_drift_the_anchored_row() {
     }
     rig.settle();
     rig.assert_still(&before);
+}
+
+// Touch: a fling, a finger that catches it, a long press, a menu that stays open. The timeline has its own long press
+// (`touch_menu::long_press`, not egui's 0.8 s one and not `touch_list::tapped`): these tests drive `show` as the app does.
+
+/// A list of messages as wide as the column, so a finger anywhere along a row is on a bubble (not in the air beside a short one).
+fn wide_rig() -> Rig {
+    let mut rig = Rig::new(ROWS);
+    rig.events = (0..ROWS).map(|i| msg(&format!("w{i}"), 1)).map(|mut e| { e.text.push_str(&" lorem ipsum dolor".repeat(8)); e }).collect();
+    rig.settle();
+    rig
+}
+
+/// Where the finger lands on a message; a hold of this length is past both the app's long press (`touch_menu::HOLD`) and egui's (0.8 s).
+const FINGER: egui::Pos2 = egui::pos2(200., 200.);
+const LONG: f64 = 0.9;
+
+impl Rig {
+    /// The finger stays on `FINGER` until the menu opens (at most `LONG`); returns whether it did.
+    fn hold_until_menu(&mut self) -> bool {
+        for _ in 0..(LONG / 0.016) as usize {
+            self.touch_frame(0.016, vec![]);
+            if self.lift.is_some() {
+                self.touch_frame(0.016, vec![]); // the next frame draws the lifted bubble (`lift_rect`)
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Top of the lifted bubble on screen: moves with any scroll, at the end of the list too.
+    fn bubble_top(&self) -> f32 {
+        self.acts.lift_rect.expect("the lifted bubble was not drawn").top()
+    }
+
+    /// The finger stays still on a list that is in the state `(view, bubble)` for `secs`: nothing moves in any frame.
+    fn assert_frozen(&mut self, secs: f64, what: &str) {
+        let (view, bubble) = (self.view_at(), self.bubble_top());
+        for k in 0..(secs / 0.016) as usize {
+            self.touch_frame(0.016, vec![]);
+            assert_eq!(self.view_at(), view, "{what}: the list moved (frame {k}), anchor row and offset");
+            assert!((self.bubble_top() - bubble).abs() < 0.5, "{what}: the lifted bubble moved by {}px (frame {k})", self.bubble_top() - bubble);
+        }
+    }
+}
+
+#[test]
+fn long_press_on_a_still_list_opens_the_menu_on_the_message_under_the_finger() {
+    // Control: the harness itself, with no fling in the way.
+    let mut rig = wide_rig();
+    rig.finger_down(FINGER);
+    assert!(rig.hold_until_menu(), "the menu never opened under a still finger on a still list");
+    assert!(rig.acts.lift_rect.is_some_and(|r| r.contains(FINGER)));
+    rig.assert_frozen(0.3, "still list");
+}
+
+#[test]
+fn touch_that_catches_a_fling_stops_it_and_opens_nothing() {
+    let mut rig = wide_rig();
+    rig.fling_up();
+    rig.finger_down(FINGER);
+    // The press itself may take a frame or two to be seen; from then on the view must hold.
+    rig.finger_waits(0.05);
+    let held = rig.view_at();
+    for k in 0..12 {
+        rig.touch_frame(0.016, vec![]);
+        assert_eq!(rig.view_at(), held, "the finger that catches the fling must stop the list (frame {k})");
+    }
+    rig.finger_up(FINGER);
+    // Lifted again: the list stays where the finger stopped it.
+    for k in 0..30 {
+        rig.touch_frame(0.016, vec![]);
+        assert_eq!(rig.view_at(), held, "the list set off again after the finger that caught it lifted (frame {k})");
+    }
+    assert!(rig.menu.is_none() && rig.lift.is_none() && rig.acts.held.is_none(), "a catch opens no menu");
+    assert!(!rig.heights.go_bottom && rig.acts.profile.is_none() && rig.acts.open_link.is_none() && rig.acts.picture.is_none(), "a catch presses nothing");
+}
+
+#[test]
+fn long_press_after_a_fling_opens_the_menu_on_the_message_under_the_finger_and_the_list_stays_put() {
+    let mut rig = wide_rig();
+    rig.fling_up();
+    rig.finger_down(FINGER);
+    assert!(rig.hold_until_menu(), "the menu never opened under a still finger");
+    assert!(rig.acts.lift_rect.is_some_and(|r| r.contains(FINGER)), "the menu is on the message under the finger now, not on the one it started on");
+    // From the moment it opens until it is closed (the finger stays, then lets go): not one point.
+    rig.assert_frozen(0.5, "finger still on the open menu");
+    rig.finger_up(FINGER);
+    rig.assert_frozen(0.5, "finger lifted, menu still open");
+}
+
+/// The menu is open (finger lifted) on `rig`; a new message arrives: nothing moves, before or after it.
+fn new_message_under_the_open_menu(mut rig: Rig) {
+    rig.finger_up(FINGER);
+    rig.assert_frozen(0.3, "menu open, before the message");
+    let before = (rig.view_at(), rig.bubble_top());
+    rig.events.push(msg("new", 2));
+    rig.touch_frame(0.016, vec![]);
+    rig.assert_frozen(0.5, "after the message");
+    assert_eq!((rig.view_at(), rig.bubble_top()), before, "the new message moved the view");
+}
+
+#[test]
+fn a_new_message_while_the_menu_is_open_after_a_fling_does_not_move_the_list() {
+    let mut rig = wide_rig();
+    rig.fling_up();
+    rig.finger_down(FINGER);
+    assert!(rig.hold_until_menu(), "the menu never opened");
+    new_message_under_the_open_menu(rig);
+}
+
+#[test]
+fn a_new_message_while_the_menu_is_open_after_a_wheel_scroll_does_not_move_the_list() {
+    // No inertia in play, and far enough from the end (past the 200 px that still count as «at the bottom» and follow): only the new row.
+    let mut rig = wide_rig();
+    rig.wheel(600.);
+    rig.finger_down(FINGER);
+    assert!(rig.hold_until_menu(), "the menu never opened");
+    new_message_under_the_open_menu(rig);
+}
+
+#[test]
+fn a_new_message_while_the_menu_is_open_at_the_bottom_does_not_move_the_list() {
+    // At the end of the history (and within 200 px of it): the timeline follows the end by itself, which would slide the lifted bubble away from the finger.
+    let mut rig = wide_rig();
+    rig.finger_down(FINGER);
+    assert!(rig.hold_until_menu(), "the menu never opened");
+    rig.finger_up(FINGER);
+    rig.assert_frozen(0.2, "before the message");
+    let before = rig.bubble_top();
+    rig.events.push(msg("new", 2));
+    rig.assert_frozen(0.5, "after the message");
+    assert!((rig.bubble_top() - before).abs() < 0.5, "the bubble slid by {}px under the open menu", rig.bubble_top() - before);
+}
+
+#[test]
+fn desktop_wheel_and_trackpad_scroll_by_what_they_are_given_and_open_no_menu() {
+    for source in [egui::MouseWheelSource::Wheel, egui::MouseWheelSource::Trackpad] {
+        let mut rig = Rig::new(ROWS);
+        let name = format!("m{} line 0", rig.row_in_view());
+        let before = rig.text_rect(&name).top();
+        rig.frame(vec![egui::Event::PointerMoved(FINGER)]);
+        rig.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., 60.), phase: egui::TouchPhase::Move, source, modifiers: Default::default() }]);
+        rig.settle();
+        let moved = rig.text_rect(&name).top() - before;
+        assert!((moved - 60.).abs() <= 3., "{source:?}: moved by {moved}px, not 60");
+        // A mouse held on a message is a selection, never a menu (no touch on this machine).
+        rig.frame(vec![egui::Event::PointerButton { pos: FINGER, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        for _ in 0..40 {
+            rig.frame(vec![]);
+        }
+        assert!(rig.menu.is_none() && rig.lift.is_none(), "{source:?}: a held mouse button opened the touch menu");
+    }
 }
