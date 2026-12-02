@@ -14,6 +14,9 @@ use matrix_engine::{
     signin::{self, RecoveryState, SignInEvent, SignInMode, SignInUi},
 };
 
+/// Least time between two read receipts of a thread panel.
+const THREAD_READ_GAP: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The open thread: its page as last read, and the line being typed.
 pub struct ThreadState {
     pub root: EventId,
@@ -898,6 +901,10 @@ impl Session {
         if self.read_dirty && let Some(left) = self.read_after.and_then(|at| at.checked_duration_since(std::time::Instant::now())) {
             ctx.request_repaint_after(left);
         }
+        // Same for the thread panel's receipt: its 1 s debounce has no timer of its own.
+        if let Some(left) = self.thread.as_ref().and_then(|th| th.read_at).and_then(|at| (at + THREAD_READ_GAP).checked_duration_since(std::time::Instant::now())) {
+            ctx.request_repaint_after(left);
+        }
         if let Some(thread) = self.mic_pending && matrix_desktop::voice_recorder::permission_granted() {
             self.mic_pending = None;
             self.start_recording(thread, ctx);
@@ -912,6 +919,10 @@ impl Session {
         changed |= self.drive_stickers();
         changed |= self.drive_avatars(ctx);
         self.refresh_poll_votes();
+        // Commands the engine did not take yet (a full route takes one per pass) and that never answer, so nothing else wakes the app; ends when the queues are empty.
+        if self.op_route.is_some() && (self.op_pending.is_some() || !self.op_queue.is_empty()) || self.route.is_some() && self.pending.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         changed
     }
 
@@ -1440,6 +1451,17 @@ impl Session {
         changed
     }
 
+    /// Test fixture: this room open with its timeline already loaded (rows, nothing in flight), as the app sits at rest.
+    #[cfg(test)]
+    pub fn rest_in(&mut self, scope: &matrix_domain::RoomScope, rows: usize) {
+        use matrix_engine::history::{HistoryPage, HistoryResult};
+        self.account = Some(scope.account_id.clone());
+        assert!(self.sidebar.select(scope));
+        let tag = self.history.select(Some(scope.clone())).expect("request").tag;
+        self.history.apply(HistoryResult { tag: tag.clone(), page: Ok(HistoryPage { tag, events: vec![], next: None, local: vec![] }) });
+        self.messages = Some(DemoHistory::new(scope.clone(), rows));
+    }
+
     /// Where the open room's history request stands, for the loading feedback.
     pub fn fetch(&self) -> crate::loading::Fetch {
         use matrix_desktop::HistoryStatus::*;
@@ -1660,7 +1682,7 @@ impl Session {
             } else if let Some(target) = th.history.as_ref().and_then(|h| h.events().last()).and_then(|e| match &e.id.id { TimelineId::Server(id) => Some(id.clone()), _ => None })
                 && th.read_target.as_ref() != Some(&target)
                 && !th.read_pending
-                && th.read_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+                && th.read_at.is_none_or(|at| at.elapsed() >= THREAD_READ_GAP)
                 && let Ok(tag) = th.read_views.start(scope.clone())
             {
                 th.read_at = Some(std::time::Instant::now());
@@ -3969,6 +3991,26 @@ mod leave_tests {
         assert_eq!(s.sidebar.selected().map(|r| r.name.as_str()), Some("Other"));
     }
     fn has(s: &Session, sc: &RoomScope) -> bool { s.sidebar.rooms().iter().any(|r| r.scope == *sc) }
+    /// Commands the engine never answers (so nothing wakes the app) still go out, one per pass, without input; then the app rests.
+    #[test]
+    fn commands_for_the_engine_are_delivered_by_the_repaints_the_app_asks_for() {
+        let mut s = session();
+        for active in [true, false, true] { s.op_queue.push(OperationCommand::LiveApp { active }); }
+        let ctx = egui::Context::default();
+        let (mut t, mut passes) = (0., 0);
+        loop {
+            let input = egui::RawInput { time: Some(t), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { s.poll(ui.ctx(), false, false); });
+            out.textures_delta.clear();
+            passes += 1;
+            let wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            if wait >= std::time::Duration::from_secs(1) { break; }
+            t += wait.as_secs_f64().max(0.001);
+            assert!(passes < 20, "still asking for passes");
+        }
+        assert!(s.op_queue.is_empty() && s.op_pending.is_none(), "{} commands left when the app went to rest", s.op_queue.len() + usize::from(s.op_pending.is_some()));
+    }
+
     fn leaves(s: &Session) -> usize { s.op_queue.iter().chain(s.op_pending.iter()).filter(|c| matches!(c, OperationCommand::LeaveRoom { .. })).count() }
 
     /// One frame of the modal; returns the texts drawn with their centre.

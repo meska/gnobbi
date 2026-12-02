@@ -3553,13 +3553,14 @@ mod tests {
         }
     }
 
-    /// The app at rest (list and a room open, no input, nothing animated) must not keep redrawing: the repaint the app
-    /// asks for is followed on a virtual clock, like the window loop does, and counted per second.
+    /// The app at rest, as a user sees it (room list with two rooms, one open with its messages loaded, no input, nothing animated), must not keep
+    /// redrawing: the repaint the app asks for is followed on a virtual clock, like the window loop does, and counted per second.
     #[test]
     fn idle_app_does_not_repaint_continuously() {
         use eframe::App as _;
         use matrix_domain::{AccountId, RoomId, RoomScope};
         use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // the suspend test stops every worker and sets the process-wide flags
         let dir = std::env::temp_dir().join(format!("gnobbi-idle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
@@ -3567,30 +3568,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
         let scope = |id: &str| RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) };
-        for (id, name) in [("!a:t.invalid", "A"), ("!b:t.invalid", "B")] {
+        for (id, name) in [("!a:t.invalid", "Recipes"), ("!b:t.invalid", "Weekend trip")] {
             session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
         }
-        assert!(session.sidebar.select(&scope("!a:t.invalid")));
+        session.rest_in(&scope("!a:t.invalid"), 5);
         let mut app = App::new(None, dir.join("root"), None, None, false);
         app.session = Some(session);
         let ctx = crate::icons::test_context();
         let mut frame = eframe::Frame::_new_kittest();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
-        // Runs the passes the app asks for between `from` and `to` (virtual seconds); returns how many.
+        // Runs the passes the app asks for between `from` and `to` (virtual seconds); returns how many and the texts of the last one.
         let mut run = |from: f64, to: f64| {
-            let (mut t, mut passes) = (from, 0);
+            fn walk(shape: &egui::epaint::Shape, into: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                    _ => {}
+                }
+            }
+            let (mut t, mut passes, mut texts) = (from, 0, Vec::new());
             while t < to {
                 let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
                 let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
                 out.textures_delta.clear();
                 passes += 1;
+                texts.clear();
+                out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
                 let wait = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
                 t += wait.as_secs_f64().min(to).max(0.001);
             }
-            passes
+            (passes, texts)
         };
         run(0., 10.); // settling: first layout, fonts, short animations
-        let passes = run(10., 30.);
+        let (passes, texts) = run(10., 30.);
+        let on_screen = |what: &str| texts.iter().any(|t| t.contains(what));
+        for shown in ["Recipes", "Weekend trip", "Write a message"] { assert!(on_screen(shown), "«{shown}» is not on screen: {texts:?}"); }
+        for gone in ["Loading messages…", "Account unavailable"] { assert!(!on_screen(gone), "«{gone}» is on screen: {texts:?}"); }
         assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
     }
 

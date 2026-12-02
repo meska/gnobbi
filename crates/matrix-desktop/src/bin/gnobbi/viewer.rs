@@ -269,6 +269,7 @@ pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
         let program = std::env::var("GNOBBI_VIDEO_OPENER").unwrap_or_else(|_| if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" }.into());
         let ok = std::process::Command::new(program).arg(path).status().is_ok_and(|s| s.success());
         let _ = tx.send(ok);
+        matrix_engine::wake::now();
     });
     rx
 }
@@ -313,7 +314,7 @@ pub fn reveal(path: PathBuf) -> std::sync::mpsc::Receiver<bool> {
     std::thread::spawn(move || {
         let opener = std::env::var("GNOBBI_VIDEO_OPENER").ok();
         #[cfg(target_os = "linux")]
-        if opener.is_none() && show_items(&path) { let _ = tx.send(true); return; }
+        if opener.is_none() && show_items(&path) { let _ = tx.send(true); matrix_engine::wake::now(); return; }
         let os = if cfg!(target_os = "macos") { Os::Mac } else if cfg!(windows) { Os::Windows } else { Os::Linux };
         let (program, args) = reveal_command(os, opener, &path);
         let mut cmd = std::process::Command::new(program);
@@ -323,9 +324,11 @@ pub fn reveal(path: PathBuf) -> std::sync::mpsc::Receiver<bool> {
             use std::os::windows::process::CommandExt;
             for a in &args { cmd.raw_arg(a); }
             let _ = tx.send(cmd.status().is_ok());
+            matrix_engine::wake::now();
         }
         #[cfg(not(windows))]
         let _ = tx.send(cmd.args(args).status().is_ok_and(|s| s.success()));
+        matrix_engine::wake::now();
     });
     rx
 }

@@ -28,6 +28,9 @@ static CONTROLS: Mutex<Vec<WorkerControl>> = Mutex::new(Vec::new());
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static RESUMED: AtomicBool = AtomicBool::new(false);
 static AWAY: AtomicBool = AtomicBool::new(false);
+/// Tests that paint the app hold this while `stop_all` (which also stops their worker) may run in another test.
+#[cfg(test)]
+pub static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// Every started account worker, so the platform observer can end them without the window.
 pub fn register(control: WorkerControl) {
@@ -111,6 +114,7 @@ mod tests {
     // One test: the registry and flags are process-wide.
     #[test]
     fn stop_all_returns_at_once_and_resume_signals_once() {
+        let _only = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::time::{Duration, Instant};
         let (a, a_stop, a_done) = control();
         register(a);

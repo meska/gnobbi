@@ -118,6 +118,7 @@ pub fn serve(listener: UnixListener) {
                 && let Ok(mut queue) = INCOMING.lock()
             {
                 queue.push(link);
+                matrix_engine::wake::now(); // the only reader is `ui()`: without a wake the link waits for the next repaint
             }
         }
     });

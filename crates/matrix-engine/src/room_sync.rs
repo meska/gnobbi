@@ -70,6 +70,7 @@ struct DoneOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl Drop for DoneOnDrop {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::Release);
+        crate::wake::now(); // readers of `is_done` only look after a wake
     }
 }
 

@@ -14,7 +14,6 @@ pub use matrix_sdk_ui as sdk_ui;
 pub mod accounts;
 #[cfg(feature = "sdk")]
 pub mod auth;
-pub mod wake;
 pub mod avatar;
 #[cfg(feature = "sdk")]
 pub mod avatar_cache;
@@ -290,6 +289,7 @@ pub mod vault;
 pub mod wincred;
 #[cfg(feature = "sdk")]
 pub mod video_file;
+pub mod wake;
 pub use generation::{GenerationExhausted, RequestTag, ViewRequests};
 mod channel;
 pub mod send_guard;
