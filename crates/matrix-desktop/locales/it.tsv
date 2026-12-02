@@ -943,6 +943,5 @@ room_access	Invite only	Solo su invito
 	The device is no longer available	Il dispositivo non è più disponibile
 
 # matrix links
-	Could not resolve room	Impossibile trovare la stanza
 	Message not found or inaccessible	Messaggio non trovato o non accessibile
 	Link timed out	Tempo per aprire il link scaduto

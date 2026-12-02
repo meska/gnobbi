@@ -479,6 +479,9 @@ pub enum OperationCommand {
     /// Who voted what in the poll started by `event_id`; answered with `OperationResult::PollVotes`.
     #[cfg(feature = "sdk")]
     PollVotes { scope: RoomScope, event_id: String },
+    /// Whether the SDK can fetch `event_id` of this joined room (one request); answered with `OperationResult::EventChecked`.
+    #[cfg(feature = "sdk")]
+    EventExists { scope: RoomScope, event_id: String },
     /// What the current user may do to `user_id` in this room (moderation entries of the profile).
     MemberRights { scope: RoomScope, user_id: String },
     /// A moderation action on `user_id` in a room or space; answered with `OperationResult::Moderated`.
@@ -637,6 +640,12 @@ pub enum OperationResult {
         scope: RoomScope,
         event_id: String,
         votes: Option<crate::poll_votes::PollVotesViewModel>,
+    },
+    #[cfg(feature = "sdk")]
+    EventChecked {
+        scope: RoomScope,
+        event_id: String,
+        exists: bool,
     },
     MemberRights {
         scope: RoomScope,
@@ -2256,6 +2265,15 @@ async fn server_read_receipt(client: &matrix_sdk::Client, room: &matrix_sdk::Roo
         AnySyncEphemeralRoomEvent::Receipt(r) => latest_read_in(&r.content, user),
         _ => None,
     }).next_back()
+}
+
+/// One SDK fetch (`Room::event`, bounded) of an event of a joined room of this account: it exists and the account can read it.
+#[cfg(feature = "sdk")]
+pub(crate) async fn event_exists(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, event_id: &str) -> bool {
+    use matrix_sdk::ruma::{EventId, RoomId};
+    let (Ok(room_id), Ok(event_id)) = (RoomId::parse(scope.room_id.as_str()), EventId::parse(event_id)) else { return false };
+    let Some(room) = client.get_room(&room_id).filter(|_| scope.account_id == account) else { return false };
+    matches!(tokio::time::timeout(std::time::Duration::from_secs(20), room.event(&event_id, None)).await, Ok(Ok(_)))
 }
 
 #[cfg(feature = "sdk")]

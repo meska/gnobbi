@@ -777,6 +777,10 @@ impl RoomListWorker {
                                     let votes = crate::poll_votes::poll_votes_in(&operation_client, &operation_timelines, account, &scope, &event_id).await;
                                     OperationResult::PollVotes { scope, event_id, votes }
                                 }
+                                OperationCommand::EventExists { scope, event_id } => {
+                                    let exists = crate::operations::event_exists(&operation_client, account, &scope, &event_id).await;
+                                    OperationResult::EventChecked { scope, event_id, exists }
+                                }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
                                         &operation_client,

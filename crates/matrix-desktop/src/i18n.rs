@@ -369,7 +369,6 @@ mod tests {
     #[test]
     fn matrix_link_errors_in_italian_and_english() {
         for (key, italian) in [
-            ("Could not resolve room", "Impossibile trovare la stanza"),
             ("Message not found or inaccessible", "Messaggio non trovato o non accessibile"),
             ("Link timed out", "Tempo per aprire il link scaduto"),
         ] {

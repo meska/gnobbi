@@ -982,12 +982,18 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         if let Ok(view) = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW") && view.starts_with("loading-") { loading::demo(&ctx, &view, chat_background(&t), list_fill(&t), &t); }
         if let Some(s) = &mut self.session && s.quick_open { quick_search(&ctx, s, &t); }
-        // A tapped pack link opens the pack sheet; one that is no pack comes back here as an ordinary link.
-        if let (Some(url), Some(s)) = (&self.pending_web, &mut self.session) && s.stickers.open_link(url) {
-            self.pending_web = None;
-        }
         if let Some(url) = self.session.as_mut().and_then(|s| s.stickers.reopen.take()) {
             self.pending_web = Some(url);
+        }
+        // A tapped room link (id, alias, event) opens in the app; a `!id` first tries the pack sheet and, found no pack, comes back as a room link. The rest asks to open the browser.
+        if let Some(url) = self.pending_web.take() {
+            match link_route::click(url.as_str()) {
+                link_route::Click::Web => self.pending_web = Some(url),
+                click => {
+                    let pack = matches!(click, link_route::Click::Pack(_)) && self.session.as_mut().is_some_and(|s| s.stickers.open_link(&url));
+                    if let (false, link_route::Click::Pack(l) | link_route::Click::Room(l)) = (pack, click) { self.pending_link = Some((l, std::time::Instant::now())); }
+                }
+            }
         }
         if let Some(url) = self.pending_web.clone() {
             let mut choice = None;
@@ -1031,47 +1037,48 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Opens the `matrix:`/matrix.to link given at launch once the first account has its rooms (product code, not a test hook).
+    /// Opens the `matrix:`/matrix.to link given at launch or tapped in a chat: the room in the account that has it (never an autojoin, no fetch elsewhere).
+    /// A room in no account opens the «Unisciti» form once every account has its first list, or after 60 s.
     fn open_pending_link(&mut self) {
-        let Some(s) = &self.session else { return };
-        // A room in no account opens the «Unisciti» form, never an autojoin. Give up after 60 s.
-        if let Some((link, _)) = &self.pending_link
-            && s.account.is_some()
-            && !s.sidebar.rooms().is_empty()
-        {
-            use matrix_domain::MatrixLink;
-            let link = link.clone();
-            match &link {
-                MatrixLink::Room { target, event, .. } => {
-                    fn keys(s: &Session) -> Vec<link_route::RoomKey<'_>> { s.sidebar.rooms().iter().map(|r| (r.scope.room_id.as_str(), r.info.aliases.as_slice())).collect() }
-                    // Catalog order, not `parked` order (switching reshuffles it); accounts without a catalog id go last.
-                    let mut order: Vec<usize> = (0..self.parked.len()).collect();
-                    order.sort_by_key(|&i| self.parked[i].session.catalog_id.map_or(u64::MAX, |id| id.as_u64()));
-                    let others: Vec<_> = order.iter().map(|&i| keys(&self.parked[i].session)).collect();
-                    match link_route::pick(target, keys(s), others) {
-                        link_route::Route::Shown => self.select_link_room(target, event.as_deref()),
-                        link_route::Route::Other(n) => {
-                            self.switch_to(order[n]);
-                            self.select_link_room(target, event.as_deref());
-                        }
-                        link_route::Route::None => {
-                            if let Some(s) = &mut self.session { s.new_open = true; s.notice = Some(i18n::t("Could not resolve room").to_owned()); }
-                            self.new_form.prefill_join(target);
-                        }
+        use matrix_domain::MatrixLink;
+        let Some((link, at)) = self.pending_link.clone() else { return };
+        let timed_out = at.elapsed().as_secs() > 60;
+        if !self.session.as_ref().is_some_and(|s| s.account.is_some()) {
+            if timed_out { self.pending_link = None; }
+            return;
+        }
+        match &link {
+            MatrixLink::Room { target, event, .. } => {
+                let Some(s) = &self.session else { return };
+                fn keys(s: &Session) -> Vec<link_route::RoomKey<'_>> { s.sidebar.rooms().iter().map(|r| (r.scope.room_id.as_str(), r.info.aliases.as_slice())).collect() }
+                // Catalog order, not `parked` order (switching reshuffles it); accounts without a catalog id go last.
+                let mut order: Vec<usize> = (0..self.parked.len()).collect();
+                order.sort_by_key(|&i| self.parked[i].session.catalog_id.map_or(u64::MAX, |id| id.as_u64()));
+                let others: Vec<_> = order.iter().map(|&i| keys(&self.parked[i].session)).collect();
+                let route = link_route::pick(target, keys(s), others);
+                let loaded = std::iter::once(&*s).chain(self.parked.iter().map(|p| &p.session)).map(|s| link_route::list_loaded(!s.sidebar.rooms().is_empty(), s.sync));
+                if !link_route::settled(&route, loaded, timed_out) { return; }
+                match route {
+                    link_route::Route::Shown => self.select_link_room(target, event.as_deref()),
+                    link_route::Route::Other(n) => {
+                        self.switch_to(order[n]);
+                        self.select_link_room(target, event.as_deref());
                     }
-                }
-                MatrixLink::User { user_id } => {
-                    if let Some(s) = &mut self.session {
-                        s.info_open = true;
-                        s.open_profile(user_id.clone());
+                    // The form resolves the alias itself and says so when it cannot.
+                    link_route::Route::None => {
+                        if let Some(s) = &mut self.session { s.new_open = true; }
+                        self.new_form.prefill_join(target);
                     }
                 }
             }
-            self.pending_link = None;
-        } else if self.pending_link.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() > 60) {
-            self.pending_link = None;
-            if let Some(s) = &mut self.session { s.notice = Some(i18n::t("Link timed out").to_owned()); }
+            MatrixLink::User { user_id } => {
+                if let Some(s) = &mut self.session {
+                    s.info_open = true;
+                    s.open_profile(user_id.clone());
+                }
+            }
         }
+        self.pending_link = None;
     }
 
     /// Selects the room named by a link (room id or alias) in the shown account; it is known to be there.

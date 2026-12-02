@@ -15,6 +15,35 @@ fn holds<'a>(rooms: impl IntoIterator<Item = RoomKey<'a>>, target: &str) -> bool
     rooms.into_iter().any(|(id, aliases)| id == target || aliases.iter().any(|a| a == target))
 }
 
+/// What a tapped link is: a `!id` link that may be a sticker pack (asked first), another room link (opens in the app), or anything else (the browser, or the user's own profile as before).
+#[derive(Debug, PartialEq)]
+pub enum Click {
+    Pack(matrix_domain::MatrixLink),
+    Room(matrix_domain::MatrixLink),
+    Web,
+}
+
+pub fn click(url: &str) -> Click {
+    use matrix_domain::MatrixLink;
+    match matrix_engine::matrix_link::parse_matrix_link(url) {
+        Ok(link @ MatrixLink::Room { .. }) => match &link {
+            MatrixLink::Room { target, event: None, .. } if target.starts_with('!') && url.starts_with("https://matrix.to/") => Click::Pack(link),
+            _ => Click::Room(link),
+        },
+        _ => Click::Web,
+    }
+}
+
+/// An account has its first room list: rooms in it, or the sync has settled (ready or failed, no longer connecting).
+pub fn list_loaded(has_rooms: bool, sync: Option<matrix_engine::RoomSyncStatus>) -> bool {
+    has_rooms || sync.is_some_and(|s| s != matrix_engine::RoomSyncStatus::Connecting)
+}
+
+/// A room found goes at once; «in no account» only when every account has its list (an account without rooms does not block the others) or the time is up.
+pub fn settled(route: &Route, loaded: impl IntoIterator<Item = bool>, timed_out: bool) -> bool {
+    !matches!(route, Route::None) || timed_out || loaded.into_iter().all(|l| l)
+}
+
 /// The shown account wins, then the first of `others` (caller passes them in catalog order).
 pub fn pick<'a, R: IntoIterator<Item = RoomKey<'a>>>(target: &str, shown: R, others: impl IntoIterator<Item = R>) -> Route {
     if holds(shown, target) {
@@ -44,5 +73,34 @@ mod tests {
         let both = vec![("!b:s.org", main.as_slice())];
         assert_eq!(pick("!b:s.org", both.clone(), others()), Route::Shown);
         assert_eq!(pick("!b:s.org", shown, vec![other.clone(), other, both]), Route::Other(0));
+    }
+
+    #[test]
+    fn a_tapped_link_is_a_room_a_pack_candidate_or_the_web() {
+        let room = |t: &str, e: Option<&str>, via: &[&str]| matrix_domain::MatrixLink::Room { target: t.into(), via: via.iter().map(|v| v.to_string()).collect(), event: e.map(Into::into) };
+        assert_eq!(click("https://matrix.to/#/!a:s.org?via=s.org"), Click::Pack(room("!a:s.org", None, &["s.org"])), "id without event: the pack sheet asks first");
+        assert_eq!(click("https://matrix.to/#/#m:s.org"), Click::Room(room("#m:s.org", None, &[])), "alias");
+        assert_eq!(click("https://matrix.to/#/!a:s.org/$e?via=s.org"), Click::Room(room("!a:s.org", Some("$e"), &["s.org"])), "with event");
+        assert_eq!(click("https://matrix.to/#/#m:s.org/$e"), Click::Room(room("#m:s.org", Some("$e"), &[])));
+        assert_eq!(click("matrix:roomid/a:s.org"), Click::Room(room("!a:s.org", None, &[])), "matrix: scheme is no pack candidate");
+        assert_eq!(click("https://matrix.to/#/@u:s.org"), Click::Web, "user links stay as before");
+        assert_eq!(click("https://example.org/x"), Click::Web);
+    }
+
+    #[test]
+    fn none_is_final_only_when_every_account_has_its_list_or_time_is_up() {
+        // the shown account has no rooms and is loaded; B has not its list yet: wait
+        assert!(!settled(&Route::None, [true, false], false));
+        assert!(settled(&Route::None, [true, true], false), "all loaded: really in no account");
+        assert!(settled(&Route::None, [true, false], true), "60 s: give up");
+        // a room found never waits, whatever the other accounts do
+        assert!(settled(&Route::Other(0), [true, false], false) && settled(&Route::Shown, [false], false));
+        // empty shown account, room in B: pick finds it
+        let main = vec!["#m:s.org".to_string()];
+        let b = vec![("!b:s.org", main.as_slice())];
+        assert_eq!(pick("#m:s.org", Vec::<RoomKey>::new(), vec![b]), Route::Other(0));
+        use matrix_engine::RoomSyncStatus::*;
+        assert!(!list_loaded(false, None) && !list_loaded(false, Some(Connecting)));
+        assert!(list_loaded(true, Some(Connecting)) && list_loaded(false, Some(Ready)) && list_loaded(false, Some(SyncFailed)));
     }
 }

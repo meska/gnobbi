@@ -434,9 +434,12 @@ pub struct Session {
     /// Messages of every room that match the room list's search field, and the term already sent for them.
     pub all_search: matrix_engine::operations::MessageSearchState,
     all_sent: String,
-    /// A message chosen in `all_search` of a room that is not open yet: the jump waits for the room.
     /// The event a link asked for: if its jump gives up, the notice says so (a search hit keeps the generic one).
     link_jump: Option<EventId>,
+    /// When the link's open began (the jump has `LINK_LIMIT` from here) and the SDK fetch of its event still in flight.
+    link_started: Option<std::time::Instant>,
+    link_check: Option<(matrix_domain::RoomScope, EventId)>,
+    /// A message chosen in `all_search` of a room that is not open yet: the jump waits for the room.
     jump_after_open: Option<(matrix_domain::RoomScope, (EventId, bool))>,
     /// The message a jump landed on and when: drawn lit for a moment.
     pub flash: crate::highlight::Highlight,
@@ -685,6 +688,8 @@ impl Session {
             all_search: matrix_engine::operations::MessageSearchState::Idle,
             all_sent: String::new(),
             link_jump: None,
+            link_started: None,
+            link_check: None,
             jump_after_open: None,
             flash: Default::default(),
             jump_term: None,
@@ -1489,13 +1494,24 @@ impl Session {
             self.jump_pages = 0;
             self.jump_counted = jumping;
         }
+        let link_waited = self.link_started.map(|t| t.elapsed());
         if let Some((id, _)) = &self.search_jump {
             let found = self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone())));
-            if jump_unavailable(self.history.status(), self.jump_pages, found) {
+            let link = self.link_jump.as_ref() == Some(id);
+            if jump_unavailable(self.history.status(), self.jump_pages, found, link_waited.filter(|_| link)) {
                 self.search_jump = None;
                 self.jump_term = None;
-                self.notice = Some(i18n::t(if self.link_jump.take().is_some() { "Message not found or inaccessible" } else { "Message not available" }).to_owned());
+                self.notice = Some(i18n::t(match (link, link_waited.is_some_and(link_expired)) { (true, true) => "Link timed out", (true, false) => "Message not found or inaccessible", _ => "Message not available" }).to_owned());
+                if link { (self.link_jump, self.link_started) = (None, None); }
             }
+        }
+        if self.link_check.is_some() && link_waited.is_some_and(link_expired) {
+            (self.link_check, self.link_jump, self.link_started) = (None, None, None);
+            self.notice = Some(i18n::t("Link timed out").to_owned());
+        }
+        // The jump landed (or was replaced): the link's mark must not tint the next failed jump.
+        if self.search_jump.is_none() && self.jump_after_open.is_none() && self.link_check.is_none() {
+            (self.link_jump, self.link_started) = (None, None);
         }
         if self.pending.is_none() && self.messages.is_some() {
             let older = self.viewer_wants_older();
@@ -2337,6 +2353,13 @@ impl Session {
             }
             return changed;
         }
+        if let OperationResult::EventChecked { scope, event_id, exists } = &result {
+            if self.link_check.as_ref().is_some_and(|(s, e)| s == scope && e.as_str() == event_id) {
+                self.link_event_checked(scope, *exists);
+                return true;
+            }
+            return false;
+        }
         if let OperationResult::PollVotes { event_id, votes, .. } = result {
             let Some(screen) = self.poll_votes.as_mut().filter(|s| s.event.as_str() == event_id) else { return false };
             match votes {
@@ -2593,11 +2616,26 @@ impl Session {
         true
     }
 
-    /// Opens the room of a link and jumps to its event: the search's loop pages back (SDK) until it shows up or gives up with a notice.
+    /// A link to an event: one SDK fetch of it first (an event that is not there costs no page); when it exists the search's loop pages back (SDK) to it, within `LINK_LIMIT`.
     pub fn open_link_event(&mut self, scope: matrix_domain::RoomScope, event: &str) {
         self.jump_term = None;
         self.link_jump = Some(EventId::new(event));
-        self.jump_in_room(scope, (EventId::new(event), false));
+        self.link_started = Some(std::time::Instant::now());
+        self.link_check = Some((scope.clone(), EventId::new(event)));
+        self.op_queue.push(OperationCommand::EventExists { scope, event_id: event.to_owned() });
+        self.notice = None;
+    }
+
+    /// The SDK's answer on the event of a link: jump to it, or open the room with the one-line error.
+    fn link_event_checked(&mut self, scope: &matrix_domain::RoomScope, exists: bool) {
+        let Some((_, event)) = self.link_check.take() else { return };
+        if exists {
+            self.jump_in_room(scope.clone(), (event, false));
+        } else {
+            (self.link_jump, self.link_started) = (None, None);
+            if !self.sidebar.select(scope) { self.sidebar.select_outside_view(scope); }
+            self.notice = Some(i18n::t("Message not found or inaccessible").to_owned());
+        }
     }
 
     fn jump_in_room(&mut self, scope: matrix_domain::RoomScope, jump: (EventId, bool)) {
@@ -3814,13 +3852,23 @@ mod thread_tests;
 
 /// A jump to a message that is not in memory pages the history in (same path for search, quotes and «Last read»); it ends at the start of the history, on a failed page, or after this many pages.
 const JUMP_MAX_PAGES: u8 = 40;
+/// A link's jump (its event is known to exist) is bounded by time, not pages: end of history, a failed page or this long since the open.
+const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
+fn link_expired(waited: std::time::Duration) -> bool {
+    waited >= LINK_LIMIT
+}
 fn jump_gave_up(status: matrix_desktop::HistoryStatus, pages: u8) -> bool {
     matches!(status, matrix_desktop::HistoryStatus::Start | matrix_desktop::HistoryStatus::Failed) || pages >= JUMP_MAX_PAGES
 }
 
 /// The one-line error: the paging is over and the target still is not in memory (a target already in memory never errors).
-fn jump_unavailable(status: matrix_desktop::HistoryStatus, pages: u8, found: bool) -> bool {
-    !found && jump_gave_up(status, pages)
+/// `link_waited`: time since the open of a link's jump (no page cap then, only `LINK_LIMIT`).
+fn jump_unavailable(status: matrix_desktop::HistoryStatus, pages: u8, found: bool, link_waited: Option<std::time::Duration>) -> bool {
+    use matrix_desktop::HistoryStatus::{Failed, Start};
+    !found && match link_waited {
+        Some(w) => matches!(status, Start | Failed) || link_expired(w),
+        None => jump_gave_up(status, pages),
+    }
 }
 
 /// A saved position whose row is not loaded: wait for the saved page and the full one (both can come after the first), page back up to a cap, give up when history ends or fails.
@@ -3939,13 +3987,28 @@ mod stale_tests {
     fn a_jump_to_a_message_out_of_memory_pages_then_lands_or_says_not_available() {
         use matrix_desktop::HistoryStatus::*;
         // «Last read» on a receipt not in memory: keep paging, no notice yet
-        assert!(!jump_unavailable(More, 0, false) && !jump_unavailable(Loading, 3, false));
+        assert!(!jump_unavailable(More, 0, false, None) && !jump_unavailable(Loading, 3, false, None));
         // a page brought it in: the jump lands, no notice even if the paging is over
-        assert!(!jump_unavailable(More, 1, true) && !jump_unavailable(Start, 9, true));
+        assert!(!jump_unavailable(More, 1, true, None) && !jump_unavailable(Start, 9, true, None));
         // history ended, failed or hit the page cap without it: «Message not available»
-        assert!(jump_unavailable(Start, 9, false) && jump_unavailable(Failed, 1, false) && jump_unavailable(More, JUMP_MAX_PAGES, false));
+        assert!(jump_unavailable(Start, 9, false, None) && jump_unavailable(Failed, 1, false, None) && jump_unavailable(More, JUMP_MAX_PAGES, false, None));
         // receipt already in memory: unchanged, never an error
-        assert!(!jump_unavailable(More, 0, true));
+        assert!(!jump_unavailable(More, 0, true, None));
+    }
+
+    #[test]
+    fn a_link_jump_is_bounded_by_time_not_by_pages() {
+        use matrix_desktop::HistoryStatus::*;
+        let s = std::time::Duration::from_secs;
+        // an event that exists but is deeper than the search's page cap: keep paging
+        assert!(!jump_unavailable(More, JUMP_MAX_PAGES + 50, false, Some(s(5))));
+        // a page that never answers: the one-line error when the time is up
+        assert!(!jump_unavailable(Loading, 1, false, Some(s(44))));
+        assert!(jump_unavailable(Loading, 1, false, Some(s(45))));
+        assert!(LINK_LIMIT < s(60), "the error comes inside the minute");
+        // the end of history or a failed page still end it at once
+        assert!(jump_unavailable(Start, 1, false, Some(s(1))) && jump_unavailable(Failed, 1, false, Some(s(1))));
+        assert!(!jump_unavailable(Loading, 1, true, Some(s(99))), "found: never an error");
     }
 
     #[test]
@@ -4338,6 +4401,30 @@ mod leave_tests {
         s.open_window(bots());
         assert_eq!(s.draft, "edit text");
         assert!(s.windows.iter().next().unwrap().1.draft.is_empty());
+    }
+
+    #[test]
+    fn a_link_to_an_event_the_sdk_cannot_fetch_opens_the_room_with_the_error_and_pages_nothing() {
+        let mut s = session();
+        s.open_link_event(bots(), "$gone:t.invalid");
+        assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "nothing pages before the SDK has answered");
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$gone:t.invalid".into(), exists: false });
+        assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "no jump, so no page");
+        assert_eq!(s.notice.as_deref(), Some(i18n::t("Message not found or inaccessible")));
+        assert_eq!(s.sidebar.selected().map(|r| r.scope.clone()), Some(bots()), "the room is open");
+        assert!(s.link_jump.is_none() && s.link_started.is_none());
+    }
+
+    #[test]
+    fn a_link_to_an_event_the_sdk_fetched_jumps_to_it() {
+        let mut s = session();
+        s.open_link_event(bots(), "$here:t.invalid");
+        // an answer for another event is not this link's
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$other:t.invalid".into(), exists: true });
+        assert!(s.search_jump.is_none() && s.jump_after_open.is_none());
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$here:t.invalid".into(), exists: true });
+        assert!(s.search_jump.is_some() || s.jump_after_open.is_some());
+        assert!(s.notice.is_none());
     }
 
     fn put(s: &mut Session, id: &str, name: &str, info: RoomInfo) {
