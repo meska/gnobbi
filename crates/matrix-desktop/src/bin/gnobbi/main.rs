@@ -13,6 +13,7 @@ use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
 mod about;
+mod password;
 mod chat_window;
 mod accounts;
 mod animation;
@@ -173,6 +174,7 @@ struct App {
     window_visible: bool,
     new_form: newchat::Form,
     device_fields: devices::Fields,
+    password_fields: password::Fields,
     account_form: accounts::Form,
     poll_form: poll::Form,
     confirm: Option<&'static str>,
@@ -270,7 +272,7 @@ impl App {
                 }
             }
         }
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
@@ -313,6 +315,7 @@ impl App {
         self.rail.devices = false;
         self.rail.customize = false;
         self.rail.about = false;
+        self.rail.password = false;
         self.rail_account = None;
     }
 
@@ -397,6 +400,24 @@ impl App {
             self.rail.set_settings(true);
         } else if out.closed {
             self.rail.about = false;
+        }
+    }
+
+    /// «Cambia password» over the settings; «‹» returns to the settings. What was typed is wiped as soon as the page goes.
+    fn password_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
+        // PLACEHOLDER, to be wired to the engine: the state must come from `DeviceVerification::password_change()` (busy, error; Done when
+        // it closes after a try) and `out.submit` must call `submit_password_change` with the three fields. Until then the page
+        // only draws: always idle, the button does nothing.
+        let state = password::State::Idle;
+        let out = password::show(ctx, self.rail.panel, self.rail.password, &mut self.password_fields, state, t);
+        let _ = out.submit;
+        if out.back {
+            self.rail.set_settings(true);
+        } else if out.closed {
+            self.rail.password = false;
+        }
+        if !self.rail.password {
+            self.password_fields.wipe();
         }
     }
 
@@ -485,6 +506,7 @@ impl App {
                 self.rail.devices = false;
                 self.rail.customize = false;
                 self.rail.about = false;
+                self.rail.password = false;
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -835,7 +857,7 @@ impl eframe::App for App {
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && session.edit.is_none()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
-                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about) = (false, false, false, false, false, false); }
+                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password) = (false, false, false, false, false, false, false); }
                     else if session.quick_open { session.quick_open = false; }
                     else if let Some(a) = session.admin.as_mut().filter(|a| !a.busy && (a.dialog.is_some() || a.inviting)) { (a.dialog, a.inviting, a.failed) = (None, false, false); }
                     else if session.space_view.is_some() { session.space_view = None; }
@@ -849,7 +871,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -997,6 +1019,8 @@ impl eframe::App for App {
         emoji_picker::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         about::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        password::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         poll::demo(&ctx, chat_background(&t), &t);
         #[cfg(debug_assertions)]
@@ -1751,7 +1775,7 @@ impl App {
         if let Some(session) = &mut self.session {
             if std::mem::take(&mut self.rail.feedback) {
                 session.send_feedback();
-                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about) = (false, false, false, false, false, false);
+                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password) = (false, false, false, false, false, false, false);
             }
             rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, self.dirs.as_ref(), t);
             let mut under = (both || list_dx != 0.).then(|| mobile::nav_layer(ui, list_dx));
@@ -2487,6 +2511,7 @@ impl App {
         let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
         self.about_page(ui.ctx(), t);
+        self.password_page(ui.ctx(), t);
         if let Some(new) = new {
             if new.icon != self.prefs.icon
                 && let Some(icon) = app_icon(new.icon)

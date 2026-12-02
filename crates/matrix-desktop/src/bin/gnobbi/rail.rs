@@ -42,6 +42,8 @@ pub struct State {
     pub customize: bool,
     /// «Informazioni su Gnobbi»: opened from the settings.
     pub about: bool,
+    /// «Cambia password»: opened from the settings.
+    pub password: bool,
     /// The devices drawer was just opened: the caller refreshes the list once and clears this.
     pub refresh_devices: bool,
     /// «Send feedback» was tapped; the shell hands it to the session and clears it.
@@ -56,9 +58,9 @@ pub struct State {
 }
 
 impl State {
-    /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize" or "about").
+    /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize", "about" or "password").
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about)] {
+        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about), ("password", &mut self.password)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
     }
@@ -78,7 +80,9 @@ impl State {
 
     pub fn set_about(&mut self, on: bool) { self.only("about", on) }
 
-    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about }
+    pub fn set_password(&mut self, on: bool) { self.only("password", on) }
+
+    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about || self.password }
 }
 
 /// One space of the rail tree.

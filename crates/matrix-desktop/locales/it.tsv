@@ -950,3 +950,8 @@ room_access	Invite only	Solo su invito
 	Message not found or inaccessible	Messaggio non trovato o non accessibile
 	Link timed out	Tempo per aprire il link scaduto
 	Passwords do not match	Le password non coincidono
+	Change password	Cambia password
+	Current password	Password attuale
+	New password	Nuova password
+	Confirm new password	Conferma nuova password
+	Password changed	Password cambiata

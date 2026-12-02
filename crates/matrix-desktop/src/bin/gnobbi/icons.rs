@@ -91,6 +91,7 @@ icons! {
     UserSwitch = 0xe756 "user-switch",
     ArrowSquareOut = 0xe5de "arrow-square-out",
     Export = 0xeaf0 "export",
+    Key = 0xe2d6 "key",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");
@@ -134,7 +135,9 @@ pub fn with_label(icon: Icon, text: &str) -> egui::text::LayoutJob {
         job.direction = egui::epaint::text::TextDirection::RightToLeft;
     }
     job.append(&icon.ch().to_string(), 0., egui::TextFormat { font_id: FontId::new(m.icon, family(false)), color: Color32::PLACEHOLDER, valign: egui::Align::Center, ..Default::default() });
-    job.append(text, m.gap, egui::TextFormat { font_id: FontId::proportional(m.body), color: Color32::PLACEHOLDER, valign: egui::Align::Center, ..Default::default() });
+    // In a right-to-left line the leading space lands on the far side of the text: an en space keeps the gap beside the icon.
+    let spaced = if crate::dir::rtl() { format!("\u{2002}{text}") } else { text.to_owned() };
+    job.append(&spaced, if crate::dir::rtl() { 0. } else { m.gap }, egui::TextFormat { font_id: FontId::proportional(m.body), color: Color32::PLACEHOLDER, valign: egui::Align::Center, ..Default::default() });
     job
 }
 
