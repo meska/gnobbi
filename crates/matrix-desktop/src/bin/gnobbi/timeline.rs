@@ -1314,6 +1314,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         if let Some(link) = acts.previous.clone().filter(|_| ui.is_rect_visible(band)) {
             ui.scope_builder(egui::UiBuilder::new().max_rect(band).layout(egui::Layout::left_to_right(Align::Center).with_main_align(Align::Center)), |ui| {
                 let label = crate::icons::with_label(crate::icons::Icon::ArrowUp, i18n::t("Previous room"));
+                ui.add_space(((band.width() - ui.painter().layout_job(label.clone()).size().x) / 2.).max(0.));
                 acts.open_previous |= ui.add_enabled(!link.busy, egui::Button::new(label).frame(false)).clicked();
                 if let Some(line) = link.line {
                     ui.label(RichText::new(line).color(if link.failed { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }));
