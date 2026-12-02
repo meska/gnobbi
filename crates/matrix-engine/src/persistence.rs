@@ -265,16 +265,22 @@ impl AccountStore {
         Ok(crate::search_index::store_kind(&dir, &key))
     }
 
-    /// The index key: 32 random bytes (hex) made at the first opening. An index found without a stored key was made
-    /// with the old passphrase-derived key: it is deleted first (the key is saved after, so a crash in between repeats
-    /// the deletion) and the backfill rebuilds it.
+    /// The index key: 32 random bytes (hex) made at the first opening and saved in the SDK state store, sealed by a
+    /// `StoreCipher` bound to the passphrase (`set_custom_value` encrypts only the name, never the value). A wrong
+    /// passphrase fails the read and leaves the index alone. An index found without a stored key was made with the old
+    /// passphrase-derived key: it is deleted first (the key is saved after, so a crash in between repeats the deletion)
+    /// and the backfill rebuilds it.
     async fn search_key(&self, passphrase: &str, dir: &Path) -> Result<zeroize::Zeroizing<String>, crate::auth::AuthError> {
         use matrix_sdk::{SqliteStateStore, StateStore};
         use crate::auth::AuthError;
         const NAME: &[u8] = b"gnobbi.search_index_key";
         let state = SqliteStateStore::open(&self.path, Some(passphrase)).await.map_err(|_| AuthError::Storage)?;
         if let Some(saved) = state.get_custom_value(NAME).await.map_err(|_| AuthError::Storage)? {
-            return String::from_utf8(saved).map(zeroize::Zeroizing::new).map_err(|_| AuthError::Storage);
+            let record: Value = serde_json::from_slice(&saved).map_err(|_| AuthError::Storage)?;
+            let exported: Vec<u8> = serde_json::from_value(record["cipher"].clone()).map_err(|_| AuthError::Storage)?;
+            let payload: Vec<u8> = serde_json::from_value(record["payload"].clone()).map_err(|_| AuthError::Storage)?;
+            let cipher = StoreCipher::import(passphrase, &exported).map_err(|_| AuthError::Storage)?;
+            return cipher.decrypt_value::<String>(&payload).map(zeroize::Zeroizing::new).map_err(|_| AuthError::Storage);
         }
         let mut random = zeroize::Zeroizing::new([0u8; 32]);
         getrandom::fill(&mut *random).map_err(|_| AuthError::Storage)?;
@@ -283,7 +289,13 @@ impl AccountStore {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(AuthError::Storage),
             _ => (),
         }
-        state.set_custom_value(NAME, key.as_bytes().to_vec()).await.map_err(|_| AuthError::Storage)?;
+        let cipher = StoreCipher::new().map_err(|_| AuthError::Storage)?;
+        let record = json!({
+            "cipher": cipher.export(passphrase).map_err(|_| AuthError::Storage)?,
+            "payload": cipher.encrypt_value(&*key).map_err(|_| AuthError::Storage)?,
+        });
+        let bytes = serde_json::to_vec(&record).map_err(|_| AuthError::Storage)?;
+        state.set_custom_value(NAME, bytes).await.map_err(|_| AuthError::Storage)?;
         Ok(key)
     }
 

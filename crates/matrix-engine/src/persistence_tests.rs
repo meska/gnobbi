@@ -348,6 +348,44 @@ fn index_key_is_random_per_account_and_kept_across_restarts() {
     assert_eq!(index_key(&a), ka, "also after a restart");
 }
 
+fn files_containing(dir: &std::path::Path, needle: &[u8], hits: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_containing(&path, needle, hits);
+        } else if fs::read(&path).unwrap().windows(needle.len()).any(|w| w == needle) {
+            hits.push(path);
+        }
+    }
+}
+
+#[test]
+fn index_key_is_not_in_clear_on_disk_and_needs_the_passphrase() {
+    use matrix_sdk::StateStore;
+    let root = TestRoot::new("search-clear");
+    let store = AccountStore::create(&root.0, AccountId::new(5)).unwrap();
+    block(store.search_store(PASSPHRASE)).ok().unwrap();
+    let key = index_key(&store);
+    // Positive control: a value written plain with `set_custom_value` is found by the same scan.
+    let control = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    block(async {
+        let state = matrix_sdk::SqliteStateStore::open(&store.path, Some(PASSPHRASE)).await.unwrap();
+        state.set_custom_value(b"control", control.as_bytes().to_vec()).await.unwrap();
+        let mut hits = Vec::new();
+        files_containing(&store.path, control.as_bytes(), &mut hits);
+        assert!(!hits.is_empty(), "the scan must see a plain value, or it proves nothing");
+        let mut hits = Vec::new();
+        files_containing(&store.path, key.as_bytes(), &mut hits);
+        assert!(hits.is_empty(), "index key in clear in {hits:?}");
+    });
+    // Wrong phrase: no key, and the index is not touched.
+    let room = store.search_dir().join("!room:example.org");
+    fs::create_dir_all(&room).unwrap();
+    let dir = store.search_dir();
+    assert!(matches!(block(store.search_key("another wrong passphrase", &dir)), Err(crate::auth::AuthError::Storage)));
+    assert!(room.exists());
+}
+
 #[test]
 fn index_made_with_the_old_key_is_deleted_once_and_reopens_with_the_saved_key() {
     let root = TestRoot::new("search-migrate");
