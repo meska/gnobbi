@@ -233,6 +233,10 @@ pub struct DeviceVerification {
     clock: fn() -> u64,
     /// When the popup started waiting.
     waiting_since: u64,
+    /// The user our own request went to; None for a request we received.
+    asked_user: Option<String>,
+    /// «Usa la chiave di recupero» was pressed: the dialog opens even with «Non chiedere più».
+    force_offer: bool,
 }
 impl DeviceVerification {
     /// Tests drive the fallback timeout with their own clock.
@@ -240,15 +244,23 @@ impl DeviceVerification {
         self.clock = clock;
     }
     /// The recovery key can replace the other device only if the server has a recovery to enter.
-    fn fallback_due(&self) -> bool {
-        (self.clock)().saturating_sub(self.waiting_since) >= WAIT_FALLBACK_SECS * 1000
+    fn fallback_applies(&self) -> bool {
+        let own = self.profile.as_ref().map(|p| &p.0);
+        self.popup
+            && self.asked_user.is_some()
+            && self.asked_user.as_ref() == own
+            && self.snapshot.as_ref().is_none_or(|s| s.state == VerificationState::Waiting)
             && crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete) == Some(crate::key_export::OfferKind::Enter)
+    }
+    fn fallback_due(&self) -> bool {
+        self.fallback_applies()
+            && (self.clock)().saturating_sub(self.waiting_since) >= WAIT_FALLBACK_SECS * 1000
     }
     /// Milliseconds until the fallback may appear (for a repaint), None once due or when not waiting.
     pub fn fallback_in_ms(&self) -> Option<u64> {
         let due = self.waiting_since + WAIT_FALLBACK_SECS * 1000;
         let now = (self.clock)();
-        (self.popup && now < due).then(|| due - now)
+        (self.fallback_applies() && now < due).then(|| due - now)
     }
     fn waiting_buttons(&self) -> Vec<PopupButton> {
         let mut buttons = vec![PopupButton::Cancel];
@@ -288,6 +300,8 @@ impl DeviceVerification {
             invalid_qr: false,
             clock: system_ms,
             waiting_since: 0,
+            asked_user: None,
+            force_offer: false,
         }
     }
     /// Whether this device can read a code; without a camera only «Mostra il codice» and the emoji are offered.
@@ -551,7 +565,7 @@ impl DeviceVerification {
     /// Which recovery dialog (create / enter the existing key) is due now, if any.
     pub fn recovery_offer(&self, suppressed: bool) -> Option<crate::key_export::OfferKind> {
         let kind = crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete);
-        crate::key_export::should_offer(kind, suppressed, self.offer_asked, self.keys.is_some())
+        crate::key_export::should_offer(kind, suppressed && !self.force_offer, self.offer_asked, self.keys.is_some())
     }
     pub fn offers_recovery_key(&self, suppressed: bool) -> bool {
         self.recovery_offer(suppressed) == Some(crate::key_export::OfferKind::Create)
@@ -559,10 +573,12 @@ impl DeviceVerification {
     /// «Non ora» / «Non chiedere più»: nothing more this session.
     pub fn decline_offer(&mut self) {
         self.offer_asked = true;
+        self.force_offer = false;
     }
     /// «Crea chiave di recupero»: the same command and key page as «Rigenera chiave di recupero…».
     pub fn accept_offer(&mut self) {
         self.offer_asked = true;
+        self.force_offer = false;
         if self.recovery_disabled == Some(true) {
             self.keys = Some(crate::key_export::KeysPage::new(crate::key_export::KeysKind::Reset));
             self.reset_recovery(None);
@@ -590,15 +606,17 @@ impl DeviceVerification {
         let Some(device) = self.devices.get(index).filter(|d| !d.verified) else {
             return false;
         };
+        let device_user = device.user_id.clone();
         self.pending = Some(VerificationCommand::Begin {
             account_id: self.account,
             user_id: device.user_id.clone(),
             device_id: device.device_id.clone(),
         });
-        self.start_popup();
+        self.start_popup(device_user);
         true
     }
-    fn start_popup(&mut self) {
+    fn start_popup(&mut self, user: String) {
+        self.asked_user = Some(user);
         self.snapshot = None;
         self.failed = false;
         self.deciding = true;
@@ -615,8 +633,8 @@ impl DeviceVerification {
         if !self.can_begin() {
             return false;
         }
-        self.pending = Some(VerificationCommand::BeginUser { account_id: self.account, user_id });
-        self.start_popup();
+        self.pending = Some(VerificationCommand::BeginUser { account_id: self.account, user_id: user_id.clone() });
+        self.start_popup(user_id);
         true
     }
     pub fn pending(&self) -> Option<&VerificationCommand> {
@@ -648,6 +666,7 @@ impl DeviceVerification {
                     && self.closed_flow.as_ref() != Some(&snapshot.target())
                 {
                     self.popup = true;
+                    self.asked_user = None;
                 }
                 if self.snapshot.as_ref().is_none_or(|s| s.state != snapshot.state) {
                     self.confirming = false;
@@ -880,7 +899,12 @@ impl DeviceVerification {
             TargetGone => view(t("Verification"), PopupBody::Outcome(t("The device is no longer available")), vec![Ok]),
             _ if self.deciding => view(t("Verification"), PopupBody::Waiting, self.waiting_buttons()),
             _ => {
-                let (text, detail, platform) = waiting_status(&s.target, &s.device_id);
+                let own = self.profile.as_ref().is_some_and(|p| p.0 == s.user_id);
+                let (text, detail, platform) = if own {
+                    waiting_status(&s.target, &s.device_id)
+                } else {
+                    (t("Waiting for {name}").replace("{name}", &s.user_id), None, DevicePlatform::Unknown)
+                };
                 view(t("Verification"), PopupBody::WaitingFor { text, detail, platform }, self.waiting_buttons())
             }
         }
@@ -977,8 +1001,9 @@ impl DeviceVerification {
             No if self.snapshot.as_ref().is_some_and(|s| s.state == VerificationState::QrScanned) => self.close_now(),
             UseRecoveryKey => {
                 self.close_now();
-                // The recovery-key dialog is due again, even if it was dismissed earlier.
+                // The recovery-key dialog is due again, even if dismissed earlier or set to «Non chiedere più».
                 self.offer_asked = false;
+                self.force_offer = true;
             }
             No => {
                 self.confirming = false;

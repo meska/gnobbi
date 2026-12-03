@@ -422,6 +422,7 @@ fn recovery_key_action_appears_only_after_the_timeout_and_only_with_something_to
     panel.set_clock(|| NOW.load(Relaxed));
     panel.apply(Event::RecoveryDisabled { account_id, disabled: false });
     panel.apply(Event::KeysComplete { account_id, complete: false });
+    own_profile(&mut panel);
     assert!(panel.begin_user("@alice:fixture.invalid".into()));
     let mut waiting = snapshot(State::Waiting);
     waiting.target = matrix_engine::verification::VerificationTargetInfo::Device(devices(&[("PEER", Some("Gnobbi (iPhone)"))]).remove(0));
@@ -438,9 +439,93 @@ fn recovery_key_action_appears_only_after_the_timeout_and_only_with_something_to
     assert!(fresh.begin_user("@alice:fixture.invalid".into()));
     NOW.fetch_add(60_000, Relaxed);
     assert_eq!(fresh.popup_view().unwrap().buttons, vec![PopupButton::Cancel]);
-    // Pressing it closes the dialog.
+    // Pressing it closes the dialog and opens the recovery one, even with «Non chiedere più».
     assert!(panel.popup_press(PopupButton::UseRecoveryKey));
     assert!(panel.popup_view().is_none());
+    assert_eq!(panel.recovery_offer(true), Some(matrix_desktop::key_export::OfferKind::Enter));
+    assert_eq!(panel.recovery_offer(false), Some(matrix_desktop::key_export::OfferKind::Enter));
+    panel.decline_offer();
+    assert_eq!(panel.recovery_offer(true), None, "the preference holds once the dialog is answered");
+}
+
+fn own_profile(panel: &mut DeviceVerification) {
+    let account_id = AccountId::new(7);
+    panel.apply(Event::Profile { account_id, user_id: "@alice:fixture.invalid".into(), display_name: None, device_id: Some("OWN".into()), avatar: None });
+}
+
+fn incomplete_keys(panel: &mut DeviceVerification, complete: bool) {
+    let account_id = AccountId::new(7);
+    own_profile(panel);
+    panel.apply(Event::RecoveryDisabled { account_id, disabled: false });
+    panel.apply(Event::KeysComplete { account_id, complete });
+}
+
+static LATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000);
+
+#[test]
+fn recovery_key_action_never_shows_once_the_other_side_answered_or_for_a_received_request() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut tx, _rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(8).unwrap());
+    let buttons = |p: &DeviceVerification| p.popup_view().unwrap().buttons;
+    // Request we received: Ready long after, still no action.
+    let mut p = DeviceVerification::new(AccountId::new(7));
+    p.set_clock(|| LATE.load(Relaxed));
+    incomplete_keys(&mut p, false);
+    p.apply(Event::Snapshot(snapshot(State::Requested)));
+    assert!(p.popup_press(PopupButton::Accept));
+    p.flush(&mut tx);
+    p.apply(Event::Snapshot(snapshot(State::Ready)));
+    assert_eq!(buttons(&p), vec![PopupButton::Cancel]);
+    assert_eq!(p.fallback_in_ms(), None);
+    LATE.fetch_add(60_000, Relaxed);
+    assert_eq!(buttons(&p), vec![PopupButton::Cancel]);
+    // Request we sent: it appears while unanswered, then goes away for every later state.
+    let mut p = DeviceVerification::new(AccountId::new(7));
+    p.set_clock(|| LATE.load(Relaxed));
+    incomplete_keys(&mut p, false);
+    assert!(p.begin_user("@alice:fixture.invalid".into()));
+    p.flush(&mut tx);
+    LATE.fetch_add(20_000, Relaxed);
+    assert_eq!(buttons(&p), vec![PopupButton::Cancel, PopupButton::UseRecoveryKey], "no snapshot yet");
+    for state in [State::Ready, State::Negotiating, State::Compare { decimals: (1, 2, 3) }] {
+        p.apply(Event::Snapshot(snapshot(state)));
+        assert!(!buttons(&p).contains(&PopupButton::UseRecoveryKey), "{state:?}");
+    }
+    // After «Corrispondono» (deciding), and once Confirmed.
+    assert!(p.popup_press(PopupButton::Match));
+    assert!(!buttons(&p).contains(&PopupButton::UseRecoveryKey));
+    p.apply(Event::Snapshot(snapshot(State::Confirmed)));
+    assert!(!buttons(&p).contains(&PopupButton::UseRecoveryKey));
+}
+
+#[test]
+fn recovery_key_action_never_shows_when_the_keys_are_complete() {
+    use std::sync::atomic::Ordering::Relaxed;
+    static T: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5);
+    let mut p = DeviceVerification::new(AccountId::new(7));
+    p.set_clock(|| T.load(Relaxed));
+    incomplete_keys(&mut p, true);
+    assert!(p.begin_user("@alice:fixture.invalid".into()));
+    T.fetch_add(60_000, Relaxed);
+    assert_eq!(p.popup_view().unwrap().buttons, vec![PopupButton::Cancel]);
+}
+
+#[test]
+fn verifying_another_user_names_them_and_offers_no_recovery_key() {
+    use std::sync::atomic::Ordering::Relaxed;
+    static T: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5);
+    let mut p = DeviceVerification::new(AccountId::new(7));
+    p.set_clock(|| T.load(Relaxed));
+    incomplete_keys(&mut p, false);
+    assert!(p.begin_user("@bob:fixture.invalid".into()));
+    T.fetch_add(60_000, Relaxed);
+    assert_eq!(p.popup_view().unwrap().buttons, vec![PopupButton::Cancel], "no snapshot yet");
+    let mut s = snapshot(State::Waiting);
+    s.user_id = "@bob:fixture.invalid".into();
+    p.apply(Event::Snapshot(s));
+    let view = p.popup_view().unwrap();
+    assert_eq!(view.buttons, vec![PopupButton::Cancel]);
+    assert!(matches!(view.body, PopupBody::WaitingFor { ref text, detail: None, .. } if text == "Waiting for @bob:fixture.invalid"), "{:?}", view.body);
 }
 
 #[test]
