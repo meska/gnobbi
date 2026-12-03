@@ -286,3 +286,140 @@ fn disposable_live_location_stop_scenarios() {
         let _ = std::fs::remove_dir_all(&root);
     }).await.expect("deadline 280 s"); });
 }
+
+/// The `m.beacon` events the server holds for `room` (not the `beacon_info` states).
+async fn ll_beacon_count(config: &serde_json::Value, room: &str) -> usize {
+    let all = room_request(config, "bob", reqwest::Method::GET, &format!("rooms/{room}/messages?dir=f&limit=200"), serde_json::json!({})).await;
+    all["chunk"].as_array().unwrap().iter().filter(|e| e["type"].as_str().is_some_and(|t| t.ends_with(".beacon") || t == "m.beacon")).count()
+}
+
+/// Alice's own `beacon_info` as the server holds it (what any other client reads).
+async fn ll_beacon_info(config: &serde_json::Value, room: &str) -> serde_json::Value {
+    room_request(config, "bob", reqwest::Method::GET, &format!("rooms/{room}/state/org.matrix.msc3672.beacon_info/@alice:matrix-desktop.test"), serde_json::json!({})).await
+}
+
+/// A share on the server that «Stop» must end, from a device that did not start it: (1) the app restarted (the share handle is
+/// gone, the stop goes through `stop_unowned` of a fresh login), (2) a second device stops while the first keeps running.
+/// After the stop the server holds `live: false` and no beacon arrives any more (fake positions, a made-up clock).
+// Run: python3 tools/auth_smoke.py --filter disposable_live_location_stop [--server tuwunel]   (on the CT)
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py"]
+fn disposable_live_location_stop_from_another_session_is_effective() {
+    use crate::live_location::{ShareDuration, ShareState, Shares, start, stop_unowned};
+    use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+    let config = fixture();
+    runtime().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(280), async {
+        let sync_once = |c: matrix_sdk::Client| async move { c.sync_once(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await.unwrap(); };
+        let alice1 = login(&config, "alice", 93).await.client.clone().unwrap();
+        let bob = login(&config, "bob", 94).await.client.clone().unwrap();
+        let syncing = tokio::spawn({ let alice1 = alice1.clone(); async move { let _ = alice1.sync(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await; } });
+        let (restart_room, device_room) = (ll_room(&config, "ll-stop-restart", 0).await, ll_room(&config, "ll-stop-device", 0).await);
+        for c in [&alice1, &bob] {
+            for _ in 0..2 { sync_once(c.clone()).await; }
+        }
+        let skew = Arc::new(AtomicU64::new(0)); // ms added to the wall clock: beacons are due without waiting 30 s each
+        let clock = { let skew = skew.clone(); move || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + skew.load(Ordering::SeqCst) };
+        let alice_id = "@alice:matrix-desktop.test";
+        let scope = |room: &str| matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(93), room_id: matrix_domain::RoomId::new(room) };
+        let room_of = |c: &matrix_sdk::Client, id: &str| c.get_room(&matrix_sdk::ruma::RoomId::parse(id).unwrap()).expect("room known");
+        let moving = Arc::new(AtomicU64::new(0)); // every poll a new fake point: a beacon is always due
+        let position = { let moving = moving.clone(); move || Some(ll_fix(45.0 + moving.fetch_add(1, Ordering::SeqCst) as f64 * 0.001, 9.0)) };
+
+        // Two shares of alice's first session: in `restart_room` the app goes away (share handle dropped), in `device_room` it keeps sending.
+        let restart_share = start(&room_of(&alice1, &restart_room), ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
+        let share = start(&room_of(&alice1, &device_room), ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
+        for room in [&restart_room, &device_room] {
+            let shares = Shares::new(&room_of(&bob, room)).await;
+            let seen = ll_wait(&bob, &shares, &clock, |s| s.iter().any(|r| r.user_id == alice_id && r.state == ShareState::Active && r.last.is_some())).await;
+            assert!(seen.iter().any(|r| r.user_id == alice_id && r.state == ShareState::Active && r.last.is_some()), "share not live with a position in {room}: {seen:?}");
+        }
+        drop(restart_share);
+        // The second session is what the app is after a restart or on another device: a fresh login that learns the room by the app's sliding sync.
+        let session = login(&config, "alice", 95).await;
+        let alice2 = session.client.clone().unwrap();
+        crate::room_sync::RoomSync::new(session).sliding_round().await.expect("sliding sync of the second session");
+
+        // (1) Restart: the share has no handle in this session, «Stop» goes through `stop_unowned`.
+        let stopped = stop_unowned(&alice2, &scope(&restart_room)).await;
+        // The engine maps every SDK error to `Transport`: whether the session knows the share says why the stop failed.
+        let known = room_of(&alice2, &restart_room).get_state_event_static_for_key::<matrix_sdk::ruma::events::beacon_info::BeaconInfoEventContent, _>(&matrix_sdk::ruma::UserId::parse(alice_id).unwrap()).await.map(|e| e.is_some()); // read only
+        assert!(stopped.is_ok(), "restart: «Stop» failed with {stopped:?}; does the second session know alice's beacon_info (from its sliding sync)? {known:?}");
+        let info = ll_beacon_info(&config, &restart_room).await;
+        assert_eq!(info["live"], false, "restart: the stop did not reach the server, the share is still live: {info}");
+        let before = ll_beacon_count(&config, &restart_room).await;
+        skew.fetch_add(60_000, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        assert_eq!(ll_beacon_count(&config, &restart_room).await, before, "restart: beacons kept arriving after the stop");
+
+        // (2) Second device: the first session keeps sending, the second stops the share; the first must stop sending too.
+        let stopped = stop_unowned(&alice2, &scope(&device_room)).await;
+        assert!(stopped.is_ok(), "second device: «Stop» failed with {stopped:?}");
+        let info = ll_beacon_info(&config, &device_room).await;
+        assert_eq!(info["live"], false, "second device: the stop did not reach the server, the share is still live: {info}");
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await; // alice1 learns of the stop from sync
+        let before = ll_beacon_count(&config, &device_room).await;
+        skew.fetch_add(60_000, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await; // two ticks of the sender
+        assert_eq!(ll_beacon_count(&config, &device_room).await, before, "second device: the first one kept sending beacons after the stop");
+        drop(share);
+        syncing.abort();
+    }).await.expect("live location stop deadline (280 s)"); });
+}
+
+/// «Stop» right after the start (the sync has not delivered the share's `beacon_info` yet) ends the share, and when the room refuses
+/// (the level was raised after the start) the error says so, the sending is already off, and nothing is sent any more.
+// Run: python3 tools/auth_smoke.py --filter disposable_live_location_stop [--server tuwunel]   (on the CT)
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py"]
+fn disposable_live_location_stop_right_after_start_and_when_refused() {
+    use crate::live_location::{ShareDuration, ShareState, start};
+    use crate::operations::OperationError;
+    use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+    let config = fixture();
+    runtime().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(280), async {
+        let skew = Arc::new(AtomicU64::new(0));
+        let clock = { let skew = skew.clone(); move || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + skew.load(Ordering::SeqCst) };
+        let moving = Arc::new(AtomicU64::new(0));
+        let position = { let moving = moving.clone(); move || Some(ll_fix(45.0 + moving.fetch_add(1, Ordering::SeqCst) as f64 * 0.001, 9.0)) };
+        let alice = login(&config, "alice", 96).await.client.clone().unwrap();
+        let bob = login(&config, "bob", 97).await.client.clone().unwrap();
+        let syncing = tokio::spawn({ let alice = alice.clone(); async move { let _ = alice.sync(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await; } });
+        let (quick, refused) = (ll_room(&config, "ll-stop-quick", 0).await, ll_room(&config, "ll-stop-refused", 0).await);
+        for _ in 0..2 { let _ = alice.sync_once(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await; }
+        let room_of = |id: &str| alice.get_room(&matrix_sdk::ruma::RoomId::parse(id).unwrap()).expect("room known");
+
+        // (1) start, stop at once, twice in a row (the second time the local copy is still the first, stopped share)
+        for _ in 0..2 {
+            let share = start(&room_of(&quick), ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("start");
+            let stopped = share.stop().await;
+            assert!(stopped.is_ok(), "stop right after the start failed with {stopped:?}");
+            assert_eq!(share.state(), ShareState::Ended);
+        }
+        assert_eq!(ll_beacon_info(&config, &quick).await["live"], false, "the stop did not reach the server");
+        let before = ll_beacon_count(&config, &quick).await;
+        skew.fetch_add(60_000, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        assert_eq!(ll_beacon_count(&config, &quick).await, before, "beacons after the stop");
+
+        // (2) bob shares, then the room raises the level for beacon_info (alice, the creator, cannot be lowered): the stop is refused,
+        // nothing is sent any more
+        let syncing_bob = tokio::spawn({ let bob = bob.clone(); async move { let _ = bob.sync(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await; } });
+        let room_bob = ll_room_known(&bob, &refused).await.expect("room reaches bob");
+        let share = start(&room_bob, ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("start");
+        let mut levels = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{refused}/state/m.room.power_levels"), serde_json::json!({})).await;
+        levels["events"]["org.matrix.msc3672.beacon_info"] = serde_json::json!(50);
+        levels["events"]["m.beacon_info"] = serde_json::json!(50);
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{refused}/state/m.room.power_levels"), levels).await;
+        ll_until(|| async { room_bob.power_levels().await.is_ok_and(|l| !l.user_can_send_state(room_bob.own_user_id(), matrix_sdk::ruma::events::StateEventType::BeaconInfo)) }).await.expect("levels reach bob");
+        let stopped = share.stop().await;
+        assert_eq!(stopped, Err(OperationError::Forbidden), "a refused stop must say Forbidden");
+        assert_eq!(share.state(), ShareState::Ended, "the sending must be off after a refused stop");
+        let before = ll_beacon_count(&config, &refused).await;
+        skew.fetch_add(60_000, Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        assert_eq!(ll_beacon_count(&config, &refused).await, before, "beacons after a refused stop");
+        drop(share);
+        syncing.abort();
+        syncing_bob.abort();
+    }).await.expect("live location stop deadline (280 s)"); });
+}

@@ -2293,7 +2293,14 @@ impl Session {
             }
             OperationResult::LiveStopped { result, .. } => {
                 self.live.stopping = false;
-                if result.is_ok() { self.live.mine = None; } else { self.room_error = Some(i18n::t("Live location not stopped").into()); }
+                match result {
+                    Ok(()) => self.live.mine = None,
+                    // The engine has stopped sending; «Stop» stays on the bar to end the share in the room again.
+                    Err(e) => {
+                        let cause = i18n::t(if *e == matrix_engine::operations::OperationError::Forbidden { "Not allowed by the server" } else { "Operation failed, try again" });
+                        self.room_error = Some(i18n::t("Live location not stopped: {cause}").replace("{cause}", cause));
+                    }
+                }
                 return Some(true);
             }
             OperationResult::StickerSent { result, .. } => {

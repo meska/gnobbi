@@ -1118,11 +1118,15 @@ impl RoomListWorker {
                                     OperationResult::LiveStarted { scope, result }
                                 }
                                 OperationCommand::LiveStop { scope } => {
-                                    let result = match live_own.remove(scope.room_id.as_str()) {
+                                    let result = match live_own.get(scope.room_id.as_str()) {
+                                        // On failure the share stays (no longer sending) so the next «Stop» retries the room's end.
                                         Some(share) => share.stop().await,
                                         // Not ours in this run (started before a restart): the share is still live on the server.
                                         None => crate::live_location::stop_unowned(&operation_client, &scope).await,
                                     };
+                                    if result.is_ok() {
+                                        live_own.remove(scope.room_id.as_str());
+                                    }
                                     OperationResult::LiveStopped { scope, result }
                                 }
                                 OperationCommand::LiveApp { active } => {

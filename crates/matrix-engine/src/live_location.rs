@@ -1,6 +1,6 @@
 //! Live location (MSC3489), logic only: the SDK's `start_live_location_share` / `send_location_beacon` / `stop_live_location_share`
 //! / `live_locations_observer` wrapped with the rules Gnobbi adds (durations, when to send, pause, who may). No drawing, no user
-//! strings. A position is never written to a log, not even at debug level: this module has no log call on purpose.
+//! strings. A position is never written to a log, not even at debug level: the one log call (a failed stop) carries the error only.
 //!
 //! The rules are pure (`Session`, `beacon_due`, `distance_m`) and take the clock and the position as arguments, so they are tested
 //! without a network; the `sdk` part below only wires them to a room.
@@ -225,11 +225,47 @@ mod sdk {
             self.session.lock().unwrap_or_else(PoisonError::into_inner).set_app(active, background_allowed);
         }
 
-        /// Stops sending and ends the share in the room.
-        pub async fn stop(self) -> Result<(), OperationError> {
+        /// Stops sending at once, then ends the share in the room. The sending stays stopped when the room refuses: the handle is kept
+        /// and `stop` can be called again.
+        pub async fn stop(&self) -> Result<(), OperationError> {
             self.session.lock().unwrap_or_else(PoisonError::into_inner).stop();
             self.task.abort();
-            self.room.stop_live_location_share().await.map(|_| ()).map_err(|_| OperationError::Transport)
+            stop_room(&self.room).await
+        }
+    }
+
+    /// The SDK's stop reads the user's `beacon_info` from the local store, which the sync fills: right after the start it is still
+    /// missing (`NotFound`) or still the previous, stopped share (`NotLive`). Both are retried until the sync delivers it.
+    /// shortcut: polls every 500 ms for `STOP_SYNC_WAIT`, then `NotLive` counts as done (the server most likely says live=false already).
+    const STOP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    pub(crate) async fn stop_room(room: &Room) -> Result<(), OperationError> {
+        let deadline = std::time::Instant::now() + STOP_SYNC_WAIT;
+        loop {
+            match room.stop_live_location_share().await {
+                Ok(_) => return Ok(()),
+                Err(BeaconError::NotFound | BeaconError::NotLive) if std::time::Instant::now() < deadline => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+                Err(BeaconError::NotLive) => return Ok(()),
+                Err(e) => {
+                    tracing::warn!("live location stop failed: {e}");
+                    return Err(stop_error(&e));
+                }
+            }
+        }
+    }
+
+    /// What the user can act on: refused by the room (403), nothing to stop, or a network/server problem to retry.
+    fn stop_error(e: &BeaconError) -> OperationError {
+        let api = match e {
+            BeaconError::Network(h) => h.as_client_api_error(),
+            BeaconError::Other(h) => h.as_client_api_error(),
+            _ => None,
+        };
+        match e {
+            _ if api.is_some_and(|a| a.status_code.as_u16() == 403) => OperationError::Forbidden,
+            BeaconError::NotFound | BeaconError::Redacted => OperationError::NotFound,
+            BeaconError::Stripped => OperationError::Unavailable,
+            _ => OperationError::Transport,
         }
     }
 
@@ -270,7 +306,7 @@ mod sdk {
                             Err(_) => {}
                         },
                         Action::End => {
-                            let _ = room.stop_live_location_share().await;
+                            let _ = stop_room(&room).await;
                             break;
                         }
                     }
@@ -313,7 +349,7 @@ mod sdk {
 
     pub async fn stop_unowned(client: &matrix_sdk::Client, scope: &matrix_domain::RoomScope) -> Result<(), OperationError> {
         let room = room_of(client, scope).ok_or(OperationError::Unavailable)?;
-        room.stop_live_location_share().await.map(|_| ()).map_err(|_| OperationError::Transport)
+        stop_room(&room).await
     }
 
     /// `start` for a command: the room of the scope, the wall clock, and the share kept in `own` under its room.
