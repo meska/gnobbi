@@ -38,7 +38,7 @@ fn disposable_identity_reset_abandoned_or_wrong_password_keeps_the_old_identity(
         let wrong = reset.confirm(Some(crate::verification::DevicePassword::new("not-the-password".into()))).await;
         assert!(matches!(wrong, Err(ResetError::WrongPassword)));
         reset.abandon().await;
-        assert_eq!(ir_state(&client).await, before, "same private and public master as before the start");
+        assert!(ir_state(&client).await == before, "same private and public master as before the start");
         assert!(ir_complete(&client).await);
     });
 }

@@ -156,6 +156,7 @@ impl IdentityReset {
             drop(self.saved.lock().ok().and_then(|mut s| s.take()));
             return new_backup_and_key(&self.client).await;
         }
+        // shortcut: if `server_master` fails after `auth()` we restore without knowing whether the server accepted the reset; upgrade by retrying the read before restoring.
         self.restore().await;
         Err(if cancelled { ResetError::Cancelled } else { done.err().unwrap_or(ResetError::Failed) })
     }
@@ -164,6 +165,7 @@ impl IdentityReset {
 impl Drop for IdentityReset {
     /// The flow was dropped (service closed, a new start) without an outcome: the old secrets go back.
     fn drop(&mut self) {
+        // shortcut: a process killed with the flow open restores nothing (the old secrets live only in RAM, on purpose).
         if let (Some(bundle), Ok(handle)) = (self.saved.get_mut().ok().and_then(Option::take), tokio::runtime::Handle::try_current()) {
             let client = self.client.clone();
             handle.spawn(async move { restore_secrets(&client, bundle).await });
