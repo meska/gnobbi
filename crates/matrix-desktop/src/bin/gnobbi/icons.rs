@@ -201,6 +201,24 @@ pub fn test_context() -> egui::Context {
     ctx
 }
 
+/// Rects of the widgets of `layer` that sense a click or a drag, in creation order; call it inside the pass, after the widgets were added.
+#[cfg(test)]
+pub fn interactive_rects(ctx: &egui::Context, layer: egui::LayerId) -> Vec<egui::Rect> {
+    ctx.viewport(|v| v.this_pass.widgets.layers().filter(|(l, _)| **l == layer).flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() || w.sense.senses_drag()).map(|w| w.rect).collect())
+}
+
+/// Fails when two interactive widgets of `layer` overlap by more than half a point, or one leaves `bounds`.
+#[cfg(test)]
+pub fn assert_no_overlap(ctx: &egui::Context, layer: egui::LayerId, bounds: egui::Rect) {
+    let rects = interactive_rects(ctx, layer);
+    for (i, a) in rects.iter().enumerate() {
+        assert!(bounds.expand(0.5).contains_rect(*a), "widget {i} {a:?} is outside {bounds:?}");
+        for b in &rects[i + 1..] {
+            assert!(a.intersect(*b).width().min(a.intersect(*b).height()) <= 0.5, "{a:?} overlaps {b:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

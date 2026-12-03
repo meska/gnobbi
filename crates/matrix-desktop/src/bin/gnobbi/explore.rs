@@ -110,31 +110,42 @@ impl Explore {
     }
 }
 
-/// Server picker and Rooms/Spaces switch: they wrap to a second line when the row is too narrow, labels are never cut.
-fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> Vec<egui::Rect> {
-    let mut rects = vec![];
+/// Server picker and Rooms/Spaces switch: the picker and the field share a row when they fit, the switch moves down as one block, labels are never cut.
+fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) {
     ui.horizontal_wrapped(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text_w = |ui: &egui::Ui, s: &str| ui.ctx().fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+        let sp = ui.spacing().clone();
         let label = e.shown().to_owned();
-        let combo = egui::ComboBox::from_id_salt("explore-server").selected_text(label).show_ui(ui, |ui| {
+        // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
+        let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
+        let combo = egui::ComboBox::from_id_salt("explore-server").width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
             let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
             ui.selectable_value(&mut e.pick, Pick::Own, own);
             ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
             ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
         });
-        rects.push(combo.response.rect);
         crate::metrics::clickable(combo.response);
         if e.pick == Pick::Other {
-            rects.push(ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(150.)).rect);
+            const FIELD: f32 = 150.;
+            if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x {
+                ui.end_row();
+            }
+            let width = if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x { ui.available_size_before_wrap().x } else { FIELD };
+            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+        }
+        let button_w = |ui: &egui::Ui, s: &str| (text_w(ui, s) + 2. * sp.button_padding.x).max(sp.interact_size.x);
+        if ui.available_size_before_wrap().x < button_w(ui, i18n::t("Rooms")) + button_w(ui, i18n::t("Spaces")) + sp.item_spacing.x {
+            ui.end_row();
         }
         ui.visuals_mut().selection.bg_fill = rgb(t.selection);
         ui.visuals_mut().selection.stroke = egui::Stroke::new(1., rgb(t.text));
         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
         ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
-        rects.push(ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms")).rect);
-        rects.push(ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces")).rect);
+        ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms"));
+        ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
     });
-    rects
 }
 
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
@@ -149,7 +160,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let mut more = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 460.));
-        let field = crate::metrics::search(ui, [ui.available_width(), crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
+        let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
         if std::mem::take(&mut e.fresh) {
             field.request_focus();
         }
@@ -168,7 +179,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
                 egui::ScrollArea::vertical().max_height(380.).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
                     if hits.iter().any(DirectoryRoom::knock) {
-                        ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_width()));
+                        ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_size_before_wrap().x));
                     }
                     for room in hits {
                         let mine = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id);
@@ -225,7 +236,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
 
 /// One directory row, painted like a list row: picture, name, «alias · N membri», topic, and the button. True when the button was used.
 fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &DesignTokens) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_size_before_wrap().x, ROW), Sense::hover());
     if resp.hovered() {
         ui.painter().rect_filled(rect, 10., rgb(t.input));
     }
@@ -316,21 +327,21 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             ui.set_width(w);
-            rects = controls(ui, &mut e, &matrix_desktop::DARK);
+            let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(w, 400.));
+            controls(ui, &mut e, &matrix_desktop::DARK);
             assert!(ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
+            crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
         out.textures_delta.clear();
         assert_eq!(ctx.pixels_per_point(), ppp);
         assert!(rects.len() >= 3);
-        for (i, a) in rects.iter().enumerate() {
-            assert!(a.left() >= 0. && a.right() <= screen.right(), "{width}@{ppp}: widget {i} {a:?} outside the window");
-            for b in &rects[i + 1..] {
-                assert!(!a.intersects(*b), "{width}@{ppp}: {a:?} overlaps {b:?}");
-            }
-        }
+        // Rooms and Spaces always share a row
+        let seg = &rects[rects.len() - 2..];
+        assert_eq!(seg[0].top(), seg[1].top(), "{width}@{ppp}: the switch is split over two rows: {seg:?}");
         // a label is never cut: the button is at least as wide as its text
         let font = egui::TextStyle::Button.resolve(&ctx.global_style());
-        for (r, label) in rects[rects.len() - 2..].iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
+        for (r, label) in seg.iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
             let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
             assert!(text <= r.width(), "{width}@{ppp}: «{label}» {text} > {}", r.width());
         }
@@ -347,16 +358,22 @@ mod tests {
                 }
             }
         }
-        in_every_language();
     }
 
-    // Not a #[test] of its own: the lib's language is one global and the tests run in parallel.
-    fn in_every_language() {
+    #[test]
+    fn the_controls_fit_in_every_language() {
+        // The language is process-wide and the other tests read it: this one runs in a process of its own.
+        if std::env::var_os("GNOBBI_LANG_CHILD").is_none() {
+            let me = std::env::current_exe().unwrap();
+            let out = std::process::Command::new(me).env("GNOBBI_LANG_CHILD", "1").args(["--exact", "explore::tests::the_controls_fit_in_every_language", "--test-threads=1"]).output().unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         let long = "matrix.mecomsrl.example.org";
         for lang in ["it", "de", "fr", "ru", "es", "pl"] {
             i18n::apply(i18n::Preference::Fixed(lang), None);
             // reachable layouts only: the desktop window is never below 436 UI points, a phone never below 300
-            for (width, ppp) in [(436., 1.), (600., 2.), (1280., 1.5), (1280., 2.)] {
+            for (width, ppp) in [(436., 1.), (600., 2.), (1280., 1.), (1280., 1.5), (1280., 2.)] {
                 for pick in [Pick::Own, Pick::Other] {
                     check_controls(width, ppp, pick, long);
                 }
@@ -365,9 +382,7 @@ mod tests {
         i18n::apply(i18n::Preference::Fixed("en"), None);
     }
 
-    // BUG: the server picker is as wide as its text and is not shortened: a 46-character home server is wider than the dialog at the narrowest phone layout (300 points).
     #[test]
-    #[ignore = "bug: picker wider than the dialog with a long home server"]
     fn the_controls_stay_in_the_dialog_with_a_long_home_server() {
         check_controls(300., 1., Pick::Own, "matrix.a-very-long-homeserver-name.example.org");
     }
