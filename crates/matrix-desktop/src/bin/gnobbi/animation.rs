@@ -5,8 +5,11 @@ use eframe::egui;
 use matrix_engine::anim::{Frames, frame_at};
 use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, time::{Duration, Instant}};
 
-/// Decoded frames kept in all; past this the oldest animation not on screen goes (a visible one is never dropped).
+/// Decoded frames kept in all; past this the oldest animation not on screen goes.
 const MAX_BYTES: usize = 96 * 1024 * 1024;
+
+/// Hard cap: past this even a visible one goes (painting it again asks for its frames, so it restarts by itself).
+const HARD_BYTES: usize = 2 * MAX_BYTES;
 
 /// A player stepped within this long is on screen (a playing one repaints at least every frame).
 const VISIBLE_FOR: Duration = Duration::from_secs(2);
@@ -25,6 +28,9 @@ struct State {
     bytes: usize,
     wanted: Option<String>,
     asked: HashSet<String>,
+    /// Keys dropped for memory: painted again, they ask for their frames again.
+    dropped: HashSet<String>,
+    reload: Vec<String>,
 }
 
 thread_local! {
@@ -41,12 +47,15 @@ pub fn insert(key: String, frames: Frames) {
         } else {
             s.order.push_back(key.clone());
         }
+        s.dropped.remove(&key);
         s.asked.remove(&key); // the fetch is over: a later hover may ask again if it gets dropped
         while s.bytes > MAX_BYTES {
             let hidden = s.order.iter().position(|k| k != &key && s.players[k].seen.is_none_or(|t| t.elapsed() > VISIBLE_FOR));
-            let Some(k) = hidden.and_then(|i| s.order.remove(i)) else { break }; // all on screen: bounded by what is visible
+            let oldest = || (s.bytes > HARD_BYTES).then(|| s.order.iter().position(|k| k != &key)).flatten();
+            let Some(k) = hidden.or_else(oldest).and_then(|i| s.order.remove(i)) else { break }; // all on screen and under the hard cap
             if let Some(p) = s.players.remove(&k) {
                 s.bytes -= p.frames.bytes();
+                s.dropped.insert(k);
             }
         }
     });
@@ -79,6 +88,11 @@ pub fn hover(key: &str) {
     });
 }
 
+/// A timeline picture dropped for memory that is on screen again: its event id, for the session to decode once more.
+pub fn take_reload() -> Option<String> {
+    STATE.with_borrow_mut(|s| s.reload.pop())
+}
+
 /// The picture whose frames the session should fetch next.
 pub fn take_wanted() -> Option<String> {
     STATE.with_borrow_mut(|s| s.wanted.take())
@@ -89,11 +103,15 @@ pub fn take_wanted() -> Option<String> {
 pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: bool) -> bool {
     let play = play && !crate::mobile::reduce_motion() && !crate::suspend::is_suspended();
     let next = STATE.with_borrow_mut(|s| {
-        let p = s.players.get_mut(key)?;
+        let Some(p) = s.players.get_mut(key) else {
+            if play && s.dropped.contains(key) && s.asked.insert(key.to_owned()) {
+                s.reload.push(key.to_owned());
+            }
+            return None;
+        };
         if play {
             p.seen = Some(Instant::now());
-        }
-        if !play {
+        } else {
             p.started = Instant::now();
         }
         let (due, wait) = if play { frame_at(&p.frames.delays_ms, p.started.elapsed().as_millis() as u64) } else { (0, 0) };
@@ -145,7 +163,46 @@ mod tests {
 
     /// Still playing, or at least somebody asks for its frames again (either fix is fine).
     fn alive(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle) -> bool {
-        step(ctx, key, tex, true) || take_wanted().as_deref() == Some(key)
+        step(ctx, key, tex, true) || take_reload().as_deref() == Some(key) || take_wanted().as_deref() == Some(key)
+    }
+
+    // REGRESSION (timeline): dropped while off screen for more than 2 s, then back in view: the frames are asked for again.
+    #[test]
+    fn dropped_off_screen_then_back_in_view_asks_again_and_plays() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("a".into(), big());
+        assert!(step(&ctx, "a", &t, true));
+        STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().seen = Some(Instant::now() - VISIBLE_FOR * 2));
+        insert("b".into(), big());
+        insert("c".into(), big());
+        assert!(!step(&ctx, "a", &t, false), "off screen: nothing asked");
+        assert_eq!(take_reload(), None);
+        assert!(!step(&ctx, "a", &t, true), "dropped: no frames yet");
+        assert_eq!(take_reload().as_deref(), Some("a"));
+        assert!(!step(&ctx, "a", &t, true));
+        assert_eq!(take_reload(), None, "asked once while the fetch runs");
+        insert("a".into(), big()); // the session decoded it again
+        assert!(step(&ctx, "a", &t, true));
+        clear();
+    }
+
+    // Hard cap: visible animations never hold more than 2x the cap; the dropped ones ask again.
+    #[test]
+    fn visible_animations_are_bounded_by_the_hard_cap() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        for k in 0..8 {
+            insert(format!("v{k}"), big());
+            assert!(step(&ctx, &format!("v{k}"), &t, true));
+        }
+        let bytes = STATE.with_borrow(|s| s.bytes);
+        assert!(bytes <= HARD_BYTES, "{bytes} bytes held");
+        assert!(!step(&ctx, "v0", &t, true));
+        assert_eq!(take_reload().as_deref(), Some("v0"));
+        clear();
     }
 
     // REGRESSION (animations freeze): the cache drops the oldest animation even while it is on screen, and never reloads it.
@@ -172,6 +229,9 @@ mod tests {
         for k in 0..20 {
             insert(format!("filler{k}"), big()); // keeps pushing the cache over the cap
             assert!(alive(&ctx, "a", &t), "frozen after {k} fillers");
+            STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().started = Instant::now() - Duration::from_millis(25));
+            step(&ctx, "a", &t, true);
+            assert_eq!(STATE.with_borrow(|s| s.players["a"].shown), 1, "frame {k} must have moved on");
         }
         clear();
     }

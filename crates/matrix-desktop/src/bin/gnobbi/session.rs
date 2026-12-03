@@ -1173,6 +1173,11 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id));
+            // An animation dropped from memory that is painted again: the bytes are in the SDK's media cache, decode them once more.
+            if !self.media.loading() && let Some(id) = std::iter::from_fn(crate::animation::take_reload).map(|k| EventId::new(&k)).find(|id| self.pictures.contains_key(id)) {
+                self.media.forget(&id);
+                wanted.insert(0, id);
+            }
             for (id, kind) in files {
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
             }

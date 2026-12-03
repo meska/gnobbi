@@ -235,6 +235,10 @@ impl LiveMedia {
         self.request(scope, event);
         self.loading
     }
+    /// Lets `next_inline` ask for `event` again (its decoded frames were dropped from memory).
+    pub fn forget(&mut self, event: &EventId) {
+        self.settled.remove(event);
+    }
     pub fn event(&self) -> Option<&EventId> {
         self.event.as_ref()
     }
