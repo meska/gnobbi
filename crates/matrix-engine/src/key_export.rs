@@ -59,13 +59,50 @@ pub async fn export_room_keys(
     })
     .await
     .unwrap_or(Err(KeyExportError::Deadline));
-    let _ = fsx::remove_pending(scratch);
+    wipe_remove(scratch);
     result
+}
+
+/// Overwrites then deletes the scratch file, on success, error and timeout alike.
+fn wipe_remove(path: &Path) {
+    if let Ok(len) = std::fs::metadata(path).map(|m| m.len())
+        && let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(path)
+    {
+        let zeros = [0u8; 4096];
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(zeros.len() as u64) as usize;
+            if file.write_all(&zeros[..n]).is_err() {
+                break;
+            }
+            left -= n as u64;
+        }
+        let _ = file.sync_all();
+    }
+    let _ = fsx::remove_pending(path);
+}
+
+/// The descriptor behind Android's save dialog answer `/proc/self/fd/N` (the app cannot reopen a document by path:
+/// EACCES), which `MainActivity.openSave` detached for this one write; taking it over closes it with the file.
+pub fn save_fd(path: &Path) -> Option<std::fs::File> {
+    let fd: i32 = path.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok().filter(|fd| *fd >= 0)?;
+    #[cfg(target_os = "android")]
+    // SAFETY: only that dialog produces such a path, from a descriptor detached for this one write.
+    return Some(std::fs::File::from(unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) }));
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = fd;
+        None
+    }
 }
 
 /// Owner-only mode is set before any byte is written, also on a pre-existing 0644 file.
 fn write_dest(dest: &Path, bytes: &[u8]) -> Result<(), KeyExportError> {
     use std::io::ErrorKind::*;
+    if let Some(mut document) = save_fd(dest) {
+        // The document was opened truncated by the provider: no mode, no set_len, and the path is not ours to delete.
+        return document.write_all(bytes).and_then(|()| document.sync_all()).map_err(|_| KeyExportError::Failed);
+    }
     let mut file = fsx::private_file(std::fs::OpenOptions::new().write(true).create(true))
         .open(dest)
         .map_err(|e| match e.kind() {
@@ -285,6 +322,16 @@ mod tests {
         let r = import_room_keys(&client, &file, "import pass phrase").await.unwrap();
         assert_eq!(r, (1, 1));
         (client, id, key)
+    }
+
+    #[test]
+    fn save_dialog_paths_and_wiped_scratch() {
+        assert!(save_fd(Path::new("/tmp/out.txt")).is_none() && save_fd(Path::new("/proc/self/fd/-1")).is_none());
+        let f = temp("wipe").join("s.pending");
+        std::fs::write(&f, vec![7u8; 10_000]).unwrap();
+        wipe_remove(&f);
+        assert!(!f.exists());
+        wipe_remove(&f); // already gone is fine
     }
 
     #[derive(Clone, Default)]

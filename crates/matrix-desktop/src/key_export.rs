@@ -36,19 +36,6 @@ pub fn key_file_text(key: &str) -> String {
     format!("{}\n{key}\n", crate::i18n::t("Gnobbi recovery key"))
 }
 
-/// Android's save dialog answers `/proc/self/fd/N`: the app cannot reopen a document by path (EACCES), so the descriptor
-/// `MainActivity.openSave` detached for us is taken over (and closed with the file).
-#[cfg(unix)]
-fn save_fd(path: &std::path::Path) -> Option<std::fs::File> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    let fd: i32 = path.to_str()?.strip_prefix("/proc/self/fd/")?.parse().ok().filter(|fd| *fd >= 0)?;
-    // SAFETY: only Android's save dialog produces such a path, from a descriptor detached for this one write.
-    cfg!(target_os = "android").then(|| std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
-}
-
-#[cfg(not(unix))]
-fn save_fd(_: &std::path::Path) -> Option<std::fs::File> { None }
-
 /// Writes the key file readable by the owner only; an existing file is replaced.
 pub fn write_key_file(path: &std::path::Path, key: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -56,7 +43,7 @@ pub fn write_key_file(path: &std::path::Path, key: &str) -> std::io::Result<()> 
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = match save_fd(path) {
+    let mut file = match matrix_engine::key_export::save_fd(path) {
         Some(file) => file,
         None => options.open(path)?,
     };

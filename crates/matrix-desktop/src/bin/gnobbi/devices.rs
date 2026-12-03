@@ -100,8 +100,6 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         });
                     }
                     crate::settings::section(ui, i18n::t("Keys"), t);
-                    // Android: the share sheet takes only the engine's received files, so there is no way out for the file; no button.
-                    if !cfg!(target_os = "android") {
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 110.).max(80.);
                         ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
@@ -109,7 +107,6 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                             crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
                         }
                     });
-                    }
                     export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
                     if let Some(page) = &mut v.keys {
                         // iOS: the temporary file leaves through the share sheet, once; its path means nothing to the user.
@@ -120,7 +117,8 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         page.held = None;
                         if let Some((text, error)) = &page.line {
                             match (error, &f.export_path) {
-                                (false, Some(p)) => ui.label(i18n::t("{text} in {path}").replace("{text}", text).replace("{path}", &p.display().to_string())),
+                                // Android: the path is a descriptor, the document's name is the user's business.
+                                (false, Some(p)) if !cfg!(target_os = "android") => ui.label(i18n::t("{text} in {path}").replace("{text}", text).replace("{path}", &p.display().to_string())),
                                 (true, _) => ui.colored_label(ui.visuals().error_fg_color, text.as_str()),
                                 _ => ui.label(text.as_str()),
                             };
