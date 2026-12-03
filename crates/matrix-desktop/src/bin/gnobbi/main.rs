@@ -3646,6 +3646,28 @@ fn hook_room<'a>(mut visible: impl Iterator<Item = (usize, &'a str)>, wanted: Op
 mod tests {
     use super::*;
 
+    /// Windows taskbar icon: for every choice the 512 px asset is RGBA8 with transparent rounded corners (a white corner shows on the
+    /// taskbar), and `app_icon` hands those pixels to egui untouched (no premultiplication, no opaque background).
+    #[test]
+    fn app_icon_keeps_the_source_alpha_and_transparent_corners() {
+        for choice in matrix_desktop::IconChoice::ALL {
+            let src = image::load_from_memory_with_format(choice.runtime_png(), image::ImageFormat::Png).unwrap();
+            let src = src.as_rgba8().unwrap_or_else(|| panic!("{choice:?}: runtime PNG is not RGBA8 (no alpha channel)"));
+            let icon = app_icon(choice).unwrap();
+            let s = icon.width;
+            assert_eq!((s, icon.height, icon.rgba.len() as u32), (512, 512, 512 * 512 * 4), "{choice:?} size");
+            assert!(icon.rgba == src.as_raw().as_slice(), "{choice:?}: IconData differs from the source pixels");
+            let alpha = |x: u32, y: u32| icon.rgba[((y * s + x) * 4 + 3) as usize];
+            // the four corners and the diagonal outside the arc (the arc leaves ~0.29 * radius of diagonal clear)
+            for k in 0..s / 25 {
+                for (x, y) in [(k, k), (s - 1 - k, k), (k, s - 1 - k), (s - 1 - k, s - 1 - k)] {
+                    assert_eq!(alpha(x, y), 0, "{choice:?}: pixel ({x},{y}) is not transparent");
+                }
+            }
+            assert_eq!(alpha(s / 2, s / 2), 255, "{choice:?}: centre must stay opaque");
+        }
+    }
+
     #[test]
     fn hook_room_picks_only_the_exact_name() {
         let rooms = [(3, "Recipes"), (5, "Weekend trip")];

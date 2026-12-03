@@ -16,6 +16,19 @@ try:
     b = (R / "windows/gnobbi.ico").read_bytes(); n = struct.unpack("<H", b[4:6])[0]
     sizes = sorted((b[6 + 16 * i] or 256) for i in range(n))
     if b[:4] != b"\0\0\1\0" or sizes != [16, 32, 64, 128, 256]: bad.append(f"windows/gnobbi.ico: sizes {sizes}")
+    for i in range(n):  # every entry is a BMP DIB (32 bpp alpha, or 8 bpp + AND mask): corners and diagonal outside the arc transparent
+        w, _, _, _, _, bpp, sz, off = struct.unpack("<BBBBHHII", b[6 + 16 * i:22 + 16 * i]); w = w or 256; d = b[off:off + sz]
+        if d[:4] == b"\x89PNG": bad.append("windows/gnobbi.ico: PNG entry, only BMP entries are checked"); continue
+        else:
+            hdr, bpp = struct.unpack("<I", d[:4])[0], struct.unpack("<H", d[14:16])[0]; used = struct.unpack("<I", d[32:36])[0] or (1 << bpp if bpp <= 8 else 0)
+            px = hdr + 4 * used; row = (w * bpp + 31) // 32 * 4; mask = px + row * w; mrow = (w + 31) // 32 * 4
+            def opaque(x, y, d=d, bpp=bpp, px=px, row=row, mask=mask, mrow=mrow, w=w):
+                y = w - 1 - y  # DIB rows run bottom-up
+                if bpp == 32: return d[px + y * row + x * 4 + 3]
+                return not d[mask + y * mrow + x // 8] >> (7 - x % 8) & 1
+        for k in range(max(2, w // 25)):
+            for x, y in ((k, k), (w - 1 - k, k), (k, w - 1 - k), (w - 1 - k, w - 1 - k)):
+                if opaque(x, y): bad.append(f"windows/gnobbi.ico[{w}px]: pixel ({x},{y}) not transparent"); break
 except OSError: bad.append("windows/gnobbi.ico: missing")
 try:
     b = (R / "macos/Gnobbi.icns").read_bytes()
