@@ -807,6 +807,7 @@ fn prepare_settings(
     let lock = opts.open(&lock_path)?;
     validate_regular(&lock.metadata()?)?;
     lock.try_lock().map_err(std::io::Error::from)?;
+    let _unlock = Unlock(lock);
     reject_non_file(&path)?;
     let read = |path: &std::path::Path| -> std::io::Result<Vec<u8>> {
         reject_non_file(path)?;
@@ -877,6 +878,16 @@ fn prepare_settings(
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// A child forked while the lock is held keeps a copy of the descriptor until its exec, and closing
+/// ours would leave the lock held through that copy: unlock explicitly, whoever else holds the fd.
+struct Unlock(std::fs::File);
+
+impl Drop for Unlock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 fn reject_non_file(path: &std::path::Path) -> std::io::Result<()> {
@@ -1063,5 +1074,40 @@ mod scale_tests {
         flush_writes();
         assert_eq!(Preferences::load(&dirs).list_width, Some(333));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod fork_tests {
+    use super::*;
+
+    /// A child forked while the settings lock is held (stuck before its exec, as in a `Command`
+    /// spawn) must not keep the lock held after the writer is done.
+    #[test]
+    fn a_child_forked_under_the_lock_does_not_keep_it_held() {
+        let root = std::env::temp_dir().join(format!("gnobbi-fork-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let d = AppDirs { config: root.join("cfg"), data: root.join("d"), cache: root.join("c") };
+        let mut pipe = [0; 2];
+        assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+        let mut pid = 0;
+        update_settings(&d, |_| {
+            // SAFETY: the child only closes, reads and exits (async-signal-safe calls).
+            pid = unsafe { libc::fork() };
+            if pid == 0 {
+                let mut byte = 0u8;
+                unsafe { libc::close(pipe[1]) };
+                unsafe { libc::read(pipe[0], (&raw mut byte).cast(), 1) };
+                unsafe { libc::_exit(0) };
+            }
+        })
+        .unwrap();
+        assert!(pid > 0);
+        let second = update_settings(&d, |m| drop(m.insert("probe".into(), json!(1))));
+        // The child lives until here (EOF on the pipe), however slow the first write was.
+        unsafe { libc::close(pipe[0]) };
+        unsafe { libc::close(pipe[1]) };
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+        second.unwrap();
     }
 }

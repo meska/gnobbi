@@ -64,6 +64,13 @@ impl Lock {
     }
 }
 
+/// Unlock before close: a child forked meanwhile would keep the lock held through its copy of the fd.
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Regular file: not a directory, not a symlink/reparse point.
 /// A metadata error other than "not found" (e.g. PermissionDenied) is reported, not hidden.
 pub(super) fn regular(path: &Path) -> Result<bool, String> {
