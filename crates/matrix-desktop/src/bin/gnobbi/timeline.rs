@@ -530,8 +530,6 @@ pub struct Heights {
     first: Option<matrix_domain::ScopedTimelineId>,
     /// The newest message is in (or near) view: what lets a read receipt go out.
     pub at_bottom: bool,
-    /// The previous frame had a message menu open: the first frame without it glues the list back to the end if it was there.
-    menu_was_open: bool,
     /// Distance from the end at the last frame without a menu, and whether it changed while one was open (something arrived or resized under it).
     end_gap: f32,
     menu_changed: bool,
@@ -1249,7 +1247,8 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let page_at_bottom = !hide && prepended > 0 && heights.at_bottom;
     if page_at_bottom {
         // An older page arrived while at the bottom: stay at the bottom (egui would paint this frame at the old offset).
-        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height());
+        // Under a menu the list keeps the distance from the end it had (`at_bottom` has 200 px of slack).
+        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height() - if acts.lift.is_some() { heights.end_gap } else { 0. });
     }
     if hide && let Some((id, offset)) = heights.restore.clone() {
         // Saved position: set the offset from the heights known so far, hidden, and re-set it until the rows stop changing; no event in the room yet -> bottom.
@@ -1281,8 +1280,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let locked = acts.lift.is_some();
     let follow = follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
     heights.len = events.len();
-    let reglue = !locked && heights.menu_was_open && heights.menu_changed;
-    heights.menu_was_open = locked;
+    let reglue = !locked && heights.menu_changed;
     if locked {
         // A requested offset also zeroes the velocity that the drag the menu stopped has just handed over; an older page arriving at the end keeps the end offset computed above.
         if !page_at_bottom { area = area.vertical_scroll_offset(heights.offset); }
