@@ -1156,6 +1156,17 @@ impl Session {
     /// One thumbnail at a time, newest first; a picture that failed stays a text row.
     fn drive_media(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
+        // An animation dropped from memory that is painted again: the bytes are in the SDK's media cache, decode them once more, with the scope of the room (main or a window) that shows it.
+        let mut reload = None;
+        if !self.media.loading() {
+            let rows = |m: &matrix_desktop::DemoHistory| m.events().iter().filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id.clone()), _ => None }).collect::<Vec<_>>();
+            let thread: Vec<EventId> = self.thread.iter().filter_map(|th| th.history.as_ref()).flat_map(|h| h.events()).filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id.clone()), _ => None }).collect();
+            let rooms: Vec<_> = self.draft_scope.iter().map(|s| (s, self.messages.iter().flat_map(rows).chain(thread.iter().cloned()).collect::<Vec<_>>()))
+                .chain(self.windows.iter().map(|(s, w)| (s, w.messages.iter().flat_map(rows).collect()))).collect();
+            reload = std::iter::from_fn(crate::animation::take_reload).map(|k| EventId::new(&k))
+                .find_map(|id| self.pictures.contains_key(&id).then(|| owner_of(&id, rooms.iter().map(|(s, ids)| (*s, ids.iter()))).cloned().map(|s| (s, id))).flatten());
+            if let Some((_, id)) = &reload { self.media.forget(id); }
+        }
         if let (Some(messages), Some(scope)) = (&self.messages, &self.draft_scope) {
             let (policy, net) = self.auto;
             let thread = self.thread.iter().filter_map(|th| th.history.as_ref()).flat_map(|h| h.events()).collect::<Vec<_>>();
@@ -1182,9 +1193,8 @@ impl Session {
                 videos.extend(shared.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
             }
-            // An animation dropped from memory that is painted again (after the grid's splice, so it stays first): the bytes are in the SDK's media cache, decode them once more.
-            if !self.media.loading() && let Some(id) = std::iter::from_fn(crate::animation::take_reload).map(|k| EventId::new(&k)).find(|id| self.pictures.contains_key(id)) {
-                self.media.forget(&id);
+            // After the grid's splice, so it stays first.
+            if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
                 wanted.insert(0, id);
             }
             self.media.mark_videos(videos);
@@ -1207,6 +1217,9 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id));
+            if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
+                wanted.insert(0, id);
+            }
             self.media.mark_videos(videos);
             self.media.next_inline(scope.clone(), wanted);
         }
@@ -1371,7 +1384,7 @@ impl Session {
             // The windows keep the pictures of their rows.
             let kept: std::collections::HashSet<&EventId> = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref()).flat_map(|m| m.events()).filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id), _ => None }).collect();
             self.pictures.retain(|id, _| kept.contains(id));
-            crate::animation::clear();
+            crate::animation::retain(|k| kept.iter().any(|id| id.as_str() == k));
             self.members = None;
             self.members_failed = false;
             (self.members_page, self.member_order_fresh) = (false, false);
@@ -3816,6 +3829,11 @@ struct MediaPick {
     files: Vec<(EventId, matrix_desktop::auto_download::Kind)>,
 }
 
+/// The room (scope) whose rows hold `id`.
+fn owner_of<'a, 'b>(id: &EventId, mut rooms: impl Iterator<Item = (&'a matrix_domain::RoomScope, impl Iterator<Item = &'b EventId>)>) -> Option<&'a matrix_domain::RoomScope> {
+    rooms.find_map(|(scope, mut ids)| ids.any(|i| i == id).then_some(scope))
+}
+
 /// Only rows on screen are fetched for, and only as far as the settings go (a stopped or finished fetch is the button's).
 /// A picture comes when the settings let it, or once the user's button brought it (`fetched`); a video's poster and a sticker always.
 fn pick_media<'a>(
@@ -4056,6 +4074,17 @@ mod leave_tests {
     use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
 
     fn scope(id: &str) -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) } }
+
+    // REGRESSION (secondary windows): a dropped animation is asked for with the scope of the room that shows it.
+    #[test]
+    fn reload_goes_to_the_room_that_shows_the_picture() {
+        let (main, window) = (scope("main"), scope("window"));
+        let (a, b) = (EventId::new("$a"), EventId::new("$b"));
+        let rooms = [(&main, vec![&a]), (&window, vec![&b])];
+        assert_eq!(owner_of(&b, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&window));
+        assert_eq!(owner_of(&a, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&main));
+        assert_eq!(owner_of(&EventId::new("$z"), rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), None);
+    }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
     fn session() -> Session {

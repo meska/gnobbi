@@ -42,7 +42,9 @@ thread_local! {
 pub fn insert(key: String, frames: Frames) {
     STATE.with_borrow_mut(|s| {
         s.bytes += frames.bytes();
-        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: Instant::now(), shown: 0, seen: None }) {
+        // A reloaded one is about to be painted: counts as in view meanwhile, so the others do not ask for the room it takes.
+        let seen = s.dropped.contains_key(&key).then(Instant::now);
+        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: Instant::now(), shown: 0, seen }) {
             s.bytes -= old.frames.bytes();
         } else {
             s.order.push_back(key.clone());
@@ -61,6 +63,11 @@ pub fn insert(key: String, frames: Frames) {
     });
 }
 
+/// Whether the frames of `key` went for memory and are not back yet.
+pub fn is_dropped(key: &str) -> bool {
+    STATE.with_borrow(|s| s.dropped.contains_key(key))
+}
+
 /// Forgets the animation of `key` (a closed editor does not keep up to 64 MiB until the room changes).
 pub fn remove(key: &str) {
     STATE.with_borrow_mut(|s| {
@@ -74,6 +81,19 @@ pub fn remove(key: &str) {
 /// Forgets every animation (a room change drops the pictures too).
 pub fn clear() {
     STATE.with_borrow_mut(|s| *s = State::default());
+}
+
+/// Forgets every animation whose key `keep` refuses (a room change keeps the rows other windows still show).
+pub fn retain(keep: impl Fn(&str) -> bool) {
+    STATE.with_borrow_mut(|s| {
+        s.players.retain(|k, _| keep(k));
+        s.order.retain(|k| keep(k));
+        s.bytes = s.players.values().map(|p| p.frames.bytes()).sum();
+        s.dropped.retain(|k, _| keep(k));
+        s.asked.retain(|k| keep(k));
+        s.reload.retain(|k| keep(k));
+        s.wanted = None;
+    });
 }
 
 /// Sticker tab: the pointer is on `key`; asks once for its frames unless motion is reduced or the picture is still.
@@ -106,7 +126,9 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
         let Some(p) = s.players.get_mut(key) else {
             // Over the hard cap with the pictures in view: stay still (no reload loop) until one leaves the view.
             let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| t.elapsed() <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
-            if play && s.dropped.get(key).is_some_and(|b| seen + b <= HARD_BYTES) && s.asked.insert(key.to_owned()) {
+            // The reloads already asked for take their room too (one frame may ask for several).
+            let asked: usize = s.asked.iter().filter(|k| *k != key).filter_map(|k| s.dropped.get(k)).sum();
+            if play && s.dropped.get(key).is_some_and(|b| seen + asked + b <= HARD_BYTES) && s.asked.insert(key.to_owned()) {
                 s.reload.push(key.to_owned());
             }
             return None;
@@ -319,6 +341,57 @@ mod tests {
         out.textures_delta.clear();
         let d = out.viewport_output.values().next().unwrap().repaint_delay;
         assert!(d > Duration::from_secs(1), "repaint requested while not playing: {d:?}");
+        clear();
+    }
+
+    /// 40 MB in one still frame: the same weight as `big()`, without the copies a frame change costs.
+    fn heavy() -> Frames {
+        Frames { width: 1, height: 1, rgba: vec![vec![0u8; 40_000_000]], delays_ms: vec![20], scaled: false }
+    }
+
+    // REGRESSION (reload chain): a window of `w` 40 MB pictures scrolls one at a time over 12; each scroll costs few reloads.
+    #[test]
+    fn scrolling_over_the_hard_cap_costs_one_or_two_reloads_per_scroll() {
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        for (w, limit) in [(4usize, 1), (5, 1), (6, 2), (8, 2)] {
+            clear();
+            let mut loaded = HashSet::new();
+            let mut worst = 0;
+            for shift in 0..36usize {
+                let vis: Vec<usize> = (0..w).map(|k| (shift + k) % 12).collect();
+                STATE.with_borrow_mut(|s| for (k, p) in s.players.iter_mut() {
+                    if !vis.iter().any(|v| format!("g{v}") == *k) { p.seen = Some(Instant::now() - VISIBLE_FOR * 2); }
+                });
+                let mut reloads = 0;
+                for _ in 0..60 {
+                    for &v in &vis {
+                        let k = format!("g{v}");
+                        if loaded.insert(v) { insert(k.clone(), heavy()); }
+                        step(&ctx, &k, &t, true);
+                    }
+                    if let Some(k) = take_reload() { reloads += 1; insert(k, heavy()); } // the session serves one per frame
+                }
+                worst = worst.max(reloads);
+                assert!(STATE.with_borrow(|s| s.bytes) <= HARD_BYTES);
+            }
+            assert!(worst <= limit, "{w} visible: {worst} reloads in one scroll (limit {limit})");
+        }
+        clear();
+    }
+
+    // REGRESSION (secondary windows): a room change keeps the animations of the rows other windows still show.
+    #[test]
+    fn retain_keeps_only_the_wanted_keys() {
+        clear();
+        insert("keep".into(), two_frames());
+        insert("drop".into(), two_frames());
+        retain(|k| k == "keep");
+        STATE.with_borrow(|s| {
+            assert!(s.players.contains_key("keep") && !s.players.contains_key("drop"));
+            assert_eq!(s.order.len(), 1);
+            assert_eq!(s.bytes, s.players["keep"].frames.bytes());
+        });
         clear();
     }
 

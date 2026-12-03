@@ -753,6 +753,10 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
     let busy = panel.busy;
     let Some(e) = &mut panel.editor else { return };
     if let Some(a) = &e.animated {
+        // Dropped for memory over the hard cap: decoded again from the bytes the editor holds (the session knows no such key).
+        if crate::animation::is_dropped(ANIM_KEY) {
+            e.texture = None;
+        }
         if e.texture.is_none() {
             let Some(frames) = matrix_engine::anim::decode(&a.bytes) else {
                 // Not retried every frame, and «Save» is not left on a broken preview.
