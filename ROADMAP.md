@@ -22,6 +22,19 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Open a chat in its own window on desktop; paste file paths into the composer to attach the files (Linux, macOS).
+- Live location sharing, and sending or receiving a position on an OpenStreetMap map.
+- Typing indicators and online status in direct chats, tied to the read-receipts setting.
+- Chat backgrounds: Gnomes, Woods, Waves or none, in Settings > Appearance.
+- Poll results: see who voted for each option.
+- Sticker packs share by link; a link to a pack adds it; opening a room offers its packs.
+- File cards use icons for open, share, save, show in folder and download.
+- Phone composer redesigned: round attach and mic buttons, emoji button swaps the keyboard for the emoji and sticker panel; recent photos grid in the attach menu.
+- Verify a device with a QR code, using the phone camera on iOS and Android.
+- Room version upgrade, with a link between the old and the new room; join requests for moderators.
+- The spaces rail lists spaces of all accounts when the unified list is on; "Show rooms of all accounts" keeps the merged list when another account is picked.
+- Android: Save as and key export write to a chosen document; the copied recovery key is cleared from the clipboard.
+- Invitation screen shows the sender's picture; the recovery screen appears only when the server has something to recover.
 - Forward messages to other chats, including files and pictures in encrypted rooms.
 - Link previews under messages, with a switch in Settings; encrypted rooms stay off.
 - Report a message or a room, with an optional reason and an option to ignore the user.
@@ -50,4 +63,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-11-30
+Last updated: 2026-12-03
