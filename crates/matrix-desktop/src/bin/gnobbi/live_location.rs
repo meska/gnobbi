@@ -98,12 +98,18 @@ pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &D
     egui::Panel::top("live-location-bubbles").show_separator_line(false).frame(frame).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.;
         for (r, state, own) in rows {
-            if !own {
-                ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
-            }
             let (fix, updated) = r.last.as_ref().map_or((None, String::new()), |(f, at)| (Some(*f), matrix_desktop::time_fmt::clock_time(*at)));
-            let live = Live { state, fix, updated: &updated, own, stopping: sh.stopping };
-            stopped |= bubble(ui, &format!("$live-{}", r.user_id), &live, ui.available_width(), open, t);
+            let live = Live { state, fix, updated: &updated };
+            // The bubble is as wide as the map allows and sits in the middle of the panel, the name above it on the same edge.
+            let (inner, panel) = (ui.available_width(), ui.available_size());
+            ui.vertical_centered(|ui| {
+                ui.allocate_ui(vec2(inner.clamp(120., 300.), panel.y), |ui| {
+                    if !own {
+                        ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
+                    }
+                    bubble(ui, &format!("$live-{}", r.user_id), &live, inner, open, t);
+                });
+            });
         }
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("bubbles-used"), ui.min_rect()));
@@ -189,9 +195,6 @@ pub struct Live<'a> {
     pub fix: Option<Fix>,
     /// Time of the last position, as the timeline writes a time; empty leaves it out.
     pub updated: &'a str,
-    /// The user's own share: it gets «Stop».
-    pub own: bool,
-    pub stopping: bool,
 }
 
 /// The three durations, one row, the chosen one filled.
@@ -345,13 +348,13 @@ fn status(ui: &mut egui::Ui, live: &Live, side: f32, t: &DesignTokens) {
 }
 
 /// The bubble's content. `id` is the event of the share, `inner` the room the bubble allows. While the share runs: the map
-/// on its last position (shown after a tap, as every map), the state line and, on the user's own share, «Stop». Once ended
-/// only the line: no map is asked for a share that is over. True when «Stop» was pressed.
-pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) -> bool {
+/// on its last position (shown after a tap, as every map) and the state line. Once ended only the line: no map is asked for a
+/// share that is over. «Stop» is the bar's alone: the bubbles only show up in the room, under the bar.
+pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) {
     let side = inner.clamp(120., 300.);
     if live.state == State::Ended {
         ui.scope(|ui| status(ui, live, side, t));
-        return false;
+        return;
     }
     let shown = match &live.fix {
         Some(fix) => crate::place::preview(ui, id, fix, inner, open, t),
@@ -367,11 +370,6 @@ pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut O
     if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
         *open = Some(url);
     }
-    if !live.own {
-        return false;
-    }
-    let (rect, _) = ui.allocate_exact_size(vec2(side, crate::metrics::button()), Sense::hover());
-    stop(ui, rect, live.stopping, t)
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=live-location[-paused|-ended]: a made-up room with the bar and bubbles in every state, for
@@ -381,12 +379,12 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     let Some(state) = view.strip_prefix("live-location") else { return };
     let fix = Fix::new(45.4642, 9.19, Some(12.));
-    let live = |state, fix, updated, own, stopping| Live { state, fix, updated, own, stopping };
+    let live = |state, fix, updated| Live { state, fix, updated };
     // The bar, then (outgoing, time, share).
     let (bar, bubbles) = match state {
-        "-paused" => (Some(Banner { state: State::Paused, until: "18:30", stopping: false }), vec![(true, "17:31", live(State::Paused, fix, "17:58", true, false)), (false, "17:40", live(State::Paused, fix, "17:52", false, false))]),
-        "-ended" => (Some(Banner { state: State::Active, until: "", stopping: true }), vec![(false, "16:02", live(State::Ended, None, "", false, false)), (true, "16:10", live(State::Ended, fix, "16:25", true, false)), (true, "17:31", live(State::Active, fix, "18:04", true, true)), (false, "17:40", live(State::Active, None, "", false, false))]),
-        _ => (Some(Banner { state: State::Active, until: "18:30", stopping: false }), vec![(false, "17:40", live(State::Active, fix, "18:03", false, false)), (true, "17:31", live(State::Active, fix, "18:04", true, false))]),
+        "-paused" => (Some(Banner { state: State::Paused, until: "18:30", stopping: false }), vec![(true, "17:31", live(State::Paused, fix, "17:58")), (false, "17:40", live(State::Paused, fix, "17:52"))]),
+        "-ended" => (Some(Banner { state: State::Active, until: "", stopping: true }), vec![(false, "16:02", live(State::Ended, None, "")), (true, "16:10", live(State::Ended, fix, "16:25")), (true, "17:31", live(State::Active, fix, "18:04")), (false, "17:40", live(State::Active, None, ""))]),
+        _ => (Some(Banner { state: State::Active, until: "18:30", stopping: false }), vec![(false, "17:40", live(State::Active, fix, "18:03")), (true, "17:31", live(State::Active, fix, "18:04"))]),
     };
     let (all, safe) = (ctx.viewport_rect(), ctx.content_rect());
     egui::Area::new(egui::Id::unique("live-location-demo")).order(egui::Order::Middle).fixed_pos(all.min).show(ctx, |ui| {
@@ -472,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_answers_on_the_bar_and_the_own_bubble_unless_it_is_stopping_or_over() {
+    fn stop_answers_on_the_bar_unless_it_is_stopping_or_over() {
         for touch in [false, true] {
             crate::mobile::FORCE_TOUCH.set(touch);
             for (state, own, stopping) in [(State::Active, true, false), (State::Paused, true, false), (State::Active, true, true), (State::Active, false, false), (State::Ended, true, false)] {
@@ -481,11 +479,6 @@ mod tests {
                 let row = (0..44).map(|i| pos2(5. + 10. * i as f32, 28.));
                 let bar = taps(row, |ui| banner(ui, &Banner { state, until: "18:30", stopping }, &matrix_desktop::DARK).then_some(()));
                 assert_eq!(!bar.is_empty(), live, "bar, {what}");
-                // No position yet: no map, so no tile is asked for in a test.
-                let down = (0..50).map(|i| pos2(150., 5. + 10. * i as f32));
-                let mut open = None;
-                let bubble = taps(down, |ui| bubble(ui, "$live-test", &Live { state, fix: None, updated: "18:04", own, stopping }, 300., &mut open, &matrix_desktop::DARK).then_some(()));
-                assert_eq!(!bubble.is_empty(), own && live, "bubble, {what}");
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);
@@ -568,6 +561,37 @@ mod tests {
                 let (panel, bubbles) = panel_and_bubbles(&ctx, &sh);
                 assert!(panel >= bubbles && bubbles > 100., "step {i} frame {frame}: panel {panel} bubbles {bubbles}");
             }
+        }
+    }
+
+    /// The room with the user's own share running (made-up point): the labels and bounds of the buttons, from AccessKit.
+    fn buttons(width: f32) -> (Rect, Vec<(String, Rect)>) {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        ctx.enable_accesskit();
+        let mut sh = Shares::new();
+        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000)]);
+        let (mut panel, mut found) = (Rect::NOTHING, Vec::new());
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                room(ui, &sh, &mut None, &matrix_desktop::DARK);
+                panel = ui.ctx().data(|d| d.get_temp::<Rect>(egui::Id::new("bubbles-used"))).unwrap();
+            });
+            out.textures_delta.clear();
+            found = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter(|(_, n)| format!("{:?}", n.role()) == "Button").filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32)))?))).collect();
+        }
+        (panel, found)
+    }
+
+    #[test]
+    fn the_own_share_has_one_stop_and_its_map_sits_in_the_middle_of_the_panel() {
+        for width in [436., 1280.] {
+            let (_, found) = buttons(width);
+            let stops: Vec<_> = found.iter().filter(|(l, _)| l == i18n::t("Stop sharing live location")).collect();
+            assert_eq!(stops.len(), 1, "width {width}: {found:?}");
+            let map = found.iter().find(|(l, _)| l.starts_with(i18n::t("Location"))).map(|(_, r)| *r).expect("the map");
+            assert!(((map.left() - 0.) - (width - map.right())).abs() <= 1., "width {width}: map {map:?}");
         }
     }
 
