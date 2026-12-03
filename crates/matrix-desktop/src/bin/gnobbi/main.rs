@@ -66,6 +66,8 @@ mod poll_votes;
 mod rail;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod nav_opacity_tests;
 mod reactions;
 mod rows;
 mod roomedit;
