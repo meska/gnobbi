@@ -50,7 +50,7 @@ impl Tray {
     pub fn observe(&mut self, keyboard: f32, now: f64) {
         if keyboard <= 0. {
             self.closing = false;
-            if self.search && self.seen { self.search = false; } // the system closed the search keyboard: back to the full panel
+            if self.search && self.seen { self.search = false; self.seen = false; } // the system closed the search keyboard: back to the full panel
         } else {
             self.seen = self.seen || self.search;
             self.opening = false;
@@ -116,6 +116,23 @@ mod tests {
         assert_eq!(slot_for("  \n", false), Slot::Mic);
         assert_eq!(slot_for("hi", false), Slot::Send);
         assert_eq!(slot_for("", true), Slot::Send);
+    }
+
+    #[test]
+    fn search_again_after_the_system_closed_the_search_keyboard() {
+        let mut t = Tray::default();
+        t.observe(336., 0.);
+        t.toggle(336., 0.);
+        t.observe(0., 0.);
+        t.search_focus();
+        t.observe(340., 0.);
+        t.observe(0., 0.); // the system closed the keyboard
+        assert!(t.open() && !t.search());
+        t.search_focus();
+        t.observe(0., 0.); // not up yet
+        assert!(t.search(), "the second tap is waited for like the first");
+        t.observe(340., 0.);
+        assert!(t.open() && t.search() && t.compact());
     }
 
     #[test]

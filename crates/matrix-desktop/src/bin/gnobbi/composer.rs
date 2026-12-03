@@ -1406,6 +1406,18 @@ mod tests {
         for _ in 0..6 { phone_frame(&bar, &mut draft, 0., vec![]); } // the keyboard goes, egui keeps the focus
         assert!(tray(&bar).open() && !tray(&bar).search(), "full panel, search closed");
         assert!(!bar.ctx.memory(|m| m.has_focus(search)), "the field let go of the focus");
+        { // a second tap on the search field behaves like the first: focus kept while the keyboard comes, then the compact panel
+            use eframe::egui::{Event, Modifiers, PointerButton};
+            let field = phone_frame(&bar, &mut draft, 0., vec![]).expect("the search field is drawn in the full panel");
+            let pos = field.center();
+            let b = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            for ev in [vec![Event::PointerMoved(pos)], vec![b(true)], vec![b(false)], vec![]] { phone_frame(&bar, &mut draft, 0., ev); }
+            for _ in 0..4 { phone_frame(&bar, &mut draft, 0., vec![]); }
+            assert!(tray(&bar).search() && bar.ctx.memory(|m| m.has_focus(search)), "keyboard not up yet: search and focus held");
+            for _ in 0..6 { phone_frame(&bar, &mut draft, 340., vec![]); }
+            assert!(tray(&bar).open() && tray(&bar).search() && tray(&bar).compact(), "second search: compact panel, not closed");
+            for _ in 0..6 { phone_frame(&bar, &mut draft, 0., vec![]); }
+        }
         assert!(super::back_phone_panel(&bar.ctx));
         phone_frame(&bar, &mut draft, 0., vec![]);
         assert!(!tray(&bar).open(), "one Back closes the panel");
