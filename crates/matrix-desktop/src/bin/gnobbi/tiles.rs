@@ -125,6 +125,8 @@ pub fn get(ctx: &egui::Context, key: Key) -> Option<egui::TextureHandle> {
     if !valid(key) {
         return None;
     }
+    #[cfg(test)]
+    lock(&ASKED).push(key);
     let start = state(|s| {
         s.tick += 1;
         let tick = s.tick;
@@ -223,6 +225,15 @@ pub fn clear() {
 pub fn credit(ui: &mut egui::Ui, size: f32) -> Option<matrix_desktop::SafeWebUrl> {
     let clicked = ui.link(egui::RichText::new("© OpenStreetMap contributors").size(size)).clicked();
     clicked.then(|| matrix_desktop::SafeWebUrl::parse("https://www.openstreetmap.org/copyright")).flatten()
+}
+
+/// Test hook: every key `get` was asked for (a held download leaves no slot behind).
+#[cfg(test)]
+static ASKED: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn asked(key: Key) -> bool {
+    lock(&ASKED).contains(&key)
 }
 
 /// Test hook: no download starts while held (every slot is taken).

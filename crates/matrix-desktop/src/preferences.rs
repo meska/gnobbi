@@ -421,6 +421,8 @@ pub struct Preferences {
     pub message_preview: bool,
     /// «Anteprime dei link»: on by default, also when the saved value is missing or not a boolean. Encrypted rooms stay off (engine rule).
     pub link_previews: bool,
+    /// Every map bubble loads its tiles by itself (off: after a tap).
+    pub auto_maps: bool,
     /// «Lista unica per tutti gli account»: on by default, also when the saved value is missing or not a boolean.
     pub unified_list: bool,
     /// «Mostra le stanze di tutti gli account»: the list stays the merged one when another account is picked. Off by default (also when missing or not a boolean); only matters while `unified_list` is on.
@@ -470,6 +472,7 @@ impl Default for Preferences {
             list_width: None,
             message_preview: true,
             link_previews: true,
+            auto_maps: false,
             unified_list: true,
             unified_all: false,
             thread_width: None,
@@ -637,6 +640,7 @@ impl Preferences {
             list_width: map.get("list_width").and_then(Value::as_u64).and_then(|w| u32::try_from(w).ok()),
             message_preview: map.get("message_preview").and_then(Value::as_bool).unwrap_or(true),
             link_previews: map.get("link_previews").and_then(Value::as_bool).unwrap_or(true),
+            auto_maps: map.get("auto_maps").and_then(Value::as_bool).unwrap_or(false),
             unified_list: map.get("unified_list").and_then(Value::as_bool).unwrap_or(true),
             unified_all: map.get("unified_all").and_then(Value::as_bool).unwrap_or(false),
             emoji_dock: map.get("emoji_dock").and_then(Value::as_bool).unwrap_or(false),
@@ -718,7 +722,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -965,6 +969,15 @@ mod scale_tests {
         Preferences { text_size: TextSize::Small, density: Density::Comfortable, ..Preferences::default() }.encode(&mut map);
         let p = Preferences::from_map(&map);
         assert_eq!((p.text_size, p.density), (TextSize::Small, Density::Comfortable));
+    }
+
+    #[test]
+    fn auto_maps_round_trips_and_an_older_file_keeps_it_off() {
+        let mut map = serde_json::Map::new();
+        Preferences { auto_maps: true, ..Preferences::default() }.encode(&mut map);
+        assert_eq!(map.get("auto_maps"), Some(&json!(true)));
+        assert!(Preferences::from_map(&map).auto_maps);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).auto_maps);
     }
 
     #[test]

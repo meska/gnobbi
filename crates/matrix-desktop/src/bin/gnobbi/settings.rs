@@ -172,6 +172,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     }
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
+                    changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
                     let push = crate::push_choice::providers();
@@ -282,6 +283,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.text_size = new.text_size;
             saved.density = new.density;
             saved.auto_download = new.auto_download;
+            saved.auto_maps = new.auto_maps;
         }, |_| {});
     }
 }

@@ -846,6 +846,7 @@ impl eframe::App for App {
             session.live_frame(&ctx, ctx.input(|i| i.focused));
             session.reading = (ctx.input(|i| i.focused) && !room_hidden, session.heights.at_bottom, self.prefs.read_receipts);
             session.auto = (self.prefs.auto_download, network::current());
+            place::set_auto(self.prefs.auto_maps);
             // The room is not on screen: nothing is fetched for it.
             if room_hidden { session.heights.on_screen.clear(); }
             if !self.recorded

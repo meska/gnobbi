@@ -179,20 +179,16 @@ fn accuracy_label(metres: f64) -> String {
     i18n::t("±{n} m").replace("{n}", &format!("{}", metres.ceil()))
 }
 
-/// The point on a plain panel: the map tiles belong to the receiving bubble and the desktop dialog, not to a screen that
-/// must work without the network.
+/// The point on the map, always loaded: the position is the user's own and was just asked for. Offline the neutral background stays.
 fn point(ui: &mut egui::Ui, fix: &Fix, t: &matrix_desktop::DesignTokens) {
     let side = ui.available_width().min(crate::dir::fit(ui, 320.));
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
     let label = format!("{}, {}", i18n::t("Location"), fix.body());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 8., crate::list::rgb(t.selected));
-    let grid = egui::Stroke::new(1., crate::list::rgb(t.border));
-    painter.hline(rect.x_range(), rect.center().y, grid);
-    painter.vline(rect.center().x, rect.y_range(), grid);
-    painter.circle_filled(rect.center(), 9., crate::list::rgb(t.accent));
-    painter.circle_stroke(rect.center(), 9., egui::Stroke::new(2., crate::list::rgb(t.on_accent)));
+    crate::place::map(ui, rect, fix, t);
+    if let Some(url) = crate::tiles::credit(ui, 11.) {
+        drop(matrix_desktop::open_url(&url));
+    }
 }
 
 /// The duration the dialog last offered for a live share.
@@ -275,6 +271,20 @@ mod tests {
         finish(Outcome::Unavailable);
         assert!(*lock(&STATE) == State::Done(Outcome::Unavailable));
         *lock(&STATE) = State::Idle;
+    }
+
+    #[test]
+    fn the_phone_dialog_asks_for_the_tile_under_the_point() {
+        // Sydney: its own tile, no other test asks for it. No download in a test: every slot is taken.
+        crate::tiles::hold_downloads(true);
+        let ctx = crate::icons::test_context();
+        let fix = Fix::new(-33.8568, 151.2153, None).unwrap();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 600.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| drop(window(ui.ctx(), State::Done(Outcome::Fix(fix)), false, &matrix_desktop::LIGHT)));
+        out.textures_delta.clear();
+        let (x, y) = crate::place::world_px(&fix);
+        assert!(crate::tiles::asked((15, (x / 256.) as u32, (y / 256.) as u32)), "the dialog never asked for the tile under the point");
+        crate::tiles::hold_downloads(false);
     }
 
     #[test]

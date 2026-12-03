@@ -868,6 +868,7 @@ message	Unpin	Sgancia
 
 # automatic download
 	Automatic download	Download automatico
+	Load maps automatically	Carica mappe automaticamente
 	Mobile network	Rete mobile
 	Wi-Fi	Wi-Fi
 	Never	Mai
