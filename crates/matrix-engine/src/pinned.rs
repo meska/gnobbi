@@ -1,9 +1,9 @@
 //! Pinned messages on top of the SDK: the data is the SDK `PinnedEventsCache` (no copy is kept
-//! here), pin/unpin write `m.room.pinned_events` through `Room::pin_event` / `unpin_event`.
+//! here), pin/unpin write `m.room.pinned_events` (`rewrite`: the list is read from the server first).
 //! The pure part (order, «1/3» cycle, menu entry) is `matrix_domain::pinned`.
 //!
-//! UI use: `PinnedWatch::open` once per open room (needs `client.event_cache().subscribe()` done,
-//! as the app does at start), feed the entries to a `PinnedList`, then `changed().await` in a task for
+//! UI use: `PinnedWatch::open` once per open room (the client's event cache must be on,
+//! as the sync service makes it), feed the entries to a `PinnedList`, then `changed().await` in a task for
 //! live updates; `may_pin` + `matrix_domain::pinned::pin_action` decide the menu entry;
 //! `pin` / `unpin` run it. The jump to `PinnedList::advance()` is the usual jump-to-event.
 use matrix_domain::pinned::PinnedEntry;
@@ -18,17 +18,27 @@ use tokio::sync::broadcast::error::RecvError;
 /// Live view of a room's pinned events.
 pub struct PinnedWatch {
     cache: PinnedEventsCache,
+    room: Room,
+    /// The ids read from the server, used while the room state has no `m.room.pinned_events` yet.
+    server: Vec<OwnedEventId>,
     updates: tokio::sync::broadcast::Receiver<matrix_sdk::event_cache::TimelineVectorDiffs>,
     _handles: Arc<EventCacheDropHandles>,
 }
 
 impl PinnedWatch {
     /// Open the cache for `room_id`; returns the watch and the current pinned events.
-    pub async fn open(client: &Client, room_id: &RoomId) -> Result<(Self, Vec<PinnedEntry>), EventCacheError> {
-        let (cache, _handles) = client.event_cache().pinned_events(room_id).await?;
+    pub async fn open(client: &Client, room: &Room, server: Vec<OwnedEventId>) -> Result<(Self, Vec<PinnedEntry>), EventCacheError> {
+        let (cache, _handles) = client.event_cache().ok_or(EventCacheError::ClientDropped)?.pinned_events(room.room_id()).await?;
         let (events, updates) = cache.subscribe().await?;
-        let entries = entries(&events);
-        Ok((Self { cache, updates, _handles }, entries))
+        let watch = Self { cache, room: room.clone(), server, updates, _handles };
+        let entries = entries(&events, &watch.ids());
+        Ok((watch, entries))
+    }
+
+    /// The pinned ids: the room state's, or the server's while the state is not known yet. The cache also holds the events
+    /// related to a pin (reactions, edits): only these ids are entries.
+    pub fn ids(&self) -> Vec<OwnedEventId> {
+        self.room.pinned_event_ids().unwrap_or_else(|| self.server.clone())
     }
 
     /// Waits for the cache to change and returns the full current list (feed it to
@@ -41,29 +51,45 @@ impl PinnedWatch {
         // The diff is only a trigger: re-reading the SDK snapshot keeps the SDK the single source.
         let (events, rx) = self.cache.subscribe().await.ok()?;
         self.updates = rx;
-        Some(entries(&events))
+        Some(entries(&events, &self.ids()))
     }
 }
 
-fn entries(events: &[matrix_sdk::deserialized_responses::TimelineEvent]) -> Vec<PinnedEntry> {
-    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T, room::message::MessageType as K};
+fn entries(events: &[matrix_sdk::deserialized_responses::TimelineEvent], ids: &[OwnedEventId]) -> Vec<PinnedEntry> {
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T, room::message::{MessageType as K, Relation}};
+    use matrix_domain::pinned::PinKind;
+    let say = |entry: &mut PinnedEntry, k: &K| {
+        entry.text = match k {
+            K::Image(c) => c.caption().unwrap_or_default().to_owned(),
+            K::File(c) => c.filename().to_owned(),
+            other => other.body().to_owned(),
+        };
+        entry.kind = match k { K::Image(_) => PinKind::Image, K::File(_) => PinKind::File, _ => PinKind::Text };
+    };
+    // The latest edit that the cache holds (it carries the pin's edits with it); only the sender's own count.
+    let mut edits = std::collections::HashMap::new();
+    for e in events {
+        if let Ok(T::MessageLike(M::RoomMessage(m))) = e.raw().deserialize() && let Some(m) = m.as_original() && let Some(Relation::Replacement(r)) = &m.content.relates_to {
+            let at = (m.origin_server_ts, r.new_content.msgtype.clone());
+            edits.entry((r.event_id.clone(), m.sender.clone())).and_modify(|old: &mut (_, _)| if at.0 > old.0 { *old = at.clone() }).or_insert(at);
+        }
+    }
     events
         .iter()
+        .filter(|e| e.event_id().is_some_and(|id| ids.iter().any(|i| i.as_str() == id.as_str())))
         .filter_map(|e| {
-            let mut entry = PinnedEntry { event_id: e.event_id()?.to_string(), ts: e.timestamp().map_or(0, |t| t.get().into()), ..Default::default() };
-            // shortcut: the original content (an edit shows after the next sync of the cache); an encrypted event pins without text.
-            if let Ok(T::MessageLike(M::RoomMessage(m))) = e.raw().deserialize() && let Some(m) = m.as_original() {
-                entry.sender = m.sender.to_string();
-                entry.text = match &m.content.msgtype {
-                    K::Image(c) => c.caption().unwrap_or_default().to_owned(),
-                    K::File(c) => c.filename().to_owned(),
-                    other => other.body().to_owned(),
-                };
-                entry.kind = match &m.content.msgtype {
-                    K::Image(_) => matrix_domain::pinned::PinKind::Image,
-                    K::File(_) => matrix_domain::pinned::PinKind::File,
-                    _ => matrix_domain::pinned::PinKind::Text,
-                };
+            let id = e.event_id()?;
+            let mut entry = PinnedEntry { event_id: id.to_string(), ts: e.timestamp().map_or(0, |t| t.get().into()), ..Default::default() };
+            // An encrypted event pins without text.
+            if let Ok(T::MessageLike(M::RoomMessage(m))) = e.raw().deserialize() {
+                entry.sender = m.sender().to_string();
+                match m.as_original() {
+                    Some(m) => match edits.get(&(id.to_owned(), m.sender.clone())) {
+                        Some((_, k)) => say(&mut entry, k),
+                        None => say(&mut entry, &m.content.msgtype),
+                    },
+                    None => entry.kind = PinKind::Deleted,
+                }
             }
             Some(entry)
         })
@@ -105,16 +131,17 @@ pub async fn unsubscribe(slot: &RoomListSlot) {
 
 /// The pins as the server has them (`/state`, then each event): the first answer, before the sync service is up and the room's
 /// subscription has brought the state to the SDK cache (tens of seconds after the start, the bar would stay empty meanwhile).
-async fn from_server(room: &Room) -> Vec<PinnedEntry> {
+async fn from_server(room: &Room) -> (Vec<OwnedEventId>, Vec<PinnedEntry>) {
     use futures_util::StreamExt;
-    let Ok(Some(ids)) = room.load_pinned_events().await else { return Vec::new() };
+    let Ok(Some(ids)) = room.load_pinned_events().await else { return Default::default() };
     // shortcut: the SDK's own limit is 100 pins and 10 requests at once; the cache replaces this list as soon as it has the state.
-    let events: Vec<_> = futures_util::stream::iter(ids.into_iter().rev().take(100).map(|id| async move { room.load_or_fetch_event(&id, None).await.ok() }))
+    let events: Vec<_> = futures_util::stream::iter(ids.iter().rev().take(100).cloned().map(|id| async move { room.load_or_fetch_event(&id, None).await.ok() }))
         .buffer_unordered(10)
         .filter_map(std::future::ready)
         .collect()
         .await;
-    entries(&events)
+    let entries = entries(&events, &ids);
+    (ids, entries)
 }
 
 /// Follows the pinned events of `scope` and sends the list (with the pin right) once and after every change,
@@ -122,20 +149,24 @@ async fn from_server(room: &Room) -> Vec<PinnedEntry> {
 pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_domain::RoomScope, out: tokio::sync::mpsc::UnboundedSender<crate::operations::OperationResult>, mut rooms: RoomListSlot) -> Following {
     Following(tokio::spawn(async move {
         let Some(room) = (scope.account_id == account).then(|| RoomId::parse(scope.room_id.as_str()).ok()).flatten().and_then(|id| client.get_room(&id)) else { return };
-        let seed = from_server(&room).await;
-        let seeded = !seed.is_empty();
-        if seeded && out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries: seed, may_pin: may_pin(&client, &room).await }).is_err() {
+        // The room subscription (it waits for the sync service) runs alongside the server's list, not after it.
+        // Only a subscribed room carries `m.room.pinned_events` in its sliding-sync required state; the call replaces the previous subscription.
+        let room_id = room.room_id().to_owned();
+        let subscribe = tokio::spawn(async move {
+            let service = rooms.wait_for(Option::is_some).await.ok()?.clone()?;
+            service.set_room_subscriptions(&[&room_id]).await;
+            Some(())
+        });
+        let (server, seed) = from_server(&room).await;
+        if !seed.is_empty() && out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries: seed, may_pin: may_pin(&client, &room).await }).is_err() {
             return;
         }
-        // Only a subscribed room carries `m.room.pinned_events` in its sliding-sync required state; the call replaces the previous subscription.
-        let Ok(service) = rooms.wait_for(Option::is_some).await.map(|s| s.clone()) else { return };
-        if let Some(service) = service {
-            service.set_room_subscriptions(&[room.room_id()]).await;
-        }
-        let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, room.room_id()).await else { return };
+        if !matches!(subscribe.await, Ok(Some(()))) { return }
+        let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, &room, server).await else { return };
         loop {
-            // An empty cache whose room has not had the state yet is «not known», not «nothing pinned»: it must not wipe the server's list.
-            if !(seeded && entries.is_empty() && room.pinned_event_ids().is_none()) {
+            // Pins that are known (state or server) but whose events the cache has not loaded yet (it answers empty while it reloads from the network)
+            // are «not there yet», not «nothing pinned»: an empty list would wipe the bar until the reload ends.
+            if !(entries.is_empty() && !watch.ids().is_empty()) {
                 let may_pin = may_pin(&client, &room).await;
                 if out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries, may_pin }).is_err() {
                     return;
@@ -205,6 +236,35 @@ mod tests {
             c.events.insert(TimelineEventType::RoomPinnedEvents, Int::from(n));
         }
         RoomPowerLevels::new(c.into(), &rules, [])
+    }
+
+    fn event(id: &str, ts: u64, sender: &str, content: serde_json::Value, kind: &str) -> matrix_sdk::deserialized_responses::TimelineEvent {
+        let raw = serde_json::json!({"event_id": id, "origin_server_ts": ts, "sender": sender, "type": kind, "content": content});
+        matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(matrix_sdk::ruma::serde::Raw::new(&raw).unwrap().cast_unchecked())
+    }
+
+    #[test]
+    fn only_the_pinned_ids_are_entries_and_the_latest_edit_is_the_text() {
+        let msg = |b: &str| serde_json::json!({"msgtype": "m.text", "body": b});
+        let edit = |id: &str, ts, by: &str, b: &str| event(id, ts, by, serde_json::json!({"msgtype": "m.text", "body": format!("* {b}"), "m.new_content": msg(b), "m.relates_to": {"rel_type": "m.replace", "event_id": "$p"}}), "m.room.message");
+        let events = [
+            event("$p", 1, "@a:x", msg("orig"), "m.room.message"),
+            event("$r", 2, "@b:x", serde_json::json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$p", "key": "👍"}}), "m.reaction"),
+            edit("$e1", 3, "@a:x", "uno"),
+            edit("$e2", 4, "@a:x", "due"),
+            edit("$e3", 5, "@b:x", "intruso"), // not the sender's: ignored
+            event("$q", 0, "@a:x", msg("other"), "m.room.message"),
+        ];
+        let ids = [EventId::parse("$p").unwrap()];
+        let got = entries(&events, &ids);
+        assert_eq!(got.iter().map(|e| (e.event_id.as_str(), e.sender.as_str(), e.text.as_str())).collect::<Vec<_>>(), [("$p", "@a:x", "due")]);
+        assert!(entries(&events, &[]).is_empty());
+        let gone = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(matrix_sdk::ruma::serde::Raw::new(&serde_json::json!({
+            "event_id": "$d", "origin_server_ts": 1, "sender": "@a:x", "type": "m.room.message", "content": {},
+            "unsigned": {"redacted_because": {"type": "m.room.redaction", "event_id": "$z", "sender": "@a:x", "origin_server_ts": 2, "content": {}}},
+        })).unwrap().cast_unchecked());
+        let ids = [EventId::parse("$d").unwrap()];
+        assert_eq!(entries(&[gone], &ids).iter().map(|e| (e.sender.as_str(), e.kind)).collect::<Vec<_>>(), [("@a:x", matrix_domain::pinned::PinKind::Deleted)]);
     }
 
     #[test]

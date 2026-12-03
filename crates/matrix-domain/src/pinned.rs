@@ -20,6 +20,8 @@ pub enum PinKind {
     Text,
     Image,
     File,
+    /// Redacted: there is no content, only the sender.
+    Deleted,
 }
 
 /// The pinned events of a room, newest first, plus the one the banner currently shows.
@@ -34,10 +36,15 @@ impl PinnedList {
     /// The current position follows its event; if that event is gone it falls back to the first.
     pub fn set(&mut self, entries: impl IntoIterator<Item = PinnedEntry>) {
         let shown = self.current_event().map(str::to_owned);
+        let newest = self.entries.first().map(|e| e.ts);
         self.entries = entries.into_iter().collect();
         self.entries.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| a.event_id.cmp(&b.event_id)));
         self.entries.dedup_by(|a, b| a.event_id == b.event_id);
         self.current = shown.and_then(|id| self.entries.iter().position(|e| e.event_id == id)).unwrap_or(0);
+        // The bar shows the latest pin: one newer than all the previous ones takes it over (the first list has no previous ones).
+        if newest.is_some_and(|old| self.entries.first().is_some_and(|f| f.ts > old)) {
+            self.current = 0;
+        }
     }
 
     /// Newest first.
@@ -153,8 +160,10 @@ mod tests {
     fn live_update_keeps_position_on_same_event_or_resets() {
         let mut l = list(&[("$a", 1), ("$b", 2), ("$c", 3)]);
         l.advance(); // on $b
-        l.set([e("$a", 1), e("$b", 2), e("$c", 3), e("$d", 4)]);
-        assert_eq!((l.current_event(), l.position()), (Some("$b"), Some((3, 4))));
+        l.set([e("$a", 1), e("$b", 2), e("$c", 3), e("$d", 0)]); // an older one joins: stays
+        assert_eq!((l.current_event(), l.position()), (Some("$b"), Some((2, 4))));
+        l.set([e("$a", 1), e("$b", 2), e("$c", 3), e("$d", 0), e("$n", 4)]); // newer than all: the bar moves to it
+        assert_eq!((l.current_event(), l.position()), (Some("$n"), Some((1, 5))));
         l.set([e("$a", 1), e("$c", 3)]); // $b unpinned
         assert_eq!(l.position(), Some((1, 2)));
         l.set([]);

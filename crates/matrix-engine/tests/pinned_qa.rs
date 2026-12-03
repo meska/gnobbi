@@ -13,7 +13,7 @@ use matrix_engine::{
         ruma::{
             OwnedEventId, OwnedRoomId, assign,
             api::client::room::create_room::v3::{CreationContent, Request as CreateRoomRequest, RoomPreset},
-            events::room::message::RoomMessageEventContent,
+            events::{reaction::ReactionEventContent, relation::Annotation, room::message::{ReplacementMetadata, RoomMessageEventContent}},
             serde::Raw,
         },
         sliding_sync::VersionBuilder,
@@ -49,12 +49,11 @@ async fn client(config: &serde_json::Value, who: &str) -> Client {
         .homeserver_url(config["url"].as_str().unwrap())
         .add_root_certificates(vec![ca])
         .request_config(matrix_engine::sdk::config::RequestConfig::new().timeout(Duration::from_secs(180)))
-        .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
+        .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
         .sqlite_store(&store, Some("synthetic-passphrase-pinned-1"))
         .build()
         .await
         .unwrap();
-    c.event_cache().subscribe().unwrap();
     c.matrix_auth().login_username(config[format!("{who}_mxid")].as_str().unwrap(), config[format!("{who}_password")].as_str().unwrap()).send().await.unwrap();
     c
 }
@@ -169,6 +168,20 @@ fn pinned_scenarios() {
         report(&mut failed, "s3.bob-list-empties-after-unpin", none.is_some(), format!("{:?}", none.map(|(l, _)| l.count())));
         let again = set(&a, &ev[1], false).await;
         report(&mut failed, "s3.unpin-twice-is-success", again.is_ok(), format!("{again:?}"));
+
+        // 7. B1: what is linked to a pin (bob's reaction, alice's edit) is not a pin: bob keeps seeing one entry, always with its sender.
+        set(&a, &ev[0], true).await.unwrap();
+        next_pinned(&mut rx, 30, |l| l.count() == 1).await;
+        for _ in 0..4 { if rb.send(ReactionEventContent::new(Annotation::new(ev[0].clone(), "👍".into()))).await.is_ok() { break; } }
+        for _ in 0..4 { if ra.send(RoomMessageEventContent::text_plain("* messaggio 1 modificato").make_replacement(ReplacementMetadata::new(ev[0].clone(), None))).await.is_ok() { break; } }
+        let end = Instant::now() + Duration::from_secs(25);
+        let mut seen = Vec::new();
+        while let Ok(Some(r)) = tokio::time::timeout(end.saturating_duration_since(Instant::now()), rx.recv()).await {
+            if let OperationResult::Pinned { entries, .. } = r {
+                seen.push(entries.iter().map(|e| (e.event_id == ev[0].as_str(), e.sender.clone(), e.text.clone())).collect::<Vec<_>>());
+            }
+        }
+        report(&mut failed, "b1.reaction-and-edit-are-not-pins", !seen.is_empty() && seen.iter().all(|l| l.len() == 1 && l[0].0 && l[0].1.starts_with("@alice:")), format!("{seen:?}"));
     });
     assert!(failed.is_empty(), "failed: {failed:?}");
 }

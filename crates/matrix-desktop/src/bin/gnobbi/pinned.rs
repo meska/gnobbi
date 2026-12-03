@@ -26,6 +26,7 @@ pub enum Kind {
     /// With its small picture when the caller has one.
     Image(Option<egui::TextureId>),
     File,
+    Deleted,
 }
 
 pub struct Pin {
@@ -65,6 +66,7 @@ fn words(pin: &Pin) -> &str {
         (true, Kind::Image(_)) => i18n::t("Photo"),
         (true, Kind::File) => i18n::t("File"),
         (true, Kind::Text) => "",
+        (true, Kind::Deleted) => i18n::t("Message deleted"),
     }
 }
 
@@ -281,6 +283,7 @@ fn pins_of(list: &matrix_domain::pinned::PinnedList, known: &[&matrix_engine::hi
                 matrix_domain::pinned::PinKind::Text => Kind::Text,
                 matrix_domain::pinned::PinKind::Image => Kind::Image(None),
                 matrix_domain::pinned::PinKind::File => Kind::File,
+                matrix_domain::pinned::PinKind::Deleted => Kind::Deleted,
             },
             time: matrix_desktop::time_fmt::day_or_time(e.ts),
         }
