@@ -844,3 +844,17 @@ fn live_refresh_publishes_a_row_whose_reactions_changed_with_the_same_body() {
         assert_eq!(rows[0].reactions, like(count));
     }
 }
+
+/// A link's jump asks for an older page at once, which cancels the open request: the full list that followed the saved page
+/// (and the newest messages it carried) is dropped, so the newest rows must be read again.
+#[test]
+fn an_older_page_asked_before_the_full_open_list_arrives_still_reads_the_newest_rows() {
+    let mut view = HistorySession::new();
+    let first = view.select(Some(scope("!alpha:test"))).unwrap();
+    view.apply(page(&first, &["$saved"], Some("$saved")));
+    let older = view.load_older().unwrap();
+    assert!(view.apply(page(&first, &["$saved", "$tail"], Some("$saved"))).is_none(), "the cancelled list is dropped");
+    view.apply(page(&older, &["$older"], None));
+    let newest = view.refresh().expect("the rows after the saved ones are read again");
+    assert!(newest.before.is_none() && view.is_live(&newest.tag));
+}

@@ -52,6 +52,8 @@ pub struct HistorySession {
     live_views: ViewRequests,
     live_pending: bool,
     dirty: bool,
+    /// The open's first page has not come yet: it may have been the saved one, with the full list cancelled behind it.
+    fresh: bool,
     /// One more refresh due at this time: the SDK updates a thread root's summary after the reply row.
     settle: Option<std::time::Instant>,
     live_failed: bool,
@@ -83,6 +85,7 @@ impl HistorySession {
             live_views: ViewRequests::new(),
             live_pending: false,
             dirty: false,
+            fresh: false,
             settle: None,
             live_failed: false,
             failed_row: None,
@@ -102,6 +105,7 @@ impl HistorySession {
         self.live_views.cancel();
         self.live_pending = false;
         self.dirty = false;
+        self.fresh = scope.is_some();
         self.live_failed = false;
         self.failed_row = None;
         self.live_before = None;
@@ -129,6 +133,8 @@ impl HistorySession {
         }
         match result.page {
             Ok(page) if self.views.accepts(&page.tag) => {
+                // An older page asked right after the saved one (a jump) cancels the full list behind it: read the newest rows once.
+                self.dirty |= std::mem::take(&mut self.fresh);
                 // An empty projection has no cursor even when the SDK has not reached the start.
                 self.confirmed_start = page.next.is_none() && !page.events.is_empty();
                 // An older page lists none: only the room's opening can carry some (a message left in the queue).
