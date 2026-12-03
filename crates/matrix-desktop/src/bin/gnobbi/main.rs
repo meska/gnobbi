@@ -212,6 +212,8 @@ struct App {
     startup: Option<std::collections::VecDeque<std::path::PathBuf>>,
     startup_notice: Option<String>,
     account_notice: Option<String>,
+    /// «Link timed out»: drawn in every state, gone after 6 s (a stale line must not wait for a room to open).
+    link_notice: Option<std::time::Instant>,
     reopening: Option<(Option<matrix_engine::WorkerControl>, bool)>,
     remembered_root: Option<std::path::PathBuf>,
     signing_in_again: bool,
@@ -267,7 +269,7 @@ impl App {
         }
         App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
-            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
+            auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
 
     /// Brings parked account `i` on screen; the shown one takes its place in the list.
@@ -915,6 +917,12 @@ impl eframe::App for App {
         }
         // Windows not drawn this frame (recovery, sign-in) read nothing: `chat_windows` writes the flags back when it draws.
         for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) { s.windows_unseen(); }
+        if let Some(at) = self.link_notice {
+            if at.elapsed() >= std::time::Duration::from_secs(6) { self.link_notice = None; } else {
+                egui::Panel::top("link-timed-out-notice").frame(bar(&t)).show(ui, |ui| { ui.add(egui::Label::new(i18n::t("Link timed out")).wrap()); });
+                ctx.request_repaint_after(std::time::Duration::from_secs(6).saturating_sub(at.elapsed()));
+            }
+        }
         if self.open_failed() {
             self.account_recovery(ui, &t);
         } else if self.session.as_ref().is_some_and(|s| s.account.is_some() && !s.recovering()) {
@@ -1049,7 +1057,7 @@ impl App {
         if !self.session.as_ref().is_some_and(|s| s.account.is_some()) {
             if timed_out {
                 self.pending_link = None;
-                self.account_notice = Some(i18n::t("Link timed out").to_owned());
+                self.link_notice = Some(std::time::Instant::now());
             }
             return;
         }
@@ -1074,10 +1082,8 @@ impl App {
                     }
                     // The form resolves the alias itself and says so when it cannot.
                     link_route::Route::None => {
-                        if let Some(s) = &mut self.session {
-                            s.new_open = true;
-                            if gave_up { s.notice = Some(i18n::t("Link timed out").to_owned()); }
-                        }
+                        if let Some(s) = &mut self.session { s.new_open = true; }
+                        if gave_up { self.link_notice = Some(std::time::Instant::now()); }
                         self.new_form.prefill_join(target);
                     }
                 }
@@ -3688,6 +3694,48 @@ mod tests {
         for shown in ["Recipes", "Weekend trip", "Write a message"] { assert!(on_screen(shown), "«{shown}» is not on screen: {texts:?}"); }
         for gone in ["Loading messages…", "Account unavailable"] { assert!(!on_screen(gone), "«{gone}» is on screen: {texts:?}"); }
         assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
+    }
+
+    /// Link not found after 60 s, account shown with no list yet and no room open: the line is painted in that very frame (not left for the next room), and goes after 6 s.
+    #[test]
+    fn link_timed_out_line_is_painted_without_an_open_room() {
+        use eframe::App as _;
+        use matrix_domain::AccountId;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        session.account = Some(AccountId::new(1));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let old = std::time::Instant::now() - std::time::Duration::from_secs(61);
+        app.pending_link = Some((matrix_domain::MatrixLink::Room { target: "#gone:t.invalid".into(), via: vec![], event: None }, old));
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        let mut texts = |app: &mut App| {
+            fn walk(shape: &egui::epaint::Shape, into: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                    _ => {}
+                }
+            }
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| { if let Some(s) = &mut app.session { s.sync = None; } app.open_pending_link(); app.ui(ui, &mut frame); }); // sync None: a failed test session would count as loaded
+            out.textures_delta.clear();
+            let mut v = Vec::new();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+            v
+        };
+        let shown = texts(&mut app);
+        assert!(app.session.as_ref().is_some_and(|s| s.new_open && s.messages.is_none()));
+        assert!(shown.iter().any(|t| t == i18n::t("Link timed out")), "line missing: {shown:?}");
+        app.link_notice = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
+        let later = texts(&mut app);
+        assert!(!later.iter().any(|t| t == i18n::t("Link timed out")), "line stays: {later:?}");
     }
 
     /// Rectangles (text, buttons, frames) the «Account unavailable» screen paints at `width`, except the full-window background.
