@@ -31,6 +31,8 @@ pub async fn export_room_keys(
     dest: &Path,
     passphrase: &str,
 ) -> Result<usize, KeyExportError> {
+    // Taken first: every exit before the write (or the deadline dropping this future) closes the document's descriptor.
+    let mut document = save_fd(dest);
     let result = tokio::time::timeout(Duration::from_secs(120), async {
         fsx::remove_pending(scratch).map_err(|_| KeyExportError::Failed)?;
         fsx::private_file(std::fs::OpenOptions::new().write(true).create_new(true))
@@ -54,7 +56,7 @@ pub async fn export_room_keys(
         if count == 0 {
             return Err(KeyExportError::NoKeys);
         }
-        write_dest(dest, &bytes)?;
+        write_to(document.take(), dest, &bytes)?;
         Ok(count)
     })
     .await
@@ -98,8 +100,12 @@ pub fn save_fd(path: &Path) -> Option<std::fs::File> {
 
 /// Owner-only mode is set before any byte is written, also on a pre-existing 0644 file.
 fn write_dest(dest: &Path, bytes: &[u8]) -> Result<(), KeyExportError> {
+    write_to(save_fd(dest), dest, bytes)
+}
+
+fn write_to(document: Option<std::fs::File>, dest: &Path, bytes: &[u8]) -> Result<(), KeyExportError> {
     use std::io::ErrorKind::*;
-    if let Some(mut document) = save_fd(dest) {
+    if let Some(mut document) = document {
         // The document was opened truncated by the provider: no mode, no set_len, and the path is not ours to delete.
         return document.write_all(bytes).and_then(|()| document.sync_all()).map_err(|_| KeyExportError::Failed);
     }
@@ -158,8 +164,11 @@ pub(crate) async fn run_export(
     passphrase: &str,
     phrase: Option<&str>,
 ) -> Result<usize, KeyExportError> {
-    check_phrase_async(account_dir, account_id, phrase).await?;
-    let dir = account_dir.ok_or(KeyExportError::Failed)?;
+    let checked = check_phrase_async(account_dir, account_id, phrase).await;
+    let Some(dir) = account_dir.filter(|_| checked.is_ok()) else {
+        drop(save_fd(dest)); // nothing will write: close the document's descriptor
+        return Err(checked.err().unwrap_or(KeyExportError::Failed));
+    };
     export_room_keys(client, &dir.join("key-export.pending"), dest, passphrase).await
 }
 

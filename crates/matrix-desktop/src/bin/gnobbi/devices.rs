@@ -104,7 +104,13 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         let width = (ui.available_width() - 110.).max(80.);
                         ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
                         if ui.button(i18n::t("Export keys")).clicked() && !f.export_pass.is_empty() {
-                            crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
+                            // The password is judged before the dialog: a refused one must not leave an empty document behind.
+                            let pass = zeroize::Zeroizing::new(f.export_pass.clone());
+                            if matrix_desktop::key_export::check_password(&pass, &pass).is_ok() {
+                                crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
+                            } else {
+                                start_export(v, std::path::PathBuf::new(), &pass);
+                            }
                         }
                     });
                     export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
@@ -263,8 +269,8 @@ pub fn start_export(v: &mut DeviceVerification, path: std::path::PathBuf, pass: 
         page.line = Some((error.text().into(), true));
     }
     v.keys = Some(page);
-    if check.is_ok() {
-        v.export_keys(path, pass, None);
+    if check.is_err() || !v.export_keys(path.clone(), pass, None) {
+        drop(matrix_engine::key_export::save_fd(&path)); // nothing will write: close the document's descriptor
     }
 }
 

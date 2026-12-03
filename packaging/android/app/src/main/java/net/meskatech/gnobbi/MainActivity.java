@@ -47,7 +47,17 @@ public class MainActivity extends NativeActivity {
         Native.onUiMode(Native.uiMode(this)); // before super: super wakes the Rust thread, which must not draw a frame with a stale mode
         super.onResume();
         resumed = true;
-        wipeIfDue(this);
+    }
+
+    // Not onResume: there the window has no focus yet and the system still answers a null clip (the wipe would be skipped for good).
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        focusChanged(this, hasFocus);
+    }
+
+    static void focusChanged(Context context, boolean hasFocus) {
+        if (hasFocus) wipeIfDue(context);
     }
 
     @Override
@@ -314,9 +324,9 @@ public class MainActivity extends NativeActivity {
     }
 
     // The secret clip carries a random label as marker; the wipe runs only if the primary clip still has it (the text is never kept or compared).
-    // shortcut: Handler + onResume check, so a process killed while in the background never wipes; upgrade to WorkManager/AlarmManager if that matters.
-    private static String wipeMark;
-    private static long wipeDue;
+    // shortcut: Handler + window-focus check, so a process killed while in the background never wipes; upgrade to WorkManager/AlarmManager if that matters.
+    private static volatile String wipeMark; // written by the JNI thread, read by the main one
+    private static volatile long wipeDue;
 
     static boolean copySecret(Context context, String text, int wipeSeconds) {
         String mark = java.util.UUID.randomUUID().toString();
@@ -333,7 +343,7 @@ public class MainActivity extends NativeActivity {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = cm.getPrimaryClip();
-            if (clip == null) return; // API 29+: a background app reads null; the pending wipe is retried from onResume
+            if (clip == null) return; // API 29+: a background app reads null; the pending wipe is retried when the window gains focus
             String mark = wipeMark;
             wipeMark = null;
             if (!mark.equals(String.valueOf(clip.getDescription().getLabel()))) return;
@@ -482,7 +492,7 @@ public class MainActivity extends NativeActivity {
     /**
      * The chosen document opened for writing (truncated); the descriptor is detached and handed over as a `/proc/self/fd/N` path:
      * the engine writes with std::fs, which cannot take a content:// URI, and `key_export::write_key_file` takes the descriptor over
-     * (reopening the path fails with EACCES). Nothing closes it but that write: a save that never writes leaks one descriptor.
+     * (reopening the path fails with EACCES). Whoever does not reach that write closes it with `save_fd`. shortcut: a save that fails leaves the empty document the dialog created (no JNI path back to delete it); upgrade to DocumentsContract.deleteDocument on a failure answer if that matters.
      */
     static String openSave(ContentResolver resolver, Uri uri) {
         try (android.os.ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "wt")) {

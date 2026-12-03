@@ -341,13 +341,15 @@ pub async fn save_attachment_with_progress(
     max_bytes: usize,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<(), MediaError> {
+    // Taken first: an exit before the write (or the save being stopped) closes the document's descriptor.
+    let document = crate::key_export::save_fd(dest);
     let (source, size, ..) = attachment(client, account, tag, event, true).await?;
     if size.is_some_and(|size| size > max_bytes as u64) {
         return Err(MediaError::TooLarge);
     }
     match crate::media::auto_get(tag.scope(), event) {
-        Some(bytes) => write_dest(dest, bytes).await,
-        None => save_source(client, source, dest, max_bytes, tag, |n| progress(n as u64, size)).await,
+        Some(bytes) => write_dest(document, dest, bytes).await,
+        None => save_source(client, source, dest, document, max_bytes, tag, |n| progress(n as u64, size)).await,
     }
 }
 
@@ -377,20 +379,21 @@ async fn save_source(
     client: &matrix_sdk::Client,
     source: MediaSource,
     dest: &Path,
+    document: Option<std::fs::File>,
     max_bytes: usize,
     tag: &RequestTag,
     progress: impl FnMut(usize),
 ) -> Result<(), MediaError> {
     let bytes = fetch_bytes(client, source, max_bytes, tag, progress).await?;
-    write_dest(dest, bytes).await
+    write_dest(document, dest, bytes).await
 }
 
-async fn write_dest(dest: &Path, bytes: Vec<u8>) -> Result<(), MediaError> {
+async fn write_dest(document: Option<std::fs::File>, dest: &Path, bytes: Vec<u8>) -> Result<(), MediaError> {
     // Straight into the chosen file: the macOS sandbox grants no sibling files.
     let dest = dest.to_owned();
     tokio::task::spawn_blocking(move || {
         // Android: the chosen document arrives as a descriptor (opened truncated); its path is not ours to delete.
-        if let Some(mut document) = crate::key_export::save_fd(&dest) {
+        if let Some(mut document) = document {
             use std::io::Write;
             return document.write_all(&bytes).and_then(|()| document.sync_all());
         }
@@ -678,7 +681,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (_views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             let dest = profile.join("scelto.pdf");
-            save_source(&client, source(), &dest, 3000, &tag, |_| ()).await.unwrap();
+            save_source(&client, source(), &dest, None, 3000, &tag, |_| ()).await.unwrap();
             assert_eq!(std::fs::read(&dest).unwrap(), vec![9; 3000]);
             assert_eq!(names(&profile), ["scelto.pdf"], "no .part, no video-tmp");
             std::fs::remove_dir_all(profile).unwrap();
@@ -690,7 +693,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (_views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             let dest = profile.join("scelto.pdf");
-            let result = save_source(&client, source(), &dest, 2999, &tag, |_| ()).await;
+            let result = save_source(&client, source(), &dest, None, 2999, &tag, |_| ()).await;
             assert!(matches!(result, Err(MediaError::TooLarge)), "{result:?}");
             assert!(names(&profile).is_empty());
             std::fs::remove_dir_all(profile).unwrap();
@@ -702,7 +705,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (mut views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             views.cancel();
-            let result = save_source(&client, source(), &profile.join("x"), 3000, &tag, |_| ()).await;
+            let result = save_source(&client, source(), &profile.join("x"), None, 3000, &tag, |_| ()).await;
             assert!(matches!(result, Err(MediaError::Cancelled)), "{result:?}");
             assert!(names(&profile).is_empty());
             std::fs::remove_dir_all(profile).unwrap();
@@ -727,7 +730,7 @@ mod tests {
             let (client, (_views, tag), profile) = (body_client(ciphertext.clone()).await, tag(), temp_profile());
             let dest = profile.join("riservato.txt");
             let source = MediaSource::Encrypted(Box::new(file));
-            save_source(&client, source, &dest, ciphertext.len(), &tag, |_| ()).await.unwrap();
+            save_source(&client, source, &dest, None, ciphertext.len(), &tag, |_| ()).await.unwrap();
             assert_eq!(std::fs::read(&dest).unwrap(), plaintext);
             assert_eq!(names(&profile), ["riservato.txt"]);
             std::fs::remove_dir_all(profile).unwrap();

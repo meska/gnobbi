@@ -158,7 +158,9 @@ impl LiveMedia {
         if self.transfer.as_ref().map(|t| &t.0) == self.saving.as_ref() { self.transfer = None; }
         self.save_views.cancel();
         self.saving = None;
-        self.save_command = None;
+        if let Some(MediaCommand::Save { path, .. }) = self.save_command.take() {
+            drop(matrix_engine::key_export::save_fd(&path)); // never reached the engine: close the document's descriptor
+        }
         self.save_done = None;
     }
     /// The finished save (ok or error), once.

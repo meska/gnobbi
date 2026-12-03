@@ -202,7 +202,7 @@ impl Viewer {
 
     fn save_dialog(&self, ctx: &egui::Context) {
         let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
-        crate::pick::save_start(ctx, i18n::t("Save as"), name);
+        crate::pick::save_start(ctx, i18n::t("Save as"), &crate::pick::safe_name(name));
     }
 
     /// The picture with zoom, pan and the drag that steps or closes.

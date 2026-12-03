@@ -2944,8 +2944,10 @@ impl Session {
                 }
                 if let Some(scope) = self.draft_scope.clone() {
                     let queued = self.media.request_save(scope, viewer.id.clone(), path.clone());
-                    if queued { self.share_after = path; }
+                    if queued { self.share_after = path; } else { drop(matrix_engine::key_export::save_fd(&path)); }
                     self.notice = (!queued).then(|| i18n::t("A save is already in progress").to_owned());
+                } else {
+                    drop(matrix_engine::key_export::save_fd(&path));
                 }
             }
             crate::viewer::Action::Open => {

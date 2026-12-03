@@ -40,6 +40,15 @@ public class CopySecretTest {
         assertTrue(board().getPrimaryClip() == null || board().getPrimaryClip().getItemCount() == 0);
     }
 
+    // The clipboard is readable only with window focus: the wipe waiting for the user's return must run from the focus hook, and only when gained.
+    @Test public void wipeRunsWhenTheWindowGainsFocusNotBefore() {
+        assertTrue(MainActivity.copySecret(ctx, "EsTu abcd 1234 WXYZ", 0));
+        MainActivity.focusChanged(ctx, false);
+        assertEquals("EsTu abcd 1234 WXYZ", board().getPrimaryClip().getItemAt(0).getText().toString());
+        MainActivity.focusChanged(ctx, true);
+        assertTrue(board().getPrimaryClip() == null || board().getPrimaryClip().getItemCount() == 0);
+    }
+
     @Test public void wipeLeavesWhatTheUserCopiedAfterwards() {
         assertTrue(MainActivity.copySecret(ctx, "EsTu abcd 1234 WXYZ", 0));
         assertTrue(MainActivity.copy(ctx, "other", false));
