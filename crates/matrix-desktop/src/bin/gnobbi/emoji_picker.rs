@@ -159,9 +159,9 @@ fn recents<R>(f: impl FnOnce(&mut Recents) -> R) -> R {
 }
 
 fn record(emoji: &str) {
-    recents(|r| match DIRS.get().map(|d| Recents::record(d, emoji)) {
-        Some(Ok(saved)) => *r = saved,
-        _ => r.push(emoji),
+    recents(|r| {
+        r.push(emoji);
+        if let Some(d) = DIRS.get() { Recents::record_later(d, emoji); }
     });
 }
 

@@ -132,7 +132,7 @@ fn language_choice_persists_and_applies() {
 }
 
 #[test]
-fn transaction_excludes_a_second_thread_but_not_another_directory() {
+fn a_second_thread_waits_its_turn_and_another_directory_does_not() {
     use std::sync::mpsc;
     use std::time::Duration;
     let _gate = no_spawn();
@@ -149,13 +149,18 @@ fn transaction_excludes_a_second_thread_but_not_another_directory() {
         })
     });
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    let contended = Preferences::update(&d, |_| {}).unwrap_err().kind();
+    // Contract: writers of one process queue per folder (the second waits, nothing is lost); another folder is never held up.
+    let second_dirs = d.clone();
+    let second = std::thread::spawn(move || Preferences::update(&second_dirs, |p| p.debug = true));
     let independent = Preferences::update(&other, |p| p.debug = true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!second.is_finished(), "the second writer waits for the first");
     release_tx.send(()).unwrap();
     writer.join().unwrap().unwrap();
-    assert_eq!(contended, std::io::ErrorKind::WouldBlock);
+    assert!(second.join().unwrap().unwrap().debug);
     assert!(independent.unwrap().debug);
-    assert_eq!(Preferences::load(&d).max_build_seen, 19);
+    let after = Preferences::load(&d);
+    assert_eq!((after.max_build_seen, after.debug), (19, true), "both values kept");
 }
 
 #[test]

@@ -507,10 +507,10 @@ async fn a_corrupt_store_stops_the_check_before_the_network_and_is_not_rewritten
     assert_eq!(std::fs::read(path).unwrap(), b"{invalid");
 }
 
-/// Another writer holds the settings lock when the verified answer lands: the commit fails
-/// at once (WouldBlock), nothing is written and no Candidate is offered.
+/// Another writer of this process holds the settings turn when the verified answer lands: the
+/// commit waits for it, then persists and offers the Candidate; the other writer's change survives.
 #[test]
-fn a_contended_lock_at_commit_persists_nothing_and_offers_nothing() {
+fn a_contended_lock_at_commit_waits_its_turn_then_persists_and_offers() {
     let (base, _, arrived, release) = serve_gated("valid.minisig");
     let d = store("contended", &base_prefs(&base));
     let p = Preferences::load(&d);
@@ -520,18 +520,21 @@ fn a_contended_lock_at_commit_persists_nothing_and_offers_nothing() {
     let (free_tx, free_rx) = mpsc::channel::<()>();
     let dd = d.clone();
     let holder = std::thread::spawn(move || {
-        Preferences::update(&dd, |_| {
+        Preferences::update(&dd, |p| {
             held_tx.send(()).unwrap();
             free_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            p.theme = Some(crate::Theme::Dark);
         })
     });
     held_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     release.send(()).unwrap();
-    assert_eq!(check.join().unwrap(), Err(CheckError::Persist(std::io::ErrorKind::WouldBlock)));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!check.is_finished(), "the commit waits for the turn");
     free_tx.send(()).unwrap();
     holder.join().unwrap().unwrap();
+    assert!(matches!(check.join().unwrap().unwrap(), Outcome::Candidate(_)));
     let after = Preferences::load(&d);
-    assert_eq!((after.max_build_seen, after.last_check), (0, Some(now_secs())), "only the attempt stamp persisted");
+    assert_eq!((after.max_build_seen, after.last_check, after.theme), (42, Some(now_secs()), Some(crate::Theme::Dark)));
 }
 
 /// B5: a failed attempt counts. Restart within 24 h: the scheduler decision says "not due", so

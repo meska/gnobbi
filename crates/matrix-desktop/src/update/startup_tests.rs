@@ -195,7 +195,7 @@ fn add_bad_build_unions_and_keeps_the_other_keys() {
 // NTFS does not reliably update access times, so the "reads are marked" probe is mute there.
 #[cfg(unix)]
 #[test]
-fn add_bad_build_does_not_read_settings_while_the_lock_is_busy() {
+fn add_bad_build_does_not_read_settings_before_it_has_its_turn() {
     use std::sync::mpsc;
     use std::time::{Duration, SystemTime};
     let e = env("bad-builds-lock");
@@ -227,12 +227,16 @@ fn add_bad_build_does_not_read_settings_while_the_lock_is_busy() {
     // The other writer read the file on entering its own transaction: take the mark after that.
     backdate(&path);
     let mark = stamp(&path);
-    assert_eq!(add_bad_build(&e.dirs, 42).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
-    assert_eq!(stamp(&path), mark, "settings.json read before the lock");
+    // Contract: the second writer of the process waits for its turn and reads only after it.
+    let waiting_dirs = e.dirs.clone();
+    let waiting = std::thread::spawn(move || add_bad_build(&waiting_dirs, 42));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!waiting.is_finished(), "add_bad_build waits for the turn");
+    assert_eq!(stamp(&path), mark, "settings.json read before the turn");
     release_tx.send(()).unwrap();
     writer.join().unwrap().unwrap();
+    waiting.join().unwrap().unwrap();
     assert_eq!(Preferences::load(&e.dirs).max_build_seen, 99);
-    add_bad_build(&e.dirs, 42).unwrap();
     let after = Preferences::load(&e.dirs);
     assert_eq!(after.bad_builds.iter().copied().collect::<Vec<_>>(), [7, 42]);
     assert_eq!(after.max_build_seen, 99, "the other writer's key survives");

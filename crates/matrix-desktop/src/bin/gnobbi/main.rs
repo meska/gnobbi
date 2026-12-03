@@ -713,6 +713,7 @@ impl eframe::App for App {
         if let Some(s) = &mut self.session {
             s.remember_scroll();
         }
+        matrix_desktop::flush_writes();
         // Each worker tells the server «offline» when it stops; the close waits for that one second at most.
         let controls: Vec<_> = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.control()).collect();
         controls.iter().for_each(|c| c.stop());
@@ -1510,7 +1511,7 @@ impl App {
                         let on = !self.prefs.notifications;
                         self.prefs.notifications = on;
                         if let Some(dirs) = &self.dirs {
-                            let _ = Preferences::update(dirs, |p| p.notifications = on);
+                            Preferences::update_later(dirs, move |p| p.notifications = on, |_| {});
                         }
                     }
                     TrayAction::Quit => {
@@ -2049,7 +2050,7 @@ impl App {
             let now = shown.response.rect.width().round() as u32;
             if !single && !ui.input(|i| i.pointer.any_down()) && self.prefs.thread_width.unwrap_or(320) != now && let Some(dirs) = &self.dirs {
                 self.prefs.thread_width = Some(now);
-                if let Err(e) = Preferences::update(dirs, |p| p.thread_width = Some(now)) { matrix_domain::qeprintln!("thread width not saved: {e}"); }
+                Preferences::update_later(dirs, move |p| p.thread_width = Some(now), |e| matrix_domain::qeprintln!("thread width not saved: {e}"));
             }
             if !close {
                 s.thread = Some(th);
@@ -2175,13 +2176,13 @@ impl App {
         let now = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(dock);
         if now != self.prefs.emoji_dock && let Some(dirs) = &self.dirs {
             self.prefs.emoji_dock = now;
-            if let Err(e) = Preferences::update(dirs, |p| p.emoji_dock = now) { matrix_domain::qeprintln!("emoji drawer state not saved: {e}"); }
+            Preferences::update_later(dirs, move |p| p.emoji_dock = now, |e| matrix_domain::qeprintln!("emoji drawer state not saved: {e}"));
             ui.ctx().request_repaint();
         }
         let tab_now = ui.data(|d| d.get_temp::<bool>(tab_id)).unwrap_or(tab);
         if tab_now != self.prefs.emoji_sticker_tab && let Some(dirs) = &self.dirs {
             self.prefs.emoji_sticker_tab = tab_now;
-            if let Err(e) = Preferences::update(dirs, |p| p.emoji_sticker_tab = tab_now) { matrix_domain::qeprintln!("emoji drawer tab not saved: {e}"); }
+            Preferences::update_later(dirs, move |p| p.emoji_sticker_tab = tab_now, |e| matrix_domain::qeprintln!("emoji drawer tab not saved: {e}"));
         }
         if let (Some(body), Some(s)) = (to_send, &mut self.session) {
             s.submit_draft(body);
@@ -3511,9 +3512,8 @@ fn wide_list(ui: &mut egui::Ui, session: &mut Session, prefs: &mut Preferences, 
             let width = handle.interact_pointer_pos().map_or(response.response.rect.width(), |p| if dir::rtl() { response.response.rect.right() - p.x } else { p.x - response.response.rect.left() }).clamp(240., max).round() as u32;
             prefs.list_width = Some(width);
             if let Some(dirs) = dirs
-                && let Err(error) = Preferences::update(dirs, |p| p.list_width = Some(width))
             {
-                matrix_domain::qeprintln!("Gnobbi: list_width {:?}", error.kind());
+                Preferences::update_later(dirs, move |p| p.list_width = Some(width), |error| matrix_domain::qeprintln!("Gnobbi: list_width {:?}", error.kind()));
             }
         }
 }

@@ -215,7 +215,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                         };
                         if needed && ui.button(tr("Add to menu")).clicked() {
                             let installed = crate::desktop_entry::install(p.icon).is_ok();
-                            let opted_in = installed && (!p.desktop_entry_dont_ask || dirs.is_some_and(|d| Preferences::update(d, |saved| saved.desktop_entry_dont_ask = false).is_ok()));
+                            let opted_in = installed && (!p.desktop_entry_dont_ask || dirs.is_some_and(|d| { Preferences::update_later(d, |saved| saved.desktop_entry_dont_ask = false, |_| {}); true }));
                             ui.ctx().data_mut(|data| {
                                 data.insert_temp(id, opted_in);
                                 data.insert_temp(need_id, needs_menu_entry(&Env::from_process()));
@@ -263,7 +263,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
     if let Some(dirs) = dirs {
         // Field by field, so a setting this window does not know is never rewritten.
         let new = p.clone();
-        let _ = Preferences::update(dirs, |saved| {
+        Preferences::update_later(dirs, move |saved| {
             saved.theme = new.theme;
             saved.accent = new.accent;
             saved.auto_night = new.auto_night;
@@ -282,6 +282,6 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.text_size = new.text_size;
             saved.density = new.density;
             saved.auto_download = new.auto_download;
-        });
+        }, |_| {});
     }
 }

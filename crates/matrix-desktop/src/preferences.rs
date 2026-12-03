@@ -705,6 +705,13 @@ impl Preferences {
         Ok(saved.expect("transaction closure executed"))
     }
 
+    /// `update` off the UI thread: the atomic write syncs the file and the directory, which stalls a frame for up to seconds on a loaded disk.
+    /// One writer thread runs the changes in call order; a failure goes to `on_error`.
+    pub fn update_later(dirs: &AppDirs, change: impl FnOnce(&mut Preferences) + Send + 'static, on_error: impl FnOnce(std::io::Error) + Send + 'static) {
+        let dirs = dirs.clone();
+        write_later(Box::new(move || if let Err(e) = Self::update(&dirs, change) { on_error(e) }));
+    }
+
     /// Legacy snapshot writer; runtime callers migrate to field-level updates.
     pub fn save(&self, dirs: &AppDirs) -> std::io::Result<()> {
         update_settings(dirs, |map| self.encode(map))
@@ -716,6 +723,23 @@ impl Preferences {
             map.extend(own);
         }
     }
+}
+
+/// Waits (3 s at most) for the queued writes: called on exit so the last change is not lost.
+pub fn flush_writes() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    write_later(Box::new(move || { let _ = tx.send(()); }));
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+}
+
+pub(crate) fn write_later(job: Box<dyn FnOnce() + Send>) {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> = std::sync::OnceLock::new();
+    let tx = WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::spawn(move || rx.into_iter().for_each(|job| job()));
+        tx
+    });
+    let _ = tx.send(job);
 }
 
 /// One log line: stable code + ErrorKind only, never paths, JSON or ids.
@@ -757,6 +781,16 @@ fn prepare_settings(
 ) -> std::io::Result<()> {
     #[cfg(test)]
     let _no_spawn = no_spawn();
+    // Writers of this process queue per config folder (the file lock below is for other processes and would fail them with WouldBlock); reads never wait.
+    static IN_PROCESS: std::sync::Mutex<Vec<(std::path::PathBuf, std::sync::Arc<std::sync::Mutex<()>>)>> = std::sync::Mutex::new(Vec::new());
+    let turn = change.is_some().then(|| {
+        let mut all = IN_PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+        match all.iter().find(|(path, _)| *path == dirs.config) {
+            Some((_, turn)) => turn.clone(),
+            None => { let turn = std::sync::Arc::new(std::sync::Mutex::new(())); all.push((dirs.config.clone(), turn.clone())); turn }
+        }
+    });
+    let _queued = turn.as_ref().map(|turn| turn.lock().unwrap_or_else(|e| e.into_inner()));
     #[cfg(unix)]
     crate::create_private_dir(&dirs.config)?;
     #[cfg(not(unix))]
@@ -977,5 +1011,57 @@ mod scale_tests {
         assert_eq!(parse_gsettings_scale("garbage"), None);
         assert_eq!(parse_windows_text_scale("    TextScaleFactor    REG_DWORD    0x96\n"), Some(1.5));
         assert_eq!(parse_windows_text_scale("ERROR: The system was unable to find the specified registry key"), None);
+    }
+
+    #[test]
+    fn writes_run_off_the_caller_in_call_order() {
+        // Holds off a process spawn (`spawn_gate`) that would stall the shared writer thread past these timeouts.
+        let _no_spawn = no_spawn();
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let caller = std::thread::current().id();
+        let out = out_tx.clone();
+        // The first write waits for the gate: a synchronous call would stall here until the timeout and fail.
+        write_later(Box::new(move || { gate_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(); out.send((1, std::thread::current().id())).unwrap(); }));
+        write_later(Box::new(move || out_tx.send((2, std::thread::current().id())).unwrap()));
+        assert!(out_rx.try_recv().is_err());
+        gate_tx.send(()).unwrap();
+        let timeout = std::time::Duration::from_secs(5);
+        let (first, second) = (out_rx.recv_timeout(timeout).unwrap(), out_rx.recv_timeout(timeout).unwrap());
+        assert_eq!((first.0, second.0), (1, 2));
+        assert!(first.1 != caller && first.1 == second.1);
+    }
+
+    /// A write from the caller's thread while a queued one is running must wait its turn, not fail with WouldBlock and lose the value.
+    #[test]
+    fn ui_write_during_background_write_is_kept() {
+        // Holds off a process spawn (`spawn_gate`) that would stall the shared writer thread past these timeouts.
+        let _no_spawn = no_spawn();
+        let dir = std::env::temp_dir().join(format!("prefs-bg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        Preferences::update(&dirs, |p| p.list_width = Some(300)).unwrap();
+        let (in_tx, in_rx) = std::sync::mpsc::channel::<()>();
+        Preferences::update_later(&dirs, move |p| { p.emoji_dock = true; in_tx.send(()).unwrap(); std::thread::sleep(std::time::Duration::from_millis(300)); }, |e| panic!("background write failed: {e}"));
+        in_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        Preferences::update(&dirs, |p| p.list_width = Some(410)).unwrap();
+        crate::emoji_catalog::Recents::record(&dirs, "\u{1F980}").unwrap();
+        let after = Preferences::load(&dirs);
+        assert_eq!((after.list_width, after.emoji_dock), (Some(410), true));
+        assert_eq!(crate::emoji_catalog::Recents::load(&dirs).items().first().map(String::as_str), Some("\u{1F980}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_waits_for_queued_writes() {
+        // Holds off a process spawn (`spawn_gate`) that would stall the shared writer thread past these timeouts.
+        let _no_spawn = no_spawn();
+        let dir = std::env::temp_dir().join(format!("prefs-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        Preferences::update_later(&dirs, |p| { std::thread::sleep(std::time::Duration::from_millis(200)); p.list_width = Some(333); }, |e| panic!("{e}"));
+        flush_writes();
+        assert_eq!(Preferences::load(&dirs).list_width, Some(333));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

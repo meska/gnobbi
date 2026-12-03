@@ -109,6 +109,12 @@ impl Recents {
         Self::from_map(&crate::preferences::read_settings(dirs))
     }
 
+    /// `record` off the caller's thread (the save syncs to disk), in order with the other queued settings writes.
+    pub fn record_later(dirs: &AppDirs, emoji: &str) {
+        let (dirs, emoji) = (dirs.clone(), emoji.to_owned());
+        crate::preferences::write_later(Box::new(move || if let Err(e) = Self::record(&dirs, &emoji) { matrix_domain::qeprintln!("emoji recents not saved: {:?}", e.kind()) }));
+    }
+
     /// Records a use and saves it; other settings stay as they are.
     pub fn record(dirs: &AppDirs, emoji: &str) -> std::io::Result<Recents> {
         let mut saved = None;
