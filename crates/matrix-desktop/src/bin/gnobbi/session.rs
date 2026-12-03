@@ -4088,17 +4088,22 @@ mod leave_tests {
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
     fn session() -> Session {
+        let (s, dir) = session_in_dir();
+        // The worker idles on the sign-in and the tests never read the files: no folder left in tmp per test.
+        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    fn session_in_dir() -> (Session, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("gnobbi-leave-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
         let _ = std::fs::remove_dir_all(&dir);
         let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
         let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
-        // The worker idles on the sign-in and the tests never read the files: no folder left in tmp per test.
-        let _ = std::fs::remove_dir_all(&dir);
         s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
         for (id, name) in [("!bots:t.invalid", "Bots"), ("!other:t.invalid", "Other")] {
             s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: name.into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
         }
-        s
+        (s, dir)
     }
 
     fn bots() -> RoomScope { scope("!bots:t.invalid") }
@@ -4200,11 +4205,13 @@ mod leave_tests {
 
     #[test]
     fn the_senders_of_a_window_get_their_avatars_while_the_main_room_is_another() {
-        let (mut s, ctx) = (session(), crate::icons::test_context());
+        // The folder stays to the end: removed under the opening worker, it ends and empties the slot that holds `Asked`.
+        let ((mut s, dir), ctx) = (session_in_dir(), crate::icons::test_context());
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         *s.avatar_slot.lock().unwrap() = Some(Box::new(Asked(asked.clone())));
         window_with_rows(&mut s, bots(), vec![sender_row("$a:t.invalid", "mxc://t/peer")]);
         s.drive_avatars(&ctx);
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(asked.lock().unwrap().contains(&"mxc://t/peer".to_owned()));
     }
 
