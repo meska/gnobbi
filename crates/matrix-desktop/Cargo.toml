@@ -23,8 +23,6 @@ cpal = "=0.18.2"
 minisign-verify = "=0.3.0"
 # Update check only (same version and features as matrix-engine).
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
-# Expires of the map tile cache (bin gnobbi, tiles.rs); already in the tree through hyper.
-httpdate = "=1.0.3"
 # Update scheduler runtime (check + download); same version as the dev-dependency.
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time"] }
 sys-locale = "=0.3.2"
