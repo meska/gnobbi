@@ -78,6 +78,10 @@ except OSError: pass  # already reported above
 for n in ("segno-minimo", "gnomo", "mostriciattolo"):
     try: mac_png(f"matrix-desktop/assets/icon-{n}-mac-512.png", (R.parent / f"crates/matrix-desktop/assets/icon-{n}-mac-512.png").read_bytes(), 512)
     except OSError: bad.append(f"icon-{n}-mac-512.png: missing")
+    try:  # the non-macOS runtime icon (Windows taskbar) needs transparent corners too, else they show white
+        a = alpha_plane((R.parent / f"crates/matrix-desktop/assets/icon-{n}-512.png").read_bytes())
+        if a is None or any(a[y][x] for y in (0, 511) for x in (0, 511)): bad.append(f"icon-{n}-512.png: corners not transparent")
+    except OSError: bad.append(f"icon-{n}-512.png: missing")
 # Source-derived sets live in assets/ (not versioned): checked only when present.
 for n in ("segno-minimo", "gnomo", "mostriciattolo"):
     if (R.parent / "assets/icons" / n).is_dir():
