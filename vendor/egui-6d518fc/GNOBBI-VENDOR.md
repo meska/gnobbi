@@ -27,3 +27,9 @@ Drop it when egui handles the floating cursor upstream.
 
 ## Local patch: copy of the last AccessKit tree (test hook)
 `Context::keep_accesskit_update()` enables AccessKit and keeps a clone of each frame's `TreeUpdate`; `Context::last_accesskit_update()` returns it. Used only by `GNOBBI_EGUI_A11Y_DUMP` (matrix-desktop `a11y_dump`): without a screen reader egui builds no tree, and the app cannot see `PlatformOutput` from `ui`. Off by default, no cost otherwise.
+
+## Local patch: iOS on-screen Return is the Enter key (egui-winit)
+`egui-winit/src/lib.rs`, `key_from_winit_key`: `Key::Character("\n")` maps to `egui::Key::Enter` (3 lines). `"\r"` is deliberately not mapped: iOS sends only `"\n"` for the on-screen Return, and a pasted CRLF text goes through winit's `handle_insert_text` as one KeyEvent per character, so mapping `"\r"` would give two Enters per line.
+- Why: winit iOS delivers the on-screen Return as `Character("\n")`, not `Named(Enter)`. `Key::from_name("\n")` does not know it, and the Text branch drops control characters, so egui saw nothing and the composer never inserted a line.
+- Test: `ios_virtual_return_character_newline_is_the_enter_key` (also asserts `"\r"` stays `None`); composer test in matrix-desktop `composer.rs`. `cargo test -p egui-winit` does not run from the app workspace (egui-winit is not a member: "requires dev-dependencies"). Recipe: copy `vendor/egui-6d518fc` and `vendor/winit-a517b38` to /tmp; in the copy's `Cargo.toml` remove `"crates/eframe",` from `members` and in `[patch.crates-io]` replace the existing `winit = { git = ... }` line with `winit = { path = "../winit-a517b38" }` (a second key is a duplicate-key error); then `cargo test -p egui-winit --lib ios_virtual` (whole crate: 133 tests).
+Drop it when egui-winit maps the Return character to `Key::Enter` upstream (check `key_from_winit_key` on the next vendor update; keep the test until then).
