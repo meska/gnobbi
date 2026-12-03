@@ -1,6 +1,6 @@
 //! A received `m.location` in the bubble: a still OpenStreetMap preview centred on the point (marker on it), the
 //! coordinates and the place's name. The tiles come from `tiles` (OSM usage policy: only the few tiles under a bubble that is
-//! on screen, never a prefetch, a disk cache that obeys the server's cache headers).
+//! on screen, never a prefetch).
 use eframe::egui;
 use matrix_desktop::{DesignTokens, SafeWebUrl, i18n};
 use matrix_domain::Fix;
@@ -48,15 +48,42 @@ fn marker(painter: &egui::Painter, at: egui::Pos2, t: &DesignTokens) {
     painter.circle_stroke(at, 9., egui::Stroke::new(2., crate::list::rgb(t.on_accent)));
 }
 
-/// The corners of `part` (a piece of the map) that are corners of the whole `map`: the only ones that get the radius.
-fn corners(part: egui::Rect, map: egui::Rect) -> egui::CornerRadius {
-    let r = |same: bool| if same { RADIUS } else { 0 };
-    egui::CornerRadius {
-        nw: r(part.left_top() == map.left_top()),
-        ne: r(part.right_top() == map.right_top()),
-        sw: r(part.left_bottom() == map.left_bottom()),
-        se: r(part.right_bottom() == map.right_bottom()),
+/// The map's outline: `rect` with its four corners cut to arcs of `RADIUS` (convex, clockwise).
+fn outline(rect: egui::Rect) -> Vec<egui::Pos2> {
+    const STEPS: usize = 8;
+    let r = f32::from(RADIUS);
+    let mut out = Vec::new();
+    // Each corner: its arc centre and the angle where the arc starts.
+    for (centre, from) in [(rect.left_top() + egui::vec2(r, r), 180.), (rect.right_top() + egui::vec2(-r, r), 270.), (rect.right_bottom() + egui::vec2(-r, -r), 0.), (rect.left_bottom() + egui::vec2(r, -r), 90.)] {
+        for i in 0..=STEPS {
+            let a = (from + 90. * i as f32 / STEPS as f32).to_radians();
+            out.push(centre + egui::vec2(a.cos(), a.sin()) * r);
+        }
     }
+    out
+}
+
+/// `poly` (convex) cut to `tile`: Sutherland-Hodgman against its four sides.
+fn clip(mut poly: Vec<egui::Pos2>, tile: egui::Rect) -> Vec<egui::Pos2> {
+    // (axis, limit, keep the side below the limit)
+    for (axis, limit, below) in [(0, tile.min.x, false), (0, tile.max.x, true), (1, tile.min.y, false), (1, tile.max.y, true)] {
+        let value = |p: egui::Pos2| if axis == 0 { p.x } else { p.y };
+        let inside = |p: egui::Pos2| if below { value(p) <= limit } else { value(p) >= limit };
+        let prev = std::mem::take(&mut poly);
+        for (i, &p) in prev.iter().enumerate() {
+            let q = prev[(i + 1) % prev.len()];
+            if inside(p) {
+                poly.push(p);
+            }
+            if inside(p) != inside(q) {
+                poly.push(p + (q - p) * ((limit - value(p)) / (value(q) - value(p))));
+            }
+        }
+        if poly.is_empty() {
+            break;
+        }
+    }
+    poly
 }
 
 /// Paints the tiles around `fix` into `rect`, the marker on its centre. Each tile is cut to the map (true clip, new UVs), so the
@@ -76,10 +103,21 @@ pub(crate) fn map(ui: &egui::Ui, rect: egui::Rect, fix: &Fix, t: &DesignTokens) 
             let key = (tx.rem_euclid(n) as u32, ty as u32);
             let min = rect.center() + egui::vec2(((tx * 256) as f64 - cx) as f32, ((ty * 256) as f64 - cy) as f32);
             let tile = egui::Rect::from_min_size(min, egui::Vec2::splat(256.));
-            let part = tile.intersect(rect);
-            if let Some(tex) = crate::tiles::get(ui.ctx(), (ZOOM, key.0, key.1)) && part.is_positive() {
-                let uv = egui::Rect::from_min_max(egui::pos2((part.min.x - min.x) / 256., (part.min.y - min.y) / 256.), egui::pos2((part.max.x - min.x) / 256., (part.max.y - min.y) / 256.));
-                painter.add(egui::epaint::RectShape::filled(part, corners(part, rect), egui::Color32::WHITE).with_texture(tex.id(), uv));
+            if !tile.intersects(rect) {
+                continue;
+            }
+            if let Some(tex) = crate::tiles::get(ui.ctx(), (ZOOM, key.0, key.1)) {
+                let poly = clip(outline(rect), tile);
+                if poly.len() >= 3 {
+                    let mut mesh = egui::Mesh::with_texture(tex.id());
+                    for p in &poly {
+                        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: egui::pos2((p.x - min.x) / 256., (p.y - min.y) / 256.), color: egui::Color32::WHITE });
+                    }
+                    for i in 1..poly.len() as u32 - 1 {
+                        mesh.add_triangle(0, i, i + 1);
+                    }
+                    painter.add(egui::Shape::mesh(mesh));
+                }
             }
         }
     }
@@ -198,16 +236,62 @@ mod tests {
         assert!(map_shown(false, false, true));
     }
 
+    /// A tile boundary `d` px from the map's left (or top) edge must not leave a tile vertex outside the radius-8 corner.
     #[test]
-    fn only_the_corners_of_the_map_are_round() {
-        let map = egui::Rect::from_min_size(egui::pos2(10., 10.), egui::vec2(100., 60.));
-        let r = |x: f32, y: f32, w: f32, h: f32| corners(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)).intersect(map), map);
-        let c = r(-50., -50., 256., 256.); // covers the whole map
-        assert_eq!((c.nw, c.ne, c.sw, c.se), (8, 8, 8, 8));
-        let c = r(50., -50., 256., 256.); // the right part: its left edge is inside
-        assert_eq!((c.nw, c.ne, c.sw, c.se), (0, 8, 0, 8));
-        let c = r(30., 30., 20., 20.); // inside: none
-        assert_eq!((c.nw, c.ne, c.sw, c.se), (0, 0, 0, 0));
+    fn a_tile_boundary_near_a_corner_keeps_the_corner_round() {
+        crate::tiles::hold_downloads(true);
+        let ctx = crate::icons::test_context();
+        let rect = egui::Rect::from_min_size(egui::pos2(20., 20.), egui::vec2(300., 180.));
+        let size = 256. * f64::from(1u32 << ZOOM);
+        let (kx, ky) = (17_220.0f64, 11_727.0f64);
+        for vertical in [false, true] {
+            for d in [0.5f64, 1., 3., 6., 100.] {
+                let (cx, cy) = if vertical { (kx * 256. + 128., ky * 256. + 90. - d) } else { (kx * 256. + 150. - d, ky * 256. + 128.) };
+                let lon = cx / size * 360. - 180.;
+                let lat = (std::f64::consts::PI * (1. - 2. * cy / size)).sinh().atan().to_degrees();
+                let fix = Fix::new(lat, lon, None).unwrap();
+                for tx in -3i64..=3 {
+                    for ty in -3i64..=3 {
+                        crate::tiles::put(&ctx, (ZOOM, (kx as i64 + tx) as u32, (ky as i64 + ty) as u32));
+                    }
+                }
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 400.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| map(ui, rect, &fix, &matrix_desktop::LIGHT));
+                out.textures_delta.clear();
+                let ppp = out.pixels_per_point;
+                let mut meshes = 0;
+                for prim in ctx.tessellate(out.shapes, ppp) {
+                    let egui::epaint::Primitive::Mesh(mesh) = prim.primitive else { continue };
+                    if mesh.texture_id == egui::TextureId::default() {
+                        continue;
+                    }
+                    meshes += 1;
+                    for v in mesh.vertices.iter().filter(|v| v.color.a() == 255) {
+                        for sx in [-1f32, 1.] {
+                            for sy in [-1f32, 1.] {
+                                let arc = rect.center() + egui::vec2(sx * (rect.width() / 2. - 8.), sy * (rect.height() / 2. - 8.));
+                                let rel = v.pos - arc;
+                                if rel.x * sx > 0. && rel.y * sy > 0. {
+                                    assert!(rel.length() <= 8.01, "vertical={vertical} d={d}: vertex {:?} is {} px outside the corner", v.pos, rel.length() - 8.);
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(meshes > 0, "no tile was drawn");
+            }
+        }
+        crate::tiles::hold_downloads(false);
+    }
+
+    #[test]
+    fn a_polygon_is_cut_to_the_tile() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(100., 60.));
+        let tile = egui::Rect::from_min_size(egui::pos2(-50., -50.), egui::vec2(100., 100.));
+        let part = clip(outline(rect), tile);
+        assert!(part.iter().all(|p| tile.expand(0.001).contains(*p)));
+        assert!(part.iter().any(|p| p.x > 49.9) && part.iter().any(|p| p.y > 49.9));
+        assert!(clip(outline(rect), egui::Rect::from_min_size(egui::pos2(200., 0.), egui::vec2(10., 10.))).is_empty());
     }
 
     #[test]

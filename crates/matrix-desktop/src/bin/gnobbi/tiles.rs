@@ -220,8 +220,8 @@ pub fn clear() {
     state(|s| s.tiles.clear());
 }
 
-/// «© OpenStreetMap contributors»: the licence asks for it next to the map. A click returns the page to open, through the same
-/// confirmation as every other link (eframe has no `links` feature: `ui.hyperlink_to` does nothing here).
+/// «© OpenStreetMap contributors»: the licence asks for it next to the map. A click returns the page to open (the caller decides
+/// whether to ask first; eframe has no `links` feature: `ui.hyperlink_to` does nothing here).
 pub fn credit(ui: &mut egui::Ui, size: f32) -> Option<matrix_desktop::SafeWebUrl> {
     let clicked = ui.link(egui::RichText::new("© OpenStreetMap contributors").size(size)).clicked();
     clicked.then(|| matrix_desktop::SafeWebUrl::parse("https://www.openstreetmap.org/copyright")).flatten()
@@ -236,13 +236,23 @@ pub fn asked(key: Key) -> bool {
     lock(&ASKED).contains(&key)
 }
 
-/// Test hook: no download starts while held (every slot is taken).
+/// Test hook: no download starts while held (every slot is taken). Counted, so two tests holding it at once do not free
+/// each other: the slots free when the last one lets go.
 #[cfg(test)]
 pub fn hold_downloads(on: bool) {
-    state(|s| s.in_flight = if on { MAX_IN_FLIGHT } else { 0 });
+    static HOLDERS: AtomicU64 = AtomicU64::new(0);
+    let n = if on { HOLDERS.fetch_add(1, Ordering::SeqCst) + 1 } else { HOLDERS.fetch_sub(1, Ordering::SeqCst) - 1 };
+    state(|s| s.in_flight = if n > 0 { MAX_IN_FLIGHT } else { 0 });
 }
 
-/// walkers' view of the same store, for the send dialog (desktop only: phones have no dialog).
+/// Test hook: a ready 256x256 tile for `key`.
+#[cfg(test)]
+pub fn put(ctx: &egui::Context, key: Key) {
+    let texture = ctx.load_texture("test-tile", egui::ColorImage::filled([256, 256], egui::Color32::GRAY), egui::TextureOptions::LINEAR);
+    state(|s| drop(s.tiles.insert(key, Slot::Ready(texture, 0))));
+}
+
+/// walkers' view of the same store, for the send dialog (desktop only).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub struct Shared(pub egui::Context);
 
