@@ -103,7 +103,7 @@ pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &D
             // The bubble is as wide as the map allows and sits in the middle of the panel, the name above it on the same edge.
             let (inner, panel) = (ui.available_width(), ui.available_size());
             ui.vertical_centered(|ui| {
-                ui.allocate_ui(vec2(inner.clamp(120., 300.), panel.y), |ui| {
+                ui.allocate_ui_with_layout(vec2(inner.clamp(120., 300.), panel.y), egui::Layout::top_down(egui::Align::Min), |ui| {
                     if !own {
                         ui.add(egui::Label::new(RichText::new(&r.user_id).size(crate::metrics::get().secondary).color(rgb(t.secondary))).truncate());
                     }
@@ -473,8 +473,8 @@ mod tests {
     fn stop_answers_on_the_bar_unless_it_is_stopping_or_over() {
         for touch in [false, true] {
             crate::mobile::FORCE_TOUCH.set(touch);
-            for (state, own, stopping) in [(State::Active, true, false), (State::Paused, true, false), (State::Active, true, true), (State::Active, false, false), (State::Ended, true, false)] {
-                let what = format!("touch {touch} {state:?} own {own} stopping {stopping}");
+            for (state, stopping) in [(State::Active, false), (State::Paused, false), (State::Active, true), (State::Ended, false)] {
+                let what = format!("touch {touch} {state:?} stopping {stopping}");
                 let live = state != State::Ended && !stopping;
                 let row = (0..44).map(|i| pos2(5. + 10. * i as f32, 28.));
                 let bar = taps(row, |ui| banner(ui, &Banner { state, until: "18:30", stopping }, &matrix_desktop::DARK).then_some(()));
@@ -564,34 +564,40 @@ mod tests {
         }
     }
 
-    /// The room with the user's own share running (made-up point): the labels and bounds of the buttons, from AccessKit.
-    fn buttons(width: f32) -> (Rect, Vec<(String, Rect)>) {
+    /// The room with the user's own share and another's running (made-up points): the labels (texts for labels) and bounds of the buttons and texts, from AccessKit.
+    fn buttons(width: f32) -> Vec<(String, Rect)> {
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         ctx.enable_accesskit();
         let mut sh = Shares::new();
-        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000)]);
-        let (mut panel, mut found) = (Rect::NOTHING, Vec::new());
+        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000), share("@b:x", ShareState::Active, now_ms() + 3_600_000)]);
+        let mut found = Vec::new();
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.))), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 room(ui, &sh, &mut None, &matrix_desktop::DARK);
-                panel = ui.ctx().data(|d| d.get_temp::<Rect>(egui::Id::new("bubbles-used"))).unwrap();
             });
             out.textures_delta.clear();
-            found = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter(|(_, n)| format!("{:?}", n.role()) == "Button").filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32)))?))).collect();
+            found = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter(|(_, n)| matches!(format!("{:?}", n.role()).as_str(), "Button" | "Label")).filter_map(|(_, n)| Some((n.label().or(n.value())?.to_owned(), n.bounds().map(|b| Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32)))?))).collect();
         }
-        (panel, found)
+        found
     }
 
     #[test]
     fn the_own_share_has_one_stop_and_its_map_sits_in_the_middle_of_the_panel() {
         for width in [436., 1280.] {
-            let (_, found) = buttons(width);
+            let found = buttons(width);
             let stops: Vec<_> = found.iter().filter(|(l, _)| l == i18n::t("Stop sharing live location")).collect();
             assert_eq!(stops.len(), 1, "width {width}: {found:?}");
-            let map = found.iter().find(|(l, _)| l.starts_with(i18n::t("Location"))).map(|(_, r)| *r).expect("the map");
-            assert!(((map.left() - 0.) - (width - map.right())).abs() <= 1., "width {width}: map {map:?}");
+            let maps: Vec<Rect> = found.iter().filter(|(l, _)| l.starts_with(i18n::t("Location"))).map(|(_, r)| *r).collect();
+            assert_eq!(maps.len(), 2, "width {width}: {found:?}");
+            for map in &maps {
+                assert!((map.left() - (width - map.right())).abs() <= 1., "width {width}: map {map:?}");
+            }
+            // The name of another's share starts on the left edge of its map, as it did before the map moved to the middle.
+            let name = found.iter().find(|(l, _)| l == "@b:x").map(|(_, r)| *r).expect("the name");
+            let below = maps.iter().filter(|m| m.top() >= name.top()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("its map");
+            assert!((name.left() - below.left()).abs() <= 1., "width {width}: name {name:?} map {below:?}");
         }
     }
 
