@@ -26,7 +26,17 @@ struct Who {
     name: &'static str,
     vault: bool,
 }
+fn opt(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
+
 fn who() -> Who {
+    let mut who = who_base();
+    who.vault &= opt("DIME_E2E_SUFFIX").is_empty();
+    who
+}
+
+fn who_base() -> Who {
     match env("DIME_E2E_WHO").as_str() {
         "v" => Who {
             key: "v",
@@ -104,7 +114,7 @@ fn phase() {
         .unwrap()
         .to_owned();
     let user = format!("@{}:matrix-desktop.test", who.name);
-    let expected_identity = dir.join(format!("{}-identity.txt", who.key));
+    let expected_identity = dir.join(format!("{}-identity{}.txt", who.key, opt("DIME_E2E_SUFFIX")));
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -141,6 +151,47 @@ fn phase() {
                 std::fs::write(&expected_identity, identity(&session).await).unwrap();
                 sync_twice(&mut RoomSync::new(session)).await;
             }
+            "setup" => {
+                // Secret storage, backup and cross-signing created by whichever SDK built this binary.
+                let mut session = open(&mut profile, &who, ca).await.unwrap();
+                let key = session.setup_recovery().await.expect("setup recovery");
+                std::fs::write(dir.join(format!("{}-recovery.txt", who.key)), key.expose()).unwrap();
+                assert!(session.keys_recovered().await);
+            }
+            "settle" => {
+                // Wait until the keys of the messages sent so far are in the backup.
+                let mut session = open(&mut profile, &who, ca).await.unwrap();
+                session.upload_key_backup().await.expect("backup steady");
+            }
+            "recover" => {
+                // Second device: secrets from the recovery key, then every listed message decrypts.
+                let mut session = open(&mut profile, &who, ca).await.unwrap();
+                let key = std::fs::read_to_string(dir.join(format!("{}-recovery.txt", who.key))).unwrap();
+                session.recover_secrets(&key).await.expect("recover secrets");
+                let room = std::fs::read_to_string(dir.join("room.txt")).unwrap();
+                let scope = scope(&session, &room);
+                let mut sync = RoomSync::new(session);
+                sync_twice(&mut sync).await;
+                let mut views = ViewRequests::default();
+                let mut missing = Vec::new();
+                for t in env("DIME_E2E_TAGS").split(',') {
+                    let n = if t == "-" { "" } else { t };
+                    for (k, body) in [(who.peer, env(&format!("DIME_E2E_PEER_BODY{n}"))), (who.key, env(&format!("DIME_E2E_OWN_BODY{n}")))] {
+                        let id = std::fs::read_to_string(dir.join(format!("{k}-sent{n}.txt"))).unwrap();
+                        // The history page fetches missing keys from the backup on first decryption failure: poll briefly.
+                        let mut ok = false;
+                        for _ in 0..15 {
+                            let tag = views.start(scope.clone()).unwrap();
+                            let page = sync.history_page(tag, None).await.unwrap();
+                            ok = page.events.iter().any(|e| e.event_id.as_str() == id && e.body == body);
+                            if ok { break; }
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        }
+                        if !ok { missing.push(format!("{k}{n}")); }
+                    }
+                }
+                assert!(missing.is_empty(), "not decrypted: {missing:?}");
+            }
             "send" | "read" => {
                 let session = open(&mut profile, &who, ca).await.unwrap();
                 // Same account/device/Ed25519 key as the original login, not a new device.
@@ -148,6 +199,9 @@ fn phase() {
                     identity(&session).await,
                     std::fs::read_to_string(&expected_identity).unwrap()
                 );
+                if opt("DIME_E2E_KEYS") == "1" {
+                    assert!(session.keys_recovered().await, "backup and cross-signing kept");
+                }
                 let room = std::fs::read_to_string(dir.join("room.txt")).unwrap();
                 let scope = scope(&session, &room);
                 let mut sync = RoomSync::new(session);
@@ -155,27 +209,36 @@ fn phase() {
                     sync_twice(&mut sync).await;
                 }
                 if phase == "send" {
-                    let id = sync
-                        .send_text(&SendRequest {
-                            scope,
-                            transaction_id: TransactionId::new(format!("vault-e2ee-{}", who.key)),
-                            body: env("DIME_E2E_OWN_BODY"),
+                    // A send right after Ready is sometimes refused with Transport, on 0.19.1 too: retry.
+                    let mut tries = 0;
+                    let id = loop {
+                        let request = SendRequest {
+                            scope: scope.clone(),
+                            transaction_id: TransactionId::new(format!("vault-e2ee-{}{}", who.key, opt("DIME_E2E_TAG"))),
+                            body: env(&format!("DIME_E2E_OWN_BODY{}", opt("DIME_E2E_TAG"))),
                             attachment: None, poll: None,
                             mentions: Vec::new(),
-                        })
-                        .await
-                        .unwrap();
-                    std::fs::write(dir.join(format!("{}-sent.txt", who.key)), id.as_str()).unwrap();
+                        };
+                        match sync.send_text(&request).await {
+                            Err(e) if tries < 4 => {
+                                tries += 1;
+                                eprintln!("send attempt {tries} failed: {e:?}");
+                                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            }
+                            other => break other.unwrap(),
+                        }
+                    };
+                    std::fs::write(dir.join(format!("{}-sent{}.txt", who.key, opt("DIME_E2E_TAG"))), id.as_str()).unwrap();
                 } else {
                     let mut views = ViewRequests::default();
                     let tag = views.start(scope).unwrap();
                     let page = sync.history_page(tag, None).await.unwrap();
                     for (key, body, outgoing) in [
-                        (who.peer, env("DIME_E2E_PEER_BODY"), false),
-                        (who.key, env("DIME_E2E_OWN_BODY"), true),
+                        (who.peer, env(&format!("DIME_E2E_PEER_BODY{}", opt("DIME_E2E_TAG"))), false),
+                        (who.key, env(&format!("DIME_E2E_OWN_BODY{}", opt("DIME_E2E_TAG"))), true),
                     ] {
                         let id =
-                            std::fs::read_to_string(dir.join(format!("{key}-sent.txt"))).unwrap();
+                            std::fs::read_to_string(dir.join(format!("{key}-sent{}.txt", opt("DIME_E2E_TAG")))).unwrap();
                         let event = page
                             .events
                             .iter()
