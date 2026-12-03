@@ -193,12 +193,25 @@ pub fn tree(sidebar: &Sidebar, layout: &RailLayout, open: &HashSet<String>, all:
     walk.rows
 }
 
-/// The rail's rows for the sidebars of every running account, the shown one first. With `merged` (`unified_applies`) the spaces of
-/// all accounts are listed; otherwise the shown account's alone.
-// shortcut: every account is arranged by the shown account's layout (the order of spaces it has no entry for is the server's).
-pub fn rows_for(sidebars: &[&Sidebar], merged: bool, layout: &RailLayout, open: &HashSet<String>, all: bool, moving: Option<&Move>) -> Vec<Row> {
-    let shown = if merged { sidebars } else { &sidebars[..1] };
-    shown.iter().enumerate().flat_map(|(account, s)| tree(s, layout, open, all, moving.filter(|_| account == 0)).into_iter().map(move |r| Row { account, ..r })).collect()
+/// Another running account as the rail sees it: its sidebar and avatars, the layout its spaces are arranged by, the mini avatar of
+/// its spaces, and its index among the parked accounts (what a tap hands to the shell).
+pub struct Other<'a> {
+    pub sidebar: &'a Sidebar,
+    pub avatars: &'a crate::timeline::Avatars,
+    pub layout: RailLayout,
+    pub mark: (crate::avatar::Avatar, String),
+    pub parked: usize,
+}
+
+/// The rail's rows: the shown account's spaces, then (`merged`: both «Lista unica» and «Mostra le stanze di tutti gli account») those
+/// of `others` in the given order, each by its own layout; a space already listed by an earlier account is not listed again.
+pub fn rows_for(shown: (&Sidebar, &RailLayout), others: &[Other], merged: bool, open: &HashSet<String>, all: bool, moving: Option<&Move>) -> Vec<Row> {
+    let others = if merged { others } else { &[] };
+    let mut seen = HashSet::new();
+    std::iter::once((shown.0, shown.1)).chain(others.iter().map(|o| (o.sidebar, &o.layout))).enumerate()
+        .flat_map(|(account, (s, layout))| tree(s, layout, open, all, moving.filter(|_| account == 0)).into_iter().map(move |r| Row { account, ..r }))
+        .filter(|r| seen.insert(r.scope.room_id.clone()))
+        .collect()
 }
 
 /// The row and every row under it.
@@ -281,7 +294,7 @@ enum Icon<'a> {
     All,
     Edit,
     Settings,
-    Space(&'a Row),
+    Space(&'a Row, Option<&'a (crate::avatar::Avatar, String)>),
 }
 
 /// One rail entry: icon, name below, unread badge. The whole cell is the target.
@@ -296,7 +309,7 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
     if resp.has_focus() {
         ui.painter().rect_stroke(cell, 10., Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Inside);
     }
-    let depth = if let Icon::Space(row) = &icon { row.depth.min(2) as f32 } else { 0. };
+    let depth = if let Icon::Space(row, _) = &icon { row.depth.min(2) as f32 } else { 0. };
     let c = crate::dir::flip_pos(rect, egui::pos2(rect.center().x + depth * 4., rect.top() + 22.));
     let ink = rgb(if selected { t.accent } else { t.secondary });
     let p = ui.painter();
@@ -306,10 +319,16 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
         Icon::All => icons::paint(p, c, icons::Icon::Chats, selected, glyph, ink),
         Icon::Edit => icons::paint(p, c, icons::Icon::SlidersHorizontal, selected, glyph, ink),
         Icon::Settings => icons::paint(p, c, icons::Icon::GearSix, selected, glyph, ink),
-        Icon::Space(row) => {
+        Icon::Space(row, mark) => {
             let size = if row.depth > 0 { 28. } else { 34. };
             let initial: String = row.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
             crate::avatar::paint(ui, c, size, rgb(crate::AVATAR), &crate::avatar::lookup(avatars, row.avatar.as_deref()), &initial, size * 0.45, rgb(t.on_accent));
+            if let Some((pic, initial)) = mark {
+                // Same ring and mini avatar as the merged list's rows, at the bottom right of the picture.
+                let o = c + Vec2::new(if crate::dir::rtl() { -1. } else { 1. }, 1.) * size * 0.4;
+                ui.painter().circle_filled(o, 10., crate::chat_background(t));
+                crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), pic, initial, 9., rgb(t.on_accent));
+            }
             if row.depth > 0 {
                 let x = crate::dir::flip_pos(rect, egui::pos2(rect.left() + 11., 0.)).x;
                 p.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 40.)], Stroke::new(1., rgb(t.border)));
@@ -332,7 +351,7 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
 
 /// The rail below the account picture. `account` is the catalog id the layout is stored under; `placed` the engine's answer to a move;
 /// `totals` the badges of «Non lette» (rooms) and «Tutte le chat» (messages), summed over every account.
-pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline::Avatars, state: &mut State, account: u64, placed: Option<Result<(), OperationError>>, totals: (u64, u64), parked: &[&Sidebar], t: &DesignTokens) {
+pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline::Avatars, state: &mut State, account: u64, placed: Option<Result<(), OperationError>>, totals: (u64, u64), others: &[Other], t: &DesignTokens) {
     // Test hooks: GNOBBI_EGUI_VIEW=rail-open unfolds every parent space, rail-edit shows «Organizza spazi», rail-drag / rail-line also a held row.
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     if matches!(view.as_str(), "rail-edit" | "rail-drag" | "rail-line") {
@@ -341,8 +360,7 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     let layout = state.layouts.get(account);
     settle(state, sidebar, &layout, placed);
     state.panel = Some(ui.max_rect());
-    let sidebars: Vec<&Sidebar> = std::iter::once(&*sidebar).chain(parked.iter().copied()).collect();
-    let rows = rows_for(&sidebars, !parked.is_empty(), &layout, &state.open, view == "rail-open", state.moving.as_ref());
+    let rows = rows_for((sidebar, &layout), others, !others.is_empty(), &state.open, view == "rail-open", state.moving.as_ref());
     let (unread_rooms, all) = totals;
     let (unread_view, in_space) = (sidebar.unread_view(), sidebar.active_space().is_some());
     ui.spacing_mut().item_spacing.y = 0.;
@@ -357,7 +375,8 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
             state.one_account = false;
         }
         for row in &rows {
-            let resp = item(ui, avatars, t, Icon::Space(row), &row.name, row.unread, row.selected);
+            let other = row.account.checked_sub(1).and_then(|i| others.get(i));
+            let resp = item(ui, other.map_or(avatars, |o| o.avatars), t, Icon::Space(row, other.filter(|_| matrix_desktop::shows_account_mark(row.account)).map(|o| &o.mark)), &row.name, row.unread, row.selected);
             if sidebar.is_leaving(&row.scope) {
                 // «Esci» sent, the server not yet answered: faded with a spinner, painted so the next item stays put.
                 ui.painter().rect_filled(resp.rect, 0., ui.visuals().panel_fill.gamma_multiply(0.6));
@@ -369,10 +388,7 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
                 if row.has_children && !(row.selected && state.open.remove(id)) {
                     state.open.insert(id.to_owned());
                 }
-                match row.account.checked_sub(1) {
-                    Some(i) => state.foreign = Some((i, row.scope.clone())),
-                    None => _ = sidebar.set_space(Some(row.scope.clone())),
-                }
+                choose(state, sidebar, row, others);
             }
         }
     });
@@ -381,6 +397,14 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     }
     if item(ui, avatars, t, Icon::Settings, i18n::t("Settings"), 0, state.settings).clicked() {
         state.set_settings(!state.settings);
+    }
+}
+
+/// A tap on a space: the shown account's opens at once; another account's is handed to the shell with that account's index.
+fn choose(state: &mut State, sidebar: &mut Sidebar, row: &Row, others: &[Other]) {
+    match row.account.checked_sub(1).and_then(|i| others.get(i)) {
+        Some(o) => state.foreign = Some((o.parked, row.scope.clone())),
+        None => _ = sidebar.set_space(Some(row.scope.clone())),
     }
 }
 
@@ -815,10 +839,14 @@ mod tests {
 
     /// Rooms as (name, unread, children when it is a space); every space is editable but those named `ro*`.
     fn sidebar(rooms: &[(&str, u64, Option<&[&str]>)]) -> Sidebar {
-        let mut s = Sidebar::connected(AccountId::new(1));
+        sidebar_of(1, rooms)
+    }
+
+    fn sidebar_of(account: u64, rooms: &[(&str, u64, Option<&[&str]>)]) -> Sidebar {
+        let mut s = Sidebar::connected(AccountId::new(account));
         for (id, unread, children) in rooms {
             s.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary {
-                scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(format!("!{id}:x")) },
+                scope: RoomScope { account_id: AccountId::new(account), room_id: RoomId::new(format!("!{id}:x")) },
                 name: (*id).into(),
                 unread: *unread,
                 info: RoomInfo { is_space: children.is_some(), child_rights: children.is_some() && !id.starts_with("ro"), children: children.unwrap_or_default().iter().map(|c| RoomId::new(format!("!{c}:x"))).collect(), ..Default::default() },
@@ -839,18 +867,72 @@ mod tests {
         rows.iter().position(|r| r.name == name).unwrap()
     }
 
-    /// «Lista unica» / «Mostra le stanze di tutti gli account»: the spaces of the rail follow `unified_applies`, on the phone (touch,
-    /// one column) as on the desktop. Today every layout draws the shown account's spaces only.
+    fn others<'a>(sidebars: &'a [(Sidebar, RailLayout)], avatars: &'a crate::avatar::Avatars) -> Vec<Other<'a>> {
+        sidebars.iter().enumerate().map(|(i, (s, layout))| Other { sidebar: s, avatars, layout: layout.clone(), mark: (crate::avatar::lookup(avatars, None), "A".into()), parked: i }).collect()
+    }
+
+    fn arranged(ids: &[&str]) -> RailLayout {
+        let mut layout = RailLayout::default();
+        let current: Vec<String> = ids.iter().rev().map(|i| format!("!{i}:x")).collect();
+        for (to, id) in ids.iter().enumerate() {
+            layout.move_to(&current, &format!("!{id}:x"), to);
+        }
+        layout
+    }
+
+    /// Three accounts with spaces in common: «Lista unica» and «Mostra le stanze di tutti gli account» both on, the rail lists the shown
+    /// account's spaces, then each other account's by its own layout; a repeated space once, from the first account that has it.
+    /// Any other combination of the switches (touch or desktop alike) leaves the shown account's spaces only.
     #[test]
-    fn spaces_of_every_account_show_when_the_list_is_unified_touch_and_desktop() {
-        let (shown, other) = (sidebar(&[("work", 0, Some(&[]))]), sidebar(&[("club", 0, Some(&[]))]));
-        let names = |merged| rows_for(&[&shown, &other], merged, &RailLayout::default(), &HashSet::new(), false, None).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    fn the_rail_of_three_accounts_follows_both_switches_dedups_and_orders_by_account_touch_and_desktop() {
+        let shown = sidebar_of(1, &[("work", 0, Some(&[])), ("shared", 0, Some(&[]))]);
+        let b = sidebar_of(2, &[("b1", 0, Some(&[])), ("shared", 0, Some(&[])), ("b2", 0, Some(&[]))]);
+        let c = sidebar_of(3, &[("c1", 0, Some(&[])), ("b2", 0, Some(&[])), ("c2", 0, Some(&[]))]);
+        let parked = [(b, arranged(&["b2", "shared", "b1"])), (c, RailLayout::default())];
+        let avatars = Default::default();
+        let layout = RailLayout::default();
+        let rows = |merged| rows_for((&shown, &layout), &others(&parked, &avatars), merged, &HashSet::new(), false, None);
+        let names = |merged| rows(merged).iter().map(|r| (r.name.clone(), r.account)).collect::<Vec<_>>();
+        let every = vec![("work".to_owned(), 0), ("shared".to_owned(), 0), ("b2".to_owned(), 1), ("b1".to_owned(), 1), ("c1".to_owned(), 2), ("c2".to_owned(), 2)];
         for touch in [true, false] {
             crate::mobile::FORCE_TOUCH.set(touch);
-            let merged = matrix_desktop::unified_applies(true, false, false, 1, false);
-            assert_eq!(names(merged), ["work", "club"], "touch={touch}: unified on shows the spaces of both accounts");
-            assert_eq!(names(matrix_desktop::unified_applies(false, false, false, 1, false)), ["work"], "touch={touch}: unified off shows the shown account's only");
+            for (list, all) in [(false, false), (true, false), (false, true), (true, true)] {
+                let merged = matrix_desktop::rail_unified(list, all, 2);
+                assert_eq!(merged, list && all);
+                let want = if merged { every.clone() } else { vec![("work".to_owned(), 0), ("shared".to_owned(), 0)] };
+                assert_eq!(names(merged), want, "touch={touch} list={list} all={all}");
+            }
+            assert!(!matrix_desktop::rail_unified(true, true, 0), "a single account has nothing to merge");
         }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// A tap on a space of another account hands that account (its index among the parked) and that space to the shell; the shown
+    /// account's own space opens on the spot and leaves nothing for the shell.
+    #[test]
+    fn a_tap_on_another_accounts_space_opens_that_space_on_its_account() {
+        let mut shown = sidebar_of(1, &[("work", 0, Some(&[]))]);
+        let parked = [(sidebar_of(2, &[("b1", 0, Some(&[]))]), RailLayout::default()), (sidebar_of(3, &[("c1", 0, Some(&[]))]), RailLayout::default())];
+        let avatars = Default::default();
+        // Rail order is not the parked order: the account list may put the second parked account first.
+        let mut list = others(&parked, &avatars);
+        list.reverse();
+        let layout = RailLayout::default();
+        let rows = rows_for((&shown, &layout), &list, true, &HashSet::new(), false, None);
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["work", "c1", "b1"]);
+        let mut state = State::default();
+        for touch in [true, false] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            choose(&mut state, &mut shown, &rows[2], &list);
+            assert_eq!(state.foreign, Some((0, RoomScope { account_id: AccountId::new(2), room_id: RoomId::new("!b1:x") })), "touch={touch}");
+            assert!(shown.active_space().is_none(), "the shown account keeps its view until the shell brings the other forward");
+            state.foreign = None;
+            choose(&mut state, &mut shown, &rows[1], &list);
+            assert_eq!(state.foreign.take().map(|(i, s)| (i, s.room_id)), Some((1, RoomId::new("!c1:x"))));
+        }
+        choose(&mut state, &mut shown, &rows[0], &list);
+        assert!(state.foreign.is_none());
+        assert_eq!(shown.active_space().map(|s| s.room_id.clone()), Some(RoomId::new("!work:x")));
         crate::mobile::FORCE_TOUCH.set(false);
     }
 

@@ -1695,9 +1695,9 @@ impl App {
             if !single || show_list {
                 if single { mobile::rail_background(ui, chat_background(t), list_dx); }
                 // «Lista unica»: the rail holds the spaces of every account, also while a space is open (the list then narrows, the rail does not).
-                let every = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), false);
-                let sidebars: Vec<&matrix_desktop::Sidebar> = if every { self.parked.iter().map(|p| &p.session.sidebar).collect() } else { Vec::new() };
-                pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &sidebars, &others, (&active_label, &active_id), t);
+                let every = matrix_desktop::rail_unified(self.prefs.unified_list, self.prefs.unified_all, self.parked.len());
+                let spaces = if every { rail_others(self.dirs.as_ref(), &self.parked, &self.rail.layouts) } else { Vec::new() };
+                pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &spaces, &others, (&active_label, &active_id), t);
             }
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
             let merged = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), session.sidebar.active_space().is_some());
@@ -3334,7 +3334,23 @@ fn discard_new_profile(dirs: &AppDirs, dir: &std::path::Path) {
 }
 
 /// The spaces rail: the shown account on top (a click lists the others), then the spaces.
-fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::State, account: u64, totals: (u64, u64), parked: &[&matrix_desktop::Sidebar], others: &[(std::path::PathBuf, String, String, avatar::Avatar, Option<u64>)], (active_label, active_id): (&str, &str), t: &DesignTokens) -> Option<std::path::PathBuf> {
+/// The parked accounts as the rail lists them: in the order of the account list, each with its own layout.
+fn rail_others<'a>(dirs: Option<&AppDirs>, parked: &'a [Parked], layouts: &matrix_desktop::RailLayouts) -> Vec<rail::Other<'a>> {
+    let catalog = dirs.map(matrix_desktop::AccountCatalog::load);
+    let id = |root: &std::path::Path| catalog.as_ref().zip(dirs).and_then(|(c, d)| c.id_for_root(d, root)).map(|id| id.as_u64());
+    let mut others: Vec<_> = parked.iter().enumerate().map(|(parked, p)| {
+        let who = if p.session.account_name.is_empty() { &p.session.user } else { &p.session.account_name };
+        let initial = who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned());
+        let key = id(&p.root);
+        let at = catalog.as_ref().zip(key).and_then(|(c, k)| c.accounts().iter().position(|e| e.id.as_u64() == k));
+        (at, rail::Other { sidebar: &p.session.sidebar, avatars: &p.session.avatars, layout: key.map(|k| layouts.get(k)).unwrap_or_default(), mark: (p.session.own_avatar(), initial), parked })
+    }).collect();
+    // Order of the account list; one not in it yet goes last.
+    others.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
+    others.into_iter().map(|(_, o)| o).collect()
+}
+
+fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::State, account: u64, totals: (u64, u64), spaces: &[rail::Other], others: &[(std::path::PathBuf, String, String, avatar::Avatar, Option<u64>)], (active_label, active_id): (&str, &str), t: &DesignTokens) -> Option<std::path::PathBuf> {
     let mut pick_account = None;
     dir::panel_start("rail").exact_size(rail::WIDTH).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(chat_background(t))).show(ui, |ui| {
         ui.add_space(8.);
@@ -3381,7 +3397,7 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
         }
         resp.on_hover_text(name);
         let placed = session.space_placed.take();
-        rail::show(ui, &mut session.sidebar, &session.avatars, rail_state, account, placed, totals, parked, t);
+        rail::show(ui, &mut session.sidebar, &session.avatars, rail_state, account, placed, totals, spaces, t);
     });
     pick_account
 }

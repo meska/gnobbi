@@ -20,6 +20,12 @@ pub fn unified_applies(enabled: bool, keep_all: bool, one_account: bool, other_a
     enabled && (keep_all || !one_account) && other_accounts > 0 && !in_space
 }
 
+/// Whether the spaces rail holds the spaces of every account: both «Lista unica» and «Mostra le stanze di tutti gli account» are on and
+/// more than one account runs. Neither the account picked in the menu nor an open space changes it.
+pub fn rail_unified(enabled: bool, keep_all: bool, other_accounts: usize) -> bool {
+    enabled && keep_all && other_accounts > 0
+}
+
 /// The view of the account that goes away (`unread_view`, `query`) carried to the one that comes forward, so the merged list stays
 /// as it was; a space open on the new one is closed (the merged list is not drawn inside a space).
 pub fn carry_view(to: &mut Sidebar, unread_view: bool, query: &str) {
