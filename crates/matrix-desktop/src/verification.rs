@@ -565,7 +565,9 @@ impl DeviceVerification {
     /// Which recovery dialog (create / enter the existing key) is due now, if any.
     pub fn recovery_offer(&self, suppressed: bool) -> Option<crate::key_export::OfferKind> {
         let kind = crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete);
-        crate::key_export::should_offer(kind, suppressed && !self.force_offer, self.offer_asked, self.keys.is_some())
+        // The button forces only the «enter the key» offer it opened, never a later «create» one.
+        let forced = self.force_offer && kind == Some(crate::key_export::OfferKind::Enter);
+        crate::key_export::should_offer(kind, suppressed && !forced, self.offer_asked, self.keys.is_some())
     }
     pub fn offers_recovery_key(&self, suppressed: bool) -> bool {
         self.recovery_offer(suppressed) == Some(crate::key_export::OfferKind::Create)

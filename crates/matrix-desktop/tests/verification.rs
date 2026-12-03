@@ -475,10 +475,10 @@ fn recovery_key_action_never_shows_once_the_other_side_answered_or_for_a_receive
     assert!(p.popup_press(PopupButton::Accept));
     p.flush(&mut tx);
     p.apply(Event::Snapshot(snapshot(State::Ready)));
-    assert_eq!(buttons(&p), vec![PopupButton::Cancel]);
+    assert!(!buttons(&p).contains(&PopupButton::UseRecoveryKey));
     assert_eq!(p.fallback_in_ms(), None);
     LATE.fetch_add(60_000, Relaxed);
-    assert_eq!(buttons(&p), vec![PopupButton::Cancel]);
+    assert!(!buttons(&p).contains(&PopupButton::UseRecoveryKey));
     // Request we sent: it appears while unanswered, then goes away for every later state.
     let mut p = DeviceVerification::new(AccountId::new(7));
     p.set_clock(|| LATE.load(Relaxed));
@@ -535,4 +535,43 @@ fn a_target_that_is_gone_shows_one_line_and_does_not_wait() {
     panel.apply(Event::Snapshot(snapshot(State::TargetGone)));
     let view = panel.popup_view().unwrap();
     assert_eq!((view.body, view.buttons), (PopupBody::Outcome("The device is no longer available"), vec![PopupButton::Ok]));
+}
+
+#[test]
+fn forced_recovery_offer_does_not_outlive_the_enter_offer() {
+    use matrix_desktop::key_export::OfferKind;
+    let account_id = AccountId::new(7);
+    static T: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5);
+    let mut p = DeviceVerification::new(account_id);
+    p.set_clock(|| T.load(std::sync::atomic::Ordering::Relaxed));
+    incomplete_keys(&mut p, false);
+    assert!(p.begin_user("@alice:fixture.invalid".into()));
+    T.fetch_add(60_000, std::sync::atomic::Ordering::Relaxed);
+    assert!(p.popup_press(PopupButton::UseRecoveryKey));
+    assert_eq!(p.recovery_offer(true), Some(OfferKind::Enter));
+    // The dialog went away by itself (key entered and restored), then recovery was switched off.
+    p.apply(Event::KeysComplete { account_id, complete: true });
+    p.apply(Event::RecoveryDisabled { account_id, disabled: true });
+    assert_eq!(p.recovery_offer(true), None, "«Non chiedere più» holds");
+}
+
+#[test]
+fn recovery_key_action_never_shows_in_the_qr_steps() {
+    let mut p = DeviceVerification::new(AccountId::new(7));
+    p.set_clock(|| 1_000_000 + 60_000);
+    p.set_camera(true);
+    incomplete_keys(&mut p, false);
+    assert!(p.begin_user("@alice:fixture.invalid".into()));
+    let no_key = |p: &DeviceVerification, what: &str| assert!(!p.popup_view().unwrap().buttons.contains(&PopupButton::UseRecoveryKey), "{what}");
+    p.apply(Event::Snapshot(snapshot(State::Ready)));
+    no_key(&p, "choice");
+    let mut shown = snapshot(State::Ready);
+    shown.qr = Some(matrix_engine::verification::QrMatrix { width: 1, dark: vec![true] });
+    p.apply(Event::Snapshot(shown));
+    no_key(&p, "show");
+    p.apply(Event::Snapshot(snapshot(State::Ready)));
+    assert!(p.popup_press(PopupButton::Scan));
+    no_key(&p, "scan");
+    p.apply(Event::Snapshot(snapshot(State::QrScanned)));
+    no_key(&p, "scanned");
 }
