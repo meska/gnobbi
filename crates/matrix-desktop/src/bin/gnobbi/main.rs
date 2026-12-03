@@ -1612,7 +1612,7 @@ impl App {
         if key && self.session.as_mut().is_some_and(|s| s.poll_votes.take().is_some()) { return None; }
         let drag = if !(single && !self.list_open && !self.rail.any_drawer()) { None } else if key {
             let menu = self.session.as_ref().is_some_and(|s| s.lift.is_some());
-            if !menu && composer::dismiss_phone_panel(&ctx) { None } else { Some(mobile::BackDrag::Released(true)) }
+            if !menu && composer::back_phone_panel(&ctx) { None } else { Some(mobile::BackDrag::Released(true)) }
         } else { mobile::back_drag(&ctx) };
         // The touch menu is open: the swipe closes it and goes no further.
         let drag = match &mut self.session {
