@@ -20,6 +20,7 @@ fn snapshot(state: State, qr: Option<QrMatrix>) -> VerificationSnapshot {
         qr,
         peer_scans: true,
         peer_shows: true,
+        target: matrix_engine::verification::VerificationTargetInfo::AnyOf(vec![]),
     }
 }
 
