@@ -113,6 +113,8 @@ mod tests {
             "file://host/tmp/dms_capture_1.png",
             "https://example.org/tmp/dms_capture_1.png",
             "file:etc/passwd",
+            "file:tmp/dms_capture_1.png",
+            "file:/tmp/dms_capture_1.png",
             "file:///etc/passwd%00.png",
             "file:///tmp/%ZZ",
             "#comment\nfile:///tmp/dms_capture_1.png",
@@ -129,14 +131,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn other_platforms_never_probe_the_filesystem() {
-        assert_eq!(classify_fs("/"), Pasted::Text);
-    }
-
-    #[test]
     fn directory_is_text() {
         let dir = std::env::temp_dir();
         assert_eq!(classify_fs(dir.to_str().unwrap()), Pasted::Text);
+    }
+}
+
+/// Not under `unix`: it only compiles where the filesystem must never be probed.
+#[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
+mod other_platforms {
+    use super::*;
+
+    #[test]
+    fn never_probe_the_filesystem() {
+        // A real file: a directory is `Text` anyway, so it would not catch a probe.
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(classify_fs(exe.to_str().unwrap()), Pasted::Text);
     }
 }

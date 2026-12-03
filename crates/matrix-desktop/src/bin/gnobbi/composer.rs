@@ -845,7 +845,9 @@ mod paste_path_tests {
     use super::*;
 
     /// Runs the whole composer over a few frames, the events arriving on the last one: (queued files, draft, picture pasted).
-    fn run(events: Vec<egui::Event>) -> (Vec<std::path::PathBuf>, String, bool) {
+    fn run(events: Vec<egui::Event>) -> (Vec<std::path::PathBuf>, String, bool) { run_recording(events, None) }
+
+    fn run_recording(events: Vec<egui::Event>, recording: Option<u64>) -> (Vec<std::path::PathBuf>, String, bool) {
         let ctx = crate::icons::test_context();
         let (mut draft, mut picked, mut picture) = (String::new(), Vec::new(), false);
         for frame in 0..4 {
@@ -854,7 +856,7 @@ mod paste_path_tests {
                 ui.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
                 let (mut cancel, mut acts, mut poll, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, None, None);
                 let mut got = Vec::new();
-                show(ui, "", &mut draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut got, &mut pasted, None, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
+                show(ui, "", &mut draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut got, &mut pasted, recording, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
                 if frame == 3 { picked = got; picture = matches!(pasted, Some(Pasted::Picture(_))); }
             });
             output.textures_delta.clear();
@@ -905,6 +907,13 @@ mod paste_path_tests {
         let (dir, f) = files("picture", &["a.png"]);
         let image = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([2, 1], egui::Color32::RED)));
         assert_eq!(run(vec![image, paste(text(&f[0]))]), (vec![], String::new(), true));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_path_pasted_while_recording_queues_no_file() {
+        let (dir, f) = files("recording", &["a.png"]);
+        assert!(run_recording(vec![paste(text(&f[0]))], Some(3)).0.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
