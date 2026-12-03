@@ -818,3 +818,116 @@ fn desktop_wheel_and_trackpad_scroll_by_what_they_are_given_and_open_no_menu() {
         assert!(rig.menu.is_none() && rig.lift.is_none(), "{source:?}: a held mouse button opened the touch menu");
     }
 }
+
+/// A wide list really glued to the very end (a message arrives with no menu and the timeline follows it); `wide_rig()` alone starts a few px above.
+fn glued_rig() -> Rig {
+    let mut rig = wide_rig();
+    rig.events.push(msg("pre", 2));
+    rig.settle();
+    rig.settle();
+    assert!(rig.last_in_view() && rig.last_text_in_view(), "the rig is not at the very end");
+    rig
+}
+
+impl Rig {
+    /// The last row's text ends inside the view.
+    fn last_text_in_view(&self) -> bool {
+        let name = self.events.last().unwrap().text.split(' ').next().unwrap().to_owned();
+        self.texts.iter().filter(|(s, _)| s.starts_with(&name)).map(|(_, r)| r.bottom()).fold(f32::NAN, f32::max) <= self.size.y + 0.5
+    }
+
+    fn idle(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.touch_frame(0.016, vec![]);
+        }
+    }
+
+    /// Long press, then the finger lifts: the menu stays open.
+    fn menu_open(&mut self) {
+        self.finger_down(FINGER);
+        assert!(self.hold_until_menu(), "the menu never opened");
+        self.finger_up(FINGER);
+        self.idle(10);
+    }
+
+    /// The app drops the lift once the menu has closed.
+    fn menu_close(&mut self) {
+        self.lift = None;
+        self.idle(40);
+    }
+
+    fn assert_at_the_end(&self, what: &str) {
+        assert!(self.heights.at_bottom && self.last_in_view() && self.last_text_in_view(), "{what}: the last message is not in view (in view {}, text in view {})", self.last_in_view(), self.last_text_in_view());
+    }
+}
+
+#[test]
+fn an_older_page_under_the_open_menu_at_the_end_does_not_move_the_bubble_and_the_list_is_at_the_end_after_it_closes() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    let before = rig.bubble_top();
+    rig.events.splice(0..0, (0..10).map(|i| msg(&format!("old{i}"), 3)));
+    for k in 0..20 {
+        rig.touch_frame(0.016, vec![]);
+        assert!((rig.bubble_top() - before).abs() < 0.5, "the page moved the bubble by {}px (frame {k})", rig.bubble_top() - before);
+    }
+    rig.menu_close();
+    rig.assert_at_the_end("older page");
+}
+
+#[test]
+fn a_view_that_shrinks_under_the_open_menu_does_not_move_the_bubble_and_the_end_is_in_view_after_it_closes() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    let before = rig.bubble_top();
+    rig.size.y = 250.;
+    rig.idle(8);
+    assert!((rig.bubble_top() - before).abs() < 0.5, "the keyboard moved the bubble by {}px", rig.bubble_top() - before);
+    rig.menu_close();
+    rig.assert_at_the_end("shrunk view");
+}
+
+#[test]
+fn a_row_that_grows_under_the_open_menu_does_not_move_the_bubble_and_the_end_is_in_view_after_it_closes() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    let before = rig.bubble_top();
+    rig.events.last_mut().unwrap().text.push_str("\nextra one\nextra two\nextra three");
+    rig.idle(8);
+    assert!((rig.bubble_top() - before).abs() < 0.5, "the growing row moved the bubble by {}px", rig.bubble_top() - before);
+    rig.menu_close();
+    rig.assert_at_the_end("grown row");
+}
+
+#[test]
+fn a_tall_message_under_the_open_menu_does_not_move_the_bubble_and_is_followed_after_it_closes() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    let before = rig.bubble_top();
+    rig.events.push(msg("tall", 20));
+    rig.idle(10);
+    assert!((rig.bubble_top() - before).abs() < 0.5, "the message moved the bubble by {}px", rig.bubble_top() - before);
+    rig.menu_close();
+    rig.assert_at_the_end("tall message");
+}
+
+#[test]
+fn a_reader_scrolled_up_stays_there_when_the_menu_closes_and_the_list_scrolls_again() {
+    let mut rig = wide_rig();
+    rig.scrolled_up(600.);
+    rig.menu_open();
+    let held = rig.view_at();
+    rig.menu_close();
+    assert_eq!(rig.view_at(), held, "closing the menu moved a reader who was scrolled up");
+    rig.wheel(120.);
+    assert_ne!(rig.view_at(), held, "the wheel does nothing after the menu closed");
+}
+
+#[test]
+fn the_list_scrolls_again_after_the_menu_closes_at_the_end() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    rig.menu_close();
+    rig.wheel(300.);
+    assert!(rig.view_at().is_some() && !rig.last_in_view(), "the wheel does nothing after the menu closed");
+}
