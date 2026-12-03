@@ -300,6 +300,15 @@ impl Panel {
         self.edit(PackEdit::Enable { pack: id.to_owned(), on: true });
     }
 
+    /// [`Self::add_picture`] on a file (picked or pasted); too big or unreadable shows «Image cannot be used».
+    pub fn add_file(&mut self, path: &std::path::Path) {
+        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= matrix_engine::media::MAX_MEDIA_BYTES as u64);
+        match small.then(|| std::fs::read(path).ok()).flatten() {
+            Some(data) => self.add_picture(&data),
+            None => self.error = Some(i18n::t("Image cannot be used")),
+        }
+    }
+
     /// Opens the editor on an encoded picture (a file, a pasted or inserted image). The decoding, shrinking and
     /// re-encoding of an animation take up to seconds: they run on a thread and `windows` opens the editor when done.
     pub fn add_picture(&mut self, data: &[u8]) {
@@ -522,13 +531,9 @@ fn take_paste(ui: &egui::Ui, panel: &mut Panel) {
             true
         }
     }));
-    for path in crate::composer::take_pasted_files(ui, pasted.is_some()) {
-        use std::io::Read as _;
-        let mut data = Vec::new();
-        let limit = matrix_desktop::composer_image::MAX_IMAGE_BYTES as u64;
-        if std::fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut data)).is_ok() && data.len() as u64 <= limit {
-            panel.add_picture(&data);
-        }
+    // Only the first file counts (`add_picture` drops the rest): the others are not read.
+    if let Some(path) = crate::composer::take_pasted_files(ui, pasted.is_some()).first() {
+        panel.add_file(path);
     }
     if let Some(image) = pasted {
         let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
@@ -1046,11 +1051,7 @@ fn link_sheet(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &De
 pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &DesignTokens) {
     panel.poll_loading(ctx);
     if let Some(path) = crate::pick::done(i18n::t("Add sticker")) {
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= matrix_engine::media::MAX_MEDIA_BYTES as u64);
-        match small.then(|| std::fs::read(&path).ok()).flatten() {
-            Some(data) => panel.add_picture(&data),
-            None => panel.error = Some(i18n::t("Image cannot be used")),
-        }
+        panel.add_file(&path);
     }
     manage(ctx, panel, textures, t);
     link_sheet(ctx, panel, textures, t);

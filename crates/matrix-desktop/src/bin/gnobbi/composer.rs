@@ -77,7 +77,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
     }
     let image_input = take_image_input(ui, nid("composer-text"), if recording.is_some() { Mode::Edit } else { mode }, false, draft);
     let inserting_image = image_input.is_some();
-    if mode != Mode::Edit && ui.memory(|m| m.has_focus(nid("composer-text"))) {
+    if mode != Mode::Edit && recording.is_none() && ui.memory(|m| m.has_focus(nid("composer-text"))) {
         picked.extend(take_pasted_files(ui, inserting_image));
     }
     if let Some(result) = image_input {

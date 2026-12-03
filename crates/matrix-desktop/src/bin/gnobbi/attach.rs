@@ -7,7 +7,7 @@ use matrix_desktop::i18n;
 use matrix_engine::sending::{Album, Attachment, Delivery, Voice};
 
 /// As many files as Telegram puts in one album.
-pub const MAX_ITEMS: usize = 10;
+pub const MAX_ITEMS: usize = matrix_desktop::paste_files::MAX_FILES;
 
 pub struct Item {
     pub name: String,
