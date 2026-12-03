@@ -108,6 +108,10 @@ pub struct Viewport {
     /// Any not yet applied deltas for this viewport.
     pending_delta: TexturesDelta,
 
+    /// Immediate viewports: what the last painted frame drew (shapes, pixels per point, size in pixels).
+    /// An identical frame is not tessellated, painted or presented again. `None` forces the next paint.
+    last_drawn: Option<(Vec<egui::epaint::ClippedShape>, f32, [u32; 2])>,
+
     /// `None` for sync viewports.
     viewport_ui_cb: Option<Arc<DeferredViewportUiCallback>>,
 
@@ -363,6 +367,7 @@ impl<'app> WgpuWinitApp<'app> {
                 window: Some(window),
                 egui_winit: Some(egui_winit),
                 pending_delta: Default::default(),
+                last_drawn: None,
             },
         );
 
@@ -647,14 +652,17 @@ impl WgpuWinitRunning<'_> {
             } = &mut *shared_lock;
 
             if viewport_id != ViewportId::ROOT {
-                let Some(viewport) = viewports.get(&viewport_id) else {
+                let Some(viewport) = viewports.get_mut(&viewport_id) else {
                     return Ok(EventResult::Wait);
                 };
 
                 if viewport.viewport_ui_cb.is_none() {
                     // This will only happen if this is an immediate viewport.
                     // That means that the viewport cannot be rendered by itself and needs his parent to be rendered.
-                    if let Some(viewport) = viewports.get(&viewport.ids.parent)
+                    // The window asked to be redrawn (exposed, resized): its next frame is painted even if identical.
+                    viewport.last_drawn = None;
+                    let parent = viewport.ids.parent;
+                    if let Some(viewport) = viewports.get(&parent)
                         && let Some(window) = viewport.window.as_ref()
                     {
                         return Ok(EventResult::RepaintNext(window.id()));
@@ -1328,16 +1336,22 @@ fn render_immediate_viewport(
         }
     }
 
-    let clipped_primitives = egui_ctx.tessellate(shapes, pixels_per_point);
-    painter.paint_and_update_textures(
-        ids.this,
-        pixels_per_point,
-        [0.0, 0.0, 0.0, 0.0],
-        &clipped_primitives,
-        &mut viewport.pending_delta,
-        vec![],
-        window,
-    );
+    // A frame identical to the one on screen costs nothing: the window keeps its last buffer.
+    // This is what keeps an idle secondary window from slowing down the parent (each one is painted inside its frame).
+    let drawn = (shapes, pixels_per_point, <[u32; 2]>::from(window.inner_size()));
+    if !viewport.pending_delta.is_empty() || viewport.last_drawn.as_ref() != Some(&drawn) {
+        let clipped_primitives = egui_ctx.tessellate(drawn.0.clone(), pixels_per_point);
+        viewport.last_drawn = Some(drawn);
+        painter.paint_and_update_textures(
+            ids.this,
+            pixels_per_point,
+            [0.0, 0.0, 0.0, 0.0],
+            &clipped_primitives,
+            &mut viewport.pending_delta,
+            vec![],
+            window,
+        );
+    }
 
     // As in the regular frame path, an `IMEAllowed` command must take effect before this
     // pass publishes surrounding text.
@@ -1488,6 +1502,7 @@ fn initialize_or_update_viewport<'a>(
                 window: None,
                 egui_winit: None,
                 pending_delta: Default::default(),
+                last_drawn: None,
             })
         }
 
