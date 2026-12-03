@@ -532,6 +532,9 @@ pub struct Heights {
     pub at_bottom: bool,
     /// The previous frame had a message menu open: the first frame without it glues the list back to the end if it was there.
     menu_was_open: bool,
+    /// Distance from the end at the last frame without a menu, and whether it changed while one was open (something arrived or resized under it).
+    end_gap: f32,
+    menu_changed: bool,
     /// A freshly opened room stays unpainted until its rows are measured and the bottom anchor holds: no guessed-height frames on screen.
     ready: bool,
     passes: u8,
@@ -1278,7 +1281,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let locked = acts.lift.is_some();
     let follow = follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
     heights.len = events.len();
-    let reglue = !locked && heights.menu_was_open && heights.at_bottom;
+    let reglue = !locked && heights.menu_was_open && heights.menu_changed;
     heights.menu_was_open = locked;
     if locked {
         // A requested offset also zeroes the velocity that the drag the menu stopped has just handed over; an older page arriving at the end keeps the end offset computed above.
@@ -1473,7 +1476,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     }
     heights.offset = out.state.clamped_offset().y;
     // Frozen under a menu: whatever changes meanwhile is settled by the glue back to the end when it closes.
-    if !locked { heights.at_bottom = out.content_size.y - (out.state.offset().y + out.inner_rect.height()) <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX; }
+    let end_gap = out.content_size.y - (out.state.offset().y + out.inner_rect.height());
+    if locked { heights.menu_changed |= (end_gap - heights.end_gap).abs() > 0.5; } else { (heights.end_gap, heights.menu_changed) = (end_gap, false); }
+    if !locked { heights.at_bottom = end_gap <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX; }
     if hide {
         heights.passes += 1;
         heights.ready = !anchor_missing && open_done(changed, heights.at_bottom || restoring, heights.passes);

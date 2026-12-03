@@ -931,3 +931,29 @@ fn the_list_scrolls_again_after_the_menu_closes_at_the_end() {
     rig.wheel(300.);
     assert!(rig.view_at().is_some() && !rig.last_in_view(), "the wheel does nothing after the menu closed");
 }
+
+#[test]
+fn a_menu_opened_and_closed_near_the_end_with_nothing_changed_does_not_move_the_list() {
+    for dy in [60., 150.] {
+        let mut rig = glued_rig();
+        rig.wheel(dy);
+        assert!(rig.heights.at_bottom && !rig.last_in_view(), "not near the end");
+        let before = rig.heights.offset;
+        rig.menu_open();
+        rig.menu_close();
+        assert!((rig.heights.offset - before).abs() < 0.5, "{dy}px above the end: closing the menu moved the list by {}px", rig.heights.offset - before);
+    }
+}
+
+#[test]
+fn a_reader_far_from_the_end_is_not_pulled_down_when_a_message_arrived_under_the_menu() {
+    let mut rig = glued_rig();
+    rig.wheel(600.);
+    assert!(!rig.heights.at_bottom, "still within the slack");
+    rig.menu_open();
+    let held = rig.view_at();
+    rig.events.push(msg("late", 2));
+    rig.idle(5);
+    rig.menu_close();
+    assert_eq!(rig.view_at(), held, "the reader far from the end was pulled down");
+}
