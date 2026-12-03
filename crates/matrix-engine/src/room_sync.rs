@@ -1636,6 +1636,17 @@ impl RoomSync {
         .await
     }
 
+    /// The page a jump asks for: everything from `until` up to the row `before`, in one request.
+    pub async fn history_until(
+        &self,
+        tag: crate::RequestTag,
+        before: String,
+        until: matrix_domain::EventId,
+    ) -> Result<crate::history::HistoryPage, crate::history::HistoryError> {
+        let client = self.session.client.as_ref().ok_or(crate::history::HistoryError::Unavailable)?;
+        fetch_history_to(client, &self.timelines, self.session.account_id(), tag, Some(before), Some(until)).await
+    }
+
     /// Open a room: the sync cursor brings the messages missed since the last run, and if
     /// that left a hole after the saved ones the SDK paginates just that hole.
     pub async fn open_history(
@@ -3170,7 +3181,7 @@ pub(crate) async fn serve_history(
             Err(_) => true,
         };
     }
-    let page = fetch_history(client, timelines, account, tag.clone(), request.before).await;
+    let page = fetch_history_to(client, timelines, account, tag.clone(), request.before, request.until).await;
     tracing::info!("room_open first_items source=network ms={} rows={} open={}", opened.elapsed().as_millis(), page.as_ref().map_or(0, |p| p.events.len()), request.open);
     emit(crate::history::HistoryResult { tag, page }).await
 }
@@ -3206,11 +3217,26 @@ pub(crate) async fn fetch_history(
     tag: crate::RequestTag,
     before: Option<String>,
 ) -> Result<crate::history::HistoryPage, crate::history::HistoryError> {
+    fetch_history_to(client, timelines, account_id, tag, before, None).await
+}
+
+/// How long one jump request may keep paging for its event (its own deadline: the 15 s of a plain page is for one page).
+const JUMP_FILL: Duration = Duration::from_secs(45);
+
+/// `fetch_history` that, given `until`, goes back to that event in this one request.
+pub(crate) async fn fetch_history_to(
+    client: &matrix_sdk::Client,
+    timelines: &Timelines,
+    account_id: matrix_domain::AccountId,
+    tag: crate::RequestTag,
+    before: Option<String>,
+    until: Option<matrix_domain::EventId>,
+) -> Result<crate::history::HistoryPage, crate::history::HistoryError> {
     use crate::history::HistoryError;
     use std::future::Future;
     let work = tokio::time::timeout(
-        Duration::from_secs(15),
-        load_history(client, timelines, account_id, tag.clone(), before),
+        if until.is_some() { JUMP_FILL + Duration::from_secs(15) } else { Duration::from_secs(15) },
+        load_history(client, timelines, account_id, tag.clone(), before, until),
     );
     let cancellation = async {
         loop {
@@ -3467,6 +3493,7 @@ async fn load_history(
     account_id: matrix_domain::AccountId,
     tag: crate::RequestTag,
     before: Option<String>,
+    until: Option<matrix_domain::EventId>,
 ) -> Result<crate::history::HistoryPage, crate::history::HistoryError> {
     use crate::history::{HistoryError, HistoryPage};
     if tag.is_cancelled() {
@@ -3477,6 +3504,7 @@ async fn load_history(
     let (mut now, step) = fill(&room, &timeline, PAGE, None).await;
     step?;
     let newest = before.is_none();
+    let mut jump_from = None;
     if let Some(anchor) = before {
         let at = |rows: &[crate::history::HistoryEvent]| {
             rows.iter().position(|e| e.event_id.as_str() == anchor)
@@ -3488,12 +3516,23 @@ async fn load_history(
             step?;
             shown = at(&now.rows).ok_or(HistoryError::Unavailable)?;
         }
+        // A jump: keep paging back, inside this request, until the event is among the rows older than the anchor.
+        let goal = |rows: &[crate::history::HistoryEvent], shown: usize| until.as_ref().and_then(|u| rows[..shown].iter().position(|e| e.event_id == *u));
+        let started = std::time::Instant::now();
+        while until.is_some() && goal(&now.rows, shown).is_none() && !now.at_start && started.elapsed() < JUMP_FILL && !tag.is_cancelled() {
+            let step;
+            (now, step) = fill(&room, &timeline, now.rows.len() + 4 * PAGE, None).await;
+            step?;
+            shown = at(&now.rows).ok_or(HistoryError::Unavailable)?;
+        }
+        jump_from = goal(&now.rows, shown);
         now.rows.truncate(shown);
     }
     if tag.is_cancelled() {
         return Err(HistoryError::Cancelled);
     }
-    let from = now.rows.len().saturating_sub(PAGE);
+    // A jump's page starts at its event (more rows above it come by scrolling), else it is one page.
+    let from = jump_from.map_or(now.rows.len().saturating_sub(PAGE), |at| at.min(now.rows.len().saturating_sub(PAGE)));
     let mut events: Vec<_> = now.rows.drain(from..).collect();
     crate::threads::annotate_unread(timelines, &room, &mut events).await;
     // Rows left over older than this page still count as "more" even at the start.

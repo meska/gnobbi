@@ -302,13 +302,19 @@ impl App {
         self.remember_current();
     }
 
-    /// A row of another account in the merged list: that account comes forward with the same view and search, and the room opens in it.
-    fn open_merged_room(&mut self, parked: usize, scope: matrix_domain::RoomScope) {
+    /// `switch_to` for a row of the merged list: the account that comes forward keeps the view and the search term of the one shown.
+    fn switch_keeping_view(&mut self, parked: usize) {
         let (unread_view, query) = self.session.as_ref().map(|s| (s.sidebar.unread_view(), s.query.clone())).unwrap_or_default();
         self.switch_to(parked);
         let Some(s) = &mut self.session else { return };
         matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
         s.query = query;
+    }
+
+    /// A row of another account in the merged list: that account comes forward with the same view and search, and the room opens in it.
+    fn open_merged_room(&mut self, parked: usize, scope: matrix_domain::RoomScope) {
+        self.switch_keeping_view(parked);
+        let Some(s) = &mut self.session else { return };
         s.open_room(&scope);
     }
 
@@ -319,8 +325,13 @@ impl App {
         if parked >= self.parked.len() {
             return false;
         }
-        self.switch_to(parked);
-        self.session.as_mut().is_some_and(|s| s.open_message_hit(hit))
+        self.switch_keeping_view(parked);
+        let Some(s) = self.session.as_mut() else { return false };
+        // The account's room list may still be filling: the jump starts when the room is there.
+        if !s.open_message_hit(hit) {
+            s.hit_wait = Some((hit.clone(), std::time::Instant::now()));
+        }
+        true
     }
 
     fn reset_account_ui(&mut self) {

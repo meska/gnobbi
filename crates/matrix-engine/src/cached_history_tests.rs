@@ -335,6 +335,7 @@ fn reopened_room_asks_the_server_only_for_the_messages_it_missed() {
             tag,
             before: None,
             open: OPEN,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -567,6 +568,7 @@ fn restart_with_the_server_down_then_online_shows_cache_then_only_the_missing_me
             tag,
             before: None,
             open: OPEN,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -887,6 +889,7 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             tag: views.start(scope.clone()).unwrap(),
             before: None,
             open: OPEN,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -920,6 +923,7 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             tag: views.start(scope).unwrap(),
             before: opened.next.clone(),
             open: false,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -972,6 +976,7 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             tag: views.start(scope.clone()).unwrap(),
             before: None,
             open: OPEN,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -999,6 +1004,7 @@ fn older_messages_page_in_after_a_room_opened_from_the_saved_ones() {
             tag: views.start(scope).unwrap(),
             before: reopened.next.clone(),
             open: false,
+            until: None,
         };
         assert!(
             crate::room_sync::serve_history(
@@ -1149,6 +1155,7 @@ fn offline_first_page(id: u64, plan: &[(usize, usize)]) -> (Vec<String>, u128) {
             tag: views.start(scope).unwrap(),
             before: None,
             open: OPEN,
+            until: None,
         };
         let started = std::time::Instant::now();
         // The saved page must arrive without waiting for the unreachable server.
@@ -1558,6 +1565,7 @@ fn big_room_reopens_from_the_cache_before_any_network_answer() {
                 tag: views.start(scope.clone()).unwrap(),
                 before: None,
                 open: OPEN,
+                until: None,
             };
             let started = std::time::Instant::now();
             let (_, first) = tokio::join!(

@@ -928,7 +928,8 @@ fn disposable_timeline_worker_routes_history_beside_sync() {
                 .send(HistoryRequest {
                     tag,
                     before: None,
-                    open: false
+                    open: false,
+                    until: None,
                 })
                 .await
                 .is_ok()

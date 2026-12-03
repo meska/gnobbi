@@ -57,7 +57,7 @@ fn disposable_room_switch_keeps_the_replies_already_seen() {
             let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
             let mut views = ViewRequests::new(); // must outlive the request: dropping it cancels the tag
             let tag = views.start(scope.clone()).unwrap();
-            let request = crate::history::HistoryRequest { tag, before: None, open: true };
+            let request = crate::history::HistoryRequest { tag, before: None, open: true, until: None };
             assert!(crate::room_sync::serve_history(client, timelines, account, request, &mut out).await);
             drop(out);
             let mut pages = Vec::new();
@@ -253,7 +253,7 @@ fn disposable_room_switch_edges_many_replies_rapid_switches_offline_restart() {
             let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
             let mut views = ViewRequests::new();
             let tag = views.start(scope.clone()).unwrap();
-            let request = crate::history::HistoryRequest { tag, before: None, open: true };
+            let request = crate::history::HistoryRequest { tag, before: None, open: true, until: None };
             assert!(crate::room_sync::serve_history(client, timelines, account, request, &mut out).await);
             drop(out);
             let mut pages = Vec::new();

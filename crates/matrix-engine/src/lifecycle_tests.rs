@@ -538,6 +538,7 @@ fn disposable_lifecycle_shutdown_cancels_inflight_history_and_inspection() {
                     tag: tag.clone(),
                     before: None,
                     open: false,
+                    until: None,
                 })
                 .await
                 .is_ok()

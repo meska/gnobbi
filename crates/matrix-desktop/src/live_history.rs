@@ -125,6 +125,7 @@ impl HistorySession {
             tag,
             before: None,
             open: true,
+            until: None,
         })
     }
     pub fn apply(&mut self, result: HistoryResult) -> Option<Vec<HistoryEvent>> {
@@ -206,6 +207,7 @@ impl HistorySession {
             tag,
             before: self.live_before.clone(),
             open: false,
+            until: None,
         })
     }
 
@@ -322,6 +324,14 @@ impl HistorySession {
         }
         self.load_older()
     }
+    /// The older page for a jump to a row not in memory: the engine goes back to `until` inside this one
+    /// request, however far it lies (a page per round trip stalled on a slow server).
+    pub fn load_older_for_jump(&mut self, until: &EventId) -> Option<HistoryRequest> {
+        let mut request = self.load_older_near_top(true, 0)?;
+        request.until = Some(until.clone());
+        Some(request)
+    }
+
     /// Scroll-driven paging: only from a healthy `More` state, so a failed page waits for an explicit retry.
     /// `near_top`: the reader is within the preload distance of the oldest loaded row (see the timeline).
     pub fn load_older_near_top(&mut self, near_top: bool, first_visible_row: usize) -> Option<HistoryRequest> {
@@ -363,6 +373,7 @@ impl HistorySession {
             tag,
             before: self.next.clone(),
             open: false,
+            until: None,
         })
     }
 }

@@ -654,6 +654,17 @@ fn scrolling_near_the_top_starts_one_older_page_and_none_at_room_start() {
 }
 
 #[test]
+fn a_jump_asks_for_its_row_in_one_older_request_and_keeps_the_one_at_a_time_rule() {
+    let mut view = HistorySession::new();
+    let initial = view.select(Some(scope("!jump:test"))).unwrap();
+    view.apply(page(&initial, &["$a", "$b"], Some("older"))).unwrap();
+    let request = view.load_older_for_jump(&EventId::new("$target")).expect("an older page is due");
+    assert_eq!((request.before.as_deref(), request.until.as_ref().map(|e| e.as_str())), (Some("older"), Some("$target")));
+    assert!(view.load_older_for_jump(&EventId::new("$target")).is_none(), "one request at a time");
+    assert!(view.load_older_near_top(true, 0).is_none());
+}
+
+#[test]
 fn failed_older_page_retries_only_after_the_reader_scrolls() {
     let mut view = HistorySession::new();
     let initial = view.select(Some(scope("!retry:test"))).unwrap();

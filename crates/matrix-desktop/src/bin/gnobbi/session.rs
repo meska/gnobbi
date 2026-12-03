@@ -462,6 +462,8 @@ pub struct Session {
     pub flash: crate::highlight::Highlight,
     /// The searched word of the jump in flight (search hit), for `flash` to mark in the bubble.
     pub jump_term: Option<String>,
+    /// A search hit of this account, tapped while it was still parked: its room opens as soon as the room list has the room (see `HIT_WAIT`).
+    pub hit_wait: Option<(matrix_engine::operations::MessageHit, std::time::Instant)>,
     /// The «who reacted» popup: the pill it hangs from and the reaction it lists (a snapshot).
     pub who: Option<(eframe::egui::Rect, matrix_engine::history::Reaction)>,
     media: LiveMedia,
@@ -721,6 +723,7 @@ impl Session {
             jump_after_open: None,
             flash: Default::default(),
             jump_term: None,
+            hit_wait: None,
             who: None,
             media: LiveMedia::default(),
             viewer: None,
@@ -940,6 +943,12 @@ impl Session {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if let Some((hit, since)) = self.hit_wait.take()
+            && !self.open_message_hit(&hit)
+            && since.elapsed() < HIT_WAIT
+        {
+            self.hit_wait = Some((hit, since));
         }
         changed |= self.drive_history();
         changed |= self.drive_windows(ctx);
@@ -1571,7 +1580,7 @@ impl Session {
         }
         if self.pending.is_none() && self.messages.is_some() {
             let older = self.viewer_wants_older();
-            self.pending = if self.unread_pending() { self.unread_history_step() } else { self.history.load_older_near_top(self.near_top || self.search_jump.is_some() || older, if self.search_jump.is_some() || older { 0 } else { self.first_visible }) };
+            self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
             if older && self.pending.is_some() { self.viewer_pages += 1; }
         }
         if let (Some(request), Some((tx, _))) = (self.pending.take(), &mut self.route) {
@@ -4001,6 +4010,8 @@ mod unread;
 mod thread_tests;
 
 /// A jump to a message that is not in memory pages the history in (same path for search, quotes and «Last read»); it ends at the start of the history, on a failed page, or after this many pages.
+/// How long a tapped hit waits for its room to show in the list of the account that just came forward.
+const HIT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 const JUMP_MAX_PAGES: u8 = 40;
 /// A link's jump (its event is known to exist) is bounded by time, not pages: end of history, a failed page or this long since the open.
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);

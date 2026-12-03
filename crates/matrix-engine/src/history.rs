@@ -7,6 +7,9 @@ pub struct HistoryRequest {
     pub before: Option<String>,
     /// Room opening: saved messages first, then only what was missed.
     pub open: bool,
+    /// A jump: the page runs from this event up to the row `before`, however many rows lie between
+    /// (one request instead of one per page). Without `before` it is ignored.
+    pub until: Option<EventId>,
 }
 
 /// Event author: Matrix user ID plus display name when the room member is known.

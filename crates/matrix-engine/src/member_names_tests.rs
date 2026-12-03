@@ -8,7 +8,7 @@ async fn mn_senders(client: &matrix_sdk::Client, rid: &ruma::OwnedRoomId) -> Vec
     let scope = RoomScope { account_id: AccountId::new(7), room_id: matrix_domain::RoomId::new(rid.as_str()) };
     let mut views = crate::ViewRequests::new(); // dropping it cancels the tag
     let tag = views.start(scope).unwrap();
-    let request = crate::history::HistoryRequest { tag, before: None, open: false };
+    let request = crate::history::HistoryRequest { tag, before: None, open: false, until: None };
     assert!(crate::room_sync::serve_history(client, &timelines, AccountId::new(7), request, &mut out).await);
     let page = tokio::time::timeout(Duration::from_secs(20), results.recv()).await.expect("history page in 20 s").unwrap().page.unwrap();
     page.events.into_iter().filter(|e| !e.status && !e.redacted).map(|e| (e.body, e.sender)).collect()
