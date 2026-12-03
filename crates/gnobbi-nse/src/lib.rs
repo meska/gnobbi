@@ -203,6 +203,20 @@ pub fn shown(sender: &str, sender_id: &str, room: Option<&str>, body: &str) -> S
     }
 }
 
+/// HTTP client of the extension: no redirects, HTTPS only unless the sealed homeserver is `http://` (only loopback can be, see
+/// matrix-engine `http_builder_for`; the host is not checked here because the only writer of `session.sealed` goes through
+/// `HomeserverUrl` in persistence.rs). Same settings as the SDK default otherwise (platform TLS roots, TLS >= 1.2, UA).
+fn http_for(homeserver: &str) -> Result<matrix_sdk::reqwest::Client, Fail> {
+    use matrix_sdk::reqwest;
+    reqwest::Client::builder()
+        .user_agent("matrix-rust-sdk")
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(!homeserver.starts_with("http://"))
+        .build()
+        .map_err(|_| Fail::Store)
+}
+
 async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bool) -> Result<(Outcome, Option<Vec<u8>>), Fail> {
     // Refused before any IO.
     <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
@@ -215,6 +229,7 @@ async fn fetch(dir: &Path, pass: &str, room_id: &str, event_id: &str, avatar: bo
         holder_name: HOLDER.into(),
     };
     let client = Client::builder()
+        .http_client(http_for(&homeserver)?)
         .homeserver_url(homeserver)
         .disable_well_known_lookup(true)
         // The extension has little memory and never reads the event cache.
@@ -540,6 +555,94 @@ mod tests {
 
     fn ev(v: Value) -> Value {
         v
+    }
+
+    /// Loopback server: counts connections, answers every request with `reply`.
+    fn serve(reply: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::{io::{Read, Write}, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let n = hits.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                n.fetch_add(1, Ordering::SeqCst);
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = s.write_all(reply.as_bytes());
+            }
+        });
+        (url, hits)
+    }
+
+    #[tokio::test]
+    async fn http_client_does_not_follow_redirects() {
+        use std::sync::atomic::Ordering;
+        let (target, target_hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
+        let (hs, hs_hits) = serve(format!("HTTP/1.1 302 Found\r\nlocation: {target}/x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"));
+        let r = http_for(&hs).unwrap().get(&hs).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 302);
+        assert_eq!(hs_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(target_hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// Homeserver stand-in routed by path; paths containing `redirect_on` get a 307 to `target`.
+    fn homeserver(redirect_on: &'static str, target: String) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::{io::{Read, Write}, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let n = hits.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                n.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let got = s.read(&mut buf).unwrap_or(0);
+                let path = String::from_utf8_lossy(&buf[..got]).split(' ').nth(1).unwrap_or("").to_owned();
+                let (status, extra, body) = if path.contains(redirect_on) {
+                    ("307 Temporary Redirect", format!("location: {target}/x\r\n"), String::new())
+                } else if path.contains("/versions") {
+                    ("200 OK", String::new(), r#"{"versions":["v1.11"]}"#.into())
+                } else if path.contains("/event/") {
+                    ("200 OK", String::new(), r#"{"type":"m.room.message","event_id":"$e","room_id":"!r:h","sender":"@ann:h","origin_server_ts":1,"content":{"msgtype":"m.text","body":"hi"}}"#.into())
+                } else if path.contains("m.room.member") {
+                    ("200 OK", String::new(), r#"{"membership":"join","displayname":"Ann","avatar_url":"mxc://h/abc"}"#.into())
+                } else {
+                    ("404 Not Found", String::new(), r#"{"errcode":"M_NOT_FOUND","error":"no"}"#.into())
+                };
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\n{extra}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        (url, hits)
+    }
+
+    /// `fetch()` itself must not follow a redirect from the homeserver (event or media), whatever the SDK does by default.
+    #[tokio::test]
+    async fn fetch_follows_no_redirect() {
+        use std::sync::atomic::Ordering;
+        use matrix_sdk_store_encryption::StoreCipher;
+        for redirect_on in ["/event/", "/media/"] {
+            let (target, target_hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
+            let (hs, hs_hits) = homeserver(redirect_on, target);
+            let dir = std::env::temp_dir().join(format!("nse-redirect-{}-{}", std::process::id(), redirect_on.trim_matches('/')));
+            std::fs::create_dir_all(&dir).unwrap();
+            let cipher = StoreCipher::new().unwrap();
+            let session = serde_json::json!({"user_id": "@me:h", "device_id": "DEV", "access_token": "tok"});
+            let payload = cipher.encrypt_value(&serde_json::json!({"account": 1, "value": {"homeserver": hs, "session": session}})).unwrap();
+            let record = serde_json::json!({"version": 1, "cipher": cipher.export("pw").unwrap(), "payload": payload});
+            std::fs::write(dir.join("session.sealed"), serde_json::to_vec(&record).unwrap()).unwrap();
+            let _ = fetch(&dir, "pw", "!r:h", "$e", true).await;
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert!(hs_hits.load(Ordering::SeqCst) >= 1, "{redirect_on}: homeserver never reached");
+            assert_eq!(target_hits.load(Ordering::SeqCst), 0, "{redirect_on}: redirect followed");
+        }
+    }
+
+    #[tokio::test]
+    async fn https_homeserver_never_sends_plain_http() {
+        use std::sync::atomic::Ordering;
+        let (url, hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n".into());
+        assert!(http_for("https://hs.example").unwrap().get(&url).send().await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 
     #[test]

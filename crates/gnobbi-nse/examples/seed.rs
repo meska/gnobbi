@@ -22,6 +22,7 @@ use std::{path::PathBuf, time::Duration};
 async fn login(dir: &PathBuf, hs: &str, user: &str, pw: &str, store_pass: &str) -> Client {
     std::fs::create_dir_all(dir).unwrap();
     let c = Client::builder()
+        .http_client(matrix_sdk::reqwest::Client::builder().redirect(matrix_sdk::reqwest::redirect::Policy::none()).build().unwrap())
         .homeserver_url(hs)
         .sqlite_store(dir, Some(store_pass))
         .build()
