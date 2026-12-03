@@ -102,7 +102,6 @@ pub fn search_line(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
 pub fn search(ui: &mut egui::Ui, size: [f32; 2], text: &mut String, hint: &str) -> egui::Response {
     let margin = if crate::dir::rtl() { egui::Margin { left: size[1] as i8, right: 8, top: 0, bottom: 0 } } else { egui::Margin { left: 8, right: size[1] as i8, top: 0, bottom: 0 } };
     let mut r = ui.add_sized(size, search_line(text).hint_text(hint).margin(margin));
-    if r.has_focus() { let frame = ui.ctx().cumulative_frame_nr(); ui.data_mut(|d| { d.insert_temp(egui::Id::new(crate::composer::SEARCH_FOCUS_ID), frame); d.insert_temp(egui::Id::new(crate::composer::SEARCH_ID), r.id); }); }
     if !text.is_empty() {
         let side = size[1];
         let rect = crate::dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.right() - side / 2., r.rect.center().y), egui::vec2(side, side)));

@@ -38,6 +38,8 @@ pub struct Tray {
     since: f64,
     /// The picker's search field has the focus: its keyboard is not the message keyboard, the panel stays.
     search: bool,
+    /// The search keyboard has been up: only then is its height gone for good a system close, and the panel shrinks above it.
+    seen: bool,
 }
 
 /// A keyboard that does not show up (hardware keyboard) stops being waited for after this many seconds.
@@ -48,7 +50,9 @@ impl Tray {
     pub fn observe(&mut self, keyboard: f32, now: f64) {
         if keyboard <= 0. {
             self.closing = false;
+            if self.search && self.seen { self.search = false; } // the system closed the search keyboard: back to the full panel
         } else {
+            self.seen = self.seen || self.search;
             self.opening = false;
             if self.panel && !self.closing && !self.search {
                 self.panel = false; // the field was tapped: the keyboard is back and the panel gives way
@@ -73,15 +77,18 @@ impl Tray {
     pub fn open(&self) -> bool { self.panel }
 
     /// The picker's search field took the focus: the keyboard that follows belongs to the search, the panel stays.
-    pub fn search_focus(&mut self) { self.search = self.panel; }
+    pub fn search_focus(&mut self) { self.search = self.panel; if !self.search { self.seen = false; } }
 
     /// The panel is open with the search field's keyboard up.
     pub fn search(&self) -> bool { self.search }
 
+    /// The search keyboard is up: the panel shrinks to the field and a few results above it.
+    pub fn compact(&self) -> bool { self.search && self.seen }
+
     /// Esc or a tap outside the search field: the keyboard goes, the full panel stays. False when no search was active.
     pub fn dismiss_search(&mut self) -> bool {
         let was = self.search;
-        if was { self.search = false; self.closing = true; }
+        if was { self.search = false; self.closing = self.seen; self.seen = false; }
         was
     }
 
@@ -89,7 +96,7 @@ impl Tray {
     pub fn back(&mut self) -> bool { self.dismiss_search() || { let was = self.panel; self.close(); was } }
 
     /// The bar is not in the room any more: no panel, nothing reserved.
-    pub fn close(&mut self) { self.panel = false; self.search = false; self.closing = false; self.opening = false; }
+    pub fn close(&mut self) { self.panel = false; self.search = false; self.seen = false; self.closing = false; self.opening = false; }
 
     pub fn has_keyboard_height(&self) -> bool { self.kept > 0. }
 

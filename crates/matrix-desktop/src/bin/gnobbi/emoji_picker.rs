@@ -95,6 +95,7 @@ pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -
             }
         }
         let r = metrics::search(ui, [field, h], query, i18n::t("Search"));
+        crate::composer::note_search_focus(ui, &r);
         if open == 1 { r.request_focus(); open = 2; } else if open == 2 && query.is_empty() && !r.has_focus() { open = 0; }
         Some(r)
     }).inner;
