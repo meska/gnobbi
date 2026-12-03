@@ -3,6 +3,10 @@
 pub mod build_info;
 pub mod chat_windows;
 
+/// Every tracing subscriber of the app starts here: tracing-subscriber reports write failures with `eprintln!`, which panics on a closed stderr.
+pub fn quiet_fmt() -> tracing_subscriber::fmt::SubscriberBuilder { tracing_subscriber::fmt().log_internal_errors(false) }
+
+
 /// Keeps a console child from flashing a black window when the GUI app launches it (Windows only; no-op elsewhere).
 pub fn no_console_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(windows)]

@@ -13,7 +13,8 @@ impl std::io::Write for BrokenWriter {
 }
 
 fn tracing_to_broken_writer(internal_errors: bool) {
-    let sub = tracing_subscriber::fmt().log_internal_errors(internal_errors).with_writer(|| BrokenWriter).finish();
+    let builder = if internal_errors { tracing_subscriber::fmt() } else { matrix_desktop::quiet_fmt() };
+    let sub = builder.with_writer(|| BrokenWriter).finish();
     tracing::subscriber::with_default(sub, || tracing::info!("x"));
 }
 
@@ -31,7 +32,11 @@ fn child() {
     }
 }
 
+/// Parallel spawns leak each other's stderr read end (fork→exec window), so the EPIPE never comes: one child at a time.
+static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run(case: &str) -> Option<i32> {
+    let _one_at_a_time = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let mut c = Command::new(std::env::current_exe().unwrap())
         .args(["child", "--exact", "--nocapture", "--test-threads=1"])
         .env(CASE, case)
