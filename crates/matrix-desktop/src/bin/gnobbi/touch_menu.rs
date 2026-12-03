@@ -112,7 +112,7 @@ impl Action {
         match self {
             Action::Reply => Icon::ArrowUUpLeft,
             Action::Thread => Icon::Chats,
-            Action::Forward => Icon::PaperPlaneRight,
+            Action::Forward => Icon::ShareFat,
             Action::Pin => Icon::PushPin,
             Action::Unpin => Icon::PushPinSlash,
             Action::Copy => Icon::Copy,
@@ -686,6 +686,11 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn forward_uses_share_fat_icon() {
+        assert_eq!(super::Action::Forward.icon().ch(), '\u{ed52}');
+    }
+
     use super::*;
 
     const P: Pos2 = pos2(100., 300.);

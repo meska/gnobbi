@@ -212,8 +212,14 @@ fn confirm(ui: &mut egui::Ui, rect: Rect, s: &Picker, t: &DesignTokens) -> bool 
     if resp.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.), radius + 2., ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
-    let text = one_line(ui, &label, 15., ink, (rect.width() - 2. * PAD).max(20.));
-    ui.painter().galley(rect.center() - text.size() / 2., text, ink);
+    let size = crate::metrics::get().icon;
+    let gap = crate::metrics::get().gap;
+    let text = one_line(ui, &label, 15., ink, (rect.width() - 2. * PAD - size - gap).max(20.));
+    let left = rect.center().x - (size + gap + text.size().x) / 2.;
+    let icon = crate::dir::flip_pos(rect, egui::pos2(left + size / 2., rect.center().y));
+    crate::icons::paint(ui.painter(), icon, Icon::ShareFat, false, size, ink);
+    let text_at = egui::pos2(left + size + gap, rect.center().y - text.size().y / 2.);
+    ui.painter().galley(crate::dir::place(rect, text_at, text.size().x), text, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, &label));
     resp.clicked()
 }

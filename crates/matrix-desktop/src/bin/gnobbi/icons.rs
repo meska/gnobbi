@@ -43,6 +43,7 @@ icons! {
     Paperclip = 0xe39a "paperclip",
     Microphone = 0xe326 "microphone",
     PaperPlaneRight = 0xe396 "paper-plane-right",
+    ShareFat = 0xed52 "share-fat",
     Play = 0xe3d0 "play",
     Pause = 0xe39e "pause",
     DownloadSimple = 0xe20c "download-simple",
@@ -141,7 +142,7 @@ pub fn with_label(icon: Icon, text: &str) -> egui::text::LayoutJob {
 /// Icons that point along the reading direction (back, chevron, send, reply, sign out) are mirrored in RTL.
 pub fn paint(p: &egui::Painter, c: Pos2, icon: Icon, fill: bool, size: f32, color: Color32) {
     let font = FontId::new(size, family(fill));
-    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ArrowUUpLeft | Icon::SignOut)) {
+    if !(crate::dir::rtl() && matches!(icon, Icon::CaretLeft | Icon::CaretRight | Icon::PaperPlaneRight | Icon::ShareFat | Icon::ArrowUUpLeft | Icon::SignOut)) {
         p.text(c, egui::Align2::CENTER_CENTER, icon.ch(), font, color);
         return;
     }
