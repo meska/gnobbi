@@ -39,9 +39,14 @@ pub fn list_loaded(has_rooms: bool, sync: Option<matrix_engine::RoomSyncStatus>)
     has_rooms || sync.is_some_and(|s| s != matrix_engine::RoomSyncStatus::Connecting)
 }
 
-/// A room found goes at once; «in no account» only when every account has its list (an account without rooms does not block the others) or the time is up.
+/// A room found goes at once; «in no account» only when every account has its list (an account without rooms does not block the others) or the time is up (then `gave_up` says whether the user gets the «Link timed out» line).
 pub fn settled(route: &Route, loaded: impl IntoIterator<Item = bool>, timed_out: bool) -> bool {
     !matches!(route, Route::None) || timed_out || loaded.into_iter().all(|l| l)
+}
+
+/// The time ran out while a list was still missing: a one-line error, never a silent give-up. With every list loaded «in no account» is plain «Unisciti», no line.
+pub fn gave_up(route: &Route, all_loaded: bool, timed_out: bool) -> bool {
+    timed_out && matches!(route, Route::None) && !all_loaded
 }
 
 /// The shown account wins, then the first of `others` (caller passes them in catalog order).
@@ -93,6 +98,9 @@ mod tests {
         assert!(!settled(&Route::None, [true, false], false));
         assert!(settled(&Route::None, [true, true], false), "all loaded: really in no account");
         assert!(settled(&Route::None, [true, false], true), "60 s: give up");
+        assert!(gave_up(&Route::None, false, true), "60 s with a list missing: the error line");
+        assert!(!gave_up(&Route::None, true, true), "all loaded: only the form, no line");
+        assert!(!gave_up(&Route::None, false, false) && !gave_up(&Route::Shown, false, true));
         // a room found never waits, whatever the other accounts do
         assert!(settled(&Route::Other(0), [true, false], false) && settled(&Route::Shown, [false], false));
         // empty shown account, room in B: pick finds it

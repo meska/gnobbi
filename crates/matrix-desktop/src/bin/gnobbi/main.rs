@@ -879,6 +879,9 @@ impl eframe::App for App {
         }
         self.tray(&ctx);
         self.open_pending_link();
+        // The limits are Instant comparisons: nothing else wakes an idle UI when they pass.
+        let wake = self.pending_link.as_ref().map(|(_, at)| std::time::Duration::from_secs(61).saturating_sub(at.elapsed()));
+        if let Some(d) = wake.into_iter().chain(self.session.as_ref().and_then(|s| s.link_wake())).min() { ctx.request_repaint_after(d); }
         self.test_hooks(&ctx);
         // A second launch hands its `matrix:` link (or just «raise») to this instance.
         #[cfg(target_os = "linux")]
@@ -1044,7 +1047,10 @@ impl App {
         let Some((link, at)) = self.pending_link.clone() else { return };
         let timed_out = at.elapsed().as_secs() > 60;
         if !self.session.as_ref().is_some_and(|s| s.account.is_some()) {
-            if timed_out { self.pending_link = None; }
+            if timed_out {
+                self.pending_link = None;
+                self.account_notice = Some(i18n::t("Link timed out").to_owned());
+            }
             return;
         }
         match &link {
@@ -1056,8 +1062,10 @@ impl App {
                 order.sort_by_key(|&i| self.parked[i].session.catalog_id.map_or(u64::MAX, |id| id.as_u64()));
                 let others: Vec<_> = order.iter().map(|&i| keys(&self.parked[i].session)).collect();
                 let route = link_route::pick(target, keys(s), others);
-                let loaded = std::iter::once(&*s).chain(self.parked.iter().map(|p| &p.session)).map(|s| link_route::list_loaded(!s.sidebar.rooms().is_empty(), s.sync));
+                let loaded: Vec<bool> = std::iter::once(&*s).chain(self.parked.iter().map(|p| &p.session)).map(|s| link_route::list_loaded(!s.sidebar.rooms().is_empty(), s.sync)).collect();
+                let all_loaded = loaded.iter().all(|&l| l);
                 if !link_route::settled(&route, loaded, timed_out) { return; }
+                let gave_up = link_route::gave_up(&route, all_loaded, timed_out);
                 match route {
                     link_route::Route::Shown => self.select_link_room(target, event.as_deref()),
                     link_route::Route::Other(n) => {
@@ -1066,7 +1074,10 @@ impl App {
                     }
                     // The form resolves the alias itself and says so when it cannot.
                     link_route::Route::None => {
-                        if let Some(s) = &mut self.session { s.new_open = true; }
+                        if let Some(s) = &mut self.session {
+                            s.new_open = true;
+                            if gave_up { s.notice = Some(i18n::t("Link timed out").to_owned()); }
+                        }
                         self.new_form.prefill_join(target);
                     }
                 }

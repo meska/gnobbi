@@ -3854,6 +3854,12 @@ mod thread_tests;
 const JUMP_MAX_PAGES: u8 = 40;
 /// A link's jump (its event is known to exist) is bounded by time, not pages: end of history, a failed page or this long since the open.
 const LINK_LIMIT: std::time::Duration = std::time::Duration::from_secs(45);
+impl Session {
+    /// Time left until the link's jump hits `LINK_LIMIT` (the repaint that lets the error line out on an idle UI).
+    pub(crate) fn link_wake(&self) -> Option<std::time::Duration> {
+        self.link_started.map(|t| LINK_LIMIT.saturating_sub(t.elapsed()))
+    }
+}
 fn link_expired(waited: std::time::Duration) -> bool {
     waited >= LINK_LIMIT
 }
