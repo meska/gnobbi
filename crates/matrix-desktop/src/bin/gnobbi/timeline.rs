@@ -533,6 +533,8 @@ pub struct Heights {
     /// Distance from the end at the last frame without a menu, and whether it changed while one was open (something arrived or resized under it).
     end_gap: f32,
     menu_changed: bool,
+    /// Distance from the end at the last frame, menu or not: what an older page under a menu has to keep.
+    last_gap: f32,
     /// A freshly opened room stays unpainted until its rows are measured and the bottom anchor holds: no guessed-height frames on screen.
     ready: bool,
     passes: u8,
@@ -1248,7 +1250,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if page_at_bottom {
         // An older page arrived while at the bottom: stay at the bottom (egui would paint this frame at the old offset).
         // Under a menu the list keeps the distance from the end it had (`at_bottom` has 200 px of slack).
-        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height() - if acts.lift.is_some() { heights.end_gap } else { 0. });
+        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + GAP - ui.available_height() - if acts.lift.is_some() { heights.last_gap } else { 0. });
     }
     if hide && let Some((id, offset)) = heights.restore.clone() {
         // Saved position: set the offset from the heights known so far, hidden, and re-set it until the rows stop changing; no event in the room yet -> bottom.
@@ -1475,6 +1477,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     heights.offset = out.state.clamped_offset().y;
     // Frozen under a menu: whatever changes meanwhile is settled by the glue back to the end when it closes.
     let end_gap = out.content_size.y - (out.state.offset().y + out.inner_rect.height());
+    heights.last_gap = end_gap;
     if locked { heights.menu_changed |= (end_gap - heights.end_gap).abs() > 0.5; } else { (heights.end_gap, heights.menu_changed) = (end_gap, false); }
     if !locked { heights.at_bottom = end_gap <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX; }
     if hide {

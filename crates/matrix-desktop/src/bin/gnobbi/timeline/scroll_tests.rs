@@ -891,6 +891,37 @@ fn an_older_page_under_the_open_menu_near_the_end_does_not_move_the_bubble() {
 }
 
 #[test]
+fn an_older_page_after_another_change_under_the_open_menu_does_not_move_the_bubble() {
+    for wheel in [0., 60.] {
+        for shrink in [false, true] {
+            let mut rig = glued_rig();
+            rig.wheel(wheel);
+            rig.menu_open();
+            let before = rig.acts.lift_rect.unwrap().top();
+            if shrink { rig.size.y = 250.; } else { rig.events.push(msg("late", 2)); }
+            rig.idle(5);
+            rig.events.splice(0..0, (0..10).map(|i| msg(&format!("old{i}"), 3)));
+            for k in 0..20 {
+                rig.touch_frame(0.016, vec![]);
+                assert!((rig.acts.lift_rect.unwrap().top() - before).abs() <= 0.5, "wheel {wheel} shrink {shrink}: moved by {}px (frame {k})", rig.acts.lift_rect.unwrap().top() - before);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_view_scrolled_up_after_a_menu_that_saw_a_change_stays_where_the_wheel_left_it() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    rig.events.push(msg("late", 2));
+    rig.idle(5);
+    rig.menu_close();
+    rig.wheel(60.); // within the slack of `at_bottom`: only a stale `menu_changed` would pull it back
+    rig.idle(20);
+    assert!(!rig.last_text_in_view(), "the list went back to the end");
+}
+
+#[test]
 fn a_view_that_shrinks_under_the_open_menu_does_not_move_the_bubble_and_the_end_is_in_view_after_it_closes() {
     let mut rig = glued_rig();
     rig.menu_open();
