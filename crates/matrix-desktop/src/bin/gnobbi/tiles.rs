@@ -31,10 +31,28 @@ fn valid((z, x, y): Key) -> bool {
     z <= MAX_ZOOM && x < 1 << z && y < 1 << z
 }
 
+/// Why a request failed: reqwest's `Display` is only the kind («error sending request»), the cause (DNS, TLS, refused, timeout)
+/// is in the `source()` chain, which holds no URL once `without_url` has run.
+fn why(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    let mut out = e.to_string();
+    let mut source = std::error::Error::source(&e);
+    while let Some(s) = source {
+        out.push_str(&format!(": {s}"));
+        source = s.source();
+    }
+    out
+}
+
+/// The tiles folder an older version left in the cache (PNGs named by zoom-column-row, in the clear): removed at start.
+pub fn remove_old_cache(cache: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(cache.join("tiles"));
+}
+
 /// The body of `resp`, refused as soon as it passes `max` bytes (Content-Length is not trusted).
 async fn capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.without_url().to_string())? {
+    while let Some(chunk) = resp.chunk().await.map_err(why)? {
         if body.len() + chunk.len() > max {
             return Err("tile body over the cap".into());
         }
@@ -56,7 +74,7 @@ fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 
 /// The tile `key` asked of `base`. The error says why it failed and never holds the URL.
 async fn load(client: &reqwest::Client, base: &str, key: Key) -> Result<egui::ColorImage, String> {
-    let resp = client.get(format!("{base}/{}/{}/{}.png", key.0, key.1, key.2)).send().await.map_err(|e| e.without_url().to_string())?;
+    let resp = client.get(format!("{base}/{}/{}/{}.png", key.0, key.1, key.2)).send().await.map_err(why)?;
     if resp.status() != reqwest::StatusCode::OK {
         return Err(format!("HTTP {}", resp.status()));
     }
@@ -93,8 +111,8 @@ fn builder() -> reqwest::ClientBuilder {
 fn net() -> Option<&'static (reqwest::Client, tokio::runtime::Handle)> {
     static NET: OnceLock<Option<(reqwest::Client, tokio::runtime::Handle)>> = OnceLock::new();
     NET.get_or_init(|| {
-        let client = builder().build().inspect_err(|e| report(&e.to_string())).ok()?;
-        let rt = tokio::runtime::Builder::new_current_thread().enable_time().enable_all().build().inspect_err(|e| report(&e.to_string())).ok()?;
+        let client = builder().build().map_err(why).inspect_err(|e| { report(e); }).ok()?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().enable_all().build().inspect_err(|e| { report(&e.to_string()); }).ok()?;
         let handle = rt.handle().clone();
         std::thread::Builder::new().name("gnobbi-tiles".into()).spawn(move || rt.block_on(std::future::pending::<()>())).ok()?;
         Some((client, handle))
@@ -146,14 +164,21 @@ pub fn get(ctx: &egui::Context, key: Key) -> Option<egui::TextureHandle> {
 }
 
 /// The first failure of the run, once (logcat / os_log on phones, stderr on desktop).
-fn report(why: &str) {
+fn report(why: &str) -> bool {
     static LOGGED: AtomicBool = AtomicBool::new(false);
-    if !LOGGED.swap(true, Ordering::Relaxed) {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        log::warn!("gnobbi tiles: {why}");
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        eprintln!("gnobbi tiles: {why}");
+    report_once(&LOGGED, why)
+}
+
+/// True when this call wrote the line.
+fn report_once(logged: &AtomicBool, why: &str) -> bool {
+    if logged.swap(true, Ordering::Relaxed) {
+        return false;
     }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    log::warn!("gnobbi tiles: {why}");
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    eprintln!("gnobbi tiles: {why}");
+    true
 }
 
 fn download(ctx: egui::Context, key: Key) {
@@ -166,7 +191,7 @@ fn download(ctx: egui::Context, key: Key) {
         let texture = match load(&client, BASE, key).await {
             Ok(img) => Some(ctx.load_texture(format!("osm-{}-{}-{}", key.0, key.1, key.2), img, Default::default())),
             Err(why) => {
-                report(&why);
+                let _ = report(&why);
                 None
             }
         };
@@ -292,6 +317,27 @@ mod tests {
         drop(dead);
         let err = fetch(&url, (15, 17220, 11727)).unwrap_err();
         assert!(!err.contains("17220") && !err.contains("127.0.0.1"), "{err}");
+        assert_ne!(err, "error sending request", "the cause must follow the kind");
+        assert!(err.starts_with("error sending request: "), "{err}");
+    }
+
+    #[test]
+    fn only_the_first_failure_is_logged() {
+        let logged = AtomicBool::new(false);
+        assert!(report_once(&logged, "first"));
+        assert!(!report_once(&logged, "second"));
+    }
+
+    #[test]
+    fn the_old_clear_text_cache_is_removed_and_nothing_else() {
+        let cache = std::env::temp_dir().join(format!("gnobbi-tiles-test-{}", std::process::id()));
+        std::fs::create_dir_all(cache.join("tiles")).unwrap();
+        std::fs::write(cache.join("tiles/15-1-2.png"), b"x").unwrap();
+        std::fs::write(cache.join("keep"), b"x").unwrap();
+        remove_old_cache(&cache);
+        assert!(!cache.join("tiles").exists() && cache.join("keep").exists());
+        remove_old_cache(&cache); // already gone: no error
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     #[test]
