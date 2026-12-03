@@ -71,3 +71,22 @@ pub fn tick(ctx: &eframe::egui::Context) {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn tick(_ctx: &eframe::egui::Context) {}
+
+/// Android only: egui-winit keeps `ctx.copy_text` inside the process, so every copy of the frame is also written to
+/// `ClipboardManager` (not sensitive; secrets take `copy` above and never emit `CopyText`). The last command wins, as on desktop.
+#[cfg(target_os = "android")]
+pub fn forward_copies(ctx: &eframe::egui::Context) {
+    use jni::{jni_sig, jni_str};
+    let last = ctx.output(|o| o.commands.iter().rev().find_map(|c| if let eframe::egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }));
+    let Some(text) = last else { return };
+    let done = crate::pick::call_activity(|env, activity| {
+        let text = env.new_string(text)?;
+        env.call_method(activity, jni_str!("copyText"), jni_sig!("(Ljava/lang/String;)Z"), &[(&text).into()])?.z()
+    });
+    if done != Some(true) {
+        log::warn!("gnobbi clipboard: copy failed");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn forward_copies(_ctx: &eframe::egui::Context) {}

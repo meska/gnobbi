@@ -24,4 +24,11 @@ public class CopySecretTest {
         assertEquals(key, clip.getItemAt(0).getText().toString());
         assertTrue(clip.getDescription().getExtras().getBoolean(ClipDescription.EXTRA_IS_SENSITIVE));
     }
+
+    @Test public void plainCopyIsNotSensitive() {
+        assertTrue(MainActivity.copy(ctx, "https://matrix.to/#/@a:b.org", false));
+        ClipData clip = ((ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE)).getPrimaryClip();
+        assertEquals("https://matrix.to/#/@a:b.org", clip.getItemAt(0).getText().toString());
+        assertNull(clip.getDescription().getExtras());
+    }
 }

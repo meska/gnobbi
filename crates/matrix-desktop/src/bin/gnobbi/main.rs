@@ -1020,6 +1020,7 @@ impl eframe::App for App {
             }));
             if done || modal.should_close() { self.failed_web = None; }
         }
+        secret_clip::forward_copies(&ctx);
     }
 }
 
