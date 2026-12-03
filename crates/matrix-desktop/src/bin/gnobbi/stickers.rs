@@ -562,16 +562,16 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
     target.map(|id| Section::Pack(id.to_owned()))
 }
 
-/// The tab: search and the two actions on top, the grid of the chosen section, the bar of the packs fixed at the bottom.
+/// The tab: `head` (the Emoji | Sticker tabs), search and the two actions on top, the grid of the chosen section, the bar of the packs fixed at the bottom.
 /// `w` is the width of the tab: `width(window)` in the popup, the whole bar in the docked drawer.
-pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32) {
+pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32, head: crate::emoji_picker::Head) {
     panel.open = true;
     take_paste(ui, panel);
     ui.set_width(w);
     let slot = crate::metrics::button();
     ui.horizontal(|ui| {
-        let field = w - 2. * slot - 2. * ui.spacing().item_spacing.x;
-        crate::metrics::search(ui, [field, slot], &mut panel.query, i18n::t("Search"));
+        let end = head.end + 2. * (slot + ui.spacing().item_spacing.x);
+        crate::emoji_picker::head(ui, w, slot, &mut panel.query, crate::emoji_picker::Head { end, ..head });
         if crate::icons::button(ui, Icon::Plus, false, i18n::t("Add sticker")).clicked() {
             crate::pick::start(ui.ctx(), i18n::t("Add sticker"), true);
         }
@@ -1060,7 +1060,8 @@ pub fn windows(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &D
     }
 }
 
-/// Debug builds, GNOBBI_DEBUG_STICKER_FIXTURE=<packs>: that many packs (0 = the empty state) with painted pictures, no server.
+/// Debug builds, GNOBBI_DEBUG_STICKER_FIXTURE=<packs>: that many packs (0 = the empty state) with painted pictures, no server;
+/// GNOBBI_DEBUG_STICKER_QUERY=<text> starts with that search.
 #[cfg(debug_assertions)]
 pub fn fixture(ctx: &egui::Context, panel: &mut Panel, textures: &mut Avatars) -> bool {
     let Some(count) = matrix_desktop::hooks::var("GNOBBI_DEBUG_STICKER_FIXTURE").ok().and_then(|v| v.parse::<usize>().ok()) else { return false };
@@ -1090,6 +1091,7 @@ pub fn fixture(ctx: &egui::Context, panel: &mut Panel, textures: &mut Avatars) -
         packs.push(StickerPack { id: format!("!fixture:x/p{p}"), name: (*name).to_owned(), avatar: None, own: p != 1, enabled: p != 3, shared: match p { 0 => Some(false), 2 => Some(true), _ => None }, link: (p == 2).then(|| matrix_engine::stickers::share_link("!fixture", "x")), stickers });
     }
     panel.packs = Some(Ok(packs));
+    panel.query = matrix_desktop::hooks::var("GNOBBI_DEBUG_STICKER_QUERY").unwrap_or_default();
     true
 }
 
@@ -1123,7 +1125,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         }
         if view == "stickers" {
             egui::Area::new(egui::Id::new("sticker-demo")).order(egui::Order::Foreground).anchor(egui::Align2::LEFT_BOTTOM, [8., -8.]).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).fill(rgb(t.surface)).show(ui, |ui| crate::dir::scope(ui, |ui| show(ui, panel, textures, t, width(ctx.content_rect().width()), ROWS)));
+                egui::Frame::popup(ui.style()).fill(rgb(t.surface)).show(ui, |ui| crate::dir::scope(ui, |ui| show(ui, panel, textures, t, width(ctx.content_rect().width()), ROWS, Default::default())));
             });
         }
         windows(ctx, panel, textures, t);
@@ -1257,7 +1259,7 @@ mod tests {
         let mut area = egui::Rect::NOTHING;
         RECTS.take();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(window, 700.))), events, ..Default::default() }, |ui| {
-            area = ui.scope(|ui| show(ui, panel, &Avatars::new(), &t, width(window), ROWS)).response.rect;
+            area = ui.scope(|ui| show(ui, panel, &Avatars::new(), &t, width(window), ROWS, Default::default())).response.rect;
         });
         out.textures_delta.clear();
         let (cells, slots) = RECTS.take();

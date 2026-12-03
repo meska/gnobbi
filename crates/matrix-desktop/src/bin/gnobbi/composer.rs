@@ -3,6 +3,7 @@ use crate::icons::Icon;
 use eframe::egui::{self, Key, Modifiers, RichText};
 use matrix_desktop::i18n;
 use crate::composer_state::{Handover, Slot, Tray, slot_for};
+use crate::emoji_picker::{Head, SIDE_PAD};
 
 pub fn panel(frame: egui::Frame) -> egui::Panel {
     egui::Panel::bottom("composer").min_size(40.).show_separator_line(false).frame(frame.inner_margin(egui::Margin::symmetric(0, 4)))
@@ -306,20 +307,14 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         popup = popup.anchor(egui::Rect::from_min_max(egui::pos2(x, emoji.rect.top()), egui::pos2(x, emoji.rect.bottom())));
         popup.show(|ui| crate::dir::popup(ui, |ui| {
             let tab = egui::Id::new(crate::stickers::TAB_ID);
-            let mut sticker_tab = stickers.is_some() && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
-            if stickers.is_some() {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut sticker_tab, false, i18n::t("Emoji"));
-                    ui.selectable_value(&mut sticker_tab, true, i18n::t("Sticker"));
-                });
-                ui.data_mut(|d| d.insert_temp(tab, sticker_tab));
-            }
+            let head = Head { tabs: stickers.is_some(), end: 0. };
+            let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+            let width = crate::stickers::width(ui.ctx().content_rect().width());
             if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
-                crate::stickers::show(ui, panel, textures, t, crate::stickers::width(ui.ctx().content_rect().width()), crate::stickers::ROWS);
+                sticker_tab_view(ui, panel, textures, t, width, crate::stickers::ROWS, head);
                 return;
             }
-            let width = crate::stickers::width(ui.ctx().content_rect().width());
-            if emoji_picker(ui, nid("emoji-grid"), id, draft, t, egui::vec2(width, crate::stickers::body_height(width, crate::stickers::ROWS, ui.spacing().item_spacing.y))) {
+            if emoji_picker(ui, nid("emoji-grid"), id, draft, t, egui::vec2(width, crate::stickers::body_height(width - 2. * SIDE_PAD, crate::stickers::ROWS, ui.spacing().item_spacing.y)), head) {
                 ui.close();
             }
         }));
@@ -338,7 +333,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
                 let area = egui::Area::new(hid).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_BOTTOM).fixed_pos(egui::pos2(button.rect.right().min(safe.right() - 4.), button.rect.top() - 2.)).show(ui.ctx(), |ui| {
                     frame.show(ui, |ui| crate::dir::popup(ui, |ui| {
                         ui.spacing_mut().scroll.floating = true;
-                        emoji_picker(ui, nid("emoji-hover-grid"), id, draft, t, egui::vec2(HOVER_SIZE.0, HOVER_SIZE.1))
+                        emoji_picker(ui, nid("emoji-hover-grid"), id, draft, t, egui::vec2(HOVER_SIZE.0, HOVER_SIZE.1), Head::default())
                     })).inner
                 });
                 let on_popup = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| area.response.rect.union(button.rect).contains(p));
@@ -428,7 +423,8 @@ pub fn timeline_pull(ui: &egui::Ui, timeline: egui::Rect) {
 
 /// The phone panel under the bar: Emoji | Sticker tabs (`id` = the text field; None = blank while the keyboard is on its way).
 fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui::Id>, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
-    let w = ui.available_width();
+    // The bar's row may have grown the ui past the screen: the panel ends at the screen's edge.
+    let w = ui.available_width().min(ui.ctx().content_rect().right() - ui.max_rect().left());
     let rect = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), row_bottom), egui::vec2(w, h));
     ui.allocate_rect(rect, egui::Sense::hover());
     let Some(id) = id.filter(|_| h > 0.) else { return };
@@ -436,26 +432,20 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui:
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
     let ui = &mut ui;
-    let mut sticker_tab = stickers.is_some() && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
-    if stickers.is_some() {
-        ui.horizontal(|ui| {
-            ui.add_space(8.);
-            ui.selectable_value(&mut sticker_tab, false, i18n::t("Emoji"));
-            ui.selectable_value(&mut sticker_tab, true, i18n::t("Sticker"));
-        });
-        ui.data_mut(|d| d.insert_temp(tab, sticker_tab));
-    }
+    let head = Head { tabs: stickers.is_some(), end: 0. };
+    let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
     let (w, spacing, body) = (ui.available_width(), ui.spacing().item_spacing.y, ui.available_height());
     if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
-        let rows = ((body - crate::stickers::body_height(w, 0., spacing)) / crate::stickers::grid(w).1).max(1.);
-        crate::stickers::show(ui, panel, textures, t, w, rows);
+        let inner = w - 2. * SIDE_PAD;
+        let rows = ((body - crate::stickers::body_height(inner, 0., spacing)) / crate::stickers::grid(inner).1).max(1.);
+        sticker_tab_view(ui, panel, textures, t, w, rows, head);
     } else {
-        emoji_picker(ui, egui::Id::new("composer-phone-emoji-grid"), id, draft, t, egui::vec2(w, body));
+        emoji_picker(ui, egui::Id::new("composer-phone-emoji-grid"), id, draft, t, egui::vec2(w, body), head);
     }
 }
 
-/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel: the composer alone over the sign-in screen
-/// (empty, one row, three rows, more rows than it shows, phone panel open); for screenshots without an account.
+/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker: the composer alone over the sign-in screen
+/// (empty, one row, three rows, more rows than it shows, panel open on Emoji or on Sticker with GNOBBI_DEBUG_STICKER_FIXTURE); for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matrix_desktop::DesignTokens) {
     thread_local!(static DEMO: std::cell::RefCell<Option<(String, crate::stickers::Panel, crate::avatar::Avatars)>> = const { std::cell::RefCell::new(None) });
@@ -463,8 +453,8 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
     let Some(state) = view.strip_prefix("bar") else { return };
     DEMO.with_borrow_mut(|d| {
         let (draft, stickers, avatars) = d.get_or_insert_with(|| {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new(DOCK_ID), state == "-panel"));
-            if state == "-panel" { let mut tray = Tray::default(); tray.toggle(0., 0.); ctx.data_mut(|d| d.insert_temp(egui::Id::new(TRAY_ID), tray)); } // the phone panel
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new(DOCK_ID), state.starts_with("-panel")); d.insert_temp(egui::Id::new(crate::stickers::TAB_ID), state.starts_with("-panel-sticker")); });
+            if state.starts_with("-panel") { let mut tray = Tray::default(); tray.toggle(0., 0.); ctx.data_mut(|d| d.insert_temp(egui::Id::new(TRAY_ID), tray)); } // the phone panel
             let text = match state {
                 "-text" => "Ci vediamo alle otto?".to_owned(),
                 "-lines" => "Ciao Anna,\nci vediamo alle otto\ndavanti al cinema?".to_owned(),
@@ -473,6 +463,7 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
             };
             (text, Default::default(), crate::avatar::Avatars::new())
         });
+        crate::stickers::fixture(ctx, stickers, avatars);
         egui::Area::new(egui::Id::new("composer-demo")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
             let paint = egui::Painter::new(ctx.clone(), ui.layer_id(), ctx.viewport_rect());
             paint.rect_filled(ctx.viewport_rect(), 0., bar.fill);
@@ -520,10 +511,15 @@ fn attach_rows(extra: usize, thread: bool) -> Vec<crate::attach::SheetRow> {
 }
 
 /// The full picker in a `size` box; true when an emoji was inserted.
-fn emoji_picker(ui: &mut egui::Ui, picker_id: egui::Id, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens, size: egui::Vec2) -> bool {
-    let Some(emoji) = crate::emoji_picker::picker(ui, picker_id, size, &|_| false, t) else { return false };
+fn emoji_picker(ui: &mut egui::Ui, picker_id: egui::Id, id: egui::Id, draft: &mut String, t: &matrix_desktop::DesignTokens, size: egui::Vec2, head: Head) -> bool {
+    let Some(emoji) = crate::emoji_picker::picker(ui, picker_id, size, head, &|_| false, t) else { return false };
     insert_emoji(ui.ctx(), id, draft, emoji);
     true
+}
+
+/// The sticker tab in a `w` box, inset like the emoji one so the tab row stays put between the two.
+fn sticker_tab_view(ui: &mut egui::Ui, panel: &mut crate::stickers::Panel, textures: &crate::avatar::Avatars, t: &matrix_desktop::DesignTokens, w: f32, rows: f32, head: Head) {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(SIDE_PAD as i8, 0)).show(ui, |ui| crate::stickers::show(ui, panel, textures, t, w - 2. * SIDE_PAD, rows, head));
 }
 
 /// The drawer docked above the bar: as wide as the bar, Emoji | Sticker tabs, one fixed height for both; X or Esc closes it.
@@ -534,20 +530,18 @@ fn dock(ui: &mut egui::Ui, dock_id: egui::Id, grid_id: egui::Id, id: egui::Id, d
     ui.separator();
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
         let w = ui.available_width();
-        let mut sticker_tab = stickers.is_some() && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
-        ui.horizontal(|ui| {
-            if stickers.is_some() {
-                ui.selectable_value(&mut sticker_tab, false, i18n::t("Emoji"));
-                ui.selectable_value(&mut sticker_tab, true, i18n::t("Sticker"));
-            }
-            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| close |= crate::info::close_icon(ui, i18n::t("Close")).clicked());
-        });
-        ui.data_mut(|d| d.insert_temp(tab, sticker_tab));
+        let slot = crate::metrics::button();
+        // Close shares the row of the tabs and the search: both tabs leave it the last slot.
+        let head = Head { tabs: stickers.is_some(), end: slot + ui.spacing().item_spacing.x };
+        let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+        let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, slot)).shrink2(egui::vec2(SIDE_PAD, 0.));
         if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
-            crate::stickers::show(ui, panel, textures, t, w, DOCK_ROWS);
+            sticker_tab_view(ui, panel, textures, t, w, DOCK_ROWS, head);
         } else {
-            emoji_picker(ui, grid_id, id, draft, t, egui::vec2(w, crate::stickers::body_height(w, DOCK_ROWS, ui.spacing().item_spacing.y)));
+            emoji_picker(ui, grid_id, id, draft, t, egui::vec2(w, crate::stickers::body_height(w - 2. * SIDE_PAD, DOCK_ROWS, ui.spacing().item_spacing.y)), head);
         }
+        let x = crate::dir::flip(row, egui::Rect::from_min_size(egui::pos2(row.right() - slot, row.top()), egui::Vec2::splat(slot)));
+        close |= crate::icons::button_at(ui, x, dock_id.with("close"), Icon::X, false, crate::metrics::get().icon, i18n::t("Close"), None, true, 1.).clicked();
     });
     if close {
         ui.data_mut(|d| d.insert_temp(dock_id, false));

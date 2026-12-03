@@ -7,7 +7,9 @@ use matrix_desktop::{AppDirs, DesignTokens, emoji_catalog::{self, GROUPS, Recent
 use std::sync::{Arc, Mutex, OnceLock};
 
 const DESKTOP_CELL: f32 = 36.;
-const SIDE_PAD: f32 = 8.;
+pub const SIDE_PAD: f32 = 8.;
+/// Narrowest search field worth showing beside the tabs.
+const MIN_FIELD: f32 = 120.;
 const SEARCH_GAP: f32 = 4.;
 const TAB_GLYPH: f32 = 18.;
 const CELL_GLYPH: f32 = 24.;
@@ -57,9 +59,55 @@ impl Grid {
     }
 }
 
+/// What shares the search row: the Emoji | Sticker tabs before the field, `end` pt kept free after it for the caller's buttons.
+#[derive(Clone, Copy, Default)]
+pub struct Head {
+    pub tabs: bool,
+    pub end: f32,
+}
+
+/// The top row of a tab, `w` x `h`: the tabs, then the search field in what is left. With less than `MIN_FIELD` left the field
+/// is a lens: it opens over the tabs (Back gives them back). Returns the field, `None` while it is a lens.
+pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -> Option<egui::Response> {
+    use crate::icons::{self, Icon};
+    let (tab, lens) = (egui::Id::new(crate::stickers::TAB_ID), egui::Id::new("picker-search-lens"));
+    let was = if head.tabs { ui.data(|d| d.get_temp::<u8>(lens)).unwrap_or(0) } else { 0 };
+    let mut open = was; // 1 = opened by this click (takes the focus), 2 = open
+    let field = ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let mut field = w - head.end;
+        if open > 0 {
+            if icons::button(ui, Icon::CaretLeft, false, i18n::t("Back")).clicked() { query.clear(); open = 0; }
+            field -= metrics::button() + gap;
+        } else if head.tabs {
+            let on = ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+            let mut now = on;
+            let first = ui.selectable_value(&mut now, false, i18n::t("Emoji"));
+            let last = ui.selectable_value(&mut now, true, i18n::t("Sticker"));
+            if now != on { ui.data_mut(|d| d.insert_temp(tab, now)); }
+            field -= first.rect.union(last.rect).width() + gap;
+            if field < MIN_FIELD {
+                if !query.is_empty() { open = 2; } // a query must stay in sight
+                ui.allocate_ui_with_layout(egui::vec2(field, h), dir::row_rev(egui::Align::Center), |ui| {
+                    if icons::button(ui, Icon::MagnifyingGlass, false, i18n::t("Search")).clicked() { open = 1; }
+                });
+                return None;
+            }
+        }
+        let r = metrics::search(ui, [field, h], query, i18n::t("Search"));
+        if open == 1 { r.request_focus(); open = 2; } else if open == 2 && query.is_empty() && !r.has_focus() { open = 0; }
+        Some(r)
+    }).inner;
+    if open != was {
+        ui.data_mut(|d| d.insert_temp(lens, open));
+        ui.ctx().request_repaint();
+    }
+    field
+}
+
 /// `body` receives the edited query and any requested jump; it can use ScrollArea::show_rows.
 /// Give concurrent instances distinct parent Ui ids. Recent is the first section (`active = None`).
-pub fn show(ui: &mut egui::Ui, size: Vec2, query: &mut String, active: Option<Group>, t: &DesignTokens,
+pub fn show(ui: &mut egui::Ui, size: Vec2, query: &mut String, active: Option<Group>, top: Head, t: &DesignTokens,
     body: impl FnOnce(&mut egui::Ui, Grid, &str, Option<Group>)) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let inner = rect.shrink2(egui::vec2(SIDE_PAD, 0.));
@@ -68,7 +116,7 @@ pub fn show(ui: &mut egui::Ui, size: Vec2, query: &mut String, active: Option<Gr
         let side = mobile::target(DESKTOP_CELL);
         let width = inner.width();
         ui.spacing_mut().item_spacing.y = SEARCH_GAP;
-        metrics::search(ui, [width, side], query, i18n::t("Search"));
+        head(ui, width, side, query, top);
         let mut jump = None;
         if query.trim().is_empty() {
             egui::ScrollArea::horizontal().id_salt("groups").auto_shrink([false, true]).show(ui, |ui| {
@@ -161,13 +209,13 @@ struct State {
 
 /// The full picker: search, group tabs, recents and a virtualized grid. Returns the emoji tapped (already recorded in the recents).
 /// `on` marks the emoji to show as selected (own reactions). `id` must differ between pickers shown at once.
-pub fn picker(ui: &mut egui::Ui, id: egui::Id, size: Vec2, on: &dyn Fn(&str) -> bool, t: &DesignTokens) -> Option<&'static str> {
+pub fn picker(ui: &mut egui::Ui, id: egui::Id, size: Vec2, head: Head, on: &dyn Fn(&str) -> bool, t: &DesignTokens) -> Option<&'static str> {
     let key = id.with("emoji-picker-state");
     let mut st: State = ui.data(|d| d.get_temp(key)).unwrap_or_default();
     let mut picked = None;
     let State { query, top, layout, found } = &mut st;
     let active = layout.as_ref().and_then(|l| l.group_at(*top));
-    ui.push_id(id, |ui| show(ui, size, query, active, t, |ui, grid, q, jump| {
+    ui.push_id(id, |ui| show(ui, size, query, active, head, t, |ui, grid, q, jump| {
         let q = q.trim();
         let (rows, scroll_id): (&[Row], _) = if q.is_empty() {
             let recent = recents(|r| layout.as_ref().is_none_or(|l| l.columns != grid.columns || l.recent != r.items()).then(|| r.items().to_vec()));
@@ -201,6 +249,8 @@ pub fn picker(ui: &mut egui::Ui, id: egui::Id, size: Vec2, on: &dyn Fn(&str) -> 
                 }
             }
         });
+        // The lit group tab is read from `top` at the next frame: draw it, a tap brings no other event.
+        if *top != first { ui.ctx().request_repaint(); }
         *top = first;
     }));
     ui.data_mut(|d| d.insert_temp(key, st));
@@ -217,7 +267,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     egui::Window::new("Emoji").title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
         let size = egui::vec2((ctx.content_rect().width()-32.).min(400.), 340.);
         let mut query = if view.ends_with("empty") { "zzzz".into() } else { String::new() };
-        show(ui, size, &mut query, Some(GROUPS[0]), t, |ui, grid, query, _| {
+        show(ui, size, &mut query, Some(GROUPS[0]), Head::default(), t, |ui, grid, query, _| {
             if !query.is_empty() { Grid::no_results(ui); return; }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 Grid::heading(ui, "Recent", t);
@@ -251,6 +301,45 @@ mod tests {
         mobile::FORCE_TOUCH.set(false);
     }
 
+    /// One frame of the head alone on a phone `w` wide; the field's rect, `None` when it is a lens.
+    fn head_frame(ctx: &egui::Context, w: f32, end: f32, query: &mut String) -> Option<egui::Rect> {
+        let mut field = None;
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.))), ..Default::default() }, |ui| {
+            field = head(ui, w - 2. * SIDE_PAD, metrics::button(), query, Head { tabs: true, end }).map(|r| r.rect);
+        });
+        out.textures_delta.clear();
+        field
+    }
+
+    #[test]
+    fn search_shares_the_row_with_the_tabs_and_is_a_lens_when_it_would_be_too_narrow() {
+        mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut query = String::new();
+        // 360 pt: the field keeps MIN_FIELD even after a third tab as wide as the two there are.
+        let field = head_frame(&ctx, 360., 0., &mut query).expect("field beside the tabs");
+        let tabs = 360. - 2. * SIDE_PAD - field.width();
+        assert!(field.width() - tabs / 2. >= MIN_FIELD, "field {field:?}, tabs {tabs}");
+        // The sticker tab's two buttons leave too little: a lens of touch size at the end of the row.
+        let end = 2. * (metrics::button() + 8.);
+        assert!(head_frame(&ctx, 360., end, &mut query).is_none());
+        query = "gatto".into();
+        for _ in 0..2 { let _ = head_frame(&ctx, 360., end, &mut query); }
+        let open = head_frame(&ctx, 360., end, &mut query).expect("a query is never hidden behind the lens");
+        assert!(open.width() >= MIN_FIELD, "{open:?}");
+        // Emptied and left: the tabs are back. A tap on the lens (state 1) opens the field, focused, over the tabs.
+        query.clear();
+        let _ = head_frame(&ctx, 360., end, &mut query);
+        assert!(head_frame(&ctx, 360., end, &mut query).is_none());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("picker-search-lens"), 1u8));
+        for _ in 0..3 { assert_eq!(head_frame(&ctx, 360., end, &mut query), Some(open), "open while it has the focus"); }
+        ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });
+        let _ = head_frame(&ctx, 360., end, &mut query);
+        assert!(head_frame(&ctx, 360., end, &mut query).is_none());
+        mobile::FORCE_TOUCH.set(false);
+    }
+
     #[test]
     fn desktop_glyph_is_fixed() {
         assert_eq!(Grid::new(384., 36.).glyph, CELL_GLYPH);
@@ -273,7 +362,7 @@ mod tests {
             // The test fonts may lack the glyphs: then the recents and the groups are simply empty, never holes.
             assert_eq!(layout.group_at(0), if layout.starts[0] == 0 { Some(GROUPS[0]) } else { None });
             assert_eq!(layout.group_at(layout.rows.len() - 1), Some(Group::Flags));
-                        assert_eq!(picker(ui, egui::Id::new("p"), egui::vec2(380., 300.), &|_| false, &matrix_desktop::LIGHT), None);
+                        assert_eq!(picker(ui, egui::Id::new("p"), egui::vec2(380., 300.), Head::default(), &|_| false, &matrix_desktop::LIGHT), None);
         });
         out.textures_delta.clear();
     }
@@ -296,7 +385,7 @@ mod tests {
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), ..Default::default() }, |ui| {
             let id = egui::Id::new("headless");
             ui.data_mut(|d| d.insert_temp(id.with("emoji-picker-state"), State { query: query.into(), ..Default::default() }));
-            picker(ui, id, size, &|_| false, &matrix_desktop::LIGHT);
+            picker(ui, id, size, Head::default(), &|_| false, &matrix_desktop::LIGHT);
             total = ui.data(|d| d.get_temp::<State>(id.with("emoji-picker-state"))).and_then(|s| s.layout).map_or(0, |l| l.rows.iter().map(|r| if let Row::Cells(c) = r { c.len() } else { 0 }).sum());
         });
         let drawn = out.shapes.iter().filter(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text().chars().count() <= 8 && emojis::get(t.galley.text().trim()).is_some())).count();

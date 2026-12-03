@@ -553,7 +553,7 @@ pub fn reaction_rows(ui: &mut egui::Ui, own: &dyn Fn(&str) -> bool, t: &DesignTo
             ui.data_mut(|d| d.insert_temp(id, !open));
         }
     });
-    if open && let Some(emoji) = crate::emoji_picker::picker(ui, id.with("picker"), vec2(8. * side + 7. * QUICK_GAP, (ui.ctx().content_rect().height() - 80. - side).clamp(120., PICKER_HEIGHT)), own, t) {
+    if open && let Some(emoji) = crate::emoji_picker::picker(ui, id.with("picker"), vec2(8. * side + 7. * QUICK_GAP, (ui.ctx().content_rect().height() - 80. - side).clamp(120., PICKER_HEIGHT)), Default::default(), own, t) {
         pick = Some(emoji);
     }
     pick
@@ -651,7 +651,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
                 let mine: Vec<String> = s.selected_reactions().into_iter().filter(|r| r.mine).map(|r| r.key).collect();
                 if lift.picker {
                     let own = |e: &str| mine.iter().any(|k| k == e);
-                    if let Some(emoji) = crate::emoji_picker::picker(ui, egui::Id::new("message-picker"), vec2(ui.available_width(), PICKER_HEIGHT), &own, t) {
+                    if let Some(emoji) = crate::emoji_picker::picker(ui, egui::Id::new("message-picker"), vec2(ui.available_width(), PICKER_HEIGHT), Default::default(), &own, t) {
                         pick = Some(Pick::React(emoji));
                     }
                     return;
