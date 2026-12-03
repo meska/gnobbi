@@ -177,7 +177,7 @@ fn report_once(logged: &AtomicBool, why: &str) -> bool {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     log::warn!("gnobbi tiles: {why}");
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    eprintln!("gnobbi tiles: {why}");
+    matrix_domain::qeprintln!("gnobbi tiles: {why}");
     true
 }
 
