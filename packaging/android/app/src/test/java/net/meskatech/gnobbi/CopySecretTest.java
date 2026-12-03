@@ -19,7 +19,7 @@ public class CopySecretTest {
 
     @Test public void clipboardHoldsExactlyTheKeyAndIsSensitive() {
         String key = "EsTu abcd 1234 WXYZ";
-        assertTrue(MainActivity.copySecret(ctx, key));
+        assertTrue(MainActivity.copySecret(ctx, key, 0));
         ClipData clip = ((ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE)).getPrimaryClip();
         assertEquals(key, clip.getItemAt(0).getText().toString());
         assertTrue(clip.getDescription().getExtras().getBoolean(ClipDescription.EXTRA_IS_SENSITIVE));
@@ -30,5 +30,20 @@ public class CopySecretTest {
         ClipData clip = ((ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE)).getPrimaryClip();
         assertEquals("https://matrix.to/#/@a:b.org", clip.getItemAt(0).getText().toString());
         assertNull(clip.getDescription().getExtras());
+    }
+
+    private ClipboardManager board() { return (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE); }
+
+    @Test public void wipeClearsOurClip() {
+        assertTrue(MainActivity.copySecret(ctx, "EsTu abcd 1234 WXYZ", 0));
+        MainActivity.wipeIfDue(ctx);
+        assertTrue(board().getPrimaryClip() == null || board().getPrimaryClip().getItemCount() == 0);
+    }
+
+    @Test public void wipeLeavesWhatTheUserCopiedAfterwards() {
+        assertTrue(MainActivity.copySecret(ctx, "EsTu abcd 1234 WXYZ", 0));
+        assertTrue(MainActivity.copy(ctx, "other", false));
+        MainActivity.wipeIfDue(ctx);
+        assertEquals("other", board().getPrimaryClip().getItemAt(0).getText().toString());
     }
 }

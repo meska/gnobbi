@@ -47,6 +47,7 @@ public class MainActivity extends NativeActivity {
         Native.onUiMode(Native.uiMode(this)); // before super: super wakes the Rust thread, which must not draw a frame with a stale mode
         super.onResume();
         resumed = true;
+        wipeIfDue(this);
     }
 
     @Override
@@ -303,8 +304,8 @@ public class MainActivity extends NativeActivity {
     }
 
     /** Called over JNI by `secret_clip`: the text goes to the clipboard, marked sensitive (no preview, no sync) from API 33. */
-    public boolean copySecret(String text) {
-        return copy(this, text, true);
+    public boolean copySecret(String text, int wipeSeconds) {
+        return copySecret(this, text, wipeSeconds);
     }
 
     /** Called over JNI for the text egui copies (`ctx.copy_text`): plain clip, not flagged sensitive. */
@@ -312,14 +313,45 @@ public class MainActivity extends NativeActivity {
         return copy(this, text, false);
     }
 
-    static boolean copySecret(Context context, String text) {
-        return copy(context, text, true);
+    // The secret clip carries a random label as marker; the wipe runs only if the primary clip still has it (the text is never kept or compared).
+    // shortcut: Handler + onResume check, so a process killed while in the background never wipes; upgrade to WorkManager/AlarmManager if that matters.
+    private static String wipeMark;
+    private static long wipeDue;
+
+    static boolean copySecret(Context context, String text, int wipeSeconds) {
+        String mark = java.util.UUID.randomUUID().toString();
+        if (!copy(context, text, true, mark)) return false;
+        wipeMark = mark;
+        wipeDue = android.os.SystemClock.elapsedRealtime() + wipeSeconds * 1000L;
+        Context app = context.getApplicationContext();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> wipeIfDue(app), wipeSeconds * 1000L);
+        return true;
+    }
+
+    static void wipeIfDue(Context context) {
+        if (wipeMark == null || android.os.SystemClock.elapsedRealtime() < wipeDue) return;
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null) return; // API 29+: a background app reads null; the pending wipe is retried from onResume
+            String mark = wipeMark;
+            wipeMark = null;
+            if (!mark.equals(String.valueOf(clip.getDescription().getLabel()))) return;
+            if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip();
+            else cm.setPrimaryClip(ClipData.newPlainText("", ""));
+        } catch (RuntimeException e) {
+            Log.w("Gnobbi", "clipboard wipe failed: " + e.getClass().getSimpleName());
+        }
     }
 
     static boolean copy(Context context, String text, boolean sensitive) {
+        return copy(context, text, sensitive, null);
+    }
+
+    private static boolean copy(Context context, String text, boolean sensitive, String label) {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData clip = ClipData.newPlainText(null, text);
+            ClipData clip = ClipData.newPlainText(label, text);
             if (sensitive && Build.VERSION.SDK_INT >= 33) {
                 android.os.PersistableBundle extras = new android.os.PersistableBundle();
                 extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);

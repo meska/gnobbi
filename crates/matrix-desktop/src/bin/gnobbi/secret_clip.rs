@@ -1,6 +1,6 @@
 //! Clipboard for a secret: marked sensitive where the OS has a flag (macOS, Windows, Linux), and wiped
 //! after `CLIPBOARD_SECONDS` if it still holds the same text. Only a hash of the text is kept.
-//! shortcut: the wipe runs from the frame loop, so it waits for a frame if the window is hidden; iOS and Android only copy (no wipe).
+//! shortcut: the wipe runs from the frame loop, so it waits for a frame if the window is hidden; iOS only copies (no wipe); Android wipes from `MainActivity`.
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -45,7 +45,7 @@ pub fn copy(_ctx: &eframe::egui::Context, text: &str) {
     use jni::{jni_sig, jni_str};
     let done = crate::pick::call_activity(|env, activity| {
         let text = env.new_string(text)?;
-        env.call_method(activity, jni_str!("copySecret"), jni_sig!("(Ljava/lang/String;)Z"), &[(&text).into()])?.z()
+        env.call_method(activity, jni_str!("copySecret"), jni_sig!("(Ljava/lang/String;I)Z"), &[(&text).into(), (matrix_desktop::key_export::CLIPBOARD_SECONDS as i32).into()])?.z()
     });
     if done != Some(true) {
         log::warn!("gnobbi clipboard: copy failed");
