@@ -53,7 +53,7 @@ fn explore_opens_on_the_home_server_and_lists_the_published_room_with_no_other_s
         let (alice, bob) = (login("alice").await, login("bob").await);
         // Bob's account opens the dialog: the home server shown is the one in his MXID, and the request names none.
         let home = server_of_id(bob.user_id().unwrap().as_str()).expect("server of the MXID");
-        assert_eq!(home, "matrix-desktop.test");
+        assert_eq!(&*home, "matrix-desktop.test");
 
         let open = |client: &Client| -> Rooms {
             let client = client.clone();
@@ -85,7 +85,7 @@ fn explore_opens_on_the_home_server_and_lists_the_published_room_with_no_other_s
         let state = settled(&mut rx).await;
         let SearchState::Results { hits, .. } = &state else { panic!("expected the room, got {state:?}") };
         let hit = hits.iter().find(|h| h.room_id == room.room_id().as_str()).unwrap_or_else(|| panic!("{name} missing in {hits:?}"));
-        assert_eq!((hit.name.as_str(), hit.origin.as_str(), hit.join_rule.as_str()), (name.as_str(), home.as_str(), "public"));
+        assert_eq!((hit.name.as_str(), hit.origin.as_str(), hit.join_rule.as_str()), (name.as_str(), &*home, "public"));
         println!("CHECK listed: {} hit(s), origin {}", hits.len(), hit.origin);
 
         // 3. A server that cannot be reached: the error state (the dialog's error row), never an empty list.
