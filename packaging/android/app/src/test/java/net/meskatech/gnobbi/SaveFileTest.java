@@ -23,6 +23,13 @@ public class SaveFileTest {
         assertArrayEquals(new String[] {MainActivity.UNOPENED}, MainActivity.saveResult(ctx.getContentResolver(), Activity.RESULT_OK, document));
     }
 
+    @Test public void savedFileTypeFollowsTheExtension() {
+        assertEquals("image/png", MainActivity.mimeFor("foto.PNG"));
+        assertEquals("application/pdf", MainActivity.mimeFor("my report #1.pdf"));
+        assertEquals("application/octet-stream", MainActivity.mimeFor("dati.zzzz"));
+        assertEquals("application/octet-stream", MainActivity.mimeFor("image"));
+    }
+
     @Test public void cancelledSaveDoesNotDeliverAPath() {
         assertArrayEquals(new String[0], MainActivity.saveResult(ctx.getContentResolver(), Activity.RESULT_CANCELED, null));
     }

@@ -2937,7 +2937,8 @@ impl Session {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
             crate::viewer::Action::Close => { self.close_viewer(); }
             crate::viewer::Action::Save(path) => {
-                if path.exists() {
+                // Android: the save dialog answers a descriptor onto the document, which exists and is meant to be overwritten.
+                if path.exists() && !(cfg!(target_os = "android") && path.starts_with("/proc/self/fd/")) {
                     self.notice = Some(i18n::t("Choose a file that does not exist yet").to_owned());
                     return;
                 }

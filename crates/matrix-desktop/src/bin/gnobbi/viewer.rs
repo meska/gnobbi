@@ -148,8 +148,7 @@ impl Viewer {
         let floating = !crate::mobile::touch();
         // The whole window (on a phone the safe area), above everything, on the panel colour.
         let fill = ctx.global_style().visuals.panel_fill;
-        // Android: the engine saves by path and the save dialog answers a descriptor it cannot use, so no button until that exists.
-        let saves = !self.avatar && !cfg!(target_os = "android");
+        let saves = !self.avatar;
         egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
             .show(ctx, |ui| {
                 egui::Frame::NONE.fill(fill).show(ui, |ui| {

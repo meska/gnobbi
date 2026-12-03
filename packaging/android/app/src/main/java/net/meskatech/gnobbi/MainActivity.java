@@ -461,12 +461,19 @@ public class MainActivity extends NativeActivity {
     public boolean saveFile(String name) {
         runOnUiThread(() -> {
             try {
-                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, name), SAVE);
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mimeFor(name)).putExtra(Intent.EXTRA_TITLE, name), SAVE);
             } catch (ActivityNotFoundException | SecurityException e) {
                 Native.onPicked(new String[] {UNOPENED});
             }
         });
         return true;
+    }
+
+    /** The attachment's type from its file name's extension; unknown or none is a plain binary. */
+    static String mimeFor(String name) {
+        String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+        String mime = ext.equals(name) ? null : android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return mime == null ? "application/octet-stream" : mime;
     }
 
     /** A path nothing can open: the answer for a chosen document that would not open, so the save fails visibly (a closed dialog answers no path). */

@@ -389,6 +389,11 @@ async fn write_dest(dest: &Path, bytes: Vec<u8>) -> Result<(), MediaError> {
     // Straight into the chosen file: the macOS sandbox grants no sibling files.
     let dest = dest.to_owned();
     tokio::task::spawn_blocking(move || {
+        // Android: the chosen document arrives as a descriptor (opened truncated); its path is not ours to delete.
+        if let Some(mut document) = crate::key_export::save_fd(&dest) {
+            use std::io::Write;
+            return document.write_all(&bytes).and_then(|()| document.sync_all());
+        }
         std::fs::write(&dest, bytes).inspect_err(|_| {
             let _ = std::fs::remove_file(&dest);
         })
