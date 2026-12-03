@@ -28,8 +28,8 @@ struct State {
     bytes: usize,
     wanted: Option<String>,
     asked: HashSet<String>,
-    /// Keys dropped for memory: painted again, they ask for their frames again.
-    dropped: HashSet<String>,
+    /// Keys dropped for memory (with their bytes): painted again, they ask for their frames again if they fit.
+    dropped: HashMap<String, usize>,
     reload: Vec<String>,
 }
 
@@ -55,7 +55,7 @@ pub fn insert(key: String, frames: Frames) {
             let Some(k) = hidden.or_else(oldest).and_then(|i| s.order.remove(i)) else { break }; // all on screen and under the hard cap
             if let Some(p) = s.players.remove(&k) {
                 s.bytes -= p.frames.bytes();
-                s.dropped.insert(k);
+                s.dropped.insert(k, p.frames.bytes());
             }
         }
     });
@@ -104,7 +104,9 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
     let play = play && !crate::mobile::reduce_motion() && !crate::suspend::is_suspended();
     let next = STATE.with_borrow_mut(|s| {
         let Some(p) = s.players.get_mut(key) else {
-            if play && s.dropped.contains(key) && s.asked.insert(key.to_owned()) {
+            // Over the hard cap with the pictures in view: stay still (no reload loop) until one leaves the view.
+            let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| t.elapsed() <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
+            if play && s.dropped.get(key).is_some_and(|b| seen + b <= HARD_BYTES) && s.asked.insert(key.to_owned()) {
                 s.reload.push(key.to_owned());
             }
             return None;
@@ -188,7 +190,7 @@ mod tests {
         clear();
     }
 
-    // Hard cap: visible animations never hold more than 2x the cap; the dropped ones ask again.
+    // Hard cap: visible animations never hold more than 2x the cap; the dropped ones wait for room.
     #[test]
     fn visible_animations_are_bounded_by_the_hard_cap() {
         clear();
@@ -201,7 +203,60 @@ mod tests {
         let bytes = STATE.with_borrow(|s| s.bytes);
         assert!(bytes <= HARD_BYTES, "{bytes} bytes held");
         assert!(!step(&ctx, "v0", &t, true));
-        assert_eq!(take_reload().as_deref(), Some("v0"));
+        assert_eq!(take_reload(), None, "no room for it while the others are in view: stays still");
+        clear();
+    }
+
+    // REGRESSION (endless reload): 6 and 8 visible of 40 MB are over the hard cap; the state must settle.
+    #[test]
+    fn visible_over_the_hard_cap_settles_without_reload_loop() {
+        for n in [6, 8] {
+            clear();
+            let ctx = egui::Context::default();
+            let t = tex(&ctx);
+            let keys: Vec<String> = (0..n).map(|k| format!("v{k}")).collect();
+            for k in &keys {
+                insert(k.clone(), big());
+                step(&ctx, k, &t, true);
+            }
+            let mut reloads = 0;
+            for _ in 0..300 {
+                for k in &keys {
+                    step(&ctx, k, &t, true);
+                }
+                while let Some(k) = take_reload() {
+                    reloads += 1;
+                    insert(k, big());
+                }
+                assert!(STATE.with_borrow(|s| s.bytes) <= HARD_BYTES);
+            }
+            assert!(reloads <= n, "{n} visible: {reloads} reloads");
+            // One leaves the view: a still one starts again by itself.
+            let still = keys.iter().find(|k| !STATE.with_borrow(|s| s.players.contains_key(*k))).unwrap().clone();
+            let gone = keys.iter().find(|k| **k != still && STATE.with_borrow(|s| s.players.contains_key(*k))).unwrap().clone();
+            STATE.with_borrow_mut(|s| s.players.get_mut(&gone).unwrap().seen = Some(Instant::now() - VISIBLE_FOR * 2));
+            step(&ctx, &still, &t, true);
+            assert_eq!(take_reload().as_deref(), Some(still.as_str()), "{n} visible: nothing restarts");
+            insert(still, big());
+            assert!(STATE.with_borrow(|s| s.bytes) <= HARD_BYTES);
+            clear();
+        }
+    }
+
+    // A reloaded picture is no longer «dropped»: closed afterwards, painting it again asks for nothing.
+    #[test]
+    fn reinserted_picture_is_not_dropped_any_more() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        for k in 0..8 {
+            insert(format!("v{k}"), big());
+            step(&ctx, &format!("v{k}"), &t, true);
+        }
+        insert("v0".into(), big());
+        remove("v0");
+        step(&ctx, "v0", &t, true);
+        assert_eq!(take_reload(), None);
         clear();
     }
 

@@ -660,4 +660,15 @@ mod tests {
         media.clear();
         assert!(tag.is_cancelled() && !media.fetching(&EventId::new("$b")));
     }
+
+    #[test]
+    fn forget_lets_next_inline_ask_for_the_event_again() {
+        let mut media = LiveMedia::default();
+        let event = EventId::new("$gif:fixture.invalid");
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        media.settled.insert(event.clone());
+        assert!(!media.next_inline(scope.clone(), [event.clone()]), "settled: not asked");
+        media.forget(&event);
+        assert!(media.next_inline(scope, [event]), "forgotten: asked again");
+    }
 }
