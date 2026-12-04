@@ -449,16 +449,15 @@ pub fn phone_block(a: Rect, bubble: Rect, w: f32, h_ris: f32, h_min: f32) -> (Re
     (Rect::from_min_size(pos2(x, bottom - dy + GAP), vec2(w, h)), dy)
 }
 
-/// The phone block as `show` draws it: the area, then the block with the height of the state on screen (`now_h`, entries or grid) and `dy`.
-/// The top left is that of `phone_block` for the reserved height, so the grid moves nothing. `None` when the area (the viewport can be a
-/// frame behind a window that just shrank) is too small for the block: the menu closes.
-pub fn phone_layout(view: Rect, safe: Rect, bubble: Rect, h_ris: f32, h_min: f32, now_h: f32) -> Option<(Rect, f32, Rect)> {
+/// The reserved block, the rise and its area. `None` when the area (the viewport can be a frame behind a window that just shrank)
+/// is too small for the block: the menu closes.
+fn phone_layout(view: Rect, safe: Rect, bubble: Rect, h_ris: f32, h_min: f32) -> Option<(Rect, f32, Rect)> {
     let area = phone_area(view, safe, h_ris);
     if area.width() < CELL + 2. * PAD || area.height() < h_min {
         return None;
     }
     let (block, dy) = phone_block(area, bubble, (COLS as f32 * CELL + 2. * PAD).min(safe.width() - 2. * MARGIN), h_ris, h_min);
-    Some((Rect::from_min_size(block.min, vec2(block.width(), now_h.min(block.height()))), dy, area))
+    Some((block, dy, area))
 }
 
 /// Where the right-click block opens (its top left), for a block `w` wide and `h_ris` tall (reserved, as above): at the height of the click,
@@ -484,6 +483,28 @@ pub fn heights(react: bool, items: &[(Action, bool)], readers: usize, row: f32, 
     }
     let menu = margin + if react { cell + if body > 0. { DIVIDER } else { 0. } } else { 0. } + body;
     (menu, if react { margin + cell + DIVIDER + picker } else { 0. })
+}
+
+struct PhoneMenu {
+    rect: Rect,
+    dy: f32,
+    area: Rect,
+    grid: bool,
+    picker: f32,
+}
+
+fn phone_menu_layout(view: Rect, safe: Rect, bubble: Rect, react: bool, items: &[(Action, bool)], readers: usize, open_grid: bool) -> Option<PhoneMenu> {
+    let margin = 2. * PAD;
+    let (menu, grid) = heights(react, items, readers, ROW, CELL, margin, PICKER_HEIGHT);
+    let h_ris = menu.max(grid);
+    let has_body = !items.is_empty() || readers > 0;
+    let h_min = margin + if react { CELL } else { 0. } + if has_body { ROW + if react { DIVIDER } else { 0. } } else { 0. };
+    let (mut rect, dy, area) = phone_layout(view, safe, bubble, h_ris, h_min)?;
+    // Leave the entries in place if the picker cannot fit in the reserved block.
+    let picker = (rect.height() - margin - CELL - DIVIDER).clamp(0., PICKER_HEIGHT);
+    let show_grid = open_grid && react && picker >= MIN_PICKER;
+    rect.set_height(rect.height().min(if show_grid { grid } else { menu }));
+    Some(PhoneMenu { rect, dy, area, grid: show_grid, picker })
 }
 
 /// Opacity and scale of the menu `open` seconds after it appeared and `closing` seconds into its dismissal.
@@ -659,7 +680,7 @@ pub struct Content<'a> {
     pub cell: f32,
     pub row: f32,
     pub gap: f32,
-    /// Height of the emoji picker when `grid` is open.
+    /// Height of the emoji picker. Below MIN_PICKER, the arrow is not offered.
     pub picker: f32,
 }
 
@@ -681,7 +702,7 @@ pub fn block(ui: &mut egui::Ui, c: &Content, t: &DesignTokens) -> Option<Pick> {
                 }
             }
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            if more_button(ui, rect, ui.id().with("more"), c.grid, i18n::t("More reactions"), t) {
+            if c.picker >= MIN_PICKER && more_button(ui, rect, ui.id().with("more"), c.grid, i18n::t("More reactions"), t) {
                 *pick = Some(Pick::Picker);
             }
         });
@@ -750,18 +771,12 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let mut squeezed = false;
     let geo = lift.shown.filter(|_| !desktop).and_then(|shown| {
         let (alpha, scale) = anim((now - shown).as_secs_f32(), lift.closing.map(|c| (now - c).as_secs_f32()), reduce);
-        let margin = 2. * PAD;
-        let (menu, grid) = heights(lift.react, &lift.items, lift.readers.len(), ROW, CELL, margin, PICKER_HEIGHT);
-        let h_ris = menu.max(grid);
-        if h_ris <= margin {
+        if !lift.react && lift.items.is_empty() && lift.readers.is_empty() {
             return None;
         }
-        let has_body = !lift.items.is_empty() || !lift.readers.is_empty();
-        let h_min = margin + if lift.react { CELL } else { 0. } + if lift.picker && lift.react { DIVIDER + MIN_PICKER } else if has_body { ROW + if lift.react { DIVIDER } else { 0. } } else { 0. };
-        let now_h = if lift.picker && lift.react { grid } else { menu };
-        let layout = phone_layout(lift.view, safe, lift.rect, h_ris, h_min, now_h);
+        let layout = phone_menu_layout(lift.view, safe, lift.rect, lift.react, &lift.items, lift.readers.len(), lift.picker);
         squeezed = layout.is_none();
-        layout.map(|(block, dy, area)| (block, dy, area, alpha, scale, (block.height() - margin - CELL - DIVIDER).clamp(MIN_PICKER, PICKER_HEIGHT)))
+        layout.map(|layout| (layout, alpha, scale))
     });
     if squeezed {
         s.close_menu(); // the window shrank under the menu: no room left for the block
@@ -781,13 +796,14 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let under = egui::Painter::new(ctx.clone(), scrim.response.layer_id, screen);
     // The bubble (painted by the timeline on its own layer): on a phone slightly bigger around its centre, and risen by `dy` when the block needs the room.
     let grow = if reduce || desktop { 1. } else { 1. + 0.02 * dim };
-    let rise = geo.map_or(0., |(_, dy, _, alpha, _, _)| dy * if reduce && lift.closing.is_none() { 1. } else { alpha });
+    let rise = geo.as_ref().map_or(0., |(layout, alpha, _)| layout.dy * if reduce && lift.closing.is_none() { 1. } else { *alpha });
     let to_global = egui::emath::TSTransform::new(lift.rect.center().to_vec2() * (1. - grow) - vec2(0., rise), grow);
     ctx.set_transform_layer(lift_layer(), to_global);
     ctx.data_mut(|d| d.insert_temp(lift_clip_id(), Some(to_global.inverse() * lift.view.intersect(safe))));
     ctx.move_to_top(lift_layer());
     let mut pick = None;
-    if let Some((rect, _, area, alpha, scale, picker)) = geo {
+    if let Some((PhoneMenu { rect, area, grid, picker, .. }, alpha, scale)) = geo {
+        lift.picker = grid;
         #[cfg(debug_assertions)]
         if matrix_desktop::hooks::var_os("GNOBBI_DEBUG_LONGPRESS_MSG").is_some() {
             // Test hook: the geometry in points, for the scripts that measure the screenshots.
@@ -798,7 +814,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         let pivot = pos2(if lift.rect.center().x > area.center().x { rect.right() } else { rect.left() }, rect.top());
         let spring = egui::emath::TSTransform::new(pivot.to_vec2() * (1. - scale), scale);
         let own = |key: &str| lift.mine.iter().any(|k| k == key);
-        let content = Content { react: lift.react, grid: lift.picker, own: &own, items: &lift.items, readers: &lift.readers, avatars: &s.avatars, scroll: true, cell: CELL, row: ROW, gap: 0., picker };
+        let content = Content { react: lift.react, grid, own: &own, items: &lift.items, readers: &lift.readers, avatars: &s.avatars, scroll: true, cell: CELL, row: ROW, gap: 0., picker };
         pick = card(ctx, &under, rect, alpha, spring, t, |ui| block(ui, &content, t));
     }
     if dim < 1. || lift.closing.is_some() || lift.shown.is_none_or(|at| (now - at).as_secs_f32() < OPEN_SECS) {
@@ -1004,51 +1020,73 @@ mod tests {
         }
     }
 
-    /// Phone 436 wide (safe area 436x874, timeline viewport 100..780), bubbles of every height at the four edges, own (far side) and
-    /// someone else's (near side), entries and grid: what the real `phone_area` and `phone_block` must keep for all of them.
     #[test]
     fn phone_block_keeps_its_rules_at_the_four_edges_for_short_and_tall_bubbles() {
-        let (safe, view) = (bubble(0., 0., 436., 874.), bubble(0., 100., 436., 780.));
-        let margin = 2. * PAD;
         let items = [Action::Reply, Action::Thread, Action::Copy, Action::Edit, Action::Delete].map(|a| (a, false));
-        let w = (COLS as f32 * CELL + margin).min(safe.width() - 2. * MARGIN);
-        // Taller of entries and grid, as `show` reserves it; a card with fewer entries is shorter.
-        for set in [&items[..], &items[..1], &[]] {
-            let (menu, grid) = heights(true, set, 0, ROW, CELL, margin, PICKER_HEIGHT);
-            let h_ris = menu.max(grid);
-            let h_min = margin + CELL + if set.is_empty() { 0. } else { ROW + DIVIDER };
-            let a = phone_area(view, safe, h_ris);
-            assert!(safe.contains_rect(a), "{a:?}");
-            // (left, top, right, bottom): top, middle, bottom of the view; left, right; short text, picture, a bubble taller than the view.
-            let (top, bot) = (a.top(), a.bottom());
-            for b in [
-                bubble(a.left(), top, a.left() + 160., top + 40.), bubble(a.right() - 160., top, a.right(), top + 40.), // top, left and right edges
-                bubble(a.left(), bot - 40., a.left() + 160., bot), bubble(a.right() - 160., bot - 40., a.right(), bot), // bottom
-                bubble(a.left(), 400., a.left() + 160., 440.), bubble(a.right() - 160., 400., a.right(), 440.),
-                bubble(a.left(), top, a.left() + 300., top + 420.), bubble(a.right() - 300., bot - 420., a.right(), bot),
-                bubble(a.left(), top - 300., a.right(), bot + 300.), // taller than the view
-                bubble(a.left() - 20., 300., a.left() + 100., 340.), bubble(a.right() - 100., 300., a.right() + 20., 340.), // half out sideways
-            ] {
-                let (block, dy) = phone_block(a, b, w, h_ris, h_min);
-                let ctx = format!("{} entries, bubble {b:?}", set.len());
-                // Inside the screen and the room, fixed distance under what is seen of the bubble, which never goes up and out of view.
-                assert!(a.contains_rect(block) && safe.contains_rect(block), "{ctx}: {block:?} in {a:?}");
-                let seen_bottom = b.bottom().max(a.top()).min(a.bottom());
-                assert_eq!(block.top() - (seen_bottom - dy), GAP, "{ctx}");
-                assert!(seen_bottom - dy >= a.top(), "{ctx}: the bubble rose out of view by {dy}");
-                // Visible part of the bubble (as lifted) not covered by the block.
-                assert!(seen_bottom - dy <= block.top() - GAP + 0.01 && block.top() >= a.top(), "{ctx}: the block covers the visible part of the bubble");
-                // Same edge as the bubble (the far one for own messages), unless the margin pushes it in.
-                let far = b.center().x > a.center().x;
-                let edge = if far { block.right() - b.right().min(a.right()) } else { block.left() - b.left().max(a.left()) };
-                assert!(edge.abs() < 0.01, "{ctx}: edge off by {edge}");
-                // The grid takes the place of the entries and moves nothing: it fits what was reserved, and the height shown starts at the same top.
-                // `show`'s own layout: the grid takes the place of the entries and moves nothing (same top left, same rise).
-                let (entries, dy_entries, _) = phone_layout(view, safe, b, h_ris, h_min, menu).unwrap();
-                let (open_grid, dy_grid, _) = phone_layout(view, safe, b, h_ris, h_min, grid).unwrap();
-                assert_eq!((entries.min, dy_entries), (open_grid.min, dy_grid), "{ctx}");
-                assert_eq!((entries.min, dy_entries), (block.min, dy), "{ctx}");
+        for safe_h in (220..=393).chain([874]) {
+            let safe = bubble(0., 0., 436., safe_h as f32);
+            let view = bubble(0., 60., 436., safe.bottom() - 60.);
+            let a = phone_area(view, safe, H_RIS);
+            let (top, mid, bot) = (a.top(), a.center().y, a.bottom());
+            for set in [&items[..], &items[..1], &[]] {
+                for b in [
+                    bubble(a.left(), top, a.left() + 160., top + 40.), bubble(a.right() - 160., top, a.right(), top + 40.), // top, left and right edges
+                    bubble(a.left(), bot - 40., a.left() + 160., bot), bubble(a.right() - 160., bot - 40., a.right(), bot), // bottom
+                    bubble(a.left(), mid - 20., a.left() + 160., mid + 20.), bubble(a.right() - 160., mid - 20., a.right(), mid + 20.),
+                    bubble(a.left(), top, a.left() + 300., top + 420.), bubble(a.right() - 300., bot - 420., a.right(), bot),
+                    bubble(a.left(), top - 300., a.right(), bot + 300.), // taller than the view
+                    bubble(a.left() - 20., mid - 20., a.left() + 100., mid + 20.), bubble(a.right() - 100., mid - 20., a.right() + 20., mid + 20.), // half out sideways
+                ] {
+                    let ctx = format!("safe height {safe_h}, {} entries, bubble {b:?}", set.len());
+                    let entries = phone_menu_layout(view, safe, b, true, set, 0, false).expect(&ctx);
+                    let picker = phone_menu_layout(view, safe, b, true, set, 0, true).expect(&ctx);
+                    assert_eq!(entries.area, a, "{ctx}: reserve room for the picker");
+                    let PhoneMenu { rect: block, dy, .. } = entries;
+                    assert_eq!((block.min, dy), (picker.rect.min, picker.dy), "{ctx}");
+                    assert!(a.contains_rect(picker.rect), "{ctx}: picker outside the area");
+                    assert!(!entries.grid, "{ctx}");
+                    let expected_picker = (a.height() - GAP - SLIVER - (2. * PAD + CELL + DIVIDER)).clamp(0., PICKER_HEIGHT);
+                    assert_eq!(picker.grid, expected_picker >= MIN_PICKER, "{ctx}: picker availability");
+                    if picker.grid {
+                        assert_eq!(picker.rect.height(), 2. * PAD + CELL + DIVIDER + expected_picker, "{ctx}: picker height");
+                    } else {
+                        assert_eq!(picker.rect, block, "{ctx}: entries stay visible when the picker does not fit");
+                    }
+                    // Inside the screen and the room, fixed distance under what is seen of the bubble, which never goes up and out of view.
+                    assert!(a.contains_rect(block) && safe.contains_rect(block), "{ctx}: {block:?} in {a:?}");
+                    let seen_bottom = b.bottom().max(a.top()).min(a.bottom());
+                    assert_eq!(block.top() - (seen_bottom - dy), GAP, "{ctx}");
+                    assert!(seen_bottom - dy >= a.top(), "{ctx}: the bubble rose out of view by {dy}");
+                    // Visible part of the bubble (as lifted) not covered by the block.
+                    assert!(seen_bottom - dy <= block.top() - GAP + 0.01 && block.top() >= a.top(), "{ctx}: the block covers the visible part of the bubble");
+                    // Same edge as the bubble (the far one for own messages), unless the margin pushes it in.
+                    let far = b.center().x > a.center().x;
+                    let edge = if far { block.right() - b.right().min(a.right()) } else { block.left() - b.left().max(a.left()) };
+                    assert!(edge.abs() < 0.01, "{ctx}: edge off by {edge}");
+                }
             }
+        }
+    }
+
+    #[test]
+    fn the_phone_arrow_is_only_offered_when_the_picker_fits() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let label = i18n::t("More reactions");
+        // Area heights 244 and 245: one point below and exactly at the picker minimum (including the sliver).
+        for (height, expected) in [(328., false), (329., true)] {
+            let safe = bubble(0., 0., 436., height);
+            let view = bubble(0., 60., 436., height - 60.);
+            let b = bubble(200., 70., 420., 110.);
+            let layout = phone_menu_layout(view, safe, b, true, &ITEMS, 0, false).unwrap();
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(safe), ..Default::default() }, |ui| {
+                let content = Content { react: true, grid: layout.grid, own: &|_| false, items: &ITEMS, readers: &[], avatars: &Default::default(), scroll: true, cell: CELL, row: ROW, gap: 0., picker: layout.picker };
+                block(ui, &content, &t);
+            });
+            out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.expect("accessibility tree").nodes;
+            assert_eq!(nodes.iter().any(|(_, n)| n.label() == Some(label)), expected, "safe height {height}");
         }
     }
 
@@ -1444,9 +1482,9 @@ mod tests {
         assert!(a.width() < 0., "{a:?}");
         let (block, _) = phone_block(a, bubble(500., 300., 700., 340.), W, H_RIS, H_MIN);
         assert!(block.width() >= 0. && block.height() >= 0., "{block:?}");
-        assert!(phone_layout(view, safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN, H_RIS).is_none());
+        assert!(phone_layout(view, safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN).is_none());
         // Too low for the block, too: the keyboard and a short window.
-        assert!(phone_layout(bubble(0., 0., 436., 120.), bubble(0., 0., 436., 120.), bubble(20., 40., 200., 80.), H_RIS, H_MIN, H_RIS).is_none());
+        assert!(phone_layout(bubble(0., 0., 436., 120.), bubble(0., 0., 436., 120.), bubble(20., 40., 200., 80.), H_RIS, H_MIN).is_none());
     }
 
     /// The same, through egui: the block is drawn after the shrink (when there is one) and the frame does not panic (egui asserts on a
@@ -1462,11 +1500,11 @@ mod tests {
                 let ctx = ui.ctx().clone();
                 let safe = ctx.content_rect();
                 let under = egui::Painter::new(ctx.clone(), egui::LayerId::background(), safe);
-                if let Some((rect, ..)) = phone_layout(bubble(455., 60., 1272., 740.), safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN, H_RIS) {
+                if let Some((rect, ..)) = phone_layout(bubble(455., 60., 1272., 740.), safe, bubble(500., 300., 700., 340.), H_RIS, H_MIN) {
                     card(&ctx, &under, rect, 1., egui::emath::TSTransform::IDENTITY, &t, |ui| { ui.label("x"); });
                 }
                 // The viewport that is up to date still draws.
-                let (rect, ..) = phone_layout(bubble(0., 60., 436., 740.), safe, bubble(20., 300., 200., 340.), H_RIS, H_MIN, H_RIS).unwrap();
+                let (rect, ..) = phone_layout(bubble(0., 60., 436., 740.), safe, bubble(20., 300., 200., 340.), H_RIS, H_MIN).unwrap();
                 card(&ctx, &under, rect, 1., egui::emath::TSTransform::IDENTITY, &t, |ui| { ui.label("x"); });
             });
             full.textures_delta.clear();
