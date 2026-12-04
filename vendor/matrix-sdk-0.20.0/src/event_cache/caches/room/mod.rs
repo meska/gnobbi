@@ -25,7 +25,7 @@ use matrix_sdk_base::{
     sync::Timeline,
 };
 use ruma::{
-    EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
     events::{
         AnyRoomAccountDataEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
         TimelineEventType, relation::RelationType,
@@ -56,8 +56,10 @@ use super::{
 };
 use crate::room::WeakRoom;
 
-// Retain the link, not the original beacon content. Read it only as an untrusted hint.
-const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
+// Keep provenance outside the timeline JSON, including across restores of older caches.
+fn beacon_pair_key(room: &RoomId, stop: &EventId) -> Vec<u8> {
+    serde_json::to_vec(&("gnobbi.beacon_pair", room, stop)).expect("IDs are serializable")
+}
 
 /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
 #[derive(Debug)]
@@ -209,7 +211,7 @@ impl RoomEventCache {
     /// The start a live-location stop replaced, if the server provided the state link.
     pub(crate) fn beacon_start_for_stop(
         raw: &Raw<AnySyncTimelineEvent>,
-    ) -> Option<(OwnedEventId, OwnedUserId)> {
+    ) -> Option<(OwnedEventId, OwnedUserId, MilliSecondsSinceUnixEpoch)> {
         if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
             return None;
         }
@@ -226,24 +228,46 @@ impl RoomEventCache {
         {
             return None;
         }
-        Some((stop.unsigned.replaces_state?, stop.sender))
+        Some((stop.unsigned.replaces_state?, stop.sender, stop.content.ts))
     }
 
-    /// An untrusted hint to a start linked to a redacted stop.
-    pub(crate) fn redacted_beacon_start(
+    pub(crate) fn live_beacon_identity(
         raw: &Raw<AnySyncTimelineEvent>,
-    ) -> Option<(OwnedEventId, OwnedUserId)> {
+    ) -> Option<(OwnedUserId, MilliSecondsSinceUnixEpoch)> {
         if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
             return None;
         }
-        let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
-        let start = serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()?;
-        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(stop))) =
+        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(start))) =
             raw.deserialize().ok()?
         else {
             return None;
         };
-        (stop.sender == stop.state_key).then_some((start, stop.sender))
+        (start.content.live && start.sender == start.state_key)
+            .then_some((start.sender, start.content.ts))
+    }
+
+    pub(crate) fn redacted_beacon_owner(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedUserId> {
+        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
+            return None;
+        }
+        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(beacon))) =
+            raw.deserialize().ok()?
+        else {
+            return None;
+        };
+        (beacon.sender == beacon.state_key).then_some(beacon.sender)
+    }
+
+    pub(crate) async fn observed_beacon_pair(&self, stop: &EventId, start: &EventId) -> bool {
+        let Some(room) = self.weak_room().get() else { return false };
+        let key = beacon_pair_key(self.room_id(), stop);
+        match room.client().state_store().get_custom_value(&key).await {
+            Ok(value) => value.as_deref() == Some(start.as_str().as_bytes()),
+            Err(error) => {
+                warn!(%error, "Could not read the observed beacon pair");
+                false
+            }
+        }
     }
 
     /// Try to find an event by ID in this room.

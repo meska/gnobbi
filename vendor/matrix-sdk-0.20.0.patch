@@ -632,11 +632,13 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
 --- a/src/event_cache/caches/room/mod.rs
 +++ b/src/event_cache/caches/room/mod.rs
-@@ -26,7 +26,10 @@
+@@ -25,8 +25,11 @@
+     sync::Timeline,
  };
  use ruma::{
-     EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
+-    EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
 -    events::{AnyRoomAccountDataEvent, relation::RelationType},
++    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
 +    events::{
 +        AnyRoomAccountDataEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
 +        TimelineEventType, relation::RelationType,
@@ -644,24 +646,28 @@ diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod
      serde::Raw,
  };
  use tokio::sync::{Notify, mpsc};
-@@ -53,6 +56,9 @@
+@@ -53,6 +56,11 @@
  };
  use crate::room::WeakRoom;
 
-+// Retain the link, not the original beacon content. Read it only as an untrusted hint.
-+const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
++// Keep provenance outside the timeline JSON, including across restores of older caches.
++fn beacon_pair_key(room: &RoomId, stop: &EventId) -> Vec<u8> {
++    serde_json::to_vec(&("gnobbi.beacon_pair", room, stop)).expect("IDs are serializable")
++}
 +
  /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
  #[derive(Debug)]
  pub(crate) enum RFindMapOutcome<O> {
-@@ -200,6 +206,46 @@
+@@ -198,8 +206,70 @@
+             .await?
+             .rfind_map_event_until_gap_by(max_stored_chunks, predicate)
              .await
-     }
-
++    }
++
 +    /// The start a live-location stop replaced, if the server provided the state link.
 +    pub(crate) fn beacon_start_for_stop(
 +        raw: &Raw<AnySyncTimelineEvent>,
-+    ) -> Option<(OwnedEventId, OwnedUserId)> {
++    ) -> Option<(OwnedEventId, OwnedUserId, MilliSecondsSinceUnixEpoch)> {
 +        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
 +            return None;
 +        }
@@ -678,24 +684,46 @@ diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod
 +        {
 +            return None;
 +        }
-+        Some((stop.unsigned.replaces_state?, stop.sender))
++        Some((stop.unsigned.replaces_state?, stop.sender, stop.content.ts))
 +    }
 +
-+    /// An untrusted hint to a start linked to a redacted stop.
-+    pub(crate) fn redacted_beacon_start(
++    pub(crate) fn live_beacon_identity(
 +        raw: &Raw<AnySyncTimelineEvent>,
-+    ) -> Option<(OwnedEventId, OwnedUserId)> {
++    ) -> Option<(OwnedUserId, MilliSecondsSinceUnixEpoch)> {
 +        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
 +            return None;
 +        }
-+        let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
-+        let start = serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()?;
-+        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(stop))) =
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(start))) =
 +            raw.deserialize().ok()?
 +        else {
 +            return None;
 +        };
-+        (stop.sender == stop.state_key).then_some((start, stop.sender))
++        (start.content.live && start.sender == start.state_key)
++            .then_some((start.sender, start.content.ts))
++    }
++
++    pub(crate) fn redacted_beacon_owner(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedUserId> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(beacon))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        (beacon.sender == beacon.state_key).then_some(beacon.sender)
+     }
+
++    pub(crate) async fn observed_beacon_pair(&self, stop: &EventId, start: &EventId) -> bool {
++        let Some(room) = self.weak_room().get() else { return false };
++        let key = beacon_pair_key(self.room_id(), stop);
++        match room.client().state_store().get_custom_value(&key).await {
++            Ok(value) => value.as_deref() == Some(start.as_str().as_bytes()),
++            Err(error) => {
++                warn!(%error, "Could not read the observed beacon pair");
++                false
++            }
++        }
 +    }
 +
      /// Try to find an event by ID in this room.
@@ -709,27 +737,54 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
          subscriber::SubscribersHandle,
      },
 -    RFindMapOutcome, RoomEventCacheUpdateSender, sort_positions_descending,
-+    REDACTED_BEACON_START, RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender,
++    RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender, beacon_pair_key,
 +    sort_positions_descending,
  };
  #[cfg(feature = "e2e-encryption")]
  use crate::event_cache::redecryptor;
-@@ -825,6 +826,15 @@
-             //   under the hood.
-             // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
-             //   case.
-+            let redacted_event = if let Some((start, _)) = RoomEventCache::beacon_start_for_stop(target_event_raw)
-+                && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
-+                && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
-+            {
-+                unsigned.insert(REDACTED_BEACON_START.to_owned(), start.to_string().into());
-+                ruma::serde::Raw::new(&json).expect("JSON value is serializable").cast_unchecked()
-+            } else {
-+                redacted_event
-+            };
-             target_event.replace_raw(redacted_event.cast_unchecked());
+@@ -693,6 +694,7 @@
+         let room: Option<crate::Room> = self.state.weak_room.get();
 
-             self.replace_event_at(location, target_event.clone()).await?;
+         for event in events {
++            self.remember_beacon_pair(event).await;
+             // Handle redaction.
+             self.maybe_apply_new_redaction(event).await?;
+
+@@ -787,6 +789,25 @@
+         Ok(())
+     }
+
++    async fn remember_beacon_pair(&self, event: &Event) {
++        if let Some(stop) = event.event_id()
++            && let Some((start_id, owner, ts)) = RoomEventCache::beacon_start_for_stop(event.raw())
++            && let Ok(start) = self.find_event(&start_id).await
++            // The start can be behind a gap. The original stop supplies the standard state link.
++            && start.is_none_or(|(_, start)| {
++                RoomEventCache::live_beacon_identity(start.raw()) == Some((owner, ts))
++            })
++            && let Some(room) = self.state.weak_room.get()
++        {
++            let key = beacon_pair_key(&self.state.room_id, stop);
++            let value = start_id.as_str().as_bytes().to_vec();
++            if let Err(error) = room.client().state_store().set_custom_value(&key, value).await {
++                // A metadata write failure must not stop redaction.
++                tracing::warn!(%error, "Could not save the observed beacon pair");
++            }
++        }
++    }
++
+     /// If the given event is a redaction, try to retrieve the to-be-redacted
+     /// event in the chunk, and replace it by the redacted form.
+     #[instrument(skip_all)]
+@@ -818,6 +839,8 @@
+             event.raw().cast_ref_unchecked::<SyncRoomRedactionEvent>(),
+             &self.room_version_rules.redaction,
+         ) {
++            // The stop may already have been in the cache before pair tracking.
++            self.remember_beacon_pair(&target_event).await;
+             // It's safe to cast `redacted_event` here:
+             //
+             // - either the event was an `AnyTimelineEvent` cast to
 diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest_event/builder.rs
 --- a/src/latest_events/latest_event/builder.rs
 +++ b/src/latest_events/latest_event/builder.rs
@@ -751,69 +806,52 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
      events::{
          AnyMessageLikeEventContent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
          relation::Replacement,
-@@ -34,7 +34,9 @@
-             power_levels::RoomPowerLevels,
-             redaction::RoomRedactionEventContent,
-         },
-+        TimelineEventType,
-     },
-+    serde::Raw,
- };
- use tracing::{debug, error};
-
-@@ -46,6 +48,28 @@
+@@ -46,6 +46,8 @@
      send_queue::RoomSendQueueUpdate,
  };
 
-+// A beacon's sender must own its state key. A readable start must still be live.
-+fn beacon_start_owner(raw: &Raw<AnySyncTimelineEvent>, redacted: bool) -> Option<OwnedUserId> {
-+    if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
-+        return None;
-+    }
-+    let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(start)) = raw.deserialize().ok()?
-+    else {
-+        return None;
-+    };
-+    match start {
-+        SyncStateEvent::Original(start)
-+            if !redacted && start.content.live && start.sender == start.state_key =>
-+        {
-+            Some(start.sender)
-+        }
-+        SyncStateEvent::Redacted(start) if redacted && start.sender == start.state_key => {
-+            Some(start.sender)
-+        }
-+        _ => None,
-+    }
-+}
++
 +
  /// The maximum number of stored chunks [`Builder::new_remote`] reads, past the
  /// in-memory ones, to find a candidate.
  pub(super) const MAX_STORED_CHUNKS_TO_SCAN: usize = 10;
-@@ -65,6 +89,39 @@
+@@ -65,6 +67,53 @@
          power_levels: Option<&RoomPowerLevels>,
          max_stored_chunks: usize,
      ) -> (Option<LatestEventValue>, NeedMoreEvents) {
 +        let current_id = current_event.event_id();
-+        let mut stops_with_redacted_start = HashSet::new();
-+        loop {
++        let mut excluded = HashSet::new();
++        'rescan: loop {
++            let mut redacted_beacons = Vec::new();
 +            let (candidate, need_more) = Self::scan_remote(
 +                room_event_cache,
 +                current_id.as_ref(),
 +                own_user_id,
 +                power_levels,
 +                max_stored_chunks,
-+                &stops_with_redacted_start,
++                &excluded,
++                &mut redacted_beacons,
 +            )
 +            .await;
 +            if let Some(LatestEventValue::Remote(ref event)) = candidate
-+                && let Some(stop) = event.event_id()
-+                && let Some((start_id, owner)) = RoomEventCache::beacon_start_for_stop(event.raw())
-+                && let Ok(Some(start)) = room_event_cache.find_event(&start_id).await
-+                && beacon_start_owner(start.raw(), true).as_ref() == Some(&owner)
++                && let Some(id) = event.event_id()
 +            {
-+                stops_with_redacted_start.insert(stop.to_owned());
-+                continue;
++                if let Some((start_id, owner, _)) = RoomEventCache::beacon_start_for_stop(event.raw())
++                    && let Ok(Some(start)) = room_event_cache.find_event(&start_id).await
++                    && RoomEventCache::redacted_beacon_owner(start.raw()) == Some(owner)
++                {
++                    excluded.insert(id.to_owned());
++                    continue;
++                }
++                if let Some((owner, _)) = RoomEventCache::live_beacon_identity(event.raw()) {
++                    for (stop, sender) in redacted_beacons {
++                        if sender == owner && room_event_cache.observed_beacon_pair(&stop, id).await
++                        {
++                            excluded.insert(id.to_owned());
++                            continue 'rescan;
++                        }
++                    }
++                }
 +            }
 +            return (candidate, need_more);
 +        }
@@ -825,19 +863,13 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 +        own_user_id: &UserId,
 +        power_levels: Option<&RoomPowerLevels>,
 +        max_stored_chunks: usize,
-+        stops_with_redacted_start: &HashSet<OwnedEventId>,
++        excluded: &HashSet<OwnedEventId>,
++        redacted_beacons: &mut Vec<(OwnedEventId, OwnedUserId)>,
 +    ) -> (Option<LatestEventValue>, NeedMoreEvents) {
          // If we are computing a value from the Event Cache, it's because we
          // have received an update from the Event Cache. This update falls in
          // two categories: either an event has been added or updated, or the
-@@ -79,24 +136,37 @@
-
-         // Track the most recent edit for each event.
-         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
-+        let mut starts_with_redacted_stop: HashMap<_, HashSet<_>> = HashMap::new();
-
-         let outcome = room_event_cache
-             .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
+@@ -85,18 +134,27 @@
                  // At least one event lives in-memory: we consider the room is not empty.
                  room_has_been_emptied = false;
 
@@ -847,16 +879,13 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 -                    own_user_id,
 -                    power_levels,
 -                ) {
-+                if let Some((start, owner)) = RoomEventCache::redacted_beacon_start(event.raw()) {
-+                    starts_with_redacted_stop.entry(start).or_default().insert(owner);
-+                }
 +                let event_id = event.event_id();
-+                if event_id.is_some_and(|id| {
-+                    stops_with_redacted_start.contains(id)
-+                        || starts_with_redacted_stop.get(id).is_some_and(|owners| {
-+                            beacon_start_owner(event.raw(), false).is_some_and(|owner| owners.contains(&owner))
-+                        })
-+                }) {
++                if let Some(id) = event_id
++                    && let Some(owner) = RoomEventCache::redacted_beacon_owner(event.raw())
++                {
++                    redacted_beacons.push((id.to_owned(), owner));
++                }
++                if event_id.is_some_and(|id| excluded.contains(id)) {
 +                    current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
 +                    return None;
 +                }
@@ -875,12 +904,12 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 
                          if let Some(edited_event_id) = edited_event_id {
                              // This is an edit. Store it if we haven't seen an
-@@ -888,7 +958,49 @@
+@@ -888,8 +946,53 @@
          owned_event_id, owned_user_id, user_id,
      };
 
 -    use super::{ControlFlow, FilterContinue, filter_timeline_event};
-+    use super::{ControlFlow, FilterContinue, beacon_start_owner, filter_timeline_event};
++    use super::{ControlFlow, FilterContinue, RoomEventCache, filter_timeline_event};
 +
 +    #[test]
 +    fn beacon_pair_requires_a_live_start_with_matching_identity() {
@@ -908,10 +937,13 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 +            }))
 +            .unwrap()
 +            .cast_unchecked();
-+            assert_eq!(beacon_start_owner(&event, false).as_deref(), expected);
++            assert_eq!(
++                RoomEventCache::live_beacon_identity(&event).map(|(owner, _)| owner).as_deref(),
++                expected
++            );
 +        }
 +    }
-+
+
 +    #[test]
 +    fn beacon_pair_does_not_treat_messages_as_starts() {
 +        let owner = user_id!("@alice:example.org");
@@ -920,9 +952,84 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 +        let redacted_text = factory
 +            .redacted(owner, ruma::events::room::message::RedactedRoomMessageEventContent::new())
 +            .into_event();
-+        assert_eq!(beacon_start_owner(text.raw(), false), None);
-+        assert_eq!(beacon_start_owner(redacted_text.raw(), true), None);
++        assert_eq!(RoomEventCache::live_beacon_identity(text.raw()), None);
++        assert_eq!(RoomEventCache::redacted_beacon_owner(redacted_text.raw()), None);
 +    }
-
++
      macro_rules! assert_latest_event_content {
          ( event | $event_factory:ident | $event_builder:block
+           is a candidate ) => {
+@@ -1905,6 +2008,73 @@
+             // backwards).
+             Builder::new_remote(&room_event_cache, LatestEventValue::None, user_id, None, MAX_STORED_CHUNKS_TO_SCAN).await.0 => with body = "world"
+         );
++    }
++
++    #[async_test]
++    async fn test_remote_keeps_other_beacon_without_a_local_pair() {
++        let room_id = room_id!("!r0");
++        let user_id = user_id!("@alice:example.org");
++        let other_start = event_id!("$other-start");
++        let factory = EventFactory::new().sender(user_id).room(room_id);
++        let redacted_stop = Raw::new(&json!({
++            "type": "org.matrix.msc3672.beacon_info",
++            "sender": user_id,
++            "state_key": user_id,
++            "event_id": "$redacted-stop",
++            "origin_server_ts": 42,
++            "content": {},
++            "unsigned": {"redacted_because": {}, "org.gnobbi.redacted_beacon_start": other_start},
++        }))
++        .unwrap()
++        .cast_unchecked();
++        let event_cache_store = MemoryStore::new();
++        event_cache_store
++            .handle_linked_chunk_updates(
++                LinkedChunkId::Room(room_id),
++                vec![
++                    Update::NewItemsChunk {
++                        previous: None,
++                        new: ChunkIdentifier::new(0),
++                        next: None,
++                    },
++                    Update::PushItems {
++                        at: Position::new(ChunkIdentifier::new(0), 0),
++                        items: vec![
++                            factory.text_msg("fallback").into(),
++                            factory
++                                .beacon_info(None, std::time::Duration::from_secs(60), true, None)
++                                .state_key(user_id)
++                                .event_id(other_start)
++                                .into(),
++                            RemoteLatestEventValue::from_plaintext(redacted_stop),
++                        ],
++                    },
++                ],
++            )
++            .await
++            .unwrap();
++        let client = MockClientBuilder::new(None)
++            .on_builder(move |builder| {
++                builder.store_config(
++                    StoreConfig::new(CrossProcessLockConfig::MultiProcess {
++                        holder_name: "foo".to_owned(),
++                    })
++                    .event_cache_store(event_cache_store),
++                )
++            })
++            .build()
++            .await;
++        client.base_client().get_or_create_room(room_id, RoomState::Joined);
++        let (cache, _) = client.event_cache().unwrap().room(room_id).await.unwrap();
++        let (selected, _) = Builder::new_remote(
++            &cache,
++            LatestEventValue::None,
++            user_id,
++            None,
++            MAX_STORED_CHUNKS_TO_SCAN,
++        )
++        .await;
++        assert_eq!(selected.and_then(|event| event.event_id()).as_deref(), Some(other_start));
+     }
+
+     #[async_test]

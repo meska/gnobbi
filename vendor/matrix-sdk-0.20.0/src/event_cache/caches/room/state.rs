@@ -59,7 +59,7 @@ use super::{
         },
         subscriber::SubscribersHandle,
     },
-    REDACTED_BEACON_START, RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender,
+    RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender, beacon_pair_key,
     sort_positions_descending,
 };
 #[cfg(feature = "e2e-encryption")]
@@ -694,6 +694,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
         let room: Option<crate::Room> = self.state.weak_room.get();
 
         for event in events {
+            self.remember_beacon_pair(event).await;
             // Handle redaction.
             self.maybe_apply_new_redaction(event).await?;
 
@@ -788,6 +789,25 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
         Ok(())
     }
 
+    async fn remember_beacon_pair(&self, event: &Event) {
+        if let Some(stop) = event.event_id()
+            && let Some((start_id, owner, ts)) = RoomEventCache::beacon_start_for_stop(event.raw())
+            && let Ok(start) = self.find_event(&start_id).await
+            // The start can be behind a gap. The original stop supplies the standard state link.
+            && start.is_none_or(|(_, start)| {
+                RoomEventCache::live_beacon_identity(start.raw()) == Some((owner, ts))
+            })
+            && let Some(room) = self.state.weak_room.get()
+        {
+            let key = beacon_pair_key(&self.state.room_id, stop);
+            let value = start_id.as_str().as_bytes().to_vec();
+            if let Err(error) = room.client().state_store().set_custom_value(&key, value).await {
+                // A metadata write failure must not stop redaction.
+                tracing::warn!(%error, "Could not save the observed beacon pair");
+            }
+        }
+    }
+
     /// If the given event is a redaction, try to retrieve the to-be-redacted
     /// event in the chunk, and replace it by the redacted form.
     #[instrument(skip_all)]
@@ -819,6 +839,8 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             event.raw().cast_ref_unchecked::<SyncRoomRedactionEvent>(),
             &self.room_version_rules.redaction,
         ) {
+            // The stop may already have been in the cache before pair tracking.
+            self.remember_beacon_pair(&target_event).await;
             // It's safe to cast `redacted_event` here:
             //
             // - either the event was an `AnyTimelineEvent` cast to
@@ -826,15 +848,6 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             //   under the hood.
             // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
             //   case.
-            let redacted_event = if let Some((start, _)) = RoomEventCache::beacon_start_for_stop(target_event_raw)
-                && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
-                && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
-            {
-                unsigned.insert(REDACTED_BEACON_START.to_owned(), start.to_string().into());
-                ruma::serde::Raw::new(&json).expect("JSON value is serializable").cast_unchecked()
-            } else {
-                redacted_event
-            };
             target_event.replace_raw(redacted_event.cast_unchecked());
 
             self.replace_event_at(location, target_event.clone()).await?;

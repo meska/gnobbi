@@ -150,7 +150,7 @@ rp_test!(disposable_redacted_partial_stop, 101, true, "stop-only");
 fn disposable_redacted_live_preserves_other_sessions() {
     let config = fixture();
     runtime().block_on(async {
-        tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        tokio::time::timeout(std::time::Duration::from_secs(180), async {
             let (id, mut sync) = rp_setup(&config, "separate-shares", 103).await;
             let mut preview = None;
             rp_preview(&mut sync, &id, async {}, rp_ok, &mut preview).await;
@@ -172,6 +172,13 @@ fn disposable_redacted_live_preserves_other_sessions() {
             rp_preview(&mut sync, &id, delete(&stop), |_| is_latest(&oldest), &mut preview).await;
             assert!(is_latest(&oldest), "redacting a stop must not hide an unrelated older share");
             assert_eq!(preview.as_deref(), Some("Location"));
+            drop(room);
+            drop(sync);
+
+            // Invalidate the stored preview so the selector must consult the cache again.
+            let mut sync = rp_restore(&config, 103).await;
+            rp_preview(&mut sync, &id, delete(&oldest), rp_ok, &mut preview).await;
+            assert_eq!(preview.as_deref(), Some(RP_BEFORE), "the observed pair survives reopening");
         }).await.expect("separate live shares deadline");
     });
 }
