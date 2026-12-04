@@ -19,8 +19,11 @@ mod fake_homeserver;
 #[tokio::test]
 async fn federation_failure_is_reported_without_replaying_the_join() {
     let fake = fake_homeserver::Fake::start().await;
-    let client = Client::builder().homeserver_url(&fake.url)
-        .sliding_sync_version_builder(VersionBuilder::None).build().await.unwrap();
+    let client = Client::builder()
+        .homeserver_url(&fake.url)
+        .http_client(fixture_http().build().unwrap())
+        .sliding_sync_version_builder(VersionBuilder::None)
+        .build().await.unwrap();
     client.matrix_auth().login_username("a", "x").send().await.unwrap();
     let via = ["first.test".into(), "second.test".into()];
     let phase = tokio::time::timeout(
@@ -32,6 +35,29 @@ async fn federation_failure_is_reported_without_replaying_the_join() {
     let sent = fake.log().into_iter().map(|(_, line)| line)
         .filter(|line| line.starts_with("POST join ")).collect::<Vec<_>>();
     assert_eq!(sent, ["POST join -> 502 via=first.test", "POST join -> 502 via=second.test"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn homeserver_rate_limit_stops_directory_join_without_another_post() {
+    let fake = fake_homeserver::Fake::start().await;
+    fake.rate_limit_join();
+    let client = Client::builder()
+        .homeserver_url(&fake.url)
+        .http_client(fixture_http().build().unwrap())
+        .sliding_sync_version_builder(VersionBuilder::None)
+        .build().await.unwrap();
+    client.matrix_auth().login_username("a", "x").send().await.unwrap();
+    let via = ["first.test".into(), "second.test".into()];
+    let start = tokio::time::Instant::now();
+    let mut updates = Vec::new();
+    let phase = join_tracked(&client, AccountId::new(1), "!room:first.test", &via, true,
+        |phase| updates.push(phase)).await;
+    let sent = fake.log().into_iter().map(|(_, line)| line)
+        .filter(|line| line.starts_with("POST join ")).collect::<Vec<_>>();
+    assert_eq!(sent, ["POST join -> 429 via=first.test"]);
+    assert!(updates.is_empty(), "rate limit is not an unconfirmed join: {updates:?}");
+    assert_eq!(phase, JoinPhase::Refused(OperationError::Transport));
+    assert!(start.elapsed() < Duration::from_secs(30));
 }
 
 struct Env {
@@ -71,20 +97,75 @@ impl Env {
     }
 }
 
+fn fixture_http() -> matrix_engine::sdk::reqwest::ClientBuilder {
+    use matrix_engine::sdk::reqwest::{Client, redirect};
+    Client::builder().no_proxy().redirect(redirect::Policy::none())
+}
+
+#[tokio::test]
+async fn fixture_transport_does_not_follow_redirects() {
+    let fake = fake_homeserver::Fake::start().await;
+    let response = fixture_http().build().unwrap()
+        .post(format!("{}/redirect", fake.url)).send().await.unwrap();
+    assert_eq!(response.status().as_u16(), 307);
+    assert_eq!(fake.count("GET versions") + fake.count("POST versions"), 0);
+}
+
+fn fixture_url(config: &serde_json::Value) -> Option<&'static str> {
+    const DOCKER: &str = "http://127.0.0.1:18448";
+    const LOOPBACK_NAMESPACE: &str = "https://127.0.0.1:18448";
+    let identities = ["bob_mxid", "room_server", "directory"].map(|key| config[key].as_str());
+    match config["url"].as_str()? {
+        DOCKER if identities == [Some("@bob:a.test"), Some("b.test"), Some("c.test")]
+            && config["ca"].is_null() => Some(DOCKER),
+        LOOPBACK_NAMESPACE if identities == [Some("@bob:127.0.0.1:18448"), Some("127.0.0.2:8448"), Some("127.0.0.3:8448")]
+            && config["ca"].is_string() => Some(LOOPBACK_NAMESPACE),
+        _ => None,
+    }
+}
+
+#[test]
+fn foreign_fixture_config_is_rejected_offline() {
+    let fixture = serde_json::json!({
+        "url": "http://127.0.0.1:18448", "bob_mxid": "@bob:a.test",
+        "directory": "c.test", "room_server": "b.test"
+    });
+    assert_eq!(fixture_url(&fixture), Some("http://127.0.0.1:18448"));
+    for (field, foreign) in [
+        ("url", "https://foreign.invalid"),
+        ("url", "http://127.0.0.1:18449"),
+        ("url", "http://127.0.0.1:18448@foreign.invalid"),
+        ("bob_mxid", "@bob:foreign.invalid"),
+        ("room_server", "foreign.invalid"),
+        ("directory", "foreign.invalid"),
+    ] {
+        let mut config = fixture.clone();
+        config[field] = foreign.into();
+        assert_eq!(fixture_url(&config), None, "accepted foreign {field}");
+    }
+}
+
 fn with_env(test: impl AsyncFnOnce(Env)) {
     let path = std::env::var("FED_JOIN_CONFIG").expect("FED_JOIN_CONFIG required (scripts/fed-directory-e2e/run.sh test)");
     let config: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let url = fixture_url(&config).expect("unexpected federation test fixture");
+    let mut http = fixture_http();
+    if let Some(ca) = config["ca"].as_str() {
+        let cert = matrix_engine::sdk::reqwest::Certificate::from_pem(&std::fs::read(ca).unwrap()).unwrap();
+        http = http.add_root_certificate(cert);
+    }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
-        let mut builder = Client::builder()
-            .homeserver_url(config["url"].as_str().unwrap())
-            .sliding_sync_version_builder(VersionBuilder::None);
-        if let Some(ca) = config["ca"].as_str() {
-            let cert = matrix_engine::sdk::reqwest::Certificate::from_pem(&std::fs::read(ca).unwrap()).unwrap();
-            builder = builder.add_root_certificates(vec![cert]);
-        }
-        let client = builder.build().await.unwrap();
-        client.matrix_auth().login_username(config["bob_mxid"].as_str().unwrap(), config["bob_password"].as_str().unwrap()).send().await.unwrap();
+        let bob = config["bob_mxid"].as_str().unwrap();
+        let password = config["bob_password"].as_str().expect("missing fixture password");
+        let client = Client::builder()
+            .homeserver_url(url)
+            .respect_login_well_known(false)
+            .http_client(http.build().unwrap())
+            .sliding_sync_version_builder(VersionBuilder::None)
+            .build().await.unwrap();
+        client.matrix_auth().login_username(bob, password).send().await.unwrap();
+        assert_eq!(client.user_id().map(|id| id.as_str()), Some(bob));
         test(Env { client, config }).await
     });
 }

@@ -22,7 +22,7 @@ pub enum JoinPhase {
     Slow,
     /// Joined, also «was already joined».
     Joined(RoomScope),
-    /// The server (or the input) said no: `Forbidden`, `Unavailable` or `InvalidInput`.
+    /// The operation cannot proceed: a definitive error or a homeserver rate limit.
     Refused(OperationError),
     /// Window over without proof of membership.
     Unconfirmed,
@@ -46,6 +46,7 @@ mod driver {
         ruma::{OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, RoomAliasId, RoomId},
         Client, RoomState,
     };
+    use std::ops::ControlFlow::{Break, Continue};
     use tokio::{sync::broadcast, time::Instant};
 
     fn refusal(error: &matrix_sdk::Error, from_directory: bool) -> Option<OperationError> {
@@ -153,9 +154,18 @@ mod driver {
             };
             let join = client.join_room_by_id_or_alias_with_config(&target, servers, config);
             match tokio::time::timeout(wait, join).await {
-                Ok(Ok(_)) => Some(JoinPhase::Joined(scope())),
-                Ok(Err(e)) => refusal(&e, from_directory).map(JoinPhase::Refused),
-                Err(_elapsed) => None,
+                Ok(Ok(_)) => Break(JoinPhase::Joined(scope())),
+                Ok(Err(e)) => {
+                    // A 429 limits every candidate on this homeserver, not just this route.
+                    if from_directory && e.as_client_api_error().is_some_and(|a| a.status_code.as_u16() == 429) {
+                        return Break(JoinPhase::Refused(OperationError::Transport));
+                    }
+                    match refusal(&e, from_directory) {
+                        Some(reason) if !from_directory => Break(JoinPhase::Refused(reason)),
+                        reason => Continue(reason),
+                    }
+                }
+                Err(_elapsed) => Continue(None),
             }
         };
         if from_directory {
@@ -172,15 +182,15 @@ mod driver {
                     break;
                 }
                 match attempt(servers).await {
-                    Some(joined @ JoinPhase::Joined(_)) => return joined,
-                    refused @ Some(_) => last_refusal = refused,
-                    None => uncertain = true,
+                    Break(done) => return done,
+                    Continue(reason @ Some(_)) => last_refusal = reason,
+                    Continue(None) => uncertain = true,
                 }
             }
-            if !uncertain && let Some(refused) = last_refusal {
-                return refused;
+            if !uncertain && let Some(reason) = last_refusal {
+                return JoinPhase::Refused(reason);
             }
-        } else if let Some(done) = attempt(&via).await {
+        } else if let Break(done) = attempt(&via).await {
             return done;
         }
         emit(JoinPhase::Slow);
@@ -188,7 +198,7 @@ mod driver {
         let retry = async {
             loop {
                 tokio::time::sleep(JOIN_RETRY).await;
-                if let Some(done) = attempt(&via).await {
+                if let Break(done) = attempt(&via).await {
                     return done;
                 }
             }

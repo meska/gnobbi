@@ -49,14 +49,14 @@ T
 }
 
 wait_up() { # wait_up <url>
-  for _ in $(seq 60); do curl -fsS "$1/_matrix/client/versions" >/dev/null 2>&1 && return 0; sleep 0.5; done
+  for _ in $(seq 60); do curl -q --noproxy '*' -fsS "$1/_matrix/client/versions" >/dev/null 2>&1 && return 0; sleep 0.5; done
   echo "timeout in attesa di $1" >&2; return 1
 }
 
 jq_() { python3 -c "import sys,json;print(json.load(sys.stdin)$1)"; }
 
 register() { # register <url> <user> → access token
-  curl -fsS -X POST "$1/_matrix/client/v3/register" -H 'Content-Type: application/json' \
+  curl -q --noproxy '*' -fsS -X POST "$1/_matrix/client/v3/register" -H 'Content-Type: application/json' \
     -d "{\"username\":\"$2\",\"password\":\"pw-$2-fedjoin\",\"auth\":{\"type\":\"m.login.dummy\"},\"inhibit_login\":false}" | jq_ "['access_token']"
 }
 

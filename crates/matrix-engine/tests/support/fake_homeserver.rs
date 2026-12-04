@@ -33,6 +33,7 @@ struct State {
     /// requests already in flight when it turns on.
     mute: bool,
     pos: u64,
+    rate_limited_join: bool,
     log: Vec<(Duration, String)>,
 }
 
@@ -54,6 +55,7 @@ impl Fake {
                 outage: false,
                 mute: false,
                 pos: 0,
+                rate_limited_join: false,
                 log: Vec::new(),
             })),
             cut: Arc::new(Notify::new()),
@@ -66,6 +68,10 @@ impl Fake {
             }
         });
         fake
+    }
+
+    pub fn rate_limit_join(&self) {
+        self.state.lock().unwrap().rate_limited_join = true;
     }
 
     pub fn set_sync(&self, mode: SyncMode) {
@@ -112,6 +118,7 @@ impl Fake {
                 200,
                 r#"{"user_id":"@a:fake.test","access_token":"t","device_id":"D"}"#.to_owned(),
             )),
+            "redirect" => Some((307, String::new())),
             "versions" => Some((
                 200,
                 r#"{"versions":["v1.11"],"unstable_features":{}}"#.to_owned(),
@@ -121,6 +128,10 @@ impl Fake {
                 r#"{"user_id":"@a:fake.test","device_id":"D"}"#.to_owned(),
             )),
             "sliding" => self.sliding(&path).await,
+            "join" if self.state.lock().unwrap().rate_limited_join => Some((
+                429,
+                r#"{"errcode":"M_LIMIT_EXCEEDED","error":"Slow down","retry_after_ms":300000}"#.to_owned(),
+            )),
             "join" => Some((
                 502,
                 r#"{"errcode":"M_UNKNOWN","error":"Several servers failed"}"#.to_owned(),
@@ -141,8 +152,13 @@ impl Fake {
                 String::new()
             };
             self.note(format!("{method} {kind} -> {status} {via}").trim_end().to_owned());
+            let extra_header = match status {
+                307 => "Location: /_matrix/client/versions\r\n",
+                429 => "Retry-After: 300\r\n",
+                _ => "",
+            };
             let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\n{extra_header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
             // The client may have given up already (its own timeout): ignore.
@@ -205,7 +221,9 @@ impl Fake {
 }
 
 fn kind(path: &str) -> &'static str {
-    if path.contains("/login") {
+    if path == "/redirect" {
+        "redirect"
+    } else if path.contains("/login") {
         "login"
     } else if path.contains("/versions") {
         "versions"
