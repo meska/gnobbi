@@ -574,16 +574,40 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
             out.save = save;
         }
         let opened = menu.and_then(|(id, pos)| match id.id { matrix_domain::TimelineId::Server(id) => Some((id, pos)), _ => None });
-        // One entry: «Reply». A click anywhere else (not the one that opened it) closes it.
         if let Some((id, pos)) = th.menu.clone().filter(|_| opened.is_none()) {
-            let reply = egui::Area::new(egui::Id::new("thread-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| egui::Frame::popup(ui.style()).fill(rgb(t.surface)).show(ui, |ui| ui.button(i18n::t("Reply")).clicked()).inner).inner;
-            if reply {
-                let name = history.row(&id).and_then(|e| e.sender.as_ref()).map(|s| s.name.clone().unwrap_or_else(|| s.id.clone())).unwrap_or_default();
-                th.reply_to = Some((id, name));
+            use crate::touch_menu::{self, Action};
+            let row = history.row(&id);
+            let file = touch_menu::file(row);
+            let (action, dismiss) = if crate::mobile::touch() {
+                let mut items = vec![(Action::Reply, false)];
+                if let Some((_, name)) = file {
+                    items.extend(touch_menu::file_actions(name).map(|a| (a, false)));
+                }
+                // The backdrop only dismisses on its own click, not the release of the opening hold.
+                let menu = egui::Modal::new(egui::Id::new("thread-touch-menu")).frame(egui::Frame::popup(ui.style()).fill(rgb(t.surface))).show(ui.ctx(), |ui| crate::dir::scope(ui, |ui| {
+                    ui.set_width(touch_menu::width(ui, &items));
+                    touch_menu::body(ui, &items, &[], avatars, touch_menu::ROW, t)
+                }));
+                (menu.inner, menu.should_close())
+            } else {
+                let reply = egui::Area::new(egui::Id::new("thread-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| egui::Frame::popup(ui.style()).fill(rgb(t.surface)).show(ui, |ui| ui.button(i18n::t("Reply")).clicked()).inner).inner;
+                (reply.then_some(Action::Reply), ui.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape)))
+            };
+            match (action, file) {
+                (Some(Action::Reply), _) => {
+                    let name = row.and_then(|e| e.sender.as_ref()).map(|s| s.name.clone().unwrap_or_else(|| s.id.clone())).unwrap_or_default();
+                    th.reply_to = Some((id, name));
+                }
+                (Some(Action::Share), Some((event, name))) => acts.open_file = Some((event.clone(), name.to_owned())),
+                (Some(Action::Save), Some((event, name))) => out.save = Some((event.clone(), name.to_owned())),
+                _ => {}
             }
-            if reply || ui.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape)) { th.menu = None; }
+            if action.is_some() || dismiss { th.menu = None; }
         }
-        if opened.is_some() { th.menu = opened; }
+        if opened.is_some() {
+            th.menu = opened;
+            if crate::mobile::touch() { ui.ctx().request_repaint(); }
+        }
         th.tail_visible = th.heights.at_bottom;
         th.scrolled(first);
         if th.growing.is_some() || !th.loaded {
@@ -984,35 +1008,57 @@ mod tests {
     }
 
     #[test]
-    fn releasing_a_long_press_that_opened_the_thread_menu_does_not_open_the_pdf() {
+    fn touch_thread_file_menu_survives_release_and_targets_the_reply() {
         crate::mobile::FORCE_TOUCH.set(true);
+        for choice in ["Share", "Save", "Reply"] {
+            choose_thread_file_action(choice);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    fn choose_thread_file_action(choice: &str) {
+        use egui::{Event, Pos2, accesskit::Role};
+        let named_button = |update: Option<egui::accesskit::TreeUpdate>, name| {
+            update.into_iter().flat_map(|u| u.nodes).find_map(|(_, node)| {
+                let b = node.bounds()?;
+                (node.role() == Role::Button && node.label() == Some(name))
+                    .then(|| egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32))
+            })
+        };
         let ctx = crate::icons::test_context();
         ctx.enable_accesskit();
         let mut th = pdf_thread();
         let id = pdf_id(&th);
         let mut frame = |time, events| {
             let mut acts = crate::timeline::Acts::default();
-            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 460.))), time: Some(time), events, ..Default::default() }, |ui| {
-                thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
+            let mut out = ThreadOut::default();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(320., 460.))), time: Some(time), events, ..Default::default() }, |ui| {
+                out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
             });
             output.textures_delta.clear();
-            (acts.open_file, th.menu.as_ref().map(|(id, _)| id.clone()), output.platform_output.accesskit_update)
+            (acts, out.save, th.menu.as_ref().map(|(id, _)| id.clone()), th.reply_to.clone(), output.platform_output.accesskit_update)
         };
-        let mut bounds = None;
+        let mut pos = None;
         for i in 0..6 {
-            let (_, _, update) = frame(f64::from(i) / 60., vec![]);
-            for (_, node) in update.into_iter().flat_map(|u| u.nodes) {
-                if node.role() == egui::accesskit::Role::Button && node.label() == Some("Open, relazione.pdf") { bounds = node.bounds(); }
-            }
+            let update = frame(f64::from(i) / 60., vec![]).4;
+            pos = named_button(update, "Share, relazione.pdf").or(pos);
         }
-        let bounds = bounds.expect("file card");
-        let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.) as f32, ((bounds.y0 + bounds.y1) / 2.) as f32);
-        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-        frame(0.1, vec![egui::Event::PointerMoved(pos)]);
-        frame(0.12, vec![button(true)]);
-        assert_eq!(frame(0.50, vec![]).1, Some(id.clone()), "hold opens the reply menu");
-        assert!(frame(0.52, vec![button(false)]).0.is_none(), "the menu-opening finger must not also open the file");
-        frame(0.7, vec![button(true)]);
-        assert_eq!(frame(0.71, vec![button(false)]).0, Some((id, "relazione.pdf".into())), "a normal tap still opens the file");
+        let pos = pos.expect("file card");
+        let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(0.1, vec![Event::PointerMoved(pos)]);
+        frame(0.12, vec![button(pos, true)]);
+        assert_eq!(frame(0.50, vec![]).2, Some(id.clone()), "hold opens the reply menu");
+        frame(0.51, vec![]);
+        let (acts, save, menu, reply, update) = frame(0.52, vec![button(pos, false), Event::PointerGone]);
+        assert!(acts.open_file.is_none() && acts.fetch.is_none() && !acts.cancel_transfer && save.is_none() && reply.is_none(), "release must not activate any action");
+        assert_eq!(menu, Some(id.clone()), "menu must survive the opening release");
+        let at = named_button(frame(0.53, vec![]).4, choice).or_else(|| named_button(update, choice)).expect(choice);
+        frame(0.7, vec![Event::PointerMoved(at), button(at, true)]);
+        let (acts, save, menu, reply, _) = frame(0.71, vec![button(at, false), Event::PointerGone]);
+        assert!(menu.is_none());
+        let file = (id.clone(), "relazione.pdf".into());
+        assert_eq!(acts.open_file, (choice == "Share").then(|| file.clone()));
+        assert_eq!(save, (choice == "Save").then_some(file));
+        assert_eq!(reply.map(|(id, _)| id), (choice == "Reply").then_some(id));
     }
 }
