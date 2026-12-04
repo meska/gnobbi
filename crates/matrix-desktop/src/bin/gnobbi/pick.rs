@@ -228,11 +228,11 @@ pub fn done(title: &str) -> Option<PathBuf> {
 /// Runs an rfd dialog future off the frame and files its answer. The future is created by the caller on the
 /// main thread (macOS opens the sheet right there); the sheet blocks the window, so one dialog at a time.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn run(ctx: &eframe::egui::Context, title: &str, dialog: impl std::future::Future<Output = Option<rfd::FileHandle>> + Send + 'static) {
-    let (ctx, title) = (ctx.clone(), title.to_owned());
+fn run(ctx: &eframe::egui::Context, dialog: impl std::future::Future<Output = Option<rfd::FileHandle>> + Send + 'static, answer: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    let ctx = ctx.clone();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().build().expect("tokio runtime");
-        store(&title, rt.block_on(dialog).map(|h| h.path().to_path_buf()));
+        answer(rt.block_on(dialog).map(|h| h.path().to_path_buf()));
         ctx.request_repaint();
     });
 }
@@ -243,7 +243,8 @@ pub fn start(ctx: &eframe::egui::Context, title: &str, images_only: bool) {
     if images_only {
         dialog = dialog.add_filter(i18n::t("Images"), &["png", "jpg", "jpeg", "gif", "webp"]);
     }
-    run(ctx, title, dialog.pick_file());
+    let title = title.to_owned();
+    run(ctx, dialog.pick_file(), move |path| store(&title, path));
 }
 
 /// Android: one file, from the photo picker for pictures, from the documents picker otherwise.
@@ -350,11 +351,35 @@ fn stage_share_with(root: &Path, src: &Path, name: &str, link: impl Fn(&Path, &P
     Ok(with_extension(&dest))
 }
 
-/// Where a file to save goes: the file the user picks on desktop, a private temp file on iOS (shared afterwards).
-/// The answer comes from `done(key)`.
+/// Key export keeps its existing picker and answer slot.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn save_start(ctx: &eframe::egui::Context, key: &str, name: &str) {
-    run(ctx, key, rfd::AsyncFileDialog::new().set_title(i18n::t("Save as")).set_file_name(name).save_file());
+    let key = key.to_owned();
+    let dialog = rfd::AsyncFileDialog::new().set_title(i18n::t("Save as")).set_file_name(name);
+    run(ctx, dialog.save_file(), move |path| store(&key, path));
+}
+
+/// The answer belongs to this request, not the current room, viewer item or a translated button label.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn attachment_save(ctx: &eframe::egui::Context, server: &str, room: &str, room_id: &str, name: &str) -> std::sync::mpsc::Receiver<Option<PathBuf>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    #[cfg(test)]
+    let downloads = {
+        let Some(dir) = ctx.data(|d| d.get_temp::<PathBuf>(eframe::egui::Id::new("test-downloads"))) else { return receive };
+        Some(dir)
+    };
+    #[cfg(not(test))]
+    let downloads = system_download_dir();
+    let (dir, name) = save_suggestion(downloads.as_deref(), server, room, room_id, name);
+    #[cfg(test)]
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("test-save-proposal"), (dir, name, send)));
+    #[cfg(not(test))]
+    {
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(i18n::t("Save as")).set_file_name(name);
+        if let Some(dir) = dir { dialog = dialog.set_directory(dir); }
+        run(ctx, dialog.save_file(), move |path| { let _ = send.send(path); });
+    }
+    receive
 }
 
 #[cfg(target_os = "ios")]
@@ -364,59 +389,85 @@ pub fn save_start(_ctx: &eframe::egui::Context, key: &str, name: &str) {
     store(key, Some(path));
 }
 
-/// Where «Scarica» writes: Downloads on desktop, a private temp folder on iOS (the app container has no Downloads the user can reach).
+#[cfg(target_os = "ios")]
 pub fn save_dir() -> PathBuf {
-    if cfg!(target_os = "ios") {
-        #[cfg(target_os = "ios")]
-        purge_temp();
-        let dir = share_root();
-        let _ = std::fs::create_dir_all(&dir);
-        dir
-    } else {
-        Path::new(&std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()).join("Downloads")
+    purge_temp();
+    let dir = share_root();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+#[cfg(target_os = "android")]
+pub fn save_dir() -> PathBuf {
+    Path::new(&std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()).join("Downloads")
+}
+
+#[cfg(target_os = "macos")]
+fn system_download_dir() -> Option<PathBuf> {
+    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
+    NSFileManager::defaultManager()
+        .URLsForDirectory_inDomains(NSSearchPathDirectory::DownloadsDirectory, NSSearchPathDomainMask::UserDomainMask)
+        .firstObject()?.to_file_path()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+fn system_download_dir() -> Option<PathBuf> { dirs::download_dir() }
+
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+fn portable_part(s: &str) -> Option<String> {
+    let c: String = s.chars().filter(|&c| !name_format_char(c)).map(|c| {
+        if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }
+    }).collect();
+    let c = c.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if c.is_empty() { return None; }
+    let mut name = short_name(c);
+    let end = name.trim_end_matches(['.', ' ']).len();
+    name.truncate(end);
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(numbered, Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+    {
+        name.insert(0, '_');
     }
+    Some(name)
 }
 
 /// `<downloads>/Gnobbi/<server>/<room>`, with portable folder names on every platform.
-pub fn room_dir(downloads: &Path, server: &str, room: &str, room_id: &str) -> PathBuf {
-    let part = |s: &str| {
-        let c: String = s.chars().filter(|&c| !name_format_char(c)).map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }
-        }).collect();
-        let c = c.trim_matches(|c: char| c == '.' || c.is_whitespace());
-        if c.is_empty() { return None; }
-        let mut name = short_name(c);
-        let end = name.trim_end_matches(['.', ' ']).len();
-        name.truncate(end);
-        let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
-        let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
-        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || matches!(numbered, Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
-        {
-            name.insert(0, '_');
-        }
-        Some(name)
-    };
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+fn room_dir(downloads: &Path, server: &str, room: &str, room_id: &str) -> PathBuf {
     let local_id = room_id.strip_prefix('!').unwrap_or(room_id).split(':').next().unwrap_or_default();
-    let server = part(server).unwrap_or_else(|| "server".into());
-    let room = part(room).or_else(|| part(local_id)).unwrap_or_else(|| "room".into());
+    let server = portable_part(server).unwrap_or_else(|| "server".into());
+    let room = portable_part(room).or_else(|| portable_part(local_id)).unwrap_or_else(|| "room".into());
     downloads.join("Gnobbi").join(server).join(room)
 }
 
-/// Create the preferred directory, or use its nearest existing parent within Downloads.
-pub fn unused_save_path(dir: &Path, downloads: &Path, name: &str) -> PathBuf {
-    let dir = if std::fs::create_dir_all(dir).is_ok() {
-        dir
-    } else {
-        dir.ancestors().skip(1).take_while(|p| *p != downloads && p.starts_with(downloads))
-            .find(|p| p.is_dir()).unwrap_or(downloads)
-    };
+/// Prepare only directories, stopping at the first unavailable component. Don't follow links below Downloads.
+#[cfg(any(test, not(any(target_os = "ios", target_os = "android"))))]
+fn save_suggestion(downloads: Option<&Path>, server: &str, room: &str, room_id: &str, name: &str) -> (Option<PathBuf>, String) {
+    let base = portable_part(&safe_name(name)).unwrap_or_else(|| "file".into());
+    let Some(downloads) = downloads.filter(|d| std::fs::create_dir_all(d).is_ok()) else { return (None, base) };
+    let preferred = room_dir(downloads, server, room, room_id);
+    let mut dir = downloads.to_owned();
+    for part in preferred.strip_prefix(downloads).expect("room folder under Downloads").components() {
+        let next = dir.join(part);
+        if std::fs::create_dir(&next).is_err() && !next.symlink_metadata().is_ok_and(|m| m.is_dir()) { break; }
+        dir = next;
+    }
+    let mut name = base.clone();
+    for n in 2.. {
+        if dir.join(&name).symlink_metadata().is_err() { break; }
+        name = format!("{n}-{base}");
+    }
+    (Some(dir), name)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn unused_name(dir: &Path, name: &str) -> PathBuf {
     let base = safe_name(name);
     let mut path = dir.join(&base);
     for n in 2.. {
-        if !path.exists() {
-            break;
-        }
+        if !path.exists() { break; }
         path = dir.join(format!("{n}-{base}"));
     }
     path
@@ -646,8 +697,8 @@ mod tests {
     fn save_uses_the_nearest_existing_folder_and_numbers_names_there() {
         let downloads = scratch("room-save");
         let room = room_dir(&downloads, "test", "Team", "!id");
-        let path = unused_save_path(&room, &downloads, "photo.png");
-        assert_eq!(path, room.join("photo.png"));
+        let suggest = || save_suggestion(Some(&downloads), "test", "Team", "!id", "photo.png");
+        assert_eq!(suggest(), (Some(room.clone()), "photo.png".into()));
         assert!(room.is_dir());
 
         for blocked in room.ancestors().take(3) {
@@ -655,29 +706,60 @@ mod tests {
             std::fs::write(blocked, b"not a directory").unwrap();
             let parent = blocked.parent().unwrap();
             std::fs::write(parent.join("photo.png"), b"already here").unwrap();
-            assert_eq!(unused_save_path(&room, &downloads, "photo.png"), parent.join("2-photo.png"));
+            assert_eq!(suggest(), (Some(parent.to_owned()), "2-photo.png".into()));
         }
         std::fs::remove_dir_all(downloads).unwrap();
     }
 
-    /// Run by hand in a sandboxed, ad-hoc signed test binary (macOS VM): `GNOBBI_PROBE_EXPECT=allow|deny`; the timeline save writes
-    /// each kind of attachment into the same folder `Session::save` uses. `cargo test` skips it.
+    #[cfg(unix)]
+    #[test]
+    fn dangling_link_also_takes_a_slot_in_the_suggested_name() {
+        let dir = scratch("room-save-link");
+        let room = room_dir(&dir, "test", "Team", "!id");
+        std::fs::create_dir_all(&room).unwrap();
+        std::os::unix::fs::symlink(dir.join("missing"), room.join("photo.png")).unwrap();
+        let suggestion = save_suggestion(Some(&dir), "test", "Team", "!id", "photo.png");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(suggestion, (Some(room), "2-photo.png".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_suggestion_never_follows_a_room_directory_link() {
+        let root = tempfile::tempdir().unwrap();
+        let downloads = root.path().join("Downloads");
+        let outside = root.path().join("outside");
+        let room = room_dir(&downloads, "test", "Team", "!id");
+        let server = room.parent().unwrap();
+        std::fs::create_dir_all(server).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &room).unwrap();
+        assert_eq!(save_suggestion(Some(&downloads), "test", "Team", "!id", "photo.png"), (Some(server.to_owned()), "photo.png".into()));
+        assert_eq!(outside.read_dir().unwrap().count(), 0);
+    }
+
+    /// Manual macOS sandbox probe: `GNOBBI_PROBE_EXPECT=allow|deny`; does not exercise the native panel.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     #[ignore]
     fn sandbox_save_probe() {
         let deny = std::env::var("GNOBBI_PROBE_EXPECT").is_ok_and(|v| v == "deny");
-        let home = std::env::var("HOME").unwrap_or_default();
-        let dir = room_dir(&save_dir(), "probe.test", "Sala prova", "!probe");
-        println!("PROBE home={home} dir={} downloads_is_symlink={}", dir.display(), std::fs::symlink_metadata(save_dir()).is_ok_and(|m| m.is_symlink()));
-        let mut bad = 0;
-        for name in ["image.png", "report.pdf", "clip.mp4", "voice.ogg", "archive.zip"] {
-            let path = dir.join(safe_name(name));
-            let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, name)).and_then(|_| std::fs::read(&path).map(|b| assert_eq!(b, name.as_bytes())));
-            println!("PROBE {name}: {}", r.as_ref().map_or_else(|e| format!("FAIL kind={:?}", e.kind()), |_| "OK".into()));
-            bad += usize::from(r.is_ok() == deny);
+        let downloads = system_download_dir().expect("system Downloads directory");
+        let root = tempfile::Builder::new().prefix("gnobbi-save-probe-").tempdir_in(downloads);
+        if deny {
+            assert_eq!(root.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+            return;
         }
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-        assert_eq!(bad, 0, "unexpected result for {bad} files");
+        let root = root.expect("create private probe directory in Downloads");
+        let dir = room_dir(root.path(), "probe.test", "Sala prova", "!probe");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["image.png", "report.pdf", "clip.mp4", "voice.ogg", "archive.zip"] {
+            use std::io::Write;
+            let path = dir.join(name);
+            std::fs::File::create_new(&path).unwrap().write_all(name.as_bytes()).unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), name.as_bytes());
+        }
+        root.close().unwrap();
     }
 
     #[test]

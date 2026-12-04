@@ -1122,9 +1122,12 @@ impl App {
             if ctx.cumulative_pass_nr() >= 60 && !STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 match kind.as_str() {
                     "share" => {
-                        let p = pick::save_dir().join("prova.txt");
-                        let _ = std::fs::write(&p, b"gnobbi share sheet test");
-                        pick::share(&p, "other");
+                        #[cfg(any(target_os = "ios", target_os = "android"))]
+                        {
+                            let p = pick::save_dir().join("prova.txt");
+                            let _ = std::fs::write(&p, b"gnobbi share sheet test");
+                            pick::share(&p, "other");
+                        }
                     }
                     k @ ("photos" | "files") => pick::start_many(ctx, "hook", k == "photos"),
                     k => pick::start(ctx, "hook", k == "image"),
@@ -1949,7 +1952,7 @@ impl App {
         if let Some(tab) = out.tab.filter(|n| *n != tab) { s.open_shared(tab); }
         if let Some((id, video, name)) = out.picture { s.open_shared_viewer(id, video, name); }
         if let Some((id, name)) = out.open { s.open_file(id, name); }
-        if let Some((id, name)) = out.save { s.save(id, &name); }
+        if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
         if let Some(id) = out.reveal { s.reveal_file(&id); }
         if out.cancel { s.cancel_transfer(); }
         if out.more { s.more_shared(); }
@@ -2074,7 +2077,7 @@ impl App {
             }
             if let Some(follow) = out.follow { s.follow_thread(follow); }
             if let Some(body) = out.send { s.send_thread(body); }
-            if let Some((id, name)) = out.save { s.save(id, &name); }
+            if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
             if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
@@ -2284,7 +2287,7 @@ impl App {
                     }
                 }
                 if let Some((id, name)) = save {
-                    s.save(id, &name);
+                    s.save(ui.ctx(), id, &name);
                 }
                 if let Some(root) = thread {
                     s.open_thread(root);

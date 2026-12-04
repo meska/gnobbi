@@ -210,9 +210,10 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     let e = selected(s);
     let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
     let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s));
-    if crate::mobile::touch() && let Some((_, name)) = file(e) {
+    if let Some((_, name)) = file(e) {
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
-        list.splice(at..at, file_actions(name));
+        let touch = crate::mobile::touch();
+        list.splice(at..at, file_actions(name).filter(|a| *a == Action::Save || touch));
     }
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
@@ -385,7 +386,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             let file = file(selected(s)).map(|(id, name)| (id.clone(), name.to_owned()));
             s.close_menu();
             if let Some((id, name)) = file {
-                if action == Action::Save { s.save(id, &name); }
+                if action == Action::Save { s.save(ctx, id, &name); }
                 else if matrix_engine::video_file::openable_name(&name).is_some() { s.open_file(id, name); }
             }
         }

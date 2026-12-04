@@ -17,6 +17,13 @@ use matrix_engine::{
 /// Least time between two read receipts of a thread panel.
 const THREAD_READ_GAP: std::time::Duration = std::time::Duration::from_secs(1);
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+struct PendingSave {
+    scope: matrix_domain::RoomScope,
+    event: EventId,
+    answer: std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
+}
+
 /// The open thread: its page as last read, and the line being typed.
 pub struct ThreadState {
     pub root: EventId,
@@ -359,6 +366,8 @@ pub struct Session {
     pub profile_saved: Option<Result<(), &'static str>>,
     /// The file the running save writes; on iOS it goes to the share sheet when the save is done.
     share_after: std::path::PathBuf,
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pending_save: Option<PendingSave>,
     /// Where each file saved this session went (memory only), for «Show in folder».
     saved_files: std::collections::HashMap<EventId, std::path::PathBuf>,
     sharing: bool,
@@ -642,6 +651,8 @@ impl Session {
             profile_busy: false,
             profile_saved: None,
             share_after: std::path::PathBuf::new(),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            pending_save: None,
             saved_files: Default::default(),
             sharing: false,
             sheet_on_video: false,
@@ -1323,6 +1334,8 @@ impl Session {
             }
             changed = true;
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        self.poll_save();
         if let Some((tx, rx)) = &mut self.media_route {
             self.media.flush(tx);
             while let Ok(event) = rx.try_recv() {
@@ -3165,6 +3178,12 @@ impl Session {
         match action {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
             crate::viewer::Action::Close => { self.close_viewer(); }
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            crate::viewer::Action::SaveAs(name) => {
+                let event = viewer.id.clone();
+                self.save(ctx, event, &name);
+            }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             crate::viewer::Action::Save(path) => {
                 // Android: the save dialog answers a descriptor onto the document, which exists and is meant to be overwritten.
                 if path.exists() && !(cfg!(target_os = "android") && path.starts_with("/proc/self/fd/")) {
@@ -3209,18 +3228,46 @@ impl Session {
         }
     }
 
-    /// Saves an attachment under a safe, unused name: desktop into Download/Gnobbi/<server>/<room>, mobile into its private folder.
-    pub fn save(&mut self, event: EventId, name: &str) {
+    /// On desktop the three attachment actions ask first; mobile stages as before.
+    pub fn save(&mut self, _ctx: &egui::Context, event: EventId, name: &str) {
         let Some(scope) = self.draft_scope.clone() else { return };
-        let downloads = crate::pick::save_dir();
-        let mut dir = downloads.clone();
-        if !cfg!(any(target_os = "ios", target_os = "android")) {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            if self.pending_save.is_some() { return; }
             let room_id = scope.room_id.as_str();
             let server = matrix_engine::signin::server_of_id(&self.user).or_else(|| room_id.split_once(':').map(|(_, s)| s)).unwrap_or_default();
             let room = self.sidebar.rooms().iter().find(|r| r.scope == scope).map_or("", |r| r.name.as_str());
-            dir = crate::pick::room_dir(&downloads, server, room, room_id);
+            let answer = crate::pick::attachment_save(_ctx, server, room, room_id, name);
+            self.pending_save = Some(PendingSave { scope, event, answer });
         }
-        let path = crate::pick::unused_save_path(&dir, &downloads, name);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let dir = crate::pick::save_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            self.queue_save(scope, event, crate::pick::unused_name(&dir, name));
+        }
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn poll_save(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = &self.pending_save else { return };
+        let answer = match pending.answer.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            result => result.ok().flatten(),
+        };
+        let Some(PendingSave { scope, event, .. }) = self.pending_save.take() else { return };
+        if let Some(path) = answer {
+            // rfd does not say whether replacement was confirmed. Don't authorize it from a path alone.
+            if path.symlink_metadata().is_ok() {
+                self.notice = Some(i18n::t("Choose a file that does not exist yet").to_owned());
+            } else {
+                self.queue_save(scope, event, path);
+            }
+        }
+    }
+
+    fn queue_save(&mut self, scope: matrix_domain::RoomScope, event: EventId, path: std::path::PathBuf) {
         let queued = self.media.request_save(scope, event, path.clone());
         if queued { self.share_after = path; }
         self.notice = (!queued).then(|| i18n::t("A save is already in progress").to_owned());
@@ -4729,6 +4776,107 @@ mod leave_tests {
         s.handle_result(access(true));
         s.handle_result(OperationResult::RoomEdited { result: Ok(()) });
         assert!(s.edit.is_none());
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod desktop_save_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_save_icon_menu_and_viewer_ask_before_queueing_the_chosen_path() {
+        use matrix_domain::{AccountId, RoomId};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        use std::{fs, path::PathBuf, sync::mpsc::Sender};
+        for entry in ["icon", "menu", "viewer"] {
+            for choice in ["cancel", "alternate", "occupied"] {
+                let root = tempfile::tempdir().unwrap();
+                let d = root.path();
+                let downloads = d.join("System Downloads");
+                let server = downloads.join("Gnobbi/mine.invalid");
+                fs::create_dir_all(&server).unwrap();
+                let room = server.join("Team");
+                // The menu exercises fallback; the other two exercise the preferred folder.
+                let suggested_dir = if entry == "menu" {
+                    fs::write(&room, b"blocks the room folder").unwrap();
+                    server
+                } else {
+                    fs::create_dir(&room).unwrap();
+                    room
+                };
+                let occupied = suggested_dir.join("photo.png");
+                fs::write(&occupied, b"keep me").unwrap();
+                let elsewhere = d.join("elsewhere");
+                fs::create_dir(&elsewhere).unwrap();
+                let picked = elsewhere.join("renamed.png");
+                let dirs = AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+                let mut app = crate::App::new(Some(&dirs), d.join("root"), None, None, false);
+                let tokens = app.tokens.clone();
+                let kind = if entry == "menu" { MediaKind::File } else { MediaKind::Image };
+                let mut row = crate::timeline::test_media("$p", kind, "Image", Some(1024));
+                row.attachment_name = Some("photo.png".into());
+                row.media.as_mut().unwrap().dims = Some((320, 240));
+                let id = row.id.clone();
+                let event = EventId::new("$p");
+                let scope = id.scope.clone();
+                let s = app.session.as_mut().unwrap();
+                s.user = "@user:mine.invalid".into();
+                s.draft_scope = Some(scope.clone());
+                s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+                s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Team".into(), unread: 0, info: RoomInfo::default() })));
+                s.messages = Some(DemoHistory::seeded(scope.clone(), row));
+                if entry == "menu" {
+                    s.open_menu(id, egui::pos2(100., 120.));
+                    let tag = s.ops.selection_tag().unwrap().clone();
+                    use matrix_engine::operations::MessageDetails;
+                    assert!(s.ops.apply(OperationResult::Inspected { tag, target: event.clone(), details: Ok(MessageDetails { body: String::new(), permissions: Default::default() }) }));
+                } else if entry == "viewer" {
+                    s.viewer = Some(crate::viewer::Viewer::new(event.clone(), false, "photo.png".into()));
+                }
+                crate::mobile::FORCE_TOUCH.set(false);
+                type Proposal = (Option<PathBuf>, String, Sender<Option<PathBuf>>);
+                let mut proposal = None;
+                let label = i18n::t(if entry == "viewer" { "Save as" } else { "Save" });
+                crate::media_cards::probe::press(egui::vec2(1280., 800.), Some(label), |ui| {
+                    let ctx = ui.ctx().clone();
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-downloads"), downloads.clone()));
+                    match entry {
+                        "icon" => app.timeline_panel(ui, &tokens, false),
+                        "menu" => crate::message_menu(&ctx, app.session.as_mut().unwrap(), &tokens),
+                        _ => app.session.as_mut().unwrap().show_viewer(&ctx),
+                    }
+                    if let Some(p) = ctx.data(|d| d.get_temp::<Proposal>(egui::Id::new("test-save-proposal"))) {
+                        proposal = Some(p);
+                    }
+                });
+                let (dir, filename, reply) = proposal.unwrap_or_else(|| panic!("{entry} did not open the attachment picker"));
+                assert_eq!((dir.as_deref(), filename.as_str()), (Some(suggested_dir.as_path()), "2-photo.png"));
+                let s = app.session.as_mut().unwrap();
+                let capacity = std::num::NonZeroUsize::new(8).unwrap();
+                let (commands, mut receiver) = matrix_engine::bounded(capacity);
+                let (_events, event_rx) = matrix_engine::bounded(capacity);
+                s.media_route = Some((commands, event_rx));
+                let ctx = egui::Context::default();
+                let tick = |s: &mut Session| {
+                    ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); }).textures_delta.clear();
+                };
+                tick(s);
+                assert!(receiver.try_recv().is_err(), "{entry} must not queue a download while the panel is open");
+                assert!(!suggested_dir.join(&filename).exists() && !picked.exists());
+                s.close_viewer();
+                s.draft_scope = Some(matrix_domain::RoomScope { account_id: scope.account_id, room_id: RoomId::new("!other:fixture.invalid") });
+                reply.send(match choice { "alternate" => Some(picked.clone()), "occupied" => Some(occupied.clone()), _ => None }).unwrap();
+                tick(s);
+                if choice == "alternate" {
+                    let MediaCommand::Save { tag, event: target, path } = receiver.try_recv().unwrap() else { panic!("expected a save") };
+                    assert_eq!((tag.scope(), target, path), (&scope, event, picked));
+                } else {
+                    assert!(receiver.try_recv().is_err(), "{entry}/{choice} must not queue a download");
+                }
+                assert_eq!(fs::read(&occupied).unwrap(), b"keep me");
+                assert!(s.pending_save.is_none());
+            }
+        }
     }
 }
 

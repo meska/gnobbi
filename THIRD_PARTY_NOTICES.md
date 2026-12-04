@@ -169,6 +169,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - derive_more-impl 2.1.1 — MIT — https://github.com/JelteF/derive_more
 - digest 0.10.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
 - digest 0.11.3 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
+- dirs 7.0.0 — MIT OR Apache-2.0 — https://codeberg.org/dirs/dirs-rs
 - dirs-sys 0.5.0 — MIT OR Apache-2.0 — https://github.com/dirs-dev/dirs-sys-rs
 - dispatch 0.2.0 — MIT — http://github.com/SSheldon/rust-dispatch
 - dispatch2 0.3.1 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2

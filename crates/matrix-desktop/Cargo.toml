@@ -89,6 +89,9 @@ objc2-photos = { version = "0.3", default-features = false, features = ["std", "
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
 
+[target.'cfg(not(any(target_os = "ios", target_os = "android", target_os = "macos")))'.dependencies]
+dirs = "=7.0.0"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "=0.27.0", default-features = false }
 # Hide/unhide the whole app (an orderOut window gets no frames, so the tray click would never be seen).
@@ -119,6 +122,7 @@ tray-icon = { version = "=0.27.0", default-features = false, features = ["ksni"]
 zbus = { version = "=5.19.0", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
+tempfile = "3"
 tracing = "=0.1.44"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time", "macros", "sync"] }
 

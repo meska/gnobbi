@@ -392,15 +392,19 @@ async fn write_dest(document: Option<std::fs::File>, dest: &Path, bytes: Vec<u8>
     // Straight into the chosen file: the macOS sandbox grants no sibling files.
     let dest = dest.to_owned();
     tokio::task::spawn_blocking(move || {
-        // Android: the chosen document arrives as a descriptor (opened truncated); its path is not ours to delete.
+        use std::io::Write;
+        // Android: the chosen document arrives as a descriptor (opened truncated).
         if let Some(mut document) = document {
-            use std::io::Write;
             return document.write_all(&bytes).and_then(|()| document.sync_all());
         }
-        std::fs::write(&dest, bytes).inspect_err(|e| {
-            // Kind and path only, never the contents.
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        // The path can become occupied after the dialog closes, while the attachment downloads.
+        let result = std::fs::File::create_new(&dest).and_then(|mut file| file.write_all(&bytes));
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let result = std::fs::write(&dest, bytes);
+        result.inspect_err(|e| {
+            // Never unlink by path: an open failure or a concurrent replacement can leave another file there.
             matrix_domain::qeprintln!("save failed: kind={:?} path={}", e.kind(), dest.display());
-            let _ = std::fs::remove_file(&dest);
         })
     })
     .await
@@ -426,6 +430,34 @@ mod tests {
         write_dest(None, &ok, b"x".to_vec()).await.unwrap();
         assert_eq!(std::fs::read(&ok).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[tokio::test]
+    async fn write_dest_preserves_a_file_created_after_the_destination_was_chosen() {
+        let root = std::env::temp_dir().join(format!("gnobbi-save-race-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dest = root.join("photo.png");
+        std::fs::write(&dest, b"other writer").unwrap();
+        let result = write_dest(None, &dest, b"download".to_vec()).await;
+        let saved = std::fs::read(&dest).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(saved, b"other writer");
+        assert!(matches!(result, Err(MediaError::Failed)));
+    }
+
+    #[tokio::test]
+    async fn write_dest_does_not_unlink_a_preexisting_path_after_open_fails() {
+        let root = std::env::temp_dir().join(format!("gnobbi-save-open-failure-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dest = root.join("photo.png");
+        let missing = root.join("missing/target.png");
+        std::os::unix::fs::symlink(&missing, &dest).unwrap();
+        let result = write_dest(None, &dest, b"download".to_vec()).await;
+        let link = std::fs::read_link(dest);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(matches!(result, Err(MediaError::Failed)));
+        assert_eq!(link.unwrap(), missing);
     }
 
     #[test]

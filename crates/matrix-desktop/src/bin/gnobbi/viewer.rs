@@ -37,7 +37,16 @@ fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool)
     (close, download && one(ui, corner(frame.right_bottom(), egui::vec2(-1., -1.)), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
 }
 
-pub enum Action { None, Close, Save(PathBuf), Open, Go(Item) }
+pub enum Action {
+    None,
+    Close,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    Save(PathBuf),
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    SaveAs(String),
+    Open,
+    Go(Item),
+}
 
 fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
     image * (available.x / image.x).min(available.y / image.y)
@@ -158,8 +167,9 @@ impl Viewer {
                     if floating { ui.add_space(8.); }
                     if !floating {
                         if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
-                        if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { self.save_dialog(ctx); }
+                        if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(ctx); }
                     }
+                    #[cfg(any(target_os = "ios", target_os = "android"))]
                     if saves && let Some(path) = crate::pick::done(i18n::t("Save as")) { action = Action::Save(path); }
                     if (self.video || (cfg!(target_os = "android") && !self.avatar)) && ui.add_enabled(!self.opening, egui::Button::new(i18n::t(if cfg!(target_os = "android") { "Share" } else { "Open" })).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
@@ -193,16 +203,22 @@ impl Viewer {
                 if floating {
                     let (close, save) = overlay(ui, screen, saves);
                     if close { action = Action::Close; }
-                    if save { self.save_dialog(ctx); }
+                    if save { action = self.save_action(ctx); }
                 }
                 });
             });
         action
     }
 
-    fn save_dialog(&self, ctx: &egui::Context) {
-        let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
-        crate::pick::save_start(ctx, i18n::t("Save as"), &crate::pick::safe_name(name));
+    fn save_action(&self, _ctx: &egui::Context) -> Action {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        { Action::SaveAs(self.name.clone()) }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
+            crate::pick::save_start(_ctx, i18n::t("Save as"), &crate::pick::safe_name(name));
+            Action::None
+        }
     }
 
     /// The picture with zoom, pan and the drag that steps or closes.
