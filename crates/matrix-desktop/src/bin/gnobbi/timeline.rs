@@ -920,9 +920,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     } else if media.kind == MediaKind::File {
                         // The card below draws it.
                     } else {
+                        let media_width = max - margin.sum().x;
                         match pictures.get(id) {
                             Some(tex) => {
-                                let size = crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), max, side);
+                                let size = crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side);
                                 let picture = ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
                                 crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(picture.rect));
                                 if video { crate::media_cards::video_badge(ui, picture.rect, e); }
@@ -935,7 +936,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             }
                             None if (media.dims.is_some() || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
-                                let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, max, side), t);
+                                let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, side), t);
                                 ui.painter().text(tile.rect.center(), egui::Align2::CENTER_CENTER, media.translated(|k| i18n::t(k).to_owned()), egui::FontId::proportional(12.), rgb(t.secondary));
                                 let rect = tile.rect;
                                 if crate::metrics::clickable(tile).clicked() {
