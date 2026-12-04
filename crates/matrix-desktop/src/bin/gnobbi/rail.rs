@@ -482,9 +482,17 @@ fn page(ctx: &egui::Context, name: &str, shown: bool, child: bool) -> (f32, f32,
     use crate::mobile::BackDrag;
     let id = egui::Id::new((name, "page"));
     let mut nav: crate::mobile::Nav = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
-    // A drawer without «‹» stays under the ones that return to it; only the one on top takes the gesture.
+    // The global edge gesture must not bypass an overlay or a child page.
     let above = if child { 0. } else { pages_open(ctx).0 };
-    let drag = if shown && above == 0. { crate::mobile::back_drag(ctx) } else { None };
+    let overlay_open = ctx.memory(|m| m.top_modal_layer().is_some()) || egui::Popup::is_any_open(ctx);
+    let drag = if overlay_open {
+        crate::mobile::cancel_back_drag(ctx);
+        None
+    } else if shown && above == 0. {
+        crate::mobile::back_drag(ctx)
+    } else {
+        None
+    };
     let swiped = drag == Some(BackDrag::Released(true));
     let hidden = !shown || swiped;
     nav.step(true, hidden, match drag { Some(BackDrag::Moving(p)) => Some(p), _ => None }, std::time::Instant::now(), crate::mobile::reduce_motion());
@@ -530,15 +538,15 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
     let clip = flip(clip);
     let mut closed = false;
     let mut back = back;
-    // Under the page that returns to it: the same layer all along (a new layer would fade in again and lose a frame), only raised when it is the top one.
-    let under = above > 0.;
+    // A drawer keeps its layer when it becomes the page under a child, even across a resize.
+    let order = if back.is_some() { egui::Order::Foreground } else { egui::Order::Middle };
     // The rest of the window is dimmed: a click there closes the drawer and reaches nothing else. The rail stays usable.
-    egui::Area::new(egui::Id::new((name, "scrim"))).order(egui::Order::Middle).fixed_pos(clip.min).show(ctx, |ui| {
+    let scrim = egui::Area::new(egui::Id::new((name, "scrim"))).order(egui::Order::Middle).fixed_pos(clip.min).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(clip.size(), Sense::click());
         ui.painter().rect_filled(r, 0., egui::Color32::from_black_alpha(if phone { 0 } else { (open * 102.) as u8 }));
         closed |= resp.clicked();
     });
-    let page = egui::Area::new(egui::Id::new(name)).order(egui::Order::Foreground).fade_in(!phone).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+    let page = egui::Area::new(egui::Id::new(name)).order(order).fade_in(!phone).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(clip);
         ui.set_min_size(rect.size());
         ui.interact(rect, egui::Id::new((name, "back")), Sense::click());
@@ -575,9 +583,9 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
             crate::dir::scope(ui, |ui| body(ui, body_rect));
         }
     });
-    // Only while it moves: a layer that asks for the top every frame would stay over every popup and Modal opened later.
-    if !under && open < 1. {
-        ctx.move_to_top(page.response.layer_id);
+    // Pressing outside can raise the scrim; keep its own drawer above it.
+    if order == egui::Order::Middle {
+        ctx.set_sublayer(scrim.response.layer_id, page.response.layer_id);
     }
     // The swipe is the «‹» where there is one, else the X.
     if swiped {
@@ -881,19 +889,61 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
     }
 
-    /// What a drawer holds open or opens over itself (a menu, a Modal) is drawn after it, and the page on top after the one under, in every frame.
+    fn assert_painted_after(shapes: &[egui::epaint::ClippedShape], lower: &str, upper: &str) {
+        fn has(s: &egui::Shape, clip: egui::Rect, text: &str) -> bool {
+            match s {
+                egui::Shape::Text(t) => t.galley.text() == text && clip.intersects(t.visual_bounding_rect()),
+                egui::Shape::Vec(v) => v.iter().any(|s| has(s, clip, text)),
+                _ => false,
+            }
+        }
+        let at = |text| shapes.iter().position(|c| has(&c.shape, c.clip_rect, text));
+        let (below, above) = (at(lower), at(upper));
+        assert!(below.zip(above).is_some_and(|(b, a)| b < a), "{upper} ({above:?}) must be painted after {lower} ({below:?})");
+    }
+
     #[test]
-    fn popup_and_modal_over_a_resting_drawer_are_drawn_after_it() {
-        fn at(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<usize> {
-            fn has(s: &egui::Shape, text: &str) -> bool {
-                match s {
-                    egui::Shape::Text(t) => t.galley.text() == text,
-                    egui::Shape::Vec(v) => v.iter().any(|s| has(s, text)),
-                    _ => false,
+    fn child_page_stays_above_settings_when_resizing_to_one_column() {
+        crate::mobile::FORCE_TOUCH.set(false);
+        for widths in [&[1280., 436.][..], &[436., 1280., 436.]] {
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let t = matrix_desktop::DARK;
+            let mut frame = 0;
+            for &width in widths {
+                for pass in 0..30 {
+                    frame += 1;
+                    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 900.))), time: Some(frame as f64 * 0.016), ..Default::default() };
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        let c = ui.ctx();
+                        let compact = crate::layout::compact(c);
+                        assert_eq!(compact, width == 436.);
+                        let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(if compact { 0. } else { 72. }, 900.)));
+                        let mut back = false;
+                        drawer_back(c, panel, "top-page", "Top", true, &t, Some(&mut back), |ui, _| { ui.label("TOP"); });
+                        drawer(c, panel, "under-page", "Under", compact, &t, |ui, rect| {
+                            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "UNDER", FontId::proportional(17.), rgb(t.text));
+                        });
+                    });
+                    out.textures_delta.clear();
+                    if width == 436. {
+                        let (under, top) = ctx.memory(|m| {
+                            let at = |name| m.layer_ids().position(|layer| layer.id == egui::Id::unique(name) && m.areas().visible_last_frame(&layer));
+                            (at("under-page"), at("top-page"))
+                        });
+                        assert!(under.zip(top).is_some_and(|(u, t)| u < t), "{widths:?}, frame {frame}: {under:?} {top:?}");
+                        // A brand new Area may reserve its first pass for sizing.
+                        if pass > 0 {
+                            assert_painted_after(&out.shapes, "UNDER", "TOP");
+                        }
+                    }
                 }
             }
-            shapes.iter().position(|c| has(&c.shape, text))
         }
+    }
+
+    #[test]
+    fn popup_and_modal_over_a_resting_drawer_are_drawn_after_it() {
         for (width, touch) in [(1280., false), (436., true)] {
             crate::mobile::FORCE_TOUCH.set(touch);
             let ctx = crate::icons::test_context();
@@ -901,32 +951,56 @@ mod tests {
             let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(if touch { 0. } else { 72. }, 900.)));
             let t = matrix_desktop::DARK;
             for frame in 1..=60 {
-                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 900.))), time: Some(frame as f64 * 0.016), ..Default::default() };
+                let mut events = vec![];
+                if let Some((x, press)) = match (touch, frame) {
+                    (false, 15) => Some((1000., Some(true))),
+                    (false, 16) => Some((1000., Some(false))),
+                    (true, 40) => Some((5., Some(true))),
+                    (true, 41..=48) => Some((105., None)),
+                    (true, 49) => Some((105., Some(false))),
+                    _ => None,
+                } {
+                    let pos = egui::pos2(x, 450.);
+                    events.push(egui::Event::PointerMoved(pos));
+                    if let Some(pressed) = press {
+                        events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+                    }
+                }
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 900.))), time: Some(frame as f64 * 0.032), events, ..Default::default() };
                 let mut back = false;
                 let mut out = ctx.run_ui(raw, |ui| {
-                    let c = ui.ctx().clone();
-                    // Both pages appear in this very frame on a phone: the one on top is drawn after the one under.
-                    drawer_back(&c, panel, "top-page", "Top", touch, &t, Some(&mut back), |ui, _| { ui.label("TOP"); });
-                    drawer(&c, panel, "under-page", "Under", true, &t, |ui, _| {
-                        let r = ui.label("UNDER");
-                        if frame > 30 {
-                            egui::Popup::menu(&r).open(true).show(|ui| ui.label("POPUP"));
+                    let c = ui.ctx();
+                    let body = |ui: &mut egui::Ui, _: egui::Rect| {
+                        let anchor = ui.label("TOP");
+                        if (20..30).contains(&frame) {
+                            egui::Popup::menu(&anchor).open(true).show(|ui| ui.label("POPUP"));
                         }
-                    });
-                    if frame > 30 {
-                        egui::Modal::new(egui::Id::new("m")).show(&c, |ui| ui.label("MODAL"));
+                    };
+                    if touch {
+                        drawer_back(c, panel, "top-page", "Top", true, &t, Some(&mut back), body);
+                        drawer(c, panel, "under-page", "Under", true, &t, |_, _| {});
+                    } else {
+                        drawer(c, panel, "top-page", "Top", true, &t, body);
+                    }
+                    if frame >= 30 {
+                        egui::Modal::new(egui::Id::unique("rail-test-modal")).show(c, |ui| ui.label("MODAL"));
                     }
                 });
                 out.textures_delta.clear();
-                let (under, top) = (at(&out.shapes, "UNDER"), at(&out.shapes, "TOP"));
-                if touch && frame > 1 {
-                    assert!(top > under, "{width}: page on top after the one under, frame {frame}: {top:?} {under:?}");
+                if !touch && frame == 15 {
+                    assert_eq!(ctx.layer_id_at(egui::pos2(150., 450.)).map(|layer| layer.id), Some(egui::Id::unique("top-page")), "pressing outside must not put the scrim over the drawer");
                 }
-                if frame > 31 {
-                    let (popup, modal) = (at(&out.shapes, "POPUP"), at(&out.shapes, "MODAL"));
-                    assert!(popup > under, "{width}: popup after the drawer, frame {frame}: {popup:?} {under:?}");
-                    assert!(modal > under, "{width}: modal after the drawer, frame {frame}: {modal:?} {under:?}");
+                if touch && frame >= 40 {
+                    let nav: crate::mobile::Nav = ctx.data(|d| d.get_temp(egui::Id::unique(("top-page", "page")))).unwrap();
+                    assert_eq!(nav.progress, 0., "the modal must block the back swipe, frame {frame}");
                 }
+                if (21..30).contains(&frame) {
+                    assert_painted_after(&out.shapes, "TOP", "POPUP");
+                }
+                if frame >= 31 {
+                    assert_painted_after(&out.shapes, "TOP", "MODAL");
+                }
+                assert!(!back);
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);
