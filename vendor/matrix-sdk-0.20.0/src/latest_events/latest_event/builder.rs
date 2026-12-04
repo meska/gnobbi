@@ -24,7 +24,7 @@ use matrix_sdk_base::{
     store::SerializableEventContent,
 };
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, TransactionId, UserId,
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, TransactionId, UserId,
     events::{
         AnyMessageLikeEventContent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
         relation::Replacement,
@@ -34,7 +34,9 @@ use ruma::{
             power_levels::RoomPowerLevels,
             redaction::RoomRedactionEventContent,
         },
+        TimelineEventType,
     },
+    serde::Raw,
 };
 use tracing::{debug, error};
 
@@ -45,6 +47,28 @@ use crate::{
     room::Invite,
     send_queue::RoomSendQueueUpdate,
 };
+
+// A beacon's sender must own its state key. A readable start must still be live.
+fn beacon_start_owner(raw: &Raw<AnySyncTimelineEvent>, redacted: bool) -> Option<OwnedUserId> {
+    if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
+        return None;
+    }
+    let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(start)) = raw.deserialize().ok()?
+    else {
+        return None;
+    };
+    match start {
+        SyncStateEvent::Original(start)
+            if !redacted && start.content.live && start.sender == start.state_key =>
+        {
+            Some(start.sender)
+        }
+        SyncStateEvent::Redacted(start) if redacted && start.sender == start.state_key => {
+            Some(start.sender)
+        }
+        _ => None,
+    }
+}
 
 /// The maximum number of stored chunks [`Builder::new_remote`] reads, past the
 /// in-memory ones, to find a candidate.
@@ -79,9 +103,9 @@ impl Builder {
             .await;
             if let Some(LatestEventValue::Remote(ref event)) = candidate
                 && let Some(stop) = event.event_id()
-                && let Some(start) = RoomEventCache::beacon_start_for_stop(event.raw())
-                && let Ok(Some(start)) = room_event_cache.find_event(&start).await
-                && start.raw().deserialize().is_ok_and(|event| event.is_redacted())
+                && let Some((start_id, owner)) = RoomEventCache::beacon_start_for_stop(event.raw())
+                && let Ok(Some(start)) = room_event_cache.find_event(&start_id).await
+                && beacon_start_owner(start.raw(), true).as_ref() == Some(&owner)
             {
                 stops_with_redacted_start.insert(stop.to_owned());
                 continue;
@@ -112,19 +136,22 @@ impl Builder {
 
         // Track the most recent edit for each event.
         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
-        let mut starts_with_redacted_stop = HashSet::new();
+        let mut starts_with_redacted_stop: HashMap<_, HashSet<_>> = HashMap::new();
 
         let outcome = room_event_cache
             .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
                 // At least one event lives in-memory: we consider the room is not empty.
                 room_has_been_emptied = false;
 
-                if let Some(start) = RoomEventCache::redacted_beacon_start(event.raw()) {
-                    starts_with_redacted_stop.insert(start);
+                if let Some((start, owner)) = RoomEventCache::redacted_beacon_start(event.raw()) {
+                    starts_with_redacted_stop.entry(start).or_default().insert(owner);
                 }
                 let event_id = event.event_id();
                 if event_id.is_some_and(|id| {
-                    starts_with_redacted_stop.contains(id) || stops_with_redacted_start.contains(id)
+                    stops_with_redacted_start.contains(id)
+                        || starts_with_redacted_stop.get(id).is_some_and(|owners| {
+                            beacon_start_owner(event.raw(), false).is_some_and(|owner| owners.contains(&owner))
+                        })
                 }) {
                     current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
                     return None;
@@ -931,7 +958,49 @@ mod filter_tests {
         owned_event_id, owned_user_id, user_id,
     };
 
-    use super::{ControlFlow, FilterContinue, filter_timeline_event};
+    use super::{ControlFlow, FilterContinue, beacon_start_owner, filter_timeline_event};
+
+    #[test]
+    fn beacon_pair_requires_a_live_start_with_matching_identity() {
+        let owner = user_id!("@alice:example.org");
+        let other = user_id!("@bob:example.org");
+        for (sender, state_key, live, expected) in [
+            (owner, owner, true, Some(owner)),
+            (other, other, true, Some(other)),
+            (owner, other, true, None),
+            (other, owner, true, None),
+            (owner, owner, false, None),
+        ] {
+            let event = ruma::serde::Raw::new(&serde_json::json!({
+                "type": "org.matrix.msc3672.beacon_info",
+                "sender": sender,
+                "state_key": state_key,
+                "event_id": "$start",
+                "origin_server_ts": 42,
+                "content": {
+                    "live": live,
+                    "timeout": 900_000,
+                    "org.matrix.msc3488.ts": 42,
+                    "org.matrix.msc3488.asset": {"type": "m.self"}
+                }
+            }))
+            .unwrap()
+            .cast_unchecked();
+            assert_eq!(beacon_start_owner(&event, false).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn beacon_pair_does_not_treat_messages_as_starts() {
+        let owner = user_id!("@alice:example.org");
+        let factory = EventFactory::new().sender(owner);
+        let text = factory.text_msg("keep me").into_event();
+        let redacted_text = factory
+            .redacted(owner, ruma::events::room::message::RedactedRoomMessageEventContent::new())
+            .into_event();
+        assert_eq!(beacon_start_owner(text.raw(), false), None);
+        assert_eq!(beacon_start_owner(redacted_text.raw(), true), None);
+    }
 
     macro_rules! assert_latest_event_content {
         ( event | $event_factory:ident | $event_builder:block

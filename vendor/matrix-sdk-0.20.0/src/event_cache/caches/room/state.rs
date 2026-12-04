@@ -826,7 +826,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             //   under the hood.
             // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
             //   case.
-            let redacted_event = if let Some(start) = RoomEventCache::beacon_start_for_stop(target_event_raw)
+            let redacted_event = if let Some((start, _)) = RoomEventCache::beacon_start_for_stop(target_event_raw)
                 && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
                 && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
             {

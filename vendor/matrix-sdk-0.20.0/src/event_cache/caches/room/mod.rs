@@ -56,7 +56,7 @@ use super::{
 };
 use crate::room::WeakRoom;
 
-// Cache-only link; redaction must not keep the original beacon content.
+// Retain the link, not the original beacon content. Read it only as an untrusted hint.
 const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
 
 /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
@@ -207,7 +207,9 @@ impl RoomEventCache {
     }
 
     /// The start a live-location stop replaced, if the server provided the state link.
-    pub(crate) fn beacon_start_for_stop(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+    pub(crate) fn beacon_start_for_stop(
+        raw: &Raw<AnySyncTimelineEvent>,
+    ) -> Option<(OwnedEventId, OwnedUserId)> {
         if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
             return None;
         }
@@ -224,17 +226,24 @@ impl RoomEventCache {
         {
             return None;
         }
-        stop.unsigned.replaces_state
+        Some((stop.unsigned.replaces_state?, stop.sender))
     }
 
-    /// The start linked to a redacted stop, retained when applying the redaction locally.
-    pub(crate) fn redacted_beacon_start(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+    /// An untrusted hint to a start linked to a redacted stop.
+    pub(crate) fn redacted_beacon_start(
+        raw: &Raw<AnySyncTimelineEvent>,
+    ) -> Option<(OwnedEventId, OwnedUserId)> {
         if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
             return None;
         }
         let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
-        unsigned.get("redacted_because")?;
-        serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()
+        let start = serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()?;
+        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(stop))) =
+            raw.deserialize().ok()?
+        else {
+            return None;
+        };
+        (stop.sender == stop.state_key).then_some((start, stop.sender))
     }
 
     /// Try to find an event by ID in this room.

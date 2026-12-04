@@ -24,13 +24,13 @@ async fn rp_setup(config: &serde_json::Value, name: &str, account: u64) -> (Stri
 async fn rp_preview(sync: &mut crate::room_sync::RoomSync, room: &str, action: impl std::future::Future<Output = ()>, until: impl Fn(&Option<String>) -> bool, last: &mut Option<String>) {
     use crate::RoomListDiff;
     let mut batch = sync.sliding_round_after(action).await.unwrap();
-    for _ in 0..5 {
+    for round in 0..5 {
         for change in batch {
             if let RoomListDiff::Upsert(r) = change && r.scope.room_id.as_str() == room {
                 *last = r.info.preview.clone();
             }
         }
-        if until(last) { return; }
+        if until(last) || round == 4 { return; }
         batch = sync.sliding_round().await.unwrap();
     }
 }

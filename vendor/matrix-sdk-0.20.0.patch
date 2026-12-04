@@ -7,13 +7,13 @@ diff -ruN a/src/authentication/matrix/login_builder.rs b/src/authentication/matr
  use crate::utils::local_server::LocalServerBuilder;
 -use crate::{Result, config::RequestConfig};
 +use crate::Result;
- 
+
  /// The login method.
  ///
 @@ -186,8 +186,8 @@
              refresh_token: self.request_refresh_token,
          });
- 
+
 -        let response =
 -            client.send(request).with_request_config(RequestConfig::short_retry()).await?;
 +        // Gnobbi: the client's own request config applies (upstream forced short_retry, which waits out a 429 Retry-After).
@@ -49,7 +49,7 @@ diff -ruN a/src/config/request.rs b/src/config/request.rs
 @@ -71,6 +79,9 @@
              .maybe_field("max_retry_time", retry_timeout)
              .maybe_field("max_concurrent_requests", max_concurrent_requests);
- 
+
 +        #[cfg(not(target_family = "wasm"))]
 +        res.maybe_field("max_response_size", max_response_size);
 +
@@ -69,7 +69,7 @@ diff -ruN a/src/config/request.rs b/src/config/request.rs
              max_concurrent_requests: Default::default(),
 @@ -98,6 +113,30 @@
  }
- 
+
  impl RequestConfig {
 +    /// Limit the received response body in bytes, before parsing or decryption.
 +    ///
@@ -104,7 +104,7 @@ diff -ruN a/src/encryption/mod.rs b/src/encryption/mod.rs
 @@ -638,6 +638,21 @@
          self.base_client().olm_machine().await
      }
- 
+
 +    /// Gnobbi: decrypts one room event with the stored Olm machine; no `Room` (so no state store) needed.
 +    /// `None` when there is no machine or the session key is not in the crypto store.
 +    pub async fn decrypt_room_event_raw(
@@ -144,7 +144,7 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
 --- a/src/event_cache/caches/thread/mod.rs	2006-07-24 01:21:28.000000000 +0000
 +++ b/src/event_cache/caches/thread/mod.rs	2026-12-01 15:44:28.000000000 +0000
 @@ -84,6 +84,10 @@
- 
+
      /// Update sender for this thread.
      update_sender: ThreadEventCacheUpdateSender,
 +
@@ -152,7 +152,7 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
 +    /// across the gaps instead of stopping at the first one (see `set_read_through_gaps`).
 +    read_through_gaps: std::sync::atomic::AtomicBool,
  }
- 
+
  impl fmt::Debug for ThreadEventCache {
 @@ -146,6 +150,7 @@
                  pagination_batch_token_notifier: Notify::new(),
@@ -161,11 +161,11 @@ diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread
 +                read_through_gaps: std::sync::atomic::AtomicBool::new(false),
              }),
          };
- 
+
 @@ -233,6 +238,13 @@
          Ok((events, subscriber))
      }
- 
+
 +    /// Gnobbi: while `on`, back-pagination reads the saved chunks across the gaps (no network),
 +    /// so a thread whose live events each left a gap shows what the store holds when the
 +    /// server cannot be reached. The holes stay marked as gaps in memory.
@@ -182,7 +182,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 @@ -101,9 +101,14 @@
      async fn load_more_events_backwards(&self) -> Result<LoadMoreEventsBackwardsOutcome> {
          let mut state = self.cache.state.write().await?;
- 
+
 +        // Gnobbi: with `read_through_gaps` (offline), saved chunks are read across the gaps.
 +        let read_through = self.cache.read_through_gaps.load(std::sync::atomic::Ordering::Relaxed);
 +
@@ -193,18 +193,18 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +            && let Some(prev_token) = state.thread_linked_chunk().rgap().map(|gap| gap.token)
 +        {
              trace!(%prev_token, "thread chunk has at least a gap");
- 
+
              return Ok(LoadMoreEventsBackwardsOutcome::Gap {
 @@ -112,141 +117,125 @@
              });
          }
- 
+
 -        let prev_first_chunk = state.thread_linked_chunk().first_chunk();
 +        // Events of the chunks read so far in this call, oldest first (only used with `read_through`).
 +        let mut collected: Vec<Event> = Vec::new();
 +        let mut timeline_event_diffs = Vec::new();
 +        let reached_start;
- 
+
 -        // If we are here, it means all gaps have been resolved (see the `if`
 -        // block above). So the first chunk is not a gap, we can load its
 -        // previous chunk.
@@ -220,7 +220,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 -            }
 +        loop {
 +            let prev_first_chunk = state.thread_linked_chunk().first_chunk();
- 
+
 -            Ok(None) => {
 -                // No previous chunk in the store.
 -                //
@@ -244,7 +244,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                    reached_start = false;
 +                    break;
 +                }
- 
+
 -                    return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
 +                Ok(None) => {
 +                    if let Some((_pos, first_event)) = state.thread_linked_chunk().events().next()
@@ -261,7 +261,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
 +                    });
                  }
- 
+
 -                // Otherwise, start back-pagination from the end of the thread.
 -                return Ok(LoadMoreEventsBackwardsOutcome::Gap {
 -                    prev_token: None,
@@ -275,7 +275,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                        .store
 +                        .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
 +                        .await?;
- 
+
 -            Err(err) => {
 -                error!("error when loading the previous chunk of a linked chunk: {err}");
 +                    return Err(err.into());
@@ -289,7 +289,7 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
 +            {
 +                error!("error when inserting the previous chunk into its linked chunk: {err}");
- 
+
 -                // Clear storage for this room.
                  state
                      .store
@@ -299,14 +299,14 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                        vec![Update::Clear],
 +                    )
                      .await?;
- 
+
 -                // Return the error.
                  return Err(err.into());
              }
 -        };
 -
 -        let chunk_content = new_first_chunk.content.clone();
- 
+
 -        // We've reached the start on disk, if and only if, there was no chunk
 -        // prior to the one we just loaded.
 -        //
@@ -325,13 +325,13 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                    // Gnobbi: offline, the gap cannot be resolved: read the chunk before it.
 +                    trace!("reloaded chunk from disk (gap), reading through");
 +                }
- 
+
 -        if let Err(err) = state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
 -        {
 -            error!("error when inserting the previous chunk into its linked chunk: {err}");
 +                ChunkContent::Gap(gap) => {
 +                    trace!("reloaded chunk from disk (gap)");
- 
+
 -            // Clear storage for this thread.
 -            state
 -                .store
@@ -349,18 +349,18 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
 +                    });
 +                }
- 
+
 -        // ⚠️ Let's not propagate the updates to the store! We already have
 -        // these data in the store! Let's drain them.
 -        let _ = state.thread_linked_chunk_mut().store_updates().take();
 +                ChunkContent::Items(mut events) => {
 +                    trace!(?chunk_reached_start, "reloaded chunk from disk ({} items)", events.len());
- 
+
 -        // However, we want to get updates as `VectorDiff`s.
 -        let timeline_event_diffs = state.thread_linked_chunk_mut().updates_as_vector_diffs();
 +                    events.append(&mut collected);
 +                    collected = events;
- 
+
 -        Ok(match chunk_content {
 -            ChunkContent::Gap(gap) => {
 -                trace!("reloaded chunk from disk (gap)");
@@ -375,12 +375,12 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
                  }
              }
 +        }
- 
+
 -            ChunkContent::Items(events) => {
 -                trace!(?reached_start, "reloaded chunk from disk ({} items)", events.len());
 +        // Post-processing and diffs as upstream 0.20 does for one chunk, once for all chunks read.
 +        state.post_process_upserted_events(empty(), None).await?;
- 
+
 -                // Run the post-processing: no event, no receipt event, but a
 -                // new event might be acknowledged by a pending receipt, in that
 -                // case, we want to recompute the read receipts!
@@ -424,18 +424,18 @@ diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches
 +                Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
 +            );
 +        }
- 
+
 -                LoadMoreEventsBackwardsOutcome::Events { events, reached_start }
 -            }
 -        })
 +        Ok(LoadMoreEventsBackwardsOutcome::Events { events: collected, reached_start })
      }
- 
+
      async fn mark_has_waited_for_initial_prev_token(&self) -> Result<()> {
 @@ -427,6 +416,22 @@
              );
          }
- 
+
 +        // Gnobbi: upstream refreshes the thread summary only on sync, so a thread
 +        // filled by back-pagination kept the count of its first sync batch (1 of
 +        // 50). Recompute it and tell the thread and the room (root item) caches.
@@ -486,12 +486,12 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
 @@ -85,7 +85,7 @@
              debug!(num_attempt, "Sending request");
              let before = ruma::time::Instant::now();
- 
+
 -            let response = execute_request(http_client, request, timeout, send_progress).await?;
 +            let response = execute_request(http_client, request, config, send_progress).await?;
- 
+
              let request_duration = ruma::time::Instant::now().saturating_duration_since(before);
- 
+
 @@ -152,7 +152,7 @@
                  let response = send_request_inner(
                      &self.inner,
@@ -513,12 +513,12 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
 @@ -316,12 +316,48 @@
              reqwest::Request::try_from(request)?
          };
- 
+
 -        *request.timeout_mut() = timeout;
 +        *request.timeout_mut() = config.timeout;
          request
      };
- 
+
      let response = client.execute(request).await?;
 -    Ok(response_to_http_response(response).await?)
 +    match config.max_response_size {
@@ -559,7 +559,7 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
 +
 +    Ok(http_builder.body(Bytes::from(body)).expect("Can't construct a response using the given body"))
  }
- 
+
  struct BytesChunks {
 diff -ruN a/src/media.rs b/src/media.rs
 --- a/src/media.rs	2006-07-24 01:21:28.000000000 +0000
@@ -567,7 +567,7 @@ diff -ruN a/src/media.rs b/src/media.rs
 @@ -51,6 +51,11 @@
      client::futures::SendMediaUploadRequest, config::RequestConfig,
  };
- 
+
 +/// A preview the server cannot build (404 page -> 502) must fail fast, not be retried with backoff.
 +fn preview_request_config() -> RequestConfig {
 +    RequestConfig::new().retry_limit(1).timeout(Duration::from_secs(15))
@@ -579,7 +579,7 @@ diff -ruN a/src/media.rs b/src/media.rs
 @@ -682,7 +687,7 @@
                  authenticated_media::get_media_preview::v1::Request::new(url.to_owned());
              request.ts = ts;
- 
+
 -            Ok(self.client.send(request).await?.data)
 +            Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
          } else {
@@ -588,7 +588,7 @@ diff -ruN a/src/media.rs b/src/media.rs
 @@ -693,7 +698,7 @@
                  let mut request = media::get_media_preview::v3::Request::new(url.to_owned());
                  request.ts = ts;
- 
+
 -                Ok(self.client.send(request).await?.data)
 +                Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
              }
@@ -600,7 +600,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 @@ -433,27 +433,11 @@
          let request = leave_room::v3::Request::new(self.inner.room_id().to_owned());
          let response = self.client.send(request).await;
- 
+
 -        // The server can return with an error that is acceptable to ignore.
 -        // Let's find which one.
 +        // Gnobbi: a refused leave (Forbidden) is returned to the caller. Upstream treats it as
@@ -627,7 +627,7 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 +            error!(?error, should_forget, "Failed to leave the room");
 +            return (Err(error.into()), self);
          }
- 
+
          if let Err(e) = self.client.base_client().room_left(self.room_id()).await {
 diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
 --- a/src/event_cache/caches/room/mod.rs
@@ -644,24 +644,24 @@ diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod
      serde::Raw,
  };
  use tokio::sync::{Notify, mpsc};
-@@ -52,6 +55,9 @@
-     subscriber::{AutoShrinkMessage, Subscriber},
+@@ -53,6 +56,9 @@
  };
  use crate::room::WeakRoom;
-+
-+// Cache-only link; redaction must not keep the original beacon content.
-+const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
 
++// Retain the link, not the original beacon content. Read it only as an untrusted hint.
++const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
++
  /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
  #[derive(Debug)]
-@@ -198,6 +204,37 @@
-             .await?
-             .rfind_map_event_until_gap_by(max_stored_chunks, predicate)
+ pub(crate) enum RFindMapOutcome<O> {
+@@ -200,6 +206,46 @@
              .await
-+    }
-+
+     }
+
 +    /// The start a live-location stop replaced, if the server provided the state link.
-+    pub(crate) fn beacon_start_for_stop(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
++    pub(crate) fn beacon_start_for_stop(
++        raw: &Raw<AnySyncTimelineEvent>,
++    ) -> Option<(OwnedEventId, OwnedUserId)> {
 +        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
 +            return None;
 +        }
@@ -678,20 +678,29 @@ diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod
 +        {
 +            return None;
 +        }
-+        stop.unsigned.replaces_state
++        Some((stop.unsigned.replaces_state?, stop.sender))
 +    }
 +
-+    /// The start linked to a redacted stop, retained when applying the redaction locally.
-+    pub(crate) fn redacted_beacon_start(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
++    /// An untrusted hint to a start linked to a redacted stop.
++    pub(crate) fn redacted_beacon_start(
++        raw: &Raw<AnySyncTimelineEvent>,
++    ) -> Option<(OwnedEventId, OwnedUserId)> {
 +        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
 +            return None;
 +        }
 +        let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
-+        unsigned.get("redacted_because")?;
-+        serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()
-     }
-
++        let start = serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()?;
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(stop))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        (stop.sender == stop.state_key).then_some((start, stop.sender))
++    }
++
      /// Try to find an event by ID in this room.
+     ///
+     /// It starts by looking into loaded events before looking inside the
 diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
 --- a/src/event_cache/caches/room/state.rs
 +++ b/src/event_cache/caches/room/state.rs
@@ -709,7 +718,7 @@ diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/s
              //   under the hood.
              // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
              //   case.
-+            let redacted_event = if let Some(start) = RoomEventCache::beacon_start_for_stop(target_event_raw)
++            let redacted_event = if let Some((start, _)) = RoomEventCache::beacon_start_for_stop(target_event_raw)
 +                && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
 +                && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
 +            {
@@ -733,7 +742,55 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
      iter::once,
      ops::{ControlFlow, Deref},
  };
-@@ -65,6 +65,39 @@
+@@ -24,7 +24,7 @@
+     store::SerializableEventContent,
+ };
+ use ruma::{
+-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, TransactionId, UserId,
++    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, TransactionId, UserId,
+     events::{
+         AnyMessageLikeEventContent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
+         relation::Replacement,
+@@ -34,7 +34,9 @@
+             power_levels::RoomPowerLevels,
+             redaction::RoomRedactionEventContent,
+         },
++        TimelineEventType,
+     },
++    serde::Raw,
+ };
+ use tracing::{debug, error};
+
+@@ -46,6 +48,28 @@
+     send_queue::RoomSendQueueUpdate,
+ };
+
++// A beacon's sender must own its state key. A readable start must still be live.
++fn beacon_start_owner(raw: &Raw<AnySyncTimelineEvent>, redacted: bool) -> Option<OwnedUserId> {
++    if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++        return None;
++    }
++    let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(start)) = raw.deserialize().ok()?
++    else {
++        return None;
++    };
++    match start {
++        SyncStateEvent::Original(start)
++            if !redacted && start.content.live && start.sender == start.state_key =>
++        {
++            Some(start.sender)
++        }
++        SyncStateEvent::Redacted(start) if redacted && start.sender == start.state_key => {
++            Some(start.sender)
++        }
++        _ => None,
++    }
++}
++
+ /// The maximum number of stored chunks [`Builder::new_remote`] reads, past the
+ /// in-memory ones, to find a candidate.
+ pub(super) const MAX_STORED_CHUNKS_TO_SCAN: usize = 10;
+@@ -65,6 +89,39 @@
          power_levels: Option<&RoomPowerLevels>,
          max_stored_chunks: usize,
      ) -> (Option<LatestEventValue>, NeedMoreEvents) {
@@ -751,9 +808,9 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 +            .await;
 +            if let Some(LatestEventValue::Remote(ref event)) = candidate
 +                && let Some(stop) = event.event_id()
-+                && let Some(start) = RoomEventCache::beacon_start_for_stop(event.raw())
-+                && let Ok(Some(start)) = room_event_cache.find_event(&start).await
-+                && start.raw().deserialize().is_ok_and(|event| event.is_redacted())
++                && let Some((start_id, owner)) = RoomEventCache::beacon_start_for_stop(event.raw())
++                && let Ok(Some(start)) = room_event_cache.find_event(&start_id).await
++                && beacon_start_owner(start.raw(), true).as_ref() == Some(&owner)
 +            {
 +                stops_with_redacted_start.insert(stop.to_owned());
 +                continue;
@@ -773,11 +830,11 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
          // If we are computing a value from the Event Cache, it's because we
          // have received an update from the Event Cache. This update falls in
          // two categories: either an event has been added or updated, or the
-@@ -79,24 +112,34 @@
+@@ -79,24 +136,37 @@
 
          // Track the most recent edit for each event.
          let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
-+        let mut starts_with_redacted_stop = HashSet::new();
++        let mut starts_with_redacted_stop: HashMap<_, HashSet<_>> = HashMap::new();
 
          let outcome = room_event_cache
              .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
@@ -790,12 +847,15 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 -                    own_user_id,
 -                    power_levels,
 -                ) {
-+                if let Some(start) = RoomEventCache::redacted_beacon_start(event.raw()) {
-+                    starts_with_redacted_stop.insert(start);
++                if let Some((start, owner)) = RoomEventCache::redacted_beacon_start(event.raw()) {
++                    starts_with_redacted_stop.entry(start).or_default().insert(owner);
 +                }
 +                let event_id = event.event_id();
 +                if event_id.is_some_and(|id| {
-+                    starts_with_redacted_stop.contains(id) || stops_with_redacted_start.contains(id)
++                    stops_with_redacted_start.contains(id)
++                        || starts_with_redacted_stop.get(id).is_some_and(|owners| {
++                            beacon_start_owner(event.raw(), false).is_some_and(|owner| owners.contains(&owner))
++                        })
 +                }) {
 +                    current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
 +                    return None;
@@ -815,3 +875,54 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
 
                          if let Some(edited_event_id) = edited_event_id {
                              // This is an edit. Store it if we haven't seen an
+@@ -888,7 +958,49 @@
+         owned_event_id, owned_user_id, user_id,
+     };
+
+-    use super::{ControlFlow, FilterContinue, filter_timeline_event};
++    use super::{ControlFlow, FilterContinue, beacon_start_owner, filter_timeline_event};
++
++    #[test]
++    fn beacon_pair_requires_a_live_start_with_matching_identity() {
++        let owner = user_id!("@alice:example.org");
++        let other = user_id!("@bob:example.org");
++        for (sender, state_key, live, expected) in [
++            (owner, owner, true, Some(owner)),
++            (other, other, true, Some(other)),
++            (owner, other, true, None),
++            (other, owner, true, None),
++            (owner, owner, false, None),
++        ] {
++            let event = ruma::serde::Raw::new(&serde_json::json!({
++                "type": "org.matrix.msc3672.beacon_info",
++                "sender": sender,
++                "state_key": state_key,
++                "event_id": "$start",
++                "origin_server_ts": 42,
++                "content": {
++                    "live": live,
++                    "timeout": 900_000,
++                    "org.matrix.msc3488.ts": 42,
++                    "org.matrix.msc3488.asset": {"type": "m.self"}
++                }
++            }))
++            .unwrap()
++            .cast_unchecked();
++            assert_eq!(beacon_start_owner(&event, false).as_deref(), expected);
++        }
++    }
++
++    #[test]
++    fn beacon_pair_does_not_treat_messages_as_starts() {
++        let owner = user_id!("@alice:example.org");
++        let factory = EventFactory::new().sender(owner);
++        let text = factory.text_msg("keep me").into_event();
++        let redacted_text = factory
++            .redacted(owner, ruma::events::room::message::RedactedRoomMessageEventContent::new())
++            .into_event();
++        assert_eq!(beacon_start_owner(text.raw(), false), None);
++        assert_eq!(beacon_start_owner(redacted_text.raw(), true), None);
++    }
+
+     macro_rules! assert_latest_event_content {
+         ( event | $event_factory:ident | $event_builder:block
