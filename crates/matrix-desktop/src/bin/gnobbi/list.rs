@@ -316,15 +316,15 @@ impl Unified<'_> {
 }
 
 /// The shown account's row opens at once; another account's is handed to the app, which brings that account forward.
-fn choose(open: &mut Option<(usize, matrix_domain::RoomScope)>, shown: &mut Sidebar, slot: usize, scope: matrix_domain::RoomScope) {
+fn choose(open: &mut Option<(usize, matrix_domain::RoomScope)>, shown: &mut crate::session::Session, slot: usize, scope: matrix_domain::RoomScope) {
     if slot > 0 {
         *open = Some((slot - 1, scope));
-    } else if !shown.select(&scope) {
-        shown.select_outside_view(&scope);
+    } else {
+        shown.open_room(&scope);
     }
 }
 
-/// Header with the search field, then the rows. Selection goes through `Sidebar::select`; true when a room was chosen, the open one too.
+/// Header with the search field, then the rows. True when a room was chosen, the open one too.
 pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat: &mut bool, t: &DesignTokens, mut unified: Option<Unified>) -> bool {
     let (title, _, _) = session.sidebar.list_header();
     let in_space = session.sidebar.active_space().is_some();
@@ -348,44 +348,43 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             }));
         });
     });
-    let sidebar = &mut session.sidebar;
-    let query = &mut session.query;
-    let focus = &mut session.focus_search;
     let mut chosen = false;
     ui.add_space(8.);
     ui.horizontal(|ui| {
         ui.add_space(12.);
         let w = ui.available_width() - 12.;
-        let r = crate::metrics::search(ui, [w, crate::metrics::button()], query, i18n::t("Search conversations"));
-        if std::mem::take(focus) {
+        let r = crate::metrics::search(ui, [w, crate::metrics::button()], &mut session.query, i18n::t("Search conversations"));
+        if std::mem::take(&mut session.focus_search) {
             r.request_focus();
         }
         if r.changed() {
-            sidebar.set_query(query);
+            session.sidebar.set_query(&session.query);
         }
         // Enter opens the first match, Escape clears the search: the keyboard way to change room.
         if r.has_focus() {
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(Unified { parked, cache, open }) = unified.as_mut() {
-                    let first = cache.rows(Unified::sidebars((&*sidebar, &session.user), parked), sidebar.unread_view(), query).first().copied();
+                    let sidebar = &session.sidebar;
+                    let first = cache.rows(Unified::sidebars((sidebar, &session.user), parked), sidebar.unread_view(), &session.query).first().copied();
                     if let Some((slot, i)) = first {
                         let scope = if slot == 0 { sidebar.rooms()[i].scope.clone() } else { parked[slot - 1].session.sidebar.rooms()[i].scope.clone() };
-                        choose(open, sidebar, slot, scope);
+                        choose(open, session, slot, scope);
                         chosen = true;
                     }
-                } else if let Some(&first) = sidebar.visible_indices().first() {
-                    let scope = sidebar.rooms()[first].scope.clone();
-                    sidebar.select(&scope);
+                } else if let Some(&first) = session.sidebar.visible_indices().first() {
+                    let scope = session.sidebar.rooms()[first].scope.clone();
+                    session.open_room(&scope);
                     chosen = true;
                 }
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                query.clear();
-                sidebar.set_query(query);
+                session.query.clear();
+                session.sidebar.set_query(&session.query);
             }
         }
     });
     ui.add_space(8.);
+    let sidebar = &mut session.sidebar;
     let selected = sidebar.selected().map(|r| r.scope.clone());
     let visible: Vec<usize> = sidebar.visible_indices().to_vec();
     let mut pick = None;
@@ -460,7 +459,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             None => {}
         }
         if let Some((slot, scope)) = pick {
-            choose(open, &mut session.sidebar, slot, scope);
+            choose(open, session, slot, scope);
             chosen = true;
         }
         match opened {
@@ -521,7 +520,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         crate::touch_list::after(scroll_ui.ctx(), &area);
     }
     if let Some(scope) = pick {
-        sidebar.select(&scope);
+        session.open_room(&scope);
         chosen = true;
     }
     match opened {

@@ -215,7 +215,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone());
         match (act, scope) {
             (Action::Open, Some(scope)) => {
-                s.sidebar.select(&scope);
+                s.open_room(&scope);
                 open = false;
             }
             (Action::Open, None) => {}

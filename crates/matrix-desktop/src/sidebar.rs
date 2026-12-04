@@ -103,7 +103,7 @@ pub struct Sidebar {
     selected: Option<usize>,
     /// The open chat was just left: the panel stays empty until the user picks one (no automatic first pick).
     emptied: bool,
-    /// Rooms the user opened (`select`, `navigate`); the automatic first pick and `select_outside_view` do not count.
+    /// Explicit choices; the automatic first pick and `select_outside_view` do not count.
     picks: u64,
     keyboard_focus: Option<RoomScope>,
     /// Invitations whose answer is on its way, and those whose last answer failed.
@@ -882,12 +882,26 @@ impl Sidebar {
         }
     }
 
-    /// Opens a joined room the active view (Unread, Space, search) hides: the restored room stays open.
+    /// Records a user choice even if the active view hides the joined room.
+    pub fn select_in_any_view(&mut self, scope: &RoomScope) -> bool {
+        if self.select(scope) {
+            return true;
+        }
+        if self.select_outside_view(scope) {
+            self.picks += 1;
+            return true;
+        }
+        false
+    }
+
+    /// Restores a joined room without changing the active view or recording a user choice.
     pub fn select_outside_view(&mut self, scope: &RoomScope) -> bool {
         let Some(i) = self.rooms.iter().position(|r| r.scope == *scope && !r.info.pending()) else {
             return false;
         };
-        self.retire_navigation();
+        if self.selected != Some(i) {
+            self.retire_navigation();
+        }
         self.selected = Some(i);
         self.emptied = false;
         true

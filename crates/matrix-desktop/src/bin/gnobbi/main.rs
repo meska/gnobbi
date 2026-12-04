@@ -300,9 +300,7 @@ impl App {
         let Some(s) = &mut self.session else { return };
         matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
         s.query = query;
-        if !s.sidebar.select(&scope) {
-            s.sidebar.select_outside_view(&scope);
-        }
+        s.open_room(&scope);
     }
 
     fn reset_account_ui(&mut self) {
@@ -812,8 +810,10 @@ impl eframe::App for App {
                     } else {
                         let previous = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Tab) || i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp));
                         let next = !previous && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Tab) || i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown));
-                        if next || previous {
-                            session.sidebar.navigate(if previous { matrix_desktop::Navigation::Previous } else { matrix_desktop::Navigation::Next });
+                        if (next || previous)
+                            && session.sidebar.navigate(if previous { matrix_desktop::Navigation::Previous } else { matrix_desktop::Navigation::Next }).is_some()
+                        {
+                            session.remember_room();
                         }
                         let menu = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10) || i.consume_key(egui::Modifiers::NONE, egui::Key::Menu));
                         if menu && let Some(id) = session.messages.as_ref().and_then(|m| m.events().last().map(|e| e.id.clone())) {
@@ -1107,7 +1107,7 @@ impl App {
         let Some(scope) = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == target || r.info.aliases.iter().any(|a| a == target)).map(|r| r.scope.clone()) else { return };
         match event {
             Some(event) => s.open_link_event(scope, event),
-            None => if !s.sidebar.select(&scope) { s.sidebar.select_outside_view(&scope); },
+            None => { s.open_room(&scope); }
         }
     }
 
@@ -2670,13 +2670,13 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     if let Some(i) = picked {
         if let Some(hit) = hits.get(i) {
             let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.id).map(|r| r.scope.clone());
-            if let Some(scope) = scope { s.sidebar.select(&scope); }
+            if let Some(scope) = scope { s.open_room(&scope); }
         } else if let Some(hit) = users.get(i - hits.len()) {
             s.start_dm(hit.user_id.clone());
         } else if let Some(hit) = public.get(i - hits.len() - users.len()) {
             let joined = s.sidebar.rooms().iter().find(|r| !r.info.pending() && r.scope.room_id.as_str() == hit.room_id).map(|r| r.scope.clone());
             match joined {
-                Some(scope) => { s.sidebar.select(&scope); }
+                Some(scope) => { s.open_room(&scope); }
                 // The search stays open on the row until the join's real outcome.
                 None => { s.join_public(hit); return; }
             }

@@ -401,10 +401,10 @@ pub struct Session {
     /// `last_room` in the profile folder: the room on screen, written at every change and reopened at the next start.
     last_file: std::path::PathBuf,
     last_room: Option<String>,
-    /// The saved room is still to reopen; its start state is `restore_from`.
+    /// The saved room is still to reopen.
     restoring: bool,
     /// Start-up restore: the user's room openings (`Sidebar::picks`) and when the sync went live (the 20 s run from there: the saved room can come after the first pages of the list).
-    restore_from: Option<(u64, Option<std::time::Instant>)>,
+    restore_ready_since: Option<std::time::Instant>,
     /// Commands from the UI waiting for the single send slot.
     op_queue: Vec<OperationCommand>,
     /// Our own typing notices, and who types where (for the room line and the chat list).
@@ -669,7 +669,7 @@ impl Session {
             last_file,
             restoring: last_room.is_some(),
             last_room,
-            restore_from: None,
+            restore_ready_since: None,
             op_queue: Vec::new(),
             typing_sender: Default::default(),
             typers: Default::default(),
@@ -1611,6 +1611,15 @@ impl Session {
         changed
     }
 
+    /// An explicit open wins over startup restore and is saved before returning to the UI.
+    pub fn open_room(&mut self, scope: &matrix_domain::RoomScope) -> bool {
+        if !self.sidebar.select_in_any_view(scope) {
+            return false;
+        }
+        self.remember_room();
+        true
+    }
+
     /// Selects the room just started or joined as soon as the list has it; opens a space just created.
     fn follow_pending_open(&mut self) -> bool {
         let mut changed = false;
@@ -1623,7 +1632,7 @@ impl Session {
             self.pending_select = None;
         }
         if let Some(scope) = self.pending_select.clone()
-            && (self.sidebar.select(&scope) || self.sidebar.select_outside_view(&scope)) // a replaced room or a filtered view hides it from `visible`
+            && self.open_room(&scope)
         {
             self.pending_select = None;
             self.opened = true;
@@ -1649,16 +1658,15 @@ impl Session {
         if self.restoring && let Some(want) = &self.last_room {
             let now = current.as_ref().map(|c| c.room_id.as_str());
             if self.sidebar.rooms().is_empty() {
-                self.restore_from = None;
+                self.restore_ready_since = None;
             }
-            let (picks, live) = self.restore_from.get_or_insert((self.sidebar.picks(), None));
-            if live.is_none() && self.sync == Some(RoomSyncStatus::Ready) {
-                *live = Some(std::time::Instant::now());
+            if self.restore_ready_since.is_none() && self.sync == Some(RoomSyncStatus::Ready) {
+                self.restore_ready_since = Some(std::time::Instant::now());
             }
-            let (picks, waited) = (*picks, live.map(|t| t.elapsed()).unwrap_or_default());
+            let waited = self.restore_ready_since.map(|t| t.elapsed()).unwrap_or_default();
             if self.sidebar.rooms().is_empty() {
                 // list not loaded yet: wait
-            } else if restore_over(want, now, self.sidebar.picks() != picks, waited) {
+            } else if restore_over(want, now, self.sidebar.picks() != 0, waited) {
                 self.restoring = false;
             } else if let Some(scope) = self.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == want).map(|r| r.scope.clone())
                 && self.sidebar.select_outside_view(&scope)
@@ -1674,7 +1682,7 @@ impl Session {
     /// Writes the room on screen to `last_room`. Also called at exit: a click lands after this frame's poll, so a close
     /// before the next poll would lose it. A click while still restoring is the user's choice and ends the restore.
     pub fn remember_room(&mut self) {
-        if self.restoring && self.restore_from.is_some_and(|(picks, _)| self.sidebar.picks() != picks) {
+        if self.restoring && self.sidebar.picks() != 0 {
             self.restoring = false;
         }
         if !self.restoring && let Some(id) = self.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned())
@@ -2690,19 +2698,20 @@ impl Session {
             self.jump_in_room(scope.clone(), (event, false));
         } else {
             (self.link_jump, self.link_started) = (None, None);
-            if !self.sidebar.select(scope) { self.sidebar.select_outside_view(scope); }
+            self.open_room(scope);
             self.notice = Some(i18n::t("Message not found or inaccessible").to_owned());
         }
     }
 
     fn jump_in_room(&mut self, scope: matrix_domain::RoomScope, jump: (EventId, bool)) {
-        if self.sidebar.selected().is_some_and(|r| r.scope == scope) {
+        let already_open = self.sidebar.selected().is_some_and(|r| r.scope == scope);
+        if !self.open_room(&scope) {
+            return;
+        }
+        if already_open {
             self.search_jump = Some(jump);
         } else {
-            self.jump_after_open = Some((scope.clone(), jump));
-            self.sidebar.select_outside_view(&scope);
-            // The user's own choice: the room saved at the last run must not pull it back.
-            self.restoring = false;
+            self.jump_after_open = Some((scope, jump));
         }
         self.notice = None;
     }
@@ -4811,8 +4820,6 @@ mod restore_tests {
         s.restore_or_remember_room();
         assert!(!s.restoring, "the user's click ends the restore");
         assert_eq!(open(&s).as_deref(), Some(B), "the restore must not pull the room back");
-        // The frame that ends the restore does not write (known one-frame gap); the next one does.
-        s.restore_or_remember_room();
         assert_eq!(saved(&d), B, "a quit after the click must reopen B, not A");
         s.restore_or_remember_room();
         assert_eq!(open(&s).as_deref(), Some(B));
@@ -4828,8 +4835,113 @@ mod restore_tests {
         s.sidebar.set_query("a");
         assert!(s.sidebar.visible_indices().iter().all(|&i| s.sidebar.rooms()[i].scope.room_id.as_str() != B), "B is hidden by the filter");
         s.restore_or_remember_room();
-        assert_eq!(open(&s).as_deref(), Some(B), "as today: the saved room opens outside the view");
+        assert_eq!(open(&s).as_deref(), Some(B), "the saved room opens outside the view");
+        assert_eq!(s.sidebar.position_of(&scope(B)), None);
+        assert_eq!(s.sidebar.picks(), 0);
+        assert!(!s.opened, "automatic restore does not dismiss the compact list");
         assert!(!s.restoring);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn review_pending_filtered_room_must_override_restore() {
+        let d = dir("review-pending-filtered");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), "!c:t.invalid").unwrap();
+        let mut s = session(&d);
+        s.sidebar.set_query("a");
+        s.restore_or_remember_room();
+        s.pending_select = Some(scope(B));
+        assert!(s.follow_pending_open());
+        assert!(s.opened, "an explicit open dismisses the compact list");
+        s.restore_or_remember_room();
+        assert_eq!(open(&s).as_deref(), Some(B));
+        assert_eq!(saved(&d), B);
+        assert!(!s.restoring);
+        assert_eq!(s.sidebar.position_of(&scope(B)), None);
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary {
+            scope: scope("!c:t.invalid"), name: "C".into(), unread: 0,
+            info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() },
+        })));
+        assert!(!s.restore_or_remember_room());
+        assert_eq!(open(&s).as_deref(), Some(B), "the late sync of C must not steal B");
+        assert_eq!(saved(&d), B);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn filtered_room_link_saves_even_if_its_event_is_missing() {
+        let d = dir("filtered-link");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), A).unwrap();
+        let mut s = session(&d);
+        s.sidebar.set_query("a");
+        s.open_link_event(scope(B), "$missing");
+        s.link_event_checked(&scope(B), false);
+        assert_eq!(open(&s).as_deref(), Some(B));
+        assert_eq!(saved(&d), B);
+        assert_eq!(s.sidebar.position_of(&scope(B)), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn room_started_before_first_restore_tick_is_saved_before_exit() {
+        let d = dir("started-first-tick");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), A).unwrap();
+        let mut s = session(&d);
+        s.sidebar.set_query("a");
+        assert!(s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) }));
+        assert!(s.follow_pending_open());
+        assert_eq!(saved(&d), B, "no second poll or exit callback is needed");
+        assert!(!s.restore_or_remember_room());
+        assert_eq!(open(&s).as_deref(), Some(B));
+        drop(s);
+        let mut restarted = session(&d);
+        restarted.restore_or_remember_room();
+        assert_eq!(open(&restarted).as_deref(), Some(B));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn merged_open_saves_the_destination_before_switching_back() {
+        let (source, target) = (dir("merged-source"), dir("merged-target"));
+        std::fs::create_dir_all(target.join("root")).unwrap();
+        std::fs::write(target.join("root/last_room"), A).unwrap();
+        let mut app = crate::App::new(None, source.join("root"), None, None, false);
+        let mut current = session(&source);
+        current.query = "a".into();
+        current.sidebar.set_query("a");
+        current.restore_or_remember_room();
+        app.session = Some(current);
+        app.parked.push(crate::Parked { root: target.join("root"), session: session(&target), recorded: false });
+        app.open_merged_room(0, scope(B));
+        let active = app.session.as_ref().unwrap();
+        assert_eq!(open(active).as_deref(), Some(B));
+        assert_eq!(active.sidebar.position_of(&scope(B)), None);
+        app.switch_to(0);
+        assert_eq!(saved(&target), B, "no poll or exit callback ran before switching away");
+        assert_eq!(saved(&source), A);
+        drop(app);
+        for d in [source, target] { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
+    fn message_hit_in_the_already_open_room_overrides_restore() {
+        let d = dir("message-hit");
+        std::fs::create_dir_all(d.join("root")).unwrap();
+        std::fs::write(d.join("root/last_room"), "!c:t.invalid").unwrap();
+        let mut s = session(&d);
+        s.restore_or_remember_room();
+        assert!(s.restoring);
+        assert_eq!(open(&s).as_deref(), Some(A));
+        let hit = matrix_engine::operations::MessageHit {
+            room_id: A.into(), event_id: "$hit".into(), sender: "@a:t.invalid".into(),
+            sender_name: "A".into(), ts: 0, excerpt: "hello".into(), matches: Vec::new(), thread_root: None,
+        };
+        assert!(s.open_message_hit(&hit));
+        assert_eq!(saved(&d), A);
+        assert_eq!(s.search_jump, Some((EventId::new("$hit"), false)));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -4906,10 +5018,11 @@ mod restore_tests {
         assert!(s2.sidebar.select(&scope(B)));
         s2.remember_room();
         assert_eq!(saved(&d2), B);
-        // A room outside the view (filter) is saved too.
+        // A room outside the view is saved at the choice boundary, without the exit fallback.
+        assert!(s2.open_room(&scope(A)));
+        assert_eq!(saved(&d2), A);
         s2.sidebar.set_query("a");
-        assert!(s2.sidebar.select_outside_view(&scope(B)));
-        s2.remember_room();
+        assert!(s2.open_room(&scope(B)));
         assert_eq!(saved(&d2), B);
         for d in [d, d2] { let _ = std::fs::remove_dir_all(&d); }
     }
