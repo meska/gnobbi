@@ -59,7 +59,8 @@ use super::{
         },
         subscriber::SubscribersHandle,
     },
-    RFindMapOutcome, RoomEventCacheUpdateSender, sort_positions_descending,
+    REDACTED_BEACON_START, RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender,
+    sort_positions_descending,
 };
 #[cfg(feature = "e2e-encryption")]
 use crate::event_cache::redecryptor;
@@ -825,6 +826,15 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             //   under the hood.
             // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
             //   case.
+            let redacted_event = if let Some(start) = RoomEventCache::beacon_start_for_stop(target_event_raw)
+                && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
+                && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
+            {
+                unsigned.insert(REDACTED_BEACON_START.to_owned(), start.to_string().into());
+                ruma::serde::Raw::new(&json).expect("JSON value is serializable").cast_unchecked()
+            } else {
+                redacted_event
+            };
             target_event.replace_raw(redacted_event.cast_unchecked());
 
             self.replace_event_at(location, target_event.clone()).await?;

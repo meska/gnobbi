@@ -26,7 +26,10 @@ use matrix_sdk_base::{
 };
 use ruma::{
     EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
-    events::{AnyRoomAccountDataEvent, relation::RelationType},
+    events::{
+        AnyRoomAccountDataEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
+        TimelineEventType, relation::RelationType,
+    },
     serde::Raw,
 };
 use tokio::sync::{Notify, mpsc};
@@ -52,6 +55,9 @@ use super::{
     subscriber::{AutoShrinkMessage, Subscriber},
 };
 use crate::room::WeakRoom;
+
+// Cache-only link; redaction must not keep the original beacon content.
+const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
 
 /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
 #[derive(Debug)]
@@ -198,6 +204,37 @@ impl RoomEventCache {
             .await?
             .rfind_map_event_until_gap_by(max_stored_chunks, predicate)
             .await
+    }
+
+    /// The start a live-location stop replaced, if the server provided the state link.
+    pub(crate) fn beacon_start_for_stop(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
+            return None;
+        }
+        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(stop))) =
+            raw.deserialize().ok()?
+        else {
+            return None;
+        };
+        if stop.content.live || stop.sender != stop.state_key {
+            return None;
+        }
+        if let Some(previous) = &stop.unsigned.prev_content
+            && (previous.live == Some(false) || previous.ts.is_some_and(|ts| ts != stop.content.ts))
+        {
+            return None;
+        }
+        stop.unsigned.replaces_state
+    }
+
+    /// The start linked to a redacted stop, retained when applying the redaction locally.
+    pub(crate) fn redacted_beacon_start(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
+            return None;
+        }
+        let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
+        unsigned.get("redacted_because")?;
+        serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()
     }
 
     /// Try to find an event by ID in this room.

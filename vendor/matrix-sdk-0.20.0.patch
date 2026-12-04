@@ -629,3 +629,189 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
          }
  
          if let Err(e) = self.client.base_client().room_left(self.room_id()).await {
+diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
+--- a/src/event_cache/caches/room/mod.rs
++++ b/src/event_cache/caches/room/mod.rs
+@@ -26,7 +26,10 @@
+ };
+ use ruma::{
+     EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
+-    events::{AnyRoomAccountDataEvent, relation::RelationType},
++    events::{
++        AnyRoomAccountDataEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
++        TimelineEventType, relation::RelationType,
++    },
+     serde::Raw,
+ };
+ use tokio::sync::{Notify, mpsc};
+@@ -52,6 +55,9 @@
+     subscriber::{AutoShrinkMessage, Subscriber},
+ };
+ use crate::room::WeakRoom;
++
++// Cache-only link; redaction must not keep the original beacon content.
++const REDACTED_BEACON_START: &str = "org.gnobbi.redacted_beacon_start";
+
+ /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
+ #[derive(Debug)]
+@@ -198,6 +204,37 @@
+             .await?
+             .rfind_map_event_until_gap_by(max_stored_chunks, predicate)
+             .await
++    }
++
++    /// The start a live-location stop replaced, if the server provided the state link.
++    pub(crate) fn beacon_start_for_stop(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(stop))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        if stop.content.live || stop.sender != stop.state_key {
++            return None;
++        }
++        if let Some(previous) = &stop.unsigned.prev_content
++            && (previous.live == Some(false) || previous.ts.is_some_and(|ts| ts != stop.content.ts))
++        {
++            return None;
++        }
++        stop.unsigned.replaces_state
++    }
++
++    /// The start linked to a redacted stop, retained when applying the redaction locally.
++    pub(crate) fn redacted_beacon_start(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let unsigned = raw.get_field::<BTreeMap<String, serde_json::Value>>("unsigned").ok()??;
++        unsigned.get("redacted_because")?;
++        serde_json::from_value(unsigned.get(REDACTED_BEACON_START)?.clone()).ok()
+     }
+
+     /// Try to find an event by ID in this room.
+diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
+--- a/src/event_cache/caches/room/state.rs
++++ b/src/event_cache/caches/room/state.rs
+@@ -59,7 +59,8 @@
+         },
+         subscriber::SubscribersHandle,
+     },
+-    RFindMapOutcome, RoomEventCacheUpdateSender, sort_positions_descending,
++    REDACTED_BEACON_START, RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender,
++    sort_positions_descending,
+ };
+ #[cfg(feature = "e2e-encryption")]
+ use crate::event_cache::redecryptor;
+@@ -825,6 +826,15 @@
+             //   under the hood.
+             // - or it wasn't, and it's a plain `AnySyncTimelineEvent` in this
+             //   case.
++            let redacted_event = if let Some(start) = RoomEventCache::beacon_start_for_stop(target_event_raw)
++                && let Ok(mut json) = redacted_event.deserialize_as::<serde_json::Value>()
++                && let Some(unsigned) = json.get_mut("unsigned").and_then(serde_json::Value::as_object_mut)
++            {
++                unsigned.insert(REDACTED_BEACON_START.to_owned(), start.to_string().into());
++                ruma::serde::Raw::new(&json).expect("JSON value is serializable").cast_unchecked()
++            } else {
++                redacted_event
++            };
+             target_event.replace_raw(redacted_event.cast_unchecked());
+
+             self.replace_event_at(location, target_event.clone()).await?;
+diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest_event/builder.rs
+--- a/src/latest_events/latest_event/builder.rs
++++ b/src/latest_events/latest_event/builder.rs
+@@ -13,7 +13,7 @@
+ // limitations under the License.
+
+ use std::{
+-    collections::HashMap,
++    collections::{HashMap, HashSet},
+     iter::once,
+     ops::{ControlFlow, Deref},
+ };
+@@ -65,6 +65,39 @@
+         power_levels: Option<&RoomPowerLevels>,
+         max_stored_chunks: usize,
+     ) -> (Option<LatestEventValue>, NeedMoreEvents) {
++        let current_id = current_event.event_id();
++        let mut stops_with_redacted_start = HashSet::new();
++        loop {
++            let (candidate, need_more) = Self::scan_remote(
++                room_event_cache,
++                current_id.as_ref(),
++                own_user_id,
++                power_levels,
++                max_stored_chunks,
++                &stops_with_redacted_start,
++            )
++            .await;
++            if let Some(LatestEventValue::Remote(ref event)) = candidate
++                && let Some(stop) = event.event_id()
++                && let Some(start) = RoomEventCache::beacon_start_for_stop(event.raw())
++                && let Ok(Some(start)) = room_event_cache.find_event(&start).await
++                && start.raw().deserialize().is_ok_and(|event| event.is_redacted())
++            {
++                stops_with_redacted_start.insert(stop.to_owned());
++                continue;
++            }
++            return (candidate, need_more);
++        }
++    }
++
++    async fn scan_remote(
++        room_event_cache: &RoomEventCache,
++        current_id: Option<&OwnedEventId>,
++        own_user_id: &UserId,
++        power_levels: Option<&RoomPowerLevels>,
++        max_stored_chunks: usize,
++        stops_with_redacted_start: &HashSet<OwnedEventId>,
++    ) -> (Option<LatestEventValue>, NeedMoreEvents) {
+         // If we are computing a value from the Event Cache, it's because we
+         // have received an update from the Event Cache. This update falls in
+         // two categories: either an event has been added or updated, or the
+@@ -79,24 +112,34 @@
+
+         // Track the most recent edit for each event.
+         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
++        let mut starts_with_redacted_stop = HashSet::new();
+
+         let outcome = room_event_cache
+             .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
+                 // At least one event lives in-memory: we consider the room is not empty.
+                 room_has_been_emptied = false;
+
+-                match filter_timeline_event(
+-                    event,
+-                    current_event.event_id().as_ref(),
+-                    own_user_id,
+-                    power_levels,
+-                ) {
++                if let Some(start) = RoomEventCache::redacted_beacon_start(event.raw()) {
++                    starts_with_redacted_stop.insert(start);
++                }
++                let event_id = event.event_id();
++                if event_id.is_some_and(|id| {
++                    starts_with_redacted_stop.contains(id) || stops_with_redacted_start.contains(id)
++                }) {
++                    current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
++                    return None;
++                }
++                if event_id.is_some() && event_id == current_id.map(Deref::deref) {
++                    current_value_must_be_erased |= event.raw().deserialize().is_ok_and(|event| event.is_redacted());
++                }
++
++                match filter_timeline_event(event, current_id, own_user_id, power_levels) {
+                     // Let's continue, event is not suitable.
+                     ControlFlow::Continue(FilterContinue {
+                         current_value_must_be_erased: erased,
+                         edited_event_id,
+                     }) => {
+-                        current_value_must_be_erased = erased;
++                        current_value_must_be_erased |= erased;
+
+                         if let Some(edited_event_id) = edited_event_id {
+                             // This is an edit. Store it if we haven't seen an

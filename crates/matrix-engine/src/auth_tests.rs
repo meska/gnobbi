@@ -38,6 +38,7 @@ include!("sliding_cache_tests.rs");
 include!("forward_live_tests.rs");
 include!("location_interop_tests.rs");
 include!("live_location_interop_tests.rs");
+include!("redacted_location_preview_tests.rs");
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()

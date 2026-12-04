@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     iter::once,
     ops::{ControlFlow, Deref},
 };
@@ -65,6 +65,39 @@ impl Builder {
         power_levels: Option<&RoomPowerLevels>,
         max_stored_chunks: usize,
     ) -> (Option<LatestEventValue>, NeedMoreEvents) {
+        let current_id = current_event.event_id();
+        let mut stops_with_redacted_start = HashSet::new();
+        loop {
+            let (candidate, need_more) = Self::scan_remote(
+                room_event_cache,
+                current_id.as_ref(),
+                own_user_id,
+                power_levels,
+                max_stored_chunks,
+                &stops_with_redacted_start,
+            )
+            .await;
+            if let Some(LatestEventValue::Remote(ref event)) = candidate
+                && let Some(stop) = event.event_id()
+                && let Some(start) = RoomEventCache::beacon_start_for_stop(event.raw())
+                && let Ok(Some(start)) = room_event_cache.find_event(&start).await
+                && start.raw().deserialize().is_ok_and(|event| event.is_redacted())
+            {
+                stops_with_redacted_start.insert(stop.to_owned());
+                continue;
+            }
+            return (candidate, need_more);
+        }
+    }
+
+    async fn scan_remote(
+        room_event_cache: &RoomEventCache,
+        current_id: Option<&OwnedEventId>,
+        own_user_id: &UserId,
+        power_levels: Option<&RoomPowerLevels>,
+        max_stored_chunks: usize,
+        stops_with_redacted_start: &HashSet<OwnedEventId>,
+    ) -> (Option<LatestEventValue>, NeedMoreEvents) {
         // If we are computing a value from the Event Cache, it's because we
         // have received an update from the Event Cache. This update falls in
         // two categories: either an event has been added or updated, or the
@@ -79,24 +112,34 @@ impl Builder {
 
         // Track the most recent edit for each event.
         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
+        let mut starts_with_redacted_stop = HashSet::new();
 
         let outcome = room_event_cache
             .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
                 // At least one event lives in-memory: we consider the room is not empty.
                 room_has_been_emptied = false;
 
-                match filter_timeline_event(
-                    event,
-                    current_event.event_id().as_ref(),
-                    own_user_id,
-                    power_levels,
-                ) {
+                if let Some(start) = RoomEventCache::redacted_beacon_start(event.raw()) {
+                    starts_with_redacted_stop.insert(start);
+                }
+                let event_id = event.event_id();
+                if event_id.is_some_and(|id| {
+                    starts_with_redacted_stop.contains(id) || stops_with_redacted_start.contains(id)
+                }) {
+                    current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
+                    return None;
+                }
+                if event_id.is_some() && event_id == current_id.map(Deref::deref) {
+                    current_value_must_be_erased |= event.raw().deserialize().is_ok_and(|event| event.is_redacted());
+                }
+
+                match filter_timeline_event(event, current_id, own_user_id, power_levels) {
                     // Let's continue, event is not suitable.
                     ControlFlow::Continue(FilterContinue {
                         current_value_must_be_erased: erased,
                         edited_event_id,
                     }) => {
-                        current_value_must_be_erased = erased;
+                        current_value_must_be_erased |= erased;
 
                         if let Some(edited_event_id) = edited_event_id {
                             // This is an edit. Store it if we haven't seen an
