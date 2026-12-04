@@ -64,7 +64,7 @@ fn adopt(reg: Registration) {
 /// A new token (iOS: APNs; Android: first FCM token and every `onNewToken`).
 pub fn received(token: String) {
     // Back to Google: the UnifiedPush retry stops and its error line goes.
-    *UP_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    UP_DISCOVERY.lock().unwrap_or_else(|e| e.into_inner()).endpoint = None;
     DISCOVERY_FAILED.store(false, Ordering::Relaxed);
     adopt(Registration { platform: native_platform(), token, gateway: None });
 }
@@ -87,8 +87,12 @@ fn is_matrix_gateway(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v == serde_json::json!({"unifiedpush": {"gateway": "matrix"}}))
 }
 
-/// The endpoint the discovery is working for; a retry stops when it is no longer this one.
-static UP_ENDPOINT: Mutex<Option<String>> = Mutex::new(None);
+struct UnifiedDiscovery {
+    initialized: bool,
+    /// A retry stops when the current endpoint changes.
+    endpoint: Option<String>,
+}
+static UP_DISCOVERY: Mutex<UnifiedDiscovery> = Mutex::new(UnifiedDiscovery { initialized: false, endpoint: None });
 const DISCOVERY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Set while the last discovery failed: the Push row shows one line.
@@ -132,7 +136,19 @@ pub fn parse_providers(wire: &str) -> Providers {
 /// Android `direct`: the distributor gave a new endpoint (`UnifiedPushService.onNewEndpoint`). The pusher waits for the discovery,
 /// which is retried every minute while this is still the current endpoint.
 pub fn received_unified(endpoint: String) {
-    *UP_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(endpoint.clone());
+    if let Some(endpoint) = queue_unified(endpoint) {
+        start_unified(endpoint);
+    }
+}
+
+fn queue_unified(endpoint: String) -> Option<String> {
+    let mut discovery = UP_DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
+    discovery.endpoint = Some(endpoint.clone());
+    // Android can replay the endpoint before init has loaded its saved gateway.
+    discovery.initialized.then_some(endpoint)
+}
+
+fn start_unified(endpoint: String) {
     let _ = std::thread::Builder::new().name("up-discovery".into()).spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok();
         settle(&endpoint, || rt.as_ref().and_then(|rt| rt.block_on(discover(&endpoint))), || std::thread::sleep(DISCOVERY_RETRY));
@@ -147,7 +163,7 @@ fn known_gateway(endpoint: &str) -> Option<String> {
 
 fn settle(endpoint: &str, mut attempt: impl FnMut() -> Option<String>, wait: impl Fn()) {
     loop {
-        if UP_ENDPOINT.lock().map(|e| e.as_deref() != Some(endpoint)).unwrap_or(true) {
+        if UP_DISCOVERY.lock().map(|state| state.endpoint.as_deref() != Some(endpoint)).unwrap_or(true) {
             return;
         }
         let gateway = known_gateway(endpoint).or_else(&mut attempt);
@@ -190,6 +206,12 @@ pub fn grant_default(dirs: &AppDirs) -> bool {
 /// At launch, once the language is applied: the last known token registers the pushers at once, the OS confirms it later.
 /// A token that arrived first (Android: push service started the process) wins over the saved one.
 pub fn init(dirs: &AppDirs) {
+    if let Some(endpoint) = init_settings(dirs) {
+        start_unified(endpoint);
+    }
+}
+
+fn init_settings(dirs: &AppDirs) -> Option<String> {
     *DIRS.lock().unwrap_or_else(|e| e.into_inner()) = Some(dirs.clone());
     let fresh = TOKEN.lock().ok().and_then(|t| t.clone());
     match fresh {
@@ -205,6 +227,12 @@ pub fn init(dirs: &AppDirs) {
     ENABLED.store(crate::preferences::read_settings(dirs).get("notifications").and_then(|v| v.as_bool()).unwrap_or(false), Ordering::Relaxed);
     crate::i18n::on_change(|_| publish());
     publish();
+
+    let mut discovery = UP_DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::replace(&mut discovery.initialized, true) {
+        return None;
+    }
+    discovery.endpoint.clone()
 }
 
 /// What the Android FCM service posts for one push.
@@ -438,7 +466,7 @@ mod tests {
     fn discovery_retries_until_it_works_and_the_error_goes_with_it() {
         let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         *TOKEN.lock().unwrap() = None;
-        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/a".into());
+        UP_DISCOVERY.lock().unwrap().endpoint = Some("https://up.example/a".into());
         let (mut tries, waits) = (0, std::cell::Cell::new(0));
         settle("https://up.example/a", || { tries += 1; assert_eq!(discovery_failed(), tries > 1); (tries == 3).then(|| "https://up.example/gw".to_owned()) }, || waits.set(waits.get() + 1));
         assert_eq!((tries, waits.get(), discovery_failed()), (3, 2, false));
@@ -448,7 +476,7 @@ mod tests {
     #[test]
     fn discovery_stops_when_the_endpoint_changes_or_google_is_back_and_the_error_clears() {
         let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
-        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/b".into());
+        UP_DISCOVERY.lock().unwrap().endpoint = Some("https://up.example/b".into());
         let waits = std::cell::Cell::new(0);
         settle("https://up.example/b", || None, || { waits.set(waits.get() + 1); received("fcm".into()); });
         assert_eq!((waits.get(), discovery_failed()), (1, false));
@@ -460,9 +488,40 @@ mod tests {
         let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         let reg = Registration { platform: PushPlatform::UnifiedPush, token: "https://up.example/c".into(), gateway: Some("https://up.example/gw".into()) };
         *TOKEN.lock().unwrap() = Some(reg);
-        *UP_ENDPOINT.lock().unwrap() = Some("https://up.example/c".into());
+        UP_DISCOVERY.lock().unwrap().endpoint = Some("https://up.example/c".into());
         settle("https://up.example/c", || panic!("offline start: no discovery"), || panic!("no wait"));
         assert!(!discovery_failed());
+    }
+
+    #[test]
+    fn a_saved_endpoint_received_before_init_shows_no_offline_error() {
+        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+        let dirs = AppDirs { config: std::env::temp_dir().join(format!("gnobbi-push-cold-{}", std::process::id())), data: Default::default(), cache: Default::default() };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        let endpoint = "https://up.example/cold";
+        let gateway = gateway_url(endpoint).unwrap();
+        save(&dirs, &Registration { platform: PushPlatform::UnifiedPush, token: endpoint.into(), gateway: Some(gateway.clone()) });
+        *DIRS.lock().unwrap() = None;
+        *TOKEN.lock().unwrap() = None;
+        *UP_DISCOVERY.lock().unwrap() = UnifiedDiscovery { initialized: false, endpoint: None };
+        DISCOVERY_FAILED.store(false, Ordering::Relaxed);
+
+        if let Some(endpoint) = queue_unified(endpoint.into()) {
+            settle(&endpoint, || None, || { UP_DISCOVERY.lock().unwrap().endpoint = None; });
+        }
+        assert!(!discovery_failed(), "must not report an offline failure before loading the saved gateway");
+        let queued = init_settings(&dirs).expect("init must resume the early callback");
+        assert_eq!(queued, endpoint);
+        settle(&queued, || panic!("offline start: no discovery"), || panic!("no wait"));
+        assert!(!discovery_failed());
+        let registration = matrix_engine::push::current().unwrap();
+        assert_eq!(registration.token, endpoint);
+        assert_eq!(registration.gateway.as_deref(), Some(gateway.as_str()));
+
+        *DIRS.lock().unwrap() = None;
+        *TOKEN.lock().unwrap() = None;
+        UP_DISCOVERY.lock().unwrap().endpoint = None;
+        std::fs::remove_dir_all(&dirs.config).unwrap();
     }
 
     #[test]
