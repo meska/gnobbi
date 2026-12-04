@@ -94,6 +94,8 @@ mod secret_clip;
 mod session;
 mod shared;
 mod suspend;
+#[cfg(test)]
+mod unread_synapse_test;
 mod settings;
 // Not opened by a release build until the incoming share is wired to it.
 mod share_sheet;
