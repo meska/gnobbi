@@ -565,7 +565,14 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
         let top = ui.max_rect().center_top();
         let head = th.head();
         let (first, _, menu, save, _) = ui.push_id(("thread", th.root.as_str()), |ui| crate::timeline::show(ui, 0, history.events(), history, &mut th.heights, pictures, avatars, acts, members, &Default::default(), t, None, Some(head))).inner;
-        out.save = save;
+        // The finger that opened the reply menu must not also activate the file on release.
+        if crate::mobile::touch() && (th.menu.is_some() || acts.held.is_some()) {
+            acts.open_file = None;
+            acts.fetch = None;
+            acts.cancel_transfer = false;
+        } else {
+            out.save = save;
+        }
         let opened = menu.and_then(|(id, pos)| match id.id { matrix_domain::TimelineId::Server(id) => Some((id, pos)), _ => None });
         // One entry: «Reply». A click anywhere else (not the one that opened it) closes it.
         if let Some((id, pos)) = th.menu.clone().filter(|_| opened.is_none()) {
@@ -925,5 +932,87 @@ mod copy_button_tests {
         }
         assert!(seen > 20, "the scan found only {seen} files");
         assert!(offenders.is_empty(), "copy buttons outside the helper: {offenders:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_domain::{EventId, TimelineId};
+
+    fn pdf_thread() -> crate::session::ThreadState {
+        let mut file = crate::timeline::test_media("$file:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(1024));
+        file.attachment_name = Some("relazione.pdf".into());
+        let root = EventId::new("$root:fixture.invalid");
+        file.thread_root = Some(root.clone());
+        file.sender = Some(matrix_engine::history::HistorySender::new("@x:fixture.invalid", None));
+        let history = matrix_desktop::DemoHistory::seeded(file.id.scope.clone(), file);
+        let mut th = crate::session::ThreadState::open(root, Some(history));
+        th.loaded = true;
+        th
+    }
+
+    fn pdf_id(th: &crate::session::ThreadState) -> EventId {
+        let TimelineId::Server(id) = &th.history.as_ref().unwrap().events()[0].id.id else { unreachable!() };
+        id.clone()
+    }
+
+    #[test]
+    fn thread_can_save_an_openable_pdf_reply_on_desktop() {
+        let mut th = pdf_thread();
+        let id = pdf_id(&th);
+        let mut click = |label, saved: bool| {
+            let mut clicked = None;
+            crate::media_cards::probe::press(egui::vec2(320., 460.), Some(label), |ui| {
+                let mut acts = crate::timeline::Acts { saved: saved.then(|| id.clone()).into_iter().collect(), ..Default::default() };
+                let out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
+                clicked = Some((out, acts));
+            });
+            clicked.unwrap()
+        };
+        let (out, acts) = click("Save", false);
+        assert_eq!(out.save, Some((id.clone(), "relazione.pdf".into())));
+        assert!(acts.open_file.is_none());
+
+        let (out, acts) = click("Show in folder", true);
+        assert_eq!(acts.reveal_file, Some(id.clone()));
+        assert!(acts.open_file.is_none() && out.save.is_none());
+
+        let (out, acts) = click("Open", false);
+        assert_eq!(acts.open_file, Some((id, "relazione.pdf".into())));
+        assert!(out.save.is_none());
+    }
+
+    #[test]
+    fn releasing_a_long_press_that_opened_the_thread_menu_does_not_open_the_pdf() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut th = pdf_thread();
+        let id = pdf_id(&th);
+        let mut frame = |time, events| {
+            let mut acts = crate::timeline::Acts::default();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 460.))), time: Some(time), events, ..Default::default() }, |ui| {
+                thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
+            });
+            output.textures_delta.clear();
+            (acts.open_file, th.menu.as_ref().map(|(id, _)| id.clone()), output.platform_output.accesskit_update)
+        };
+        let mut bounds = None;
+        for i in 0..6 {
+            let (_, _, update) = frame(f64::from(i) / 60., vec![]);
+            for (_, node) in update.into_iter().flat_map(|u| u.nodes) {
+                if node.role() == egui::accesskit::Role::Button && node.label() == Some("Open, relazione.pdf") { bounds = node.bounds(); }
+            }
+        }
+        let bounds = bounds.expect("file card");
+        let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.) as f32, ((bounds.y0 + bounds.y1) / 2.) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(0.1, vec![egui::Event::PointerMoved(pos)]);
+        frame(0.12, vec![button(true)]);
+        assert_eq!(frame(0.50, vec![]).1, Some(id.clone()), "hold opens the reply menu");
+        assert!(frame(0.52, vec![button(false)]).0.is_none(), "the menu-opening finger must not also open the file");
+        frame(0.7, vec![button(true)]);
+        assert_eq!(frame(0.71, vec![button(false)]).0, Some((id, "relazione.pdf".into())), "a normal tap still opens the file");
     }
 }

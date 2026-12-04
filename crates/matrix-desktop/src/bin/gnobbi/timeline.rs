@@ -324,16 +324,13 @@ mod tests {
                 assert!(icons[i + 1..].iter().all(|o| !r.shrink(0.5).intersects(o.2)), "{what}: «{label}» covers another icon");
             }
         };
-        crate::mobile::FORCE_TOUCH.set(true);
         let (mut card, mut inside) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
         let nodes = crate::media_cards::probe::bounds(egui::vec2(260., 200.), |ui| {
             card = ui.with_layout(crate::dir::col(), |ui| { crate::media_cards::file_card(ui, Some(5 << 20), name, None, None, true, &tokens); ui.min_rect() }).inner;
             inside = ui.max_rect();
         });
-        crate::mobile::FORCE_TOUCH.set(false);
         check("card, 260 pt", &nodes, card.intersect(inside));
-        for (width, touch, outgoing) in [(436., true, false), (436., true, true), (1280., false, false), (1280., false, true)] {
-            crate::mobile::FORCE_TOUCH.set(touch);
+        for (width, outgoing) in [(436., false), (436., true), (1280., false), (1280., true)] {
             let draw = |acts: &mut super::Acts, save: &mut bool, ui: &mut egui::Ui| {
                 let mut e = super::test_media("$f", File, "File", Some(1 << 20));
                 (e.attachment_name, e.outgoing) = (Some(name.into()), outgoing);
@@ -349,7 +346,6 @@ mod tests {
                 crate::media_cards::probe::press(egui::vec2(width, 300.), Some(label), |ui| draw(&mut acts, &mut save, ui));
                 assert_eq!([acts.open_file.is_some(), save, acts.reveal_file.is_some()], [index == 0, index == 1, index == 2], "{what}: pressing «{label}»");
             }
-            crate::mobile::FORCE_TOUCH.set(false);
         }
     }
 

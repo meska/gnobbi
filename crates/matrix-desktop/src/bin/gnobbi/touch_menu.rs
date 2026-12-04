@@ -100,6 +100,8 @@ pub enum Action {
     Copy,
     Edit,
     Sticker,
+    Share,
+    Save,
     EndPoll,
     /// Takes back the first tap on «Close poll».
     Cancel,
@@ -118,6 +120,8 @@ impl Action {
             Action::Copy => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
             Action::Sticker => Icon::Sticker,
+            Action::Share => Icon::Export,
+            Action::Save => Icon::DownloadSimple,
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
             Action::Report => Icon::WarningCircle,
@@ -136,6 +140,8 @@ impl Action {
             (Action::Copy, _) => i18n::t("Copy"),
             (Action::Edit, _) => i18n::t("Edit"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
+            (Action::Share, _) => i18n::t("Share"),
+            (Action::Save, _) => i18n::t("Save"),
             (Action::EndPoll, false) => i18n::t("Close poll"),
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
@@ -167,6 +173,13 @@ fn picture(s: &Session) -> Option<matrix_domain::EventId> {
     }
 }
 
+fn file(s: &Session) -> Option<(&matrix_domain::EventId, &str)> {
+    let e = selected(s)?;
+    if e.redacted || !e.media.as_ref().is_some_and(|m| m.kind == matrix_engine::history::MediaKind::File) { return None; }
+    let matrix_domain::TimelineId::Server(id) = &e.id.id else { return None };
+    Some((id, e.attachment_name.as_deref()?))
+}
+
 /// «Pin»/«Unpin» for the selected message (see `actions`).
 /// Hidden without the right on `m.room.pinned_events` and for a message the server does not know yet; the test hook GNOBBI_DEBUG_PIN_ENTRY=pin|unpin forces it.
 fn pin(s: &Session) -> Option<bool> {
@@ -192,6 +205,11 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     let e = selected(s);
     let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
     let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s));
+    if crate::mobile::touch() && let Some((_, name)) = file(s) {
+        let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
+        list.insert(at, Action::Save);
+        if matrix_engine::video_file::openable_name(name).is_some() { list.insert(at, Action::Share); }
+    }
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
     }
@@ -357,6 +375,14 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             s.close_menu();
             if let Some(id) = id {
                 s.sticker_from_message(id, animated, encrypted);
+            }
+        }
+        Action::Share | Action::Save => {
+            let file = file(s).map(|(id, name)| (id.clone(), name.to_owned()));
+            s.close_menu();
+            if let Some((id, name)) = file {
+                if action == Action::Save { s.save(id, &name); }
+                else if matrix_engine::video_file::openable_name(&name).is_some() { s.open_file(id, name); }
             }
         }
         Action::Pin | Action::Unpin => {
@@ -873,6 +899,46 @@ mod tests {
                 assert!(cancel.is_none_or(|i| rows[i - 1] == (Action::EndPoll, true)));
             }
         }
+    }
+
+    #[test]
+    fn touch_file_entries_preserve_forward_pin_and_delete() {
+        use matrix_domain::TimelineId;
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        use matrix_engine::history::MediaKind;
+        crate::mobile::FORCE_TOUCH.set(true);
+        let dir = std::env::temp_dir().join(format!("gnobbi-file-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        s.pins_may = true;
+        for (name, redacted, expected) in [
+            ("a.pdf", false, vec!["Reply", "Reply in thread", "Forward", "Pin", "Share", "Save", "Delete"]),
+            ("a.exe", false, vec!["Reply", "Reply in thread", "Forward", "Pin", "Save", "Delete"]),
+            ("a.pdf", true, vec!["Reply", "Reply in thread", "Forward", "Pin", "Delete"]),
+        ] {
+            let mut e = crate::timeline::test_media("$file", MediaKind::File, "File", Some(1024));
+            e.attachment_name = Some(name.into());
+            e.outgoing = true;
+            e.redacted = redacted;
+            e.text.clear();
+            let TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            let id = e.id.clone();
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            let permissions = MessagePermissions { reply: true, forward: true, redact: true, ..Default::default() };
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions }) }));
+            let (_, rows) = entries(&s).unwrap();
+            assert_eq!(rows.iter().map(|(a, confirm)| a.label(*confirm)).collect::<Vec<_>>(), expected);
+            s.close_menu();
+        }
+        let items = [(Action::Share, false), (Action::Save, false)];
+        let (names, _) = crate::media_cards::probe::press(vec2(360., 200.), None, |ui| {
+            body(ui, &items, &[], &Default::default(), CELL, &matrix_desktop::DARK);
+        });
+        assert_eq!(names, ["Share", "Save"]);
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]

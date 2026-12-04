@@ -1937,16 +1937,17 @@ impl App {
     fn shared_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool) {
         let Some(s) = &mut self.session else { return };
         let Some(mut st) = s.shared.take() else { return };
-        let (transfer, scope, tab) = (s.transfer(), st.scope.clone(), st.tab);
+        let (transfer, saved, scope, tab) = (s.transfer(), s.saved_ids(), st.scope.clone(), st.tab);
         let mut out = shared::Out::default();
         let cols = shared::columns(single);
-        dir::panel_end("shared").exact_size(if single { ui.available_width() } else { 420. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| out = shared::show(ui, &mut st, &s.pictures, transfer, cols, t)));
+        dir::panel_end("shared").exact_size(if single { ui.available_width() } else { 420. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| out = shared::show(ui, &mut st, &s.pictures, transfer, &saved, cols, t)));
         s.shared = Some(st);
         if out.back { s.close_shared(scope); return; }
         if let Some(tab) = out.tab.filter(|n| *n != tab) { s.open_shared(tab); }
         if let Some((id, video, name)) = out.picture { s.open_shared_viewer(id, video, name); }
         if let Some((id, name)) = out.open { s.open_file(id, name); }
         if let Some((id, name)) = out.save { s.save(id, &name); }
+        if let Some(id) = out.reveal { s.reveal_file(&id); }
         if out.cancel { s.cancel_transfer(); }
         if out.more { s.more_shared(); }
         if out.link.is_some() { self.pending_web = out.link; }
@@ -2258,6 +2259,9 @@ impl App {
                         lift.rect = acts.lift_rect.unwrap_or(lift.rect);
                         lift.view = acts.view.unwrap_or(lift.view);
                         (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
+                        acts.open_file = None;
+                        acts.fetch = None;
+                        acts.cancel_transfer = false;
                         acts.react = Default::default();
                         (None, None, None)
                     }

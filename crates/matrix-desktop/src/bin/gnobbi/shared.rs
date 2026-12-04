@@ -61,6 +61,7 @@ pub struct Out {
     pub picture: Option<(EventId, bool, String)>,
     pub open: Option<(EventId, String)>,
     pub save: Option<(EventId, String)>,
+    pub reveal: Option<EventId>,
     pub cancel: bool,
     pub link: Option<matrix_desktop::SafeWebUrl>,
     pub more: bool,
@@ -81,7 +82,7 @@ fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
     RichText::new(format!("{} · {day}", crate::list::clean_single_line(&i.sender_name))).size(11.).color(rgb(t.secondary))
 }
 
-pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, cols: usize, t: &DesignTokens) -> Out {
+pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, saved: &std::collections::HashSet<EventId>, cols: usize, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     ui.add_space(8.);
     ui.horizontal(|ui| {
@@ -137,7 +138,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         ui.with_layout(crate::dir::col(), |ui| {
                             ui.set_max_width(ui.available_width() - 12.);
                             let running = transfer.as_ref().filter(|(e, ..)| *e == id).map(|(_, got, total)| (*got, total.or(i.size)));
-                            let card = ui.push_id(("file", &i.event_id), |ui| crate::media_cards::file_card(ui, i.size, &i.name, running, None, false, t)).inner;
+                            let card = ui.push_id(("file", &i.event_id), |ui| crate::media_cards::file_card(ui, i.size, &i.name, running, None, saved.contains(&id), t)).inner;
+                            if card.reveal { out.reveal = Some(id.clone()); }
                             if card.open { out.open = Some((id.clone(), i.name.clone())); }
                             if card.save { out.save = Some((id.clone(), i.name.clone())); }
                             out.cancel |= card.cancel;
@@ -215,6 +217,24 @@ mod tests {
         matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x") }
     }
 
+    #[test]
+    fn files_tab_exposes_the_saved_pdf_in_its_folder() {
+        let mut st = State::new(scope(), SharedTab::Files);
+        st.more = MoreHits::None;
+        let id = EventId::new("$pdf");
+        st.items.push(SharedItem { name: "relazione.pdf".into(), ..picture("$pdf", SharedKind::File) });
+        for (label, saved) in [("Save", false), ("Show in folder", true)] {
+            let saved_ids = saved.then(|| id.clone()).into_iter().collect();
+            let mut out = Out::default();
+            crate::media_cards::probe::press(egui::vec2(420., 460.), Some(label), |ui| {
+                out = show(ui, &mut st, &Default::default(), None, &saved_ids, 5, &matrix_desktop::LIGHT);
+            });
+            assert_eq!(out.save, (!saved).then(|| (id.clone(), "relazione.pdf".into())));
+            assert_eq!(out.reveal, saved.then(|| id.clone()));
+            assert!(out.open.is_none());
+        }
+    }
+
     /// Every tap on a grid of points over the panel in turn (a fresh frame sequence each): what the panel reported for each.
     fn taps(st: &mut State, cols: usize) -> Vec<Out> {
         use eframe::egui::{Event, Modifiers, PointerButton};
@@ -232,7 +252,7 @@ mod tests {
                 };
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(360., 700.))), events, ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
-                    let out = show(ui, st, &pictures, None, cols, &matrix_desktop::LIGHT);
+                    let out = show(ui, st, &pictures, None, &Default::default(), cols, &matrix_desktop::LIGHT);
                     if out.picture.is_some() || out.link.is_some() || out.tab.is_some() || out.back || out.more { last = out; }
                 });
                 output.textures_delta.clear();
@@ -250,7 +270,7 @@ mod tests {
         st.set(SharedState { items: vec![file], more: MoreHits::None });
         let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
         let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 700.), Some(label), |ui| {
-            let o = show(ui, &mut st, &pictures, running.clone(), 3, &matrix_desktop::LIGHT);
+            let o = show(ui, &mut st, &pictures, running.clone(), &Default::default(), 3, &matrix_desktop::LIGHT);
             (out.open, out.save, out.cancel) = (o.open.or(out.open.take()), o.save.or(out.save.take()), out.cancel | o.cancel);
         });
         (out, tip)

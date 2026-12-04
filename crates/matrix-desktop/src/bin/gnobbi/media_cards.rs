@@ -368,11 +368,79 @@ pub struct CardOut {
     pub cancel: bool,
 }
 
+/// A ring of radius `r` around `c`: `frac` of the circle from the top, or a quarter turning with `time` while the total is unknown.
+fn ring(p: &egui::Painter, c: egui::Pos2, r: f32, frac: Option<f32>, time: f64, ink: Color32) {
+    let (from, sweep) = match frac {
+        Some(f) => (-std::f32::consts::FRAC_PI_2, f.max(0.02) * std::f32::consts::TAU),
+        None => ((time * 4.) as f32, std::f32::consts::FRAC_PI_2),
+    };
+    let points = (0..=32).map(|i| { let a = from + sweep * i as f32 / 32.; c + vec2(a.cos(), a.sin()) * r }).collect();
+    p.add(egui::Shape::line(points, egui::Stroke::new(2., ink)));
+}
+
+/// On touch the card is the only control: a tap opens (or saves) the file, downloads it when held back, or cancels an active download.
+fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Option<(u64, Option<u64>)>, held: Option<Option<u64>>, t: &DesignTokens) -> CardOut {
+    let mut out = CardOut::default();
+    let card = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.;
+            let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
+            file_glyph(ui, glyph, name, t);
+            if transfer.is_some() || held.is_some() {
+                let (c, white) = (glyph.center(), Color32::WHITE);
+                ui.painter().circle_filled(c, 15., Color32::from_black_alpha(150));
+                match transfer {
+                    Some((got, total)) => {
+                        ring(ui.painter(), c, 15., fraction(got, total), ui.input(|i| i.time), white);
+                        crate::icons::paint(ui.painter(), c, crate::icons::Icon::X, false, 14., white);
+                        if total.is_none() { ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
+                    }
+                    None => crate::icons::paint(ui.painter(), c, crate::icons::Icon::DownloadSimple, false, 18., white),
+                }
+            }
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(vec2(width, 0.), crate::dir::col(), |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 2.;
+                // Not selectable: a selectable label takes the click and the tap on the name would not open the card.
+                ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(name)).strong()).truncate().selectable(false));
+                let text = match transfer {
+                    Some((got, total)) => progress_text(got, total),
+                    None => size.or(held.flatten()).map_or_else(String::new, human_size),
+                };
+                ui.add(egui::Label::new(RichText::new(text).size(11.).color(rgb(t.secondary))).selectable(false));
+            });
+        });
+    });
+    let resp = crate::metrics::clickable(card.response);
+    // Only what the system may open without running anything; the rest is saved.
+    let openable = matrix_engine::video_file::openable_name(name).is_some();
+    resp.widget_info(|| {
+        let name = crate::list::clean_single_line(name);
+        let label = match (transfer, held) {
+            (Some(_), _) => format!("{}, {name}", i18n::t("Cancel")),
+            (None, Some(_)) => format!("{}, {name}", i18n::t("Download")),
+            (None, None) => format!("{}, {name}", i18n::t(if openable { "Open" } else { "Save" })),
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+    });
+    if crate::touch_list::tapped(&resp) {
+        match (transfer, held) {
+            (Some(_), _) => out.cancel = true,
+            (None, Some(_)) => out.fetch = true,
+            (None, None) if openable => out.open = true,
+            (None, None) => out.save = true,
+        }
+    }
+    out
+}
+
 /// The card of a file attachment: glyph, name, size or download progress, and at its end the actions as icons: Open / Save
 /// (Cancel while it downloads). `transfer` is `(received, declared total)` of the download of this very file now running.
 /// `held` is `Some(size)` while the file is not in memory and the settings keep the app from fetching it: the card then offers
 /// the download icon, and Open and Save once it is here.
 pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Option<(u64, Option<u64>)>, held: Option<Option<u64>>, saved: bool, t: &DesignTokens) -> CardOut {
+    if crate::mobile::touch() { return touch_file_card(ui, size, name, transfer, held, t); }
     use crate::icons::Icon;
     let mut out = CardOut::default();
     // Only what the system may open without running anything; the rest is saved.
@@ -485,7 +553,8 @@ pub mod probe {
         ctx.style_mut_of(ctx.theme(), |s| { s.interaction.tooltip_delay = 0.; s.interaction.show_tooltips_only_when_still = false; });
         let (mut buttons, mut shown, mut plain) = (Vec::new(), Vec::new(), Vec::<String>::new());
         let mut at = None;
-        for step in 0..7 {
+        // Let virtualized panels settle before reading their button bounds.
+        for step in -4..7 {
             let pos = at.unwrap_or_default();
             let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             let events = match step {
@@ -494,7 +563,7 @@ pub mod probe {
                 6 if at.is_some() => vec![button(false)],
                 _ => vec![],
             };
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)), time: Some(step as f64 * 0.05), events, ..Default::default() };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)), time: Some((step + 4) as f64 * 0.05), events, ..Default::default() };
             let mut frame = ctx.run_ui(raw, |ui| draw(ui));
             frame.textures_delta.clear();
             let nodes: Vec<_> = frame.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).collect();
@@ -653,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_card_actions_are_icons_at_its_end_with_names_and_touch_targets() {
+    fn the_desktop_file_card_actions_are_named_icons_at_its_end() {
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let name = "Relazione annuale con un nome davvero molto lungo che non sta nella card.pdf";
         // (label, x0, x1, height) of every named node of the card, 260 pt wide.
@@ -672,17 +741,45 @@ mod tests {
             nodes.filter_map(|(_, n)| Some((n.role() == egui::accesskit::Role::Button, n.label().or(n.value())?.to_owned(), n.bounds()?))).map(|(button, l, b)| (button, l, b.x0 as f32, b.x1 as f32, (b.y1 - b.y0) as f32)).collect::<Vec<_>>()
         };
         let labels = |n: &[(bool, String, f32, f32, f32)]| n.iter().filter(|n| n.0).map(|n| n.1.clone()).collect::<Vec<_>>();
-        crate::mobile::FORCE_TOUCH.set(true);
         let (here, loading, held) = (nodes(None, None, true), nodes(Some((1 << 20, None)), None, false), nodes(None, Some(None), false));
-        crate::mobile::FORCE_TOUCH.set(false);
         assert_eq!(labels(&here), ["Open", "Save", "Show in folder"]);
         assert_eq!(labels(&loading), ["Cancel"]);
         assert_eq!(labels(&held), ["Download"]);
         let text_end = here.iter().find(|n| n.1.contains("Relazione")).expect("the name").3;
         for (_, label, x0, x1, h) in here.iter().filter(|n| n.0) {
-            assert!(x1 - x0 >= 44. && *h >= 44., "«{label}» is a 44 pt target on touch: {x0}..{x1} x {h}");
+            let side = crate::metrics::button();
+            assert!(x1 - x0 >= side - 0.5 && *h >= side - 0.5, "«{label}» is a desktop target: {x0}..{x1} x {h}");
             assert!(*x0 >= text_end, "«{label}» starts after the name: {x0} < {text_end}");
         }
+    }
+
+    #[test]
+    fn touch_file_card_has_one_named_target_and_taps_its_name() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let flags = |o: CardOut| [o.open, o.save, o.fetch, o.cancel];
+        for (name, transfer, held, label, expected) in [
+            ("a.pdf", None, None, "Open, a.pdf", [true, false, false, false]),
+            ("a.exe", None, None, "Save, a.exe", [false, true, false, false]),
+            ("a.pdf", None, Some(Some(4096)), "Download, a.pdf", [false, false, true, false]),
+            ("a.pdf", Some((1, None)), None, "Cancel, a.pdf", [false, false, false, true]),
+        ] {
+            let draw = |ui: &mut egui::Ui| file_card(ui, Some(4096), name, transfer, held, true, &matrix_desktop::DARK);
+            let nodes = probe::bounds(vec2(320., 120.), |ui| { draw(ui); });
+            let buttons: Vec<_> = nodes.iter().filter(|n| n.0).collect();
+            assert_eq!(buttons.iter().map(|n| n.1.as_str()).collect::<Vec<_>>(), [label]);
+            assert!(buttons[0].2.height() >= 44.);
+            let text = nodes.iter().find(|n| !n.0 && n.1 == name).expect("visible filename");
+            let at = text.2.center();
+            let ctx = crate::icons::test_context();
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let mut action = CardOut::default();
+            for events in [vec![], vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(320., 120.))), events, ..Default::default() }, |ui| action = draw(ui));
+                output.textures_delta.clear();
+            }
+            assert_eq!(flags(action), expected, "tap on the filename: {label}");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     /// The card as the timeline and the shared panel call it: one of its icons pressed, what `CardOut` says came out.
