@@ -3,6 +3,9 @@
 #[cfg(test)]
 #[path = "photo_bounds_tests.rs"]
 mod photo_bounds_tests;
+#[cfg(test)]
+#[path = "sender_bounds_tests.rs"]
+mod sender_bounds_tests;
 
 use crate::list::rgb;
 use eframe::egui::{self, Align, Color32, CornerRadius, RichText, Vec2};
