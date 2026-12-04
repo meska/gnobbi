@@ -11,7 +11,7 @@ const GAP_Y: f32 = 4.;
 /// Space between the bubble and the first line.
 const TOP: f32 = 4.;
 /// Touch target: the pill's hit area is at least this tall and wide.
-const HIT: f32 = 44.;
+pub(super) const HIT: f32 = 44.;
 const PAD_X: f32 = 8.;
 const INNER: f32 = 4.;
 /// Names the «who reacted» popup lists before «+N».

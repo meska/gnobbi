@@ -128,19 +128,16 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
     }
 }
 
-/// «Save» on a picture or video: the download arrow on a dark disc in the media's bottom right corner, `lift` above what sits on that edge.
-fn save_disc(ui: &mut egui::Ui, media: egui::Rect, lift: f32, key: &str) -> bool {
-    const DISC: f32 = 28.;
-    let c = media.right_bottom() - Vec2::new(8. + DISC / 2., 8. + DISC / 2. + lift);
-    // A low picture: the disc never leaves it by the top.
-    let c = egui::pos2(c.x, c.y.max(media.top() + DISC / 2.).min(media.bottom() - DISC / 2.));
-    let hit = egui::Rect::from_center_size(c, Vec2::splat(crate::mobile::target(DISC)));
+const SAVE_DISC: f32 = 28.;
+
+fn save_disc(ui: &mut egui::Ui, hit: egui::Rect, key: &str) -> bool {
+    let c = hit.center();
     let resp = crate::metrics::clickable(ui.interact(hit, ui.scope_id().with(("save-disc", key)), egui::Sense::click()));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Save")));
     let p = ui.painter();
-    p.circle_filled(c, DISC / 2., Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 190 } else { 150 }));
+    p.circle_filled(c, SAVE_DISC / 2., Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 190 } else { 150 }));
     if resp.has_focus() {
-        p.circle_stroke(c, DISC / 2., ui.visuals().selection.stroke);
+        p.circle_stroke(c, SAVE_DISC / 2., ui.visuals().selection.stroke);
     }
     crate::icons::paint(p, c, crate::icons::Icon::DownloadSimple, false, 16., Color32::WHITE);
     resp.clicked()
@@ -915,13 +912,14 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
+                    let mut save_below = false;
                     if !album.is_empty() {
                         crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t);
                     } else if media.kind == MediaKind::File {
                         // The card below draws it.
                     } else {
                         let media_width = max - margin.sum().x;
-                        match pictures.get(id) {
+                        let media_rect = match pictures.get(id) {
                             Some(tex) => {
                                 let size = crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side);
                                 let picture = ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
@@ -932,7 +930,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t("image").into())));
                                 }
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
-                                save |= can_save && save_disc(ui, rect, lift, id.as_str());
+                                Some(rect)
                             }
                             None if (media.dims.is_some() || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
@@ -943,7 +941,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
                                 }
                                 crate::media_cards::tile_pill(ui, rect, e, acts);
-                                save |= can_save && save_disc(ui, rect, lift, id.as_str());
+                                Some(rect)
                             }
                             None => {
                                 let mut label = |ui: &mut egui::Ui| {
@@ -958,11 +956,34 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 } else {
                                     label(ui);
                                 }
+                                None
+                            }
+                        };
+                        if let Some(rect) = media_rect.filter(|_| can_save) {
+                            let inset = 8. + SAVE_DISC / 2.;
+                            let c = rect.right_bottom() - Vec2::new(inset, inset + lift);
+                            let c = egui::pos2(c.x, c.y.max(rect.top() + SAVE_DISC / 2.));
+                            let target = crate::mobile::target(SAVE_DISC);
+                            let hit = egui::Rect::from_center_size(c, Vec2::splat(target));
+                            // Larger platform targets can extend past the standard inset into the bubble padding.
+                            let overhang = (target / 2. - inset).max(0.);
+                            if rect.width().min(rect.height()) >= target && rect.expand(overhang).contains_rect(hit) {
+                                save |= save_disc(ui, hit, id.as_str());
+                            } else {
+                                save_below = true;
                             }
                         }
                     }
                     if over && !shown.is_empty() {
                         crate::reactions::show(ui, e, &shown, group, true, egui::Rect::NOTHING, acts.press, &mut acts.react, t);
+                    }
+                    if save_below {
+                        // Leave room for the reaction hit area, which reaches below its painted pill.
+                        if lift > 0. {
+                            ui.add_space((crate::reactions::HIT - pill_h).max(0.) / 2.);
+                        }
+                        let (hit, _) = ui.allocate_exact_size(Vec2::splat(crate::mobile::target(SAVE_DISC)), egui::Sense::hover());
+                        save |= save_disc(ui, hit, id.as_str());
                     }
                 }
                 if let (Some(audio), matrix_domain::TimelineId::Server(id)) = (&e.audio, &e.id.id) {
@@ -1014,7 +1035,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 } else if let Some(name) = &e.attachment_name
                     && !e.redacted
                     && album.is_empty() // an album is saved from the viewer, picture by picture
-                    && !pills_over_media(e) // a picture or video carries the save disc on itself
+                    && !pills_over_media(e) // pictures and videos draw their own Save control
                     && ui.button(crate::icons::with_label(crate::icons::Icon::DownloadSimple, name)).clicked()
                 {
                     save = true;
