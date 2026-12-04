@@ -221,3 +221,14 @@ fn a_drag_just_over_the_threshold_is_not_cut_short_by_the_first_frame() {
     r.swipe(a, b, 12, 0.025);
     assert_eq!((r.at, r.gos), (3, 1), "63 pt of finger travel is more than the 60 pt threshold");
 }
+
+#[test]
+fn arrow_keys_step_once_each_way() {
+    let key = |k| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let mut r = Rig::new(2);
+    r.frame(key(egui::Key::ArrowRight), "key", Pos2::ZERO);
+    assert_eq!((r.at, r.gos), (3, 1));
+    r.frame(key(egui::Key::ArrowLeft), "key", Pos2::ZERO);
+    r.frame(key(egui::Key::ArrowLeft), "key", Pos2::ZERO);
+    assert_eq!((r.at, r.gos), (1, 3));
+}

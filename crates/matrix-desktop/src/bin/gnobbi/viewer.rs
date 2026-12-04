@@ -55,15 +55,20 @@ fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
 /// Farthest a finger or pointer travels before a drag counts as a swipe, in points.
 const SWIPE: f32 = 60.;
 const SWIPE_CLOSE: f32 = 90.;
+/// A quick flick steps from this far, if it is at least this fast (points, points per second).
+const FLICK: f32 = 20.;
+const FLICK_SPEED: f32 = 300.;
 const MAX_ZOOM: f32 = 8.;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Swipe { None, Next, Previous, Close }
 
-/// What a finished drag of `d` means at normal size: sideways steps to the next or previous picture (left = next), a long
-/// vertical one closes (touch only: a mouse drag is not a gesture to dismiss with).
-fn swipe(d: egui::Vec2, touch: bool) -> Swipe {
-    if d.x.abs() >= SWIPE && d.x.abs() > d.y.abs() {
+/// What a finished drag of `d` (moving at `vx` pt/s when let go) means at normal size: sideways steps to the next or previous
+/// picture (left = next), far enough or a quick flick in that direction; a long vertical one closes (touch only: a mouse drag
+/// is not a gesture to dismiss with).
+fn swipe(d: egui::Vec2, vx: f32, touch: bool) -> Swipe {
+    let flick = d.x.abs() >= FLICK && vx.abs() >= FLICK_SPEED && vx * d.x > 0.;
+    if (d.x.abs() >= SWIPE || flick) && d.x.abs() > d.y.abs() {
         if d.x < 0. { Swipe::Next } else { Swipe::Previous }
     } else if touch && d.y.abs() >= SWIPE_CLOSE && d.y.abs() > d.x.abs() {
         Swipe::Close
@@ -151,6 +156,8 @@ impl Viewer {
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if key(egui::Key::ArrowLeft) && let Some(p) = previous { action = Action::Go(p.clone()); }
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
+        // The left-edge back swipe of the chat below does not start under an open viewer: there it steps back.
+        crate::mobile::cancel_back_drag(ctx);
         let screen = frame(ctx.content_rect(), cfg!(target_os = "macos"));
         let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
@@ -236,7 +243,12 @@ impl Viewer {
             self.pan = egui::Vec2::ZERO;
         }
         if resp.dragged() {
-            if self.zoom > 1. { self.pan += resp.drag_delta(); } else { self.drag += resp.drag_delta(); }
+            // From the press, not from the frame the drag started: egui leaves out the first few points of travel.
+            let from_press = ui.input(|i| Some(i.pointer.latest_pos()? - i.pointer.press_origin()?));
+            match from_press.filter(|_| self.zoom == 1.) {
+                Some(d) => self.drag = d,
+                None => if self.zoom > 1. { self.pan += resp.drag_delta(); } else { self.drag += resp.drag_delta(); },
+            }
         }
         let shown = fitted * self.zoom;
         // The zoomed picture cannot be dragged off the screen.
@@ -244,8 +256,9 @@ impl Viewer {
         self.pan = self.pan.clamp(-room, room);
         if resp.drag_stopped() {
             let moved = std::mem::take(&mut self.drag);
+            let vx = ui.input(|i| i.pointer.velocity().x);
             if self.zoom == 1. {
-                match swipe(moved, phone) {
+                match swipe(moved, vx, phone) {
                     Swipe::Next => if let Some(n) = next { *action = Action::Go(n.clone()); },
                     Swipe::Previous => if let Some(p) = previous { *action = Action::Go(p.clone()); },
                     Swipe::Close => *action = Action::Close,
@@ -454,15 +467,21 @@ mod tests {
 
     #[test]
     fn a_sideways_swipe_steps_and_a_long_vertical_one_closes_on_touch_only() {
-        assert_eq!(swipe(vec2(-80., 10.), false), Swipe::Next);
-        assert_eq!(swipe(vec2(80., -10.), true), Swipe::Previous);
-        assert_eq!(swipe(vec2(10., 120.), true), Swipe::Close);
-        assert_eq!(swipe(vec2(-10., -120.), true), Swipe::Close);
-        assert_eq!(swipe(vec2(10., 120.), false), Swipe::None);
-        assert_eq!(swipe(vec2(30., 30.), true), Swipe::None);
+        assert_eq!(swipe(vec2(-80., 10.), 0., false), Swipe::Next);
+        assert_eq!(swipe(vec2(80., -10.), 0., true), Swipe::Previous);
+        assert_eq!(swipe(vec2(10., 120.), 0., true), Swipe::Close);
+        assert_eq!(swipe(vec2(-10., -120.), 0., true), Swipe::Close);
+        assert_eq!(swipe(vec2(10., 120.), 0., false), Swipe::None);
+        assert_eq!(swipe(vec2(30., 30.), 0., true), Swipe::None);
         // A diagonal drag goes with its longer side.
-        assert_eq!(swipe(vec2(70., 95.), true), Swipe::Close);
-        assert_eq!(swipe(vec2(95., 70.), true), Swipe::Previous);
+        assert_eq!(swipe(vec2(70., 95.), 0., true), Swipe::Close);
+        assert_eq!(swipe(vec2(95., 70.), 0., true), Swipe::Previous);
+        // A flick: short but fast and the same way; slow, or fast the other way, is not one.
+        assert_eq!(swipe(vec2(-45., 4.), -500., true), Swipe::Next);
+        assert_eq!(swipe(vec2(45., 4.), 500., false), Swipe::Previous);
+        assert_eq!(swipe(vec2(-45., 4.), -100., true), Swipe::None);
+        assert_eq!(swipe(vec2(-45., 4.), 500., true), Swipe::None);
+        assert_eq!(swipe(vec2(-10., 0.), -900., true), Swipe::None);
     }
 
     #[test]
