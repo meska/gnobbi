@@ -478,3 +478,8 @@ mod tests {
         assert!(!v.near_start(&[item("$1"), item("$2"), item("$3"), item("$4"), item("$b")]));
     }
 }
+
+// Headless touch harness for the swipe in the viewer (a child module: it reads the private thresholds and fields).
+#[cfg(test)]
+#[path = "viewer_swipe_tests.rs"]
+mod swipe_tests;

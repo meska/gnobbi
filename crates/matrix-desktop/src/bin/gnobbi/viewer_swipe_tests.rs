@@ -1,0 +1,223 @@
+//! Swipe in the media viewer on a 436 pt phone, frame by frame: a simulated finger (Touch + pointer events at 60 Hz)
+//! drives the real `Viewer::show` over a chat-like ScrollArea, and every frame prints distance, speed, thresholds,
+//! direction, index before/after, zoom/pan and what moved underneath. Run with `--nocapture` to read the table.
+use super::*;
+use eframe::egui::{pos2, vec2, Event, Pos2, TouchPhase};
+
+const W: f32 = 436.;
+const H: f32 = 900.;
+
+struct Rig {
+    ctx: egui::Context,
+    v: Viewer,
+    items: Vec<Item>,
+    at: usize,
+    tex: egui::TextureHandle,
+    time: f64,
+    frame_no: usize,
+    gos: usize,
+    closed: bool,
+    under_scroll: f32,
+    under_taps: usize,
+    back: Vec<String>,
+    origin: Pos2,
+}
+
+impl Rig {
+    /// Five synthetic items (photo, video, photo, photo, video) with the viewer on `at`.
+    fn new(at: usize) -> Self {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
+        let tex = ctx.load_texture("swipe-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
+        let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
+        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO };
+        r.frame(vec![], "idle", Pos2::ZERO); // the Area is laid out invisibly on its first frame
+        r.frame(vec![], "idle", Pos2::ZERO);
+        r
+    }
+
+    fn frame(&mut self, events: Vec<Event>, phase: &str, pos: Pos2) {
+        self.time += 1. / 60.;
+        self.frame_no += 1;
+        let raw = egui::RawInput { time: Some(self.time), screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(W, H))), events, ..Default::default() };
+        let (before, tex, items) = (self.at, self.tex.clone(), self.items.clone());
+        let (mut action, mut vel, mut offset, mut taps, mut back) = (Action::None, Vec2Pair::default(), 0., 0, None);
+        let v = &mut self.v;
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            // The chat or grid below: a tall ScrollArea whose rows take taps and drags, as bubbles and thumbnails do.
+            let o = egui::ScrollArea::vertical().id_salt("under").show(ui, |ui| {
+                for _ in 0..60 {
+                    let (rect, r) = ui.allocate_exact_size(vec2(W, 60.), egui::Sense::click_and_drag());
+                    taps += r.clicked() as usize;
+                    ui.painter().rect_stroke(rect, 0., egui::Stroke::new(1., egui::Color32::DARK_GRAY), egui::StrokeKind::Inside);
+                }
+            });
+            offset = o.state.offset().y;
+            let ctx = ui.ctx().clone();
+            vel = Vec2Pair(ctx.input(|i| i.pointer.velocity()));
+            back = crate::mobile::back_drag(&ctx); // the app asks for the left-edge back swipe on every frame of a phone chat
+            action = v.show(&ctx, Some(&tex), &items, None);
+        });
+        out.textures_delta.clear();
+        match &action {
+            Action::Go(item) => { self.at = self.items.iter().position(|i| i.id == item.id).unwrap(); self.gos += 1; self.v.go(item); }
+            Action::Close => self.closed = true,
+            _ => {}
+        }
+        self.under_taps += taps;
+        self.under_scroll = offset;
+        if let Some(b) = &back { self.back.push(format!("{b:?}")); }
+        let (dx, dy) = if phase == "idle" { (0., 0.) } else { (pos.x - self.origin.x, pos.y - self.origin.y) };
+        let act = match &action { Action::Go(i) => format!("Go({})", i.name), Action::Close => "Close".into(), _ => "-".into() };
+        println!(
+            "f{:03} {:<5} d=({:>6.1},{:>6.1}) v=({:>7.1},{:>7.1})pt/s thr={SWIPE}/{SWIPE_CLOSE} dir={} drag=({:>6.1},{:>6.1}) zoom={:.2} pan=({:>5.1},{:>5.1}) idx {}->{} act={} under_scroll={:.1} under_taps={} back={:?}",
+            self.frame_no, phase, dx, dy, vel.0.x, vel.0.y,
+            if dx.abs() > dy.abs() { if dx < 0. { "H<-" } else { "H->" } } else if dy != 0. { "V" } else { "." },
+            self.v.drag.x, self.v.drag.y, self.v.zoom, self.v.pan.x, self.v.pan.y, before, self.at, act, offset, self.under_taps, back,
+        );
+    }
+
+    fn touch(&mut self, phase: TouchPhase, p: Pos2, pressed: Option<bool>, label: &str) {
+        let mut ev = vec![Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos: p, force: None }, Event::PointerMoved(p)];
+        ev.extend(pressed.map(|pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }));
+        self.frame(ev, label, p);
+    }
+
+    /// A finger from `from` to `to` in `frames` equal steps of `dt` seconds each, then lifted; four idle frames follow.
+    fn swipe(&mut self, from: Pos2, to: Pos2, frames: usize, dt: f64) {
+        self.origin = from;
+        self.touch(TouchPhase::Start, from, None, "hover");
+        self.touch(TouchPhase::Start, from, Some(true), "down");
+        for k in 1..=frames {
+            self.time += dt - 1. / 60.;
+            self.touch(TouchPhase::Move, from + (to - from) * (k as f32 / frames as f32), None, "move");
+        }
+        self.time += dt - 1. / 60.;
+        self.touch(TouchPhase::End, to, Some(false), "up");
+        for _ in 0..4 { self.frame(vec![], "rest", to); }
+    }
+
+    fn from_middle(&self, dx: f32, dy: f32) -> (Pos2, Pos2) {
+        let from = pos2(W / 2. - dx / 2., 450. - dy / 2.);
+        (from, from + vec2(dx, dy))
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Vec2Pair(egui::Vec2);
+
+#[test]
+fn flick_forward_steps_to_the_next_item() {
+    // 45 pt in 80 ms (≈560 pt/s): a flick, short of the 60 pt distance threshold.
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-45., 4.);
+    r.swipe(a, b, 5, 0.016);
+    assert_eq!((r.at, r.gos), (3, 1), "a fast flick of 45 pt must step forward once");
+}
+
+#[test]
+fn flick_back_steps_to_the_previous_item() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(45., -4.);
+    r.swipe(a, b, 5, 0.016);
+    assert_eq!((r.at, r.gos), (1, 1), "a fast flick of 45 pt must step back once");
+}
+
+#[test]
+fn finger_travel_just_over_the_threshold_steps() {
+    // The finger travels 66 pt in 6 pt steps, 0.3 s: more than SWIPE, whatever the first frames of the drag swallow.
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-66., 0.);
+    r.swipe(a, b, 11, 0.027);
+    assert_eq!((r.at, r.gos), (3, 1), "66 pt of finger travel must pass the 60 pt threshold");
+}
+
+#[test]
+fn slow_short_drag_returns_to_the_current_item() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-40., 3.);
+    r.swipe(a, b, 20, 0.05);
+    assert_eq!((r.at, r.gos, r.closed), (2, 0, false));
+    assert_eq!(r.v.drag, egui::Vec2::ZERO, "the picture is back in place");
+}
+
+#[test]
+fn slow_long_drag_steps_once() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-120., 6.);
+    r.swipe(a, b, 24, 0.05);
+    assert_eq!((r.at, r.gos), (3, 1));
+}
+
+#[test]
+fn one_long_fast_gesture_steps_exactly_one_item() {
+    let mut r = Rig::new(1);
+    let (a, b) = r.from_middle(-320., 0.);
+    r.swipe(a, b, 6, 0.016);
+    assert_eq!((r.at, r.gos), (2, 1), "one gesture, one step, no duplicate in the frames after the release");
+}
+
+#[test]
+fn the_ends_of_the_list_bounce_without_changing() {
+    let mut r = Rig::new(0);
+    let (a, b) = r.from_middle(120., 0.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.at, r.gos, r.v.drag), (0, 0, egui::Vec2::ZERO), "first item: previous does nothing");
+    let mut r = Rig::new(4);
+    let (a, b) = r.from_middle(-120., 0.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.at, r.gos, r.v.drag), (4, 0, egui::Vec2::ZERO), "last item: next does nothing");
+}
+
+#[test]
+fn a_long_vertical_swipe_closes_and_does_not_step() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(6., 150.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.closed, r.gos), (true, 0), "vertical closes");
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-150., 10.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.closed, r.at), (false, 3), "horizontal does not close");
+}
+
+#[test]
+fn a_dragged_zoomed_photo_pans_and_does_not_change_item() {
+    let mut r = Rig::new(2);
+    let c = pos2(W / 2., 450.);
+    r.frame(vec![Event::PointerMoved(c), Event::Zoom(3.)], "zoom", c);
+    assert!(r.v.zoom > 2.9, "zoom {}", r.v.zoom);
+    let (a, b) = r.from_middle(-100., 0.);
+    r.swipe(a, b, 10, 0.03);
+    assert_eq!((r.at, r.gos, r.closed), (2, 0, false));
+    assert!(r.v.pan.x < -1., "the photo moved with the finger: pan {:?}", r.v.pan);
+}
+
+#[test]
+fn nothing_underneath_scrolls_or_takes_a_tap() {
+    for (dx, dy) in [(-120., 0.), (0., 150.), (45., 0.), (-60., 5.)] {
+        let mut r = Rig::new(2);
+        let (a, b) = r.from_middle(dx, dy);
+        r.swipe(a, b, 8, 0.03);
+        assert_eq!((r.under_scroll, r.under_taps), (0., 0), "swipe ({dx},{dy}): the chat or grid below reacted");
+    }
+}
+
+#[test]
+fn a_back_step_started_at_the_left_edge_does_not_also_leave_the_chat() {
+    // The app asks `back_drag` on every frame of a phone chat; the viewer is drawn above it.
+    let mut r = Rig::new(2);
+    r.swipe(pos2(10., 450.), pos2(130., 452.), 12, 0.03);
+    println!("edge swipe: at={} gos={} back={:?}", r.at, r.gos, r.back);
+    assert!(r.back.is_empty(), "the left-edge back gesture fired under the open viewer: {:?}", r.back);
+}
+
+#[test]
+fn a_drag_just_over_the_threshold_is_not_cut_short_by_the_first_frame() {
+    // 63 pt of finger travel in 12 steps of 5.25 pt over 0.3 s: the steps that only start the drag are not counted.
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-63., 0.);
+    r.swipe(a, b, 12, 0.025);
+    assert_eq!((r.at, r.gos), (3, 1), "63 pt of finger travel is more than the 60 pt threshold");
+}
