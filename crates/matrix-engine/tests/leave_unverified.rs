@@ -2,6 +2,8 @@
 //! read of our own membership (403 / 5xx). `leave_room` must answer Forbidden (an unreadable
 //! membership is not «not joined») so the row stays with an error line. Loopback fake homeserver, no Docker.
 #![cfg(feature = "sdk")]
+// The SDK's sync_once future exceeds rustc's default query depth in this test crate.
+#![recursion_limit = "256"]
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{
     operations::{OperationError, leave_room},

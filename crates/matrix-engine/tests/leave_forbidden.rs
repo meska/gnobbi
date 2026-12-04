@@ -3,6 +3,8 @@
 //! In-process loopback homeserver (plain /sync, no Docker). If the server then says we are not in the room
 //! (state read answers 404 / non-join), the 403 counts as a completed leave.
 #![cfg(feature = "sdk")]
+// The SDK's sync_once future exceeds rustc's default query depth in this test crate.
+#![recursion_limit = "256"]
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{
     operations::{OperationError, leave_room},

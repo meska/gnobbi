@@ -2,6 +2,8 @@
 //! identity, secret storage and key backup (what a user's first device has), and writes the
 //! recovery key to SEED_OUT (0600). The CLI then logs in as a NEW, unverified device.
 #![cfg(feature = "sdk")]
+// The SDK's sync_once future exceeds rustc's default query depth in this test crate.
+#![recursion_limit = "256"]
 use matrix_engine::sdk::{Client, reqwest::Certificate};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
