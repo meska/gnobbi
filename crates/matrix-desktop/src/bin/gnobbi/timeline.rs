@@ -482,7 +482,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200., 100.))), events, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let (_, resp) = ui.allocate_exact_size(egui::vec2(50., 50.), egui::Sense::click());
-                super::sender_link(resp, "@bob:example.org", &mut acts);
+                super::sender_link(resp, "@bob:example.org", None, &mut acts);
             });
             out.textures_delta.clear();
             cursor = out.platform_output.cursor_icon;
@@ -550,8 +550,8 @@ pub type Pictures = std::collections::HashMap<matrix_domain::EventId, egui::Text
 pub use crate::avatar::Avatars;
 
 /// Makes `resp` (a sender's name, picture or mention pill) open that member's card: hand cursor, screen-reader label, click.
-fn sender_link(resp: egui::Response, user: &str, acts: &mut Acts) -> egui::Response {
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Open profile")));
+fn sender_link(resp: egui::Response, user: &str, name: Option<&str>, acts: &mut Acts) -> egui::Response {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.unwrap_or_else(|| i18n::t("Open profile"))));
     let resp = crate::metrics::clickable(resp);
     if resp.clicked() { acts.profile = Some(user.to_owned()); }
     resp
@@ -846,7 +846,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let mut inline = body.is_some() && e.thread.is_none() && big.is_none() && tail_w + FOOT_GAP + foot_w <= inner;
             let mut w = text_w.max(if inline { tail_w + FOOT_GAP + foot_w } else { foot_w });
             if let Some(name) = label {
-                w = w.max(measure(name, 12.));
+                w = w.max(ui.painter().layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x.min(inner));
             }
             if e.forwarded {
                 w = w.max(measure(i18n::t("Forwarded"), 12.));
@@ -880,10 +880,22 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let (name, twin) = split_id(name, id);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
-                        sender_link(ui.add(egui::Label::new(RichText::new(name).size(12.).strong().color(rgb(t.accent))).sense(egui::Sense::click())), id, acts).on_hover_text(id);
-                        if twin {
+                        let sender = egui::Label::new(RichText::new(name).size(12.).strong().color(rgb(t.accent)))
+                            .truncate().show_tooltip_when_elided(false).sense(egui::Sense::click());
+                        let hit = if twin {
+                            // Keep room for the ID that distinguishes two members with the same name.
+                            let id_w = ui.painter().layout_no_wrap(id.to_owned(), egui::FontId::proportional(10.), Color32::WHITE).size().x;
+                            let width = ui.available_width();
+                            let hit = ui.scope(|ui| {
+                                ui.set_max_width(width - id_w.min(width / 2.) - ui.spacing().item_spacing.x);
+                                ui.add(sender)
+                            }).inner;
                             ui.add(egui::Label::new(RichText::new(id).size(10.).color(rgb(t.secondary))).truncate());
-                        }
+                            hit
+                        } else {
+                            ui.add(sender)
+                        };
+                        sender_link(hit, id, label, acts).on_hover_text(id);
                     });
                 }
                 if e.forwarded {
@@ -1079,8 +1091,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::click());
                                     paint_avatar(ui, rect, &pic, &initials, 9., t);
-                                    sender_link(resp, &s.id, acts);
-                                    sender_link(ui.add(egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click())), &s.id, acts);
+                                    sender_link(resp, &s.id, None, acts);
+                                    sender_link(ui.add(egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click())), &s.id, None, acts);
                                     continue;
                                 }
                                 for (text, url) in link_parts(seg) {
@@ -1181,7 +1193,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
             let rect = egui::Rect::from_min_size(egui::pos2(column.left(), frame.response.rect.bottom() - 32.), Vec2::splat(32.));
             paint_avatar(ui, rect, &pic, &initials, 12., t);
-            sender_link(ui.interact(rect, ui.scope_id().with(("sender", &e.id.id)), egui::Sense::click()), &s.id, acts);
+            sender_link(ui.interact(rect, ui.scope_id().with(("sender", &e.id.id)), egui::Sense::click()), &s.id, None, acts);
         }
         opened = menu_at(ui, frame.response.rect, e, acts);
         bubble = frame.response.rect;
