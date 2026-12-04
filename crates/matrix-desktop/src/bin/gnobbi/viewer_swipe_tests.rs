@@ -98,6 +98,40 @@ impl Rig {
         for _ in 0..4 { self.frame(vec![], "rest", to); }
     }
 
+    /// Two fingers as egui-winit sends them: A is the emulated pointer, B only a `Touch`; the release carries `PointerGone`.
+    fn pinch(&mut self, (a0, a1): (Pos2, Pos2), (b0, b1): (Pos2, Pos2), frames: usize, dt: f64) {
+        let t = |id, phase, p| Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(id), phase, pos: p, force: None };
+        let btn = |p, pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut step = |r: &mut Self, ev, label, p| { r.time += dt - 1. / 60.; r.frame(ev, label, p); };
+        self.origin = a0;
+        step(self, vec![t(0, TouchPhase::Start, a0), Event::PointerMoved(a0), btn(a0, true)], "downA", a0);
+        step(self, vec![t(1, TouchPhase::Start, b0)], "downB", a0);
+        for k in 1..=frames {
+            let f = k as f32 / frames as f32;
+            let (a, b) = (a0 + (a1 - a0) * f, b0 + (b1 - b0) * f);
+            step(self, vec![t(0, TouchPhase::Move, a), Event::PointerMoved(a), t(1, TouchPhase::Move, b)], "pinch", a);
+        }
+        step(self, vec![t(1, TouchPhase::End, b1)], "upB", a1);
+        step(self, vec![t(0, TouchPhase::End, a1), btn(a1, false), Event::PointerGone], "upA", a1);
+        for _ in 0..4 { self.frame(vec![], "rest", a1); }
+    }
+
+    /// A mouse drag on desktop: press, `frames` moves of `dt` seconds, release.
+    fn mouse(&mut self, from: Pos2, to: Pos2, frames: usize, dt: f64) {
+        crate::mobile::FORCE_TOUCH.set(false);
+        let btn = |p, pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.origin = from;
+        self.frame(vec![Event::PointerMoved(from), btn(from, true)], "down", from);
+        for k in 1..=frames {
+            let p = from + (to - from) * (k as f32 / frames as f32);
+            self.time += dt - 1. / 60.;
+            self.frame(vec![Event::PointerMoved(p)], "move", p);
+        }
+        self.time += dt - 1. / 60.;
+        self.frame(vec![btn(to, false)], "up", to);
+        for _ in 0..4 { self.frame(vec![], "rest", to); }
+    }
+
     fn from_middle(&self, dx: f32, dy: f32) -> (Pos2, Pos2) {
         let from = pos2(W / 2. - dx / 2., 450. - dy / 2.);
         (from, from + vec2(dx, dy))
@@ -231,4 +265,34 @@ fn arrow_keys_step_once_each_way() {
     r.frame(key(egui::Key::ArrowLeft), "key", Pos2::ZERO);
     r.frame(key(egui::Key::ArrowLeft), "key", Pos2::ZERO);
     assert_eq!((r.at, r.gos), (1, 3));
+}
+
+#[test]
+fn pinching_a_zoomed_photo_back_to_normal_does_not_change_item() {
+    for (frames, dt) in [(12, 0.03), (5, 0.016)] {
+        let mut r = Rig::new(2);
+        let c = pos2(W / 2., 450.);
+        r.frame(vec![Event::PointerMoved(c), Event::Zoom(2.5)], "zoom", c);
+        r.pinch((pos2(120., 450.), pos2(190., 452.)), (pos2(320., 450.), pos2(250., 448.)), frames, dt);
+        assert_eq!((r.at, r.gos, r.closed), (2, 0, false), "pinch back from 2.5 ({frames} frames)");
+    }
+}
+
+#[test]
+fn a_fast_pinch_at_normal_size_does_not_change_item() {
+    let mut r = Rig::new(2);
+    r.pinch((pos2(150., 450.), pos2(180., 452.)), (pos2(290., 450.), pos2(260., 448.)), 4, 0.016);
+    assert_eq!((r.at, r.gos, r.closed), (2, 0, false));
+}
+
+#[test]
+fn a_quick_mouse_drag_is_not_a_flick() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-24., 2.);
+    r.mouse(a, b, 3, 0.016);
+    assert_eq!((r.at, r.gos), (2, 0), "24 pt with a mouse stays short of the distance threshold");
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-80., 2.);
+    r.mouse(a, b, 10, 0.02);
+    assert_eq!((r.at, r.gos), (3, 1), "80 pt with a mouse steps");
 }

@@ -64,10 +64,10 @@ const MAX_ZOOM: f32 = 8.;
 enum Swipe { None, Next, Previous, Close }
 
 /// What a finished drag of `d` (moving at `vx` pt/s when let go) means at normal size: sideways steps to the next or previous
-/// picture (left = next), far enough or a quick flick in that direction; a long vertical one closes (touch only: a mouse drag
+/// picture (left = next), far enough or a quick flick in that direction (touch only); a long vertical one closes (touch only: a mouse drag
 /// is not a gesture to dismiss with).
 fn swipe(d: egui::Vec2, vx: f32, touch: bool) -> Swipe {
-    let flick = d.x.abs() >= FLICK && vx.abs() >= FLICK_SPEED && vx * d.x > 0.;
+    let flick = touch && d.x.abs() >= FLICK && vx.abs() >= FLICK_SPEED && vx * d.x > 0.;
     if (d.x.abs() >= SWIPE || flick) && d.x.abs() > d.y.abs() {
         if d.x < 0. { Swipe::Next } else { Swipe::Previous }
     } else if touch && d.y.abs() >= SWIPE_CLOSE && d.y.abs() > d.x.abs() {
@@ -101,11 +101,13 @@ pub struct Viewer {
     pan: egui::Vec2,
     /// How far the current drag has moved the picture at normal size.
     drag: egui::Vec2,
+    /// The press has had two fingers or a zoomed photo: it pans or zooms, it never steps or closes.
+    pinched: bool,
 }
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -238,6 +240,7 @@ impl Viewer {
         if resp.double_clicked() {
             self.zoom = if self.zoom > 1.01 { 1. } else { 2.5 };
         }
+        self.pinched |= self.zoom > 1. || pinch != 1. || ui.input(|i| i.multi_touch().is_some());
         if self.zoom <= 1.01 {
             self.zoom = 1.;
             self.pan = egui::Vec2::ZERO;
@@ -245,9 +248,9 @@ impl Viewer {
         if resp.dragged() {
             // From the press, not from the frame the drag started: egui leaves out the first few points of travel.
             let from_press = ui.input(|i| Some(i.pointer.latest_pos()? - i.pointer.press_origin()?));
-            match from_press.filter(|_| self.zoom == 1.) {
+            match from_press.filter(|_| self.zoom == 1. && !self.pinched) {
                 Some(d) => self.drag = d,
-                None => if self.zoom > 1. { self.pan += resp.drag_delta(); } else { self.drag += resp.drag_delta(); },
+                None => if self.zoom > 1. { self.pan += resp.drag_delta(); } else if !self.pinched { self.drag += resp.drag_delta(); },
             }
         }
         let shown = fitted * self.zoom;
@@ -257,7 +260,7 @@ impl Viewer {
         if resp.drag_stopped() {
             let moved = std::mem::take(&mut self.drag);
             let vx = ui.input(|i| i.pointer.velocity().x);
-            if self.zoom == 1. {
+            if self.zoom == 1. && !self.pinched {
                 match swipe(moved, vx, phone) {
                     Swipe::Next => if let Some(n) = next { *action = Action::Go(n.clone()); },
                     Swipe::Previous => if let Some(p) = previous { *action = Action::Go(p.clone()); },
@@ -266,6 +269,8 @@ impl Viewer {
                 }
             }
         }
+        if !ui.input(|i| i.pointer.any_down()) { self.pinched = false; }
+        if self.pinched { self.drag = egui::Vec2::ZERO; }
         let rect = egui::Rect::from_center_size(area.center() + self.pan + if self.zoom == 1. { self.drag } else { egui::Vec2::ZERO }, shown);
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
@@ -478,7 +483,7 @@ mod tests {
         assert_eq!(swipe(vec2(95., 70.), 0., true), Swipe::Previous);
         // A flick: short but fast and the same way; slow, or fast the other way, is not one.
         assert_eq!(swipe(vec2(-45., 4.), -500., true), Swipe::Next);
-        assert_eq!(swipe(vec2(45., 4.), 500., false), Swipe::Previous);
+        assert_eq!(swipe(vec2(45., 4.), 500., false), Swipe::None);
         assert_eq!(swipe(vec2(-45., 4.), -100., true), Swipe::None);
         assert_eq!(swipe(vec2(-45., 4.), 500., true), Swipe::None);
         assert_eq!(swipe(vec2(-10., 0.), -900., true), Swipe::None);
