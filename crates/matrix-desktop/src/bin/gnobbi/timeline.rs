@@ -1,5 +1,9 @@
 //! Central column: the selected room's messages, read-only. Rows have different heights, so the
 //! heights seen so far are cached and off-screen rows are replaced by empty space.
+#[cfg(test)]
+#[path = "photo_bounds_tests.rs"]
+mod photo_bounds_tests;
+
 use crate::list::rgb;
 use eframe::egui::{self, Align, Color32, CornerRadius, RichText, Vec2};
 use crate::media_cards::Role;
