@@ -318,8 +318,8 @@ fn opened_audio(bytes: &[u8]) -> Result<crate::media::OpenedAudio, MediaError> {
 }
 
 /// Save the original of an exact scoped attachment (image, video, audio or file) to `dest`.
-/// Bytes are decrypted in memory and only `dest` is written (through `dest.part`, renamed
-/// when complete); no thumbnail and no temp file. Over `max_bytes` is `TooLarge`.
+/// Bytes are decrypted in memory and written directly to `dest`; no thumbnail or temp file.
+/// Over `max_bytes` is `TooLarge`.
 pub async fn save_attachment(
     client: &matrix_sdk::Client,
     account: matrix_domain::AccountId,
@@ -417,7 +417,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
-    async fn write_dest_failure_is_logged_with_kind_and_path_only() {
+    async fn write_dest_reports_failure_for_a_missing_parent_and_writes_an_existing_one() {
         let root = std::env::temp_dir().join(format!("gnobbi-save-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let dest = root.join("missing/photo.png");

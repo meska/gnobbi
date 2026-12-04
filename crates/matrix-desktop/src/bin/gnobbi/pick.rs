@@ -377,14 +377,49 @@ pub fn save_dir() -> PathBuf {
     }
 }
 
-/// `<downloads>/Gnobbi/<server>/<room>`; each part is one folder name: no separators or control characters, never empty or hidden.
-pub fn room_dir(downloads: &Path, server: &str, room: &str) -> PathBuf {
-    let part = |s: &str, empty: &str| {
-        let c: String = s.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':') { '_' } else { c }).collect();
-        let c = c.trim().trim_start_matches('.').trim();
-        if c.is_empty() { empty.to_owned() } else { safe_name(c) }
+/// `<downloads>/Gnobbi/<server>/<room>`, with portable folder names on every platform.
+pub fn room_dir(downloads: &Path, server: &str, room: &str, room_id: &str) -> PathBuf {
+    let part = |s: &str| {
+        let c: String = s.chars().filter(|&c| !name_format_char(c)).map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }
+        }).collect();
+        let c = c.trim_matches(|c: char| c == '.' || c.is_whitespace());
+        if c.is_empty() { return None; }
+        let mut name = short_name(c);
+        let end = name.trim_end_matches(['.', ' ']).len();
+        name.truncate(end);
+        let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+        let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || matches!(numbered, Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+        {
+            name.insert(0, '_');
+        }
+        Some(name)
     };
-    downloads.join("Gnobbi").join(part(server, "server")).join(part(room, "room"))
+    let local_id = room_id.strip_prefix('!').unwrap_or(room_id).split(':').next().unwrap_or_default();
+    let server = part(server).unwrap_or_else(|| "server".into());
+    let room = part(room).or_else(|| part(local_id)).unwrap_or_else(|| "room".into());
+    downloads.join("Gnobbi").join(server).join(room)
+}
+
+/// Create the preferred directory, or use its nearest existing parent within Downloads.
+pub fn unused_save_path(dir: &Path, downloads: &Path, name: &str) -> PathBuf {
+    let dir = if std::fs::create_dir_all(dir).is_ok() {
+        dir
+    } else {
+        dir.ancestors().skip(1).take_while(|p| *p != downloads && p.starts_with(downloads))
+            .find(|p| p.is_dir()).unwrap_or(downloads)
+    };
+    let base = safe_name(name);
+    let mut path = dir.join(&base);
+    for n in 2.. {
+        if !path.exists() {
+            break;
+        }
+        path = dir.join(format!("{n}-{base}"));
+    }
+    path
 }
 
 /// Longest file name offered, in bytes (APFS and most filesystems cap a component at 255).
@@ -394,10 +429,18 @@ const MAX_NAME: usize = 120;
 /// at most `MAX_NAME` bytes with the extension kept, cut on a character boundary.
 pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).find(|c| !c.trim().is_empty()).unwrap_or("");
-    // Format characters that disguise a name: zero-width space/joiners, bidi marks/overrides/isolates, line/paragraph separators, BOM (not U+200D: emoji).
-    let clean: String = last.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200B}'..='\u{200C}' | '\u{200E}'..='\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')).collect();
+    let clean: String = last.chars().filter(|&c| !c.is_control() && !name_format_char(c)).collect();
     let base = clean.trim().trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     if base.is_empty() { return "file".to_owned(); }
+    short_name(base)
+}
+
+// Format characters that disguise a name (not U+200D: emoji).
+fn name_format_char(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200C}' | '\u{200E}'..='\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')
+}
+
+fn short_name(base: &str) -> String {
     if base.len() <= MAX_NAME { return base.to_owned(); }
     // shortcut: an "extension" is what follows the last dot when it is short; upgrade if odd names matter.
     let (stem, ext) = match base.rsplit_once('.') {
@@ -565,10 +608,56 @@ mod tests {
 
     #[test]
     fn room_dir_is_gnobbi_server_room_with_invalid_characters_replaced() {
-        let d = Path::new("/h/Downloads");
-        assert_eq!(room_dir(d, "example.org", "Team"), d.join("Gnobbi/example.org/Team"));
-        assert_eq!(room_dir(d, "a:8448", "../a/b\\c\n"), d.join("Gnobbi/a_8448/_a_b_c_"));
-        assert_eq!(room_dir(d, "", ".."), d.join("Gnobbi/server/room"));
+        use std::path::Component::Normal;
+
+        let downloads = Path::new("Downloads");
+        let root = downloads.join("Gnobbi");
+        for (server, room, expected_server, expected_room) in [
+            ("example.org", "Team", "example.org", "Team"),
+            ("a:8448", "../a/b\\c\n", "a_8448", "_a_b_c_"),
+            ("example.org", "../../etc", "example.org", "_.._etc"),
+            ("example.org", "CON", "example.org", "_CON"),
+            ("example.org", "NUL.txt", "example.org", "_NUL.txt"),
+            ("example.org", "What?", "example.org", "What_"),
+            ("example.org", "a*b\"<>|", "example.org", "a_b____"),
+            ("example.org", "Team.  .", "example.org", "Team"),
+            ("example.org", "Squadra 👩‍💻", "example.org", "Squadra 👩‍💻"),
+            ("pRn", "cOm9.tar.gz", "_pRn", "_cOm9.tar.gz"),
+            ("AUX", "lpt1 .txt", "_AUX", "_lpt1 .txt"),
+            ("example.org", "LPT²", "example.org", "_LPT²"),
+            ("example.org", "COM0", "example.org", "COM0"),
+        ] {
+            let path = room_dir(downloads, server, room, "!opaque");
+            assert_eq!(path, root.join(expected_server).join(expected_room), "{room:?}");
+            assert!(matches!(path.strip_prefix(&root).unwrap().components().collect::<Vec<_>>().as_slice(), [Normal(_), Normal(_)]));
+        }
+        assert_ne!(room_dir(downloads, "a.test", "Team", "!id"), room_dir(downloads, "b.test", "Team", "!id"));
+    }
+
+    #[test]
+    fn unnamed_rooms_use_their_cleaned_local_id() {
+        let downloads = Path::new("Downloads");
+        for (room, id, leaf) in [("", "!alpha:test", "alpha"), ("...  .", "!be?ta", "be_ta"), ("\u{200B}..", "!NUL.txt:test", "_NUL.txt")] {
+            assert_eq!(room_dir(downloads, "", room, id), downloads.join("Gnobbi/server").join(leaf));
+        }
+    }
+
+    #[test]
+    fn save_uses_the_nearest_existing_folder_and_numbers_names_there() {
+        let downloads = scratch("room-save");
+        let room = room_dir(&downloads, "test", "Team", "!id");
+        let path = unused_save_path(&room, &downloads, "photo.png");
+        assert_eq!(path, room.join("photo.png"));
+        assert!(room.is_dir());
+
+        for blocked in room.ancestors().take(3) {
+            std::fs::remove_dir_all(blocked).unwrap();
+            std::fs::write(blocked, b"not a directory").unwrap();
+            let parent = blocked.parent().unwrap();
+            std::fs::write(parent.join("photo.png"), b"already here").unwrap();
+            assert_eq!(unused_save_path(&room, &downloads, "photo.png"), parent.join("2-photo.png"));
+        }
+        std::fs::remove_dir_all(downloads).unwrap();
     }
 
     /// Run by hand in a sandboxed, ad-hoc signed test binary (macOS VM): `GNOBBI_PROBE_EXPECT=allow|deny`; the timeline save writes
@@ -578,7 +667,7 @@ mod tests {
     fn sandbox_save_probe() {
         let deny = std::env::var("GNOBBI_PROBE_EXPECT").is_ok_and(|v| v == "deny");
         let home = std::env::var("HOME").unwrap_or_default();
-        let dir = room_dir(&save_dir(), "probe.test", "Sala prova");
+        let dir = room_dir(&save_dir(), "probe.test", "Sala prova", "!probe");
         println!("PROBE home={home} dir={} downloads_is_symlink={}", dir.display(), std::fs::symlink_metadata(save_dir()).is_ok_and(|m| m.is_symlink()));
         let mut bad = 0;
         for name in ["image.png", "report.pdf", "clip.mp4", "voice.ogg", "archive.zip"] {

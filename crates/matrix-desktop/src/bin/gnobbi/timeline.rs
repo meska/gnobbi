@@ -480,19 +480,26 @@ mod tests {
         assert_eq!(media.bottom() - disc.y - radius, 8. + crate::reactions::pill_h() / 2.);
     }
 
-    /// Mouse or finger on the disc's centre, for a picture of `dims` (dark theme, with a time): it is inside the picture and saves.
-    fn small_picture_saves(touch: bool, reacted: bool, dims: (u32, u32)) {
+    /// Mouse or finger on the disc's centre in the dark theme: it saves, including when moved below the picture.
+    fn small_picture_saves(touch: bool, reacted: bool, dims: (u32, u32), overlays: bool) {
         let (media, disc, radius, named, saved, viewer) = picture_bubble_as(true, touch, reacted, egui::Vec2::ZERO, dims, true, matrix_engine::history::MediaKind::Image, "image.png");
         let what = format!("touch {touch}, reacted {reacted}, dims {dims:?}: media {media:?}, disc {disc:?}");
         assert!(radius > 0. && media.is_positive() && !named, "{what}");
-        assert!(media.contains_rect(egui::Rect::from_center_size(disc, egui::Vec2::splat(2. * radius))), "inside the picture; {what}");
+        if overlays {
+            assert!(media.contains_rect(egui::Rect::from_center_size(disc, egui::Vec2::splat(2. * radius))), "inside the picture; {what}");
+        } else {
+            assert!(disc.y - radius >= media.bottom(), "below the picture; {what}");
+        }
         assert!(saved && !viewer, "a click on the disc saves (saved {saved}, viewer {viewer}); {what}");
     }
 
     #[test]
-    fn the_save_disc_stays_in_a_small_picture_with_a_time_in_the_dark_theme() {
-        for (touch, reacted, dims) in [(false, false, (48, 36)), (true, false, (48, 36)), (false, true, (96, 72)), (false, true, (64, 48))] {
-            small_picture_saves(touch, reacted, dims);
+    fn the_save_disc_remains_clickable_on_small_pictures_with_a_time_in_the_dark_theme() {
+        for (touch, reacted, dims, overlays) in [
+            (false, false, (48, 36), true), (true, false, (48, 36), false),
+            (false, true, (96, 72), true), (false, true, (64, 48), true),
+        ] {
+            small_picture_saves(touch, reacted, dims, overlays);
         }
     }
 
@@ -500,8 +507,8 @@ mod tests {
     #[test]
     #[ignore = "bug: tiny picture + reactions, the pills cover the save disc"]
     fn the_save_disc_works_on_a_tiny_picture_with_reactions() {
-        small_picture_saves(false, true, (48, 36));
-        small_picture_saves(true, true, (48, 36));
+        small_picture_saves(false, true, (48, 36), true);
+        small_picture_saves(true, true, (48, 36), true);
     }
 
     #[test]

@@ -3212,21 +3212,15 @@ impl Session {
     /// Saves an attachment under a safe, unused name: desktop into Download/Gnobbi/<server>/<room>, mobile into its private folder.
     pub fn save(&mut self, event: EventId, name: &str) {
         let Some(scope) = self.draft_scope.clone() else { return };
-        let mut dir = crate::pick::save_dir();
+        let downloads = crate::pick::save_dir();
+        let mut dir = downloads.clone();
         if !cfg!(any(target_os = "ios", target_os = "android")) {
-            let server = matrix_engine::signin::server_of_id(&self.user).or_else(|| scope.room_id.as_str().split_once(':').map(|(_, s)| s)).unwrap_or_default();
+            let room_id = scope.room_id.as_str();
+            let server = matrix_engine::signin::server_of_id(&self.user).or_else(|| room_id.split_once(':').map(|(_, s)| s)).unwrap_or_default();
             let room = self.sidebar.rooms().iter().find(|r| r.scope == scope).map_or("", |r| r.name.as_str());
-            dir = crate::pick::room_dir(&dir, server, room);
+            dir = crate::pick::room_dir(&downloads, server, room, room_id);
         }
-        let base = crate::pick::safe_name(name);
-        let mut path = dir.join(&base);
-        for n in 2.. {
-            if !path.exists() {
-                break;
-            }
-            path = dir.join(format!("{n}-{base}"));
-        }
-        let _ = std::fs::create_dir_all(&dir);
+        let path = crate::pick::unused_save_path(&dir, &downloads, name);
         let queued = self.media.request_save(scope, event, path.clone());
         if queued { self.share_after = path; }
         self.notice = (!queued).then(|| i18n::t("A save is already in progress").to_owned());
