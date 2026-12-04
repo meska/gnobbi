@@ -377,6 +377,16 @@ pub fn save_dir() -> PathBuf {
     }
 }
 
+/// `<downloads>/Gnobbi/<server>/<room>`; each part is one folder name: no separators or control characters, never empty or hidden.
+pub fn room_dir(downloads: &Path, server: &str, room: &str) -> PathBuf {
+    let part = |s: &str, empty: &str| {
+        let c: String = s.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':') { '_' } else { c }).collect();
+        let c = c.trim().trim_start_matches('.').trim();
+        if c.is_empty() { empty.to_owned() } else { safe_name(c) }
+    };
+    downloads.join("Gnobbi").join(part(server, "server")).join(part(room, "room"))
+}
+
 /// Longest file name offered, in bytes (APFS and most filesystems cap a component at 255).
 const MAX_NAME: usize = 120;
 
@@ -551,6 +561,34 @@ mod tests {
         assert!(done_many("Photo or video").is_empty(), "taken once");
         answer("Photo or video", true, Vec::new()); // closed without a choice
         assert!(done_many("Photo or video").is_empty());
+    }
+
+    #[test]
+    fn room_dir_is_gnobbi_server_room_with_invalid_characters_replaced() {
+        let d = Path::new("/h/Downloads");
+        assert_eq!(room_dir(d, "example.org", "Team"), d.join("Gnobbi/example.org/Team"));
+        assert_eq!(room_dir(d, "a:8448", "../a/b\\c\n"), d.join("Gnobbi/a_8448/_a_b_c_"));
+        assert_eq!(room_dir(d, "", ".."), d.join("Gnobbi/server/room"));
+    }
+
+    /// Run by hand in a sandboxed, ad-hoc signed test binary (macOS VM): `GNOBBI_PROBE_EXPECT=allow|deny`; the timeline save writes
+    /// each kind of attachment into the same folder `Session::save` uses. `cargo test` skips it.
+    #[test]
+    #[ignore]
+    fn sandbox_save_probe() {
+        let deny = std::env::var("GNOBBI_PROBE_EXPECT").is_ok_and(|v| v == "deny");
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = room_dir(&save_dir(), "probe.test", "Sala prova");
+        println!("PROBE home={home} dir={} downloads_is_symlink={}", dir.display(), std::fs::symlink_metadata(save_dir()).is_ok_and(|m| m.is_symlink()));
+        let mut bad = 0;
+        for name in ["image.png", "report.pdf", "clip.mp4", "voice.ogg", "archive.zip"] {
+            let path = dir.join(safe_name(name));
+            let r = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, name)).and_then(|_| std::fs::read(&path).map(|b| assert_eq!(b, name.as_bytes())));
+            println!("PROBE {name}: {}", r.as_ref().map_or_else(|e| format!("FAIL kind={:?}", e.kind()), |_| "OK".into()));
+            bad += usize::from(r.is_ok() == deny);
+        }
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+        assert_eq!(bad, 0, "unexpected result for {bad} files");
     }
 
     #[test]

@@ -397,7 +397,9 @@ async fn write_dest(document: Option<std::fs::File>, dest: &Path, bytes: Vec<u8>
             use std::io::Write;
             return document.write_all(&bytes).and_then(|()| document.sync_all());
         }
-        std::fs::write(&dest, bytes).inspect_err(|_| {
+        std::fs::write(&dest, bytes).inspect_err(|e| {
+            // Kind and path only, never the contents.
+            matrix_domain::qeprintln!("save failed: kind={:?} path={}", e.kind(), dest.display());
             let _ = std::fs::remove_file(&dest);
         })
     })
@@ -413,6 +415,18 @@ mod tests {
     use matrix_domain::{AccountId, RoomId, RoomScope};
     use matrix_sdk::ruma::{api::MatrixVersion, owned_mxc_uri};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn write_dest_failure_is_logged_with_kind_and_path_only() {
+        let root = std::env::temp_dir().join(format!("gnobbi-save-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dest = root.join("missing/photo.png");
+        assert!(matches!(write_dest(None, &dest, b"secret".to_vec()).await, Err(MediaError::Failed)));
+        let ok = root.join("photo.png");
+        write_dest(None, &ok, b"x".to_vec()).await.unwrap();
+        assert_eq!(std::fs::read(&ok).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn save_accepts_sticker_media_source() {

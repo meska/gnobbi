@@ -410,19 +410,26 @@ mod tests {
     /// Draws the bubble of a named picture (`loaded`: with its thumbnail, else the waiting tile), then clicks `off` from the disc's centre.
     /// Gives the media's rect, the disc's centre and radius, whether the name was written, whether «save» and the viewer were asked.
     fn picture_bubble(loaded: bool, touch: bool, reacted: bool, off: egui::Vec2) -> (egui::Rect, egui::Pos2, f32, bool, bool, bool) {
+        picture_bubble_as(loaded, touch, reacted, off, (400, 300), false, matrix_engine::history::MediaKind::Image, "image.png")
+    }
+
+    /// `picture_bubble` with the picture's size, the dark theme (with a time on the row) and the kind and name of the attachment.
+    #[allow(clippy::too_many_arguments)]
+    fn picture_bubble_as(loaded: bool, touch: bool, reacted: bool, off: egui::Vec2, dims: (u32, u32), dark: bool, kind: matrix_engine::history::MediaKind, name: &str) -> (egui::Rect, egui::Pos2, f32, bool, bool, bool) {
         use egui::{Event, PointerButton::Primary, Shape};
         crate::mobile::FORCE_TOUCH.set(touch);
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
-        let mut e = super::test_media("$p", matrix_engine::history::MediaKind::Image, "Image", None);
-        e.attachment_name = Some("image.png".into());
-        e.media.as_mut().unwrap().dims = Some((400, 300));
+        let mut e = super::test_media("$p", kind, "Image", None);
+        e.attachment_name = Some(name.into());
+        e.media.as_mut().unwrap().dims = Some(dims);
+        if dark { e.time = "12:34".into(); }
         if reacted {
             e.reactions.push(matrix_engine::history::Reaction { key: "👍".into(), count: 1, mine: false, pending: false, senders: Vec::new() });
         }
         let mut pictures = super::Pictures::new();
         if loaded {
-            pictures.insert(matrix_domain::EventId::new("$p"), ctx.load_texture("p", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+            pictures.insert(matrix_domain::EventId::new("$p"), ctx.load_texture("p", egui::ColorImage::filled([dims.0 as usize, dims.1 as usize], egui::Color32::GRAY), Default::default()));
         }
         let (mut media, mut disc, mut radius, mut named, mut saved, mut viewer) = (egui::Rect::NOTHING, egui::Pos2::ZERO, 0., false, false, false);
         for step in 0..4 {
@@ -435,14 +442,14 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
             let mut acts = super::Acts::default();
             let mut out = ctx.run_ui(input, |ui| {
-                saved |= super::row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT).1;
+                saved |= super::row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], if dark { &matrix_desktop::DARK } else { &matrix_desktop::LIGHT }).1;
             });
             viewer |= acts.picture.is_some();
             for s in &out.shapes {
                 match &s.shape {
                     Shape::Circle(c) if c.radius == 14. => (disc, radius) = (c.center, c.radius),
-                    Shape::Rect(r) if r.rect.width() > 100. && r.rect.height() > 100. && r.corner_radius == egui::CornerRadius::same(8) => media = r.rect,
-                    Shape::Text(t) => named |= t.galley.text().contains("image.png"),
+                    Shape::Rect(r) if r.rect.width() >= 30. && r.rect.height() >= 30. && r.corner_radius == egui::CornerRadius::same(8) => media = r.rect,
+                    Shape::Text(t) => named |= t.galley.text().contains(name),
                     _ => {}
                 }
             }
@@ -471,6 +478,36 @@ mod tests {
         // Reaction pills sit on the bottom edge: the disc moves up, clear of them.
         let (media, disc, radius, ..) = picture_bubble(true, false, true, egui::Vec2::ZERO);
         assert_eq!(media.bottom() - disc.y - radius, 8. + crate::reactions::pill_h() / 2.);
+    }
+
+    /// Mouse or finger on the disc's centre, for a picture of `dims` (dark theme, with a time): it is inside the picture and saves.
+    fn small_picture_saves(touch: bool, reacted: bool, dims: (u32, u32)) {
+        let (media, disc, radius, named, saved, viewer) = picture_bubble_as(true, touch, reacted, egui::Vec2::ZERO, dims, true, matrix_engine::history::MediaKind::Image, "image.png");
+        let what = format!("touch {touch}, reacted {reacted}, dims {dims:?}: media {media:?}, disc {disc:?}");
+        assert!(radius > 0. && media.is_positive() && !named, "{what}");
+        assert!(media.contains_rect(egui::Rect::from_center_size(disc, egui::Vec2::splat(2. * radius))), "inside the picture; {what}");
+        assert!(saved && !viewer, "a click on the disc saves (saved {saved}, viewer {viewer}); {what}");
+    }
+
+    #[test]
+    fn the_save_disc_stays_in_a_small_picture_with_a_time_in_the_dark_theme() {
+        for (touch, reacted, dims) in [(false, false, (48, 36)), (true, false, (48, 36)), (false, true, (96, 72)), (false, true, (64, 48))] {
+            small_picture_saves(touch, reacted, dims);
+        }
+    }
+
+    /// Found by QA: on a 36 pt tall picture the reaction pills cover the disc's centre and swallow the click (nothing saves, nothing opens).
+    #[test]
+    #[ignore = "bug: tiny picture + reactions, the pills cover the save disc"]
+    fn the_save_disc_works_on_a_tiny_picture_with_reactions() {
+        small_picture_saves(false, true, (48, 36));
+        small_picture_saves(true, true, (48, 36));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_picture_keeps_the_chip_with_its_name_and_no_disc() {
+        let (.., radius, named, _, _) = picture_bubble_as(false, false, false, egui::Vec2::ZERO, (400, 300), true, matrix_engine::history::MediaKind::File, "report.pdf");
+        assert!(named && radius == 0., "name written: {named}, disc radius {radius}");
     }
 
     #[test]

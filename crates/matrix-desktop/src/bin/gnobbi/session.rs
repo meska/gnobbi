@@ -3209,10 +3209,15 @@ impl Session {
         }
     }
 
-    /// Saves an attachment into the Download folder under a safe, unused name.
+    /// Saves an attachment under a safe, unused name: desktop into Download/Gnobbi/<server>/<room>, mobile into its private folder.
     pub fn save(&mut self, event: EventId, name: &str) {
         let Some(scope) = self.draft_scope.clone() else { return };
-        let dir = crate::pick::save_dir();
+        let mut dir = crate::pick::save_dir();
+        if !cfg!(any(target_os = "ios", target_os = "android")) {
+            let server = matrix_engine::signin::server_of_id(&self.user).or_else(|| scope.room_id.as_str().split_once(':').map(|(_, s)| s)).unwrap_or_default();
+            let room = self.sidebar.rooms().iter().find(|r| r.scope == scope).map_or("", |r| r.name.as_str());
+            dir = crate::pick::room_dir(&dir, server, room);
+        }
         let base = crate::pick::safe_name(name);
         let mut path = dir.join(&base);
         for n in 2.. {
