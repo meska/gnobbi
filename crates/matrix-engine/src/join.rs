@@ -1,16 +1,15 @@
 //! Join of a room that may take longer than one HTTP request (large federated rooms).
 //!
 //! A request timeout is NOT a failure: the server keeps joining and the sync delivers the room.
-//! So only a definitive 4xx answer is a refusal; everything else becomes `Slow` and the membership
-//! is watched until `JOIN_CONFIRM_WINDOW`. Spec: the JOIN_STATE_MACHINE notes.
+//! Directory joins try distinct candidates in order. If the outcome is uncertain, watch
+//! membership until `JOIN_CONFIRM_WINDOW`. Spec: the JOIN_STATE_MACHINE notes.
 use crate::operations::OperationError;
 use matrix_domain::RoomScope;
 use std::time::Duration;
 
 /// How long after the click the join is watched before it is «non confermato».
 pub const JOIN_CONFIRM_WINDOW: Duration = Duration::from_secs(150);
-/// How long the join call is awaited before «Slow». The SDK retries 5xx answers (502/500 of a dead remote)
-/// forever, so the client's 30 s HTTP timeout never fires: this bound ends the call, the watch takes over.
+/// Time allowed for one join request; the server may still finish it after a timeout.
 pub const JOIN_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pause before the join request is sent again while watching.
 pub const JOIN_RETRY: Duration = Duration::from_secs(15);
@@ -29,7 +28,7 @@ pub enum JoinPhase {
     Unconfirmed,
 }
 
-/// Definitive answers only: 400, 403, 404. 429, 5xx, proxy 502/504 and the rest are «still in progress».
+/// Definitive answers identifiable by status alone. A Matrix 5xx for a directory candidate is checked separately.
 pub fn refusal_for_status(status: u16) -> Option<OperationError> {
     match status {
         400 => Some(OperationError::InvalidInput),
@@ -44,13 +43,17 @@ mod driver {
     use super::*;
     use crate::operations::{join_via, membership, Membership};
     use matrix_sdk::{
-        ruma::{OwnedRoomId, OwnedRoomOrAliasId, RoomAliasId, RoomId},
+        ruma::{OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, RoomAliasId, RoomId},
         Client, RoomState,
     };
     use tokio::{sync::broadcast, time::Instant};
 
-    fn refusal(error: &matrix_sdk::Error) -> Option<OperationError> {
-        error.as_client_api_error().and_then(|e| refusal_for_status(e.status_code.as_u16()))
+    fn refusal(error: &matrix_sdk::Error, from_directory: bool) -> Option<OperationError> {
+        let status = error.as_client_api_error()?.status_code;
+        if from_directory && status.is_server_error() && error.client_api_error_kind().is_some() {
+            return Some(OperationError::Transport);
+        }
+        refusal_for_status(status.as_u16())
     }
 
     /// Waits for proof of membership until `deadline`: a matching update, a positive `local` recheck every
@@ -87,11 +90,13 @@ mod driver {
 
     /// Joins through the SDK and reports `Slow` (at most once) through `emit`; returns the final phase.
     /// A room already joined, here or per the server, gives `Joined` without a new join request.
+    /// A directory join submits each candidate once; it also watches for delayed confirmation.
     pub async fn join_tracked(
         client: &Client,
         account: matrix_domain::AccountId,
         target: &str,
         via: &[String],
+        from_directory: bool,
         mut emit: impl FnMut(JoinPhase),
     ) -> JoinPhase {
         let deadline = Instant::now() + JOIN_CONFIRM_WINDOW;
@@ -138,21 +143,52 @@ mod driver {
         }
         // Subscribed BEFORE the request: the sync can deliver the room while the request is still open.
         let updates = client.subscribe_to_room_updates(&id);
-        // One bounded join call: `Some` = final answer (joined or refused), `None` = 5xx / no answer, still in progress.
-        let attempt = async || match tokio::time::timeout(JOIN_CALL_TIMEOUT, client.join_room_by_id_or_alias(&target, &via)).await {
-            Ok(Ok(_)) => Some(JoinPhase::Joined(scope())),
-            Ok(Err(e)) => refusal(&e).map(JoinPhase::Refused),
-            Err(_elapsed) => None,
+        let config = client.request_config();
+        let config = if from_directory { config.disable_retry() } else { config };
+        let attempt = async |servers: &[OwnedServerName]| {
+            let wait = if from_directory {
+                JOIN_CALL_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()))
+            } else {
+                JOIN_CALL_TIMEOUT
+            };
+            let join = client.join_room_by_id_or_alias_with_config(&target, servers, config);
+            match tokio::time::timeout(wait, join).await {
+                Ok(Ok(_)) => Some(JoinPhase::Joined(scope())),
+                Ok(Err(e)) => refusal(&e, from_directory).map(JoinPhase::Refused),
+                Err(_elapsed) => None,
+            }
         };
-        if let Some(done) = attempt().await {
+        if from_directory {
+            // Some homeservers shuffle `via`. Send one candidate at a time; never replay it.
+            let mut last_refusal = None;
+            let mut uncertain = false;
+            let groups = via.chunks(1).chain(via.is_empty().then_some(&via[..]));
+            for servers in groups {
+                if local() {
+                    return JoinPhase::Joined(scope());
+                }
+                if Instant::now() >= deadline {
+                    uncertain = true;
+                    break;
+                }
+                match attempt(servers).await {
+                    Some(joined @ JoinPhase::Joined(_)) => return joined,
+                    refused @ Some(_) => last_refusal = refused,
+                    None => uncertain = true,
+                }
+            }
+            if !uncertain && let Some(refused) = last_refusal {
+                return refused;
+            }
+        } else if let Some(done) = attempt(&via).await {
             return done;
         }
         emit(JoinPhase::Slow);
-        // Synapse drops a failed make_join (nothing goes on in the background), so the join is sent again until the window ends.
+        // For manually entered addresses, keep retrying while no definitive response is available.
         let retry = async {
             loop {
                 tokio::time::sleep(JOIN_RETRY).await;
-                if let Some(done) = attempt().await {
+                if let Some(done) = attempt(&via).await {
                     return done;
                 }
             }
@@ -167,7 +203,7 @@ mod driver {
         );
         tokio::select! {
             joined = confirmed => if joined { JoinPhase::Joined(scope()) } else { JoinPhase::Unconfirmed },
-            done = retry => done,
+            done = retry, if !from_directory => done,
         }
     }
 
@@ -177,6 +213,25 @@ mod driver {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
         const W: Duration = JOIN_CONFIRM_WINDOW;
+
+        #[test]
+        fn matrix_gateway_error_is_final_but_a_proxy_error_is_not() {
+            use matrix_sdk::ruma::api::{
+                client::uiaa::UiaaResponse,
+                error::{Error, ErrorBody, ErrorKind, FromHttpResponseError, StandardErrorBody},
+            };
+            let response = |body| {
+                let error = Error::new(matrix_sdk::reqwest::StatusCode::BAD_GATEWAY, body);
+                matrix_sdk::Error::Http(Box::new(matrix_sdk::HttpError::Api(Box::new(
+                    FromHttpResponseError::Server(UiaaResponse::MatrixError(error)),
+                ))))
+            };
+            let matrix = response(ErrorBody::Standard(StandardErrorBody::new(ErrorKind::Unknown, "Several servers failed".into())));
+            let proxy = response(ErrorBody::Json(serde_json::json!({"message": "Bad gateway"})));
+            assert_eq!(refusal(&matrix, true), Some(OperationError::Transport));
+            assert_eq!(refusal(&proxy, true), None);
+            assert_eq!(refusal(&matrix, false), None);
+        }
 
         #[tokio::test(start_paused = true)]
         async fn sync_update_confirms_at_once() {

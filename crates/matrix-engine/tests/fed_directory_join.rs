@@ -7,10 +7,32 @@
 #![cfg(feature = "sdk")]
 use matrix_domain::AccountId;
 use matrix_engine::{
-    operations::{DirectoryRoom, join_room, public_rooms},
+    join::{JoinPhase, join_tracked},
+    operations::{DirectoryRoom, OperationError, public_rooms},
     sdk::{Client, RoomState, sliding_sync::VersionBuilder},
 };
 use std::time::Duration;
+
+#[path = "support/fake_homeserver.rs"]
+mod fake_homeserver;
+
+#[tokio::test]
+async fn federation_failure_is_reported_without_replaying_the_join() {
+    let fake = fake_homeserver::Fake::start().await;
+    let client = Client::builder().homeserver_url(&fake.url)
+        .sliding_sync_version_builder(VersionBuilder::None).build().await.unwrap();
+    client.matrix_auth().login_username("a", "x").send().await.unwrap();
+    let via = ["first.test".into(), "second.test".into()];
+    let phase = tokio::time::timeout(
+        Duration::from_secs(5),
+        join_tracked(&client, AccountId::new(1), "!room:first.test", &via, true,
+            |phase| panic!("a definitive error must not emit {phase:?}")),
+    ).await.expect("explicit federation failure did not finish promptly");
+    assert_eq!(phase, JoinPhase::Refused(OperationError::Transport));
+    let sent = fake.log().into_iter().map(|(_, line)| line)
+        .filter(|line| line.starts_with("POST join ")).collect::<Vec<_>>();
+    assert_eq!(sent, ["POST join -> 502 via=first.test", "POST join -> 502 via=second.test"]);
+}
 
 struct Env {
     client: Client,
@@ -38,19 +60,15 @@ impl Env {
             .filter(|l| l.contains(key) && (l.contains("/make_join/") || l.contains("/send_join/")))
             .count()
     }
-    async fn joined(&self, target: &str, via: &[String], room_id: &str) {
-        let res = tokio::time::timeout(Duration::from_secs(60), join_room(&self.client, AccountId::new(1), target, via)).await;
-        let scope = res.expect("join did not answer in 60 s").unwrap_or_else(|e| panic!("join of {target} via {via:?} failed: {e:?}"));
-        assert_eq!(scope.room_id.as_str(), room_id);
-        assert_eq!(self.client.get_room(<&matrix_engine::sdk::ruma::RoomId>::try_from(room_id).unwrap()).unwrap().state(), RoomState::Joined);
+    async fn joined(&self, hit: &DirectoryRoom, known: &[String]) {
+        let via = hit.join_via(known);
+        let target = &hit.room_id;
+        let phase = tokio::time::timeout(Duration::from_secs(60), join_tracked(&self.client, AccountId::new(1), target, &via, true, |_| {}))
+            .await.expect("join did not answer in 60 s");
+        let JoinPhase::Joined(scope) = phase else { panic!("join of {target} via {via:?} failed: {phase:?}") };
+        assert_eq!(scope.room_id.as_str(), target);
+        assert_eq!(self.client.get_room(<&matrix_engine::sdk::ruma::RoomId>::try_from(target.as_str()).unwrap()).unwrap().state(), RoomState::Joined);
     }
-}
-
-/// What «Entra» sends for a directory hit: (target, via). KEEP IN SYNC with Session::join_public
-/// (crates/matrix-desktop/src/bin/gnobbi/session.rs); the fix replaces this body with the production function
-/// (DirectoryRoom::join_via, t_258ab09f) so the tests run the real choice of servers.
-fn join_args(hit: &DirectoryRoom) -> (String, Vec<String>) {
-    (hit.room_id.clone(), vec![hit.origin.clone()])
 }
 
 fn with_env(test: impl AsyncFnOnce(Env)) {
@@ -58,12 +76,14 @@ fn with_env(test: impl AsyncFnOnce(Env)) {
     let config: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
-        let client = Client::builder()
+        let mut builder = Client::builder()
             .homeserver_url(config["url"].as_str().unwrap())
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative)
-            .build()
-            .await
-            .unwrap();
+            .sliding_sync_version_builder(VersionBuilder::None);
+        if let Some(ca) = config["ca"].as_str() {
+            let cert = matrix_engine::sdk::reqwest::Certificate::from_pem(&std::fs::read(ca).unwrap()).unwrap();
+            builder = builder.add_root_certificates(vec![cert]);
+        }
+        let client = builder.build().await.unwrap();
         client.matrix_auth().login_username(config["bob_mxid"].as_str().unwrap(), config["bob_password"].as_str().unwrap()).send().await.unwrap();
         test(Env { client, config }).await
     });
@@ -74,8 +94,9 @@ fn with_env(test: impl AsyncFnOnce(Env)) {
 fn join_from_directory_goes_through_the_room_server() {
     with_env(async |env| {
         let hit = env.hit("fedjoin-first").await;
-        let (target, via) = join_args(&hit);
-        env.joined(&target, &via, &hit.room_id).await;
+        assert!(hit.alias.is_none());
+        env.joined(&hit, &[]).await;
+        assert_eq!(env.joins_asked_to_c(&hit.room_id), 0);
     });
 }
 
@@ -84,9 +105,10 @@ fn join_from_directory_goes_through_the_room_server() {
 fn first_candidate_fails_and_the_second_joins() {
     with_env(async |env| {
         let hit = env.hit("fedjoin-fallback").await;
-        // C first (it answers make_join with 403), B second: the join must go on to B.
-        let via = vec![env.s("directory"), env.s("room_server")];
-        env.joined(&hit.room_id, &via, &hit.room_id).await;
+        // Its opaque ID has no server. C is eligible as the alias server and answers make_join
+        // with 403; B (a known via) has the room. Keep the ID as the target, not the alias.
+        assert_eq!(hit.alias.as_deref(), Some(format!("#fedjoin-fallback:{}", env.s("directory")).as_str()));
+        env.joined(&hit, &[env.s("room_server")]).await;
         assert!(env.joins_asked_to_c(&hit.room_id) >= 1, "C was never tried first: the fallback was not exercised");
     });
 }
@@ -96,23 +118,19 @@ fn first_candidate_fails_and_the_second_joins() {
 fn no_join_request_goes_to_a_directory_that_is_not_the_room_server() {
     with_env(async |env| {
         let hit = env.hit("fedjoin-nodir").await;
-        let (target, via) = join_args(&hit);
-        let joined = tokio::time::timeout(Duration::from_secs(60), join_room(&env.client, AccountId::new(1), &target, &via)).await;
-        // Asserted on the log first: it names the culprit even when the join itself also failed.
+        env.joined(&hit, &[env.s("directory")]).await;
         assert_eq!(env.joins_asked_to_c(&hit.room_id), 0, "a join request was sent to the directory server");
-        joined.expect("join did not answer in 60 s").expect("join failed");
     });
 }
 
 #[test]
 #[ignore = "requires scripts/fed-directory-e2e/run.sh"]
 fn room_id_without_server_joins_through_the_alias_server() {
-    // Room version 12: the ID has no `:server`; the only hint is the alias of the hit (`#name:b.test`).
     with_env(async |env| {
         let hit = env.hit("fedjoin-v12").await;
         assert!(!hit.room_id.contains(':'), "v12 room ID has no server part: {}", hit.room_id);
-        assert_eq!(hit.alias.as_deref(), Some("#fedjoin-v12:b.test"));
-        let (target, via) = join_args(&hit);
-        env.joined(&target, &via, &hit.room_id).await;
+        assert_eq!(hit.alias.as_deref(), Some(format!("#fedjoin-v12:{}", env.s("room_server")).as_str()));
+        env.joined(&hit, &[]).await;
+        assert_eq!(env.joins_asked_to_c(&hit.room_id), 0);
     });
 }

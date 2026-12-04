@@ -14,16 +14,16 @@ NET=gnobbi-fedjoin
 TUW=ghcr.io/matrix-construct/tuwunel:latest
 PY=python:3-alpine
 OUT=$PWD/out
-ROOMS=(fedjoin-first:10 fedjoin-fallback:10 fedjoin-nodir:10 fedjoin-v12) # una stanza per test (bob entra una volta sola); la v12 ha un ID senza server
+ROOMS=(fedjoin-first:10 fedjoin-fallback fedjoin-nodir:10 fedjoin-v12) # the fallback and v12 rooms have opaque IDs
 
 down() {
-  docker rm -f $NET-a $NET-b $NET-c >/dev/null 2>&1 || true
+  docker rm -fv $NET-client $NET-a $NET-b $NET-c >/dev/null 2>&1 || true
   docker network rm $NET >/dev/null 2>&1 || true
   rm -rf "$OUT"
 }
 
-tuwunel() { # tuwunel <nome> <server_name> <porta host o ''>
-  local name=$1 sn=$2 port=$3
+tuwunel() { # tuwunel <nome> <server_name>
+  local name=$1 sn=$2
   cat > "$OUT/$name.toml" <<T
 [global]
 server_name = "$sn"
@@ -44,7 +44,7 @@ allow_invalid_tls_certificates = true
 [global.federation.keys]
 trusted_servers = []
 T
-  docker run -d --name $NET-$name --network $NET --network-alias "$sn" ${port:+-p 127.0.0.1:$port:8008} \
+  docker run -d --name $NET-$name --network $NET --network-alias "$sn" \
     -v "$OUT/$name.toml:/etc/tuwunel.toml:ro" -v "$OUT/certs:/certs:ro" -e TUWUNEL_CONFIG=/etc/tuwunel.toml $TUW >/dev/null
 }
 
@@ -65,8 +65,12 @@ up() {
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fedjoin -keyout "$OUT/certs/key.pem" -out "$OUT/certs/cert.pem" \
     -addext "subjectAltName=DNS:a.test,DNS:b.test,DNS:c.test" 2>/dev/null
   chmod 644 "$OUT/certs/key.pem" # solo chiave di prova, vive 2 giorni in out/ (non versionato)
-  docker network create $NET >/dev/null
-  tuwunel b b.test ""; tuwunel a a.test 18448
+  docker network create --internal $NET >/dev/null
+  tuwunel b b.test; tuwunel a a.test
+  # Only the fixed client relay is published; A/B/C have no route out of the federation network.
+  docker run -d --name $NET-client --network bridge -p 127.0.0.1:18448:8008 \
+    -v "$PWD:/app:ro" $PY python3 /app/client_proxy.py >/dev/null
+  docker network connect "$NET" "$NET-client"
   wait_up http://127.0.0.1:18448
   local bt; bt=$(register http://127.0.0.1:18448 bob)
   # B non ha porta host: alice e le stanze si creano da un container sulla stessa rete.
@@ -76,7 +80,8 @@ up() {
 import json,sys
 out,*ids=sys.argv[1:]
 names=["fedjoin-first","fedjoin-fallback","fedjoin-nodir","fedjoin-v12"]
-json.dump([{"room_id":i,"name":n,"canonical_alias":f"#{n}:b.test","num_joined_members":1,"world_readable":False,"guest_can_join":False,"join_rule":"public"} for i,n in zip(ids,names)],open(out+"/rooms.json","w"))
+aliases={"fedjoin-fallback":"#fedjoin-fallback:c.test","fedjoin-v12":"#fedjoin-v12:b.test"}
+json.dump([{"room_id":i,"name":n,"canonical_alias":aliases.get(n),"num_joined_members":1,"world_readable":False,"guest_can_join":False,"join_rule":"public"} for i,n in zip(ids,names)],open(out+"/rooms.json","w"))
 json.dump({"url":"http://127.0.0.1:18448","bob_mxid":"@bob:a.test","bob_password":"pw-bob-fedjoin","directory":"c.test","room_server":"b.test",
  "c_log":out+"/c.log","rooms":{n:i for i,n in zip(ids,names)}},open(out+"/config.json","w"),indent=1)
 P
@@ -93,6 +98,6 @@ case "${1:-test}" in
   down) down ;;
   test)
     trap down EXIT; up
-    (cd ../.. && FED_JOIN_CONFIG="$OUT/config.json" cargo test -p matrix-engine --features sdk --test fed_directory_join -- --ignored --test-threads=1 --nocapture) ;;
+    (cd ../.. && FED_JOIN_CONFIG="$OUT/config.json" cargo test --locked -p matrix-engine --features sdk --test fed_directory_join -- --ignored --test-threads=1 --nocapture) ;;
   *) echo "uso: $0 up|test|down" >&2; exit 2 ;;
 esac

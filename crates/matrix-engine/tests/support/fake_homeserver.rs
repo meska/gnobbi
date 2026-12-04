@@ -121,6 +121,10 @@ impl Fake {
                 r#"{"user_id":"@a:fake.test","device_id":"D"}"#.to_owned(),
             )),
             "sliding" => self.sliding(&path).await,
+            "join" => Some((
+                502,
+                r#"{"errcode":"M_UNKNOWN","error":"Several servers failed"}"#.to_owned(),
+            )),
             _ => Some((
                 404,
                 r#"{"errcode":"M_UNRECOGNIZED","error":"x"}"#.to_owned(),
@@ -128,7 +132,15 @@ impl Fake {
         };
         // None: socket dropped, the client sees a closed connection.
         if let Some((status, body)) = reply {
-            self.note(format!("{method} {} -> {status}", kind(&path)));
+            let kind = kind(&path);
+            let via = if kind == "join" {
+                path.split_once('?').into_iter().flat_map(|(_, query)| query.split('&'))
+                    .filter(|pair| pair.starts_with("via="))
+                    .collect::<Vec<_>>().join("&")
+            } else {
+                String::new()
+            };
+            self.note(format!("{method} {kind} -> {status} {via}").trim_end().to_owned());
             let head = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
@@ -199,6 +211,8 @@ fn kind(path: &str) -> &'static str {
         "versions"
     } else if path.contains("/account/whoami") {
         "whoami"
+    } else if path.contains("/join/") {
+        "join"
     } else if path.contains("/sync") {
         "sliding"
     } else {

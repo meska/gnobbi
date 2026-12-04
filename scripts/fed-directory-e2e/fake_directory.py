@@ -37,7 +37,8 @@ class H(BaseHTTPRequestHandler):
         pass
 
 
-srv = ThreadingHTTPServer(("0.0.0.0", 8448), H)
+bind = (sys.argv[5], int(sys.argv[6])) if len(sys.argv) > 5 else ("0.0.0.0", 8448)
+srv = ThreadingHTTPServer(bind, H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain(cert, key)
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True)

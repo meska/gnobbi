@@ -380,6 +380,7 @@ pub enum OperationCommand {
         target: String,
         /// Servers that can answer the join (`server_name`); empty = the target's own server.
         via: Vec<String>,
+        from_directory: bool,
     },
     /// «Chiedi di entrare»: a request to a `knock` room; `reason` is optional text for the moderators.
     Knock {
@@ -866,7 +867,7 @@ pub struct DirectoryRoom {
     pub guest_can_join: bool,
     /// `public`, `knock`, `invite`...: only `public` can be joined straight away.
     pub join_rule: String,
-    /// Server whose directory listed the room; the `via` of the join.
+    /// Server whose directory listed the room, not evidence that it is joined.
     pub origin: String,
 }
 impl DirectoryRoom {
@@ -877,6 +878,28 @@ impl DirectoryRoom {
     /// What `JoinRoom` takes: the alias when the room has one, else the room ID.
     pub fn target(&self) -> &str {
         self.alias.as_deref().unwrap_or(&self.room_id)
+    }
+
+    /// Candidates from the room itself first. A directory can list rooms it has never joined.
+    #[cfg(feature = "sdk")]
+    pub fn join_via(&self, known: &[String]) -> Vec<String> {
+        use matrix_sdk::ruma::RoomOrAliasId;
+
+        let room_servers = std::iter::once(self.room_id.as_str())
+            .chain(self.alias.as_deref())
+            .filter_map(|id| <&RoomOrAliasId>::try_from(id).ok()?.server_name())
+            .map(ToString::to_string);
+        let known_servers = known.iter()
+            .filter_map(|s| parse_server(s).ok())
+            .filter(|s| !s.as_str().eq_ignore_ascii_case(self.origin.trim()))
+            .map(|s| s.to_string());
+        let mut via = Vec::<String>::new();
+        for server in room_servers.chain(known_servers) {
+            if !via.iter().any(|s| s.eq_ignore_ascii_case(&server)) {
+                via.push(server);
+            }
+        }
+        via
     }
 }
 
@@ -1201,7 +1224,7 @@ pub async fn answer_invite(
 }
 
 /// Join by alias or room ID (`Client::join_room_by_id_or_alias`; the server resolves an alias).
-/// `via` = servers to try (the directory server of a result); empty and a room ID: the ID's own
+/// `via` = servers to try; empty and a room ID: the ID's own
 /// server. A room that needs an invite or a knock: the server says no, `Forbidden`.
 #[cfg(feature = "sdk")]
 pub async fn join_room(

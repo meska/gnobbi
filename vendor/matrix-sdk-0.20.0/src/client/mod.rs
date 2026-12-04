@@ -2119,6 +2119,17 @@ impl Client {
         alias: &RoomOrAliasId,
         server_names: &[OwnedServerName],
     ) -> Result<Room> {
+        self.join_room_by_id_or_alias_with_config(alias, server_names, self.request_config()).await
+    }
+
+    /// Join with a caller-provided request configuration, preserving the SDK's membership updates.
+    #[instrument(skip(self))]
+    pub async fn join_room_by_id_or_alias_with_config(
+        &self,
+        alias: &RoomOrAliasId,
+        server_names: &[OwnedServerName],
+        config: RequestConfig,
+    ) -> Result<Room> {
         let room_id = match <&RoomId>::try_from(alias) {
             Ok(room_id) => room_id,
             Err(room_alias) => &self.resolve_room_alias(room_alias).await?.room_id,
@@ -2127,7 +2138,7 @@ impl Client {
         let request = assign!(join_room_by_id_or_alias::v3::Request::new(alias.to_owned()), {
             via: server_names.to_owned(),
         });
-        let response = self.send(request).await?;
+        let response = self.send(request).with_request_config(config).await?;
         self.finish_join_room(&response.room_id, pre_join_info).await
     }
 

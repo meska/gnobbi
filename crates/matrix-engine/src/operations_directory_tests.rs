@@ -96,6 +96,27 @@ fn via_is_the_given_servers_else_the_room_id_server() {
 }
 
 #[test]
+fn directory_join_candidates_follow_room_identifiers_and_known_via() {
+    for (id, alias, origin, known, expected) in [
+        ("!XlvEZphVYGaOJDVNjr:moonlit.boo", None, "matrixrooms.info", &[][..], &["moonlit.boo"][..]),
+        ("!Sai0pHYRCUPQQatd:squirrel.rocks", None, "matrixrooms.info", &[], &["squirrel.rocks"]),
+        ("!room:matrix.org", Some("#room:matrix.org"), "matrix.org", &["matrix.org"], &["matrix.org"]),
+        ("!room:other.org", Some("#room:matrix.org"), "matrix.org", &[], &["other.org", "matrix.org"]),
+        ("!room:other.org:8448", Some("#room:alias.org"), "matrixrooms.info", &["relay.org", " MATRIXROOMS.INFO ", "ALIAS.ORG", "relay.org", "http://wrong.org"], &["other.org:8448", "alias.org", "relay.org"]),
+        ("!opaqueRoomId", Some("#room:alias.org"), "matrixrooms.info", &[], &["alias.org"]),
+        ("!opaqueRoomId", None, "matrixrooms.info", &["matrixrooms.info"], &[]),
+    ] {
+        let mut hit = chunk(id);
+        hit.canonical_alias = alias.map(|s| matrix_sdk::ruma::RoomAliasId::parse(s).unwrap());
+        let mut response = Response::new();
+        response.chunk.push(hit);
+        let hit = &directory_page(response, origin).hits[0];
+        let known: Vec<_> = known.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(hit.join_via(&known), expected, "{id} from {origin}");
+    }
+}
+
+#[test]
 fn kind_sets_the_room_types_filter_and_is_checked_on_each_chunk() {
     use matrix_sdk::ruma::{directory::RoomTypeFilter, room::RoomType};
     let filter = |k| directory_request("", None, None, None, 20, k).unwrap().filter.room_types;

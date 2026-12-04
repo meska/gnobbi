@@ -383,7 +383,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - matchers 0.2.0 — MIT — https://github.com/hawkw/matchers
 - matrix-pickle 0.2.3 — Apache-2.0 — https://github.com/matrix-org/matrix-pickle
 - matrix-pickle-derive 0.2.3 — Apache-2.0 — https://github.com/matrix-org/matrix-pickle
-- matrix-sdk 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; link preview without retries; login keeps the client's request config); provenance, modified files and license in vendor/matrix-sdk-0.20.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-0.20.0.patch.
+- matrix-sdk 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, modified files and license in vendor/matrix-sdk-0.20.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-0.20.0.patch.
 - matrix-sdk-base 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-common 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-crypto 0.20.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk

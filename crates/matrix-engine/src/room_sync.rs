@@ -924,7 +924,7 @@ impl RoomListWorker {
                                     .await;
                                     OperationResult::SpaceCreated { result }
                                 }
-                                OperationCommand::JoinRoom { target, via } => {
+                                OperationCommand::JoinRoom { target, via, from_directory } => {
                                     // Not awaited here: a slow join must not stall search and the other commands.
                                     // A second request for a target already in flight is a no-op.
                                     if !joining.insert(target.clone()) {
@@ -934,7 +934,7 @@ impl RoomListWorker {
                                     let progress = join_progress_tx.clone();
                                     joins.spawn(async move {
                                         let slow = target.clone();
-                                        let phase = crate::join::join_tracked(&client, account, &target, &via, |phase| {
+                                        let phase = crate::join::join_tracked(&client, account, &target, &via, from_directory, |phase| {
                                             let _ = progress.send(OperationResult::Join { target: slow.clone(), phase });
                                         })
                                         .await;

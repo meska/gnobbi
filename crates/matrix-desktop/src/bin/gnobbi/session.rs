@@ -2323,7 +2323,7 @@ impl Session {
                     *join = crate::join::JoinState::Idle;
                 }
                 if !knock {
-                    self.start_join(target.clone(), Vec::new());
+                    self.start_join(target.clone(), None);
                 }
                 return Some(true);
             }
@@ -2553,9 +2553,9 @@ impl Session {
         self.op_queue.push(OperationCommand::CreateSpace { name: name.trim().to_owned(), topic: None, public, avatar });
     }
 
-    /// A directory row: joined through the server that listed it, like the GPUI quick search.
+    /// A public directory hit has no `via` of its own; its room ID and alias identify candidates.
     pub fn join_public(&mut self, room: &matrix_engine::operations::DirectoryRoom) {
-        self.start_join(room.room_id.clone(), vec![room.origin.clone()]);
+        self.start_join(room.room_id.clone(), Some(room.join_via(&[])));
     }
 
     pub fn open_explore(&mut self) {
@@ -2579,7 +2579,7 @@ impl Session {
         let target = target.trim().to_owned();
         match self.knock_rooms.get(&target) {
             Some(true) => self.start_knock(target, Vec::new(), reason),
-            Some(false) => self.start_join(target, Vec::new()),
+            Some(false) => self.start_join(target, None),
             None => {
                 if self.joins.entry(target.clone()).or_default().start() {
                     self.op_queue.push(OperationCommand::PreviewRoom { target, via: Vec::new() });
@@ -2591,7 +2591,7 @@ impl Session {
     /// A directory row of a room that takes requests.
     pub fn knock_public(&mut self, room: &matrix_engine::operations::DirectoryRoom, reason: &str) {
         self.sidebar.name_request(&room.room_id, &room.name);
-        self.start_knock(room.room_id.clone(), vec![room.origin.clone()], reason);
+        self.start_knock(room.room_id.clone(), room.join_via(&[]), reason);
     }
 
     fn start_knock(&mut self, target: String, via: Vec<String>, reason: &str) {
@@ -2609,16 +2609,18 @@ impl Session {
             Some(room) => self.pending_select = Some(room.scope.clone()),
             None => {
                 self.follow_join = Some(id.to_owned());
-                self.start_join(id.to_owned(), Vec::new());
+                self.start_join(id.to_owned(), None);
             }
         }
     }
 
     /// Nothing is sent while a join of the same target is running.
-    fn start_join(&mut self, target: String, via: Vec<String>) {
+    fn start_join(&mut self, target: String, directory_via: Option<Vec<String>>) {
         self.new_failed = false;
         if self.joins.entry(target.clone()).or_default().start() {
-            self.op_queue.push(OperationCommand::JoinRoom { target, via });
+            let from_directory = directory_via.is_some();
+            let via = directory_via.unwrap_or_default();
+            self.op_queue.push(OperationCommand::JoinRoom { target, via, from_directory });
         }
     }
 

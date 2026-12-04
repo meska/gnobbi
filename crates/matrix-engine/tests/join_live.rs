@@ -70,7 +70,7 @@ fn join_slow_and_failures_end_to_end() {
                 let t0 = Instant::now();
                 let phases = RefCell::new(vec![]);
                 // A join that outlives its own window by a minute never ends for the UI (spinner forever): that is a bug.
-                let end = match tokio::time::timeout(JOIN_CONFIRM_WINDOW + Duration::from_secs(60), join_tracked(&client, account, &target, &via, |p| phases.borrow_mut().push((t0.elapsed().as_secs_f32(), format!("{p:?}"))))).await {
+                let end = match tokio::time::timeout(JOIN_CONFIRM_WINDOW + Duration::from_secs(60), join_tracked(&client, account, &target, &via, false, |p| phases.borrow_mut().push((t0.elapsed().as_secs_f32(), format!("{p:?}"))))).await {
                     Ok(end) => end,
                     Err(_) => {
                         println!("HUNG {label}: no final phase after {:.0?}; home log tail:\n{}", t0.elapsed(), std::fs::read_to_string(s("home_log")).map(|l| l[l.len().saturating_sub(3000)..].to_owned()).unwrap_or_default());
