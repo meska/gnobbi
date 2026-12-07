@@ -505,7 +505,6 @@ mod tests {
 
     /// Found by QA: on a 36 pt tall picture the reaction pills cover the disc's centre and swallow the click (nothing saves, nothing opens).
     #[test]
-    #[ignore = "bug: tiny picture + reactions, the pills cover the save disc"]
     fn the_save_disc_works_on_a_tiny_picture_with_reactions() {
         small_picture_saves(false, true, (48, 36), true);
         small_picture_saves(true, true, (48, 36), true);
@@ -972,6 +971,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
                     let mut save_below = false;
+                    let mut disc_hit = None;
                     if !album.is_empty() {
                         crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t);
                     } else if media.kind == MediaKind::File {
@@ -1021,13 +1021,15 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         if let Some(rect) = media_rect.filter(|_| can_save) {
                             let inset = 8. + SAVE_DISC / 2.;
                             let c = rect.right_bottom() - Vec2::new(inset, inset + lift);
-                            let c = egui::pos2(c.x, c.y.max(rect.top() + SAVE_DISC / 2.));
+                            // With pills over a picture shorter than the finger's target, the target shrinks to the picture instead of sending the disc below the pills.
                             let target = crate::mobile::target(SAVE_DISC);
+                            let target = if lift > 0. { target.min(rect.width().min(rect.height())).max(SAVE_DISC) } else { target };
+                            let c = egui::pos2(c.x, c.y.max(rect.top() + target / 2.));
                             let hit = egui::Rect::from_center_size(c, Vec2::splat(target));
                             // Larger platform targets can extend past the standard inset into the bubble padding.
                             let overhang = (target / 2. - inset).max(0.);
                             if rect.width().min(rect.height()) >= target && rect.expand(overhang).contains_rect(hit) {
-                                save |= save_disc(ui, hit, id.as_str());
+                                disc_hit = Some(hit);
                             } else {
                                 save_below = true;
                             }
@@ -1035,6 +1037,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     }
                     if over && !shown.is_empty() {
                         crate::reactions::show(ui, e, &shown, group, true, egui::Rect::NOTHING, acts.press, &mut acts.react, t);
+                    }
+                    // Interacted after the pills: on a tiny picture their hit areas reach the disc, and the later widget is the one on top.
+                    if let Some(hit) = disc_hit {
+                        save |= save_disc(ui, hit, id.as_str());
                     }
                     if save_below {
                         // Leave room for the reaction hit area, which reaches below its painted pill.
