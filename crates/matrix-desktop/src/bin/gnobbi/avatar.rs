@@ -72,12 +72,16 @@ pub fn lookup(avatars: &Avatars, mxc: Option<&str>) -> Avatar {
     mxc.map_or(Avatar::Missing, |m| avatars.get(m).cloned().unwrap_or(Avatar::Loading))
 }
 
+fn center_square_uv(size: Vec2) -> Rect {
+    crate::media_cards::cover(size, Vec2::splat(1.))
+}
+
 /// Circle of `size` centred at `c` in `color`, then the picture, or the initials in `ink`.
 pub fn paint(ui: &egui::Ui, c: Pos2, size: f32, color: Color32, state: &Avatar, initials: &str, font: f32, ink: Color32) {
     ui.painter().circle_filled(c, size / 2., color);
     if let Avatar::Ready(tex) = state {
         let rect = Rect::from_center_size(c, Vec2::splat(size));
-        egui::Image::new(tex).fit_to_exact_size(rect.size()).corner_radius(egui::CornerRadius::same((size / 2.) as u8)).paint_at(ui, rect);
+        egui::Image::new(tex).uv(center_square_uv(tex.size_vec2())).fit_to_exact_size(rect.size()).corner_radius(egui::CornerRadius::same((size / 2.) as u8)).paint_at(ui, rect);
     } else if state.initials_shown() {
         ui.painter().text(c, egui::Align2::CENTER_CENTER, initials, egui::FontId::proportional(font), ink);
     }
@@ -86,6 +90,14 @@ pub fn paint(ui: &egui::Ui, c: Pos2, size: f32, color: Color32, state: &Avatar, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn center_square_uv_crops_only_the_long_axis() {
+        let uv = |a, b, c, d| Rect::from_min_max(egui::pos2(a, b), egui::pos2(c, d));
+        assert_eq!(center_square_uv(Vec2::new(200., 100.)), uv(0.25, 0., 0.75, 1.));
+        assert_eq!(center_square_uv(Vec2::new(100., 200.)), uv(0., 0.25, 1., 0.75));
+        assert_eq!(center_square_uv(Vec2::new(100., 100.)), uv(0., 0., 1., 1.));
+    }
 
     fn ready(n: usize) -> (Vec<String>, Avatars) {
         let ctx = egui::Context::default();
