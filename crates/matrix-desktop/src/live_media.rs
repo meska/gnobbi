@@ -4,7 +4,12 @@ use matrix_engine::{
     ViewRequests,
     media::{MediaCommand, MediaError, MediaEvent, OpenedAudio, Preview, VideoFile},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// Reads of one thumbnail in all while it keeps failing transiently (timeout, network, 5xx), and the wait before the next (times the attempt).
+const RETRIES: u8 = 3;
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct LiveMedia {
@@ -16,6 +21,10 @@ pub struct LiveMedia {
     preview: Option<Preview>,
     /// Events already answered (picture or error); never asked again.
     settled: HashSet<EventId>,
+    /// Events whose media the server says is gone (404, redacted): the grid drops their cell.
+    gone: HashSet<EventId>,
+    /// Transient failures: attempts so far and when the next read may start.
+    retry: HashMap<EventId, (u8, Instant)>,
     /// Candidates that are videos: their bubble asks for the thumbnail only.
     videos: HashSet<EventId>,
     /// The large view's original: its own request lane, so it never disturbs the bubble reads.
@@ -58,6 +67,8 @@ impl LiveMedia {
         self.error = None;
         self.preview = None;
         self.settled.clear();
+        self.gone.clear();
+        self.retry.clear();
         self.videos.clear();
         self.cancel_original();
         self.cancel_save();
@@ -229,7 +240,8 @@ impl LiveMedia {
         if self.loading || self.command.is_some() {
             return false;
         }
-        let Some(event) = candidates.into_iter().find(|e| !self.settled.contains(e)) else {
+        let now = Instant::now();
+        let Some(event) = candidates.into_iter().find(|e| !self.settled.contains(e) && self.retry.get(e).is_none_or(|(_, at)| *at <= now)) else {
             return false;
         };
         self.request(scope, event);
@@ -241,6 +253,15 @@ impl LiveMedia {
     }
     pub fn event(&self) -> Option<&EventId> {
         self.event.as_ref()
+    }
+    /// The server says the media of `event` is gone for good.
+    pub fn gone(&self, event: &str) -> bool {
+        self.gone.iter().any(|e| e.as_str() == event)
+    }
+    /// How long until a failed thumbnail may be read again, if one waits.
+    pub fn retry_in(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.retry.iter().filter(|(e, _)| !self.settled.contains(*e)).map(|(_, (_, at))| at.saturating_duration_since(now)).min()
     }
     pub fn mark_videos(&mut self, events: impl IntoIterator<Item = EventId>) {
         self.videos.extend(events);
@@ -403,6 +424,18 @@ impl LiveMedia {
             return false;
         }
         self.loading = false;
+        match &result {
+            Err(MediaError::NotFound) => { self.gone.insert(event.clone()); }
+            Err(MediaError::Failed | MediaError::Deadline) => {
+                let tries = self.retry.get(&event).map_or(0, |(n, _)| *n) + 1;
+                self.retry.insert(event.clone(), (tries, Instant::now() + RETRY_AFTER * u32::from(tries)));
+                if tries < RETRIES {
+                    self.error = result.err();
+                    return true;
+                }
+            }
+            _ => {}
+        }
         self.settled.insert(event);
         match result {
             Ok(download) => self.preview = Some(download.preview),
@@ -429,6 +462,69 @@ mod tests {
             panic!("a video request asks the engine to open the video");
         };
         (media, tag, event)
+    }
+
+    /// The grid's thumbnail lane: ask for the next of `ids`, answer it with `result`; the event that was asked, if any.
+    fn answer(media: &mut LiveMedia, ids: &[EventId], result: Result<(), MediaError>) -> Option<EventId> {
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        if !media.next_inline(scope, ids.iter().cloned()) {
+            return None;
+        }
+        let Some(MediaCommand::Download { tag, event, original: false }) = media.command.take() else {
+            panic!("a thumbnail read asks for the bubble's picture");
+        };
+        let preview = || Preview { width: 1, height: 1, rgba: vec![0; 4], anim: None };
+        let result = result.map(|()| matrix_engine::media::DownloadedPng { variant: matrix_engine::media::MediaVariant::Thumbnail, bytes: Vec::new(), preview: preview() });
+        assert!(media.apply(MediaEvent::Downloaded { tag, event: event.clone(), result }));
+        Some(event)
+    }
+
+    #[test]
+    fn a_thumbnail_that_is_gone_is_never_asked_again_and_marks_its_cell_gone() {
+        let mut media = LiveMedia::default();
+        let ids = [EventId::new("$gone"), EventId::new("$ok")];
+        assert_eq!(answer(&mut media, &ids, Err(MediaError::NotFound)), Some(ids[0].clone()));
+        assert!(media.gone("$gone") && !media.gone("$ok"));
+        assert_eq!(answer(&mut media, &ids, Ok(())), Some(ids[1].clone()), "the next cell is read at once");
+        assert_eq!(answer(&mut media, &ids, Ok(())), None);
+        assert!(media.retry_in().is_none());
+        media.clear();
+        assert!(!media.gone("$gone"), "another room starts clean");
+    }
+
+    #[test]
+    fn a_thumbnail_that_timed_out_keeps_its_cell_and_is_read_again_a_few_times() {
+        let mut media = LiveMedia::default();
+        let ids = [EventId::new("$slow"), EventId::new("$ok")];
+        for (attempt, error) in [MediaError::Deadline, MediaError::Failed, MediaError::Deadline].into_iter().enumerate() {
+            assert_eq!(answer(&mut media, &ids, Err(error)), Some(ids[0].clone()), "attempt {attempt}");
+            assert!(!media.gone("$slow"), "a transient error never drops the cell");
+            if attempt + 1 == usize::from(RETRIES) {
+                break;
+            }
+            // While it waits, the other cells go ahead; then the time comes and it is read again.
+            assert!(media.retry_in().is_some_and(|w| w > Duration::ZERO));
+            if attempt == 0 {
+                assert_eq!(answer(&mut media, &ids, Ok(())), Some(ids[1].clone()));
+            }
+            assert_eq!(answer(&mut media, &ids, Ok(())), None, "not before its time");
+            media.retry.get_mut(&ids[0]).unwrap().1 = Instant::now();
+        }
+        // Out of attempts: settled like before, no more reads, the cell stays.
+        assert!(media.retry_in().is_none());
+        assert_eq!(answer(&mut media, &ids, Ok(())), None);
+        assert!(!media.gone("$slow"));
+    }
+
+    #[test]
+    fn a_thumbnail_that_failed_once_shows_when_the_retry_succeeds() {
+        let mut media = LiveMedia::default();
+        let ids = [EventId::new("$a")];
+        answer(&mut media, &ids, Err(MediaError::Failed));
+        media.retry.get_mut(&ids[0]).unwrap().1 = Instant::now();
+        assert_eq!(answer(&mut media, &ids, Ok(())), Some(ids[0].clone()));
+        assert!(media.take_preview().is_some());
+        assert!(media.retry_in().is_none());
     }
 
     #[test]

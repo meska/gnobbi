@@ -1355,6 +1355,11 @@ impl Session {
                     }
                 }
             }
+            // A cell whose media the server says is gone leaves the grid; the ones after it move up, no hole.
+            if let Some(shared) = self.shared.as_mut() {
+                changed |= shared.drop_gone(|id| self.media.gone(id));
+            }
+            if let Some(wait) = self.media.retry_in() { ctx.request_repaint_after(wait); }
         }
         if let Some((id, result)) = self.media.take_original() {
             if self.sticker_from.as_ref() == Some(&id) {
@@ -2490,6 +2495,7 @@ impl Session {
         if let OperationResult::SharedMedia { scope, tab, state } = result {
             if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab == tab) {
                 shared.set(state);
+                shared.drop_gone(|id| self.media.gone(id));
                 changed = true;
             }
             return changed;

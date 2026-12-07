@@ -38,6 +38,13 @@ impl State {
         (self.items, self.more) = (state.items, state.more);
     }
 
+    /// Drop the items whose media is gone for good; the rest keep their order. True when one left.
+    pub fn drop_gone(&mut self, gone: impl Fn(&str) -> bool) -> bool {
+        let before = self.items.len();
+        self.items.retain(|i| !gone(&i.event_id));
+        self.items.len() != before
+    }
+
     /// The pictures and videos in the order of the grid: what the viewer steps through.
     pub fn viewer_items(&self) -> Vec<crate::viewer::Item> {
         self.items.iter().filter(|i| matches!(i.kind, SharedKind::Image | SharedKind::Video)).map(|i| item(i)).collect()
@@ -318,6 +325,21 @@ mod tests {
             assert!(s * cols as f32 + GAP * (cols as f32 - 1.) > 390. - cols as f32);
         }
         assert_eq!((columns(true), columns(false)), (3, 5));
+    }
+
+    #[test]
+    fn a_cell_whose_media_is_gone_leaves_the_grid_and_the_others_keep_their_order() {
+        let mut st = State::new(scope(), SharedTab::Media);
+        st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None });
+        let drawn = |st: &mut State| {
+            crate::media_cards::probe::press(egui::vec2(360., 700.), None, |ui| { show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
+            st.visible.iter().map(|e| e.as_str().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&mut st), ["$a", "$b", "$c", "$d"]);
+        assert!(!st.drop_gone(|id| id == "$x"), "nothing gone, nothing moves");
+        assert!(st.drop_gone(|id| id == "$b"));
+        assert_eq!(drawn(&mut st), ["$a", "$c", "$d"]);
+        assert_eq!(st.viewer_items().iter().map(|i| i.id.as_str().to_owned()).collect::<Vec<_>>(), ["$a", "$c", "$d"]);
     }
 
     #[test]

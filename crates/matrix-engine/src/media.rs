@@ -139,6 +139,8 @@ pub enum MediaError {
     LoggedOut,
     Deadline,
     Failed,
+    /// The server says the media or its event is gone (404 / `M_NOT_FOUND`), or the event was redacted: asking again is pointless.
+    NotFound,
 }
 pub const MAX_MEDIA_BYTES: usize = 25 * 1024 * 1024;
 /// Cap for saving one attachment or opening one video.

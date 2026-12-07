@@ -919,6 +919,62 @@ fn image_bubble_uses_thumbnail_and_keeps_original_a_separate_resource() {
     });
 }
 
+#[test]
+fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_failure() {
+    runtime().block_on(async {
+        use crate::media::MediaError;
+        use matrix_sdk::ruma::api::MatrixVersion;
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+        let image = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
+            "content":{"msgtype":"m.image", "body":"a.png", "info":{"mimetype":"image/png"}, "url":"mxc://fixture.invalid/gone"}});
+        let redacted = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
+            "content":{}, "unsigned":{"redacted_because":{"type":"m.room.redaction", "event_id":"$r", "sender":"@alice:fixture.invalid", "origin_server_ts":2, "redacts":"$image", "content":{}}}});
+        // (case, event reply, media reply, expected)
+        let table = [
+            ("media 404", ("200 OK", image.clone()), "404 Not Found", MediaError::NotFound),
+            ("event 404", ("404 Not Found", serde_json::json!({"errcode":"M_NOT_FOUND","error":"x"})), "404 Not Found", MediaError::NotFound),
+            ("redacted", ("200 OK", redacted), "404 Not Found", MediaError::NotFound),
+            ("server fault", ("200 OK", image), "502 Bad Gateway", MediaError::Failed),
+        ];
+        for (case, (event_status, event), media_status, expected) in table {
+            let sync = serde_json::json!({"pos":"1", "lists":{"all_rooms":{"count":1}}, "extensions":{}, "rooms":{"!image:fixture.invalid":{"initial":true, "joined_count":1, "required_state":[{"type":"m.room.member", "state_key":"@alice:fixture.invalid", "sender":"@alice:fixture.invalid", "event_id":"$member", "origin_server_ts":1, "content":{"membership":"join"}}], "timeline":[]}}});
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                'accept: loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut headers = Vec::new();
+                    while !headers.ends_with(b"\r\n\r\n") { match stream.read_u8().await { Ok(b) => headers.push(b), Err(_) => continue 'accept } }
+                    let headers = String::from_utf8(headers).unwrap();
+                    if let Some(len) = headers.split("\r\n").find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok())) {
+                        let mut body = vec![0u8; len];
+                        let _ = stream.read_exact(&mut body).await;
+                    }
+                    let path = headers.split_whitespace().nth(1).unwrap().to_owned();
+                    let (status, response) = if path.contains("/sync?") { ("200 OK", serde_json::to_vec(&sync).unwrap()) }
+                        else if path.contains("/event/") { (event_status, serde_json::to_vec(&event).unwrap()) }
+                        else if path.contains("/thumbnail/") || path.contains("/download/") { (media_status, br#"{"errcode":"M_NOT_FOUND","error":"x"}"#.to_vec()) }
+                        else { ("200 OK", b"{}".to_vec()) };
+                    let header = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", response.len());
+                    if stream.write_all(header.as_bytes()).await.is_ok() { let _ = stream.write_all(&response).await; }
+                }
+            });
+            let client = matrix_sdk::Client::builder().homeserver_url(format!("http://{address}"))
+                .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+                .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
+                .server_versions([MatrixVersion::V1_0]).build().await.unwrap();
+            let session: matrix_sdk::authentication::matrix::MatrixSession = serde_json::from_value(serde_json::json!({"user_id":"@alice:fixture.invalid", "device_id":"TEST", "access_token":"synthetic"})).unwrap();
+            client.restore_session(session).await.unwrap();
+            crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
+            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false).await;
+            server.abort();
+            assert_eq!(got.err(), Some(expected), "{case}");
+        }
+    });
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "requires disposable Synapse"]

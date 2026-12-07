@@ -39,6 +39,20 @@ async fn cancellable<T>(
     }
 }
 
+/// A fetch error the caller can act on: over the cap, gone for good (404), or anything else (may pass: 5xx, network).
+fn fetch_error(error: matrix_sdk::Error) -> MediaError {
+    match &error {
+        matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. }) => MediaError::TooLarge,
+        _ if error.as_client_api_error().is_some_and(|e| e.status_code == 404) => MediaError::NotFound,
+        _ => MediaError::Failed,
+    }
+}
+
+/// A redacted event keeps no content: its media is gone like a 404.
+fn redacted<T>(raw: &matrix_sdk::ruma::serde::Raw<T>) -> bool {
+    raw.get_field::<serde_json::Value>("unsigned").ok().flatten().is_some_and(|u| u.get("redacted_because").is_some())
+}
+
 const VIDEO_THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMB_SIZE: (u32, u32) = (320, 240);
@@ -161,7 +175,10 @@ pub(crate) async fn download_video_thumbnail(
         let event = room
             .event(&event_id, None)
             .await
-            .map_err(|_| MediaError::Failed)?;
+            .map_err(fetch_error)?;
+        if redacted(event.raw()) {
+            return Err(MediaError::NotFound);
+        }
         let content = event
             .raw()
             .get_field::<RoomMessageEventContent>("content")
@@ -187,14 +204,7 @@ pub(crate) async fn download_video_thumbnail(
             .max_response_size(Some(VIDEO_THUMBNAIL_MAX_BYTES));
         let bytes = fetch_cached(client, &request, config, VIDEO_THUMBNAIL_MAX_BYTES)
             .await
-            .map_err(|error| match error {
-                matrix_sdk::Error::Http(error)
-                    if matches!(*error, matrix_sdk::HttpError::ResponseTooLarge { .. }) =>
-                {
-                    MediaError::TooLarge
-                }
-                _ => MediaError::Failed,
-            })?;
+            .map_err(fetch_error)?;
         let mime = mime_of(&bytes).ok_or(MediaError::UnsupportedType)?;
         let preview = decode_png(bytes.clone(), mime, tag).await?;
         Ok(Some(DownloadedPng {
@@ -264,7 +274,10 @@ pub(crate) async fn download_png(
         let event = room
             .event(&event_id, None)
             .await
-            .map_err(|_| MediaError::Failed)?;
+            .map_err(fetch_error)?;
+        if redacted(event.raw()) {
+            return Err(MediaError::NotFound);
+        }
         let (mime, source) = image_source(event.raw())?;
         format_for_mime(&mime).ok_or(MediaError::UnsupportedType)?;
         let (uri, encrypted_file) = match source {
@@ -314,14 +327,7 @@ pub(crate) async fn download_png(
             .max_response_size(Some(MAX_MEDIA_BYTES));
         let bytes = fetch_cached(client, &request, config, MAX_MEDIA_BYTES)
             .await
-            .map_err(|error| match error {
-                matrix_sdk::Error::Http(error)
-                    if matches!(*error, matrix_sdk::HttpError::ResponseTooLarge { .. }) =>
-                {
-                    MediaError::TooLarge
-                }
-                _ => MediaError::Failed,
-            })?;
+            .map_err(fetch_error)?;
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {
