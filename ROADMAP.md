@@ -22,6 +22,13 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Pinned messages: a bar above the chat, jump to the message, a list, and Pin / Unpin in the message menu.
+- Links to rooms and messages (matrix.to and matrix:) open in whichever account holds the room, and jump to the linked message.
+- Explore rooms opens on your home server's directory and can join through the room's own servers.
+- Location: map for received positions loads automatically unless switched off in Settings; one Stop button for a live share; the phone send dialog shows the map.
+- Device verification dialog shows which device it waits for and offers the recovery key after a timeout.
+- Desktop: attachments save into a Downloads folder per room; Save on pictures and videos is a download icon on the corner.
+- Chat stays still while a message menu is open; the last open room is restored at start.
 - Open a chat in its own window on desktop; paste file paths into the composer to attach the files (Linux, macOS).
 - Live location sharing, and sending or receiving a position on an OpenStreetMap map.
 - Typing indicators and online status in direct chats, tied to the read-receipts setting.
@@ -63,4 +70,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-03
+Last updated: 2026-12-07
