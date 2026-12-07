@@ -1474,7 +1474,7 @@ impl App {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     fn tray(&mut self, ctx: &egui::Context) {
         // mobile: no tray, no close-to-tray; the icon badge is the unread total of every account.
-        let total = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).fold(0u64, |n, s| n.saturating_add(s.unread_total()));
+        let total = matrix_desktop::notifications::badge_total(self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.unread_total()));
         matrix_desktop::notifications::set_badge(total, ctx.input(|i| i.focused));
     }
 

@@ -341,6 +341,11 @@ pub fn clear_rooms(catalog: Option<AccountId>, rooms: Vec<RoomScope>) {
     let _ = (catalog, rooms);
 }
 
+/// The icon badge number: the unread of every account (each already without muted rooms, spaces and pending ones), summed without overflow.
+pub fn badge_total(per_account: impl IntoIterator<Item = u64>) -> u64 {
+    per_account.into_iter().fold(0, u64::saturating_add)
+}
+
 /// Back from the background: the next `set_badge` writes the total even if unchanged (a push may have set the badge meanwhile).
 pub fn reset_badge() {
     #[cfg(target_os = "ios")]

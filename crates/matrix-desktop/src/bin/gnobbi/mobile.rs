@@ -208,6 +208,8 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
     let ctx = ctx.clone();
     let front = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
         crate::suspend::foreground();
+        // Also on the short return (no restart): a push may have set the badge, the egui focus does not tell.
+        matrix_desktop::notifications::reset_badge();
         let action = LIFE.with(|l| {
             let mut l = l.borrow_mut();
             let (state, action) = transition(l.0, Event::Foregrounded);

@@ -385,3 +385,10 @@ fn thread_tap_edge_cases_root_equal_to_event_empty_ids_and_hint_replaced_by_a_pl
     remember_thread_tap("!other:s", Some("$root"), Some("$e"));
     assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope));
 }
+
+#[test]
+fn badge_total_sums_accounts_and_saturates() {
+    assert_eq!(badge_total([]), 0);
+    assert_eq!(badge_total([3, 0, 4]), 7);
+    assert_eq!(badge_total([u64::MAX, 5]), u64::MAX);
+}
