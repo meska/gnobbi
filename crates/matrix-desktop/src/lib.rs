@@ -123,7 +123,7 @@ pub use voice::{max_note_samples, voice_attachment};
 pub mod auto_download;
 pub mod thumb_cache;
 mod live_media;
-pub use live_media::LiveMedia;
+pub use live_media::{LiveMedia, RETRY_AFTER};
 mod live_operations;
 pub use live_operations::{LiveOperations, Wish, overlay as overlay_reactions};
 pub mod read_track;

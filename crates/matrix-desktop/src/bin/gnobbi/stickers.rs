@@ -195,6 +195,20 @@ pub struct LinkSheet {
     error: Option<&'static str>,
 }
 
+/// Reads of one room's packs in all while the server keeps failing transiently (the wait is `RETRY_AFTER` times the read: 5 s, 10 s).
+const RETRIES: u8 = 3;
+
+/// One room's read of its unenabled packs. The count is the reads sent so far, retries included.
+pub enum RoomPacks {
+    /// A read is in flight: its answer is the only one taken.
+    Asking(u8),
+    /// A transient failure: the next read starts at the instant.
+    Waiting(u8, std::time::Instant),
+    Ready(Vec<StickerPack>),
+    /// Permanent error or no budget left: only shown in the tab, read again when the tab opens.
+    Failed,
+}
+
 /// Lives in the session; the composer fills `open`/`chosen`, the session fills `packs` and sends `edits`.
 #[derive(Default)]
 pub struct Panel {
@@ -204,12 +218,10 @@ pub struct Panel {
     pub packs: Option<Result<Vec<StickerPack>, ()>>,
     pub scope: Option<matrix_domain::RoomScope>,
     pub fetched: Option<std::time::Instant>,
-    /// Rooms whose state was already read for unenabled packs (once per session) and what it held.
-    /// `Err` only once the automatic retries are spent (or the room is of another account).
-    pub room_packs: std::collections::HashMap<matrix_domain::RoomScope, Result<Vec<StickerPack>, matrix_engine::operations::OperationError>>,
-    pub room_packs_asked: std::collections::HashSet<matrix_domain::RoomScope>,
-    /// Failed reads so far and when the next automatic one is due.
-    pub room_packs_retry: std::collections::HashMap<matrix_domain::RoomScope, (u8, Option<std::time::Instant>)>,
+    /// Rooms whose state is read for unenabled packs (once per session, again while it keeps failing transiently): where each read stands.
+    pub room_packs: std::collections::HashMap<matrix_domain::RoomScope, RoomPacks>,
+    /// The tab was drawn on the previous frame (for the opening edge).
+    was_open: bool,
     pub local: Local,
     section: Option<Section>,
     query: String,
@@ -256,6 +268,40 @@ impl Panel {
         std::mem::take(&mut self.open) || self.manage.is_some() || self.editor.is_some()
     }
 
+    /// `true` once when the tab goes from hidden to drawn (the flag is not cleared here).
+    pub fn tab_opening(&mut self) -> bool {
+        let was = std::mem::replace(&mut self.was_open, self.open);
+        self.open && !was
+    }
+
+    /// Whether a read of `scope`'s packs starts now: the first one, a retry whose wait is over, or one more try of a failed room when the tab `opening`.
+    pub fn ask_room_packs(&mut self, scope: &matrix_domain::RoomScope, now: std::time::Instant, opening: bool) -> bool {
+        let tries = match self.room_packs.get(scope) {
+            None => 0,
+            Some(RoomPacks::Waiting(n, at)) if now >= *at => *n,
+            Some(RoomPacks::Failed) if opening => 0,
+            _ => return false,
+        };
+        self.room_packs.insert(scope.clone(), RoomPacks::Asking(tries + 1));
+        true
+    }
+
+    /// The answer of a read: taken only if `scope` is waiting for one. Only `Transport` is transient (shortcut: a 429's own wait is not read).
+    pub fn room_packs_answer(&mut self, scope: &matrix_domain::RoomScope, result: &Result<Vec<StickerPack>, matrix_engine::operations::OperationError>, now: std::time::Instant) {
+        let Some(RoomPacks::Asking(n)) = self.room_packs.get(scope) else { return };
+        let n = *n;
+        let next = match result {
+            Ok(list) => RoomPacks::Ready(list.clone()),
+            Err(matrix_engine::operations::OperationError::Transport) if n < RETRIES => RoomPacks::Waiting(n, now + matrix_desktop::RETRY_AFTER * u32::from(n)),
+            Err(_) => RoomPacks::Failed,
+        };
+        self.room_packs.insert(scope.clone(), next);
+    }
+
+    pub fn room_failed(&self, scope: &matrix_domain::RoomScope) -> bool {
+        matches!(self.room_packs.get(scope), Some(RoomPacks::Failed))
+    }
+
     pub fn edit(&mut self, edit: PackEdit) {
         self.error = None;
         self.busy = true;
@@ -278,7 +324,7 @@ impl Panel {
         if let Err(e) = result {
             self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
             // The pack left the box when asked: read the rooms again so a failed one comes back.
-            (self.room_packs, self.room_packs_asked, self.room_packs_retry) = Default::default();
+            self.room_packs = Default::default();
         }
     }
 
@@ -311,39 +357,9 @@ impl Panel {
         }
     }
 
-    /// The room's read answered: a failure retries after 2, 4, 8 s (three retries) unless the room is another account's; the error shows only when they are spent.
-    pub fn room_packs_settled(&mut self, scope: &matrix_domain::RoomScope, result: Result<Vec<StickerPack>, matrix_engine::operations::OperationError>, now: std::time::Instant) {
-        let Err(e) = result else {
-            self.room_packs_retry.remove(scope);
-            self.room_packs.insert(scope.clone(), result);
-            return;
-        };
-        let tries = self.room_packs_retry.get(scope).map_or(0, |r| r.0) + 1;
-        let more = tries <= 3 && e != matrix_engine::operations::OperationError::WrongScope;
-        self.room_packs_retry.insert(scope.clone(), (tries, more.then(|| now + std::time::Duration::from_secs(1 << tries))));
-        if !more {
-            self.room_packs.insert(scope.clone(), Err(e));
-        }
-    }
-
-    /// `true` when the room's packs must be read now: the first time, or an automatic retry came due.
-    pub fn room_packs_due(&mut self, scope: &matrix_domain::RoomScope, now: std::time::Instant) -> bool {
-        if self.room_packs_asked.insert(scope.clone()) {
-            return true;
-        }
-        self.room_packs_retry.get_mut(scope).is_some_and(|r| r.1.take_if(|d| *d <= now).is_some())
-    }
-
-    /// Forget what was read for the room (a retry tap, or the room opened again): the next frame reads it anew.
-    pub fn room_packs_reset(&mut self, scope: &matrix_domain::RoomScope) {
-        self.room_packs.remove(scope);
-        self.room_packs_retry.remove(scope);
-        self.room_packs_asked.remove(scope);
-    }
-
     /// «Add pack» on a pack of the open room's box: only this one is enabled, and it leaves the box.
     fn add_room_pack(&mut self, scope: &matrix_domain::RoomScope, id: &str) {
-        if let Some(Ok(list)) = self.room_packs.get_mut(scope) {
+        if let Some(RoomPacks::Ready(list)) = self.room_packs.get_mut(scope) {
             list.retain(|p| p.id != id);
         }
         self.edit(PackEdit::Enable { pack: id.to_owned(), on: true });
@@ -402,16 +418,16 @@ impl Panel {
 
 /// Every picture the tab and the window show (fetched like avatars).
 pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
-    let room = panel.room_packs.values().filter_map(|r| r.as_ref().ok()).flatten();
+    let room = panel.room_packs.values().filter_map(|r| if let RoomPacks::Ready(l) = r { Some(l) } else { None }).flatten();
     let packs = panel.loaded().iter().chain(room).chain(panel.link.as_ref().and_then(|l| l.preview.as_ref()));
     packs.clone().filter_map(|p| p.avatar.as_deref()).chain(packs.flat_map(|p| &p.stickers).chain(&panel.local.recent).chain(&panel.local.favourites).chain(&panel.local.gif_recent).chain(&panel.local.gif_favourites).map(|s| s.url.as_str()))
 }
 
 /// The unenabled packs of the open room, above the composer; nothing when there are none.
 pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domain::RoomScope) {
-    let (mut add, mut again) = (None, false);
+    let mut add = None;
     match panel.room_packs.get(scope) {
-        Some(Ok(list)) if !list.is_empty() => {
+        Some(RoomPacks::Ready(list)) if !list.is_empty() => {
             ui.add_space(4.);
             for p in list {
                 ui.horizontal_wrapped(|ui| {
@@ -425,22 +441,7 @@ pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domai
             }
             ui.add_space(4.);
         }
-        Some(Err(e)) => {
-            let line = i18n::t(room_packs_error_line(*e));
-            let retry = ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(line).color(ui.visuals().error_fg_color));
-                crate::icons::button(ui, crate::icons::Icon::ArrowClockwise, false, &i18n::t("Retry")).clicked()
-            });
-            if retry.inner {
-                again = true;
-            }
-        }
-        // A retry is waiting: wake up to send it.
-        None if panel.room_packs_retry.get(scope).is_some_and(|r| r.1.is_some()) => ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)),
         _ => {}
-    }
-    if again {
-        panel.room_packs_reset(scope);
     }
     if let Some(id) = add {
         panel.add_room_pack(scope, &id);
@@ -661,6 +662,9 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         }
     });
     error_line(ui, panel);
+    if panel.scope.as_ref().is_some_and(|scope| panel.room_failed(scope)) {
+        ui.label(RichText::new(i18n::t("Packs not loaded")).color(ui.visuals().error_fg_color));
+    }
     let (cols, side) = grid(w);
     let height = rows * side + 3. * GAP; // half a row shows there is more to scroll
     let packs = match &panel.packs {
@@ -1215,18 +1219,6 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     });
 }
 
-/// The one line saying why the room's packs could not be read.
-pub fn room_packs_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
-    use matrix_engine::operations::OperationError as E;
-    match error {
-        E::WrongScope => "Room of another account",
-        E::Transport => "Server not reachable",
-        E::Forbidden => "Not allowed by the server",
-        E::Unavailable | E::NotFound => "Message or pack not found",
-        E::InvalidInput | E::TooLarge | E::Unsupported | E::Empty => "Packs not loaded",
-    }
-}
-
 /// The one line saying why a pack change failed.
 pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
     use matrix_engine::operations::OperationError as E;
@@ -1281,40 +1273,128 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn room(id: &str, account: u64) -> matrix_domain::RoomScope {
+        matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(account), room_id: matrix_domain::RoomId::new(id) }
+    }
+
+    fn named(name: &str) -> StickerPack {
+        StickerPack { id: format!("!r:x/{name}"), name: name.to_owned(), avatar: None, own: false, enabled: false, shared: None, link: None, stickers: Vec::new() }
+    }
+
+    /// The reads of `scope` the app would send over `seconds` with every answer `answer`, polled once a second.
+    fn reads(panel: &mut Panel, scope: &matrix_domain::RoomScope, answer: Result<Vec<StickerPack>, matrix_engine::operations::OperationError>, seconds: u64) -> Vec<u64> {
+        let t0 = std::time::Instant::now();
+        let mut sent = Vec::new();
+        for s in 0..=seconds {
+            let now = t0 + std::time::Duration::from_secs(s);
+            if panel.ask_room_packs(scope, now, false) {
+                sent.push(s);
+                panel.room_packs_answer(scope, &answer, now);
+            }
+        }
+        sent
+    }
+
     #[test]
-    fn room_packs_retry_by_themselves_then_say_why_and_clear_on_success() {
+    fn a_transient_room_packs_error_is_read_again_and_an_empty_list_clears_it() {
         use matrix_engine::operations::OperationError as E;
-        use std::time::{Duration, Instant};
-        let scope = |a| matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(a), room_id: matrix_domain::RoomId::new("!r:s.org") };
-        let (sc, t0) = (scope(1), Instant::now());
-        let mut p = Panel::default();
-        assert!(p.room_packs_due(&sc, t0) && !p.room_packs_due(&sc, t0));
-        // A passing error: nothing shown, a retry comes due with growing waits, success clears everything.
-        p.room_packs_settled(&sc, Err(E::Transport), t0);
-        assert!(p.room_packs.get(&sc).is_none() && !p.room_packs_due(&sc, t0) && p.room_packs_due(&sc, t0 + Duration::from_secs(2)));
-        p.room_packs_settled(&sc, Err(E::Transport), t0);
-        assert!(!p.room_packs_due(&sc, t0 + Duration::from_secs(3)) && p.room_packs_due(&sc, t0 + Duration::from_secs(4)));
-        p.room_packs_settled(&sc, Ok(vec![]), t0);
-        assert!(matches!(p.room_packs.get(&sc), Some(Ok(l)) if l.is_empty()) && p.room_packs_retry.is_empty());
-        // A lasting error: three retries, then the cause stays until a tap reads again.
-        let sc = scope(2);
-        p.room_packs_due(&sc, t0);
-        for _ in 0..3 {
-            p.room_packs_settled(&sc, Err(E::Forbidden), t0);
-            assert!(p.room_packs.get(&sc).is_none());
+        let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+        let now = std::time::Instant::now();
+        assert!(panel.ask_room_packs(&scope, now, false));
+        panel.room_packs_answer(&scope, &Err(E::Transport), now);
+        assert!(!panel.room_failed(&scope), "one transient failure shows nothing");
+        assert!(!panel.ask_room_packs(&scope, now + std::time::Duration::from_secs(4), false), "not before the wait is over");
+        let later = now + matrix_desktop::RETRY_AFTER;
+        assert!(panel.ask_room_packs(&scope, later, false));
+        panel.room_packs_answer(&scope, &Ok(Vec::new()), later);
+        assert!(!panel.room_failed(&scope));
+        assert!(!panel.ask_room_packs(&scope, later + std::time::Duration::from_secs(60), false), "an empty list is an answer");
+    }
+
+    #[test]
+    fn a_permanent_room_packs_error_is_not_read_again_until_the_tab_opens_again() {
+        use matrix_engine::operations::OperationError as E;
+        for e in [E::Forbidden, E::Unavailable, E::InvalidInput, E::WrongScope] {
+            let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+            assert_eq!(reads(&mut panel, &scope, Err(e), 120).len(), 1, "{e:?}");
+            assert!(panel.room_failed(&scope));
         }
-        p.room_packs_settled(&sc, Err(E::Forbidden), t0);
-        assert!(matches!(p.room_packs.get(&sc), Some(Err(E::Forbidden))) && !p.room_packs_due(&sc, t0 + Duration::from_secs(99)));
-        p.room_packs_reset(&sc);
-        assert!(p.room_packs.get(&sc).is_none() && p.room_packs_due(&sc, t0));
-        // Another account's room: no retry, shown at once.
-        let sc = scope(3);
-        p.room_packs_settled(&sc, Err(E::WrongScope), t0);
-        assert!(matches!(p.room_packs.get(&sc), Some(Err(E::WrongScope))));
-        let it = include_str!("../../../locales/it.tsv");
-        for e in [E::WrongScope, E::Transport, E::Forbidden, E::NotFound, E::InvalidInput] {
-            assert!(it.contains(&format!("\t{}\t", room_packs_error_line(e))), "{e:?}");
+    }
+
+    #[test]
+    fn a_room_packs_error_that_keeps_coming_stops_after_the_budget_and_shows_only_in_the_tab() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+        // Three reads in all (two retries), the waits of live media: 5 s, then 10 s.
+        assert_eq!(reads(&mut panel, &scope, Err(E::Transport), 120), [0, 5, 15]);
+        assert!(panel.room_failed(&scope));
+        // Above the composer nothing is drawn for it: no rows, no «Packs not loaded».
+        let ctx = crate::icons::test_context();
+        let mut drawn = None;
+        let mut output = ctx.run_ui(Default::default(), |ui| drawn = Some(ui.scope(|ui| room_packs_box(ui, &mut panel, &scope)).response.rect.height()));
+        output.textures_delta.clear();
+        assert_eq!(drawn, Some(0.));
+    }
+
+    #[test]
+    fn an_answer_for_another_room_or_account_or_a_read_not_asked_is_dropped() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, a, b, other) = (Panel::default(), room("!a:x", 1), room("!b:x", 1), room("!a:x", 2));
+        let now = std::time::Instant::now();
+        assert!(panel.ask_room_packs(&a, now, false));
+        panel.room_packs_answer(&b, &Ok(vec![named("late")]), now);
+        panel.room_packs_answer(&other, &Err(E::Forbidden), now);
+        assert!(!panel.room_failed(&b) && !panel.room_failed(&other));
+        assert!(panel.ask_room_packs(&b, now, false) && panel.ask_room_packs(&other, now, false), "each scope has its own read");
+        panel.room_packs_answer(&a, &Ok(vec![named("one")]), now);
+        panel.room_packs_answer(&a, &Ok(vec![named("late")]), now); // the same read answered twice
+        assert!(matches!(panel.room_packs.get(&a), Some(RoomPacks::Ready(l)) if l.len() == 1 && l[0].name == "one"));
+        // A reset (a failed edit, another account) drops what was asked: the late answer finds nobody.
+        panel.room_packs = Default::default();
+        panel.room_packs_answer(&b, &Ok(vec![named("late")]), now);
+        assert!(panel.room_packs.is_empty());
+    }
+
+    #[test]
+    fn one_read_per_room_in_flight_and_none_while_waiting() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+        let now = std::time::Instant::now();
+        assert!(panel.ask_room_packs(&scope, now, false));
+        for i in 0..100 {
+            assert!(!panel.ask_room_packs(&scope, now + std::time::Duration::from_millis(i), true), "asking, the answer is awaited (even with the tab opening)");
         }
+        panel.room_packs_answer(&scope, &Err(E::Transport), now);
+        for i in 0..100 {
+            assert!(!panel.ask_room_packs(&scope, now + std::time::Duration::from_millis(i), true), "waiting, the tab opening does not skip the wait");
+        }
+    }
+
+    #[test]
+    fn opening_the_tab_again_reads_a_failed_room_once_not_every_frame() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+        assert_eq!(reads(&mut panel, &scope, Err(E::Forbidden), 10).len(), 1);
+        let now = std::time::Instant::now();
+        assert!(!panel.ask_room_packs(&scope, now, false), "failed and not opening: left alone");
+        assert!(panel.ask_room_packs(&scope, now, true), "the tab opens: one more try");
+        panel.room_packs_answer(&scope, &Err(E::Forbidden), now);
+        assert!(!panel.ask_room_packs(&scope, now, false), "and again no loop per frame");
+        assert!(panel.ask_room_packs(&scope, now, true));
+        panel.room_packs_answer(&scope, &Ok(vec![named("ok")]), now);
+        assert!(!panel.room_failed(&scope));
+        assert!(!panel.ask_room_packs(&scope, now, true), "a loaded room is not read again");
+    }
+
+    #[test]
+    fn the_tab_opening_is_one_edge_per_opening() {
+        let mut panel = Panel::default();
+        let mut edges = Vec::new();
+        for shown in [false, true, true, true, false, false, true, true] {
+            panel.open = shown;
+            edges.push(panel.tab_opening());
+        }
+        assert_eq!(edges, [false, true, false, false, false, false, true, false]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// A thumbnail that keeps failing transiently (timeout, network, 5xx) is read again until it shows or its cell leaves:
 /// the wait starts at `RETRY_AFTER`, doubles each attempt and stops growing at `RETRY_MAX`.
-const RETRY_AFTER: Duration = Duration::from_secs(5);
+pub const RETRY_AFTER: Duration = Duration::from_secs(5);
 const RETRY_MAX: Duration = Duration::from_secs(60);
 
 #[derive(Default)]

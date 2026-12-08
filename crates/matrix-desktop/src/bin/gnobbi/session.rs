@@ -1044,18 +1044,17 @@ impl Session {
         if self.stickers.scope.as_ref() != Some(&scope) {
             // The account's packs are the same in every room: keep them on screen until the new room's answer.
             (self.stickers.scope, self.stickers.fetched) = (Some(scope.clone()), None);
-            // Opening a room again reads its packs again when the last read failed.
-            if matches!(self.stickers.room_packs.get(&scope), Some(Err(_))) { self.stickers.room_packs_reset(&scope); }
         }
+        let opening = self.stickers.tab_opening();
         let open = self.stickers.wants_packs();
         if cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_DEBUG_STICKER_FIXTURE").is_some() {
             self.stickers.edits.clear(); // painted packs, nothing to ask or change on a server
             self.stickers.busy = false;
             let demo = |name: &str, n: usize| matrix_engine::stickers::StickerPack { id: format!("!fixture:x/{name}"), name: name.to_owned(), avatar: None, own: false, enabled: false, shared: None, link: None, stickers: vec![matrix_engine::stickers::Sticker { shortcode: "a".into(), body: "a".into(), url: "mxc://fixture/a".into(), mimetype: None, width: None, height: None, size: None }; n] };
-            self.stickers.room_packs.entry(scope).or_insert_with(|| Ok(vec![demo("GIF", 9), demo("Gatti", 1)]));
+            self.stickers.room_packs.entry(scope).or_insert_with(|| crate::stickers::RoomPacks::Ready(vec![demo("GIF", 9), demo("Gatti", 1)]));
             return false;
         }
-        if self.stickers.room_packs_due(&scope, std::time::Instant::now()) {
+        if self.stickers.ask_room_packs(&scope, std::time::Instant::now(), opening) {
             self.op_queue.push(OperationCommand::RoomPacks { scope: scope.clone() });
         }
         for edit in self.stickers.edits.drain(..) {
@@ -2287,7 +2286,7 @@ impl Session {
                 return Some(true);
             }
             OperationResult::RoomPacks { scope, result } => {
-                self.stickers.room_packs_settled(scope, result.clone(), std::time::Instant::now());
+                self.stickers.room_packs_answer(scope, result, std::time::Instant::now());
                 return Some(true);
             }
             OperationResult::PackPreview { room, result } => {
