@@ -36,7 +36,7 @@ fn wake() {
 }
 
 /// The system's list, newest first: an item already known keeps its thumbnail, the rest of the old list is dropped.
-#[cfg_attr(not(any(target_os = "ios", target_os = "android", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn set_items(list: Vec<(String, bool)>) {
     let mut items = lock(&ITEMS);
     let old = std::mem::take(&mut *items);
@@ -46,7 +46,7 @@ pub fn set_items(list: Vec<(String, bool)>) {
 }
 
 /// A thumbnail arrived for `id`.
-#[cfg_attr(not(any(target_os = "ios", target_os = "android", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn set_thumb(id: &str, jpeg: Vec<u8>) {
     if let Some(item) = lock(&ITEMS).iter_mut().find(|i| i.id == id) { item.jpeg = Some(jpeg.into()); }
     wake();
@@ -64,8 +64,6 @@ pub fn open(ctx: &egui::Context) {
     *lock(&CTX) = Some(ctx.clone());
     #[cfg(target_os = "ios")]
     ios::load(MAX);
-    #[cfg(target_os = "android")]
-    crate::pick::load_gallery(MAX);
 }
 
 /// Exports the items with these ids to temp files and calls `done` with their paths (in order, the unreadable ones left out).

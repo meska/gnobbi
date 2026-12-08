@@ -7,7 +7,6 @@ import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -132,10 +131,6 @@ public class MainActivity extends NativeActivity {
             Native.onMicPermission(results[0] == PackageManager.PERMISSION_GRANTED);
             return;
         }
-        if (code == GALLERY) {
-            if (galleryAllowed()) loadGalleryNow();
-            return;
-        }
         if (code == LOCATION_PERMISSION) {
             boolean granted = false;
             for (int r : results) granted |= r == PackageManager.PERMISSION_GRANTED; // fine or approximate: either one reads a position
@@ -153,48 +148,6 @@ public class MainActivity extends NativeActivity {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIC));
         return false;
-    }
-
-    private static final int GALLERY = 4; // LOCATION_PERMISSION is 3
-    private int galleryMax;
-
-    /**
-     * Called by the engine over JNI each time the attach popup opens on a phone: sends the recent pictures and videos (Native.onGallery,
-     * Native.onGalleryThumb). The permission is asked only the first time; after a refusal nothing is sent and the popup shows its rows alone.
-     * With «selected photos» access (Android 14) the grid shows what the user shared.
-     */
-    public boolean loadGallery(int max) {
-        runOnUiThread(() -> {
-            galleryMax = max;
-            if (galleryAllowed()) { loadGalleryNow(); return; }
-            SharedPreferences prefs = getSharedPreferences("gallery", MODE_PRIVATE);
-            if (prefs.getBoolean("asked", false)) return;
-            prefs.edit().putBoolean("asked", true).apply();
-            requestPermissions(Gallery.permissions(Build.VERSION.SDK_INT), GALLERY);
-        });
-        return true;
-    }
-
-    /** Any one of the media permissions is enough: Android 14's partial grant has only the visual-user-selected one. */
-    private boolean galleryAllowed() {
-        for (String p : Gallery.permissions(Build.VERSION.SDK_INT)) if (granted(p)) return true;
-        return false;
-    }
-
-    private void loadGalleryNow() {
-        ContentResolver resolver = getContentResolver();
-        int max = galleryMax;
-        new Thread(() -> Gallery.load(resolver, max)).start();
-    }
-
-    /** Called by the engine over JNI: the app's copies of the gallery items (URIs one per line), answered as Native.onPicked. */
-    public boolean pickUris(String uris, long limit) {
-        List<Uri> list = new ArrayList<>();
-        for (String u : uris.split("\n")) if (!u.isEmpty()) list.add(Uri.parse(u));
-        ContentResolver resolver = getContentResolver();
-        File root = new File(getCacheDir(), "picked");
-        new Thread(() -> Native.onPicked(copyPicked(resolver, root, list, limit))).start();
-        return true;
     }
 
     private static final int LOCATION_PERMISSION = 3; // MIC is 2
