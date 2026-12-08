@@ -90,3 +90,10 @@ fn search_and_the_sign_in_fields_never_autocorrect() {
     }
     assert!(traits(Search).search && !traits(Search).secret && traits(Search).credential.is_none() && !traits(Search).images);
 }
+
+#[test]
+fn only_the_sign_in_username_shows_the_at_sign_on_the_first_keyboard_page() {
+    for p in [Normal, Message, Password, Terminal, Username, Url, LoginPassword, Search] {
+        assert_eq!(traits(p).email_keyboard, p == Username, "{p:?}");
+    }
+}

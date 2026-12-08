@@ -24,10 +24,12 @@ pub(super) struct Traits {
     /// keeps the Passwords bar away from the composer, search and the like.
     pub url: bool,
     pub credential: Option<Credential>,
+    /// `UIKeyboardTypeEmailAddress`: `@` on the first page (the default layout hides it behind the 123 key); `:` stays on the 123 page.
+    pub email_keyboard: bool,
 }
 
 pub(super) fn traits(purpose: ImePurpose) -> Traits {
-    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential };
+    let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential, email_keyboard: purpose == ImePurpose::Username };
     match purpose {
         ImePurpose::Terminal => t(false, true, false, None),
         ImePurpose::Search => t(false, true, false, None),

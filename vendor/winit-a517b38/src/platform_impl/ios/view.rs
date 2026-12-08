@@ -16,7 +16,7 @@ use objc2_ui_kit::{
     UIGraphicsImageRenderer, UIGraphicsImageRendererContext, UIGraphicsImageRendererFormat,
     UIGraphicsImageRendererFormatRange,
     UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIEventButtonMask, UIResponder, UIRotationGestureRecognizer, UITapGestureRecognizer,
-    UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+    UIKeyboardType, UIReturnKeyType, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
     UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
     UITextContentTypePassword, UITextContentTypeURL, UITextContentTypeUsername, UITextSelectionRect, UITextSpellCheckingType, UITouch, UITouchPhase, UITouchType,
     UITraitEnvironment, UIView,
@@ -115,6 +115,11 @@ declare_class!(
         #[method(autocorrectionType)]
         fn autocorrection_type(&self) -> UITextAutocorrectionType {
             UITextAutocorrectionType::No
+        }
+
+        #[method(keyboardType)]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            if *self.ivars() { UIKeyboardType::Default } else { UIKeyboardType::EmailAddress }
         }
 
         #[method(autocapitalizationType)]
@@ -772,6 +777,11 @@ declare_class!(
             } else {
                 None
             }
+        }
+
+        #[method(keyboardType)]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            if self.ivars().ime_traits.get().email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
         }
 
         #[method(autocorrectionType)]
