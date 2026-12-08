@@ -707,6 +707,9 @@ impl eframe::App for App {
             ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });
             mobile::set_keyboard(0.);
         }
+        // Read by the vendored egui-winit: a tap on a focused field asks the system to show the keyboard only when it is not up.
+        #[cfg(target_os = "android")]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("android_keyboard_shown"), mobile::keyboard() > 0.));
     }
 
     fn on_exit(&mut self) {

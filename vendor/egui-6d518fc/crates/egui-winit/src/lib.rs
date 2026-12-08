@@ -3528,10 +3528,12 @@ impl State {
                 // iOS: dropping the composition is all the interruption needs.
                 #[cfg(target_os = "ios")]
                 window.reset_ime();
-                // Android: reset_ime is a no-op there; show_soft_input alone reopens a keyboard closed with BACK
-                // and does nothing when it is already shown.
+                // Android: reset_ime is a no-op there. show_soft_input alone reopens a keyboard closed with BACK; the app
+                // publishes whether the keyboard is already up, and then nothing is asked.
                 #[cfg(target_os = "android")]
-                window.set_ime_allowed(true);
+                if !self.egui_ctx.data(|d| d.get_temp::<bool>(egui::Id::new("android_keyboard_shown"))).unwrap_or(false) {
+                    window.set_ime_allowed(true);
+                }
                 // Preserve the stock untokened interruption operation and timing.
                 #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
