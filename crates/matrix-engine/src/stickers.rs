@@ -336,7 +336,27 @@ mod sdk {
     }
 
     async fn timed<T, E: Into<matrix_sdk::Error>>(call: impl std::future::Future<Output = Result<T, E>>) -> Result<T, OperationError> {
-        tokio::time::timeout(LIMIT, call).await.map_err(|_| OperationError::Transport)?.map_err(|e| crate::operations::classify(&e.into()))
+        timed_as(crate::operations::classify, call).await
+    }
+
+    async fn timed_as<T, E: Into<matrix_sdk::Error>>(map: fn(&matrix_sdk::Error) -> OperationError, call: impl std::future::Future<Output = Result<T, E>>) -> Result<T, OperationError> {
+        tokio::time::timeout(LIMIT, call).await.map_err(|_| OperationError::Transport)?.map_err(|e| map(&e.into()))
+    }
+
+    /// A server answer that retrying cannot change (client errors other than timeout and rate limit).
+    fn read_status(status: u16) -> Option<OperationError> {
+        match status {
+            403 => Some(OperationError::Forbidden),
+            404 => Some(OperationError::Unavailable),
+            408 | 429 => None,
+            400..500 => Some(OperationError::InvalidInput),
+            _ => None,
+        }
+    }
+
+    /// For reads the app may repeat: `Transport` means transient (network, timeout, 5xx, 429), anything else is permanent.
+    fn read_error(error: &matrix_sdk::Error) -> OperationError {
+        error.as_client_api_error().and_then(|e| read_status(e.status_code.as_u16())).unwrap_or_else(|| crate::operations::classify(error))
     }
 
     /// A download that stopped at the response cap is `TooLarge`; anything else is classified as usual.
@@ -620,7 +640,7 @@ mod sdk {
     }
 
     async fn room_state(client: &matrix_sdk::Client, id: &OwnedRoomId) -> Result<Vec<Value>, OperationError> {
-        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
+        let state = timed_as(read_error, async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
         Ok(state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect())
     }
 
@@ -962,6 +982,18 @@ mod sdk {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_room_state_read_is_transient_only_for_network_timeout_5xx_and_429() {
+            for status in [408, 429, 500, 502, 503] {
+                assert_eq!(read_status(status), None, "{status} is worth another read");
+            }
+            assert_eq!(read_status(403), Some(OperationError::Forbidden));
+            assert_eq!(read_status(404), Some(OperationError::Unavailable));
+            for status in [400, 401, 410, 413] {
+                assert_eq!(read_status(status), Some(OperationError::InvalidInput), "{status} stays failed");
+            }
+        }
 
         #[test]
         fn room_packs_offer_only_valid_sticker_packs_not_yet_enabled() {
