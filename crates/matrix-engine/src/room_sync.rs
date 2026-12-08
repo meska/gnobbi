@@ -3347,7 +3347,7 @@ fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
     };
     // A file sent as a picture is labelled like one: its name is never shown.
     let label = if kind == MediaKind::Image { "Image".into() } else { message_label(msgtype) };
-    Some(Media { kind, label, animated, encrypted: matches!(msgtype, MessageType::Image(i) if matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_))), dims, album: None, thumb })
+    Some(Media { kind, label, animated, encrypted: match msgtype { MessageType::Image(i) => matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), MessageType::File(f) => kind == MediaKind::Image && matches!(f.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), _ => false }, dims, album: None, thumb })
 }
 
 fn thumb_key_of(source: &matrix_sdk::ruma::events::room::MediaSource) -> String {

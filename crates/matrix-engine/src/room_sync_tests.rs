@@ -489,6 +489,17 @@ fn attachment_caption_comes_from_the_sdk_not_from_the_file_name() {
     for other in ["image/tiff", "application/pdf"] {
         assert_eq!(file(other).kind, crate::history::MediaKind::File, "{other}");
     }
+    // Encrypted source => `encrypted` (the sticker confirmation depends on it), for m.image and a picture m.file alike.
+    let enc = serde_json::json!({"url":"mxc://t/x","key":{"kty":"oct","key_ops":["encrypt","decrypt"],"alg":"A256CTR","k":"A".repeat(43),"ext":true},"iv":"A".repeat(22),"hashes":{"sha256":"A".repeat(43)},"v":"v2"});
+    for kind in ["m.image", "m.file"] {
+        let j = |encrypted: bool| {
+            let mut j = serde_json::json!({"msgtype":kind,"body":"a.png","filename":"a.png","info":{"mimetype":"image/png"}});
+            if encrypted { j["file"] = enc.clone() } else { j["url"] = "mxc://t/x".into() }
+            media_of(&msgtype_of(j)).unwrap()
+        };
+        assert!(j(true).encrypted && j(true).kind == crate::history::MediaKind::Image, "{kind}");
+        assert!(!j(false).encrypted, "{kind}");
+    }
 }
 
 #[test]
