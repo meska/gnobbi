@@ -3524,12 +3524,17 @@ impl State {
             if let Some(request) = reset_request {
                 window.reset_ime_with_request(request.as_u64());
             } else {
-                // iOS/Android: allowed(false) hides the keyboard and allowed(true) shows it again on every tap in the field
-                // (hide_soft_input + show_soft_input); dropping the composition is all the interruption needs.
-                if INTERRUPT_KEEPS_KEYBOARD {
-                    window.reset_ime();
-                } else {
-                    // Preserve the stock untokened interruption operation and timing.
+                // allowed(false)+(true) hides then shows the keyboard on every tap in the field.
+                // iOS: dropping the composition is all the interruption needs.
+                #[cfg(target_os = "ios")]
+                window.reset_ime();
+                // Android: reset_ime is a no-op there; show_soft_input alone reopens a keyboard closed with BACK
+                // and does nothing when it is already shown.
+                #[cfg(target_os = "android")]
+                window.set_ime_allowed(true);
+                // Preserve the stock untokened interruption operation and timing.
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                {
                     window.set_ime_allowed(false);
                     window.set_ime_allowed(true);
                 }
@@ -5240,17 +5245,9 @@ fn ime_hold(allowed: bool, requested: bool, off_since: &mut Option<std::time::In
     now.duration_since(*off_since.get_or_insert(now)) < IOS_IME_HOLD
 }
 
-/// Platforms where the soft keyboard must survive an IME interruption (no hide/show pair per tap).
-const INTERRUPT_KEEPS_KEYBOARD: bool = cfg!(any(target_os = "ios", target_os = "android"));
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mobile_ime_interrupt_does_not_toggle_the_keyboard() {
-        assert_eq!(INTERRUPT_KEEPS_KEYBOARD, cfg!(any(target_os = "ios", target_os = "android")));
-    }
 
     #[test]
     fn ios_ime_is_held_across_a_focus_move_but_released_for_real() {
