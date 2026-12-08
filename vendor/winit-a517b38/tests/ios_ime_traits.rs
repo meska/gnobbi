@@ -19,7 +19,7 @@ mod window {
 #[path = "../src/platform_impl/ios/ime_traits.rs"]
 mod ime_traits;
 
-use ime_traits::{split_autofill, traits, Credential};
+use ime_traits::{is_autofill_value, split_autofill, traits, Credential};
 use window::ImePurpose::*;
 
 #[test]
@@ -96,4 +96,27 @@ fn only_the_sign_in_username_shows_the_at_sign_on_the_first_keyboard_page() {
     for p in [Normal, Message, Password, Terminal, Username, Url, LoginPassword, Search] {
         assert_eq!(traits(p).email_keyboard, p == Username, "{p:?}");
     }
+}
+
+#[test]
+fn email_keyboard_shortcut_appends_and_autofill_still_replaces() {
+    // Field value after one `insertText:` on the username proxy, as the sign-in form would apply it.
+    let apply = |field: &str, text: &str| if is_autofill_value(false, text) { text.to_owned() } else { format!("{field}{text}") };
+    assert_eq!(apply("@marco:example", ".com"), "@marco:example.com");
+    assert_eq!(apply("@marco:example", ".it"), "@marco:example.it");
+    assert_eq!(apply("@marco:example", "@marco:other.org"), "@marco:other.org");
+    assert_eq!(apply("", "marco"), "marco");
+    assert!(!is_autofill_value(false, "m"));
+    // The password proxy never sees keyboard shortcuts: any whole value is AutoFill.
+    assert!(is_autofill_value(true, ".secret1"));
+}
+
+#[test]
+fn proxy_keyboard_is_wired_to_the_tested_traits() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
+    // Override and real trait both read `field_traits(..).email_keyboard`, and the proxy gate is `is_autofill_value`.
+    assert!(src.matches("field_traits(*self.ivars()).email_keyboard").count() == 1);
+    assert!(src.contains("field_traits(secure).email_keyboard"));
+    assert!(src.contains("sel!(setKeyboardType:)"));
+    assert!(src.contains("is_autofill_value(*self.ivars(), &text.to_string())"));
 }

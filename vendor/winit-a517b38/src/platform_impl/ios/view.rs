@@ -34,7 +34,7 @@ fn nslog(message: &str) {
 use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
 use super::ime_document::ImeDocument;
 use super::ime_floating_cursor::{FloatingCursor, Step};
-use super::ime_traits::{split_autofill, traits, Credential, Traits};
+use super::ime_traits::{is_autofill_value, split_autofill, traits, Credential, Traits};
 use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
 use super::window::WinitUIWindow;
 use crate::dpi::PhysicalPosition;
@@ -119,7 +119,7 @@ declare_class!(
 
         #[method(keyboardType)]
         fn keyboard_type(&self) -> UIKeyboardType {
-            if *self.ivars() { UIKeyboardType::Default } else { UIKeyboardType::EmailAddress }
+            if field_traits(*self.ivars()).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
         }
 
         #[method(autocapitalizationType)]
@@ -137,7 +137,7 @@ declare_class!(
         // reach the hidden field's own text, so nothing stale piles up in it; a whole value in one go is Passwords AutoFill.
         #[method(insertText:)]
         fn insert_text(&self, text: &NSString) {
-            if text.to_string().chars().count() > 1 {
+            if is_autofill_value(*self.ivars(), &text.to_string()) {
                 let _: () = unsafe { msg_send![super(self), insertText: text] };
                 self.collect_soon();
             } else if let Some(view) = self.view() {
@@ -220,6 +220,10 @@ declare_class!(
 
 /// UIKit's AutoFill pairing reads the field's own stored traits, not the overridden getters; `UITextField` forwards these
 /// setters at run time, which objc2's checked `msg_send!` refuses in debug builds, so call `objc_msgSend` directly.
+fn field_traits(secure: bool) -> Traits {
+    traits(if secure { ImePurpose::LoginPassword } else { ImePurpose::Username })
+}
+
 fn set_real_traits(field: &WinitAutofillField, secure: bool) {
     extern "C" {
         fn objc_msgSend();
@@ -231,6 +235,9 @@ fn set_real_traits(field: &WinitAutofillField, secure: bool) {
         set_object(obj, sel!(setTextContentType:), content);
         let set_bool: extern "C" fn(*const AnyObject, Sel, bool) = std::mem::transmute(objc_msgSend as *const ());
         set_bool(obj, sel!(setSecureTextEntry:), secure);
+        let set_int: extern "C" fn(*const AnyObject, Sel, isize) = std::mem::transmute(objc_msgSend as *const ());
+        let keyboard = if field_traits(secure).email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default };
+        set_int(obj, sel!(setKeyboardType:), keyboard.0);
     }
 }
 
@@ -777,11 +784,6 @@ declare_class!(
             } else {
                 None
             }
-        }
-
-        #[method(keyboardType)]
-        fn keyboard_type(&self) -> UIKeyboardType {
-            if self.ivars().ime_traits.get().email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
         }
 
         #[method(autocorrectionType)]

@@ -54,3 +54,10 @@ pub(super) fn split_autofill(user: Option<String>, pass: Option<String>, last_us
     });
     (user, pass)
 }
+
+/// Whether a multi-character `insertText:` on a sign-in proxy is a whole AutoFill value (replaces the form field) or keyboard text.
+/// The email keyboard inserts its `.com`/`.it`... shortcuts in one go: on the username proxy a dotted text without `@`/`:` (never a
+/// Matrix ID) is typed text and appends. shortcut: a saved username that starts with `.` and has no `@`/`:` counts as typed.
+pub(super) fn is_autofill_value(password_field: bool, text: &str) -> bool {
+    text.chars().count() > 1 && (password_field || !(text.starts_with('.') && !text.contains(['@', ':'])))
+}
