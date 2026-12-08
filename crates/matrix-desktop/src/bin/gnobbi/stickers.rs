@@ -288,9 +288,9 @@ impl Panel {
         true
     }
 
-    /// When the next read of a waiting room is due (the session repaints then, as the media grid does).
-    pub fn room_packs_retry_in(&self, now: std::time::Instant) -> Option<std::time::Duration> {
-        self.room_packs.values().filter_map(|r| if let RoomPacks::Waiting(_, at) = r { Some(at.saturating_duration_since(now)) } else { None }).min()
+    /// When the next read of the open room `scope` is due (the session repaints then, as the media grid does). Only the open room: a waiting room left behind is read again on return, not by repainting every frame.
+    pub fn room_packs_retry_in(&self, scope: &matrix_domain::RoomScope, now: std::time::Instant) -> Option<std::time::Duration> {
+        if let Some(RoomPacks::Waiting(_, at)) = self.room_packs.get(scope) { Some(at.saturating_duration_since(now)) } else { None }
     }
 
     /// The answer of a read: taken only if `scope` is waiting for one. Only `Transport` is transient (the engine answers a 429 as permanent).
@@ -337,7 +337,7 @@ impl Panel {
         if let Err(e) = result {
             self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
             // The pack left the box when asked: read the rooms again so a failed one comes back.
-            self.room_packs.retain(|_, r| matches!(r, RoomPacks::Asking(_)));
+            self.room_packs.retain(|_, r| matches!(r, RoomPacks::Asking(_) | RoomPacks::Stale));
             self.room_packs.values_mut().for_each(|r| *r = RoomPacks::Stale);
         }
     }
@@ -1355,16 +1355,16 @@ mod tests {
         use matrix_engine::operations::OperationError as E;
         let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
         let now = std::time::Instant::now();
-        assert_eq!(panel.room_packs_retry_in(now), None, "nothing waits");
+        assert_eq!(panel.room_packs_retry_in(&scope, now), None, "nothing waits");
         assert!(panel.ask_room_packs(&scope, now, false));
-        assert_eq!(panel.room_packs_retry_in(now), None, "a read in flight has its answer to wake the app");
+        assert_eq!(panel.room_packs_retry_in(&scope, now), None, "a read in flight has its answer to wake the app");
         panel.room_packs_answer(&scope, &Err(E::Transport), now);
-        assert_eq!(panel.room_packs_retry_in(now), Some(matrix_desktop::RETRY_AFTER));
-        assert_eq!(panel.room_packs_retry_in(now + std::time::Duration::from_secs(2)), Some(matrix_desktop::RETRY_AFTER - std::time::Duration::from_secs(2)));
-        assert_eq!(panel.room_packs_retry_in(now + std::time::Duration::from_secs(60)), Some(std::time::Duration::ZERO), "due: repaint now");
+        assert_eq!(panel.room_packs_retry_in(&scope, now), Some(matrix_desktop::RETRY_AFTER));
+        assert_eq!(panel.room_packs_retry_in(&scope, now + std::time::Duration::from_secs(2)), Some(matrix_desktop::RETRY_AFTER - std::time::Duration::from_secs(2)));
+        assert_eq!(panel.room_packs_retry_in(&scope, now + std::time::Duration::from_secs(60)), Some(std::time::Duration::ZERO), "due: repaint now");
         assert!(panel.ask_room_packs(&scope, now + matrix_desktop::RETRY_AFTER, false));
         panel.room_packs_answer(&scope, &Err(E::Forbidden), now);
-        assert_eq!(panel.room_packs_retry_in(now), None, "failed: no timer");
+        assert_eq!(panel.room_packs_retry_in(&scope, now), None, "failed: no timer");
     }
 
     #[test]
@@ -1376,6 +1376,7 @@ mod tests {
         assert!(panel.ask_room_packs(&other, now, false));
         panel.room_packs_answer(&other, &Err(E::Forbidden), now);
         panel.edited(&Err(E::Transport));
+        panel.edited(&Err(E::Transport)); // a second failed edit keeps the stale read, it does not forget it
         assert!(!panel.ask_room_packs(&scope, now, false), "the first read is still in flight: no second request");
         assert!(panel.ask_room_packs(&other, now, false), "a failed room comes back");
         panel.room_packs_answer(&scope, &Ok(vec![named("old")]), now);

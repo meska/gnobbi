@@ -1058,7 +1058,7 @@ impl Session {
         if self.stickers.ask_room_packs(&scope, now, opening) {
             self.op_queue.push(OperationCommand::RoomPacks { scope: scope.clone() });
         }
-        if let Some(wait) = self.stickers.room_packs_retry_in(now) { ctx.request_repaint_after(wait); }
+        if let Some(wait) = self.stickers.room_packs_retry_in(&scope, now) { ctx.request_repaint_after(wait); }
         for edit in self.stickers.edits.drain(..) {
             self.op_queue.push(OperationCommand::StickerEdit { edit });
         }
@@ -5322,6 +5322,39 @@ mod leave_tests {
     }
 
     fn saves(s: &Session) -> usize { s.stickers.edits.len() + usize::from(s.sticker_from.is_some()) }
+
+    #[test]
+    fn a_waiting_room_left_behind_asks_no_repaint_and_reads_again_on_return() {
+        use matrix_engine::operations::OperationError as E;
+        let (ctx, mut s) = (crate::icons::test_context(), session());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = asked.clone();
+        ctx.set_request_repaint_callback(move |info| sink.lock().unwrap().push(info.delay));
+        let a = bots();
+        let b = matrix_domain::RoomScope { account_id: a.account_id, room_id: RoomId::new("!other:fixture.invalid") };
+        let packs = |s: &Session| s.op_queue.iter().filter(|c| matches!(c, OperationCommand::RoomPacks { .. })).count();
+        s.draft_scope = Some(a.clone());
+        s.drive_stickers(&ctx);
+        // The transient answer came 6 s ago: the 5 s wait is over.
+        s.stickers.room_packs_answer(&a, &Err(E::Transport), std::time::Instant::now() - std::time::Duration::from_secs(6));
+        s.draft_scope = Some(b.clone());
+        s.drive_stickers(&ctx);
+        s.stickers.room_packs_answer(&b, &Ok(Vec::new()), std::time::Instant::now());
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_ui| {}).textures_delta.clear(); // flushes the request made by the drive above, in B before its answer
+        }
+        asked.lock().unwrap().clear();
+        let before = packs(&s);
+        for _ in 0..3 {
+            ctx.run_ui(Default::default(), |_ui| {}).textures_delta.clear(); // a frame: egui reports repaint requests per pass
+            s.drive_stickers(&ctx);
+        }
+        assert_eq!(*asked.lock().unwrap(), Vec::<std::time::Duration>::new(), "a room left behind must not keep the app repainting");
+        assert_eq!(packs(&s), before, "no read for the room left behind");
+        s.draft_scope = Some(a);
+        s.drive_stickers(&ctx);
+        assert_eq!(packs(&s), before + 1, "back in the room, the due read starts");
+    }
 
     #[test]
     fn an_encrypted_picture_asks_first_and_cancel_downloads_and_uploads_nothing() {
