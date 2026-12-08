@@ -202,6 +202,8 @@ const RETRIES: u8 = 3;
 pub enum RoomPacks {
     /// A read is in flight: its answer is the only one taken.
     Asking(u8),
+    /// Asking when a failed edit reset the rooms: the answer is dropped, then the room is read once more.
+    Stale,
     /// A transient failure: the next read starts at the instant.
     Waiting(u8, std::time::Instant),
     Ready(Vec<StickerPack>),
@@ -286,10 +288,21 @@ impl Panel {
         true
     }
 
-    /// The answer of a read: taken only if `scope` is waiting for one. Only `Transport` is transient (shortcut: a 429's own wait is not read).
+    /// When the next read of a waiting room is due (the session repaints then, as the media grid does).
+    pub fn room_packs_retry_in(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.room_packs.values().filter_map(|r| if let RoomPacks::Waiting(_, at) = r { Some(at.saturating_duration_since(now)) } else { None }).min()
+    }
+
+    /// The answer of a read: taken only if `scope` is waiting for one. Only `Transport` is transient (the engine answers a 429 as permanent).
     pub fn room_packs_answer(&mut self, scope: &matrix_domain::RoomScope, result: &Result<Vec<StickerPack>, matrix_engine::operations::OperationError>, now: std::time::Instant) {
-        let Some(RoomPacks::Asking(n)) = self.room_packs.get(scope) else { return };
-        let n = *n;
+        let n = match self.room_packs.get(scope) {
+            Some(RoomPacks::Asking(n)) => *n,
+            Some(RoomPacks::Stale) => {
+                self.room_packs.remove(scope);
+                return;
+            }
+            _ => return,
+        };
         let next = match result {
             Ok(list) => RoomPacks::Ready(list.clone()),
             Err(matrix_engine::operations::OperationError::Transport) if n < RETRIES => RoomPacks::Waiting(n, now + matrix_desktop::RETRY_AFTER * u32::from(n)),
@@ -324,7 +337,8 @@ impl Panel {
         if let Err(e) = result {
             self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
             // The pack left the box when asked: read the rooms again so a failed one comes back.
-            self.room_packs = Default::default();
+            self.room_packs.retain(|_, r| matches!(r, RoomPacks::Asking(_)));
+            self.room_packs.values_mut().for_each(|r| *r = RoomPacks::Stale);
         }
     }
 
@@ -1334,6 +1348,41 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |ui| drawn = Some(ui.scope(|ui| room_packs_box(ui, &mut panel, &scope)).response.rect.height()));
         output.textures_delta.clear();
         assert_eq!(drawn, Some(0.));
+    }
+
+    #[test]
+    fn a_waiting_read_tells_the_session_when_to_repaint() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, scope) = (Panel::default(), room("!a:x", 1));
+        let now = std::time::Instant::now();
+        assert_eq!(panel.room_packs_retry_in(now), None, "nothing waits");
+        assert!(panel.ask_room_packs(&scope, now, false));
+        assert_eq!(panel.room_packs_retry_in(now), None, "a read in flight has its answer to wake the app");
+        panel.room_packs_answer(&scope, &Err(E::Transport), now);
+        assert_eq!(panel.room_packs_retry_in(now), Some(matrix_desktop::RETRY_AFTER));
+        assert_eq!(panel.room_packs_retry_in(now + std::time::Duration::from_secs(2)), Some(matrix_desktop::RETRY_AFTER - std::time::Duration::from_secs(2)));
+        assert_eq!(panel.room_packs_retry_in(now + std::time::Duration::from_secs(60)), Some(std::time::Duration::ZERO), "due: repaint now");
+        assert!(panel.ask_room_packs(&scope, now + matrix_desktop::RETRY_AFTER, false));
+        panel.room_packs_answer(&scope, &Err(E::Forbidden), now);
+        assert_eq!(panel.room_packs_retry_in(now), None, "failed: no timer");
+    }
+
+    #[test]
+    fn a_failed_edit_during_a_read_neither_doubles_it_nor_lets_the_old_answer_win() {
+        use matrix_engine::operations::OperationError as E;
+        let (mut panel, scope, other) = (Panel::default(), room("!a:x", 1), room("!b:x", 1));
+        let now = std::time::Instant::now();
+        assert!(panel.ask_room_packs(&scope, now, false));
+        assert!(panel.ask_room_packs(&other, now, false));
+        panel.room_packs_answer(&other, &Err(E::Forbidden), now);
+        panel.edited(&Err(E::Transport));
+        assert!(!panel.ask_room_packs(&scope, now, false), "the first read is still in flight: no second request");
+        assert!(panel.ask_room_packs(&other, now, false), "a failed room comes back");
+        panel.room_packs_answer(&scope, &Ok(vec![named("old")]), now);
+        assert!(!matches!(panel.room_packs.get(&scope), Some(RoomPacks::Ready(_))), "the old answer is dropped");
+        assert!(panel.ask_room_packs(&scope, now, false), "then one new read");
+        panel.room_packs_answer(&scope, &Ok(vec![named("new")]), now);
+        assert!(matches!(panel.room_packs.get(&scope), Some(RoomPacks::Ready(l)) if l[0].name == "new"));
     }
 
     #[test]

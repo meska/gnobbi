@@ -1024,7 +1024,7 @@ impl Session {
             changed = true;
         }
         changed |= self.drive_media(ctx);
-        changed |= self.drive_stickers();
+        changed |= self.drive_stickers(ctx);
         changed |= self.drive_avatars(ctx);
         self.refresh_poll_votes();
         // Commands the engine did not take yet (a full route takes one per pass) and that never answer, so nothing else wakes the app; ends when the queues are empty.
@@ -1035,7 +1035,7 @@ impl Session {
     }
 
     /// While the Sticker tab is shown: asks for the packs of the open room (again after 30 s) and queues their pictures as avatars.
-    fn drive_stickers(&mut self) -> bool {
+    fn drive_stickers(&mut self, ctx: &egui::Context) -> bool {
         if let Some(sheet) = self.stickers.link.as_mut().filter(|l| !l.asked) {
             sheet.asked = true;
             self.op_queue.push(OperationCommand::PackPreview { room: sheet.url_str().to_owned() });
@@ -1054,9 +1054,11 @@ impl Session {
             self.stickers.room_packs.entry(scope).or_insert_with(|| crate::stickers::RoomPacks::Ready(vec![demo("GIF", 9), demo("Gatti", 1)]));
             return false;
         }
-        if self.stickers.ask_room_packs(&scope, std::time::Instant::now(), opening) {
+        let now = std::time::Instant::now();
+        if self.stickers.ask_room_packs(&scope, now, opening) {
             self.op_queue.push(OperationCommand::RoomPacks { scope: scope.clone() });
         }
+        if let Some(wait) = self.stickers.room_packs_retry_in(now) { ctx.request_repaint_after(wait); }
         for edit in self.stickers.edits.drain(..) {
             self.op_queue.push(OperationCommand::StickerEdit { edit });
         }

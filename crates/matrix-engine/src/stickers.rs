@@ -348,15 +348,22 @@ mod sdk {
         match status {
             403 => Some(OperationError::Forbidden),
             404 => Some(OperationError::Unavailable),
-            408 | 429 => None,
+            408 => None,
+            // The server's own wait (`retry_after`) is not carried here: a rate limit stays failed until the tab opens again.
             400..500 => Some(OperationError::InvalidInput),
             _ => None,
         }
     }
 
-    /// For reads the app may repeat: `Transport` means transient (network, timeout, 5xx, 429), anything else is permanent.
+    /// For reads the app may repeat: `Transport` means transient (network, timeout, 5xx, 408), anything else is permanent (4xx, an answer that is not Matrix).
     fn read_error(error: &matrix_sdk::Error) -> OperationError {
-        error.as_client_api_error().and_then(|e| read_status(e.status_code.as_u16())).unwrap_or_else(|| crate::operations::classify(error))
+        if let Some(e) = error.as_client_api_error() {
+            return read_status(e.status_code.as_u16()).unwrap_or(OperationError::Transport);
+        }
+        match error {
+            matrix_sdk::Error::Http(e) if !matches!(**e, matrix_sdk::HttpError::Reqwest(_)) => OperationError::InvalidInput,
+            _ => crate::operations::classify(error),
+        }
     }
 
     /// A download that stopped at the response cap is `TooLarge`; anything else is classified as usual.
@@ -429,14 +436,14 @@ mod sdk {
         write_pack(client, &room, key, content).await
     }
 
-    async fn read_rooms(client: &matrix_sdk::Client) -> Result<Value, OperationError> {
-        let raw = timed(client.account().fetch_account_data(GlobalAccountDataEventType::from(ROOMS))).await?;
+    async fn read_rooms(client: &matrix_sdk::Client, map: fn(&matrix_sdk::Error) -> OperationError) -> Result<Value, OperationError> {
+        let raw = timed_as(map, client.account().fetch_account_data(GlobalAccountDataEventType::from(ROOMS))).await?;
         Ok(raw.and_then(|r| serde_json::from_str(r.json().get()).ok()).unwrap_or_else(|| json!({})))
     }
 
     async fn enable(client: &matrix_sdk::Client, pack: &str, on: bool) -> Result<(), OperationError> {
         let (room, key) = split(pack)?;
-        let data = rooms_with(read_rooms(client).await?, room.as_str(), key, on);
+        let data = rooms_with(read_rooms(client, crate::operations::classify).await?, room.as_str(), key, on);
         let raw = serde_json::value::to_raw_value(&data).map_err(|_| OperationError::InvalidInput)?;
         timed(client.account().set_account_data_raw(GlobalAccountDataEventType::from(ROOMS), matrix_sdk::ruma::serde::Raw::from_json(raw))).await.map(drop)
     }
@@ -640,7 +647,7 @@ mod sdk {
     }
 
     async fn room_state(client: &matrix_sdk::Client, id: &OwnedRoomId) -> Result<Vec<Value>, OperationError> {
-        let state = timed_as(read_error, async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
+        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
         Ok(state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect())
     }
 
@@ -730,7 +737,7 @@ mod sdk {
 
     /// The own enabled GIF pack, else a new one.
     async fn gif_pack(client: &matrix_sdk::Client) -> Result<String, OperationError> {
-        for (room, key) in enabled_pairs(&read_rooms(client).await?) {
+        for (room, key) in enabled_pairs(&read_rooms(client, crate::operations::classify).await?) {
             if key == GIF_KEY && let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
                 return Ok(format!("{room}/{key}"));
             }
@@ -743,7 +750,7 @@ mod sdk {
         if let Some(pack) = pack {
             return Ok(pack);
         }
-        for (room, key) in enabled_pairs(&read_rooms(client).await?) {
+        for (room, key) in enabled_pairs(&read_rooms(client, crate::operations::classify).await?) {
             if key != GIF_KEY && let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
                 return Ok(format!("{room}/{key}"));
             }
@@ -895,9 +902,9 @@ mod sdk {
             return Err(OperationError::WrongScope);
         }
         let id = OwnedRoomId::try_from(scope.room_id.as_str()).map_err(|_| OperationError::WrongScope)?;
-        let state = timed(async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
+        let state = timed_as(read_error, async { client.send(matrix_sdk::ruma::api::client::state::get_state_events::v3::Request::new(id.clone())).await }).await?;
         let events: Vec<Value> = state.room_state.iter().filter_map(|raw| serde_json::from_str(raw.json().get()).ok()).collect();
-        let enabled = enabled_pairs(&read_rooms(client).await?);
+        let enabled = enabled_pairs(&read_rooms(client, read_error).await?);
         let mut packs = not_enabled(id.as_str(), &events, &enabled);
         for p in &mut packs {
             if p.name.is_empty() {
@@ -983,14 +990,84 @@ mod sdk {
     mod tests {
         use super::*;
 
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        const ROOM: &str = "!r:fake.test";
+        const JSON: &str = "application/json";
+
+        /// The room state read gets the given answer; the account data read is a 404 (no enabled packs yet).
+        async fn serve(status: u16, content_type: &'static str, body: &'static str) -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = listener.accept().await {
+                    tokio::spawn(async move {
+                        let mut buf = vec![0u8; 8192];
+                        let n = s.read(&mut buf).await.unwrap_or(0);
+                        let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let path = head.split(' ').nth(1).unwrap_or("").to_owned();
+                        let (status, content_type, body) = if path.contains("/login") {
+                            (200, JSON, r#"{"user_id":"@a:fake.test","access_token":"t","device_id":"D"}"#)
+                        } else if path.contains("/versions") {
+                            (200, JSON, r#"{"versions":["v1.11"],"unstable_features":{}}"#)
+                        } else if path.contains("/state") {
+                            (status, content_type, body)
+                        } else {
+                            (404, JSON, r#"{"errcode":"M_NOT_FOUND","error":"x"}"#)
+                        };
+                        let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                        let _ = s.write_all(reply.as_bytes()).await;
+                        let _ = s.shutdown().await;
+                    });
+                }
+            });
+            url
+        }
+
+        async fn read(status: u16, content_type: &'static str, body: &'static str) -> Result<usize, OperationError> {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url(serve(status, content_type, body).await)
+                .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+                .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0)) // as the app: the retries are the app's
+                .build()
+                .await
+                .unwrap();
+            client.matrix_auth().login_username("@a:fake.test", "x").send().await.unwrap();
+            let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new(ROOM) };
+            room_packs(&client, matrix_domain::AccountId::new(1), &scope).await.map(|p| p.len())
+        }
+
+        #[tokio::test(flavor = "current_thread")]
+        async fn a_room_packs_read_fails_in_a_way_the_app_can_tell_transient_from_permanent() {
+            let cases: [(u16, &str, &str, Result<usize, OperationError>); 8] = [
+                (502, "text/html", "<html>bad gateway</html>", Err(OperationError::Transport)),
+                (503, JSON, r#"{"errcode":"M_UNKNOWN","error":"down"}"#, Err(OperationError::Transport)),
+                (429, JSON, r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow","retry_after_ms":60000}"#, Err(OperationError::InvalidInput)),
+                (403, JSON, r#"{"errcode":"M_FORBIDDEN","error":"no"}"#, Err(OperationError::Forbidden)),
+                (404, JSON, r#"{"errcode":"M_NOT_FOUND","error":"no"}"#, Err(OperationError::Unavailable)),
+                (400, JSON, r#"{"errcode":"M_BAD_JSON","error":"bad"}"#, Err(OperationError::InvalidInput)),
+                (200, "text/html", "<html>captive portal</html>", Err(OperationError::InvalidInput)),
+                (200, JSON, "[]", Ok(0)),
+            ];
+            let mut wrong = Vec::new();
+            for (status, content_type, body, want) in cases {
+                let got = read(status, content_type, body).await;
+                if got != want {
+                    wrong.push(format!("{status} {body}: got {got:?}, want {want:?}"));
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+        }
+
         #[test]
-        fn a_room_state_read_is_transient_only_for_network_timeout_5xx_and_429() {
-            for status in [408, 429, 500, 502, 503] {
+        fn a_room_state_read_is_transient_only_for_network_timeout_and_5xx() {
+            for status in [408, 500, 502, 503] {
                 assert_eq!(read_status(status), None, "{status} is worth another read");
             }
             assert_eq!(read_status(403), Some(OperationError::Forbidden));
             assert_eq!(read_status(404), Some(OperationError::Unavailable));
-            for status in [400, 401, 410, 413] {
+            for status in [400, 401, 410, 413, 429] {
                 assert_eq!(read_status(status), Some(OperationError::InvalidInput), "{status} stays failed");
             }
         }
