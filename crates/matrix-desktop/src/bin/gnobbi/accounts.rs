@@ -113,6 +113,37 @@ fn save_buttons(ui: &mut egui::Ui, f: &mut Form, dirty: bool, edited: bool) -> b
     save
 }
 
+/// The card's buttons: the photo row («Scegli foto…», «Rimuovi foto»), then «Salva» / «Ripristina» on a row of their own, so no catalog can push one over another.
+/// Returns (choose pressed, save pressed).
+fn profile_buttons(ui: &mut egui::Ui, f: &mut Form, can_photo: bool, on_server: bool, busy: bool, dirty: bool, edited: bool) -> (bool, bool) {
+    let (mut choose, mut save) = (false, false);
+    if can_photo {
+        ui.horizontal_wrapped(|ui| {
+            choose = ui.button(i18n::t("Choose photo…")).clicked();
+            let has_photo = match f.photo {
+                Photo::Keep => on_server,
+                Photo::Set(..) => true,
+                Photo::Remove => false,
+            };
+            if has_photo && ui.button(i18n::t("Remove photo")).clicked() {
+                // Nothing to remove on the server: dropping the choice is enough.
+                f.photo = if on_server { Photo::Remove } else { Photo::Keep };
+                f.editor = None;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            if busy {
+                ui.spinner();
+            } else {
+                save = save_buttons(ui, f, dirty, edited);
+            }
+        });
+    });
+    (choose, save)
+}
+
 /// «Genera gnomo» / «Genera gnoma»: both off while a picture is on its way. Returns the pressed gender (true = female).
 fn gnome_buttons(ui: &mut egui::Ui, f: &Form) -> Option<bool> {
     let mut asked = None;
@@ -227,28 +258,8 @@ fn card(ui: &mut egui::Ui, s: &mut Session, f: &mut Form, profile: &std::path::P
         }
         if can_name || can_photo {
             ui.add_space(4.);
-            ui.horizontal(|ui| {
-                if can_photo {
-                    choose |= ui.button(i18n::t("Choose photo…")).clicked();
-                    let has_photo = match f.photo {
-                        Photo::Keep => current.is_some(),
-                        Photo::Set(..) => true,
-                        Photo::Remove => false,
-                    };
-                    if has_photo && ui.button(i18n::t("Remove photo")).clicked() {
-                        // Nothing to remove on the server: dropping the choice is enough.
-                        f.photo = if current.is_some() { Photo::Remove } else { Photo::Keep };
-                        f.editor = None;
-                    }
-                }
-                ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                    if busy {
-                        ui.spinner();
-                    } else {
-                        save |= save_buttons(ui, f, dirty, edited);
-                    }
-                });
-            });
+            let (c, sv) = profile_buttons(ui, f, can_photo, current.is_some(), busy, dirty, edited);
+            (choose, save) = (choose | c, save | sv);
         }
     });
     if let Some(female) = gnome {
@@ -900,5 +911,41 @@ mod tests {
         assert!(!a.exists() && !cache.exists() && !base.join("accounts/1-video").exists());
         assert!(b.exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn card_buttons_neither_overlap_nor_leave_the_row_in_any_catalog() {
+        use matrix_desktop::i18n::Preference;
+        // The language is process-wide and the other tests read English: the catalogs are walked in a child process.
+        const ME: &str = "accounts::tests::card_buttons_neither_overlap_nor_leave_the_row_in_any_catalog";
+        if std::env::var_os("GNOBBI_BUTTONS_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args([ME, "--exact", "--test-threads=1"]).env("GNOBBI_BUTTONS_CHILD", "1").output().unwrap();
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        for pref in Preference::choices().into_iter().filter(|p| *p != Preference::Auto) {
+            matrix_desktop::i18n::apply(pref, Some(&ctx));
+            // Desktop drawer, iPhone 393, phone 436; «it» also at 291.
+            for w in [340., 353., 396., 251.].into_iter().filter(|w| *w != 251. || pref == Preference::Fixed("it")) {
+                let mut f = super::Form::default();
+                let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.))), ..Default::default() };
+                let mut nodes = Vec::new();
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(raw(), |ui| { super::profile_buttons(ui, &mut f, true, true, false, true, true); });
+                    out.textures_delta.clear();
+                    nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n).collect();
+                }
+                let rects: Vec<_> = nodes.iter().filter(|n| n.role() == egui::accesskit::Role::Button).filter_map(|n| n.bounds().map(|b| (n.label().unwrap_or("").to_owned(), b))).collect();
+                assert_eq!(rects.len(), 4, "{pref:?} {w}: choose, remove, save, restore: {rects:?}");
+                for (i, (name, b)) in rects.iter().enumerate() {
+                    assert!(b.x0 >= -0.5 && b.x1 <= w as f64 + 0.5, "{pref:?} at {w}: «{name}» leaves the row: {b:?}");
+                    for (other, c) in &rects[i + 1..] {
+                        assert!(b.x1 <= c.x0 + 0.5 || c.x1 <= b.x0 + 0.5 || b.y1 <= c.y0 + 0.5 || c.y1 <= b.y0 + 0.5, "{pref:?} at {w}: «{name}» {b:?} overlaps «{other}» {c:?}");
+                    }
+                }
+            }
+        }
     }
 }
