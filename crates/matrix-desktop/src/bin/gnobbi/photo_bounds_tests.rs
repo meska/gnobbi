@@ -106,7 +106,7 @@ fn small_photo_save(dims: (u32, u32), loaded: bool) {
             assert_eq!((photos.len(), discs.len()), (1, 1));
             let (photo, disc) = (photos[0], discs[0]);
             assert!(bubble.contains_rect(photo));
-            assert!((photo.width() / photo.height() - dims.0 as f32 / dims.1 as f32).abs() < 0.01);
+            assert!((photo.height() - photo.width() * dims.1 as f32 / dims.0 as f32).abs() < 0.05); // height is rounded to 1/64 pt
             let buttons: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).map(|(_, n)| n)
                 .filter(|n| n.role() == Role::Button && n.label() == Some(i18n::t("Save"))).collect();
             assert_eq!(buttons.len(), 1);
