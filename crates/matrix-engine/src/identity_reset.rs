@@ -3,7 +3,7 @@
 use crate::{recovery::RecoverySecret, verification::DevicePassword};
 use matrix_sdk::{
     encryption::{CrossSigningResetAuthType, CrossSigningResetHandle},
-    ruma::api::client::uiaa::{self, AuthData, AuthType, MatrixUserIdentifier, UserIdentifier},
+    ruma::api::client::uiaa::{AuthType, MatrixUserIdentifier, UiaaInfo, UserIdentifier},
 };
 use matrix_sdk_crypto::types::{MasterPubkey, SecretsBundle};
 use std::{sync::atomic::{AtomicBool, Ordering}, time::Duration};
@@ -55,9 +55,13 @@ fn classify(e: &matrix_sdk::Error) -> ResetError {
 pub(crate) fn auth_kind(t: &CrossSigningResetAuthType) -> Option<ResetAuth> {
     match t {
         CrossSigningResetAuthType::OAuth(o) => Some(ResetAuth::OAuth { approval_url: o.approval_url.to_string() }),
-        CrossSigningResetAuthType::Uiaa(i) if i.flows.iter().any(|f| f.stages == [AuthType::Password]) => Some(ResetAuth::Password),
-        CrossSigningResetAuthType::Uiaa(_) => None,
+        CrossSigningResetAuthType::Uiaa(i) => uiaa_auth(i.auth_info()),
     }
+}
+
+// Split out because the SDK's `UiaaCrossSigningResetInfo` has no public constructor for tests.
+fn uiaa_auth(info: &UiaaInfo) -> Option<ResetAuth> {
+    info.flows.iter().any(|f| f.stages == [AuthType::Password]).then_some(ResetAuth::Password)
 }
 
 pub enum ResetStart {
@@ -129,18 +133,12 @@ impl IdentityReset {
     /// Finish the reset, then make a new backup and recovery key. `ResetError::WrongPassword` leaves the
     /// reset pending for a retry.
     pub async fn confirm(&self, password: Option<DevicePassword>) -> Result<RecoverySecret, ResetError> {
-        let data = match (&self.handle.auth_type(), password) {
+        let data = match (self.handle.auth_type(), password) {
             (CrossSigningResetAuthType::Uiaa(info), Some(p)) => {
                 let user = self.client.user_id().ok_or(ResetError::LoggedOut)?;
-                let mut pw = uiaa::Password::new(UserIdentifier::Matrix(MatrixUserIdentifier::new(user.to_string())), p.0.to_string());
-                pw.session = info.session.clone();
-                Some(AuthData::Password(pw))
+                info.as_password_auth_data(UserIdentifier::Matrix(MatrixUserIdentifier::new(user.to_string())), p.0.to_string())
             }
-            (CrossSigningResetAuthType::OAuth(o), None) => {
-                let mut oauth = uiaa::OAuth::new();
-                oauth.session = o.session.clone();
-                Some(AuthData::OAuth(oauth))
-            }
+            (CrossSigningResetAuthType::OAuth(o), None) => o.as_auth_data(),
             _ => return Err(ResetError::WrongCredential),
         };
         // The SDK polls for at most 2 minutes; this is only a backstop.
@@ -232,22 +230,20 @@ impl crate::auth::AccountSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::{encryption::OAuthCrossSigningResetInfo, ruma::api::client::uiaa::{AuthFlow, UiaaInfo}};
+    use matrix_sdk::{encryption::OAuthCrossSigningResetInfo, ruma::api::client::uiaa::AuthFlow};
 
-    fn uiaa(stages: Vec<AuthType>) -> CrossSigningResetAuthType {
-        let mut i = UiaaInfo::new(vec![AuthFlow::new(stages)]);
-        i.session = Some("s".into());
-        CrossSigningResetAuthType::Uiaa(i)
+    fn uiaa(stages: Vec<AuthType>) -> UiaaInfo {
+        UiaaInfo::new(vec![AuthFlow::new(stages)])
     }
 
     #[test]
     fn password_flow_asks_for_password() {
-        assert_eq!(auth_kind(&uiaa(vec![AuthType::Password])), Some(ResetAuth::Password));
+        assert_eq!(uiaa_auth(&uiaa(vec![AuthType::Password])), Some(ResetAuth::Password));
     }
 
     #[test]
     fn flow_without_password_is_unsupported() {
-        assert_eq!(auth_kind(&uiaa(vec![AuthType::Sso])), None);
+        assert_eq!(uiaa_auth(&uiaa(vec![AuthType::Sso])), None);
     }
 
     #[test]
