@@ -105,7 +105,6 @@ pub enum Action {
     Unpin,
     Copy,
     Edit,
-    Save,
     Sticker,
     Share,
     Save,
@@ -128,7 +127,6 @@ impl Action {
             Action::Unpin => Icon::PushPinSlash,
             Action::Copy => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
-            Action::Save => Icon::DownloadSimple,
             Action::Sticker => Icon::Sticker,
             Action::Share => Icon::Export,
             Action::Save => Icon::DownloadSimple,
@@ -150,7 +148,6 @@ impl Action {
             (Action::Unpin, _) => i18n::t_ctx("message", "Unpin"),
             (Action::Copy, _) => i18n::t("Copy"),
             (Action::Edit, _) => i18n::t("Edit"),
-            (Action::Save, _) => i18n::t("Save"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
             (Action::Share, _) => i18n::t("Share"),
             (Action::Save, _) => i18n::t("Save"),
@@ -422,14 +419,6 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
                 s.request_json(scope, target); // the answer (`Session::json_copy`) goes out through `copy_message` on the next poll
             }
         }
-        Action::Save => {
-            let id = picture(s);
-            let name = selected(s).and_then(|e| e.attachment_name.clone()).unwrap_or_else(|| "image".to_owned());
-            s.close_menu();
-            if let Some(id) = id {
-                s.save(id, &name);
-            }
-        }
         Action::Sticker => {
             let id = picture(s);
             let media = selected(s).and_then(|e| e.media.as_ref());
@@ -440,8 +429,11 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             }
         }
         Action::Share | Action::Save => {
+            let name = selected(s).and_then(|e| e.attachment_name.clone()).unwrap_or_else(|| "image".to_owned());
             let file = file(selected(s)).map(|(id, name)| (id.clone(), name.to_owned()));
+            let image = if file.is_none() && action == Action::Save { picture(s) } else { None };
             s.close_menu();
+            if let Some(id) = image { s.save(ctx, id, &name); }
             if let Some((id, name)) = file {
                 if action == Action::Save { s.save(ctx, id, &name); }
                 else if matrix_engine::video_file::openable_name(&name).is_some() { s.open_file(id, name); }
@@ -1276,6 +1268,28 @@ mod tests {
         });
         assert_eq!(names, ["Share", "Save"]);
         crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn save_on_a_picture_starts_the_save_and_on_a_file_too() {
+        use matrix_engine::history::MediaKind;
+        let dir = std::env::temp_dir().join(format!("gnobbi-save-pic-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        for (kind, name) in [(MediaKind::Image, "p.png"), (MediaKind::File, "a.pdf")] {
+            let mut e = crate::timeline::test_media("$m", kind, "Media", Some(1024));
+            e.attachment_name = Some(name.into());
+            let id = e.id.clone();
+            s.draft_scope = Some(id.scope.clone());
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            assert!(s.ops.select(id));
+            apply(&ctx, &mut s, Action::Save);
+            assert!(s.pending_save.is_some(), "{name}: Save must open the save dialog");
+            s.pending_save = None;
+        }
     }
 
     #[test]

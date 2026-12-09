@@ -18,7 +18,7 @@ use matrix_engine::{
 const THREAD_READ_GAP: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-struct PendingSave {
+pub(crate) struct PendingSave {
     scope: matrix_domain::RoomScope,
     event: EventId,
     answer: std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
@@ -367,7 +367,7 @@ pub struct Session {
     /// The file the running save writes; on iOS it goes to the share sheet when the save is done.
     share_after: std::path::PathBuf,
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    pending_save: Option<PendingSave>,
+    pub(crate) pending_save: Option<PendingSave>,
     /// Where each file saved this session went (memory only), for «Show in folder».
     saved_files: std::collections::HashMap<EventId, std::path::PathBuf>,
     sharing: bool,
@@ -513,7 +513,7 @@ pub struct Session {
     pub confirm_end_poll: bool,
     /// The menu opened this frame: the click that opened it must not close it.
     pub menu_fresh: bool,
-    draft_scope: Option<matrix_domain::RoomScope>,
+    pub(crate) draft_scope: Option<matrix_domain::RoomScope>,
     pub heights: crate::timeline::Heights,
     /// Reading position per room, saved on room change and on quit.
     scroll: crate::timeline::ScrollMemory,
