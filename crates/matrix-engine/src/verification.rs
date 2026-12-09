@@ -45,8 +45,10 @@ pub enum PasswordChangeError {
     /// Server offers no m.login.password flow (SSO/OIDC).
     Unavailable,
     WrongPassword,
-    /// The server refuses the new password (too weak) or the rate (429): trying again with the same input does not help.
+    /// The server refuses the new password (too weak, policy): trying again with the same input does not help.
     Rejected,
+    /// 429: wait a moment.
+    RateLimited,
     /// No answer from the server.
     NoConnection,
     Failed,

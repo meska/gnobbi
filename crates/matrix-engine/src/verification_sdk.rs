@@ -262,7 +262,10 @@ fn map_password_error(error: &matrix_sdk::Error) -> PasswordChangeError {
     }
     match error.client_api_error_kind() {
         Some(ErrorKind::Forbidden | ErrorKind::Unrecognized) => PasswordChangeError::Unavailable,
-        Some(ErrorKind::WeakPassword | ErrorKind::LimitExceeded { .. }) => PasswordChangeError::Rejected,
+        Some(ErrorKind::LimitExceeded { .. }) => PasswordChangeError::RateLimited,
+        Some(ErrorKind::WeakPassword) => PasswordChangeError::Rejected,
+        // Synapse's password_config.policy answers M_PASSWORD_TOO_SHORT / _NO_DIGIT / _NO_SYMBOL / _NO_UPPERCASE / _NO_LOWERCASE.
+        Some(kind) if kind.errcode().as_str().starts_with("M_PASSWORD_") => PasswordChangeError::Rejected,
         _ if error.as_client_api_error().is_some() => PasswordChangeError::Failed,
         _ => PasswordChangeError::NoConnection,
     }

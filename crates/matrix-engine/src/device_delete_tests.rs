@@ -146,7 +146,11 @@ fn change_password_errors_are_typed() {
     let weak = r#"{"errcode":"M_WEAK_PASSWORD","error":"too short"}"#;
     assert_eq!(change(vec![(401, UIA_PASSWORD), (400, weak)]).0, Err(E::Rejected));
     let slow = r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow down","retry_after_ms":1000}"#;
-    assert_eq!(change(vec![(429, slow)]).0, Err(E::Rejected));
+    assert_eq!(change(vec![(429, slow)]).0, Err(E::RateLimited));
+    // Synapse policy: validated before the UIA, so the first answer can already be the error.
+    let short = r#"{"errcode":"M_PASSWORD_TOO_SHORT","error":"Password too short","policy":{"minimum_length":8}}"#;
+    assert_eq!(change(vec![(400, short)]).0, Err(E::Rejected));
+    assert_eq!(change(vec![(401, UIA_PASSWORD), (400, short)]).0, Err(E::Rejected));
     assert_eq!(change(vec![(401, UIA_PASSWORD), (400, r#"{"errcode":"M_UNKNOWN","error":"x"}"#)]).0, Err(E::Failed));
     // nothing listens: no connection
     let r = runtime().block_on(async {

@@ -768,6 +768,7 @@ impl DeviceVerification {
                         NoConnection => t("No connection"),
                         Unavailable => t("Not available with this account"),
                         Rejected => t("Password not accepted by the server"),
+                        RateLimited => t("Too many attempts: try again in a moment."),
                         _ => t("Failed. Try again."),
                     });
                 }
@@ -1131,6 +1132,7 @@ mod profile_tests {
             (PasswordChangeError::NoConnection, "No connection"),
             (PasswordChangeError::Failed, "Failed. Try again."),
             (PasswordChangeError::Rejected, "Password not accepted by the server"),
+            (PasswordChangeError::RateLimited, "Too many attempts: try again in a moment."),
         ] {
             v.apply(VerificationEvent::PasswordChangeFailed { account_id: a, error: e });
             let d = v.password_change().unwrap();
