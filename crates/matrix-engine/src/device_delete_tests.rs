@@ -140,6 +140,13 @@ fn change_password_errors_are_typed() {
     let again = r#"{"errcode":"M_FORBIDDEN","error":"Invalid password","flows":[{"stages":["m.login.password"]}],"params":{},"session":"S1"}"#;
     assert_eq!(change(vec![(401, UIA_PASSWORD), (401, again)]).0, Err(E::WrongPassword));
     assert_eq!(change(vec![(401, UIA_SSO)]).0, Err(E::Unavailable));
+    // Password right, change switched off (Synapse «Password change disabled»): not a wrong password.
+    let off = r#"{"errcode":"M_FORBIDDEN","error":"Password change disabled"}"#;
+    assert_eq!(change(vec![(401, UIA_PASSWORD), (403, off)]).0, Err(E::Unavailable));
+    let weak = r#"{"errcode":"M_WEAK_PASSWORD","error":"too short"}"#;
+    assert_eq!(change(vec![(401, UIA_PASSWORD), (400, weak)]).0, Err(E::Rejected));
+    let slow = r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow down","retry_after_ms":1000}"#;
+    assert_eq!(change(vec![(429, slow)]).0, Err(E::Rejected));
     assert_eq!(change(vec![(401, UIA_PASSWORD), (400, r#"{"errcode":"M_UNKNOWN","error":"x"}"#)]).0, Err(E::Failed));
     // nothing listens: no connection
     let r = runtime().block_on(async {

@@ -767,6 +767,7 @@ impl DeviceVerification {
                         WrongPassword => t("Incorrect password"),
                         NoConnection => t("No connection"),
                         Unavailable => t("Not available with this account"),
+                        Rejected => t("Password not accepted by the server"),
                         _ => t("Failed. Try again."),
                     });
                 }
@@ -1129,6 +1130,7 @@ mod profile_tests {
             (PasswordChangeError::WrongPassword, "Incorrect password"),
             (PasswordChangeError::NoConnection, "No connection"),
             (PasswordChangeError::Failed, "Failed. Try again."),
+            (PasswordChangeError::Rejected, "Password not accepted by the server"),
         ] {
             v.apply(VerificationEvent::PasswordChangeFailed { account_id: a, error: e });
             let d = v.password_change().unwrap();
@@ -1137,6 +1139,11 @@ mod profile_tests {
         }
         v.apply(VerificationEvent::PasswordChanged { account_id: a });
         assert!(v.password_change().is_none());
+        // A second change from the same page: the page reopens the dialog once the user types again.
+        assert!(!v.submit_password_change(z("old"), z("n"), z("n")), "no dialog until the page reopens it");
+        v.open_password_change();
+        v.pending = None;
+        assert!(v.submit_password_change(z("old"), z("m"), z("m")));
     }
 
     #[test]

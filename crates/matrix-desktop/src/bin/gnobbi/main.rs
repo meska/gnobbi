@@ -413,8 +413,10 @@ impl App {
             if !self.rail.password {
                 v.close_password_change();
                 *sent = false;
-            } else if v.password_change().is_none() && !*sent {
+            } else if v.password_change().is_none() && (!*sent || self.password_fields.typed()) {
+                // After a success the user typing again is a new change: the page is live again.
                 v.open_password_change();
+                *sent = false;
             }
         }
         let verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
@@ -437,6 +439,7 @@ impl App {
             if v.submit_password_change(z(&f.current), z(&f.new), z(&f.confirm)) {
                 *sent = true;
                 self.password_fields.wipe();
+                password::Fields::forget(ctx);
             }
         }
         if out.back {
@@ -446,6 +449,7 @@ impl App {
         }
         if !self.rail.password {
             self.password_fields.wipe();
+            password::Fields::forget(ctx);
         }
     }
 

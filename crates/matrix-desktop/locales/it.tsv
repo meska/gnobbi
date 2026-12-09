@@ -658,6 +658,7 @@ message	Unpin	Sgancia
 	They don't match	Non corrispondono
 	Yes	Sì
 	Not available with this account	Non disponibile con questo account
+	Password not accepted by the server	Password non accettata dal server
 	Incorrect password	Password non corretta
 	Failed. Try again.	Non riuscito. Riprova.
 	Verification failed	Verifica non riuscita

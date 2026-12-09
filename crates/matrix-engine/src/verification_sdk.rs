@@ -163,6 +163,7 @@ impl AccountSession {
         if !info.flows.iter().any(|flow| flow.stages == [AuthType::Password]) {
             return Err(PasswordChangeError::Unavailable);
         }
+        // shortcut: ruma's `Password` owns a plain String, so this copy is not zeroed; upgrade when the SDK offers a zeroizing type.
         let mut auth = Password::new(
             UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id.to_string())),
             current.0.to_string(),
@@ -254,15 +255,16 @@ fn map_delete_error(error: &matrix_sdk::HttpError) -> DeviceDeleteError {
 
 fn map_password_error(error: &matrix_sdk::Error) -> PasswordChangeError {
     use matrix_sdk::ruma::api::error::ErrorKind;
-    // A wrong password comes back as a new UIA challenge or M_FORBIDDEN.
-    if error.as_uiaa_response().is_some() || matches!(error.client_api_error_kind(), Some(ErrorKind::Forbidden)) {
-        PasswordChangeError::WrongPassword
-    } else if matches!(error.client_api_error_kind(), Some(ErrorKind::Unrecognized)) {
-        PasswordChangeError::Unavailable
-    } else if error.as_client_api_error().is_some() {
-        PasswordChangeError::Failed
-    } else {
-        PasswordChangeError::NoConnection
+    // A wrong password comes back as a repeated UIA challenge; a bare M_FORBIDDEN is the server refusing the change itself
+    // (Synapse: «Password change disabled», after a successful UIA).
+    if error.as_uiaa_response().is_some() {
+        return PasswordChangeError::WrongPassword;
+    }
+    match error.client_api_error_kind() {
+        Some(ErrorKind::Forbidden | ErrorKind::Unrecognized) => PasswordChangeError::Unavailable,
+        Some(ErrorKind::WeakPassword | ErrorKind::LimitExceeded { .. }) => PasswordChangeError::Rejected,
+        _ if error.as_client_api_error().is_some() => PasswordChangeError::Failed,
+        _ => PasswordChangeError::NoConnection,
     }
 }
 

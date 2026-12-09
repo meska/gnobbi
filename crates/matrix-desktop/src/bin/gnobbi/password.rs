@@ -20,6 +20,22 @@ impl Fields {
     }
 }
 
+impl Fields {
+    /// What egui keeps of the fields: the undo history holds every typed text in the clear, and the eyes go back to «hidden».
+    pub fn forget(ctx: &egui::Context) {
+        ctx.data_mut(|d| {
+            for i in 0..3 {
+                d.remove::<egui::text_edit::TextEditState>(field_id(i));
+                d.remove_temp::<bool>(field_id(i).with("eye"));
+            }
+        });
+    }
+
+    pub fn typed(&self) -> bool {
+        [&self.current, &self.new, &self.confirm].iter().any(|s| !s.is_empty())
+    }
+}
+
 impl Drop for Fields {
     fn drop(&mut self) {
         self.wipe();
@@ -240,6 +256,50 @@ mod tests {
         let fields = [0, 1, 2].map(|i| ctx.read_response(super::field_id(i)).unwrap().rect);
         crate::mobile::FORCE_TOUCH.set(false);
         (fields, button, submit, seen)
+    }
+
+    /// One frame of the page (or none, when closed) with `events`.
+    fn frame(ctx: &egui::Context, f: &mut Fields, t: &mut f64, events: Vec<Event>, draw: bool) {
+        *t += 0.1;
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), time: Some(*t), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            if draw {
+                super::body(ui, f, State::Idle, false, &matrix_desktop::LIGHT);
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    /// Typed text must not come back with Ctrl+Z after the fields are wiped, and an open eye must not survive the page.
+    #[test]
+    fn wiped_fields_keep_no_undo_history_and_the_eyes_close() {
+        crate::mobile::FORCE_TOUCH.set(false);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let (mut f, mut t) = (Fields::default(), 0.);
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        ctx.memory_mut(|m| m.request_focus(super::field_id(0)));
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        frame(&ctx, &mut f, &mut t, vec![Event::Text("segreta-zz".into())], true);
+        assert_eq!(f.current, "segreta-zz");
+        let eye = super::field_id(0).with("eye");
+        ctx.data_mut(|d| d.insert_temp(eye, true));
+        for _ in 0..30 {
+            frame(&ctx, &mut f, &mut t, vec![], true);
+        }
+        f.wipe();
+        Fields::forget(&ctx);
+        frame(&ctx, &mut f, &mut t, vec![], false);
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(eye)), None, "the eye is closed again");
+        ctx.memory_mut(|m| m.request_focus(super::field_id(0)));
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        let z = |pressed| Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers: Modifiers { ctrl: true, command: true, ..Modifiers::NONE } };
+        for _ in 0..3 {
+            frame(&ctx, &mut f, &mut t, vec![z(true)], true);
+            frame(&ctx, &mut f, &mut t, vec![z(false)], true);
+            assert_eq!(f.current, "", "undo brought the password back");
+        }
     }
 
     #[test]
