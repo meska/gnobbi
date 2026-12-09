@@ -1,9 +1,14 @@
 package net.meskatech.gnobbi;
 
 import android.content.Context;
+import android.graphics.Rect;
 import android.text.InputType;
+import android.util.SparseArray;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewStructure;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -15,6 +20,8 @@ import android.view.inputmethod.InputConnection;
  * and sends DEL/ENTER as key events; the engine's text field does the editing.
  * This view serves every field, secret ones included (passwords, passphrase, recovery key), so IME_FLAG_NO_PERSONALIZED_LEARNING
  * stops the keyboard learning from them; NO_SUGGESTIONS alone is no protection.
+ * It is also the Autofill host of the sign-in form: the egui fields are not Views, so the two it shows (user, password) are
+ * virtual children with fixed ids; the engine says which one has the focus and where it is (focusField). Never log a value.
  * shortcut: no autocorrect or predictions, upgrade by mapping setComposingText to egui Ime events.
  */
 final class ImeView extends View {
@@ -22,15 +29,89 @@ final class ImeView extends View {
         void text(String s);
 
         void key(int keyCode);
+
+        /** The Autofill service filled the form: a null value was not part of the answer. */
+        void autofill(String user, String password);
     }
 
+    static final int USER = 1, PASSWORD = 2;
+
     private final Sink sink;
+    private final Rect[] bounds = {null, new Rect(), new Rect()}; // window coordinates, by virtual id
+    private int entered;
 
     ImeView(Context c, Sink sink) {
         super(c);
         this.sink = sink;
         setFocusable(true);
         setFocusableInTouchMode(true);
+        setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_YES);
+    }
+
+    private AutofillManager manager() {
+        AutofillManager m = getContext().getSystemService(AutofillManager.class);
+        return m != null && m.isEnabled() ? m : null; // no service: nothing to tell
+    }
+
+    @Override
+    public void onProvideAutofillVirtualStructure(ViewStructure structure, int flags) {
+        int[] at = new int[2];
+        getLocationInWindow(at);
+        structure.setChildCount(2);
+        for (int id = USER; id <= PASSWORD; id++) {
+            ViewStructure c = structure.newChild(id - 1);
+            c.setAutofillId(structure.getAutofillId(), id);
+            c.setAutofillType(AUTOFILL_TYPE_TEXT);
+            c.setAutofillHints(new String[] {id == USER ? AUTOFILL_HINT_USERNAME : AUTOFILL_HINT_PASSWORD});
+            c.setClassName("android.widget.EditText");
+            c.setInputType(InputType.TYPE_CLASS_TEXT | (id == USER ? InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            c.setFocusable(true);
+            c.setVisibility(VISIBLE);
+            Rect r = bounds[id];
+            c.setDimens(r.left - at[0], r.top - at[1], 0, 0, r.width(), r.height());
+        }
+    }
+
+    @Override
+    public void autofill(SparseArray<AutofillValue> values) {
+        String user = null, password = null;
+        for (int i = 0; i < values.size(); i++) {
+            AutofillValue v = values.valueAt(i);
+            if (v == null || !v.isText()) continue;
+            if (values.keyAt(i) == USER) user = v.getTextValue().toString();
+            else if (values.keyAt(i) == PASSWORD) password = v.getTextValue().toString();
+        }
+        if (user != null || password != null) sink.autofill(user, password);
+    }
+
+    /**
+     * The engine's form: `rects` = left, top, right, bottom of the user field then of the password field (window pixels);
+     * `id` = the one with the focus, 0 for none.
+     */
+    void focusField(int id, int[] rects) {
+        bounds[USER].set(rects[0], rects[1], rects[2], rects[3]);
+        bounds[PASSWORD].set(rects[4], rects[5], rects[6], rects[7]);
+        AutofillManager m = manager();
+        if (m == null) return;
+        if (entered != 0 && entered != id) m.notifyViewExited(this, entered);
+        entered = id;
+        if (id != 0) m.notifyViewEntered(this, id, bounds[id]); // again when the field moved: the dropdown follows it
+    }
+
+    /** The values the user typed, so the service can offer to save them after commit. */
+    void values(String user, String password) {
+        AutofillManager m = manager();
+        if (m == null) return;
+        m.notifyValueChanged(this, USER, AutofillValue.forText(user));
+        m.notifyValueChanged(this, PASSWORD, AutofillValue.forText(password));
+    }
+
+    /** The form is gone: `commit` after a sign-in (the service offers to save), else the session is dropped. */
+    void end(boolean commit) {
+        entered = 0;
+        AutofillManager m = manager();
+        if (m == null) return;
+        if (commit) m.commit(); else m.cancel();
     }
 
     @Override

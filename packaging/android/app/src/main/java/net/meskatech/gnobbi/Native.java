@@ -66,6 +66,8 @@ final class Native {
 
     private static native void nativeOnKey(int keyCode);
 
+    private static native void nativeOnAutofill(String user, String password);
+
     /** Hands the FCM token to the engine (first token and every onNewToken); a missing library must not crash the service. */
     static void onToken(String token) {
         try {
@@ -144,6 +146,16 @@ final class Native {
             nativeOnText(text);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "text not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The Autofill service filled the sign-in form (null: that field was not part of the answer). */
+    static void onAutofill(String user, String password) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnAutofill(user, password);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "autofill not delivered to the engine: native side unavailable"); // never the values
         }
     }
 

@@ -82,11 +82,30 @@ public class MainActivity extends NativeActivity {
         ImeView ime = new ImeView(this, new ImeView.Sink() {
             public void text(String s) { Native.onText(s); }
             public void key(int code) { Native.onKey(code); }
+            public void autofill(String user, String password) { Native.onAutofill(user, password); }
         });
+        this.ime = ime;
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         ime.requestFocus();
         if (!PushProvider.start(this)) fetchToken();
         if (state == null) deliverTap(getIntent()); // a recreated activity must not reopen the room
+    }
+
+    private volatile ImeView ime;
+
+    /** Called by the engine over JNI: the sign-in field with the focus (1 user, 2 password, 0 none) and both rectangles, see ImeView.focusField. */
+    public void autofillField(int id, int[] rects) {
+        runOnUiThread(() -> { if (ime != null) ime.focusField(id, rects); });
+    }
+
+    /** Called by the engine over JNI when «Sign in» is pressed. */
+    public void autofillValues(String user, String password) {
+        runOnUiThread(() -> { if (ime != null) ime.values(user, password); });
+    }
+
+    /** Called by the engine over JNI when the sign-in form is gone: signed in (commit) or left. */
+    public void autofillEnd(boolean commit) {
+        runOnUiThread(() -> { if (ime != null) ime.end(commit); });
     }
 
     /** Called by the engine over JNI: the Push choice, see PushProvider.providers; empty in the Play build. */

@@ -3,6 +3,8 @@ package net.meskatech.gnobbi;
 import static org.junit.Assert.*;
 
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.autofill.AutofillValue;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import androidx.test.core.app.ApplicationProvider;
@@ -22,6 +24,7 @@ public class ImeViewTest {
         ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
             public void text(String s) { got.add("t:" + s); }
             public void key(int code) { got.add("k:" + code); }
+            public void autofill(String u, String p) { got.add("a:" + u + "/" + p); }
         });
         assertTrue(v.onCheckIsTextEditor());
         return v.onCreateInputConnection(new EditorInfo());
@@ -37,6 +40,7 @@ public class ImeViewTest {
         ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
             public void text(String s) {}
             public void key(int code) {}
+            public void autofill(String u, String p) {}
         });
         EditorInfo ei = new EditorInfo();
         v.onCreateInputConnection(ei);
@@ -52,5 +56,35 @@ public class ImeViewTest {
         c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
         c.deleteSurroundingText(2, 0);
         assertEquals(List.of("k:67", "k:67", "k:67"), got);
+    }
+
+    @Test public void autofillAnswerReachesTheEngineWithBothValues() {
+        InputConnection unused = connection();
+        ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) { got.add("a:" + u + "/" + p); }
+        });
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_YES, v.getImportantForAutofill());
+        android.util.SparseArray<AutofillValue> a = new android.util.SparseArray<>();
+        a.put(ImeView.USER, AutofillValue.forText("@marco:example.org"));
+        a.put(ImeView.PASSWORD, AutofillValue.forText("pässwörd"));
+        v.autofill(a);
+        a.remove(ImeView.USER);
+        v.autofill(a);
+        v.autofill(new android.util.SparseArray<>()); // nothing usable: nothing delivered
+        assertEquals(List.of("a:@marco:example.org/pässwörd", "a:null/pässwörd"), got);
+    }
+
+    @Test public void formEventsWithoutAnAutofillServiceDoNothing() {
+        ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) { fail(); }
+        });
+        v.focusField(ImeView.PASSWORD, new int[] {0, 0, 10, 10, 0, 20, 10, 30});
+        v.values("u", "p");
+        v.end(true);
+        v.end(false);
     }
 }

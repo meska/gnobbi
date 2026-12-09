@@ -7,6 +7,8 @@ use std::sync::Mutex;
 pub enum Input {
     Text(String),
     Key(Key),
+    /// The system Autofill service filled the sign-in form: (user, password), None when that field was not part of the answer.
+    Autofill(Option<String>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,12 @@ pub fn text(s: &str) {
     }
 }
 
+pub fn autofill(user: Option<String>, password: Option<String>) {
+    if user.is_some() || password.is_some() {
+        push(Input::Autofill(user, password));
+    }
+}
+
 /// `android.view.KeyEvent` code of a key press that the soft keyboard sends outside the text (others are ignored).
 pub fn key_from_android(code: i32) -> Option<Key> {
     Some(match code {
@@ -82,6 +90,17 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnAutofill<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, user: JString<'l>, password: JString<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            let mut get = |s: &JString<'l>| if s.is_null() { Ok(None) } else { s.try_to_string(env).map(Some) };
+            let user = get(&user)?;
+            super::autofill(user, get(&password)?);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnKey<'l>(_: EnvUnowned<'l>, _: JClass<'l>, code: i32) {
         super::key(code);
     }
@@ -110,5 +129,9 @@ mod tests {
         assert_eq!(got[6], Input::Key(Key::Backspace));
         assert_eq!(got[7], Input::Key(Key::Enter));
         assert!(take().is_empty());
+        autofill(None, None);
+        autofill(Some("@a:b.c".into()), None);
+        autofill(None, Some("pässwörd".into()));
+        assert_eq!(take(), vec![Input::Autofill(Some("@a:b.c".into()), None), Input::Autofill(None, Some("pässwörd".into()))]);
     }
 }

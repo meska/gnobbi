@@ -17,6 +17,7 @@ mod chat_window;
 mod accounts;
 mod animation;
 mod attach;
+mod autofill;
 mod gallery;
 mod avatar;
 mod avatar_editor;
@@ -699,8 +700,11 @@ impl eframe::App for App {
                 match input {
                     Input::Text(t) => raw.events.push(egui::Event::Text(t)),
                     Input::Key(k) => raw.events.extend(soft_key_events(k)),
+                    // The same hand-over as iOS Passwords AutoFill: sign_in_form applies it.
+                    Input::Autofill(user, password) => ctx.data_mut(|d| { d.insert_temp(egui::Id::new("winit_autofill_credentials"), (user, password)); }),
                 }
             }
+            autofill::tick();
         }
         // A keyboard left open across a rotation stays in the old orientation: close it (and forget its height).
         if self.insets.apply(raw, ctx.pixels_per_point()) && mobile::touch() {
@@ -2830,6 +2834,8 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
     }
     let mut enter = false;
     let mut focused = None;
+    // Android Autofill: the two credential fields (rect, focused) in window pixels.
+    let mut credentials = [(egui::Rect::NOTHING, false); 2];
     // A failed sign-in says which field it is about: one line under it, not a generic one at the bottom.
     use matrix_engine::signin::{SignInError, SignInFailure};
     let (server_label, user_label, password_label) = (i18n::t("Server"), i18n::t("Username or Matrix ID"), i18n::t("Password"));
@@ -2869,6 +2875,10 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
                 ui.close();
             }
         });
+        // The text focus, not `has_focus`: the system's Autofill popup takes the window focus for a moment and that would end the session.
+        let text_focus = ui.memory(|mem| mem.focused()) == Some(r.id);
+        if label == user_label { credentials[0] = (r.rect, text_focus); }
+        if label == password_label { credentials[1] = (r.rect, text_focus); }
         if r.gained_focus() {
             r.scroll_to_me(None);
         }
@@ -2939,8 +2949,21 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
         let rect = dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.left() + height / 2. + 4., r.rect.center().y), egui::Vec2::splat(m.icon)));
         egui::Spinner::new().color(rgb(t.on_accent)).paint_at(ui, rect);
     } else if ready && (r.clicked() || enter) {
+        #[cfg(target_os = "android")]
+        autofill::submit(&s.user, &s.password);
         s.submit();
     }
+    #[cfg(target_os = "android")]
+    if credentials[0].0.is_finite() && credentials[1].0.is_finite() {
+        let k = ui.ctx().pixels_per_point();
+        let px = |r: egui::Rect| [r.left(), r.top(), r.right(), r.bottom()].map(|v| (v * k).round() as i32);
+        let (u, p) = (px(credentials[0].0), px(credentials[1].0));
+        let field = if credentials[0].1 { autofill::USER } else if credentials[1].1 { autofill::PASSWORD } else { 0 };
+        autofill::frame(field, [u[0], u[1], u[2], u[3], p[0], p[1], p[2], p[3]]);
+    } else {
+        autofill::keep(); // the sign-in is in flight: the fields are not drawn, the form is not gone
+    }
+    let _ = credentials;
     // When the keyboard opens or closes, bring the button into view with the focused field, if both fit above the keyboard.
     let (kb_id, kb) = (egui::Id::new("signin_keyboard"), mobile::keyboard());
     let moved = ui.data(|d| d.get_temp::<f32>(kb_id)) != Some(kb);
