@@ -31,6 +31,8 @@ pub fn previous_room_shows(status: matrix_desktop::HistoryStatus, predecessor: O
 /// Poll clicks of this frame: (poll start, option index).
 #[derive(Default)]
 pub struct Acts {
+    /// Developer mode: each bubble shows its event ID.
+    pub developer: bool,
     pub vote: Option<(matrix_domain::EventId, usize)>,
     /// «See votes»: the poll whose voters to show.
     pub votes: Option<matrix_domain::EventId>,
@@ -291,6 +293,27 @@ mod tests {
             save |= super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens).1;
         });
         (acts, save, tip)
+    }
+
+    /// The text drawn for one row of a text message, with developer mode as given.
+    fn row_text_with(developer: bool) -> String {
+        let ctx = crate::icons::test_context();
+        let mut e = super::test_media("$id1:fixture.invalid", matrix_engine::history::MediaKind::File, "File", None);
+        (e.media, e.text, e.time) = (None, "hello".into(), "12:34".into());
+        let mut acts = super::Acts { developer, ..Default::default() };
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| {
+            super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &tokens);
+        });
+        out.textures_delta.clear();
+        out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn the_event_id_shows_only_in_developer_mode() {
+        assert!(row_text_with(true).contains("$id1:fixture.invalid"));
+        let off = row_text_with(false);
+        assert!(off.contains("hello") && !off.contains("$id1"), "{off}");
     }
 
     #[test]
@@ -894,6 +917,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             if let Some(name) = label {
                 w = w.max(ui.painter().layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x.min(inner));
             }
+            if let (true, matrix_domain::TimelineId::Server(id)) = (acts.developer, &e.id.id) {
+                w = w.max(measure(id.as_str(), 10.).min(inner));
+            }
             if e.forwarded {
                 w = w.max(measure(i18n::t("Forwarded"), 12.));
             }
@@ -943,6 +969,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         };
                         sender_link(hit, id, label, acts).on_hover_text(id);
                     });
+                }
+                if let (true, matrix_domain::TimelineId::Server(id)) = (acts.developer, &e.id.id) {
+                    ui.add(egui::Label::new(RichText::new(id.as_str()).size(10.).color(rgb(t.secondary))).truncate());
                 }
                 if e.forwarded {
                     ui.add(egui::Label::new(RichText::new(i18n::t("Forwarded")).size(12.).color(rgb(t.secondary))).truncate().selectable(false));
@@ -1582,7 +1611,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if let Some(clip) = ui.ctx().data(|d| d.get_temp::<Option<egui::Rect>>(crate::touch_menu::lift_clip_id())).flatten() { ui.set_clip_rect(clip.intersect(ui.clip_rect())); }
             ui.set_min_width(line.width());
             ui.set_max_width(line.width());
-            let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
+            let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), developer: acts.developer, ..Default::default() };
             row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, None, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
             });
         }

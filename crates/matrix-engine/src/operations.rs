@@ -422,6 +422,9 @@ pub enum OperationCommand {
         target: EventId,
         rooms: Vec<String>,
     },
+    /// Developer mode, «Copy JSON source»: the SDK's raw event `target` of `scope`; answered with `OperationResult::EventJson`.
+    #[cfg(feature = "sdk")]
+    EventJson { scope: RoomScope, target: EventId },
     /// «Condividi pack» → «Invia in una chat»: `link` as a plain message into each room of `rooms`; answered with `OperationResult::LinkSent`.
     SendLink {
         link: String,
@@ -714,6 +717,11 @@ pub enum OperationResult {
         scope: RoomScope,
         target: EventId,
         results: Vec<(String, Result<(), crate::forward::ForwardError>)>,
+    },
+    #[cfg(feature = "sdk")]
+    EventJson {
+        target: EventId,
+        json: Option<String>,
     },
     #[cfg(feature = "sdk")]
     LinkSent {

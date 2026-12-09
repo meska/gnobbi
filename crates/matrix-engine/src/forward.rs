@@ -363,6 +363,32 @@ pub async fn send_text(client: &matrix_sdk::Client, text: &str, rooms: &[String]
     results
 }
 
+#[cfg(feature = "sdk")]
+async fn find_item(
+    client: &matrix_sdk::Client,
+    timelines: &crate::room_sync::Timelines,
+    account: matrix_domain::AccountId,
+    scope: &matrix_domain::RoomScope,
+    target: &matrix_domain::EventId,
+) -> Option<matrix_sdk_ui::timeline::EventTimelineItem> {
+    let room = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| client.get_room(&id)).filter(|_| scope.account_id == account)?;
+    timelines.item(&room, &matrix_sdk::ruma::EventId::parse(target.as_str()).ok()?).await
+}
+
+/// The event as the SDK holds it (`original_json`), pretty-printed; `None` when the item is not found or has no remote event yet.
+#[cfg(feature = "sdk")]
+pub(crate) async fn event_json(
+    client: &matrix_sdk::Client,
+    timelines: &crate::room_sync::Timelines,
+    account: matrix_domain::AccountId,
+    scope: &matrix_domain::RoomScope,
+    target: &matrix_domain::EventId,
+) -> Option<String> {
+    let item = find_item(client, timelines, account, scope, target).await?;
+    let value: Value = serde_json::from_str(item.original_json()?.json().get()).ok()?;
+    serde_json::to_string_pretty(&value).ok()
+}
+
 /// `forward` for the message `target` of `scope`, looked up in the room's timeline or in one of its open threads; every room fails alike when it is not found.
 #[cfg(feature = "sdk")]
 pub(crate) async fn forward_event(
@@ -373,12 +399,7 @@ pub(crate) async fn forward_event(
     target: &matrix_domain::EventId,
     rooms: &[String],
 ) -> Vec<(String, Result<(), ForwardError>)> {
-    let room = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| client.get_room(&id)).filter(|_| scope.account_id == account);
-    let id = matrix_sdk::ruma::EventId::parse(target.as_str()).ok();
-    let item = match (room, id) {
-        (Some(room), Some(id)) => timelines.item(&room, &id).await,
-        _ => None,
-    };
+    let item = find_item(client, timelines, account, scope, target).await;
     match item {
         Some(item) => forward(client, scope.room_id.as_str(), &item, rooms).await,
         None => rooms.iter().map(|r| (r.clone(), Err(ForwardError::NotForwardable))).collect(),

@@ -479,6 +479,10 @@ pub struct Session {
     avatar_slot: matrix_engine::avatar::AvatarSlot,
     /// The «Link previews» setting (set by the app every frame); the engine's rule adds the room's encryption.
     pub link_previews: bool,
+    /// The «Developer mode» setting (set by the app every frame): «Copy JSON source» in the message menu.
+    pub developer: bool,
+    /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
+    json_copy: Option<String>,
     /// Previews the server returned, by URL; the cards read it through `Acts`. A URL with none is only in `previews_asked`.
     previews: std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>>,
     previews_asked: std::collections::HashSet<String>,
@@ -724,6 +728,8 @@ impl Session {
             member_avatars: Vec::new(),
             avatar_slot,
             link_previews: true,
+            developer: false,
+            json_copy: None,
             previews: Default::default(),
             previews_asked: Default::default(),
             previews_chan: std::sync::mpsc::channel(),
@@ -808,6 +814,9 @@ impl Session {
     /// Drains what the backend sent since the last frame. True when something changed.
     pub fn poll(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let mut changed = false;
+        if let Some(json) = self.json_copy.take() {
+            crate::touch_menu::copy_message(ctx, json);
+        }
         while let Ok(event) = self.ui.setup.try_recv() {
             self.form.apply_setup(event);
             changed = true;
@@ -2404,6 +2413,10 @@ impl Session {
 
     /// Applies one engine result to the UI state; `true` when something on screen changed.
     fn handle_result(&mut self, result: OperationResult) -> bool {
+        if let OperationResult::EventJson { json, .. } = result {
+            self.json_copy = json;
+            return true; // a repaint, so the next poll copies it
+        }
         if let Some(changed) = self.result_room_and_space(&result) {
             return changed;
         }
@@ -3459,6 +3472,11 @@ impl Session {
         self.op_queue.push(OperationCommand::Forward { scope, target, rooms });
     }
 
+    /// Developer mode: asks the engine for the raw JSON of `target`.
+    pub fn request_json(&mut self, scope: matrix_domain::RoomScope, target: EventId) {
+        self.op_queue.push(OperationCommand::EventJson { scope, target });
+    }
+
     /// A sticker pack's link, as a plain message, into each of `rooms`.
     pub fn link_send(&mut self, link: String, rooms: Vec<String>) {
         self.op_queue.push(OperationCommand::SendLink { link, rooms });
@@ -4287,6 +4305,13 @@ mod leave_tests {
         assert_eq!(owner_of(&b, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&window));
         assert_eq!(owner_of(&a, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&main));
         assert_eq!(owner_of(&EventId::new("$z"), rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), None);
+    }
+
+    #[test]
+    fn the_engine_answer_with_a_source_waits_for_the_clipboard() {
+        let mut s = session();
+        assert!(s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), json: Some("{}".into()) }));
+        assert_eq!(s.json_copy.as_deref(), Some("{}"));
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».

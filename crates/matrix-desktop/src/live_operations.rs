@@ -340,6 +340,7 @@ impl LiveOperations {
             | OperationResult::SpaceDeleted { .. }
             | OperationResult::Forwarded { .. }
             | OperationResult::LinkSent { .. }
+            | OperationResult::EventJson { .. }
             | OperationResult::Profile { .. }
             | OperationResult::Ignored { .. }
             | OperationResult::Reported { .. }

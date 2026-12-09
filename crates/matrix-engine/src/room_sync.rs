@@ -1016,6 +1016,10 @@ impl RoomListWorker {
                                     });
                                     continue;
                                 }
+                                OperationCommand::EventJson { scope, target } => {
+                                    let json = crate::forward::event_json(&operation_client, &operation_timelines, account, &scope, &target).await;
+                                    OperationResult::EventJson { target, json }
+                                }
                                 OperationCommand::SendLink { link, rooms } => {
                                     let client = operation_client.clone();
                                     joins.spawn(async move {

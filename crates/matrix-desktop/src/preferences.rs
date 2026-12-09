@@ -972,6 +972,14 @@ mod scale_tests {
     }
 
     #[test]
+    fn developer_mode_round_trips_and_is_off_by_default() {
+        let mut map = serde_json::Map::new();
+        Preferences { debug: true, ..Preferences::default() }.encode(&mut map);
+        assert!(Preferences::from_map(&map).debug);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).debug);
+    }
+
+    #[test]
     fn auto_maps_round_trips_and_an_older_file_keeps_it_off() {
         let mut map = serde_json::Map::new();
         Preferences { auto_maps: true, ..Preferences::default() }.encode(&mut map);

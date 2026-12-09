@@ -112,6 +112,8 @@ pub enum Action {
     /// Takes back the first tap on «Close poll».
     Cancel,
     Report,
+    /// Developer mode: the message's raw JSON onto the clipboard.
+    CopyJson,
     Delete,
 }
 
@@ -131,6 +133,7 @@ impl Action {
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
             Action::Report => Icon::WarningCircle,
+            Action::CopyJson => Icon::Copy,
             Action::Delete => Icon::Trash,
         }
     }
@@ -152,6 +155,7 @@ impl Action {
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
             (Action::Report, _) => i18n::t("Report"),
+            (Action::CopyJson, _) => i18n::t("Copy JSON source"),
             (Action::Delete, false) => i18n::t("Delete"),
             (Action::Delete, true) => i18n::t("Confirm deletion"),
         }
@@ -224,7 +228,30 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
     }
+    if s.developer && json_source(s).is_some() {
+        with_json(&mut list);
+    }
     Some((p, with_state(list, s.confirm_delete, s.confirm_end_poll)))
+}
+
+/// «Copy JSON source» goes right after «Report» (else before «Delete», which stays last).
+fn with_json(list: &mut Vec<Action>) {
+    let at = list.iter().position(|a| *a == Action::Report).map(|i| i + 1).or_else(|| list.iter().position(|a| *a == Action::Delete)).unwrap_or(list.len());
+    list.insert(at, Action::CopyJson);
+}
+
+/// The room and event of the selected message when the server knows it: the only kind with a source to copy.
+fn json_source(s: &Session) -> Option<(matrix_domain::RoomScope, matrix_domain::EventId)> {
+    let e = selected(s)?;
+    match &e.id.id {
+        matrix_domain::TimelineId::Server(id) => Some((e.id.scope.clone(), id.clone())),
+        _ => None,
+    }
+}
+
+/// The one way a message menu entry puts text on the clipboard («Copy», «Copy JSON source»).
+pub fn copy_message(ctx: &egui::Context, text: String) {
+    ctx.copy_text(text);
 }
 
 /// Each entry with its «waiting for the second tap» state; a poll waiting to be closed gets «Cancel» right under it.
@@ -381,9 +408,16 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
         }
         Action::Copy => {
             if let Some(e) = selected(s) {
-                ctx.copy_text(e.text.clone());
+                copy_message(ctx, e.text.clone());
             }
             s.close_menu();
+        }
+        Action::CopyJson => {
+            let found = json_source(s);
+            s.close_menu();
+            if let Some((scope, target)) = found {
+                s.request_json(scope, target); // the answer (`Session::json_copy`) goes out through `copy_message` on the next poll
+            }
         }
         Action::Sticker => {
             let id = picture(s);
@@ -839,6 +873,24 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn json_entry_follows_report_and_delete_stays_last() {
+        let mut with_report = vec![Action::Reply, Action::Copy, Action::Report, Action::Delete];
+        with_json(&mut with_report);
+        assert_eq!(with_report, [Action::Reply, Action::Copy, Action::Report, Action::CopyJson, Action::Delete]);
+        let mut own = vec![Action::Reply, Action::Delete];
+        with_json(&mut own);
+        assert_eq!(own, [Action::Reply, Action::CopyJson, Action::Delete]);
+    }
+
+    #[test]
+    fn copy_message_writes_the_clipboard_command() {
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| copy_message(ui.ctx(), "{}".into()));
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "{}")));
+    }
+
     #[test]
     fn forward_uses_share_fat_icon() {
         assert_eq!(super::Action::Forward.icon().ch(), '\u{ed52}');
