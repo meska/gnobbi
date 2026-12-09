@@ -51,10 +51,14 @@ fn disposable_identity_reset_cancel_after_the_password_still_delivers_the_new_ke
         let session = login(&config, "alice", 25).await;
         let client = session.client.as_ref().unwrap().clone();
         let (before, reset) = ir_start(&session).await;
-        reset.cancel().await;
         let password = crate::verification::DevicePassword::new(config["alice_password"].as_str().unwrap().into());
-        // The flag is up but the server takes the password: the reset happened, so the key must come out.
-        let key = reset.confirm(Some(password)).await.expect("accepted by the server: new backup and key");
+        // The flag goes up while the password is on its way (SDK 0.20 sends nothing once cancelled; 0.19 still sent it):
+        // the server takes the password, the reset happened, so the key must come out.
+        let (key, ()) = tokio::join!(reset.confirm(Some(password)), async {
+            tokio::task::yield_now().await;
+            reset.cancel().await;
+        });
+        let key = key.expect("accepted by the server: new backup and key");
         assert!(!key.expose().is_empty());
         let after = ir_state(&client).await;
         assert_ne!(after.1, before.1, "the server has a new master key");
