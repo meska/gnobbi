@@ -1,5 +1,5 @@
 // password_reset: the state machine against a fake `ResetApi`, the SDK adapter against a local HTTP server. Included by auth_tests.
-use crate::password_reset::{PasswordReset, ResetApi, ResetCommand, ResetError, SdkReset, Step, run};
+use crate::password_reset::{PasswordReset, ResetApi, ResetCommand, ResetError, SdkReset, Step, run as reset_run};
 
 /// Answers the scripted results and remembers what it was asked (never printed).
 struct FakeApi {
@@ -24,7 +24,7 @@ impl ResetApi for FakeApi {
 }
 
 fn drive(api: &FakeApi, machine: &mut PasswordReset, command: Option<ResetCommand>) {
-    let event = runtime().block_on(run(api, command.expect("a command")));
+    let event = runtime().block_on(reset_run(api, command.expect("a command")));
     machine.apply(event);
 }
 
@@ -125,11 +125,11 @@ fn sdk_flow(routes: Vec<(&'static str, u16, &'static str)>, email: &str, passwor
         let api = SdkReset::for_url(&HomeserverUrl::parse(&url).unwrap()).await.unwrap();
         let mut m = PasswordReset::new();
         let c = m.submit_email(email).unwrap();
-        m.apply(run(&api, c).await);
+        m.apply(reset_run(&api, c).await);
         if m.step() == Step::Link {
             m.link_opened();
             let c = m.submit_passwords(password, password).unwrap();
-            m.apply(run(&api, c).await);
+            m.apply(reset_run(&api, c).await);
         }
         m
     })
