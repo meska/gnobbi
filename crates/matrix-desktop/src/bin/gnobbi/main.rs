@@ -1499,6 +1499,12 @@ impl App {
                 "devices" => self.rail.set_devices(true),
                 "new" => s.new_open = true,
                 // Test hook (runs every frame, so only while closed): «Esplora stanze pubbliche», with a term when written «explore-<term>».
+                // Test hook: the dialog over a fake directory whose next page never arrives (the spinner under the rows).
+                "explore-loading" => {
+                    if s.explore.is_none() { s.open_explore(); }
+                    let room = |n: u64| matrix_engine::operations::DirectoryRoom { room_id: format!("!r{n}:x"), alias: Some(format!("#r{n}:x")), name: format!("Stanza {n}"), topic: Some("Argomento".to_owned()), members: 10 * n, avatar_url: None, world_readable: false, guest_can_join: false, join_rule: "public".to_owned(), origin: "x".to_owned() };
+                    s.public_rooms = matrix_engine::search::SearchState::Results { term: String::new(), hits: (1..=3).map(room).collect(), more: matrix_engine::search::More::Loading };
+                }
                 v if v.starts_with("explore") && s.explore.is_none() => {
                     s.open_explore();
                     if let (Some(e), Some(term)) = (&mut s.explore, v.strip_prefix("explore-")) { e.set_term(term); }

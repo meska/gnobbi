@@ -3,7 +3,7 @@
 use matrix_desktop::i18n;
 use crate::{join::JoinState, list::{one_line, rgb}, session::Session};
 use eframe::egui::{self, Align2, Sense, Vec2};
-use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status, more_text}};
+use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status}};
 use matrix_engine::{operations::DirectoryRoom, search::{More, SearchState}};
 
 const ROW: f32 = 76.;
@@ -33,6 +33,8 @@ pub struct Explore {
     fresh: bool,
     /// Optional text that goes with a request to enter.
     reason: String,
+    /// The page count a next-page request was sent for; no other one goes out until the answer changes it.
+    asked: Option<usize>,
 }
 
 /// The one line a list without rows shows: loading (with spinner), empty, or the server's error.
@@ -72,6 +74,13 @@ fn action(joined: bool, knocked: bool, knock: bool, join: Option<&JoinState>) ->
 }
 
 impl Explore {
+    /// A new search or server shows no list for a moment (the state is not `Results`): paging starts from zero.
+    fn paging(&mut self, state: &SearchState<DirectoryRoom>) {
+        if !matches!(state, SearchState::Results { .. }) {
+            self.asked = None;
+        }
+    }
+
     /// The reason belongs to one request: sending it empties the field.
     fn take_reason(&mut self) -> String {
         std::mem::take(&mut self.reason)
@@ -156,6 +165,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         (Some((term, ..)), st) if st.term() == Some(term.as_str()) => st.clone(),
         _ => SearchState::Idle,
     };
+    e.paging(&state);
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
@@ -176,7 +186,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         match &state {
             _ if request.is_none() => {}
             SearchState::Results { hits, more: m, .. } => {
-                egui::ScrollArea::vertical().max_height(380.).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+                more |= scroll_rows(ui, hits.len(), *m, &mut e.asked, t, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.;
                     if hits.iter().any(DirectoryRoom::knock) {
                         ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_size_before_wrap().x));
@@ -187,16 +197,6 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
                         if row(ui, s, room, &act, t) {
                             click = Some((room.clone(), act));
                         }
-                    }
-                    match m {
-                        More::None => {}
-                        More::Loading => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                line(ui, more_text(*m), t.secondary);
-                            });
-                        }
-                        _ => more |= ui.button(more_text(*m)).clicked(),
                     }
                 });
             }
@@ -232,6 +232,41 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     } else {
         s.close_explore();
     }
+}
+
+/// The directory list: rows, and under them the next page's spinner or retry. True when the next page must be
+/// requested: the view ends within one screen of the last row (whatever scrolled it: wheel, touch, keys) and no request
+/// for this page count is out. A failed page asks again only when «Retry» is used.
+fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usize>, t: &DesignTokens, body: impl FnOnce(&mut egui::Ui)) -> bool {
+    if more != More::Available {
+        *asked = None; // loading, failed or last page: the request is answered or none is wanted
+    }
+    let mut retry = false;
+    let height = 380.;
+    let page = ui.input_mut(|i| {
+        let down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
+        let up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
+        f32::from(u8::from(up)) * height - f32::from(u8::from(down)) * height
+    });
+    let out = egui::ScrollArea::vertical().max_height(height).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+        if page != 0. {
+            ui.scroll_with_delta(Vec2::new(0., page));
+        }
+        body(ui);
+        match more {
+            More::Loading => {
+                ui.spinner();
+            }
+            More::Failed(_) => retry = ui.button(i18n::t("Retry")).clicked(),
+            _ => {}
+        }
+    });
+    let near = out.state.offset().y + 2. * out.inner_rect.height() >= out.content_size.y;
+    let ask = retry || (more == More::Available && near && *asked != Some(len));
+    if ask {
+        *asked = Some(len);
+    }
+    ask
 }
 
 /// One directory row, painted like a list row: picture, name, «alias · N membri», topic, and the button. True when the button was used.
@@ -456,5 +491,130 @@ mod tests {
         assert_eq!(action(false, true, true, Some(&JoinState::Requested(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!k:x") }))), Action::Requested);
         assert_eq!(action(true, false, true, None), Action::Open, "accepted: a normal room");
         assert_eq!(action(false, false, true, Some(&JoinState::Failed(Cause::NotAllowed))), Action::Retry("Request not allowed"));
+    }
+
+    /// A fake directory of `PAGES` pages of 10 rows; the list is drawn frame by frame like the dialog does.
+    struct Fake {
+        ctx: egui::Context,
+        rows: usize,
+        more: More,
+        asked: Option<usize>,
+        requests: usize,
+        events: Vec<egui::Event>,
+        clickable: Vec<egui::Rect>,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self { ctx: crate::icons::test_context(), rows: 10, more: More::Available, asked: None, requests: 0, events: vec![], clickable: vec![] }
+        }
+        fn frame(&mut self) {
+            let rows = self.rows;
+            let (more, mut asked) = (self.more, self.asked);
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events: std::mem::take(&mut self.events), ..Default::default() };
+            let mut ask = false;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                ask = scroll_rows(ui, rows, more, &mut asked, &matrix_desktop::DARK, |ui| {
+                    for _ in 0..rows {
+                        ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());
+                    }
+                });
+            });
+            out.textures_delta.clear();
+            self.asked = asked;
+            self.clickable = self.ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() && !w.sense.senses_drag()).map(|w| w.rect).collect());
+            self.requests += usize::from(ask);
+        }
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                self.frame();
+            }
+        }
+        fn key(&mut self, key: egui::Key) {
+            self.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+        }
+        /// The engine answers: the page arrives (Loading → rows grow).
+        fn answer(&mut self, more: More) {
+            self.rows += 10;
+            self.more = more;
+        }
+    }
+
+    #[test]
+    fn the_top_of_a_long_list_asks_nothing_the_bottom_asks_once() {
+        let mut f = Fake::new();
+        f.frames(3);
+        assert_eq!(f.requests, 0, "10 rows of 76: the end is more than one screen away");
+        for _ in 0..4 {
+            f.key(egui::Key::PageDown); // keyboard: Page Down to the end
+            f.frames(2);
+        }
+        assert_eq!(f.requests, 1);
+        f.frames(10); // frames repeat while the answer is on its way
+        assert_eq!(f.requests, 1, "never a second request for the same page");
+        f.more = More::Loading;
+        f.frames(5);
+        assert_eq!(f.requests, 1, "none while loading");
+    }
+
+    #[test]
+    fn the_next_page_is_asked_when_the_previous_one_is_in_and_never_without_next_batch() {
+        let mut f = Fake::new();
+        for _ in 0..4 {
+            f.key(egui::Key::PageDown);
+            f.frames(2);
+        }
+        f.more = More::Loading;
+        f.frames(2);
+        f.answer(More::Available);
+        for _ in 0..6 {
+            f.key(egui::Key::PageDown);
+            f.frames(2);
+        }
+        assert_eq!(f.requests, 2);
+        f.more = More::Loading;
+        f.frames(2);
+        f.answer(More::None); // the last page: no next_batch
+        for _ in 0..8 {
+            f.key(egui::Key::PageDown);
+            f.frames(2);
+        }
+        assert_eq!(f.requests, 2, "the end of the list asks nothing");
+    }
+
+    #[test]
+    fn a_failed_page_waits_for_retry_and_is_not_asked_again_by_itself() {
+        use matrix_engine::search::SearchError;
+        let mut f = Fake::new();
+        for _ in 0..4 {
+            f.key(egui::Key::PageDown);
+            f.frames(2);
+        }
+        assert_eq!(f.requests, 1);
+        f.more = More::Failed(SearchError::Network);
+        f.frames(20);
+        assert_eq!(f.requests, 1, "no automatic retry");
+        // click «Retry»
+        let rect = *f.clickable.last().expect("the retry button");
+        f.events.extend([egui::Event::PointerMoved(rect.center()), egui::Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+        f.frame();
+        f.events.push(egui::Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+        f.frame();
+        assert_eq!(f.requests, 2, "retry asks again, once");
+    }
+
+    #[test]
+    fn a_new_search_or_server_starts_paging_again() {
+        let mut f = Fake::new();
+        for _ in 0..4 {
+            f.key(egui::Key::PageDown);
+            f.frames(2);
+        }
+        assert_eq!(f.asked, Some(10));
+        let mut e = Explore { asked: f.asked, ..Default::default() };
+        e.paging(&SearchState::Results { term: String::new(), hits: vec![], more: More::Available });
+        assert_eq!(e.asked, Some(10), "the same list keeps its guard");
+        e.paging(&SearchState::Searching { term: "x".into() });
+        assert_eq!(e.asked, None);
     }
 }
