@@ -710,3 +710,15 @@ room_access	Invite only	Sur invitation uniquement
 	Add to favourites	Ajouter aux favoris
 	Remove from favourites	Retirer des favoris
 	(you)	(toi)
+	Email	E-mail
+	Add email	Ajouter un e-mail
+	Email address	Adresse e-mail
+	Waiting for confirmation	En attente de confirmation
+	I confirmed	J'ai confirmé
+	Send again	Renvoyer
+	Remove this address?	Retirer cette adresse ?
+	This address is already in use	Cette adresse est déjà utilisée
+	The server does not accept this address	Le serveur n'accepte pas cette adresse
+	The server cannot send email	Le serveur ne peut pas envoyer d'e-mail
+	Not confirmed yet: open the link in the email	Pas encore confirmé : ouvrez le lien de l'e-mail
+	Enter a valid email address	Saisissez une adresse e-mail valide

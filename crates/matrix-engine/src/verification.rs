@@ -54,6 +54,19 @@ pub enum PasswordChangeError {
     Failed,
 }
 
+/// What the Email page asks of the flow.
+#[cfg(feature = "sdk")]
+#[derive(Debug)]
+pub enum EmailCommand {
+    Refresh,
+    Add(String),
+    Resend,
+    /// «I confirmed», with the account password (UIA).
+    Confirm(DevicePassword),
+    Cancel,
+    Remove(String),
+}
+
 /// Password typed by the user for one call. Wiped on drop; Debug never prints it.
 // The inner value is read only by the SDK adapter.
 #[cfg_attr(not(feature = "sdk"), allow(dead_code))]
@@ -326,6 +339,12 @@ pub enum VerificationCommand {
     /// Drops the pending reset; also ends a `ConfirmIdentityReset` that is waiting for the OAuth approval.
     #[cfg(feature = "sdk")]
     CancelIdentityReset { account_id: AccountId },
+    /// Settings → Email. The answer is always an `Email` event with the whole view.
+    #[cfg(feature = "sdk")]
+    Email {
+        account_id: AccountId,
+        command: EmailCommand,
+    },
     /// Sign out other devices in one request (UIA password). On success a fresh `Devices` event follows.
     DeleteDevice {
         account_id: AccountId,
@@ -421,6 +440,17 @@ pub enum VerificationEvent {
     },
     PasswordChanged {
         account_id: AccountId,
+    },
+    /// Whether the server lets this account manage its email addresses (the settings row is hidden otherwise).
+    #[cfg(feature = "sdk")]
+    EmailAvailable {
+        account_id: AccountId,
+        available: bool,
+    },
+    #[cfg(feature = "sdk")]
+    Email {
+        account_id: AccountId,
+        view: crate::email_account::EmailView,
     },
     PasswordChangeFailed {
         account_id: AccountId,

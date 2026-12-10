@@ -984,3 +984,15 @@ room_access	Invite only	Solo su invito
 	Fullscreen	Schermo intero
 	Mute	Disattiva audio
 	Unmute	Attiva audio
+	Email	Email
+	Add email	Aggiungi email
+	Email address	Indirizzo email
+	Waiting for confirmation	In attesa di conferma
+	I confirmed	Ho confermato
+	Send again	Invia di nuovo
+	Remove this address?	Rimuovere questo indirizzo?
+	This address is already in use	Questo indirizzo è già in uso
+	The server does not accept this address	Il server non accetta questo indirizzo
+	The server cannot send email	Il server non può inviare email
+	Not confirmed yet: open the link in the email	Non ancora confermato: apri il link nell'email
+	Enter a valid email address	Inserisci un indirizzo email valido

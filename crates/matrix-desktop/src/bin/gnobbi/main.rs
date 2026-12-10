@@ -16,6 +16,7 @@ mod about;
 mod frame_times;
 mod layout_boxes;
 mod password;
+mod email;
 mod chat_window;
 mod accounts;
 mod animation;
@@ -187,6 +188,7 @@ struct App {
     password_fields: password::Fields,
     /// A change was handed to the engine and the dialog has not failed: when it closes, the change went through.
     password_sent: bool,
+    email_fields: email::Fields,
     account_form: accounts::Form,
     poll_form: poll::Form,
     confirm: Option<&'static str>,
@@ -287,7 +289,7 @@ impl App {
             }
         }
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
@@ -353,13 +355,14 @@ impl App {
     }
 
     fn reset_account_ui(&mut self) {
-        (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.poll_form, self.confirm) = Default::default();
+        (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.email_fields, self.poll_form, self.confirm) = Default::default();
         self.rail.settings = false;
         self.rail.accounts = false;
         self.rail.devices = false;
         self.rail.customize = false;
         self.rail.about = false;
         self.rail.password = false;
+        self.rail.email = false;
         self.rail_account = None;
     }
 
@@ -449,6 +452,32 @@ impl App {
             self.rail.set_settings(true);
         } else if out.closed {
             self.rail.about = false;
+        }
+    }
+
+    /// «Email» over the settings; «‹» returns to the settings. The list is asked once when the page opens, a pending address is dropped when it closes.
+    fn email_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
+        use matrix_engine::verification::EmailCommand;
+        let shown = self.rail.email;
+        let mut verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
+        let (view, busy) = verification.as_ref().map(|v| (v.email().view.clone(), v.email().busy)).unwrap_or_default();
+        if shown && !self.email_fields.asked && let Some(v) = verification.as_mut() {
+            self.email_fields.asked = v.email_command(EmailCommand::Refresh);
+        }
+        let out = email::show(ctx, self.rail.panel, shown, &mut self.email_fields, &view, busy, t);
+        if let (Some(command), Some(v)) = (out.command, verification.as_mut()) {
+            v.email_command(command);
+        }
+        if out.back {
+            self.rail.set_settings(true);
+        } else if out.closed {
+            self.rail.email = false;
+        }
+        if !self.rail.email && self.email_fields.asked {
+            if view.pending.is_some() && let Some(v) = verification.as_mut() {
+                v.email_command(EmailCommand::Cancel);
+            }
+            self.email_fields.wipe();
         }
     }
 
@@ -580,12 +609,13 @@ impl App {
                 let p = self.parked.remove(0);
                 self.session = Some(p.session);
                 (self.root, self.recorded) = (p.root, p.recorded);
-                (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.poll_form, self.confirm) = Default::default();
+                (self.new_form, self.device_fields, self.password_fields, self.password_sent, self.email_fields, self.poll_form, self.confirm) = Default::default();
                 self.rail.settings = false;
                 self.rail.devices = false;
                 self.rail.customize = false;
                 self.rail.about = false;
                 self.rail.password = false;
+                self.rail.email = false;
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -941,7 +971,7 @@ impl eframe::App for App {
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && session.edit.is_none()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
-                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password) = (false, false, false, false, false, false, false); }
+                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false); }
                     else if session.quick_open { session.quick_open = false; }
                     else if let Some(a) = session.admin.as_mut().filter(|a| !a.busy && (a.dialog.is_some() || a.inviting)) { (a.dialog, a.inviting, a.failed) = (None, false, false); }
                     else if session.space_view.is_some() { session.space_view = None; }
@@ -955,7 +985,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -1886,7 +1916,7 @@ impl App {
         if let Some(session) = &mut self.session {
             if std::mem::take(&mut self.rail.feedback) {
                 session.send_feedback();
-                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password) = (false, false, false, false, false, false, false);
+                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false);
             }
             rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, self.dirs.as_ref(), t);
             let mut under = (both || list_dx != 0.).then(|| mobile::nav_layer(ui, list_dx));
@@ -2624,10 +2654,11 @@ impl App {
             }
         }
         self.sign_out_step(ui.ctx());
-        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
+        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available()), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
         self.about_page(ui.ctx(), t);
         self.password_page(ui.ctx(), t);
+        self.email_page(ui.ctx(), t);
         if let Some(new) = new {
             if new.icon != self.prefs.icon
                 && let Some(icon) = app_icon(new.icon)

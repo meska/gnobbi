@@ -144,12 +144,12 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 }
 
 /// Draws the drawer beside the rail; returns the new preferences when something was changed (already saved).
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity) = (false, false, false, false, false, false);
+    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity, mut email) = (false, false, false, false, false, false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.email);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -158,6 +158,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     section(ui, tr("Account and security"), t);
                     accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
+                    email = email_row && nav_row(ui, tr("Email"), crate::icons::Icon::PaperPlaneRight, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
                     reset_identity = nav_row(ui, tr("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
                     section(ui, tr("Chat"), t);
@@ -253,6 +254,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if about {
         rail.set_about(true);
+    }
+    if email {
+        rail.set_email(true);
     }
     if !changed {
         return None;

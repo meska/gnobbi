@@ -86,6 +86,8 @@ pub mod verification;
 #[cfg(feature = "sdk")]
 pub mod email_capabilities;
 #[cfg(feature = "sdk")]
+pub mod email_account;
+#[cfg(feature = "sdk")]
 mod warm;
 
 /// A server-backed room-list projection; never log remote names or identities.

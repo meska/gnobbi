@@ -547,6 +547,8 @@ pub(crate) async fn run_service(
     let mut shown_complete = None;
     let mut shown_disabled: Option<bool> = None;
     let mut profile_ticks = tokio::time::interval(PROFILE_REFRESH);
+    let mut email = crate::email_account::EmailFlow::default();
+    let mut email_known = false;
     loop {
         let result = tokio::select! {
             command = async { match backlog.pop_front() { Some(command) => Some(command), None => commands.recv().await } } => {
@@ -748,6 +750,25 @@ pub(crate) async fn run_service(
                         }
                         Ok(())
                     }
+                    VerificationCommand::Email { account_id: requested, command } if requested == account_id => {
+                        use crate::verification::EmailCommand::*;
+                        if let Some(api) = session.email_api() {
+                            match command {
+                                Refresh => email.refresh(&api).await,
+                                Add(address) => email.add(&api, &address).await,
+                                Resend => email.resend(&api).await,
+                                Confirm(password) => email.confirm(&api, &password.0).await,
+                                Cancel => email.cancel(),
+                                Remove(address) => email.remove(&api, &address).await,
+                            }
+                        }
+                        let view = email.view();
+                        // M_UNRECOGNIZED on a real call: this server has no email support, the row goes away.
+                        if view.error == Some(crate::email_account::EmailError::Unsupported)
+                            && events.send(VerificationEvent::EmailAvailable { account_id, available: false }).await.is_err() { break; }
+                        if events.send(VerificationEvent::Email { account_id, view }).await.is_err() { break; }
+                        Ok(())
+                    }
                     VerificationCommand::DeleteDevice { account_id: requested, device_ids, password } if requested == account_id => {
                         match session.delete_devices(&device_ids, password).await {
                             Ok(()) => {
@@ -777,6 +798,11 @@ pub(crate) async fn run_service(
                 {
                     shown_disabled = Some(disabled);
                     if events.send(VerificationEvent::RecoveryDisabled { account_id, disabled }).await.is_err() { break; }
+                }
+                if !email_known {
+                    email_known = true;
+                    let available = session.email_capabilities().await.can_manage_3pid;
+                    if events.send(VerificationEvent::EmailAvailable { account_id, available }).await.is_err() { break; }
                 }
                 let complete = crate::recovery::keys_recovered(&client).await;
                 if shown_complete != Some(complete) {

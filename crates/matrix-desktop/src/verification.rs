@@ -197,6 +197,37 @@ pub struct PasswordChange {
     pub error: Option<&'static str>,
 }
 
+/// Settings → Email as the engine last reported it; `busy` from the command sent until its answer.
+pub struct EmailPage {
+    pub view: matrix_engine::email_account::EmailView,
+    pub busy: bool,
+    /// Engine's word on whether the server manages email addresses; unknown = shown (the first real call decides).
+    available: bool,
+}
+
+impl Default for EmailPage {
+    fn default() -> Self {
+        Self { view: Default::default(), busy: false, available: true }
+    }
+}
+
+/// The one line for a failed step.
+pub fn email_error_line(error: matrix_engine::email_account::EmailError) -> &'static str {
+    use matrix_engine::email_account::EmailError::*;
+    match error {
+        InUse => t("This address is already in use"),
+        Denied => t("The server does not accept this address"),
+        NotConfigured => t("The server cannot send email"),
+        NotConfirmed => t("Not confirmed yet: open the link in the email"),
+        WrongPassword => t("Incorrect password"),
+        RateLimited => t("Too many attempts: try again in a moment."),
+        Invalid => t("Enter a valid email address"),
+        NoConnection => t("No connection"),
+        Unsupported => t("Not available with this account"),
+        Failed => t("Failed. Try again."),
+    }
+}
+
 pub struct DeviceVerification {
     popup: bool,
     /// «Annullare la verifica?» asked inside the popup while comparing.
@@ -209,6 +240,7 @@ pub struct DeviceVerification {
     closed_flow: Option<matrix_engine::verification::VerificationTarget>,
     delete: Option<DeleteDialog>,
     password: Option<PasswordChange>,
+    email: EmailPage,
     rename: Option<RenameDialog>,
     pub(crate) account: AccountId,
     snapshot: Option<VerificationSnapshot>,
@@ -290,6 +322,7 @@ impl DeviceVerification {
             closed_flow: None,
             delete: None,
             password: None,
+            email: EmailPage::default(),
             rename: None,
             account,
             snapshot: None,
@@ -468,6 +501,21 @@ impl DeviceVerification {
             return false;
         }
         self.pending = Some(VerificationCommand::SaveProfile { account_id: self.account, name, avatar });
+        true
+    }
+    pub fn email(&self) -> &EmailPage {
+        &self.email
+    }
+    pub fn email_available(&self) -> bool {
+        self.email.available
+    }
+    /// Queues one step of the Email page; false while another command waits or one is in flight.
+    pub fn email_command(&mut self, command: matrix_engine::verification::EmailCommand) -> bool {
+        if self.pending.is_some() || self.email.busy {
+            return false;
+        }
+        self.email.busy = true;
+        self.pending = Some(VerificationCommand::Email { account_id: self.account, command });
         true
     }
     pub fn password_change(&self) -> Option<&PasswordChange> {
@@ -789,6 +837,8 @@ impl DeviceVerification {
                 }
             }
             VerificationEvent::PasswordChanged { account_id } if account_id == self.account => self.password = None,
+            VerificationEvent::EmailAvailable { account_id, available } if account_id == self.account => self.email.available = available,
+            VerificationEvent::Email { account_id, view } if account_id == self.account => (self.email.view, self.email.busy) = (view, false),
             VerificationEvent::PasswordChangeFailed { account_id, error } if account_id == self.account => {
                 use matrix_engine::verification::PasswordChangeError::*;
                 if let Some(d) = self.password.as_mut() {
@@ -1150,6 +1200,22 @@ fn is_final(state: VerificationState) -> bool {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn email_commands_wait_for_their_answer_and_the_server_can_hide_the_page() {
+        use matrix_engine::{email_account::{EmailError, EmailView}, verification::EmailCommand};
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        assert!(v.email_available());
+        assert!(v.email_command(EmailCommand::Refresh));
+        assert!(!v.email_command(EmailCommand::Resend), "one at a time");
+        let view = EmailView { emails: vec!["a@x.test".into()], pending: None, error: Some(EmailError::InUse) };
+        v.apply(VerificationEvent::Email { account_id: a, view: view.clone() });
+        assert_eq!((v.email().view.clone(), v.email().busy), (view, false));
+        assert_eq!(email_error_line(EmailError::InUse), "This address is already in use");
+        v.apply(VerificationEvent::EmailAvailable { account_id: a, available: false });
+        assert!(!v.email_available());
+    }
 
     #[test]
     fn password_change_validates_locally_and_maps_errors() {
