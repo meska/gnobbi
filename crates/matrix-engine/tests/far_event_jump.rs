@@ -18,9 +18,7 @@ use matrix_engine::{
             },
             assign,
             events::{
-                reaction::ReactionEventContent,
-                relation::Annotation,
-                room::message::{ReplacementMetadata, RoomMessageEventContent},
+                room::message::RoomMessageEventContent,
             },
             serde::Raw,
         },

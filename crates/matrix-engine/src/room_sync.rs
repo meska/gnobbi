@@ -3223,6 +3223,14 @@ pub(crate) async fn fetch_history(
 /// How long one jump request may keep paging for its event (its own deadline: the 15 s of a plain page is for one page).
 const JUMP_FILL: Duration = Duration::from_secs(45);
 
+/// Most rows one jump keeps loaded (as before: 40 pages of 25); past it the target is "not available".
+const JUMP_MAX_ROWS: usize = 1_000;
+
+/// Whether a jump still pages back: time and loaded rows both bound it.
+fn jump_continues(elapsed: Duration, rows: usize) -> bool {
+    elapsed < JUMP_FILL && rows < JUMP_MAX_ROWS
+}
+
 /// `fetch_history` that, given `until`, goes back to that event in this one request.
 pub(crate) async fn fetch_history_to(
     client: &matrix_sdk::Client,
@@ -3519,7 +3527,7 @@ async fn load_history(
         // A jump: keep paging back, inside this request, until the event is among the rows older than the anchor.
         let goal = |rows: &[crate::history::HistoryEvent], shown: usize| until.as_ref().and_then(|u| rows[..shown].iter().position(|e| e.event_id == *u));
         let started = std::time::Instant::now();
-        while until.is_some() && goal(&now.rows, shown).is_none() && !now.at_start && started.elapsed() < JUMP_FILL && !tag.is_cancelled() {
+        while until.is_some() && goal(&now.rows, shown).is_none() && !now.at_start && jump_continues(started.elapsed(), now.rows.len()) && !tag.is_cancelled() {
             let step;
             (now, step) = fill(&room, &timeline, now.rows.len() + 4 * PAGE, None).await;
             step?;

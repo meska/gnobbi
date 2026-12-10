@@ -58,6 +58,8 @@ impl Merged {
             Kind::Hidden
         } else if !merged.is_empty() {
             Kind::Hits(if more(MoreHits::Available) { MoreHits::Available } else if more(MoreHits::Loading) { MoreHits::Loading } else if more(MoreHits::Failed) { MoreHits::Failed } else { MoreHits::None })
+        } else if matches!(secs.first(), Some((_, Section::Failed))) {
+            Kind::Failed
         } else if kind_of(|s| matches!(s, Section::Searching)) {
             Kind::Searching
         } else if kind_of(|s| matches!(s, Section::Empty)) {
@@ -349,6 +351,8 @@ mod tests {
         assert!(matches!(Merged::of(&[(Some(a), &none), (Some(b), &idle)], "ciao").section(), Section::Empty));
         let bad = MessageSearchState::Error { term: "ciao".into() };
         assert!(matches!(Merged::of(&[(Some(a), &bad), (Some(b), &bad)], "ciao").section(), Section::Failed));
+        // The shown account failed: another account's "no results" does not hide it.
+        assert!(matches!(Merged::of(&[(Some(a), &bad), (Some(b), &none)], "ciao").section(), Section::Failed));
     }
 
     /// Seven points a character.

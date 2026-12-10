@@ -711,3 +711,10 @@ fn a_local_echo_shows_the_true_text_on_its_own_attachment() {
     let MessageType::Image(img) = with_text(&image, &shown).unwrap() else { panic!("image") };
     assert_eq!((img.caption(), img.filename(), matches!(img.source, matrix_sdk::ruma::events::room::MediaSource::Plain(ref u) if u.as_str() == "mxc://t/own")), (Some("look"), "a.png", true));
 }
+
+#[test]
+fn a_jump_stops_at_the_row_cap_or_the_time_cap() {
+    assert!(jump_continues(Duration::ZERO, JUMP_MAX_ROWS - 1));
+    assert!(!jump_continues(Duration::ZERO, JUMP_MAX_ROWS));
+    assert!(!jump_continues(JUMP_FILL, 0));
+}
