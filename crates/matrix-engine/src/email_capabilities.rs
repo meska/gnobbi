@@ -59,21 +59,28 @@ impl EmailCapabilities {
 impl AccountSession {
     /// Reads the flows once; call again only on a new session.
     pub async fn email_capabilities(&self) -> EmailCapabilities {
-        let Some(client) = self.client.as_ref() else { return EmailCapabilities::UNKNOWN };
-        let password_login = client
-            .matrix_auth()
-            .get_login_types()
-            .await
-            .ok()
-            .map(|r| r.flows.iter().any(|f| matches!(f, LoginType::Password(_))));
-        // An empty register request only opens the UIA: the server answers 401 with its flows, nothing is created.
-        let registration_email = match client.send(register::v3::Request::new()).await {
-            Err(e) => e.as_uiaa_response().is_some_and(|info| {
-                info.flows.iter().any(|f| f.stages.iter().any(|s| s.as_str() == "m.login.email.identity"))
-            }),
-            Ok(_) => false,
-        };
-        let threepid = client.homeserver_capabilities().can_change_thirdparty_ids().await.ok();
-        EmailCapabilities::from_server(password_login, registration_email, threepid)
+        match self.client.as_ref() {
+            Some(client) => read(client).await,
+            None => EmailCapabilities::UNKNOWN,
+        }
     }
+}
+
+/// The three reads on any client (a session-less one too: the login screen asks before signing in).
+pub(crate) async fn read(client: &matrix_sdk::Client) -> EmailCapabilities {
+    let password_login = client
+        .matrix_auth()
+        .get_login_types()
+        .await
+        .ok()
+        .map(|r| r.flows.iter().any(|f| matches!(f, LoginType::Password(_))));
+    // An empty register request only opens the UIA: the server answers 401 with its flows, nothing is created.
+    let registration_email = match client.send(register::v3::Request::new()).await {
+        Err(e) => e.as_uiaa_response().is_some_and(|info| {
+            info.flows.iter().any(|f| f.stages.iter().any(|s| s.as_str() == "m.login.email.identity"))
+        }),
+        Ok(_) => false,
+    };
+    let threepid = client.homeserver_capabilities().can_change_thirdparty_ids().await.ok();
+    EmailCapabilities::from_server(password_login, registration_email, threepid)
 }

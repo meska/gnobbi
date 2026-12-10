@@ -181,7 +181,7 @@ impl SignInError {
 pub const DEFAULT_SERVER: &str = "gnobbi.chat";
 
 /// Trims, collapses repeated `https://`, drops trailing slashes; lowercases a bare name.
-fn normalize_homeserver(typed: &str) -> String {
+pub(crate) fn normalize_homeserver(typed: &str) -> String {
     let mut rest = typed.trim();
     let https = |s: &str| s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
     while https(rest) && https(&rest[8..]) {

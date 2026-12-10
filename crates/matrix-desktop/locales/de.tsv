@@ -807,3 +807,13 @@ room_access	Invite only	Nur auf Einladung
 	The server cannot send email	Der Server kann keine E-Mails senden
 	Not confirmed yet: open the link in the email	Noch nicht bestätigt: Link in der E-Mail öffnen
 	Enter a valid email address	Gültige E-Mail-Adresse eingeben
+	Forgot password?	Passwort vergessen?
+	Send link	Link senden
+	I opened the link	Ich habe den Link geöffnet
+	Reset password	Passwort zurücksetzen
+	Password changed: all devices were signed out. Sign in again.	Passwort geändert: alle Geräte wurden abgemeldet. Melde dich erneut an.
+	Enter a new password	Gib ein neues Passwort ein
+	No account uses this email address	Kein Konto verwendet diese E-Mail-Adresse
+	The server does not accept this email address	Der Server akzeptiert diese E-Mail-Adresse nicht
+	This server cannot reset passwords by email	Dieser Server kann Passwörter nicht per E-Mail zurücksetzen
+	The link has not been opened yet	Der Link wurde noch nicht geöffnet

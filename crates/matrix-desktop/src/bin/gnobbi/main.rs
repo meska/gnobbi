@@ -17,6 +17,7 @@ mod frame_times;
 mod layout_boxes;
 mod password;
 mod email;
+mod forgot;
 mod chat_window;
 mod accounts;
 mod animation;
@@ -3087,9 +3088,17 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
         }
         ui.add_space(m.gap * 1.5);
     };
+    if mode == SignInMode::Password && forgot::is_open(ui.ctx()) {
+        forgot::page(ui, t);
+        return false;
+    }
     if let Some(p) = prompt {
         match (p.mode, s.form.vault) {
             (SignInMode::Password, vault) => {
+                if let Some(line) = forgot::done_line(ui.ctx()) {
+                    ui.label(RichText::new(line).color(rgb(t.text)));
+                    ui.add_space(m.gap * 1.5);
+                }
                 // The server of a full ID fills the Server field (the engine resolves its .well-known at sign-in) until the user types there.
                 let (auto_id, focus_id) = (egui::Id::NULL.with("signin_auto_server"), egui::Id::NULL.with("signin_focused"));
                 let last = ui.data(|d| d.get_temp::<String>(auto_id)).unwrap_or_default();
@@ -3105,6 +3114,7 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
                 field(ui, &mut s.user, user_label, false, egui::IMEPurpose::Username, "", Some(server_label), user_error);
                 field(ui, &mut s.homeserver, server_label, false, egui::IMEPurpose::Url, i18n::t("example.org"), Some(password_label), server_error);
                 field(ui, &mut s.password, password_label, true, egui::IMEPurpose::LoginPassword, "", (!vault).then_some(i18n::t("Local passphrase")), password_error);
+                forgot::link(ui, &s.homeserver, t);
                 if !vault {
                     field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password, "", None, None);
                 }
@@ -3138,6 +3148,7 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
     } else if ready && (r.clicked() || enter) {
         #[cfg(target_os = "android")]
         autofill::submit(&s.user, &s.password);
+        forgot::clear_done(ui.ctx());
         s.submit();
     }
     #[cfg(target_os = "android")]

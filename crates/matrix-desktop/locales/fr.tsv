@@ -722,3 +722,13 @@ room_access	Invite only	Sur invitation uniquement
 	The server cannot send email	Le serveur ne peut pas envoyer d'e-mail
 	Not confirmed yet: open the link in the email	Pas encore confirmé : ouvrez le lien de l'e-mail
 	Enter a valid email address	Saisissez une adresse e-mail valide
+	Forgot password?	Mot de passe oublié ?
+	Send link	Envoyer le lien
+	I opened the link	J'ai ouvert le lien
+	Reset password	Réinitialiser le mot de passe
+	Password changed: all devices were signed out. Sign in again.	Mot de passe modifié : tous les appareils ont été déconnectés. Reconnecte-toi.
+	Enter a new password	Saisis un nouveau mot de passe
+	No account uses this email address	Aucun compte n'utilise cette adresse e-mail
+	The server does not accept this email address	Le serveur n'accepte pas cette adresse e-mail
+	This server cannot reset passwords by email	Ce serveur ne peut pas réinitialiser les mots de passe par e-mail
+	The link has not been opened yet	Le lien n'a pas encore été ouvert

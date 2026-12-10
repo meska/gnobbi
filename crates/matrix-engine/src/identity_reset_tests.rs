@@ -1,4 +1,4 @@
-use crate::identity_reset::{ResetAuth, ResetError, ResetStart};
+use crate::identity_reset::{ResetAuth, ResetError as IdentityResetError, ResetStart};
 
 async fn ir_start(session: &AccountSession) -> ((String, String), Box<crate::identity_reset::IdentityReset>) {
     let client = session.client.as_ref().unwrap();
@@ -36,7 +36,7 @@ fn disposable_identity_reset_abandoned_or_wrong_password_keeps_the_old_identity(
         let client = session.client.as_ref().unwrap().clone();
         let (before, reset) = ir_start(&session).await;
         let wrong = reset.confirm(Some(crate::verification::DevicePassword::new("not-the-password".into()))).await;
-        assert!(matches!(wrong, Err(ResetError::WrongPassword)));
+        assert!(matches!(wrong, Err(IdentityResetError::WrongPassword)));
         reset.abandon().await;
         assert!(ir_state(&client).await == before, "same private and public master as before the start");
         assert!(ir_complete(&client).await);
@@ -189,7 +189,7 @@ fn disposable_identity_reset_qa_wrong_password_keeps_everything_then_the_right_o
         for _ in 0..2 {
             let wrong = reset.confirm(Some(crate::verification::DevicePassword::new("not-the-password".into()))).await;
             println!("QA wrong password -> {:?}; server unchanged={}", wrong.as_ref().err(), qa_server_view(&config, &client).await == before);
-            assert!(matches!(wrong, Err(ResetError::WrongPassword)));
+            assert!(matches!(wrong, Err(IdentityResetError::WrongPassword)));
             assert!(qa_server_view(&config, &client).await == before, "nothing changed on the server");
         }
         reset.confirm(Some(qa_password(&config, "alice"))).await.expect("the right password after two wrong ones");
@@ -238,7 +238,7 @@ fn disposable_identity_reset_qa_network_cut_keeps_the_identity_on_both_sides() {
         cut.send(true).unwrap();
         let result = reset.confirm(Some(qa_password(&config, "alice"))).await;
         println!("QA network cut during confirm -> {:?}", result.as_ref().err());
-        assert!(matches!(result, Err(ResetError::Transport | ResetError::Deadline)), "an error the UI can show: {:?}", result.as_ref().err());
+        assert!(matches!(result, Err(IdentityResetError::Transport | IdentityResetError::Deadline)), "an error the UI can show: {:?}", result.as_ref().err());
         // The relay is dead: the server is asked directly with the same token.
         assert!(qa_server_view(&config, &client).await == server_before, "server: same identity and backup");
         let secrets = serde_json::to_string(&client.encryption().export_secrets_bundle().await.unwrap().cross_signing).unwrap();
@@ -260,7 +260,7 @@ fn disposable_identity_reset_qa_network_down_before_the_start_is_an_error_not_a_
         cut.send(true).unwrap();
         let started = alice.start_identity_reset().await;
         println!("QA network down before start -> {:?}", started.as_ref().err());
-        assert!(matches!(started, Err(ResetError::Transport | ResetError::Deadline)));
+        assert!(matches!(started, Err(IdentityResetError::Transport | IdentityResetError::Deadline)));
         assert!(qa_server_view(&config, &client).await == before);
     });
 }
