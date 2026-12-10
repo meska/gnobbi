@@ -549,6 +549,8 @@ pub(crate) async fn run_service(
     let mut profile_ticks = tokio::time::interval(PROFILE_REFRESH);
     let mut email = crate::email_account::EmailFlow::default();
     let mut email_known = false;
+    let mut email_push = crate::email_push::EmailPushFlow::default();
+    let mut email_push_known = false;
     loop {
         let result = tokio::select! {
             command = async { match backlog.pop_front() { Some(command) => Some(command), None => commands.recv().await } } => {
@@ -769,6 +771,16 @@ pub(crate) async fn run_service(
                         if events.send(VerificationEvent::Email { account_id, view }).await.is_err() { break; }
                         Ok(())
                     }
+                    VerificationCommand::EmailPush { account_id: requested, command } if requested == account_id => {
+                        if let Some(api) = session.email_push_api() {
+                            match command {
+                                crate::email_push::EmailPushCommand::Refresh => email_push.refresh(&api, session.email_capabilities().await.can_email_pusher_page()).await,
+                                crate::email_push::EmailPushCommand::Set(address, on) => email_push.set(&api, &address, on).await,
+                            }
+                        }
+                        if events.send(VerificationEvent::EmailPush { account_id, view: email_push.view() }).await.is_err() { break; }
+                        Ok(())
+                    }
                     VerificationCommand::DeleteDevice { account_id: requested, device_ids, password } if requested == account_id => {
                         match session.delete_devices(&device_ids, password).await {
                             Ok(()) => {
@@ -803,6 +815,13 @@ pub(crate) async fn run_service(
                     email_known = true;
                     let available = session.email_capabilities().await.can_manage_3pid;
                     if events.send(VerificationEvent::EmailAvailable { account_id, available }).await.is_err() { break; }
+                }
+                if !email_push_known {
+                    email_push_known = true;
+                    if let Some(api) = session.email_push_api() {
+                        email_push.refresh(&api, session.email_capabilities().await.can_email_pusher_page()).await;
+                        if events.send(VerificationEvent::EmailPush { account_id, view: email_push.view() }).await.is_err() { break; }
+                    }
                 }
                 let complete = crate::recovery::keys_recovered(&client).await;
                 if shown_complete != Some(complete) {

@@ -37,6 +37,11 @@ impl EmailCapabilities {
         }
     }
 
+    /// The email-notification switches need the pusher and the address list.
+    pub fn can_email_pusher_page(&self) -> bool {
+        self.can_email_pusher && self.can_manage_3pid
+    }
+
     /// Mark a feature unsupported when its first real call failed with M_UNRECOGNIZED or M_THREEPID_*.
     /// Returns true when the error was of that kind.
     pub fn learn(&mut self, feature: EmailFeature, error: &matrix_sdk::Error) -> bool {

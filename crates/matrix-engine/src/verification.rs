@@ -345,6 +345,12 @@ pub enum VerificationCommand {
         account_id: AccountId,
         command: EmailCommand,
     },
+    /// Settings → Notifications → email switches. The answer is always an `EmailPush` event with the whole view.
+    #[cfg(feature = "sdk")]
+    EmailPush {
+        account_id: AccountId,
+        command: crate::email_push::EmailPushCommand,
+    },
     /// Sign out other devices in one request (UIA password). On success a fresh `Devices` event follows.
     DeleteDevice {
         account_id: AccountId,
@@ -451,6 +457,11 @@ pub enum VerificationEvent {
     Email {
         account_id: AccountId,
         view: crate::email_account::EmailView,
+    },
+    #[cfg(feature = "sdk")]
+    EmailPush {
+        account_id: AccountId,
+        view: crate::email_push::EmailPushView,
     },
     PasswordChangeFailed {
         account_id: AccountId,

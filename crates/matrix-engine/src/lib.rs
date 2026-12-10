@@ -88,6 +88,7 @@ pub mod email_capabilities;
 #[cfg(feature = "sdk")]
 pub mod email_account;
 pub mod password_reset;
+pub mod email_push;
 #[cfg(feature = "sdk")]
 mod warm;
 
