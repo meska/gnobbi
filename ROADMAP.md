@@ -22,6 +22,15 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Change password from Settings.
+- Explore rooms loads the next page by itself near the end of the list.
+- Message menu redesigned as one block beside the lifted bubble; it closes when the window shrinks under it.
+- Pictures show only as pictures, including files with a picture type; Save is in the message menu on pictures.
+- Developer mode: show event IDs and copy a message's JSON source.
+- Account card: Save and Restore buttons; an unsaved draft is dropped when the account changes.
+- Media viewer: a flick steps between items on touch, a pinch never steps or closes.
+- Android: «Photo or video» uses the system photo picker; the photo and video permissions are gone.
+- Windows: app icon with transparent corners.
 - Pinned messages: a bar above the chat, jump to the message, a list, and Pin / Unpin in the message menu.
 - Links to rooms and messages (matrix.to and matrix:) open in whichever account holds the room, and jump to the linked message.
 - Explore rooms opens on your home server's directory and can join through the room's own servers.
@@ -70,4 +79,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-07
+Last updated: 2026-12-10
