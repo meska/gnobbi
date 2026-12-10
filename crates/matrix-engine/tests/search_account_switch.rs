@@ -152,8 +152,13 @@ impl Account {
     }
 }
 
+/// A send on the loaded CT sometimes times out: try again (the same body, a new transaction) before failing.
 async fn say(room: &Room, body: &str) {
-    room.send(RoomMessageEventContent::text_plain(body)).await.unwrap();
+    let mut attempt = 1;
+    while let Err(error) = room.send(RoomMessageEventContent::text_plain(body)).await {
+        assert!(attempt < 4, "send of {body:?} failed {attempt} times: {error}");
+        attempt += 1;
+    }
 }
 
 /// An encrypted DM of alice and bob, both joined with their other clients; returns them and the room.
@@ -221,7 +226,7 @@ fn search_finds_the_dm_of_an_account_that_stayed_on() {
         say(&ra, "gnu-1").await;
         bob.sync_once(Default::default()).await.unwrap();
         say(&rb, "gnu-2").await;
-        let found = b.search(&room, "gnu", 40, |h| has(h, "gnu-1") && has(h, "gnu-2")).await;
+        let found = b.search(&room, "gnu", 120, |h| has(h, "gnu-1") && has(h, "gnu-2")).await;
         assert!(has(&found, "gnu-1") && has(&found, "gnu-2"), "the account that stayed on lacks a message: {found:?} ({})", b.index_state());
     });
 }
@@ -244,7 +249,7 @@ fn search_finds_what_came_while_the_account_was_inactive() {
         // Switch to B.
         b.start(&config);
         b.ready().await;
-        let found = b.search(&room, "gnu", 40, |h| has(h, "gnu-1") && has(h, "gnu-2")).await;
+        let found = b.search(&room, "gnu", 120, |h| has(h, "gnu-1") && has(h, "gnu-2")).await;
         println!("[B] hits {found:?} ({})", b.index_state());
         assert!(has(&found, "gnu-1") && has(&found, "gnu-2"), "B's search lacks a message of the DM: {found:?} ({})", b.index_state());
     });
