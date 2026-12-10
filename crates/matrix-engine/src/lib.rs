@@ -84,6 +84,8 @@ pub mod timeline_mirror;
 pub mod user_search;
 pub mod verification;
 #[cfg(feature = "sdk")]
+pub mod email_capabilities;
+#[cfg(feature = "sdk")]
 mod warm;
 
 /// A server-backed room-list projection; never log remote names or identities.
