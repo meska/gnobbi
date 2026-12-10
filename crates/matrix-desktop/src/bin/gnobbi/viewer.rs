@@ -196,6 +196,15 @@ impl Viewer {
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
                 if let Some(tex) = self.original.clone().or_else(|| thumbnail.cloned()) {
                     self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
+                } else if self.video && !self.opening && !self.failed {
+                    // No picture to wait for: the play disc, and a tap on it opens the video like the «Open» button.
+                    let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
+                    ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
+                    crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
+                    if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
+                        self.opening = true;
+                        action = Action::Open;
+                    }
                 } else if !self.failed {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
@@ -433,6 +442,23 @@ mod tests {
                 out.textures_delta.clear();
             }
             assert_eq!(closed, expect);
+        }
+    }
+
+    #[test]
+    fn video_without_thumbnail_shows_play_not_spinner_and_a_tap_opens_it() {
+        let ctx = crate::icons::test_context();
+        for width in [1280., 436.] {
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.));
+            let mut v = Viewer::new(EventId::new("$v"), true, "clip.mp4".into());
+            let idle = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+            let mut opened = false;
+            for raw in std::iter::once(idle.clone()).chain(std::iter::once(idle)).chain(click_frames(window, window.center())) {
+                let mut out = ctx.run_ui(raw, |ui| opened |= matches!(v.show(ui.ctx(), None, &[], None), Action::Open));
+                out.textures_delta.clear();
+            }
+            assert!(opened, "tap on the play disc opens at {width}");
+            assert!(v.opening, "spinner only while opening, at {width}");
         }
     }
 
