@@ -278,6 +278,13 @@ fn app_sends_image_file_and_voice_note_plain_and_encrypted() {
                 .await
                 .unwrap();
             assert_eq!(bytes, image, "B downloads (and decrypts) the exact image A sent");
+            // RED video-bubble defect 4: the size of a sent video goes out in `info`, so the receiver's auto-download policy can decide
+            // (a missing size only passes «Always» and leaves a download button). The SDK drops it for AttachmentInfo::File.
+            let clip = vec![0u8; 3_400_266];
+            send_as(&a, &room_a, "", "clip.mp4", &clip, Default::default()).await;
+            let video = wait_message(&events, alice.as_str(), "m.video").await["content"].clone();
+            assert_eq!(video["info"]["size"], clip.len(), "declared size of the video: {video}");
+            assert_eq!(video.get("file").is_some(), encrypted);
             println!("[send] encrypted={encrypted}: B received image+caption, file and voice note");
         }
         service_a.stop().await;
