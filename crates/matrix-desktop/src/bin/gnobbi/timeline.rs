@@ -1013,6 +1013,16 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
+                    // A video held back (or coming) has its download pill: the Save disc would be a second icon, and a tap fetches instead of opening an empty viewer.
+                    let running = acts.transfer.as_ref().is_some_and(|(t, ..)| t == id);
+                    let pill_on = video && (running || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some()));
+                    let open = |acts: &mut Acts| {
+                        if !pill_on {
+                            acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
+                        } else if !running {
+                            acts.fetch = matrix_desktop::auto_download::Kind::of(media.kind).map(|k| (id.clone(), k));
+                        }
+                    };
                     let mut save_below = false;
                     let mut disc_hit = None;
                     if !album.is_empty() {
@@ -1029,18 +1039,22 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if video { crate::media_cards::video_badge(ui, picture.rect, e); }
                                 let rect = picture.rect;
                                 if crate::metrics::clickable(picture).clicked() && matches!(media.kind, MediaKind::Image | MediaKind::Video) {
-                                    acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t("image").into())));
+                                    open(acts);
                                 }
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
                                 Some(rect)
                             }
-                            None if (media.dims.is_some() || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
+                            None if (media.dims.is_some() || video || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
                                 let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, side), t);
-                                ui.painter().text(tile.rect.center(), egui::Align2::CENTER_CENTER, media.translated(|k| i18n::t(k).to_owned()), egui::FontId::proportional(12.), rgb(t.secondary));
                                 let rect = tile.rect;
+                                if video {
+                                    crate::media_cards::video_badge(ui, rect, e);
+                                } else {
+                                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, media.translated(|k| i18n::t(k).to_owned()), egui::FontId::proportional(12.), rgb(t.secondary));
+                                }
                                 if crate::metrics::clickable(tile).clicked() {
-                                    acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
+                                    open(acts);
                                 }
                                 crate::media_cards::tile_pill(ui, rect, e, acts);
                                 Some(rect)
@@ -1061,7 +1075,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 None
                             }
                         };
-                        if let Some(rect) = media_rect.filter(|_| can_save) {
+                        if let Some(rect) = media_rect.filter(|_| can_save && !pill_on) {
                             let inset = 8. + SAVE_DISC / 2.;
                             let c = rect.right_bottom() - Vec2::new(inset, inset + lift);
                             // With pills over a picture shorter than the finger's target, the target shrinks to the picture instead of sending the disc below the pills.

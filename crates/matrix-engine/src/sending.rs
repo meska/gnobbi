@@ -789,7 +789,7 @@ async fn prepare_and_queue(
     uploads: Option<&Uploads>,
 ) -> Result<EventId, SendError> {
     use matrix_sdk::{
-        attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
+        attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo},
     };
     use matrix_sdk_ui::timeline::AttachmentConfig;
     let transaction: matrix_sdk::ruma::OwnedTransactionId = request.transaction_id.as_str().into();
@@ -825,6 +825,10 @@ async fn prepare_and_queue(
             size,
             ..Default::default()
         }));
+    } else if mime.type_().as_str() == "video" {
+        // The size lets the receiver's auto-download policy decide; the SDK drops it for AttachmentInfo::File.
+        // shortcut: no duration/size of picture/thumbnail (no video decoder here), the receiver shows the play tile.
+        config.info = Some(AttachmentInfo::Video(BaseVideoInfo { size, ..Default::default() }));
     } else {
         // An image whose header does not parse is still an m.image, whose info is image info.
         config.info = Some(if mime.type_().as_str() == "image" {
