@@ -47,3 +47,10 @@ Drop it when a winit release contains #4592 and an equivalent of the autocorrect
 - `setSelectedTextRange:` (called only by UIKit; the app syncs through `changing_text`, so no loop) now sends `Ime::Preedit` when the selection inside the composition really changed (`ImeDocument::select` returns it). A selection outside the known document can't be mapped and is still ignored. egui-winit: arm for the new event, not yet turned into an egui event. `caretRectForPosition:`/`firstRectForRange:` still return the `set_ime_cursor_area` rectangle.
 - Not verifiable off-device: whether UIKit calls these selectors for the space-bar gesture, and with which coordinate space; Marco's TestFlight run decides.
 Drop it when a winit release exposes the floating cursor.
+
+## Local patch: Wayland set_visible (unmap/remap of the xdg_toplevel) and focus_window
+Files: `src/platform_impl/linux/wayland/window/mod.rs`, `window/state.rs`, `event_loop/mod.rs`. Why: Gnobbi's "close to tray" must hide the window and bring it back; winit has no hidden state on Wayland.
+- `set_visible(false)` attaches a null buffer and commits (the toplevel is unmapped). `set_visible(true)` sets app_id, title and min/max size again, sends a new initial commit, then requests xdg-activation. Redraws are held back until the compositor's configure arrives.
+- `focus_window` is `request_user_attention`: no seat or serial is available, so the compositor can only mark the window urgent, not focus it.
+- Limits: maximized/fullscreen state is not restored after a remap; `unset_maximized` is sent so that wlroots < 0.17 sends the configure. Tried only on sway 1.7 (headless); Hyprland, KDE, GNOME and a real GPU were not tried.
+- Upstream: no PR; propose it only if Marco asks. Drop it when a winit release has a real hidden state on Wayland.
