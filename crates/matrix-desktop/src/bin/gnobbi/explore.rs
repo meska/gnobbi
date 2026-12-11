@@ -518,6 +518,37 @@ mod tests {
     }
 
     #[test]
+    fn icon_edge_cases_duplicates_address_change_and_accounts() {
+        use matrix_desktop::directory_servers::SavedServers;
+        let mut store = SavedServers::default();
+        store.add(7, "x.org");
+        // duplicate typed with other case/spaces: not offered, and saving it again changes nothing
+        let mut e = Explore::new("a.org", Some(7));
+        e.saved = store.for_account(7).to_vec();
+        e.pick = Pick::Other;
+        e.other = "  X.ORG ".into();
+        assert!(!e.can_add(true), "case/space duplicate of a saved server");
+        e.other = "A.ORG".into();
+        assert!(!e.can_add(true), "case duplicate of the home server");
+        e.other = "  X.ORG ".into();
+        assert!(e.add_to_servers(&mut store));
+        assert_eq!(store.for_account(7), ["x.org"], "no duplicate saved");
+        // address changed after the add: a new valid server shows the icon again, the saved one stays selectable
+        let mut e = Explore::new("a.org", Some(7));
+        e.pick = Pick::Other;
+        e.other = "y.org".into();
+        assert!(e.add_to_servers(&mut store));
+        assert_eq!(store.for_account(7), ["x.org", "y.org"]);
+        assert_eq!((e.pick, e.shown()), (Pick::Saved(1), "y.org"), "the new server is selected, after x.org");
+        e.pick = Pick::Other;
+        e.other = "z.org".into();
+        assert!(e.can_add(true), "new address after the add");
+        // another account does not see them
+        let other = Explore::new("a.org", Some(8));
+        assert!(other.extras().is_empty() && store.for_account(8).is_empty());
+    }
+
+    #[test]
     fn opens_on_the_home_server_never_on_other() {
         let e = Explore::new("gnobbi.chat", None);
         assert_eq!(e.shown(), "gnobbi.chat");
