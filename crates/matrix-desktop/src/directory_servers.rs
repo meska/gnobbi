@@ -28,6 +28,13 @@ pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec
     out
 }
 
+/// «Aggiungi ai server» icon next to the «Altro server…» field: the typed name is a valid server
+/// (`typed`), the directory answered it (`answered`, zero rooms included), and it is not yet among
+/// the `listed` menu entries (any case).
+pub fn can_add_icon(typed: Option<&str>, answered: bool, listed: &[String]) -> bool {
+    answered && typed.is_some_and(|t| !listed.iter().any(|s| s.eq_ignore_ascii_case(t)))
+}
+
 /// Added servers by account id, as stored under `directory_servers`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedServers(BTreeMap<u64, Vec<String>>);
@@ -370,6 +377,15 @@ mod tests {
         store.remove_account(1);
         assert!(store.for_account(1).is_empty());
         assert_eq!(store.for_account(2), ["b.org"]);
+    }
+
+    #[test]
+    fn add_icon_needs_a_valid_answered_unlisted_server() {
+        let listed = v(&["a.org", "matrix.org", "z.org"]);
+        assert!(can_add_icon(Some("x.org"), true, &listed));
+        assert!(!can_add_icon(Some("x.org"), false, &listed), "searching or error");
+        assert!(!can_add_icon(None, true, &listed), "invalid name");
+        assert!(!can_add_icon(Some("Z.ORG"), true, &listed), "already saved");
     }
 
     fn picker(saved: &[&str]) -> ServerPicker {

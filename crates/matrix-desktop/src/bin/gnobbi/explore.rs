@@ -13,12 +13,14 @@ fn button_color(t: &DesignTokens, accent_percent: u32) -> egui::Color32 {
     egui::Color32::from_rgb(channel(16), channel(8), channel(0))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Pick {
     /// The account's own server («Il tuo server»).
     #[default]
     Own,
     MatrixOrg,
+    /// The `i`-th of `Explore::extras()`: a server the user added.
+    Saved(usize),
     Other,
 }
 
@@ -29,6 +31,9 @@ pub struct Explore {
     /// The account's own server name: the picker's first value.
     home: String,
     other: String,
+    /// The current account's added servers (`SavedServers`), and the account they belong to.
+    saved: Vec<String>,
+    account: Option<u64>,
     spaces: bool,
     fresh: bool,
     /// Optional text that goes with a request to enter.
@@ -86,8 +91,31 @@ impl Explore {
         std::mem::take(&mut self.reason)
     }
 
-    pub fn new(home: &str) -> Self {
-        Self { fresh: true, home: home.to_owned(), ..Default::default() }
+    pub fn new(home: &str, account: Option<u64>) -> Self {
+        Self { fresh: true, home: home.to_owned(), account, ..Default::default() }
+    }
+
+    /// Added servers that the fixed entries do not already show.
+    fn extras(&self) -> Vec<&String> {
+        self.saved.iter().filter(|s| !s.eq_ignore_ascii_case(&self.home) && !s.eq_ignore_ascii_case("matrix.org")).collect()
+    }
+
+    /// The «Aggiungi ai server» icon: «Altro server…» holds a valid, not yet listed server the directory answered.
+    fn can_add(&self, answered: bool) -> bool {
+        let listed = matrix_desktop::directory_servers::choices(&self.home, &[], &self.saved);
+        self.pick == Pick::Other && self.account.is_some() && matrix_desktop::directory_servers::can_add_icon(self.server().ok().flatten().as_deref(), answered, &listed)
+    }
+
+    /// The icon was used: the typed server joins the account's saved ones and becomes the selected entry.
+    /// True when `store` changed (persist it).
+    fn add_to_servers(&mut self, store: &mut matrix_desktop::directory_servers::SavedServers) -> bool {
+        let (Some(account), Ok(Some(server))) = (self.account, self.server()) else { return false };
+        store.add(account, &server);
+        self.saved = store.for_account(account).to_vec();
+        if let Some(i) = self.extras().iter().position(|s| s.eq_ignore_ascii_case(&server)) {
+            self.pick = Pick::Saved(i);
+        }
+        true
     }
 
     pub fn set_term(&mut self, term: &str) {
@@ -100,6 +128,7 @@ impl Explore {
             Pick::Own if !self.home.is_empty() => &self.home,
             Pick::Own => i18n::t("Your server"),
             Pick::MatrixOrg => "matrix.org",
+            Pick::Saved(i) => self.extras().get(i).map_or("", |s| s.as_str()),
             Pick::Other => i18n::t("Other server…"),
         }
     }
@@ -109,6 +138,7 @@ impl Explore {
         match self.pick {
             Pick::Own => Ok(None),
             Pick::MatrixOrg => Ok(Some("matrix.org".into())),
+            Pick::Saved(i) => Ok(self.extras().get(i).map(|s| (*s).clone())),
             Pick::Other => normalize_server(&self.other).map(Some),
         }
     }
@@ -120,7 +150,9 @@ impl Explore {
 }
 
 /// Server picker and Rooms/Spaces switch: the picker and the field share a row when they fit, the switch moves down as one block, labels are never cut.
-fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) {
+/// True when «Aggiungi ai server» (shown only if `can_add`) was used.
+fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, can_add: bool) -> bool {
+    let mut add = false;
     ui.horizontal_wrapped(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         let font = egui::TextStyle::Button.resolve(ui.style());
@@ -129,10 +161,14 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) {
         let label = e.shown().to_owned();
         // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
         let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
+        let extras: Vec<String> = e.extras().into_iter().cloned().collect();
         let combo = egui::ComboBox::from_id_salt("explore-server").width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
             let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
             ui.selectable_value(&mut e.pick, Pick::Own, own);
             ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+            for (i, name) in extras.iter().enumerate() {
+                ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
+            }
             ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
         });
         crate::metrics::clickable(combo.response);
@@ -143,6 +179,9 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) {
             }
             let width = if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x { ui.available_size_before_wrap().x } else { FIELD };
             ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+            if can_add {
+                add = crate::icons::button(ui, crate::icons::Icon::Plus, false, i18n::t("Add to servers")).on_hover_text(i18n::t("Add to servers")).clicked();
+            }
         }
         let button_w = |ui: &egui::Ui, s: &str| (text_w(ui, s) + 2. * sp.button_padding.x).max(sp.interact_size.x);
         if ui.available_size_before_wrap().x < button_w(ui, i18n::t("Rooms")) + button_w(ui, i18n::t("Spaces")) + sp.item_spacing.x {
@@ -155,10 +194,15 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) {
         ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms"));
         ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
     });
+    add
 }
 
-pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
+pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option<&matrix_desktop::AppDirs>) {
+    use matrix_desktop::directory_servers::SavedServers;
     let Some(mut e) = s.explore.take() else { return };
+    if e.fresh && let (Some(d), Some(a)) = (dirs, e.account) {
+        e.saved = SavedServers::load(d).for_account(a).to_vec();
+    }
     let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let request = e.request();
     let state = match (&request, &s.public_rooms) {
@@ -168,6 +212,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     e.paging(&state);
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
+    let can_add = e.can_add(matches!(state, SearchState::Results { .. } | SearchState::NoResults { .. }));
+    let mut add = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 460.));
         let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
@@ -175,7 +221,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             field.request_focus();
         }
         ui.add_space(12.);
-        controls(ui, &mut e, t);
+        add = controls(ui, &mut e, t, can_add);
         if e.pick == Pick::Other && !e.other.trim().is_empty() && let Err(err) = e.server() {
             ui.colored_label(rgb(t.error), err.text());
         }
@@ -222,6 +268,12 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             (Action::Requested, Some(scope)) => s.leave_room(scope),
             (_, _) if room.knock() => s.knock_public(&room, &e.take_reason()),
             _ => s.join_public(&room),
+        }
+    }
+    if add && let Some(d) = dirs {
+        let mut store = SavedServers::load(d);
+        if e.add_to_servers(&mut store) {
+            let _ = store.save(d);
         }
     }
     if more {
@@ -353,7 +405,7 @@ mod tests {
         let points = width / ppp;
         let w = f32::min(460., points - 32.);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.));
-        let mut e = Explore::new(home);
+        let mut e = Explore::new(home, None);
         e.pick = pick;
         e.other = "a-rather-long-homeserver.example.org".into();
         let mut rects = vec![];
@@ -363,7 +415,7 @@ mod tests {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             ui.set_width(w);
             let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(w, 400.));
-            controls(ui, &mut e, &matrix_desktop::DARK);
+            controls(ui, &mut e, &matrix_desktop::DARK, pick == Pick::Other);
             assert!(ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
             crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
@@ -429,9 +481,45 @@ mod tests {
         assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 1, "wide: one row");
     }
 
+    fn answered(e: &Explore) -> bool {
+        e.can_add(true)
+    }
+
+    #[test]
+    fn the_add_icon_follows_answer_validity_and_saved_servers() {
+        let mut e = Explore::new("a.org", Some(1));
+        e.pick = Pick::Other;
+        e.other = "x.org".into();
+        assert!(answered(&e), "answered, even with zero rooms");
+        assert!(!e.can_add(false), "searching or error");
+        e.other = "http://x".into();
+        assert!(!answered(&e), "invalid name");
+        e.other = "matrix.org".into();
+        assert!(!answered(&e), "already in the menu");
+        e.pick = Pick::Own;
+        e.other = "x.org".into();
+        assert!(!answered(&e), "only under «Other server…»");
+        assert!(!{ let mut n = Explore::new("a.org", None); n.pick = Pick::Other; n.other = "x.org".into(); n.can_add(true) }, "no account: nowhere to save");
+    }
+
+    #[test]
+    fn using_the_icon_saves_for_the_account_selects_it_and_hides_the_icon() {
+        use matrix_desktop::directory_servers::SavedServers;
+        let mut e = Explore::new("a.org", Some(7));
+        e.pick = Pick::Other;
+        e.other = " HTTPS://X.org/ ".into();
+        let mut store = SavedServers::default();
+        assert!(e.add_to_servers(&mut store));
+        assert_eq!(store.for_account(7), ["x.org"]);
+        assert_eq!((e.pick, e.shown()), (Pick::Saved(0), "x.org"));
+        assert_eq!(e.request().and_then(|r| r.1), Some("x.org".into()));
+        e.pick = Pick::Other;
+        assert!(!e.can_add(true), "saved now");
+    }
+
     #[test]
     fn opens_on_the_home_server_never_on_other() {
-        let e = Explore::new("gnobbi.chat");
+        let e = Explore::new("gnobbi.chat", None);
         assert_eq!(e.shown(), "gnobbi.chat");
         assert!(e.pick != Pick::Other);
         assert_eq!(e.request().map(|r| r.1), Some(None)); // the SDK queries the home server
@@ -450,7 +538,7 @@ mod tests {
 
     #[test]
     fn request_follows_term_server_and_kind() {
-        let mut e = Explore::new("");
+        let mut e = Explore::new("", None);
         assert_eq!(e.request(), Some((String::new(), None, Some(matrix_engine::operations::DirectoryKind::Rooms))));
         e.term = " rust ".into();
         e.pick = Pick::MatrixOrg;

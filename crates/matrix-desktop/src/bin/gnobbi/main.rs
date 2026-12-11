@@ -2455,7 +2455,7 @@ impl App {
             newchat::show(ui.ctx(), s, &mut self.new_form, t);
         }
         if let Some(s) = &mut self.session {
-            explore::show(ui.ctx(), s, t);
+            explore::show(ui.ctx(), s, t, self.dirs.as_ref());
         }
         if let Some(s) = &mut self.session {
             forward_picker::drive(ui.ctx(), s, t);
