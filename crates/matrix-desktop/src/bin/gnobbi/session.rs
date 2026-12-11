@@ -4905,7 +4905,7 @@ mod leave_tests {
         // The switch stays visible but disabled; the row must not be usable (today it is hidden, not shown disabled).
         assert_eq!(state(&seen, SWITCH), Some(false), "{seen:?}");
         for rule in ["Public", "On request", "Invite only"] {
-            assert_ne!(state(&seen, rule), Some(true), "{rule}: {seen:?}");
+            assert_eq!(state(&seen, rule), Some(false), "{rule}: {seen:?}");
         }
     }
 
