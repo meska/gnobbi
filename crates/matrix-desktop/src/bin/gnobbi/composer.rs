@@ -1280,6 +1280,17 @@ mod tests {
     }
 
     #[test]
+    fn thread_menu_at_436_has_emoji_and_sticker_without_poll_or_location_and_the_room_menu_is_unchanged() {
+        let bar = Bar::with(436., super::THREAD);
+        assert!(!bar.has("composer-sticker-button-thread"));
+        bar.click("composer-attach-thread");
+        assert_eq!(bar.menu_rows(), [Emoji, Sticker, Media, File]);
+        let room = Bar::new(436.);
+        room.click("composer-attach");
+        assert_eq!(room.menu_rows(), menu_with_location(&[Emoji, Sticker, Media, File, Location, Poll]));
+    }
+
+    #[test]
     fn the_sticker_row_opens_the_same_popup_on_the_sticker_tab_in_the_thread_and_at_436() {
         for (width, salt) in [(1280., super::THREAD), (436., super::THREAD), (436., "")] {
             let bar = Bar::with(width, salt);
