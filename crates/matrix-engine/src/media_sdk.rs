@@ -414,13 +414,16 @@ pub(crate) async fn download_png(
             .map_err(fetch_error);
         matrix_domain::vtrace!("engine bytes loaded id={} ok={} after_ms={}", event_id, bytes.is_ok(), began.elapsed().as_millis());
         let bytes = bytes?;
-        svg_started.store(mime == SVG_MIME, std::sync::atomic::Ordering::Relaxed);
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {
             (320, 240)
         };
-        let preview = decode_inner(bytes.clone(), &mime, tag, limit, !original).await?;
+        let preview = if mime == SVG_MIME {
+            decode_svg(bytes.clone(), tag, limit, Some(&svg_started)).await?
+        } else {
+            decode_inner(bytes.clone(), &mime, tag, limit, !original).await?
+        };
         Ok(DownloadedPng {
             bytes,
             preview,
@@ -428,9 +431,13 @@ pub(crate) async fn download_png(
         })
     })
     .await;
-    // The live view retries a Deadline: for an SVG the raster is the slow part and would only repeat.
+    svg_deadline_is_final(result, svg_started.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The live view retries a Deadline: once the raster has started it is the slow part and would only repeat. Waiting for the slot is not that.
+fn svg_deadline_is_final<T>(result: Result<T, MediaError>, raster_started: bool) -> Result<T, MediaError> {
     match result {
-        Err(MediaError::Deadline) if svg_started.load(std::sync::atomic::Ordering::Relaxed) => Err(MediaError::InvalidImage),
+        Err(MediaError::Deadline) if raster_started => Err(MediaError::InvalidImage),
         result => result,
     }
 }
@@ -530,7 +537,7 @@ const SVG_DEADLINE: Duration = Duration::from_secs(8);
 
 /// Rasterises an SVG on a blocking thread: bubble-sized unless the large view asked for more than the bubble limit.
 /// Waiting for the slot too long is `Failed` (worth a retry); a raster over the deadline is `InvalidImage` (never retried).
-async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32)) -> Result<Preview, MediaError> {
+async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32), started: Option<&std::sync::atomic::AtomicBool>) -> Result<Preview, MediaError> {
     use crate::svg_raster::{BUBBLE_SIDE, VIEWER_SIDE, render_svg};
     let tag = tag.clone();
     let side = if limit.0.max(limit.1) > BUBBLE_SIDE { VIEWER_SIDE } else { BUBBLE_SIDE };
@@ -538,6 +545,9 @@ async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32)) -> Resul
         .await
         .map_err(|_| MediaError::Failed)?
         .map_err(|_| MediaError::Failed)?;
+    if let Some(started) = started {
+        started.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let raster = tokio::task::spawn_blocking(move || {
         let _permit = permit; // held until the thread really ends, even after the deadline
         if tag.is_cancelled() {
@@ -609,7 +619,7 @@ async fn decode_inner(
         return Err(MediaError::Cancelled);
     }
     if mime == SVG_MIME {
-        return decode_svg(data, tag, limit).await;
+        return decode_svg(data, tag, limit, None).await;
     }
     let tag = tag.clone();
     let format = format_for_mime(mime).ok_or(MediaError::UnsupportedType)?;
@@ -666,6 +676,43 @@ async fn decode_inner(
     })
     .await
     .map_err(|_| MediaError::Failed)?
+}
+
+#[cfg(test)]
+mod svg_slot_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+
+    fn tag() -> (crate::ViewRequests, RequestTag) {
+        let scope = RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!svg:fixture") };
+        let mut views = crate::ViewRequests::new(); // dropping it would cancel the tag
+        let tag = views.start(scope).unwrap();
+        (views, tag)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_a_busy_slot_fails_without_marking_the_raster_started() {
+        let _busy = SVG_SLOT.acquire().await.unwrap();
+        let tag = tag();
+        let started = AtomicBool::new(false);
+        let r = decode_svg(SVG.to_vec(), &tag.1, (320, 240), Some(&started)).await;
+        assert!(matches!(r, Err(MediaError::Failed)));
+        assert!(!started.load(Relaxed));
+        // so the 15 s deadline that follows is a retry, not a verdict
+        assert!(matches!(svg_deadline_is_final::<()>(Err(MediaError::Deadline), false), Err(MediaError::Deadline)));
+    }
+
+    #[tokio::test]
+    async fn a_free_slot_marks_the_raster_started_and_a_deadline_then_is_final() {
+        let tag = tag();
+        let started = AtomicBool::new(false);
+        let p = decode_svg(SVG.to_vec(), &tag.1, (320, 240), Some(&started)).await.unwrap();
+        assert_eq!((p.width, p.height), (512, 512));
+        assert!(started.load(Relaxed));
+        assert!(matches!(svg_deadline_is_final::<()>(Err(MediaError::Deadline), true), Err(MediaError::InvalidImage)));
+    }
 }
 
 #[cfg(test)]
