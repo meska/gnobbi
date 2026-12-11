@@ -30,6 +30,12 @@ const MAX_EDGE_SQ: f64 = 4e10;
 const PIXEL_BUDGET: f64 = 5e8;
 /// A filter region or pattern tile larger than this many canvases is refused (one buffer of it is allocated).
 const MAX_REGION_CANVASES: f32 = 2.25;
+/// Stops of one gradient (a logo needs a handful).
+const MAX_STOPS: usize = 64;
+/// C11: a raster measured at a smaller side must predict (time x area ratio x margin) under this, else the smaller one stays. Real 512 -> 2048 ratios reached 30x for a ratio of 16.
+const TIME_LIMIT: f64 = if cfg!(debug_assertions) { 60.0 } else { 3.0 }; // an unoptimised build is 10-30x slower
+const TIME_MARGIN: f64 = 2.0;
+const PROBE_SIDE: u32 = 64;
 pub const BUBBLE_SIDE: u32 = 512;
 pub const VIEWER_SIDE: u32 = 2048;
 const MAX_SIDE: u32 = 4096;
@@ -78,7 +84,7 @@ fn url_ids(v: &str) -> Vec<&str> {
 
 /// Every `#name` in the style sheets. A sheet links elements by selector, which is not followed: each of these counts as a link of every element.
 fn style_ids<'a>(xml: &'a roxmltree::Document<'a>) -> Vec<&'a str> {
-    xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).flat_map(|t| t.split('#').skip(1).filter_map(|r| r.split(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c))).next()).filter(|i| !i.is_empty())).collect()
+    xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).flat_map(|t| url_ids(t).into_iter().chain(t.split('#').skip(1).filter_map(|r| r.split(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c))).next()).filter(|i| !i.is_empty()))).collect()
 }
 
 /// Rough vertex count of a shape: every vertex takes at least two bytes of its `d` or `points`.
@@ -87,8 +93,8 @@ fn vertices(n: Node) -> u64 {
 }
 
 /// Element count once every link is expanded, saturating; links to an element being visited (cycles) count as nothing.
-/// A shape with a marker counts the marker once per vertex.
-fn expanded<'a>(n: Node<'a, '_>, ids: &HashMap<&'a str, Node<'a, '_>>, extra: &[&'a str], memo: &mut HashMap<&'a str, u64>, open: &mut Vec<&'a str>, depth: u32) -> u64 {
+/// `mk`: elements of all markers together; markers are inherited (`g`, `use`, style), so every line or polygon counts it once per vertex.
+fn expanded<'a>(n: Node<'a, '_>, ids: &HashMap<&'a str, Node<'a, '_>>, extra: &[&'a str], mk: u64, memo: &mut HashMap<&'a str, u64>, open: &mut Vec<&'a str>, depth: u32) -> u64 {
     if depth > MAX_LINK_DEPTH {
         return u64::MAX;
     }
@@ -99,13 +105,14 @@ fn expanded<'a>(n: Node<'a, '_>, ids: &HashMap<&'a str, Node<'a, '_>>, extra: &[
     open.extend(id);
     let mut sum = 1u64;
     for c in n.children().filter(Node::is_element) {
-        sum = sum.saturating_add(expanded(c, ids, extra, memo, open, depth + 1));
+        sum = sum.saturating_add(expanded(c, ids, extra, mk, memo, open, depth + 1));
     }
-    let verts = vertices(n).max(1);
+    if mk > 0 && (n.has_tag_name("path") || n.has_tag_name("polyline") || n.has_tag_name("polygon") || n.has_tag_name("line")) {
+        sum = sum.saturating_add(vertices(n).max(2).saturating_mul(mk));
+    }
     for h in links(n).into_iter().chain(extra.iter().copied()) {
         if let Some(t) = ids.get(h).filter(|_| !open.contains(&h)) {
-            let mult = if t.has_tag_name("marker") { verts } else { 1 };
-            sum = sum.saturating_add(mult.saturating_mul(expanded(*t, ids, extra, memo, open, depth + 1)));
+            sum = sum.saturating_add(expanded(*t, ids, extra, mk, memo, open, depth + 1));
         }
     }
     if let Some(i) = id {
@@ -197,10 +204,12 @@ impl Cost {
             self.rows.resize(n as usize + 1, 0);
         }
         let y = |q: usvg::tiny_skia_path::Point| f64::from(ts.ky) * f64::from(q.x) + f64::from(ts.sy) * f64::from(q.y) + f64::from(ts.ty);
+        // the stroke outline reaches half the width past the centre line (widest scale, any direction)
+        let half = p.stroke().map_or(0.0, |s| f64::from(s.width().get()) * f64::from(ts.get_scale().0.max(ts.get_scale().1)) / 2.0);
         let (mut s1, mut lo_row, mut hi_row) = (0.0f64, usize::MAX, 0usize);
         let rows = &mut self.rows;
         let mut leg = |a: f64, b: f64| {
-            let (lo, hi) = ((a.min(b) - top) * k, (a.max(b) - top) * k);
+            let (lo, hi) = ((a.min(b) - half - top) * k, (a.max(b) + half - top) * k);
             if !(lo.is_finite() && hi.is_finite()) {
                 s1 = f64::INFINITY;
             } else if hi >= 0.0 && lo < n {
@@ -308,7 +317,7 @@ impl Cost {
             // a clip draws the shape into a pixmap of the layer's size, then masks the layer with it
             self.add(bx!(g.layer_bounding_box().transform(ts).ok_or(SvgError::TooExpensive)?), 2.0, true);
             lc += own;
-            self.walk(c.root(), ts, layers + n + 1, lc, in_pattern)?;
+            self.walk(c.root(), ts.pre_concat(c.transform()), layers + n + 1, lc, in_pattern)?;
             clip = c.clip_path();
         }
         if mask.is_some() || clip.is_some() {
@@ -320,14 +329,24 @@ impl Cost {
                 N::Path(p) if p.is_visible() => {
                     self.add(bx!(p.stroke_bounding_box().transform(ts).ok_or(SvgError::TooExpensive)?), 1.0, layers > 0);
                     self.edges(p, ts, layers > 0)?;
-                    if let Some(d) = p.stroke().and_then(|s| s.dasharray()) {
+                    if let Some((s, d)) = p.stroke().and_then(|s| Some((s, s.dasharray()?))) {
                         // dashes in user space: the whole path is cut before anything is clipped to the canvas
                         self.dashes += polyline_len(p.data()) / f64::from(d.iter().sum::<f32>()) * (d.len() / 2).max(1) as f64;
                         if !(self.dashes <= MAX_DASHES) {
                             return Err(SvgError::TooExpensive);
                         }
+                        // each dash is an outline as tall as the stroke is wide, two edges; all of them may sit on the same rows
+                        let (cnt, rows) = (polyline_len(p.data()) / f64::from(d.iter().sum::<f32>()) * (d.len() / 2).max(1) as f64, 1.0 + f64::from(s.width().get()) * f64::from(ts.get_scale().0.max(ts.get_scale().1)) * self.k2.sqrt());
+                        self.edge_rows += 2.0 * cnt * rows;
+                        self.edge_sq += rows * (2.0 * cnt).powi(2);
+                        if self.edge_rows > MAX_EDGE_ROWS || self.edge_sq > MAX_EDGE_SQ || self.edge_rows.is_nan() || self.edge_sq.is_nan() {
+                            return Err(SvgError::TooExpensive);
+                        }
                     }
                     for paint in p.fill().map(|f| f.paint()).into_iter().chain(p.stroke().map(|s| s.paint())) {
+                        // tiny-skia walks every stop for every 8 pixels
+                        if let Paint::LinearGradient(g) = paint { if g.stops().len() > MAX_STOPS { return Err(SvgError::TooExpensive); } }
+                        if let Paint::RadialGradient(g) = paint { if g.stops().len() > MAX_STOPS { return Err(SvgError::TooExpensive); } }
                         if let Paint::Pattern(pt) = paint {
                             // resvg sizes the tile by the scale of path x patternTransform, and draws its content at that scale alone
                             let (sx, sy) = ts.pre_concat(pt.transform()).get_scale();
@@ -400,6 +419,10 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
         return Err(SvgError::TooExpensive);
     }
     let mut cited = style_ids(&xml);
+    // a CSS escape (`#k0\$`) names an id the reader above cannot spell: then every id counts as cited
+    if xml.descendants().filter(|n| n.has_tag_name("style")).any(|s| s.descendants().filter_map(|d| d.text()).any(|t| t.contains('\\'))) {
+        cited.extend(ids.keys().copied());
+    }
     cited.retain(|i| ids.contains_key(i));
     cited.sort_unstable();
     cited.dedup();
@@ -407,7 +430,9 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
     if cited.len() * xml.descendants().count() > MAX_STYLE_LINKS {
         return Err(SvgError::TooManyNodes);
     }
-    if expanded(xml.root_element(), &ids, &cited, &mut HashMap::new(), &mut Vec::new(), 0) > MAX_NODES {
+    // a marker's own elements (a marker inside a marker is not drawn), summed over every marker of the document
+    let mk = xml.descendants().filter(|n| n.has_tag_name("marker")).fold(0u64, |a, m| a.saturating_add(expanded(m, &ids, &cited, 0, &mut HashMap::new(), &mut Vec::new(), 0)));
+    if expanded(xml.root_element(), &ids, &cited, mk, &mut HashMap::new(), &mut Vec::new(), 0) > MAX_NODES {
         return Err(SvgError::TooManyNodes);
     }
     if !style_ok(&xml, &ids) {
@@ -425,10 +450,29 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
             Err(e) => return Err(e),
         }
     }
-    let k = side as f32 / w.max(h);
-    let dim = |v: f32| ((v * k).round() as u32).clamp(1, side);
-    let mut pm = tiny_skia::Pixmap::new(dim(w), dim(h)).ok_or(SvgError::Invalid)?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(pm.width() as f32 / w, pm.height() as f32 / h), &mut pm.as_mut());
+    // C11: whatever the estimate missed, a small raster tells the time of the big one
+    let mut ladder = vec![side];
+    for s in [BUBBLE_SIDE, PROBE_SIDE] {
+        if s < ladder[0] {
+            ladder.insert(0, s);
+        }
+    }
+    let (mut done, mut last): (Option<tiny_skia::Pixmap>, Option<(u32, f64)>) = (None, None);
+    for s in ladder {
+        if let Some((ls, t)) = last {
+            if t * (f64::from(s) / f64::from(ls)).powi(2) * TIME_MARGIN > TIME_LIMIT {
+                break;
+            }
+        }
+        let k = s as f32 / w.max(h);
+        let dim = |v: f32| ((v * k).round() as u32).clamp(1, s);
+        let mut pm = tiny_skia::Pixmap::new(dim(w), dim(h)).ok_or(SvgError::Invalid)?;
+        let t = std::time::Instant::now();
+        resvg::render(&tree, tiny_skia::Transform::from_scale(pm.width() as f32 / w, pm.height() as f32 / h), &mut pm.as_mut());
+        (done, last) = (Some(pm), Some((s, t.elapsed().as_secs_f64())));
+    }
+    // the first size that counts is the bubble's (or the caller's, if smaller): a probe alone is no picture
+    let pm = done.filter(|_| last.is_some_and(|(s, _)| s >= floor)).ok_or(SvgError::TooExpensive)?;
     to_rgba(&pm).ok_or(SvgError::Invalid)
 }
 
@@ -761,6 +805,60 @@ mod tests {
         let zig: String = (0..3000).map(|i| if i % 2 == 0 { "l.01 99" } else { "l.01-99" }).collect();
         assert!(timed(doc(&format!(r##"<path d="M0 0{zig}" fill="#f00"/>"##)), 512, 5).is_ok());
         assert!(timed(fan(100), 2048, 5).is_ok());
+    }
+
+    #[test]
+    fn b16_a_marker_is_inherited_from_the_group_or_the_use() {
+        let marker = format!(r##"<defs><marker id="m" markerWidth="2" markerHeight="2">{}</marker></defs>"##, "<rect width='1' height='1'/>".repeat(100));
+        let d = format!("M0 0{}", "l1 1".repeat(100_000));
+        let group = doc(&format!(r##"{marker}<g marker-mid="url(#m)"><path d="{d}" stroke="#000" fill="none"/><path d="{d}" stroke="#000" fill="none"/></g>"##));
+        let used = doc(&format!(r##"{marker}<defs><path id="p" d="{d}" stroke="#000" fill="none"/></defs><use xlink:href="#p" marker-mid="url(#m)"/>"##));
+        for svg in [group, used] {
+            assert_eq!(timed(svg, 512, 2), Err(SvgError::TooManyNodes));
+        }
+    }
+
+    #[test]
+    fn b17_style_sheet_ids_with_other_characters_are_read_whole() {
+        for id in ["$", "!", "@"] {
+            let svg = (0..=6).fold(maskfan(6, 10, "css"), |s, i| s.replace(&format!(r#"id="k{i}""#), &format!(r#"id="k{i}{id}""#)).replace(&format!("url(#k{i})"), &format!("url(#k{i}{id})")));
+            assert_eq!(timed(svg, 512, 2), Err(SvgError::TooManyNodes), "{id}");
+        }
+    }
+
+    #[test]
+    fn b18_a_clip_path_is_costed_under_its_own_transform() {
+        let fan = |ts: &str, off: f64| {
+            let d: String = (0..20_000).map(|i| { let x = i as f64 * 100.0 / 20_000.0 + off; format!("L{:.3} {off}L{:.3} {}", x, 100.0 + 2.0 * off - x, 100.0 + off) }).collect();
+            doc(&format!(r##"<defs><clipPath id="c"{ts}><path d="M{off} {off}{d}" fill-rule="evenodd"/></clipPath></defs><rect width="100" height="100" fill="#f00" clip-path="url(#c)"/>"##))
+        };
+        assert_eq!(timed(fan("", 0.0), 512, 3), Err(SvgError::TooExpensive));
+        assert_eq!(timed(fan(r#" transform="translate(-1000 -1000)""#, 1000.0), 512, 3), Err(SvgError::TooExpensive));
+    }
+
+    #[test]
+    fn b19_the_outline_of_a_stroke_is_counted() {
+        let dashed = |n: usize| doc(&format!(r##"<path d="M0 50L100 50" stroke="#000" stroke-width="100" stroke-dasharray="{}"/>"##, 100.0 / n as f64));
+        assert_eq!(timed(dashed(10_000), 2048, 2), Err(SvgError::TooExpensive));
+        assert!(timed(dashed(100), 512, 5).is_ok());
+        let bars = |w: u32| doc(&format!(r##"<path d="M0 5{}" stroke="#000" stroke-width="{w}"/>"##, "h100m-100 0".repeat(20_000)));
+        assert_eq!(timed(bars(100), 512, 2), Err(SvgError::TooExpensive));
+        assert!(timed(doc(r##"<path d="M0 5h100" stroke="#000" stroke-width="100"/>"##), 512, 5).is_ok());
+    }
+
+    #[test]
+    fn b20_gradient_stops_are_capped_whoever_the_paint_comes_from() {
+        let grad = |n: usize| (0..n).map(|i| format!(r##"<stop offset="{}" stop-color="#{:06x}"/>"##, i as f64 / n as f64, i * 977 % 0xffffff)).collect::<String>();
+        let svg = |n: usize| doc(&format!(r##"<defs><linearGradient id="g">{}</linearGradient></defs><g fill="url(#g)">{}</g>"##, grad(n), r##"<rect width="100" height="100"/>"##.repeat(100)));
+        assert_eq!(timed(svg(1000), 2048, 2), Err(SvgError::TooExpensive));
+        assert!(timed(svg(32), 512, 30).is_ok()); // slow only unoptimised
+    }
+
+    #[test]
+    fn c11_the_small_raster_is_the_floor_of_the_ladder() {
+        assert_eq!(render_svg(WIDE.as_bytes(), 64).unwrap().width(), 64);
+        assert_eq!(render_svg(WIDE.as_bytes(), 100).unwrap().width(), 100);
+        assert_eq!(render_svg(WIDE.as_bytes(), BUBBLE_SIDE).unwrap().width(), 512);
     }
 
     /// C10: every way of linking x every kind of target x scale x place, within a time cap each (no result is asserted but the tab ids, which are invalid).
