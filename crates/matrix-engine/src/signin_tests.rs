@@ -438,10 +438,10 @@ fn disposable_signin_recovery_key_restores_the_exact_old_event_and_failures_chan
             assert!(matches!(ui.events.recv().await, Some(SignInEvent::Authenticated(_))));
             assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Offered)));
             // Wrong valid key and malformed key: typed failure, retry stays possible.
-            for bad in [wrong_key.as_str(), "not a recovery key"] {
+            for (bad, failure) in [(wrong_key.as_str(), RecoveryFailure::InvalidKey), ("not a recovery key", RecoveryFailure::MalformedKey)] {
                 assert!(ui.commands.try_send(SignInCommand::EnterRecovery(secret(bad))).is_ok());
                 assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Pending)));
-                assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Failed(RecoveryFailure::InvalidKey))));
+                assert_eq!(ui.events.recv().await, Some(SignInEvent::Recovery(RecoveryState::Failed(failure))));
             }
             assert!(recovery_backup_wire(&config).await == before, "failed attempts must not touch the server backup");
             // Transport failure while pending.
@@ -834,4 +834,87 @@ fn disposable_signin_decision_backup_from_another_device_shows_the_recovery_scre
     assert!(matches!(seen[0], SignInEvent::Authenticated(_)), "{seen:?}");
     assert_eq!(seen[1], SignInEvent::Recovery(RecoveryState::Offered), "{seen:?}");
     assert_eq!(seen[2], SignInEvent::Recovery(RecoveryState::Deferred), "{seen:?}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_recovery_key_without_key_backup_recovers_the_identity() {
+    use crate::recovery::{RecoveryError, recover_all_with};
+    let config = fixture();
+    // Another client (like Element Web) creates secret storage but no key backup; the key is shown in groups of four.
+    let (key, wrong) = runtime().block_on(async {
+        let other = login(&config, "alice", 340).await;
+        let client = other.client.as_ref().unwrap();
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
+        client.encryption().bootstrap_cross_signing(None).await.unwrap();
+        let key = client.encryption().secret_storage().create_secret_store().await.unwrap().secret_storage_key();
+        assert!(!client.encryption().backups().fetch_exists_on_server().await.unwrap(), "precondition: no backup");
+        let bob = login(&config, "bob", 341).await;
+        let wrong = bob.client.as_ref().unwrap().encryption().secret_storage().create_secret_store().await.unwrap().secret_storage_key();
+        (key, wrong)
+    });
+    runtime().block_on(async {
+        let fresh = login(&config, "alice", 342).await;
+        let client = fresh.client.as_ref().unwrap();
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
+        client.sync_once(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await.unwrap();
+        let try_key = |k: &str| recover_all_with(client.clone(), zeroize::Zeroizing::new(k.to_owned()), false);
+        assert_eq!(try_key(&wrong).await, Err(RecoveryError::WrongKey));
+        assert_eq!(try_key("not a recovery key").await, Err(RecoveryError::MalformedKey));
+        assert!(!crate::recovery::keys_recovered(client).await);
+        // As iOS pastes it: NBSP between the groups, a zero-width space inside, a newline at the end.
+        let pasted = format!("\u{200B}{}\u{A0}\n", key.replacen(' ', "\u{A0}", 3).replacen('E', "E\u{200B}", 1));
+        try_key(&pasted).await.expect("a pasted key with invisible characters recovers");
+        try_key(&key.split(' ').collect::<String>()).await.expect("a key without spaces recovers");
+        try_key(&key).await.expect("a valid key without a key backup recovers");
+        assert!(crate::recovery::keys_recovered(client).await, "identity imported, nothing more to recover");
+    });
+}
+
+/// The key the «Rigenera / Crea chiave di recupero» button hands to the user must open the secret storage from a new session.
+#[cfg(unix)]
+async fn shown_key_opens_the_storage_elsewhere(config: &serde_json::Value, prepare: u64, how: &str) {
+    use crate::recovery::{RecoveryError, recover_all_with};
+    let mut a = login(config, "alice", prepare).await;
+    let client = a.client.as_ref().unwrap().clone();
+    client.encryption().wait_for_e2ee_initialization_tasks().await;
+    match how {
+        "enabled" => {
+            client.encryption().bootstrap_cross_signing(None).await.unwrap();
+            client.encryption().recovery().enable().wait_for_backups_to_upload().await.unwrap();
+        }
+        "identity-only" => client.encryption().bootstrap_cross_signing(None).await.unwrap(),
+        _ => {}
+    }
+    let shown = a.reset_recovery_key().await;
+    let shown = match shown { Ok(k) => k.expose().to_owned(), Err(e) => panic!("{how}: no key shown: {e:?}") };
+    let b = login(config, "alice", prepare + 1).await;
+    let other = b.client.as_ref().unwrap();
+    other.encryption().wait_for_e2ee_initialization_tasks().await;
+    other.sync_once(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await.unwrap();
+    let got = recover_all_with(other.clone(), zeroize::Zeroizing::new(shown), false).await;
+    assert!(!matches!(got, Err(RecoveryError::WrongKey | RecoveryError::MalformedKey)), "{how}: the shown key is refused: {got:?}");
+    got.unwrap_or_else(|e| panic!("{how}: recovery with the shown key failed: {e:?}"));
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_reset_key_shown_for_a_new_account_opens_the_storage() {
+    runtime().block_on(async { shown_key_opens_the_storage_elsewhere(&fixture(), 350, "new").await });
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_reset_key_shown_with_identity_only_opens_the_storage() {
+    runtime().block_on(async { shown_key_opens_the_storage_elsewhere(&fixture(), 352, "identity-only").await });
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_reset_key_shown_over_an_existing_recovery_opens_the_storage() {
+    runtime().block_on(async { shown_key_opens_the_storage_elsewhere(&fixture(), 354, "enabled").await });
 }

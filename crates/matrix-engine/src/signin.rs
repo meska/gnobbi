@@ -436,8 +436,9 @@ impl RecoveryState {
         match outcome {
             Ok(()) => Self::Recovered,
             Err(RecoveryError::NoSecretStorage) => Self::Unsupported,
-            Err(RecoveryError::WrongKey | RecoveryError::InvalidSecret) => {
-                Self::Failed(RecoveryFailure::InvalidKey)
+            Err(RecoveryError::WrongKey) => Self::Failed(RecoveryFailure::InvalidKey),
+            Err(RecoveryError::MalformedKey | RecoveryError::InvalidSecret) => {
+                Self::Failed(RecoveryFailure::MalformedKey)
             }
             Err(RecoveryError::Transport) => Self::Failed(RecoveryFailure::Network),
             Err(RecoveryError::Deadline) => Self::Failed(RecoveryFailure::Timeout),
@@ -449,8 +450,10 @@ impl RecoveryState {
 /// Fixed failure categories of one recovery attempt; retry or defer stay possible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryFailure {
-    /// Malformed or wrong key.
+    /// A well-formed key that does not open the secret storage.
     InvalidKey,
+    /// Not a recovery key (characters, length or checksum).
+    MalformedKey,
     Network,
     Timeout,
     BackupUnavailable,

@@ -200,7 +200,7 @@ pub fn signin_error(e: SignInError) -> CliError {
 
 pub fn recovery_error(e: RecoveryError) -> CliError {
     match e {
-        RecoveryError::WrongKey | RecoveryError::InvalidSecret => fail(11, "wrong_recovery_key", "wrong recovery key"),
+        RecoveryError::WrongKey | RecoveryError::MalformedKey | RecoveryError::InvalidSecret => fail(11, "wrong_recovery_key", "wrong recovery key"),
         RecoveryError::LoggedOut => fail(5, "session_expired", "session expired; log in again"),
         RecoveryError::Transport | RecoveryError::Deadline => fail(6, "temporary", "homeserver unreachable or busy; retry later"),
         RecoveryError::InvalidScope => fail(1, "internal", "invalid recovery scope"),

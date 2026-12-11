@@ -10,6 +10,9 @@ pub(crate) fn recovery_message(state: RecoveryState) -> Option<&'static str> {
         RecoveryState::Failed(RecoveryFailure::InvalidKey) => {
             t("Wrong key. Check it and try again.")
         }
+        RecoveryState::Failed(RecoveryFailure::MalformedKey) => {
+            t("Not a recovery key. Check it and try again.")
+        }
         RecoveryState::Failed(RecoveryFailure::Network) => {
             t("Server unreachable. Try again later or continue without recovery.")
         }

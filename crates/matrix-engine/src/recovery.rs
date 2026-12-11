@@ -13,8 +13,10 @@ pub enum RecoveryError {
     IdentityRequired,
     BackupUnavailable,
     InvalidSecret,
-    /// The key does not open the account's secret storage (wrong or malformed).
+    /// A well-formed key that does not open the account's secret storage.
     WrongKey,
+    /// Not a recovery key at all: bad characters, length or checksum.
+    MalformedKey,
     Transport,
     /// The account has no secret storage, so there is nothing to recover from.
     NoSecretStorage,
@@ -29,7 +31,8 @@ fn classify(error: &matrix_sdk::encryption::recovery::RecoveryError) -> Recovery
         recovery::RecoveryError as Sdk, secret_storage::SecretStorageError as Store,
     };
     match error {
-        Sdk::SecretStorage(Store::SecretStorageKey(_)) => RecoveryError::WrongKey,
+        Sdk::SecretStorage(Store::SecretStorageKey(matrix_sdk_crypto::secret_storage::DecodeError::Mac(_))) => RecoveryError::WrongKey,
+        Sdk::SecretStorage(Store::SecretStorageKey(_)) => RecoveryError::MalformedKey,
         Sdk::SecretStorage(Store::MissingKeyInfo { key_id: None }) => {
             RecoveryError::NoSecretStorage
         }
@@ -117,6 +120,20 @@ impl AccountSession {
     }
 }
 
+/// What a pasted recovery key may carry besides its characters: zero-width and bidi marks (the SDK strips only whitespace).
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// The typed or pasted text as the SDK should read it: invisible marks always go; all whitespace goes too when what is
+/// left is a key-sized base58 string (grouped by spaces, NBSP, a trailing newline), while a passphrase keeps its inner spaces.
+pub fn normalize_key(raw: &str) -> zeroize::Zeroizing<String> {
+    let visible: String = raw.chars().filter(|c| !invisible(*c)).collect();
+    let packed: String = visible.chars().filter(|c| !c.is_whitespace()).collect();
+    let base58 = (40..=60).contains(&packed.len()) && packed.chars().all(|c| c.is_ascii_alphanumeric() && !"0OIl".contains(c));
+    zeroize::Zeroizing::new(if base58 { packed } else { visible.trim().to_owned() })
+}
+
 /// Caller must arrange secure, explicit delivery; this is not a UI DTO.
 /// No automatic clipboard, file, diagnostic or screenshot integration.
 pub struct RecoverySecret(zeroize::Zeroizing<String>);
@@ -151,6 +168,7 @@ pub async fn recover_all_with(
     first_sync: bool,
 ) -> Result<usize, RecoveryError> {
     use futures_util::StreamExt;
+    let key = normalize_key(&key);
     if key.is_empty() || key.len() > 1024 {
         return Err(RecoveryError::InvalidSecret);
     }
@@ -161,9 +179,8 @@ pub async fn recover_all_with(
             .recover(&key)
             .await
             .map_err(|e| classify(&e))?;
-        if !client.encryption().backups().are_enabled().await {
-            return Err(RecoveryError::BackupUnavailable);
-        }
+        // A valid key on an account whose backup is missing is still a recovery: the identity secrets are imported.
+        // The backup is not created here (that would be a new key, not a recovery).
         // The room list is only known after a sync; a fresh vault sign-in has not run one.
         // The secrets are imported already: a failed sync only skips the prefetch below, the
         // keys are then fetched one by one on first decryption failure.
@@ -174,6 +191,9 @@ pub async fn recover_all_with(
     })
     .await
     .map_err(|_| RecoveryError::Deadline)??;
+    if !client.encryption().backups().are_enabled().await {
+        return Ok(0);
+    }
     let rooms: Vec<matrix_sdk::ruma::OwnedRoomId> = client.rooms().iter().map(|r| r.room_id().to_owned()).collect();
     let backups = client.encryption().backups();
     // Keys the backup hands over arrive on the SDK's per-room broadcast, which buffers from the
@@ -210,8 +230,9 @@ async fn download_one(backups: &matrix_sdk::encryption::backups::Backups, id: ma
 /// (which also means this device is signed by its owner). Only then «Recupera chiavi» goes away.
 pub async fn keys_recovered(client: &matrix_sdk::Client) -> bool {
     let encryption = client.encryption();
-    encryption.backups().are_enabled().await
-        && encryption.cross_signing_status().await.is_some_and(|s| s.is_complete())
+    // No backup on the server at all (checked only when none is active here) leaves nothing more to recover.
+    let backup_ok = encryption.backups().are_enabled().await || encryption.backups().fetch_exists_on_server().await.is_ok_and(|exists| !exists);
+    backup_ok && encryption.cross_signing_status().await.is_some_and(|s| s.is_complete())
 }
 
 impl AccountSession {
@@ -234,6 +255,8 @@ impl AccountSession {
         if scope.account_id != self.account_id {
             return Err(RecoveryError::InvalidScope);
         }
+        let key = normalize_key(key);
+        let key = key.as_str();
         if key.is_empty() || key.len() > 1024 {
             return Err(RecoveryError::InvalidSecret);
         }
@@ -426,6 +449,22 @@ impl AccountSession {
         })
         .await
         .map_err(|_| SetupError::Deadline)?
+    }
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::normalize_key as n;
+    #[test]
+    fn pasted_keys_lose_whitespace_and_invisible_marks() {
+        let key = "EsTu Ab12 Cd34 Ef56 Gh78 Jk9m Np2q Rs3t Uv4w Xy5z Ab6c De7f";
+        let packed: String = key.split(' ').collect();
+        assert_eq!(&*n(key), &packed, "groups of four");
+        assert_eq!(&*n(&format!("\u{200B}{}\u{A0}{}\u{202F}{}\u{FEFF}\n", &key[..9], &key[10..29], &key[30..])), &packed, "NBSP, narrow NBSP, ZWSP, BOM, newline");
+        assert_eq!(&*n(&format!("  {packed}\r\n")), &packed);
+        assert_eq!(&*n("my pass\u{200B}phrase "), "my passphrase", "a short passphrase keeps its spaces");
+        assert_eq!(&*n("my  pass phrase"), "my  pass phrase");
+        assert_eq!(&*n("my pass phrase"), "my pass phrase");
     }
 }
 
