@@ -1128,10 +1128,10 @@ impl Session {
         }
     }
 
-    /// Asks for the senders' photos of the open room and turns the answers into textures.
     /// The user search runs (and its rows are drawn) in «Nuova chat», the quick search and the «Invita» dialog.
     fn user_search_open(&self) -> bool { crate::rows::user_search_open(self.new_open, self.quick_open, self.admin.as_ref().is_some_and(|a| a.inviting)) }
 
+    /// Asks for the senders' photos of the open room and turns the answers into textures.
     /// A transient failure is asked again after 30 s (like the GPUI timeline); initials stay meanwhile.
     fn drive_avatars(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;

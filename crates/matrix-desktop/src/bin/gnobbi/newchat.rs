@@ -273,6 +273,19 @@ mod tests {
     }
 
     #[test]
+    fn the_rows_keep_the_result_picture_and_the_typed_id_outside_the_directory_has_none() {
+        let hit = |id: &str, mxc: &str| UserHit { user_id: id.into(), display_name: Some("Mary P".into()), avatar_url: Some(mxc.into()) };
+        let state = SearchState::Results { hits: vec![hit("@b:s.org", "mxc://x/b"), hit("@a:s.org", "mxc://x/a")], direct: None };
+        // listed ID typed: moved first, still with its own picture
+        let rows = super::person_rows("@a:s.org", &state);
+        assert_eq!((rows[0].0.as_str(), rows[0].2.as_deref()), ("@a:s.org", Some("mxc://x/a")));
+        assert_eq!(rows[1].2.as_deref(), Some("mxc://x/b"));
+        // ID not in the directory: no picture
+        let rows = super::person_rows("@new:s.org", &state);
+        assert_eq!((rows[0].0.as_str(), rows[0].2.as_deref()), ("@new:s.org", None));
+    }
+
+    #[test]
     fn a_failed_search_shows_an_error_line() {
         assert!(matches!(super::notice(&SearchState::Error, false), super::Notice::Error));
         assert!(matches!(super::notice(&SearchState::NoResults, false), super::Notice::NoResults));
