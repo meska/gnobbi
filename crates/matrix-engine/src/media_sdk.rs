@@ -281,9 +281,9 @@ fn image_source<T>(
             .map_err(|_| MediaError::UnsupportedType)?
             .ok_or(MediaError::UnsupportedType)?;
         match content.msgtype {
-            MessageType::Image(image) => (image.info.and_then(|i| i.mimetype), image.source),
+            MessageType::Image(image) => (svg_by_name(image.filename(), image.info.as_ref().and_then(|i| i.mimetype.clone())), image.source),
             // A file sent as a picture (another client): same pipeline, its MIME must be one we decode.
-            MessageType::File(file) => (file.info.and_then(|i| i.mimetype), file.source),
+            MessageType::File(file) => (svg_by_name(file.filename(), file.info.as_ref().and_then(|i| i.mimetype.clone())), file.source),
             _ => return Err(MediaError::UnsupportedType),
         }
     };
@@ -321,7 +321,9 @@ pub(crate) async fn download_png(
             return Err(MediaError::NotFound);
         }
         let (mime, source) = image_source(event.raw())?;
-        format_for_mime(&mime).ok_or(MediaError::UnsupportedType)?;
+        if mime != SVG_MIME {
+            format_for_mime(&mime).ok_or(MediaError::UnsupportedType)?;
+        }
         let (uri, encrypted_file) = match source {
             matrix_sdk::ruma::events::room::MediaSource::Plain(uri) => (uri, None),
             matrix_sdk::ruma::events::room::MediaSource::Encrypted(file) => {
@@ -331,7 +333,8 @@ pub(crate) async fn download_png(
         // A server thumbnail of a GIF/WebP/APNG is a still: when the original may be read, go for it, capped while
         // received. Otherwise (over the download limit or the user's settings) the still thumbnail is what is shown.
         let may_move = crate::history::can_animate(Some(&mime));
-        let animated = may_move && original_allowed;
+        // A server cannot thumbnail an SVG either: it is fetched whole (same automatic-download rule) and rasterised here.
+        let animated = mime == SVG_MIME || (may_move && original_allowed);
         if may_move && !original && !original_allowed {
             tracing::warn!(target: "matrix_engine::room_sync", %event_id, "original not downloaded (limit or settings): shown still");
         }
@@ -492,7 +495,49 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
 
 /// Whether the decoder knows `mime`: what decides that a file is shown as a picture.
 pub(crate) fn decodable_mime(mime: &str) -> bool {
-    format_for_mime(mime).is_some()
+    format_for_mime(mime).is_some() || mime == SVG_MIME
+}
+
+pub(crate) const SVG_MIME: &str = "image/svg+xml";
+
+/// The MIME to decode with: an SVG is told by its name even when the sender gave no MIME or a generic one.
+pub(crate) fn svg_by_name(name: &str, mime: Option<String>) -> Option<String> {
+    if name.to_ascii_lowercase().ends_with(".svg") { Some(SVG_MIME.into()) } else { mime }
+}
+
+/// `mime_of` that also knows an SVG (cached bytes keep no metadata): text starting with `<` and holding `<svg` early on.
+pub(crate) fn mime_or_svg(bytes: &[u8]) -> Option<&'static str> {
+    mime_of(bytes).or_else(|| {
+        let head = &bytes[..bytes.len().min(1024)];
+        let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
+        (head.first() == Some(&b'<') && head.windows(4).any(|w| w == b"<svg")).then_some(SVG_MIME)
+    })
+}
+
+/// Rasterises an SVG on a blocking thread: bubble-sized unless the large view asked for more than the bubble limit.
+async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32)) -> Result<Preview, MediaError> {
+    use crate::svg_raster::{BUBBLE_SIDE, SvgError, VIEWER_SIDE, render_svg};
+    let tag = tag.clone();
+    let side = if limit.0.max(limit.1) > BUBBLE_SIDE { VIEWER_SIDE } else { BUBBLE_SIDE };
+    tokio::task::spawn_blocking(move || {
+        if tag.is_cancelled() {
+            return Err(MediaError::Cancelled);
+        }
+        let image = render_svg(&data, side).map_err(|e| if e == SvgError::InputTooLarge { MediaError::TooLarge } else { MediaError::InvalidImage })?;
+        if tag.is_cancelled() {
+            return Err(MediaError::Cancelled);
+        }
+        Ok(Preview {
+            width: image.width(),
+            height: image.height(),
+            rgba: image.into_raw(),
+            anim: None,
+            #[cfg(test)]
+            decoded_on: std::thread::current().id(),
+        })
+    })
+    .await
+    .map_err(|_| MediaError::Failed)?
 }
 
 fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
@@ -540,6 +585,9 @@ async fn decode_inner(
         .try_with(|entries| entries.set((entries.get().0, entries.get().1 + 1)));
     if tag.is_cancelled() {
         return Err(MediaError::Cancelled);
+    }
+    if mime == SVG_MIME {
+        return decode_svg(data, tag, limit).await;
     }
     let tag = tag.clone();
     let format = format_for_mime(mime).ok_or(MediaError::UnsupportedType)?;
@@ -625,6 +673,27 @@ mod image_source_tests {
         assert!(matches!(image_thumbnail_source(&raw(enc)), Some(MediaSource::Encrypted(_))));
         let none = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"a","info":{"mimetype":"image/png"},"url":"mxc://x/a"}}"#;
         assert!(image_thumbnail_source(&raw(none)).is_none());
+    }
+
+    #[test]
+    fn svg_is_told_by_mime_or_by_file_name_and_the_sticker_keeps_its_mime() {
+        let file = |name: &str, info: &str| format!(r#"{{"type":"m.room.message","content":{{"msgtype":"m.file","body":"{name}","filename":"{name}","info":{info},"url":"mxc://x/a"}}}}"#);
+        assert_eq!(image_source(&raw(&file("Logo La bottega della vespa.svg", "{}"))).unwrap().0, "image/svg+xml");
+        assert_eq!(image_source(&raw(&file("a.SVG", r#"{"mimetype":"application/octet-stream"}"#))).unwrap().0, "image/svg+xml");
+        assert_eq!(image_source(&raw(&file("a.bin", r#"{"mimetype":"image/svg+xml"}"#))).unwrap().0, "image/svg+xml");
+        assert!(image_source(&raw(&file("a.bin", "{}"))).is_err());
+        let image = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"logo","info":{"mimetype":"image/svg+xml"},"url":"mxc://x/a"}}"#;
+        assert_eq!(image_source(&raw(image)).unwrap().0, "image/svg+xml");
+    }
+
+    #[test]
+    fn cached_bytes_are_recognised_as_svg_only_when_they_look_like_one() {
+        use super::mime_or_svg;
+        assert_eq!(mime_or_svg(b"\xEF\xBB\xBF \n<?xml version='1.0'?><svg/>"), Some("image/svg+xml"));
+        assert_eq!(mime_or_svg(b"<svg xmlns='x'/>"), Some("image/svg+xml"));
+        assert_eq!(mime_or_svg(b"<html><body>no</body></html>"), None);
+        assert_eq!(mime_or_svg(b"hello <svg"), None);
+        assert_eq!(mime_or_svg(b""), None);
     }
 
     #[test]

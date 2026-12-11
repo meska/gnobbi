@@ -518,7 +518,6 @@ fn media_preview_rejects_unsupported_types_before_decode() {
             })
             .unwrap();
         for mime in [
-            "image/svg+xml",
             "image/tiff",
             "text/html",
             "image/png; charset=utf-8",
@@ -1023,7 +1022,7 @@ fn disposable_media_rejects_untrusted_payloads_and_wrong_account() {
         for (index, (data, mime, expected)) in [
             (vec![0; crate::media::MAX_MEDIA_BYTES + 1], "image/png", MediaError::TooLarge),
             (b"not an image".to_vec(), "image/png", MediaError::InvalidImage),
-            (MEDIA_PNG.to_vec(), "image/svg+xml", MediaError::UnsupportedType),
+            (MEDIA_PNG.to_vec(), "image/svg+xml", MediaError::InvalidImage),
         ].into_iter().enumerate() {
             let response = http(&config).post(format!("{}_matrix/media/v3/upload", config["url"].as_str().unwrap()))
                 .bearer_auth(config["alice_token"].as_str().unwrap()).header("Content-Type", mime).body(data).send().await.unwrap();
@@ -1622,5 +1621,25 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
             }
         }
         assert!(bad.is_empty(), "shown without animation:\n{}", bad.join("\n"));
+    });
+}
+
+#[test]
+fn svg_is_rasterised_off_the_ui_thread_at_bubble_and_viewer_size_and_bad_svg_is_a_settled_error() {
+    runtime().block_on(async {
+        use crate::media::MediaError;
+        const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#f00"/></svg>"##;
+        let mut requests = crate::ViewRequests::new();
+        let tag = requests.start(matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new("!media:test") }).unwrap();
+        let ui = std::thread::current().id();
+        let bubble = crate::media_sdk::decode_within(SVG.to_vec(), "image/svg+xml", &tag, (320, 240)).await.unwrap();
+        assert_eq!((bubble.width, bubble.height, bubble.rgba[0..4].to_vec()), (512, 256, vec![255, 0, 0, 255]));
+        assert_ne!(bubble.decoded_on, ui);
+        let viewer = crate::media_sdk::decode_within(SVG.to_vec(), "image/svg+xml", &tag, (crate::media_sdk::LARGE_VIEW_SIDE, crate::media_sdk::LARGE_VIEW_SIDE)).await.unwrap();
+        assert_eq!((viewer.width, viewer.height), (2048, 1024));
+        // Not an SVG, an SVG bomb and an oversized one: InvalidImage / TooLarge, which the app settles (no retry).
+        for (bytes, expected) in [(b"not svg".to_vec(), MediaError::InvalidImage), (MEDIA_PNG.to_vec(), MediaError::InvalidImage), (vec![b' '; 6 << 20], MediaError::TooLarge)] {
+            assert_eq!(crate::media_sdk::decode_png(bytes, "image/svg+xml", &tag).await.err(), Some(expected));
+        }
     });
 }

@@ -559,11 +559,29 @@ fn picture_only_vs_file_card_choice() {
         assert_eq!(kind("m.image", Some(ok)), Image, "m.image {ok}");
     }
     // image/* the decoder does not know, not images, and no MIME: m.file stays a card; m.image is always a picture.
-    for no in ["image/tiff", "image/svg+xml", "application/pdf", "video/mp4", "IMAGE/PNG", ""] {
+    for no in ["image/tiff", "application/pdf", "video/mp4", "IMAGE/PNG", ""] {
         assert_eq!(kind("m.file", Some(no)), File, "m.file {no:?}");
     }
     assert_eq!(kind("m.file", None), File, "m.file without info");
     assert_eq!(kind("m.image", Some("image/tiff")), Image);
+    assert_eq!(kind("m.file", Some("image/svg+xml")), Image);
+}
+
+#[test]
+fn a_file_named_svg_is_a_picture_whatever_its_mime() {
+    use crate::history::MediaKind::{File, Image};
+    let kind = |name: &str, mime: Option<&str>| {
+        let mut j = serde_json::json!({"msgtype":"m.file","body":name,"filename":name,"url":"mxc://t/x"});
+        if let Some(m) = mime { j["info"] = serde_json::json!({"mimetype":m}); }
+        let m = media_of(&msgtype_of(j)).unwrap();
+        (m.kind, m.thumb.is_some())
+    };
+    for mime in [None, Some("application/octet-stream"), Some("text/xml")] {
+        assert_eq!(kind("Logo La bottega della vespa.svg", mime), (Image, true), "{mime:?}");
+    }
+    assert_eq!(kind("LOGO.SVG", None), (Image, true));
+    assert_eq!(kind("svg", None).0, File);
+    assert_eq!(kind("a.svgz", None).0, File);
 }
 
 #[test]

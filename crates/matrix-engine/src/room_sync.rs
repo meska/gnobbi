@@ -2432,7 +2432,7 @@ async fn cached_image(
         .or_else(|| crate::media::auto_get(tag.scope(), event).map(|b| (Original, b)));
     let Some((variant, bytes)) = hit else { return Ok(None) };
     let limit = if original { (crate::media_sdk::LARGE_VIEW_SIDE, crate::media_sdk::LARGE_VIEW_SIDE) } else { (320, 240) };
-    let preview = crate::media_sdk::decode_within(bytes.clone(), crate::media_sdk::mime_of(&bytes).ok_or(MediaError::InvalidImage)?, tag, limit).await?;
+    let preview = crate::media_sdk::decode_within(bytes.clone(), crate::media_sdk::mime_or_svg(&bytes).ok_or(MediaError::InvalidImage)?, tag, limit).await?;
     Ok(Some(crate::media::DownloadedPng { variant, bytes, preview }))
 }
 
@@ -3871,9 +3871,9 @@ fn thumb_key_of(source: &matrix_sdk::ruma::events::room::MediaSource) -> String 
     }.as_str())
 }
 
-/// An `m.file` whose MIME the picture decoder knows (png, jpeg, webp, gif) is shown as a picture; any other file stays a card.
+/// An `m.file` whose MIME the picture decoder knows (png, jpeg, webp, gif, svg), or named `.svg`, is shown as a picture; any other file stays a card.
 fn file_is_picture(msgtype: &MessageType) -> bool {
-    matches!(msgtype, MessageType::File(f) if f.info.as_deref().and_then(|i| i.mimetype.as_deref()).is_some_and(crate::media_sdk::decodable_mime))
+    matches!(msgtype, MessageType::File(f) if crate::media_sdk::svg_by_name(f.filename(), f.info.as_deref().and_then(|i| i.mimetype.clone())).as_deref().is_some_and(crate::media_sdk::decodable_mime))
 }
 
 /// Caption of an attachment, from the SDK only (`caption()` is None when the body is the file name):

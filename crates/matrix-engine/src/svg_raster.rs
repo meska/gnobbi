@@ -89,7 +89,7 @@ pub fn render_svg(bytes: &[u8], max_side: u32) -> Result<image::RgbaImage, SvgEr
     to_rgba(&pm).ok_or(SvgError::Invalid)
 }
 
-pub(crate) fn to_rgba(pm: &tiny_skia::Pixmap) -> Option<image::RgbaImage> {
+pub fn to_rgba(pm: &tiny_skia::Pixmap) -> Option<image::RgbaImage> {
     let raw = pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
     image::RgbaImage::from_raw(pm.width(), pm.height(), raw)
 }
