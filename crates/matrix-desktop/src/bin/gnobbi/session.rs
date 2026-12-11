@@ -165,6 +165,8 @@ pub struct RoomEdit {
     pub visibility: Option<Result<matrix_engine::operations::VisibilityInfo, matrix_engine::operations::OperationError>>,
     /// Writes sent by «Save» and not answered yet (the rule and the room part are separate requests).
     pending: u8,
+    /// A directory write is in flight: no second write and no Save until the server answers, so its error cannot be lost.
+    pub listing: bool,
 }
 
 impl RoomEdit {
@@ -2197,10 +2199,11 @@ impl Session {
         let OperationResult::Visibility { scope, result } = result else { return None };
         let Some(e) = self.edit.as_mut().filter(|e| &e.scope == scope) else { return Some(false) };
         // A refused change keeps the switch as the server last showed it and reports through the form's «Failed» line.
-        match (result, &e.visibility) {
-            (Err(_), Some(Ok(_))) => e.failed = true,
+        match (result, e.listing) {
+            (Err(_), true) => e.failed = true,
             _ => e.visibility = Some(result.clone()),
         }
+        e.listing = false;
         Some(true)
     }
 
@@ -2905,7 +2908,7 @@ impl Session {
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
         let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
-        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0 });
+        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0, listing: false });
         self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
         self.op_queue.push(OperationCommand::Visibility { scope: scope.clone(), set: None });
     }
@@ -2953,6 +2956,9 @@ impl Session {
     /// Sends only what changed, so a field the user may not edit is never touched.
     pub fn save_edit(&mut self) {
         let Some(e) = &mut self.edit else { return };
+        if e.listing {
+            return;
+        }
         let scope = e.scope.clone();
         let changed = |new: &str, old: &str| (new.trim() != old).then(|| new.trim().to_owned());
         let (name, topic) = (changed(&e.name, &e.original.0), changed(&e.topic, &e.original.1));
@@ -2975,7 +2981,11 @@ impl Session {
 
     /// Publishes (`true`) or unpublishes the edited room or space in the public directory; the answer refills `visibility`.
     pub fn set_visibility(&mut self, listed: bool) {
-        let Some(e) = &self.edit else { return };
+        let Some(e) = &mut self.edit else { return };
+        if e.listing {
+            return;
+        }
+        e.listing = true;
         self.op_queue.push(OperationCommand::Visibility { scope: e.scope.clone(), set: Some(listed) });
     }
 
@@ -4836,7 +4846,7 @@ mod leave_tests {
 
     #[test]
     fn the_edit_form_closes_only_when_every_write_worked() {
-        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: None, pending };
+        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: None, pending, listing: false };
         let access = |ok: bool| OperationResult::Access { scope: bots(), result: if ok { Ok(matrix_engine::operations::AccessInfo { current: "knock".into(), offered: vec![], can_change: true }) } else { Err(OperationError::Forbidden) } };
         // Name saved, rule refused: the form stays open with «Failed», in either order.
         let mut s = session();
@@ -4860,6 +4870,7 @@ mod leave_tests {
         let listing = |r| OperationResult::Visibility { scope: bots(), result: r };
         let shown = matrix_engine::operations::VisibilityInfo { listed: false, can_change: true };
         s.handle_result(listing(Ok(shown.clone())));
+        s.set_visibility(true);
         s.handle_result(listing(Err(OperationError::Forbidden)));
         assert!(s.edit.as_ref().is_some_and(|e| e.failed && e.visibility == Some(Ok(shown))));
     }
@@ -4869,7 +4880,7 @@ mod leave_tests {
         use matrix_engine::operations::{AccessInfo, VisibilityInfo};
         let (mut s, ctx) = (session(), crate::icons::test_context());
         ctx.enable_accesskit();
-        let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0 };
+        let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0, listing: false };
         e.access = Some(AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: access_can_change });
         e.visibility = if current == "test-missing-endpoint" { Some(Err(matrix_engine::operations::OperationError::NotFound)) } else { listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change })) };
         s.edit = Some(e);
@@ -4891,11 +4902,28 @@ mod leave_tests {
     #[test]
     fn directory_write_error_is_not_lost_when_save_is_pressed() {
         let mut s = session();
-        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0 });
+        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false });
         s.set_visibility(true);
         s.save_edit();
         s.handle_result(OperationResult::Visibility { scope: bots(), result: Err(OperationError::Forbidden) });
         assert!(s.edit.as_ref().is_some_and(|e| e.failed), "server error lost when Save closes the pending form");
+        assert!(s.edit.as_ref().is_some_and(|e| !e.listing && matches!(e.visibility, Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, .. })))), "switch keeps the server's value");
+    }
+
+    #[test]
+    fn one_directory_write_at_a_time_and_cancel_drops_the_answer() {
+        let mut s = session();
+        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false });
+        let before = s.op_queue.len();
+        s.set_visibility(true);
+        s.set_visibility(false);
+        assert_eq!(s.op_queue.len(), before + 1, "second write while one is in flight");
+        s.handle_result(OperationResult::Visibility { scope: bots(), result: Ok(matrix_engine::operations::VisibilityInfo { listed: true, can_change: true }) });
+        assert!(s.edit.as_ref().is_some_and(|e| !e.failed && !e.listing && matches!(e.visibility, Some(Ok(matrix_engine::operations::VisibilityInfo { listed: true, .. })))));
+        s.set_visibility(false);
+        s.edit = None;
+        s.handle_result(OperationResult::Visibility { scope: bots(), result: Err(OperationError::Forbidden) });
+        assert!(s.edit.is_none());
     }
 
     #[test]

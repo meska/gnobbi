@@ -44,7 +44,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
             Some(Ok(v)) => {
                 let mut on = v.listed;
                 // Enabled only for a public room the user may change (the engine already folds both into `can_change`).
-                if ui.add_enabled(v.can_change && !e.busy, egui::Checkbox::new(&mut on, i18n::t("Show in the public directory"))).changed() {
+                if ui.add_enabled(v.can_change && !e.busy && !e.listing, egui::Checkbox::new(&mut on, i18n::t("Show in the public directory"))).changed() {
                     list = Some(on);
                 }
             }
@@ -58,7 +58,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
             ui.colored_label(ui.visuals().error_fg_color, i18n::t("Failed"));
         }
         ui.horizontal_wrapped(|ui| {
-            save = ui.add_enabled(!e.busy && !e.name.trim().is_empty(), egui::Button::new(i18n::t("Save"))).clicked();
+            save = ui.add_enabled(!e.busy && !e.listing && !e.name.trim().is_empty(), egui::Button::new(i18n::t("Save"))).clicked();
             close = ui.button(i18n::t("Cancel")).clicked();
         });
     }));
