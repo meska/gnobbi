@@ -288,6 +288,8 @@ pub enum VerificationCommand {
     #[cfg(feature = "sdk")]
     RecoverKeys {
         account_id: AccountId,
+        /// The account the page showed when the command was made: the worker refuses if its client is another one.
+        user_id: String,
         key: crate::signin::Secret,
     },
     /// «Esporta chiavi…»: Element key file at `dest` (0600). The answer is `KeysExported`. `phrase` is
@@ -295,6 +297,8 @@ pub enum VerificationCommand {
     #[cfg(feature = "sdk")]
     ExportRoomKeys {
         account_id: AccountId,
+        /// The account the page showed when the command was made: the worker refuses if its client is another one.
+        user_id: String,
         dest: std::path::PathBuf,
         passphrase: crate::signin::Secret,
         phrase: Option<crate::signin::Secret>,
@@ -303,6 +307,8 @@ pub enum VerificationCommand {
     #[cfg(feature = "sdk")]
     ResetRecoveryKey {
         account_id: AccountId,
+        /// The account the page showed when the command was made: the worker refuses if its client is another one.
+        user_id: String,
         phrase: Option<crate::signin::Secret>,
     },
     /// Change the account password (UIA with the current one). The answer is `PasswordChanged` or `PasswordChangeFailed`.

@@ -542,13 +542,15 @@ impl DeviceVerification {
         if self.pending.is_some() || self.key_recovery == Some(RecoveryState::Pending) {
             return false;
         }
+        // The key commands carry the mxid the page shows: none known, nothing is sent.
+        let Some(user_id) = self.profile.as_ref().map(|p| p.0.clone()) else { return false };
         let Ok(key) = Secret::new(std::mem::take(&mut *key)) else {
             self.key_recovery = Some(RecoveryState::Failed(RecoveryFailure::InvalidKey));
             return false;
         };
         self.key_recovery = Some(RecoveryState::Pending);
         self.recovery_done = false;
-        self.pending = Some(VerificationCommand::RecoverKeys { account_id: self.account, key });
+        self.pending = Some(VerificationCommand::RecoverKeys { account_id: self.account, user_id, key });
         true
     }
     /// Queues the export once the file is chosen. The passphrase and the phrase live in the command;
@@ -567,6 +569,10 @@ impl DeviceVerification {
             page.busy = false;
             return false;
         }
+        let Some(user_id) = self.profile.as_ref().map(|p| p.0.clone()) else {
+            page.busy = false;
+            return false;
+        };
         let Ok(passphrase) = Secret::new(password.to_string()) else {
             page.busy = false;
             page.line = Some((crate::key_export::PasswordError::TooShort.text().into(), true));
@@ -586,6 +592,7 @@ impl DeviceVerification {
         page.line = None;
         self.pending = Some(VerificationCommand::ExportRoomKeys {
             account_id: self.account,
+            user_id,
             dest,
             passphrase,
             phrase: phrase_secret,
@@ -608,9 +615,10 @@ impl DeviceVerification {
         if self.pending.is_some() {
             return false;
         }
+        let Some(user_id) = self.profile.as_ref().map(|p| p.0.clone()) else { return false };
         page.busy = true;
         page.line = None;
-        self.pending = Some(VerificationCommand::ResetRecoveryKey { account_id: self.account, phrase });
+        self.pending = Some(VerificationCommand::ResetRecoveryKey { account_id: self.account, user_id, phrase });
         true
     }
     /// Which recovery dialog (create / enter the existing key) is due now, if any.
@@ -1516,6 +1524,21 @@ mod key_recovery_tests {
     use super::*;
     use matrix_engine::signin::{RecoveryFailure, RecoveryState};
 
+    fn profile(account: u64, user: &str) -> VerificationEvent {
+        VerificationEvent::Profile { account_id: AccountId::new(account), user_id: user.into(), display_name: None, device_id: None, avatar: None }
+    }
+
+    #[test]
+    fn key_commands_carry_the_shown_mxid_and_wait_for_it() {
+        use crate::key_export::{KeysKind, KeysPage};
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.keys = Some(KeysPage::new(KeysKind::Reset));
+        assert!(!v.reset_recovery(None) && v.pending.is_none(), "no mxid shown yet: nothing is sent");
+        v.apply(profile(1, "@a:x"));
+        assert!(v.reset_recovery(None));
+        assert!(matches!(&v.pending, Some(VerificationCommand::ResetRecoveryKey { user_id, .. }) if user_id == "@a:x"));
+    }
+
     fn complete(account: u64, complete: bool) -> VerificationEvent {
         VerificationEvent::KeysComplete { account_id: AccountId::new(account), complete }
     }
@@ -1534,6 +1557,7 @@ mod key_recovery_tests {
         v.accept_offer();
         assert!(v.pending.is_none() && v.keys.is_none(), "nothing is written when the account has a key");
         v.apply(disabled(1, true));
+        v.apply(profile(1, "@a:x"));
         v.offer_asked = false;
         v.accept_offer();
         assert!(matches!(v.pending, Some(VerificationCommand::ResetRecoveryKey { .. })));
@@ -1588,6 +1612,7 @@ mod key_recovery_tests {
     #[test]
     fn key_goes_into_one_command_and_failures_use_the_sign_in_wording() {
         let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(profile(1, "@a:x"));
         assert!(!v.recover_keys(zeroize::Zeroizing::new(String::new())));
         assert_eq!(v.key_recovery(), Some(RecoveryState::Failed(RecoveryFailure::InvalidKey)));
         assert_eq!(v.key_recovery_message(), Some("Wrong key. Check it and try again."));
@@ -1610,6 +1635,7 @@ mod key_recovery_tests {
         let a = AccountId::new(1);
         let z = |s: &str| zeroize::Zeroizing::new(s.to_owned());
         let mut v = DeviceVerification::new(a);
+        v.apply(profile(1, "@a:x"));
         assert!(!v.export_keys("/tmp/k".into(), &z("long enough pass"), None), "no page open");
         v.keys = Some(KeysPage::new(KeysKind::Export));
         assert!(v.export_keys("/tmp/k".into(), &z("long enough pass"), None));
@@ -1634,6 +1660,7 @@ mod key_recovery_tests {
         use matrix_engine::recovery::{RecoveryError, RecoverySecret};
         let a = AccountId::new(1);
         let mut v = DeviceVerification::new(a);
+        v.apply(profile(1, "@a:x"));
         v.keys = Some(KeysPage::new(KeysKind::Reset));
         assert!(v.reset_recovery(None));
         assert!(matches!(v.pending, Some(VerificationCommand::ResetRecoveryKey { .. })));

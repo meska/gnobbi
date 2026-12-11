@@ -496,6 +496,11 @@ impl VerificationFlow {
     }
 }
 
+/// The key commands carry the mxid the page showed: a client of another account must never act on them.
+fn is_account(client: &Client, shown: &str) -> bool {
+    client.user_id().is_some_and(|u| u.as_str() == shown)
+}
+
 /// Dedicated backend task. Sync remains independent even under UI backpressure.
 pub(crate) async fn run_service(
     client: Client,
@@ -625,7 +630,22 @@ pub(crate) async fn run_service(
                         if events.send(VerificationEvent::ProfileSaved { account_id, result, message }).await.is_err() { break; }
                         Ok(())
                     }
-                    VerificationCommand::RecoverKeys { account_id: requested, key } if requested == account_id => {
+                    VerificationCommand::RecoverKeys { account_id: requested, user_id, .. } if requested == account_id && !is_account(&client, &user_id) => {
+                        let state = crate::signin::RecoveryState::Failed(crate::signin::RecoveryFailure::Other);
+                        if events.send(VerificationEvent::KeysRecovery { account_id, state }).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::ExportRoomKeys { account_id: requested, user_id, .. } if requested == account_id && !is_account(&client, &user_id) => {
+                        let result = Err(crate::key_export::KeyExportError::Failed);
+                        if events.send(VerificationEvent::KeysExported { account_id, result }).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::ResetRecoveryKey { account_id: requested, user_id, .. } if requested == account_id && !is_account(&client, &user_id) => {
+                        let result = Err(crate::recovery::RecoveryError::Failed);
+                        if events.send(VerificationEvent::RecoveryKeyReset { account_id, result }).await.is_err() { break; }
+                        Ok(())
+                    }
+                    VerificationCommand::RecoverKeys { account_id: requested, key, .. } if requested == account_id => {
                         if events.send(VerificationEvent::KeysRecovery { account_id, state: crate::signin::RecoveryState::Pending }).await.is_err() { break; }
                         // The key lives only in this call; dropping it zeroizes it.
                         let outcome = crate::recovery::recover_all_with(client.clone(), zeroize::Zeroizing::new(key.0.to_string()), false).await;
@@ -639,7 +659,7 @@ pub(crate) async fn run_service(
                         if events.send(VerificationEvent::KeysComplete { account_id, complete }).await.is_err() { break; }
                         Ok(())
                     }
-                    VerificationCommand::ExportRoomKeys { account_id: requested, dest, passphrase, phrase } if requested == account_id => {
+                    VerificationCommand::ExportRoomKeys { account_id: requested, dest, passphrase, phrase, .. } if requested == account_id => {
                         let result = crate::key_export::run_export(&client, account_id, account_dir.as_deref(), &dest, &passphrase.0, phrase.as_ref().map(|p| p.0.as_str())).await;
                         drop((passphrase, phrase));
                         match &result {
@@ -649,7 +669,7 @@ pub(crate) async fn run_service(
                         if events.send(VerificationEvent::KeysExported { account_id, result }).await.is_err() { break; }
                         Ok(())
                     }
-                    VerificationCommand::ResetRecoveryKey { account_id: requested, phrase } if requested == account_id => {
+                    VerificationCommand::ResetRecoveryKey { account_id: requested, phrase, .. } if requested == account_id => {
                         let result = match crate::key_export::check_phrase_async(account_dir.as_deref(), account_id, phrase.as_ref().map(|p| p.0.as_str())).await {
                             Ok(()) => session.reset_recovery_key().await,
                             Err(_) => Err(crate::recovery::RecoveryError::WrongPhrase),

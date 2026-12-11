@@ -990,3 +990,33 @@ fn disposable_verification_target_gone_when_the_device_is_deleted() {
         assert!(!s.device_verified);
     });
 }
+
+/// A key command made for the account the page showed must not run on another account's client:
+/// no key is made, shown or exported, whatever the routing did.
+#[test]
+fn key_commands_of_another_mxid_are_refused_before_any_work() {
+    use crate::{recovery::RecoveryError, verification::{VerificationCommand as C, VerificationEvent as E}};
+    runtime().block_on(async {
+        // No login: the client belongs to no account, so any shown mxid is "another one" and no request is made.
+        let client = matrix_sdk::Client::builder().homeserver_url("http://127.0.0.1:9").build().await.unwrap();
+        let mut tasks = Vec::new();
+        let (mut tx, mut rx) = serve(&client, 1, &mut tasks);
+        let secret = |s: &str| crate::signin::Secret::new(s.to_owned()).unwrap();
+        let (a, user_id) = (AccountId::new(1), "@alice:x".to_owned());
+        tx.send(C::ResetRecoveryKey { account_id: a, user_id: user_id.clone(), phrase: None }).await.ok().unwrap();
+        tx.send(C::ExportRoomKeys { account_id: a, user_id: user_id.clone(), dest: "/nonexistent/k".into(), passphrase: secret("long enough pass"), phrase: None }).await.ok().unwrap();
+        tx.send(C::RecoverKeys { account_id: a, user_id, key: secret("EsTu key") }).await.ok().unwrap();
+        let mut seen = 0;
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while seen < 3 {
+                match rx.recv().await.expect("service alive") {
+                    E::RecoveryKeyReset { result, .. } => { assert!(matches!(result, Err(RecoveryError::Failed))); seen += 1 }
+                    E::KeysExported { result, .. } => { assert!(result.is_err()); seen += 1 }
+                    E::KeysRecovery { state, .. } => { assert!(matches!(state, crate::signin::RecoveryState::Failed(_))); seen += 1 }
+                    _ => {}
+                }
+            }
+        }).await.expect("three refusals");
+        for t in tasks { t.abort(); }
+    });
+}
