@@ -93,6 +93,8 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 dirs = "=7.0.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# renamex_np(RENAME_SWAP) and access(W_OK) for the in-app DMG updater.
+libc = "=0.2.191"
 tray-icon = { version = "=0.27.0", default-features = false }
 # Hide/unhide the whole app (an orderOut window gets no frames, so the tray click would never be seen).
 cocoa = "=0.27.0"

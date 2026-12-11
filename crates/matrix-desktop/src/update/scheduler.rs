@@ -108,15 +108,17 @@ fn target(channel: &Channel) -> &Path {
     match channel {
         Channel::AppImage { target } => target,
         Channel::WindowsPortable { exe } => exe,
+        Channel::MacDmg { app } => app,
         _ => Path::new(""),
     }
 }
 
 fn artifact_key(channel: &Channel, os: &str, arch: &str) -> Option<&'static str> {
-    use super::verify::{ANDROID_APK, LINUX_APPIMAGE, WINDOWS_ZIP};
+    use super::verify::{ANDROID_APK, LINUX_APPIMAGE, MACOS_DMG, WINDOWS_ZIP};
     match (channel, os, arch) {
         (Channel::AppImage { .. }, "linux", "x86_64") => Some(LINUX_APPIMAGE),
         (Channel::WindowsPortable { .. }, "windows", "x86_64") => Some(WINDOWS_ZIP),
+        (Channel::MacDmg { .. }, "macos", "aarch64") => Some(MACOS_DMG),
         (Channel::AndroidDirect, "android", "aarch64") => Some(ANDROID_APK),
         _ => None,
     }
@@ -175,12 +177,13 @@ mod online {
         static ATTEMPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let staging = match channel {
-            // The app's cache (`updates/`, the FileProvider folder); only the latest download is kept.
-            Channel::AndroidDirect => {
+            // The app's cache (`updates/`, the FileProvider folder on Android); only the latest download is kept.
+            // The macOS dmg is installed by `update::macos` (mount, verify, swap), never executed from here.
+            Channel::AndroidDirect | Channel::MacDmg { .. } => {
                 let dir = dirs.cache.join(UPDATES_DIR);
                 let _ = std::fs::remove_dir_all(&dir);
                 if let Err(e) = std::fs::create_dir_all(&dir) { matrix_domain::qeprintln!("update: {e}"); return None; }
-                dir.join(format!("gnobbi-{}.apk", c.build))
+                dir.join(format!("gnobbi-{}.{}", c.build, if matches!(channel, Channel::MacDmg { .. }) { "dmg" } else { "apk" }))
             }
             _ => target(channel).with_file_name(format!(".gnobbi.{}.{}.{}.new", c.build, std::process::id(), id)),
         };

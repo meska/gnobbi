@@ -250,3 +250,17 @@ fn apk_is_verified_but_never_executed() {
     assert!(matches!(stage(&t, apk, &bad, T10), Err(StageError::Verify(_))));
     assert!(!t.staging.exists());
 }
+
+#[test]
+fn a_dmg_is_verified_but_never_executed() {
+    let t = t("dmg");
+    // A script that would fail the self-test (and would leave a file if run) is just bytes to a dmg.
+    let b = script("touch executed; exit 1");
+    let mut c = cand(&b, 7);
+    c.file_name = "Gnobbi-1-macos-arm64.dmg".into();
+    let r = stage(&t, &b, &c, T10).unwrap();
+    assert_eq!(std::fs::read(&r.path).unwrap(), b);
+    assert!(!r.path.with_file_name("executed").exists());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&r.path).unwrap().permissions().mode() & 0o111, 0, "not executable");
+}

@@ -151,8 +151,8 @@ pub(super) fn handle_marker_with(dirs: &AppDirs, build: u64, target: &Path, prev
     if via_helper {
         return StartupAction::RestoreViaHelper { to_build: pending.to_build };
     }
-    // Revalidated under the lock: restoring needs both files to be plain files.
-    if !matches!((install::regular(target), install::regular(prev)), (Ok(true), Ok(true))) {
+    // Revalidated under the lock: restoring needs target and backup to be the same kind of plain entry (files; macOS: app folders).
+    if plain_kind(target).is_none() || plain_kind(target) != plain_kind(prev) {
         matrix_domain::qeprintln!("update: restore skipped: target or backup missing");
         return StartupAction::Continue;
     }
@@ -177,10 +177,24 @@ pub(super) fn pending(dirs: &AppDirs) -> Option<Pending> {
     read_pending(dirs).flatten()
 }
 
+/// `Some(is_dir)` for a plain file or folder, `None` for a symlink, a missing path or an error.
+fn plain_kind(p: &Path) -> Option<bool> {
+    let t = std::fs::symlink_metadata(p).ok()?.file_type();
+    (t.is_file() || t.is_dir()).then_some(t.is_dir())
+}
+
 /// Puts the backup back: a single rename over the target, so the executable name is never
 /// free in between. No second-rename fallback: it is destructive on every platform and can
-/// leave the target missing (INSTALL_STAGED_CONTRACT.md §3).
+/// leave the target missing (INSTALL_STAGED_CONTRACT.md §3). A macOS app folder cannot be renamed
+/// over a non-empty one: it is exchanged atomically, then the rejected build (now at `prev`) goes.
 fn restore(target: &Path, prev: &Path) -> std::io::Result<()> {
+    if plain_kind(target) == Some(true) {
+        super::macos::exchange(prev, target)?;
+        if let Err(e) = std::fs::remove_dir_all(prev) {
+            matrix_domain::qeprintln!("update: rejected build not removed: {e}");
+        }
+        return Ok(());
+    }
     std::fs::rename(prev, target)
 }
 
@@ -226,15 +240,19 @@ pub fn confirm_update_for(dirs: &AppDirs, build: u64, target: &Path) {
         return matrix_domain::qeprintln!("update: marker not removed, backup kept: {e}");
     }
     let prev = install::prev_of(target);
-    if let Err(e) = std::fs::remove_file(&prev).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+    let remove = |p: &Path| if plain_kind(p) == Some(true) { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+    if let Err(e) = remove(&prev).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
         matrix_domain::qeprintln!("update: backup not removed: {e}");
     }
 }
 
-/// Update target: Linux the `$APPIMAGE` file; Windows the running exe.
+/// Update target: Linux the `$APPIMAGE` file; Windows the running exe; macOS the running `.app` folder.
 fn target_real(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if cfg!(windows) {
         return std::env::current_exe().ok();
+    }
+    if cfg!(target_os = "macos") {
+        return std::env::current_exe().ok().and_then(|e| super::channel::mac_bundle(&e));
     }
     env("APPIMAGE").filter(|a| !a.is_empty()).map(PathBuf::from)
 }
@@ -253,6 +271,9 @@ pub fn confirm_update() {
 /// Starts the restored binary with the same arguments. Returns the error instead of exiting:
 /// a failed spawn must not look like a successful relaunch (INSTALL_STAGED_CONTRACT.md §5).
 fn relaunch(target: &Path) -> std::io::Result<()> {
+    if target.is_dir() {
+        return super::macos::open_new(target);
+    }
     let _child = std::process::Command::new(target)
         .args(std::env::args_os().skip(1))
         .env_remove("APPIMAGE")

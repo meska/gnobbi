@@ -1,4 +1,4 @@
-//! In-app update (Linux AppImage, Windows portable, Android `direct` APK). One file per card; no GUI here.
+//! In-app update (Linux AppImage, Windows portable, macOS Developer ID app, Android `direct` APK). One file per card; no GUI here.
 mod android;
 pub mod channel;
 pub mod label;
@@ -10,6 +10,7 @@ pub mod startup;
 pub mod stage;
 pub mod install;
 pub mod helper;
+pub mod macos;
 #[cfg(all(test, unix))]
 mod stage_tests;
 #[cfg(test)]

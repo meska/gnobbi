@@ -290,6 +290,10 @@ pub fn install_and_restart(dirs: &AppDirs, channel: &Channel, ready: &Ready) -> 
         // The system installer takes over after the user confirms; Android restarts the app, so nothing exits here.
         return Err(install_apk(ready, super::android::open_installer));
     }
+    if let Channel::MacDmg { app } = channel {
+        super::macos::install(dirs, app, ready)?;
+        std::process::exit(0)
+    }
     install_staged(dirs, channel, ready)?;
     std::process::exit(0)
 }

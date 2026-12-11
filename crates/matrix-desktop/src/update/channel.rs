@@ -1,5 +1,5 @@
 //! Update channel detection (AUTO_UPDATE.md §0.1-0.2). Pure: all facts come from [`Env`].
-//! Only `AppImage`, `WindowsPortable` and `AndroidDirect` are updated in-app; every other channel does nothing.
+//! Only `AppImage`, `WindowsPortable`, `MacDmg` and `AndroidDirect` are updated in-app; every other channel does nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,8 @@ pub enum Channel {
     AppImage { target: PathBuf },
     /// Windows `gnobbi.exe` in a writable folder.
     WindowsPortable { exe: PathBuf },
+    /// macOS Developer ID `.app` (DMG download, no `_MASReceipt`) in a writable, non-translocated folder; `app` is the bundle.
+    MacDmg { app: PathBuf },
     /// Android APK of the `direct` flavor (`BuildConfig.SELF_UPDATE`): the system installer applies the update.
     AndroidDirect,
     /// Mac App Store / TestFlight (Apple updates it).
@@ -26,7 +28,7 @@ pub enum Channel {
 impl Channel {
     /// True when the app may check for and download updates itself.
     pub fn self_updates(&self) -> bool {
-        matches!(self, Channel::AppImage { .. } | Channel::WindowsPortable { .. } | Channel::AndroidDirect)
+        matches!(self, Channel::AppImage { .. } | Channel::WindowsPortable { .. } | Channel::MacDmg { .. } | Channel::AndroidDirect)
     }
 }
 
@@ -45,7 +47,7 @@ pub struct Env {
     pub current_exe: Option<PathBuf>,
     /// macOS: `<bundle>/Contents/_MASReceipt/receipt` exists.
     pub mas_receipt: bool,
-    /// Windows: the folder of `gnobbi.exe` is writable.
+    /// Windows: the folder of `gnobbi.exe` is writable. macOS: the folder holding the `.app` is.
     pub exe_dir_writable: bool,
     /// Android: `BuildConfig.SELF_UPDATE` (true only in the `direct` flavor, never in the Play build).
     pub android_direct: bool,
@@ -71,10 +73,14 @@ impl Env {
                 .and_then(Path::parent)
                 .is_some_and(|c| c.join("_MASReceipt/receipt").exists()),
             // shortcut: readonly flag + Program Files name; a real ACL check needs a write probe, which this module must not do.
-            exe_dir_writable: dir.is_some_and(|d| {
-                !d.to_string_lossy().contains("Program Files")
-                    && std::fs::metadata(d).is_ok_and(|m| !m.permissions().readonly())
-            }),
+            exe_dir_writable: if std::env::consts::OS == "macos" {
+                current_exe.as_deref().and_then(mac_bundle).and_then(|a| a.parent().map(mac_writable)).unwrap_or(false)
+            } else {
+                dir.is_some_and(|d| {
+                    !d.to_string_lossy().contains("Program Files")
+                        && std::fs::metadata(d).is_ok_and(|m| !m.permissions().readonly())
+                })
+            },
             android_direct: android_direct(),
             packaged: has_package_identity(),
             home,
@@ -89,6 +95,11 @@ pub fn detect_channel(env: &Env) -> Channel {
     match env.os.as_str() {
         "linux" => detect_linux(env),
         "macos" if env.mas_receipt => Channel::MacStore,
+        "macos" => match env.current_exe.as_deref().and_then(mac_bundle) {
+            // Translocated (quarantined, run from Downloads) and mounted images are read-only copies: nothing to replace.
+            Some(app) if env.exe_dir_writable && !in_target(&app) && !app.starts_with("/Volumes") && !app.components().any(|c| c.as_os_str() == "AppTranslocation") => Channel::MacDmg { app },
+            _ => Channel::Unknown,
+        },
         "android" if env.android_direct => Channel::AndroidDirect,
         "windows" if env.packaged => Channel::WindowsStore,
         "windows" => match &env.current_exe {
@@ -144,6 +155,26 @@ fn detect_linux(env: &Env) -> Channel {
         Some(e) if in_target(e) => Channel::Unknown,
         Some(e) if ["/usr", "/opt"].iter().any(|p| e.starts_with(p)) => Channel::SystemPackage,
         _ => Channel::Unknown,
+    }
+}
+
+/// `<X>.app` of `<X>.app/Contents/MacOS/<bin>`.
+pub(super) fn mac_bundle(exe: &Path) -> Option<PathBuf> {
+    let app = exe.parent()?.parent()?.parent()?;
+    (exe.parent()?.file_name()? == "MacOS" && app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// Real permission check (owner, ACLs), not a mode bit: the app folder must let us create siblings and rename.
+fn mac_writable(dir: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dir;
+        false
     }
 }
 
@@ -232,6 +263,32 @@ mod tests {
     }
 
     #[test]
+    fn macos_developer_id_bundle_updates_itself_only_where_it_can_be_replaced() {
+        let mac = |exe: &str, writable: bool, receipt: bool| Env {
+            os: "macos".into(),
+            current_exe: Some(exe.into()),
+            exe_dir_writable: writable,
+            mas_receipt: receipt,
+            ..Env::default()
+        };
+        let exe = "/Applications/Gnobbi.app/Contents/MacOS/Gnobbi";
+        let ch = detect_channel(&mac(exe, true, false));
+        assert_eq!(ch, Channel::MacDmg { app: "/Applications/Gnobbi.app".into() });
+        assert!(ch.self_updates());
+        // store receipt always wins (TestFlight/App Store are updated by Apple)
+        assert_eq!(detect_channel(&mac(exe, true, true)), Channel::MacStore);
+        for (e, w) in [
+            (exe, false), // /Applications of a standard user
+            ("/private/var/folders/x/AppTranslocation/ABC/d/Gnobbi.app/Contents/MacOS/Gnobbi", true),
+            ("/Volumes/Gnobbi/Gnobbi.app/Contents/MacOS/Gnobbi", true),
+            ("/Users/u/gnobbi/target/release/gnobbi", true),
+            ("/Users/u/bin/Contents/MacOS/Gnobbi", true), // not inside a .app
+        ] {
+            assert_eq!(detect_channel(&mac(e, w, false)), Channel::Unknown, "{e}");
+        }
+    }
+
+    #[test]
     fn windows_needs_writable_folder_and_not_target() {
         let win = Env {
             os: "windows".into(),
@@ -276,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn only_three_channels_self_update() {
+    fn only_four_channels_self_update() {
         assert!(Channel::AppImage { target: "x".into() }.self_updates());
         assert!(!Channel::MacStore.self_updates());
         assert!(!Channel::Unknown.self_updates());

@@ -102,7 +102,8 @@ fn run(c: &Candidate, body: impl Read, staging: &Path, timeout: Duration) -> Res
     };
     let mut guard = Guard(staging, false);
     // On Android the staged file is an APK, not executable: the system installer checks it (hash here, signature in `Native.installApk`).
-    if !cfg!(target_os = "android") {
+    // A dmg is no executable either: `update::macos` mounts it and self-tests the app inside, after the signature checks.
+    if !cfg!(target_os = "android") && !c.file_name.ends_with(".dmg") {
         // Step 9.
         #[cfg(unix)]
         std::fs::set_permissions(staging, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(StageError::Io)?;
@@ -169,7 +170,7 @@ fn extract_exe(zip: &Path, dest: &Path) -> Result<(u64, String), StageError> {
     Ok((n, sha256))
 }
 
-fn self_test(path: &Path, build: u64, timeout: Duration) -> Result<(), StageError> {
+pub(super) fn self_test(path: &Path, build: u64, timeout: Duration) -> Result<(), StageError> {
     use std::process::{Command, Stdio};
     #[cfg(test)]
     let gate = crate::preferences::spawn_gate();

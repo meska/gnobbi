@@ -819,7 +819,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // First frame drawn: a freshly installed build is confirmed (else the next starts would roll it back).
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             static CONFIRM: std::sync::Once = std::sync::Once::new();
             CONFIRM.call_once(|| { std::thread::spawn(matrix_desktop::update::startup::confirm_update); });
@@ -3324,8 +3324,8 @@ fn main() -> eframe::Result {
             let _ = matrix_desktop::quiet_fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive(NO_INDEX_LOG.parse().unwrap())).with_writer(std::io::stderr).try_init();
         }
     }
-    // Updater (Windows/Linux): the Windows helper mode and `--self-test` must run before anything else.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    // Updater (Windows/Linux/macOS): the Windows helper mode and `--self-test` must run before anything else.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let Some(code) = matrix_desktop::update::helper::dispatch(&args) {
@@ -3372,7 +3372,7 @@ fn main() -> eframe::Result {
             }
         }
     }
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
     if let Some(d) = &dirs {
         matrix_desktop::update::scheduler::start(d.clone(), matrix_desktop::update::shared_state(), Default::default());
     }

@@ -5,8 +5,8 @@ use matrix_desktop::i18n::t as tr;
 use matrix_desktop::{AppDirs, DesignTokens};
 
 /// Real state and the same action as the «Update» row in settings (`start_update` holds the unsent-message guard).
-#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
-pub fn bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
+fn updater_bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
     use matrix_desktop::update::{self, Status};
     // Test hook (debug/test-hooks builds only): screenshots need an offer without a signed manifest.
     let fake = matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_UPDATE").is_some();
@@ -17,9 +17,21 @@ pub fn bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
     });
 }
 
+/// macOS: the Developer ID app updates itself; a store build (receipt) keeps the store button.
+#[cfg(target_os = "macos")]
+pub fn bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) {
+    if matrix_desktop::update::self_updates() { updater_bar(ui, dirs, t) } else { store_bar(ui, t) }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "android"))]
+pub fn bar(ui: &mut egui::Ui, dirs: Option<&AppDirs>, t: &DesignTokens) { updater_bar(ui, dirs, t) }
+
+#[cfg(target_os = "ios")]
+pub fn bar(ui: &mut egui::Ui, _: Option<&AppDirs>, t: &DesignTokens) { store_bar(ui, t) }
+
 /// Store builds (macOS, iOS): same button, the tap opens the store page and installs nothing.
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
-pub fn bar(ui: &mut egui::Ui, _: Option<&AppDirs>, t: &DesignTokens) {
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn store_bar(ui: &mut egui::Ui, t: &DesignTokens) {
     use matrix_desktop::store_update::{self, announced};
     let a = announced();
     show(ui, a.as_ref().map(|a| a.version.clone()), false, None, t, || {
