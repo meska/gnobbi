@@ -132,23 +132,52 @@ fn coordinates(fix: &Fix) -> String {
     }
 }
 
+/// Percent-encodes everything but the RFC 3986 unreserved bytes (UTF-8 bytes, so accents and `&`, `(`, `)` are safe).
+fn pct(s: &str) -> String {
+    s.bytes().fold(String::new(), |mut out, b| {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+        out
+    })
+}
+
+/// The pin's label: the place's name, else the coordinates.
+fn label(fix: &Fix, name: &str) -> String {
+    pct(if name.trim().is_empty() { fix.body() } else { name.trim().to_owned() }.as_str())
+}
+
+/// Apple Maps: `ll` centres the map, `q` is what puts the pin on it.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn apple_maps_url(fix: &Fix, name: &str) -> String {
+    format!("https://maps.apple.com/?ll={:.6},{:.6}&q={}", fix.lat, fix.lon, label(fix, name))
+}
+
+/// Android `geo:` intent: `0,0` plus `q=lat,lon(label)` is the form every maps app draws a pin for.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn geo_uri(fix: &Fix, name: &str) -> String {
+    format!("geo:0,0?q={:.6},{:.6}({})", fix.lat, fix.lon, label(fix, name))
+}
+
 /// The system maps app (iOS: Apple Maps through its https link; Android: a `geo:` intent). Phones only. False when nothing
 /// took the point (no maps app): the caller then opens the page on openstreetmap.org.
 #[cfg(target_os = "ios")]
-pub fn open_in_maps(fix: &Fix) -> bool {
-    SafeWebUrl::parse(&format!("https://maps.apple.com/?ll={:.6},{:.6}", fix.lat, fix.lon)).is_some_and(|url| {
+pub fn open_in_maps(fix: &Fix, name: &str) -> bool {
+    SafeWebUrl::parse(&apple_maps_url(fix, name)).is_some_and(|url| {
         drop(matrix_desktop::open_url(&url));
         true
     })
 }
 
 #[cfg(target_os = "android")]
-pub fn open_in_maps(fix: &Fix) -> bool {
-    crate::mobile::open_geo(fix)
+pub fn open_in_maps(fix: &Fix, name: &str) -> bool {
+    crate::mobile::open_geo(&geo_uri(fix, name))
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn open_in_maps(_: &Fix) -> bool {
+pub fn open_in_maps(_: &Fix, _: &str) -> bool {
     false
 }
 
@@ -166,7 +195,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open
     if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
         *open = Some(url);
     }
-    if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix) {
+    if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix, name) {
         open.clone_from(&link);
     }
 }
@@ -205,6 +234,23 @@ pub fn preview(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apple_maps_pins_the_point_with_the_name_or_the_coordinates() {
+        let fix = Fix::new(12.345678, -9.87, None).unwrap();
+        assert_eq!(apple_maps_url(&fix, "Duomo"), "https://maps.apple.com/?ll=12.345678,-9.870000&q=Duomo");
+        assert_eq!(apple_maps_url(&fix, ""), "https://maps.apple.com/?ll=12.345678,-9.870000&q=12.345678%2C%20-9.870000");
+        assert_eq!(apple_maps_url(&fix, "  "), apple_maps_url(&fix, ""));
+        assert_eq!(apple_maps_url(&fix, "Bar & Caffè (Nord)"), "https://maps.apple.com/?ll=12.345678,-9.870000&q=Bar%20%26%20Caff%C3%A8%20%28Nord%29");
+        assert!(SafeWebUrl::parse(&apple_maps_url(&fix, "Bar & Caffè")).is_some());
+    }
+
+    #[test]
+    fn android_geo_uri_has_the_pin_form() {
+        let fix = Fix::new(12.345678, -9.87, None).unwrap();
+        assert_eq!(geo_uri(&fix, "Bar & Caffè"), "geo:0,0?q=12.345678,-9.870000(Bar%20%26%20Caff%C3%A8)");
+        assert_eq!(geo_uri(&fix, ""), "geo:0,0?q=12.345678,-9.870000(12.345678%2C%20-9.870000)");
+    }
 
     #[test]
     fn the_equator_and_the_meridian_are_the_centre_of_the_world() {

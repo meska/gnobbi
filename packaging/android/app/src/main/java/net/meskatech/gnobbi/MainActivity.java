@@ -273,11 +273,10 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    /** Called by the engine over JNI: a received location opens in the system maps app (a `geo:` intent with a pin on the point). */
-    public boolean openMap(double lat, double lon) {
+    /** Called by the engine over JNI: a received location opens in the system maps app (the `geo:0,0?q=lat,lon(label)` URI built in place.rs). */
+    public boolean openMap(String geoUri) {
         try {
-            String point = String.format(Locale.ROOT, "%.6f,%.6f", lat, lon);
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + point + "?q=" + point)));
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)));
             return true;
         } catch (RuntimeException e) { // no app answers geo:
             Log.w("Gnobbi", "open map failed: " + e.getClass().getSimpleName());

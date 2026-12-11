@@ -332,9 +332,9 @@ pub fn set_bar_icons(light_theme: bool) {
     }
 }
 
-/// Android: the system maps app on a point (`MainActivity.openMap`, a `geo:` intent; the chooser appears when several apps answer).
+/// Android: the system maps app on a `geo:` URI (`MainActivity.openMap`; the chooser appears when several apps answer).
 #[cfg(target_os = "android")]
-pub fn open_geo(fix: &matrix_domain::Fix) -> bool {
+pub fn open_geo(uri: &str) -> bool {
     use jni::{jni_sig, jni_str, objects::JObject};
     let (Ok(ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return false };
     // SAFETY: as in android_insets.
@@ -342,7 +342,8 @@ pub fn open_geo(fix: &matrix_domain::Fix) -> bool {
     let res = vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
         // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        env.call_method(&activity, jni_str!("openMap"), jni_sig!("(DD)Z"), &[fix.lat.into(), fix.lon.into()])?.z()
+        let uri = env.new_string(uri)?;
+        env.call_method(&activity, jni_str!("openMap"), jni_sig!("(Ljava/lang/String;)Z"), &[(&uri).into()])?.z()
     });
     if let Err(e) = &res {
         log::warn!("gnobbi open map: {e:?}");
