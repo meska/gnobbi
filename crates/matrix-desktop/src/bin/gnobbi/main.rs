@@ -2508,7 +2508,8 @@ impl App {
             if std::mem::take(&mut self.rail.refresh_devices) {
                 v.refresh();
             }
-            devices::show(ui.ctx(), v, &mut self.rail, &mut self.device_fields, t);
+            let picture = crate::avatar::lookup(&s.avatars, v.profile_avatar());
+            devices::show(ui.ctx(), v, &picture, &mut self.rail, &mut self.device_fields, t);
             devices::dialogs(ui.ctx(), v, &mut self.device_fields);
             verify::popup(ui.ctx(), v, t);
             devices::new_key(ui.ctx(), v);

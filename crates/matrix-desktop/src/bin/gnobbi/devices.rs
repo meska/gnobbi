@@ -84,13 +84,14 @@ pub fn modal_open(v: &DeviceVerification) -> bool {
 }
 
 /// The «Dispositivi» drawer, opened from «Impostazioni»; «‹» goes back there.
-pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::rail::State, f: &mut Fields, t: &DesignTokens) {
+pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::avatar::Avatar, rail: &mut crate::rail::State, f: &mut Fields, t: &DesignTokens) {
     let (mut back, mut begin, mut delete) = (false, None, None);
     let closed = crate::rail::drawer_back(ctx, rail.panel, "devices-drawer", i18n::t("Devices"), rail.devices, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.;
+                    account_header(ui, v.profile(), picture, t);
                     if let Some(own) = v.own().cloned() {
                         crate::settings::section(ui, i18n::t("This device"), t);
                         row(ui, &own, t, |ui| {
@@ -355,6 +356,21 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
         f.key.clear();
     }
     answer
+}
+
+/// The account this page works on, from the same `DeviceVerification` that runs its commands: picture, name, mxid.
+fn account_header(ui: &mut egui::Ui, profile: Option<&(String, Option<String>)>, picture: &crate::avatar::Avatar, t: &DesignTokens) {
+    let Some((id, name)) = profile else { return };
+    let name = name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(32.), egui::Sense::hover());
+        crate::avatar::paint(ui, rect.center(), 32., rgb(crate::AVATAR), picture, &matrix_desktop::initials(name), 14., rgb(t.on_accent));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            ui.add(egui::Label::new(RichText::new(name).color(rgb(t.text))).truncate());
+            if name != id { ui.add(egui::Label::new(RichText::new(id).size(11.).color(rgb(t.secondary))).truncate()); }
+        });
+    });
 }
 
 /// The account the keys on this page belong to: the mxid, as plain data.
