@@ -23,6 +23,12 @@ const MAX_STYLE_LINKS: usize = 4_000_000;
 const MAX_DASHES: f64 = 4e6;
 /// Style rules (`{` in a sheet) times elements: usvg tries every rule on every element, about 15-30 ns a pair.
 const MAX_STYLE_PAIRS: usize = 20_000_000;
+/// Bytes of style sheets times elements (about 4 ns each: 2e8 is under a second); then per element `class` and `style` lengths, `=` between two `<`, and `xmlns` in the file.
+const MAX_SHEET_WORK: usize = 200_000_000;
+const MAX_CLASS_BYTES: usize = 256;
+const MAX_STYLE_ATTR_BYTES: usize = 4096;
+const MAX_ATTRS_PER_TAG: usize = 1024;
+const MAX_XMLNS: usize = 256;
 /// Pixel rows crossed by the edges of all paths, and the sum of their squares per row (many edges alive on one row cost more than linearly): about 1.3 s and 1 s.
 const MAX_EDGE_ROWS: f64 = 4e6;
 const MAX_EDGE_SQ: f64 = 4e10;
@@ -85,6 +91,36 @@ fn url_ids(v: &str) -> Vec<&str> {
 /// Every `#name` in the style sheets. A sheet links elements by selector, which is not followed: each of these counts as a link of every element.
 fn style_ids<'a>(xml: &'a roxmltree::Document<'a>) -> Vec<&'a str> {
     xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).flat_map(|t| url_ids(t).into_iter().chain(t.split('#').skip(1).filter_map(|r| r.split(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c))).next()).filter(|i| !i.is_empty()))).collect()
+}
+
+/// Before the reader: it is quadratic in the attributes of an element and the namespaces in scope (a value cannot hold `<`, so `=` between two `<` bounds the attributes).
+fn raw_ok(text: &str) -> bool {
+    text.matches("xmlns").count() <= MAX_XMLNS && text.split('<').all(|t| t.matches('=').count() <= MAX_ATTRS_PER_TAG)
+}
+
+/// A selector with a combinator (descendant, `>`, `+`, `~`) is tried against every ancestor: only `.c`, `tag`, `tag.c`, `#id`, `*` and comma lists are accepted.
+fn sheet_selectors_ok(css: &str) -> bool {
+    let (mut depth, mut prelude, mut rest) = (0u32, String::new(), css);
+    while let Some(c) = rest.chars().next() {
+        if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.split_once("*/").map_or("", |(_, r)| r);
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' => {
+                if depth == 0 && prelude.split(',').any(|p| p.trim().contains(|c: char| c.is_whitespace() || ">+~".contains(c))) {
+                    return false;
+                }
+                depth += 1;
+                prelude.clear();
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => prelude.push(c),
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Rough vertex count of a shape: every vertex takes at least two bytes of its `d` or `points`.
@@ -384,6 +420,9 @@ pub fn render_svg(bytes: &[u8], max_side: u32) -> Result<image::RgbaImage, SvgEr
         return Err(SvgError::InputTooLarge);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| SvgError::Invalid)?; // no from_data: it would gunzip without a bound
+    if !raw_ok(text) {
+        return Err(SvgError::TooExpensive);
+    }
     // Parsing and conversion recurse; whatever the caller's stack, they run on one sized for the node limit.
     std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -402,25 +441,30 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
         return Err(SvgError::TooExpensive);
     }
     let mut ids = HashMap::new();
+    let mut odd_id = false;
     for n in xml.descendants().filter(Node::is_element) {
         // usvg keeps the first of two equal ids, a map the last: a copy would hide what is counted
         if let Some(i) = n.attribute("id").filter(|i| !i.is_empty()) {
             // svgtypes ends an id at a different character in href, url(#..) and url('#..'): such an id would hide links from `links`
-            if i.contains(|c: char| WS.contains(&c) || "'\"()".contains(c)) {
-                return Err(SvgError::Invalid);
-            }
+            // (C12: such an id is counted as cited by every element, like a sheet with a backslash)
+            odd_id |= i.contains(|c: char| WS.contains(&c) || "'\"()".contains(c));
             if ids.insert(i, n).is_some() {
                 return Err(SvgError::Invalid);
             }
         }
     }
-    let rules: usize = xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).map(|t| t.matches('{').count()).sum();
-    if rules.saturating_mul(xml.descendants().count()) > MAX_STYLE_PAIRS {
+    let sheets: Vec<&str> = xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).collect();
+    let rules: usize = sheets.iter().map(|t| t.matches('{').count()).sum();
+    let elems = xml.descendants().count();
+    if rules.saturating_mul(elems) > MAX_STYLE_PAIRS || sheets.iter().map(|t| t.len()).sum::<usize>().saturating_mul(elems) > MAX_SHEET_WORK || !sheets.iter().all(|t| sheet_selectors_ok(t)) {
+        return Err(SvgError::TooExpensive);
+    }
+    if xml.descendants().filter(Node::is_element).any(|n| n.attribute("class").is_some_and(|v| v.len() > MAX_CLASS_BYTES) || n.attribute("style").is_some_and(|v| v.len() > MAX_STYLE_ATTR_BYTES)) {
         return Err(SvgError::TooExpensive);
     }
     let mut cited = style_ids(&xml);
     // a CSS escape (`#k0\$`) names an id the reader above cannot spell: then every id counts as cited
-    if xml.descendants().filter(|n| n.has_tag_name("style")).any(|s| s.descendants().filter_map(|d| d.text()).any(|t| t.contains('\\'))) {
+    if odd_id || sheets.iter().any(|t| t.contains('\\')) {
         cited.extend(ids.keys().copied());
     }
     cited.retain(|i| ids.contains_key(i));
@@ -758,9 +802,13 @@ mod tests {
         let by_href = doc(&format!(r##"{}<use xlink:href="#m&#9;x"/>"##, target("m&#9;x")));
         let by_url = doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url(#m&#9;x)"/>"##, target("m&#9;x")));
         let by_quote = doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url('#m x')"/>"##, target("m x")));
+        // C12: not refused any more, only counted as cited by every element; what matters is that they end quickly
         for svg in [by_href, by_url, by_quote, doc(&target("m'x")), doc(&target("m(x)"))] {
-            assert_eq!(attack(svg, 512), Err(SvgError::Invalid));
+            assert!(attack(svg, 512).is_ok());
         }
+        // many of them: every element cites every id
+        let many: String = (0..3000).map(|i| format!(r#"<g id="a b{i}"/>"#)).collect();
+        assert_eq!(attack(doc(&format!("{many}{}", "<g/>".repeat(2000))), 64), Err(SvgError::TooManyNodes));
         assert!(attack(doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url(#m.x-1_y:z)"/>"##, target("m.x-1_y:z"))), 512).is_ok());
     }
 
@@ -903,15 +951,38 @@ mod tests {
                                 let t = Instant::now();
                                 let r = attack(svg.clone(), side);
                                 assert!(t.elapsed() < Duration::from_secs(10), "{form} {what} {scale} {place} {k}x{m} side {side}: {:?}", t.elapsed());
-                                if form == "tab" && what != "filter" {
-                                    assert_eq!(r, Err(SvgError::Invalid), "{form} {what} {scale} {place} {k}");
-                                }
+                                let _ = r; // C12: a tab id is no longer refused outright; the time bound above is the check
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn b21_to_b24_and_c12() {
+        let nest = |sel: &str| doc(&format!("<style>{sel}{{fill:red}}</style>{}<rect width='1' height='1'/>{}", "<g>".repeat(44), "</g>".repeat(44)));
+        for sel in ["nope g g g g g g g g rect", "a>b", "a+b", "a~b"] {
+            assert_eq!(timed(nest(sel), 512, 2), Err(SvgError::TooExpensive), "{sel}");
+        }
+        assert!(timed(nest("rect, .a, g.b, #i, *"), 512, 2).is_ok());
+        let rects = |m: usize| r#"<rect width="1" height="1"/>"#.repeat(m);
+        assert_eq!(timed(doc(&format!("<style>*{{{}}}</style>{}", "fill:red;".repeat(10_000), rects(19_000))), 512, 2), Err(SvgError::TooExpensive));
+        assert_eq!(timed(doc(&format!("<style>{}b{{fill:red}}</style>{}", "a,".repeat(100_000), rects(19_000))), 512, 2), Err(SvgError::TooExpensive));
+        assert_eq!(timed(doc(&format!(r#"<rect width="1" height="1" class="{}"/>"#, "a ".repeat(200))), 512, 2), Err(SvgError::TooExpensive));
+        assert_eq!(timed(doc(&format!(r#"<rect width="1" height="1" style="{}"/>"#, "fill:red;".repeat(50_000))), 512, 2), Err(SvgError::TooExpensive));
+        let attrs: String = (0..100_000).map(|i| format!(r#"a{i}="" "#)).collect();
+        assert_eq!(timed(doc(&format!(r#"<rect width="1" height="1" {attrs}/>"#)), 512, 2), Err(SvgError::TooExpensive));
+        let decl: String = (0..10_000).map(|i| format!(r#"xmlns:p{i}="u{i}" "#)).collect();
+        assert_eq!(timed(format!(r#"<svg {NS} {decl}width="10" height="10"/>"#), 512, 2), Err(SvgError::TooExpensive));
+        // Illustrator: a few classes, lists with commas
+        let ai = doc(r#"<style>.st0,.st1{fill:#f00;}.st2{fill:#00f;}</style><rect class="st0" width="50" height="100"/><rect class="st2" x="50" width="50" height="100"/>"#);
+        let img = render_svg(ai.as_bytes(), 64).unwrap();
+        assert_eq!((img.get_pixel(5, 5).0, img.get_pixel(60, 5).0), ([255, 0, 0, 255], [0, 0, 255, 255]));
+        // C12: ids with a space (Wikimedia world map) are drawn
+        let map = doc(r##"<path id="papua new guinea" d="M0 0H100V100H0z" fill="#f00"/>"##);
+        assert!(timed(map, 64, 2).is_ok());
     }
 
     #[test]
