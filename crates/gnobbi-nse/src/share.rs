@@ -6,7 +6,7 @@ use matrix_sdk::{
     attachment::AttachmentConfig,
     ruma::{
         RoomId, UInt,
-        api::client::sync::sync_events::v5 as http,
+        api::client::sync::sync_events::msc4186 as http,
         assign,
         events::{StateEventType, room::message::TextMessageEventContent},
     },
@@ -46,7 +46,7 @@ pub fn send_image(
                 let phase = |what: &str| if std::env::var_os("GNOBBI_SHARE_TIMING").is_some() { eprintln!("{what}: {} ms", t0.elapsed().as_millis()) };
                 let client = lite_client(dir, pass, HOLDER).await?;
                 client
-                    .set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Native);
+                    .set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
                 client
                     .encryption()
                     .enable_cross_process_store_lock(HOLDER.into())
@@ -56,10 +56,10 @@ pub fn send_image(
                     .sliding_sync("share")
                     .map_err(|_| Fail::Net)?
                     .with_to_device_extension(
-                        assign!(http::request::ToDevice::default(), { enabled: Some(true) }),
+                        assign!(http::request::ToDevice::default(), { enabled: true }),
                     )
                     .with_e2ee_extension(
-                        assign!(http::request::E2EE::default(), { enabled: Some(true) }),
+                        assign!(http::request::E2EE::default(), { enabled: true }),
                     )
                     .poll_timeout(Duration::ZERO)
                     .network_timeout(Duration::from_secs(10))

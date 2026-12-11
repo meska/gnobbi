@@ -195,6 +195,7 @@ struct App {
     /// A message of another account chosen in the merged list's «Messaggi».
     merged_hit: Option<(usize, matrix_engine::operations::MessageHit)>,
     /// iOS: what the share extension's room index was last written for (sidebar revision and catalog id per account).
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     share_key: Vec<(u64, Option<u64>)>,
     trust: Option<Vec<u8>>,
     /// A parked account to bring forward at the end of the frame (a click on one of its notifications).

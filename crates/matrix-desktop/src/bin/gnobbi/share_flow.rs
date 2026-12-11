@@ -116,7 +116,7 @@ fn request(job: &Job, limit: u64) -> Option<SendRequest> {
     let attachment = match &job.file {
         Some((path, name)) => {
             std::fs::metadata(path).ok().filter(|m| 0 < m.len() && m.len() <= limit)?;
-            Some(Attachment { filename: name.clone(), data: std::fs::read(path).ok()?, voice: None })
+            Some(Attachment { filename: name.clone(), data: std::fs::read(path).ok()?, voice: None, delivery: Default::default(), album: None })
         }
         None => None,
     };
@@ -347,6 +347,7 @@ impl App {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // read on Android only
 pub struct Shortcuts {
     published: Vec<String>,
     checked: Option<Instant>,

@@ -28,7 +28,7 @@ pub fn share_targets(accounts: &[&[RoomSummary]], query: &str) -> Vec<ShareTarge
         .enumerate()
         .flat_map(|(account, rooms)| {
             let needle = &needle;
-            rooms.iter().enumerate().filter(move |(_, r)| !r.info.invited && !r.info.is_space && room_matches(&r.name, &r.info, needle)).map(move |(room, _)| ShareTarget { account, room })
+            rooms.iter().enumerate().filter(move |(_, r)| !r.info.pending() && !r.info.is_space && room_matches(&r.name, &r.info, needle)).map(move |(room, _)| ShareTarget { account, room })
         })
         .collect();
     let at = |t: &ShareTarget| &accounts[t.account][t.room];
