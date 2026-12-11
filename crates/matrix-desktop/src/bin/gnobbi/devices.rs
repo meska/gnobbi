@@ -101,6 +101,7 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, rail: &mut crate::r
                         });
                     }
                     crate::settings::section(ui, i18n::t("Keys"), t);
+                    mxid_line(ui, v.profile().map(|p| p.0.as_str()));
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 110.).max(80.);
                         ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
@@ -287,18 +288,19 @@ pub enum Offer {
 pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
     use matrix_desktop::key_export::OfferKind;
     let kind = v.recovery_offer(suppressed)?;
-    offer_window(ctx, kind == OfferKind::Enter, v.key_recovery(), v.key_recovery_message(), v.recovery_done(), f, t)
+    offer_window(ctx, kind == OfferKind::Enter, v.profile().map(|p| p.0.as_str()), v.key_recovery(), v.key_recovery_message(), v.recovery_done(), f, t)
 }
 
 /// The dialog itself, from plain state (also driven by the screenshot hook). «Recupera» is the one primary action;
 /// «Annulla» is secondary, «Non chiedere più» a quiet link. The body scrolls when the keyboard leaves little room.
-fn offer_window(ctx: &egui::Context, enter: bool, state: Option<RecoveryState>, failure: Option<&str>, done: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
+fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Option<RecoveryState>, failure: Option<&str>, done: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
     let mut answer = None;
     let busy = state == Some(RecoveryState::Pending);
     let max_height = (ctx.content_rect().height() - 24.).max(120.);
     egui::Window::new(i18n::t("Recovery key")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_max_width(crate::dir::fit(ui, 380.));
         egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height.min(300.)).auto_shrink([true, true]).show(ui, |ui| {
+            mxid_line(ui, mxid);
             if done {
                 ui.label(i18n::t("Keys recovered"));
                 ui.add_space(8.);
@@ -355,6 +357,13 @@ fn offer_window(ctx: &egui::Context, enter: bool, state: Option<RecoveryState>, 
     answer
 }
 
+/// The account the keys on this page belong to: the mxid, as plain data.
+fn mxid_line(ui: &mut egui::Ui, mxid: Option<&str>) {
+    if let Some(id) = mxid {
+        ui.add(egui::Label::new(RichText::new(id).monospace()).selectable(true));
+    }
+}
+
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, t: &DesignTokens) -> bool {
     let button = egui::Button::new(egui::RichText::new(label).color(rgb(t.on_accent))).fill(rgb(t.accent));
     ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], button)).inner.clicked()
@@ -368,7 +377,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let mut f = Fields::default();
     if !kind.is_empty() && kind != "-done" { f.key = "EsTu 4kqz 9x2m VWfa".into(); }
     let state = match kind { "-busy" => Some(RecoveryState::Pending), "-failed" => Some(RecoveryState::Failed(RecoveryFailure::InvalidKey)), _ => None };
-    offer_window(ctx, true, state, (kind == "-failed").then(|| i18n::t("Wrong key. Check it and try again.")), kind == "-done", &mut f, t);
+    offer_window(ctx, true, Some("@demo:example.org"), state, (kind == "-failed").then(|| i18n::t("Wrong key. Check it and try again.")), kind == "-done", &mut f, t);
 }
 
 /// The one view of a freshly created recovery key (here and in the sign-in step): readable, selectable,
@@ -413,6 +422,7 @@ fn save_key_file(path: &std::path::Path, key: &str, kept: &mut bool) -> bool {
 /// Also the progress and error of the creation while the Devices drawer may be closed.
 pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
     use matrix_desktop::key_export::*;
+    let mxid = v.profile().map(|p| p.0.clone());
     let Some(page) = v.keys.as_mut().filter(|p| p.kind == KeysKind::Reset) else { return };
     let key = page.secret.as_ref().map(|s| s.expose().to_owned());
     if key.is_none() && !page.busy && page.line.is_none() {
@@ -421,6 +431,7 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
     let mut close = false;
     egui::Window::new(i18n::t("New recovery key")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_max_width(crate::dir::fit(ui, 380.));
+        mxid_line(ui, mxid.as_deref());
         let Some(key) = &key else {
             if page.busy {
                 ui.horizontal(|ui| {

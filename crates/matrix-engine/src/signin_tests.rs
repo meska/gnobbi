@@ -918,3 +918,28 @@ fn disposable_reset_key_shown_with_identity_only_opens_the_storage() {
 fn disposable_reset_key_shown_over_an_existing_recovery_opens_the_storage() {
     runtime().block_on(async { shown_key_opens_the_storage_elsewhere(&fixture(), 354, "enabled").await });
 }
+
+/// Two accounts in one app: each one's shown key opens its own secret storage and not the other's.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_reset_key_of_two_accounts_opens_only_its_own_storage() {
+    use crate::recovery::verify_key_opens_storage;
+    runtime().block_on(async {
+        let config = fixture();
+        let mut keys = Vec::new();
+        let mut sessions = Vec::new();
+        for (name, n) in [("alice", 360), ("bob", 361)] {
+            let mut s = login(&config, name, n).await;
+            let c = s.client.as_ref().unwrap().clone();
+            c.encryption().wait_for_e2ee_initialization_tasks().await;
+            c.encryption().bootstrap_cross_signing(None).await.unwrap();
+            keys.push(s.reset_recovery_key().await.unwrap_or_else(|e| panic!("{name}: {e:?}")).expose().to_owned());
+            sessions.push(c);
+        }
+        for i in 0..2 {
+            verify_key_opens_storage(&sessions[i], &keys[i]).await.expect("own key opens own storage");
+            assert!(verify_key_opens_storage(&sessions[i], &keys[1 - i]).await.is_err(), "the other account's key must not open this storage");
+        }
+    });
+}

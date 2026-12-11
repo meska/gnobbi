@@ -134,6 +134,19 @@ pub fn normalize_key(raw: &str) -> zeroize::Zeroizing<String> {
     zeroize::Zeroizing::new(if base58 { packed } else { visible.trim().to_owned() })
 }
 
+/// Reads the secret storage back from the server (SDK) and decrypts the master key with `key`.
+pub async fn verify_key_opens_storage(client: &matrix_sdk::Client, key: &str) -> Result<(), RecoveryError> {
+    use matrix_sdk::ruma::events::secret::request::SecretName;
+    let check = async {
+        let store = client.encryption().secret_storage().open_secret_store(key).await.map_err(|_| RecoveryError::Failed)?;
+        match store.get_secret(SecretName::CrossSigningMasterKey).await {
+            Ok(Some(master)) if !master.is_empty() => Ok(()),
+            _ => Err(RecoveryError::Failed),
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), check).await.map_err(|_| RecoveryError::Deadline)?
+}
+
 /// Caller must arrange secure, explicit delivery; this is not a UI DTO.
 /// No automatic clipboard, file, diagnostic or screenshot integration.
 pub struct RecoverySecret(zeroize::Zeroizing<String>);
@@ -356,6 +369,13 @@ impl AccountSession {
     /// UIAA). Disabled: a first-time `enable_new_recovery`. Incomplete: refused, this device lacks
     /// secrets and the new store would stay empty. No rollback on failure.
     pub async fn reset_recovery_key(&mut self) -> Result<RecoverySecret, RecoveryError> {
+        let client = self.client.clone().ok_or(RecoveryError::LoggedOut)?;
+        let secret = self.reset_recovery_key_unchecked().await?;
+        // The key is shown only if the server's secret storage opens with it and holds the master key.
+        verify_key_opens_storage(&client, secret.expose()).await?;
+        Ok(secret)
+    }
+    async fn reset_recovery_key_unchecked(&mut self) -> Result<RecoverySecret, RecoveryError> {
         use matrix_sdk::encryption::recovery::RecoveryState as State;
         let client = self.client.clone().ok_or(RecoveryError::LoggedOut)?;
         let complete = client.encryption().cross_signing_status().await.is_some_and(|s| s.is_complete());
