@@ -1008,6 +1008,8 @@ impl Session {
         if self.stickers.scope.as_ref() != Some(&scope) {
             // The account's packs are the same in every room: keep them on screen until the new room's answer.
             (self.stickers.scope, self.stickers.fetched) = (Some(scope.clone()), None);
+            // Opening a room again reads its packs again when the last read failed.
+            if matches!(self.stickers.room_packs.get(&scope), Some(Err(_))) { self.stickers.room_packs_reset(&scope); }
         }
         let open = self.stickers.wants_packs();
         if cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_DEBUG_STICKER_FIXTURE").is_some() {
@@ -1017,7 +1019,7 @@ impl Session {
             self.stickers.room_packs.entry(scope).or_insert_with(|| Ok(vec![demo("GIF", 9), demo("Gatti", 1)]));
             return false;
         }
-        if self.stickers.room_packs_asked.insert(scope.clone()) {
+        if self.stickers.room_packs_due(&scope, std::time::Instant::now()) {
             self.op_queue.push(OperationCommand::RoomPacks { scope: scope.clone() });
         }
         for edit in self.stickers.edits.drain(..) {
@@ -2243,7 +2245,7 @@ impl Session {
                 return Some(true);
             }
             OperationResult::RoomPacks { scope, result } => {
-                self.stickers.room_packs.insert(scope.clone(), result.clone().map_err(|_| ()));
+                self.stickers.room_packs_settled(scope, result.clone(), std::time::Instant::now());
                 return Some(true);
             }
             OperationResult::PackPreview { room, result } => {

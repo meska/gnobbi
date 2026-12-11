@@ -189,8 +189,11 @@ pub struct Panel {
     pub scope: Option<matrix_domain::RoomScope>,
     pub fetched: Option<std::time::Instant>,
     /// Rooms whose state was already read for unenabled packs (once per session) and what it held.
-    pub room_packs: std::collections::HashMap<matrix_domain::RoomScope, Result<Vec<StickerPack>, ()>>,
+    /// `Err` only once the automatic retries are spent (or the room is of another account).
+    pub room_packs: std::collections::HashMap<matrix_domain::RoomScope, Result<Vec<StickerPack>, matrix_engine::operations::OperationError>>,
     pub room_packs_asked: std::collections::HashSet<matrix_domain::RoomScope>,
+    /// Failed reads so far and when the next automatic one is due.
+    pub room_packs_retry: std::collections::HashMap<matrix_domain::RoomScope, (u8, Option<std::time::Instant>)>,
     pub local: Local,
     section: Option<Section>,
     query: String,
@@ -259,7 +262,7 @@ impl Panel {
         if let Err(e) = result {
             self.error = Some(i18n::t(if import { import_error_line(*e) } else { edit_error_line(*e) }));
             // The pack left the box when asked: read the rooms again so a failed one comes back.
-            (self.room_packs, self.room_packs_asked) = Default::default();
+            (self.room_packs, self.room_packs_asked, self.room_packs_retry) = Default::default();
         }
     }
 
@@ -290,6 +293,36 @@ impl Panel {
                 self.link = None;
             }
         }
+    }
+
+    /// The room's read answered: a failure retries after 2, 4, 8 s (three retries) unless the room is another account's; the error shows only when they are spent.
+    pub fn room_packs_settled(&mut self, scope: &matrix_domain::RoomScope, result: Result<Vec<StickerPack>, matrix_engine::operations::OperationError>, now: std::time::Instant) {
+        let Err(e) = result else {
+            self.room_packs_retry.remove(scope);
+            self.room_packs.insert(scope.clone(), result);
+            return;
+        };
+        let tries = self.room_packs_retry.get(scope).map_or(0, |r| r.0) + 1;
+        let more = tries <= 3 && e != matrix_engine::operations::OperationError::WrongScope;
+        self.room_packs_retry.insert(scope.clone(), (tries, more.then(|| now + std::time::Duration::from_secs(1 << tries))));
+        if !more {
+            self.room_packs.insert(scope.clone(), Err(e));
+        }
+    }
+
+    /// `true` when the room's packs must be read now: the first time, or an automatic retry came due.
+    pub fn room_packs_due(&mut self, scope: &matrix_domain::RoomScope, now: std::time::Instant) -> bool {
+        if self.room_packs_asked.insert(scope.clone()) {
+            return true;
+        }
+        self.room_packs_retry.get_mut(scope).is_some_and(|r| r.1.take_if(|d| *d <= now).is_some())
+    }
+
+    /// Forget what was read for the room (a retry tap, or the room opened again): the next frame reads it anew.
+    pub fn room_packs_reset(&mut self, scope: &matrix_domain::RoomScope) {
+        self.room_packs.remove(scope);
+        self.room_packs_retry.remove(scope);
+        self.room_packs_asked.remove(scope);
     }
 
     /// «Add pack» on a pack of the open room's box: only this one is enabled, and it leaves the box.
@@ -360,7 +393,7 @@ pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
 
 /// The unenabled packs of the open room, above the composer; nothing when there are none.
 pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domain::RoomScope) {
-    let mut add = None;
+    let (mut add, mut again) = (None, false);
     match panel.room_packs.get(scope) {
         Some(Ok(list)) if !list.is_empty() => {
             ui.add_space(4.);
@@ -376,10 +409,22 @@ pub fn room_packs_box(ui: &mut egui::Ui, panel: &mut Panel, scope: &matrix_domai
             }
             ui.add_space(4.);
         }
-        Some(Err(())) => {
-            ui.horizontal_wrapped(|ui| ui.label(RichText::new(i18n::t("Packs not loaded")).color(ui.visuals().error_fg_color)));
+        Some(Err(e)) => {
+            let line = i18n::t(room_packs_error_line(*e));
+            let retry = ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(line).color(ui.visuals().error_fg_color));
+                crate::icons::button(ui, crate::icons::Icon::ArrowClockwise, false, &i18n::t("Retry")).clicked()
+            });
+            if retry.inner {
+                again = true;
+            }
         }
+        // A retry is waiting: wake up to send it.
+        None if panel.room_packs_retry.get(scope).is_some_and(|r| r.1.is_some()) => ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)),
         _ => {}
+    }
+    if again {
+        panel.room_packs_reset(scope);
     }
     if let Some(id) = add {
         panel.add_room_pack(scope, &id);
@@ -1145,6 +1190,18 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     });
 }
 
+/// The one line saying why the room's packs could not be read.
+pub fn room_packs_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
+    use matrix_engine::operations::OperationError as E;
+    match error {
+        E::WrongScope => "Room of another account",
+        E::Transport => "Server not reachable",
+        E::Forbidden => "Not allowed by the server",
+        E::Unavailable | E::NotFound => "Message or pack not found",
+        E::InvalidInput | E::TooLarge | E::Unsupported | E::Empty => "Packs not loaded",
+    }
+}
+
 /// The one line saying why a pack change failed.
 pub fn edit_error_line(error: matrix_engine::operations::OperationError) -> &'static str {
     use matrix_engine::operations::OperationError as E;
@@ -1197,6 +1254,42 @@ mod tests {
         assert_eq!(run("hello".into()), (false, 1));
         assert_eq!(run(dir.join("nope.png").to_string_lossy().into_owned()), (false, 1));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn room_packs_retry_by_themselves_then_say_why_and_clear_on_success() {
+        use matrix_engine::operations::OperationError as E;
+        use std::time::{Duration, Instant};
+        let scope = |a| matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(a), room_id: matrix_domain::RoomId::new("!r:s.org") };
+        let (sc, t0) = (scope(1), Instant::now());
+        let mut p = Panel::default();
+        assert!(p.room_packs_due(&sc, t0) && !p.room_packs_due(&sc, t0));
+        // A passing error: nothing shown, a retry comes due with growing waits, success clears everything.
+        p.room_packs_settled(&sc, Err(E::Transport), t0);
+        assert!(p.room_packs.get(&sc).is_none() && !p.room_packs_due(&sc, t0) && p.room_packs_due(&sc, t0 + Duration::from_secs(2)));
+        p.room_packs_settled(&sc, Err(E::Transport), t0);
+        assert!(!p.room_packs_due(&sc, t0 + Duration::from_secs(3)) && p.room_packs_due(&sc, t0 + Duration::from_secs(4)));
+        p.room_packs_settled(&sc, Ok(vec![]), t0);
+        assert!(matches!(p.room_packs.get(&sc), Some(Ok(l)) if l.is_empty()) && p.room_packs_retry.is_empty());
+        // A lasting error: three retries, then the cause stays until a tap reads again.
+        let sc = scope(2);
+        p.room_packs_due(&sc, t0);
+        for _ in 0..3 {
+            p.room_packs_settled(&sc, Err(E::Forbidden), t0);
+            assert!(p.room_packs.get(&sc).is_none());
+        }
+        p.room_packs_settled(&sc, Err(E::Forbidden), t0);
+        assert!(matches!(p.room_packs.get(&sc), Some(Err(E::Forbidden))) && !p.room_packs_due(&sc, t0 + Duration::from_secs(99)));
+        p.room_packs_reset(&sc);
+        assert!(p.room_packs.get(&sc).is_none() && p.room_packs_due(&sc, t0));
+        // Another account's room: no retry, shown at once.
+        let sc = scope(3);
+        p.room_packs_settled(&sc, Err(E::WrongScope), t0);
+        assert!(matches!(p.room_packs.get(&sc), Some(Err(E::WrongScope))));
+        let it = include_str!("../../../locales/it.tsv");
+        for e in [E::WrongScope, E::Transport, E::Forbidden, E::NotFound, E::InvalidInput] {
+            assert!(it.contains(&format!("\t{}\t", room_packs_error_line(e))), "{e:?}");
+        }
     }
 
     #[test]
