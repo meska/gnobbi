@@ -117,7 +117,7 @@ fn disposable_join_live_member_without_display_name() {
         let (alice, bob) = (login(&config, "alice", 61).await, login(&config, "bob", 62).await);
         let bob_client = bob.client.clone().unwrap();
         println!("clear display name: {:?}", bob_client.account().set_display_name(None).await);
-        println!("profile displayname after clear: {:?}", bob_client.account().get_display_name().await);
+        assert_eq!(bob_client.account().get_display_name().await.unwrap(), None);
         let rid = join_room(alice.client.as_ref().unwrap(), true).await;
         let mut scene = JoinScene::open(&alice, rid.as_str()).await;
 
@@ -158,5 +158,41 @@ fn disposable_join_live_invited_then_leaves_at_once() {
         assert_eq!(members.len(), 1, "bob is gone from the list: {members:?}");
         assert!(members.iter().all(|(id, _)| id != "@bob:matrix-desktop.test"));
         scene.row(Status::Left, "Roberto Leave").await;
+    });
+}
+
+
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run by tools/auth_smoke.py"]
+fn disposable_join_live_resent_join_adds_no_row() {
+    use crate::status_line::Status;
+    let config = fixture();
+    runtime().block_on(async {
+        let (alice, bob) = (login(&config, "alice", 61).await, login(&config, "bob", 62).await);
+        let bob_client = bob.client.clone().unwrap();
+        bob_client.account().set_display_name(Some("Roberto Rejoin")).await.unwrap();
+        let rid = join_room(alice.client.as_ref().unwrap(), true).await;
+        let mut scene = JoinScene::open(&alice, rid.as_str()).await;
+        bob_client.join_room_by_id(&rid).await.unwrap();
+        scene.sync_until("joined count 2 from the sync", |n| n == 2).await;
+        scene.row(Status::Joined, "Roberto Rejoin").await;
+
+        // Already in: the same join again with one more field (what a bridge does) changes nothing visible.
+        let room = bob_client.get_room(&rid).unwrap();
+        let content = serde_json::json!({"membership": "join", "displayname": "Roberto Rejoin", "net.test.extra": 1});
+        room.send_state_event_raw("m.room.member", bob_client.user_id().unwrap().as_str(), content).await.unwrap();
+        // A later name change is the marker: once its row is in, the resent join has been processed too.
+        bob_client.account().set_display_name(Some("Roberto Marker")).await.unwrap();
+        let start = std::time::Instant::now();
+        let rows = loop {
+            let rows = scene.status_rows().await;
+            if rows.iter().any(|(s, ..)| matches!(s, Status::DisplayName { .. })) {
+                break rows;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(45), "timeout: no marker row; rows: {rows:?}");
+            scene.sync.sliding_round().await.unwrap();
+        };
+        let joined = rows.iter().filter(|(s, who, _)| *s == Status::Joined && who == "Roberto Marker").count();
+        assert_eq!(joined, 1, "one Joined row for bob, not one per resent join: {rows:?}");
     });
 }

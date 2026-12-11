@@ -2905,8 +2905,9 @@ pub(crate) fn poll_from_parts<'a>(
     }
 }
 
-/// What a membership item says. `M::None` is an event the SDK could not compare with a previous
-/// one (first join, backfill without `prev_content`): its own membership decides, never a blank row.
+/// What a membership item says. `M::None` is an event that changes nothing visible (a leave→leave,
+/// or a member already in resending its join with other fields): only a leave is worded, a join
+/// would be a false «joined» row. A first join without `prev_content` is already `M::Joined`.
 fn member_status(
     change: matrix_sdk_ui::timeline::MembershipChange,
     membership: Option<&matrix_sdk::ruma::events::room::member::MembershipState>,
@@ -2918,7 +2919,6 @@ fn member_status(
     Some(match change {
         M::Joined | M::InvitationAccepted => Status::Joined,
         M::Left => Status::Left,
-        M::None if membership == Some(&S::Join) => Status::Joined,
         M::None if membership == Some(&S::Leave) => crate::status_line::unclassified_leave(sender_is_subject),
         M::Banned | M::KickedAndBanned => Status::Banned,
         M::Unbanned => Status::Unbanned,
@@ -2953,10 +2953,6 @@ async fn status_row(
             let status = member_status(change.change()?, membership, event.sender() == change.user_id())?;
             let mut who = history_sender(room, change.user_id()).await;
             who.name = who.name.or_else(|| change.display_name());
-            // The event's own `avatar_url` leads when the member is not in the store yet (first join).
-            if who.avatar.is_none() {
-                who.avatar = change.avatar_url().map(|u| u.to_string());
-            }
             let name = label(&who);
             reason = match change.content() {
                 Original { content, .. } => content.reason.clone(),
@@ -3698,8 +3694,9 @@ mod member_status_tests {
 
     #[test]
     fn join_without_displayname_falls_back_to_the_mxid() {
-        // First join, no previous event: the SDK says `None`, the content says join.
-        assert_eq!(member_status(M::None, Some(&S::Join), true), Some(Status::Joined));
+        // First join, no previous event: the SDK already says `Joined`; `None` + join is a resent join, no row.
+        assert_eq!(member_status(M::Joined, Some(&S::Join), true), Some(Status::Joined));
+        assert_eq!(member_status(M::None, Some(&S::Join), true), None);
         assert_eq!(display_label(None, "@marco:x.test"), "marco");
     }
 
