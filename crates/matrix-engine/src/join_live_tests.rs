@@ -52,7 +52,7 @@ impl JoinScene {
         let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
         let mut views = crate::ViewRequests::new();
         let tag = views.start(self.scope.clone()).unwrap();
-        let request = crate::history::HistoryRequest { tag, before: None, open: false };
+        let request = crate::history::HistoryRequest { tag, before: None, open: false, until: None };
         assert!(crate::room_sync::serve_history(&self.client, &self.timelines, AccountId::new(61), request, &mut out).await);
         let page = tokio::time::timeout(std::time::Duration::from_secs(20), results.recv()).await.expect("history page in 20 s").unwrap().page.unwrap();
         page.events.into_iter().filter_map(|e| e.status_row.map(|r| (r.status, r.subject, e.sender.avatar))).collect()
