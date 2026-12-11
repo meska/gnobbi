@@ -332,6 +332,7 @@ impl LiveOperations {
             | OperationResult::RoomEdited { .. }
             | OperationResult::Aliases { .. }
             | OperationResult::Access { .. }
+            | OperationResult::Visibility { .. }
             | OperationResult::InviteAnswered { .. }
             | OperationResult::RoomSearch { .. }
             | OperationResult::ServerProbed { .. }

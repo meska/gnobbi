@@ -161,6 +161,8 @@ pub struct RoomEdit {
     /// Access rule as the server has it, and the one picked in the form.
     pub access: Option<matrix_engine::operations::AccessInfo>,
     pub join: String,
+    /// Publication in the public directory as the server has it (never kept locally), or why it could not be read/written.
+    pub visibility: Option<Result<matrix_engine::operations::VisibilityInfo, matrix_engine::operations::OperationError>>,
     /// Writes sent by «Save» and not answered yet (the rule and the room part are separate requests).
     pending: u8,
 }
@@ -2190,6 +2192,14 @@ impl Session {
         Some(true)
     }
 
+    /// Public-directory listing results for the «Modifica stanza» form; `Some` (changed) when settled here.
+    fn result_visibility(&mut self, result: &OperationResult) -> Option<bool> {
+        let OperationResult::Visibility { scope, result } = result else { return None };
+        let Some(e) = self.edit.as_mut().filter(|e| &e.scope == scope) else { return Some(false) };
+        e.visibility = Some(result.clone());
+        Some(true)
+    }
+
     /// Sticker results; `Some` (changed) when settled here.
     fn result_stickers(&mut self, result: &OperationResult) -> Option<bool> {
         match result {
@@ -2439,6 +2449,9 @@ impl Session {
             return changed;
         }
         if let Some(changed) = self.result_access(&result) {
+            return changed;
+        }
+        if let Some(changed) = self.result_visibility(&result) {
             return changed;
         }
         if let Some(changed) = self.result_members_and_moderation(&result) {
@@ -2888,8 +2901,9 @@ impl Session {
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
         let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
-        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), pending: 0 });
+        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0 });
         self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
+        self.op_queue.push(OperationCommand::Visibility { scope: scope.clone(), set: None });
     }
 
     /// «⋮» of the space was opened: asks again what «Esci dallo spazio» depends on; the last answer for the same space stays meanwhile.
@@ -2953,6 +2967,12 @@ impl Session {
         if room_part {
             self.op_queue.push(OperationCommand::EditRoom { scope, name, topic, avatar: e.avatar.take() });
         }
+    }
+
+    /// Publishes (`true`) or unpublishes the edited room or space in the public directory; the answer refills `visibility`.
+    pub fn set_visibility(&mut self, listed: bool) {
+        let Some(e) = &self.edit else { return };
+        self.op_queue.push(OperationCommand::Visibility { scope: e.scope.clone(), set: Some(listed) });
     }
 
     pub fn alias_action(&mut self, action: matrix_engine::alias::AliasAction) {
@@ -4812,7 +4832,7 @@ mod leave_tests {
 
     #[test]
     fn the_edit_form_closes_only_when_every_write_worked() {
-        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), pending };
+        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: None, pending };
         let access = |ok: bool| OperationResult::Access { scope: bots(), result: if ok { Ok(matrix_engine::operations::AccessInfo { current: "knock".into(), offered: vec![], can_change: true }) } else { Err(OperationError::Forbidden) } };
         // Name saved, rule refused: the form stays open with «Failed», in either order.
         let mut s = session();

@@ -246,6 +246,13 @@ pub fn space_error_line(error: OperationError) -> &'static str {
     }
 }
 
+/// Pubblicazione nell'elenco pubblico del server, com'è sul server; `can_change` solo con regola `public` e permessi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VisibilityInfo {
+    pub listed: bool,
+    pub can_change: bool,
+}
+
 /// Regola di accesso attuale, quelle che la room version permette e se l'utente può cambiarla.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessInfo {
@@ -374,6 +381,11 @@ pub enum OperationCommand {
     Access {
         scope: RoomScope,
         set: Option<String>,
+    },
+    /// Pubblicazione di una stanza o di uno spazio nell'elenco pubblico: `set` pubblica o ritira; risposta `OperationResult::Visibility`.
+    Visibility {
+        scope: RoomScope,
+        set: Option<bool>,
     },
     /// Join by alias (`#a:server`) or room ID (`!id:server`), typed or taken from the directory.
     JoinRoom {
@@ -798,6 +810,10 @@ pub enum OperationResult {
     Access {
         scope: RoomScope,
         result: Result<AccessInfo, OperationError>,
+    },
+    Visibility {
+        scope: RoomScope,
+        result: Result<VisibilityInfo, OperationError>,
     },
     Members {
         scope: RoomScope,

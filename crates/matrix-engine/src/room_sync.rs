@@ -881,6 +881,10 @@ impl RoomListWorker {
                                     let result = crate::access::access(&operation_client, account, &scope, set.as_deref()).await;
                                     OperationResult::Access { scope, result }
                                 }
+                                OperationCommand::Visibility { scope, set } => {
+                                    let result = crate::access::visibility(&operation_client, account, &scope, set).await;
+                                    OperationResult::Visibility { scope, result }
+                                }
                                 OperationCommand::CreateRoom { name, topic, public } => {
                                     let result = crate::operations::create_room(
                                         &operation_client,
