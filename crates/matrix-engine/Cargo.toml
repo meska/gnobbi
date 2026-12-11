@@ -158,5 +158,9 @@ name = "sticker_anim"
 required-features = ["sdk"]
 
 [[test]]
+name = "sticker_anim_play"
+required-features = ["sdk"]
+
+[[test]]
 name = "fed_directory_join"
 required-features = ["sdk"]

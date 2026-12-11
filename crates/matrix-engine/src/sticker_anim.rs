@@ -83,6 +83,124 @@ fn reencode(f: &anim::Frames) -> Option<AnimatedSticker> {
     None
 }
 
+/// Frames kept in memory for the visible cells; the SDK's encrypted media store stays the only copy on disk.
+pub const CACHE_BYTES: usize = 3 * anim::MAX_BYTES;
+/// Decodes running at once: a screen full of GIFs does not spawn a thread per cell.
+const MAX_DECODING: usize = 4;
+
+/// Decoded frames, least recently used out first, never above `limit` bytes. Memory only, never written anywhere.
+pub struct FrameCache<K> {
+    limit: usize,
+    used: usize,
+    entries: std::collections::VecDeque<(K, std::sync::Arc<anim::Frames>)>,
+}
+impl<K: PartialEq> FrameCache<K> {
+    pub fn new(limit: usize) -> Self {
+        Self { limit, used: 0, entries: Default::default() }
+    }
+    pub fn used_bytes(&self) -> usize {
+        self.used
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    /// A hit becomes the most recent.
+    pub fn get(&mut self, key: &K) -> Option<std::sync::Arc<anim::Frames>> {
+        let i = self.entries.iter().position(|(k, _)| k == key)?;
+        let e = self.entries.remove(i)?;
+        let f = e.1.clone();
+        self.entries.push_back(e);
+        Some(f)
+    }
+    /// `false` (nothing stored) when the frames alone are over the limit.
+    pub fn insert(&mut self, key: K, frames: std::sync::Arc<anim::Frames>) -> bool {
+        let n = frames.bytes();
+        if n > self.limit {
+            return false;
+        }
+        if let Some(i) = self.entries.iter().position(|(k, _)| *k == key) {
+            self.used -= self.entries.remove(i).map_or(0, |e| e.1.bytes());
+        }
+        while self.used + n > self.limit {
+            self.used -= self.entries.pop_front().map_or(0, |e| e.1.bytes());
+        }
+        self.used += n;
+        self.entries.push_back((key, frames));
+        true
+    }
+}
+
+/// What to paint for a visible cell and when to come back: `ctx.request_repaint_after(next_in)`.
+pub struct Tick {
+    pub frames: std::sync::Arc<anim::Frames>,
+    pub index: usize,
+    pub next_in: std::time::Duration,
+}
+impl Tick {
+    pub fn rgba(&self) -> &[u8] {
+        &self.frames.rgba[self.index]
+    }
+}
+
+type Done<K> = (K, Option<std::sync::Arc<anim::Frames>>);
+
+/// Animates the visible cells of a grid. Decoding runs on a worker thread; `wake` (the UI's `request_repaint`) is
+/// called when one finishes. Cells not asked for in a pass are neither decoded nor advanced: hidden tab or window =
+/// no `tick` calls = no repaint scheduled.
+pub struct Animator<K> {
+    cache: FrameCache<K>,
+    started: std::collections::HashMap<K, std::time::Instant>,
+    pending: std::collections::HashSet<K>,
+    /// Files that are not animations or failed: not decoded again.
+    stills: std::collections::HashSet<K>,
+    tx: std::sync::mpsc::Sender<Done<K>>,
+    rx: std::sync::mpsc::Receiver<Done<K>>,
+    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+}
+impl<K: std::hash::Hash + Eq + Clone + Send + 'static> Animator<K> {
+    pub fn new(cache_bytes: usize, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self { cache: FrameCache::new(cache_bytes), started: Default::default(), pending: Default::default(), stills: Default::default(), tx, rx, wake: std::sync::Arc::new(wake) }
+    }
+
+    /// The frame of a cell at `now`, or `None` (draw the still the caller has) while it decodes, if it is hidden or
+    /// not an animation. `bytes` runs on the worker and fetches the file (media store); it is called only when the
+    /// cell is visible and not cached.
+    pub fn tick(&mut self, key: &K, visible: bool, now: std::time::Instant, bytes: impl FnOnce() -> Option<Vec<u8>> + Send + 'static) -> Option<Tick> {
+        while let Ok((k, f)) = self.rx.try_recv() {
+            self.pending.remove(&k);
+            if !f.is_some_and(|f| self.cache.insert(k.clone(), f)) {
+                self.stills.insert(k);
+            }
+        }
+        if !visible {
+            self.started.remove(key); // its loop restarts when it comes back
+            return None;
+        }
+        if self.stills.contains(key) {
+            return None;
+        }
+        let Some(frames) = self.cache.get(key) else {
+            if !self.pending.contains(key) && self.pending.len() < MAX_DECODING {
+                self.pending.insert(key.clone());
+                let (tx, wake, k) = (self.tx.clone(), self.wake.clone(), key.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send((k, bytes().and_then(|b| anim::decode(&b)).map(std::sync::Arc::new)));
+                    wake();
+                });
+            }
+            return None;
+        };
+        let start = *self.started.entry(key.clone()).or_insert(now);
+        let elapsed = now.saturating_duration_since(start).as_millis() as u64;
+        let (index, left) = anim::frame_at(&frames.delays_ms, elapsed);
+        Some(Tick { frames, index, next_in: std::time::Duration::from_millis(u64::from(left)) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
