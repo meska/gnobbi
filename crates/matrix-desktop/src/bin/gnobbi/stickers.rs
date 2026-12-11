@@ -10,6 +10,8 @@ use matrix_engine::stickers::{PackEdit, Prepared, Sticker, StickerPack};
 use serde_json::{Value, json};
 
 pub const TAB_ID: &str = "emoji-tab-sticker";
+/// Set (with `TAB_ID`) while the popup shows the GIF tab instead of the Sticker one.
+pub const GIF_ID: &str = "emoji-tab-gif";
 pub const MIN_CELL: f32 = 64.;
 pub const GAP: f32 = 4.;
 pub const ROWS: f32 = 3.5;
@@ -50,6 +52,9 @@ pub struct Local {
     file: Option<std::path::PathBuf>,
     pub recent: Vec<Sticker>,
     pub favourites: Vec<Sticker>,
+    /// The same two lists for the GIF tab (older files have none).
+    pub gif_recent: Vec<Sticker>,
+    pub gif_favourites: Vec<Sticker>,
     pub order: Vec<String>,
     /// «Fill the square» as last chosen in the editor; none yet means on.
     pub fill: Option<bool>,
@@ -72,29 +77,40 @@ impl Local {
         let order = v.get("order").and_then(Value::as_array).into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect();
         let mut recent = list("recent");
         recent.truncate(RECENT);
-        Self { file: Some(file), recent, favourites: list("favourites"), order, fill: v.get("fill").and_then(Value::as_bool) }
+        let mut gif_recent = list("gif_recent");
+        gif_recent.truncate(RECENT);
+        Self { file: Some(file), recent, favourites: list("favourites"), gif_recent, gif_favourites: list("gif_favourites"), order, fill: v.get("fill").and_then(Value::as_bool) }
     }
 
     fn save(&self) {
         let Some(file) = &self.file else { return };
         let all = |l: &[Sticker]| l.iter().map(to_json).collect::<Vec<_>>();
-        let _ = std::fs::write(file, json!({"recent": all(&self.recent), "favourites": all(&self.favourites), "order": self.order, "fill": self.fill}).to_string());
+        let _ = std::fs::write(file, json!({"recent": all(&self.recent), "favourites": all(&self.favourites), "gif_recent": all(&self.gif_recent), "gif_favourites": all(&self.gif_favourites), "order": self.order, "fill": self.fill}).to_string());
     }
 
-    /// `s` was sent: first of the recent ones, which stay at most `RECENT`.
-    pub fn used(&mut self, s: &Sticker) {
-        self.recent.retain(|r| r.url != s.url);
-        self.recent.insert(0, s.clone());
-        self.recent.truncate(RECENT);
+    /// The recent and favourite lists of the Sticker tab (`gif == false`) or of the GIF tab.
+    fn lists(&mut self, gif: bool) -> (&mut Vec<Sticker>, &mut Vec<Sticker>) {
+        if gif { (&mut self.gif_recent, &mut self.gif_favourites) } else { (&mut self.recent, &mut self.favourites) }
+    }
+
+    /// `s` was sent from a tab: first of that tab's recent ones, which stay at most `RECENT`.
+    pub fn used(&mut self, s: &Sticker, gif: bool) {
+        let recent = self.lists(gif).0;
+        recent.retain(|r| r.url != s.url);
+        recent.insert(0, s.clone());
+        recent.truncate(RECENT);
         self.save();
     }
 
-    pub fn is_favourite(&self, s: &Sticker) -> bool {
-        self.favourites.iter().any(|f| f.url == s.url)
+    pub fn is_favourite(&self, s: &Sticker, gif: bool) -> bool {
+        let list = if gif { &self.gif_favourites } else { &self.favourites };
+        list.iter().any(|f| f.url == s.url)
     }
 
-    pub fn toggle_favourite(&mut self, s: &Sticker) {
-        if self.is_favourite(s) { self.favourites.retain(|f| f.url != s.url) } else { self.favourites.insert(0, s.clone()) }
+    pub fn toggle_favourite(&mut self, s: &Sticker, gif: bool) {
+        let on = self.is_favourite(s, gif);
+        let favourites = self.lists(gif).1;
+        if on { favourites.retain(|f| f.url != s.url) } else { favourites.insert(0, s.clone()) }
         self.save();
     }
 
@@ -388,7 +404,7 @@ impl Panel {
 pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
     let room = panel.room_packs.values().filter_map(|r| r.as_ref().ok()).flatten();
     let packs = panel.loaded().iter().chain(room).chain(panel.link.as_ref().and_then(|l| l.preview.as_ref()));
-    packs.clone().filter_map(|p| p.avatar.as_deref()).chain(packs.flat_map(|p| &p.stickers).chain(&panel.local.recent).chain(&panel.local.favourites).map(|s| s.url.as_str()))
+    packs.clone().filter_map(|p| p.avatar.as_deref()).chain(packs.flat_map(|p| &p.stickers).chain(&panel.local.recent).chain(&panel.local.favourites).chain(&panel.local.gif_recent).chain(&panel.local.gif_favourites).map(|s| s.url.as_str()))
 }
 
 /// The unenabled packs of the open room, above the composer; nothing when there are none.
@@ -447,7 +463,9 @@ fn focus_ring(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response) {
 }
 
 /// One sticker of `side`: the picture whole, never stretched; its description for the screen reader.
-fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars) -> egui::Response {
+///
+/// `play` (the GIF tab): it moves while painted, asking its frames in turn; otherwise only under the pointer.
+fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars, play: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     #[cfg(test)]
     RECTS.with_borrow_mut(|r| r.0.push(rect));
@@ -460,8 +478,10 @@ fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars) -> egui::
             let size = tex.size_vec2();
             let fit = size * ((side - 8.) / size.x.max(size.y));
             // Desktop only: a phone keeps the still frame.
-            let hover = resp.hovered() && crate::mobile::hover(ui.ctx());
-            if hover { crate::animation::hover(&s.url); }
+            let hover = if play { ui.is_rect_visible(rect) } else { resp.hovered() && crate::mobile::hover(ui.ctx()) };
+            if hover {
+                if !play { crate::animation::hover(&s.url) } else if crate::animation::want(&s.url) { ui.ctx().request_repaint() }
+            }
             crate::animation::step(ui.ctx(), &s.url, tex, hover);
             egui::Image::new(tex).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit));
         }
@@ -506,7 +526,7 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, mut renaming
             }
         } else {
             ui.spacing_mut().item_spacing.x = 0.;
-            cell(ui, bar_slot(), s, textures);
+            cell(ui, bar_slot(), s, textures, false);
             if send && crate::icons::button(ui, Icon::PaperPlaneRight, false, i18n::t("Send")).clicked() {
                 *act = Some(Act::Send(s.clone()));
             }
@@ -516,6 +536,9 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, mut renaming
             if let Some(p) = own_pack {
                 if own.len() > 1 && crate::icons::button(ui, Icon::FolderSimple, false, i18n::t("Move to pack")).clicked() {
                     *moving = true;
+                }
+                if !matrix_engine::stickers::is_gif_pack(&p.id) && crate::icons::button(ui, Icon::FolderSimple, false, i18n::t("Move to GIF")).clicked() {
+                    *act = Some(Act::Edit(PackEdit::MoveToGif { pack: p.id.clone(), shortcode: s.shortcode.clone() }));
                 }
                 // push_id: the pack bar above has a «Rename» button with the same icon and label.
                 if let Some(r) = renaming.as_deref_mut() && ui.push_id("sticker-rename-button", |ui| crate::icons::button(ui, Icon::PencilSimple, false, i18n::t("Rename"))).inner.clicked() {
@@ -605,10 +628,11 @@ fn error_line(ui: &mut egui::Ui, panel: &mut Panel) {
 }
 
 /// The tab a panel opens on: Recent when it has something, else Favourites, else the first pack.
-fn first_section(local: &Local, packs: &[StickerPack]) -> Section {
-    if !local.recent.is_empty() {
+fn first_section(local: &Local, packs: &[StickerPack], gif: bool) -> Section {
+    let (recent, favourites) = if gif { (&local.gif_recent, &local.gif_favourites) } else { (&local.recent, &local.favourites) };
+    if !recent.is_empty() {
         Section::Recent
-    } else if !local.favourites.is_empty() {
+    } else if !favourites.is_empty() {
         Section::Favourites
     } else {
         packs.first().map_or(Section::Recent, |p| Section::Pack(p.id.clone()))
@@ -624,6 +648,7 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
 /// `w` is the width of the tab: `width(window)` in the popup, the whole bar in the docked drawer.
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32, head: crate::emoji_picker::Head) {
     panel.open = true;
+    let gif = ui.data(|d| d.get_temp::<bool>(egui::Id::new(GIF_ID))).unwrap_or(false);
     take_paste(ui, panel);
     ui.set_width(w);
     let slot = crate::metrics::button();
@@ -642,7 +667,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     let (cols, side) = grid(w);
     let height = rows * side + 3. * GAP; // half a row shows there is more to scroll
     let packs = match &panel.packs {
-        Some(Ok(p)) => panel.local.sorted(p),
+        Some(Ok(p)) => matrix_engine::stickers::packs_of_kind(panel.local.sorted(p), gif),
         other => {
             let failed = other.is_some();
             ui.allocate_ui_with_layout(Vec2::new(w, height + GAP + bar_slot()), egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
@@ -657,7 +682,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         Section::Pack(id) => packs.iter().any(|p| p.id == *id),
         _ => true,
     };
-    let section = panel.section.clone().filter(known).unwrap_or_else(|| first_section(&panel.local, &packs));
+    let section = panel.section.clone().filter(known).unwrap_or_else(|| first_section(&panel.local, &packs, gif));
     let home = |s: &Sticker| packs.iter().find(|p| p.stickers.iter().any(|x| x.url == s.url));
     let entries: Vec<(&Sticker, Option<&StickerPack>)> = if !query.is_empty() {
         packs.iter().flat_map(|p| {
@@ -667,8 +692,8 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         }).collect()
     } else {
         match &section {
-            Section::Recent => panel.local.recent.iter().map(|s| (s, home(s))).collect(),
-            Section::Favourites => panel.local.favourites.iter().map(|s| (s, home(s))).collect(),
+            Section::Recent => (if gif { &panel.local.gif_recent } else { &panel.local.recent }).iter().map(|s| (s, home(s))).collect(),
+            Section::Favourites => (if gif { &panel.local.gif_favourites } else { &panel.local.favourites }).iter().map(|s| (s, home(s))).collect(),
             Section::Pack(id) => packs.iter().filter(|p| p.id == *id).flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p)))).collect(),
         }
     };
@@ -689,7 +714,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         for row in entries.chunks(cols) {
             ui.horizontal(|ui| {
                 for (s, pack) in row {
-                    let r = cell(ui, side, s, textures);
+                    let r = cell(ui, side, s, textures, gif);
                     if r.clicked() {
                         act = Some(Act::Send(Sticker::clone(s)));
                     }
@@ -704,7 +729,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     let mut picked = None;
     let chosen = pick.is_some();
     let on = pick.or(panel.picked.take());
-    let (pack, favourite) = on.as_ref().map_or((None, false), |(s, _)| (home(s), panel.local.is_favourite(s)));
+    let (pack, favourite) = on.as_ref().map_or((None, false), |(s, _)| (home(s), panel.local.is_favourite(s, gif)));
     drop(entries);
     panel.picked = on;
     if chosen {
@@ -738,11 +763,11 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     }
     match act {
         Some(Act::Send(s)) => {
-            panel.local.used(&s);
+            panel.local.used(&s, gif);
             panel.chosen = Some(s);
             ui.close();
         }
-        Some(Act::Favourite(s)) => panel.local.toggle_favourite(&s),
+        Some(Act::Favourite(s)) => panel.local.toggle_favourite(&s, gif),
         Some(Act::Edit(e)) => panel.edit(e),
         None => {}
     }
@@ -794,7 +819,10 @@ fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, width: f32, t: &Design
 }
 
 fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
-    let own: Vec<(String, String, Vec<String>)> = panel.loaded().iter().filter(|p| p.own).map(|p| (p.id.clone(), p.name.clone(), p.stickers.iter().map(|s| s.shortcode.clone()).collect())).collect();
+    let own_all: Vec<(String, String, Vec<String>)> = panel.loaded().iter().filter(|p| p.own).map(|p| (p.id.clone(), p.name.clone(), p.stickers.iter().map(|s| s.shortcode.clone()).collect())).collect();
+    // A still goes to a pack of the Sticker tab; an animation goes by itself to the GIF pack (names are checked there).
+    let is_anim = panel.editor.as_ref().is_some_and(|e| e.animated.is_some());
+    let own: Vec<_> = own_all.iter().filter(|(id, ..)| matrix_engine::stickers::is_gif_pack(id) == is_anim).cloned().collect();
     let busy = panel.busy;
     let Some(e) = &mut panel.editor else { return };
     if let Some(a) = &e.animated {
@@ -868,7 +896,7 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
         if taken {
             ui.colored_label(rgb(t.error), i18n::t("Name already used"));
         }
-        if own.len() > 1 {
+        if own.len() > 1 && !is_anim {
             let name = own.iter().find(|(id, ..)| Some(id) == target.as_ref()).map_or("", |(_, n, _)| n.as_str());
             crate::settings::choice(ui, i18n::t("Pack"), name, |ui| {
                 for (id, name, _) in &own {
@@ -880,7 +908,7 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
         save = primary(ui, ok, i18n::t("Save"), w, t);
     }));
     if save && let Some(Editor { ready, animated, code, .. }) = panel.editor.take() {
-        panel.section = section_after_save(target.as_deref());
+        panel.section = if is_anim { None } else { section_after_save(target.as_deref()) };
         let default_name = i18n::t("Stickers").to_owned();
         if let Some(a) = animated {
             panel.edit(PackEdit::AddAnimated { pack: target, default_name, shortcode: code, bytes: a.bytes, mimetype: a.mimetype.to_owned(), width: a.width, height: a.height });
@@ -1004,7 +1032,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                         });
                     }
                 }
-                let favourite = m.picked.as_ref().is_some_and(|(s, _)| panel.local.is_favourite(s));
+                let favourite = m.picked.as_ref().is_some_and(|(s, _)| panel.local.is_favourite(s, matrix_engine::stickers::is_gif_pack(&p.id)));
                 actions(ui, &mut m.picked, Some(&mut m.renaming), Some(p), &own, favourite, false, textures, &mut act);
                 let (cols, side) = grid(w);
                 ui.scope(|ui| {
@@ -1012,7 +1040,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                     for row in p.stickers.chunks(cols) {
                         ui.horizontal(|ui| {
                             for s in row {
-                                if cell(ui, side, s, textures).clicked() {
+                                if cell(ui, side, s, textures, false).clicked() {
                                     (m.picked, m.renaming) = (Some((s.clone(), false)), None);
                                 }
                             }
@@ -1044,7 +1072,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
         panel.local.shift(&loaded, &id, up);
     }
     match act {
-        Some(Act::Favourite(s)) => panel.local.toggle_favourite(&s),
+        Some(Act::Favourite(s)) => panel.local.toggle_favourite(&s, m.open.as_deref().is_some_and(matrix_engine::stickers::is_gif_pack)),
         Some(Act::Edit(e)) => panel.edit(e),
         _ => {}
     }
@@ -1070,7 +1098,7 @@ fn link_sheet(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &De
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for row in p.stickers.iter().take(2 * cols).collect::<Vec<_>>().chunks(cols) {
-                        ui.horizontal(|ui| row.iter().for_each(|s| drop(cell(ui, side, s, textures))));
+                        ui.horizontal(|ui| row.iter().for_each(|s| drop(cell(ui, side, s, textures, false))));
                     }
                 });
             }
@@ -1354,12 +1382,12 @@ mod tests {
     fn the_panel_opens_on_recent_then_favourites_then_the_first_pack() {
         let packs = [pack("a"), pack("b")];
         let mut local = Local::default();
-        assert_eq!(first_section(&local, &packs), Section::Pack("a".into()));
-        assert_eq!(first_section(&local, &[]), Section::Recent, "nothing anywhere");
+        assert_eq!(first_section(&local, &packs, false), Section::Pack("a".into()));
+        assert_eq!(first_section(&local, &[], false), Section::Recent, "nothing anywhere");
         local.favourites.push(sticker(1));
-        assert_eq!(first_section(&local, &packs), Section::Favourites);
+        assert_eq!(first_section(&local, &packs, false), Section::Favourites);
         local.recent.push(sticker(2));
-        assert_eq!(first_section(&local, &packs), Section::Recent, "recent wins over favourites");
+        assert_eq!(first_section(&local, &packs, false), Section::Recent, "recent wins over favourites");
     }
 
     #[test]
@@ -1463,22 +1491,52 @@ mod tests {
         let file = dir.join("stickers.json");
         let mut local = Local::load(file.clone());
         for n in 0..40 {
-            local.used(&sticker(n));
+            local.used(&sticker(n), false);
         }
-        local.used(&sticker(35));
+        local.used(&sticker(35), false);
         assert_eq!((local.recent.len(), local.recent[0].shortcode.as_str(), local.recent[1].shortcode.as_str()), (30, "s35", "s39"));
-        local.toggle_favourite(&sticker(1));
-        local.toggle_favourite(&sticker(2));
-        local.toggle_favourite(&sticker(1));
+        local.toggle_favourite(&sticker(1), false);
+        local.toggle_favourite(&sticker(2), false);
+        local.toggle_favourite(&sticker(1), false);
         let packs = [pack("a"), pack("b"), pack("c")];
         local.shift(&packs, "c", true);
         local.shift(&packs, "a", true); // already first
         let back = Local::load(file);
-        assert_eq!((back.recent.len(), back.favourites.len(), back.is_favourite(&sticker(2)), back.is_favourite(&sticker(1))), (30, 1, true, false));
+        assert_eq!((back.recent.len(), back.favourites.len(), back.is_favourite(&sticker(2), false), back.is_favourite(&sticker(1), false)), (30, 1, true, false));
         assert_eq!(back.sorted(&packs).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "c", "b"]);
         let _ = std::fs::write(dir.join("bad.json"), "{\"recent\": [3, {\"url\": \"https://x\"}], \"order\": 7}");
         assert!(Local::load(dir.join("bad.json")).recent.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recent_and_favourites_are_separate_per_tab_and_old_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-stickers-gif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.json");
+        let _ = std::fs::write(&old, r#"{"recent": [{"shortcode": "a", "body": "a", "url": "mxc://x/a"}], "order": ["p"]}"#);
+        let mut local = Local::load(old);
+        assert_eq!((local.recent.len(), local.gif_recent.len(), local.gif_favourites.len()), (1, 0, 0));
+        local.used(&sticker(1), true);
+        local.toggle_favourite(&sticker(2), true);
+        assert_eq!((local.recent.len(), local.gif_recent.len(), local.is_favourite(&sticker(2), true), local.is_favourite(&sticker(2), false)), (1, 1, true, false));
+        assert_eq!(first_section(&local, &[], true), Section::Recent);
+        local.gif_recent.clear();
+        assert_eq!(first_section(&local, &[], true), Section::Favourites);
+        let file = dir.join("new.json");
+        let mut local = Local::load(file.clone());
+        local.used(&sticker(3), true);
+        let back = Local::load(file);
+        assert_eq!((back.gif_recent.len(), back.recent.len()), (1, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_gif_tab_shows_only_the_gif_pack_and_the_sticker_tab_the_others() {
+        use matrix_engine::stickers::{GIF_KEY, packs_of_kind};
+        let packs = vec![pack("!r:x/"), pack(&format!("!g:x/{GIF_KEY}"))];
+        assert_eq!(packs_of_kind(packs.clone(), true).len(), 1);
+        assert_eq!(packs_of_kind(packs, false)[0].id, "!r:x/");
     }
 
     #[test]

@@ -264,7 +264,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
                 let open = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false);
                 let shown = ui.data(|d| d.get_temp::<bool>(tab_id)).unwrap_or(false);
                 let open = !(open && shown == sticker);
-                ui.data_mut(|d| { d.insert_temp(dock_id, open); d.insert_temp(tab_id, sticker); });
+                ui.data_mut(|d| { d.insert_temp(dock_id, open); d.insert_temp(tab_id, sticker); d.insert_temp(egui::Id::new(crate::stickers::GIF_ID), false); });
                 if open { open_popup(ui.ctx(), Popup::Drawer); }
             };
             if button.clicked() { toggle(ui, false); }
@@ -304,7 +304,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
                 crate::attach::SheetRow::Location => crate::location::start(ui.ctx()),
                 crate::attach::SheetRow::Emoji | crate::attach::SheetRow::Sticker => {
                     // The same popup, on the tab the row names.
-                    ui.data_mut(|d| d.insert_temp(tab_id, r == crate::attach::SheetRow::Sticker));
+                    ui.data_mut(|d| { d.insert_temp(tab_id, r == crate::attach::SheetRow::Sticker); d.insert_temp(egui::Id::new(crate::stickers::GIF_ID), false); });
                     open_popup(ui.ctx(), Popup::Emoji);
                     egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&emoji));
                 }

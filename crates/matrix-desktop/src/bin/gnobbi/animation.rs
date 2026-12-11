@@ -114,6 +114,19 @@ pub fn hover(key: &str) {
     });
 }
 
+/// GIF tab: `key` is painted and moves; asks for its frames if it has none yet. One ask per call (a free slot only), the
+/// next cell asks on a later frame, so none is lost; true when it asked (the caller repaints once).
+pub fn want(key: &str) -> bool {
+    if crate::mobile::reduce_motion() {
+        return false;
+    }
+    STATE.with_borrow_mut(|s| {
+        let ask = s.wanted.is_none() && !s.players.contains_key(key) && s.asked.insert(key.to_owned());
+        if ask { s.wanted = Some(key.to_owned()); }
+        ask
+    })
+}
+
 /// A timeline picture dropped for memory that is on screen again: its event id, for the session to decode once more.
 pub fn take_reload() -> Option<String> {
     STATE.with_borrow_mut(|s| s.reload.pop())

@@ -80,11 +80,15 @@ pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -
             if icons::button(ui, Icon::CaretLeft, false, i18n::t("Back")).clicked() { query.clear(); open = 0; }
             field -= metrics::button() + gap;
         } else if head.tabs {
-            let on = ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
-            let mut now = on;
-            let first = ui.selectable_value(&mut now, false, i18n::t("Emoji"));
-            let last = ui.selectable_value(&mut now, true, i18n::t("Sticker"));
-            if now != on { ui.data_mut(|d| d.insert_temp(tab, now)); }
+            let gif_id = egui::Id::new(crate::stickers::GIF_ID);
+            let (on, gif) = ui.data(|d| (d.get_temp::<bool>(tab).unwrap_or(false), d.get_temp::<bool>(gif_id).unwrap_or(false)));
+            // 0 Emoji, 1 Sticker, 2 GIF
+            let was = if !on { 0 } else if gif { 2 } else { 1 };
+            let mut now = was;
+            let first = ui.selectable_value(&mut now, 0, i18n::t("Emoji"));
+            ui.selectable_value(&mut now, 1, i18n::t("Sticker"));
+            let last = ui.selectable_value(&mut now, 2, i18n::t("GIF"));
+            if now != was { ui.data_mut(|d| { d.insert_temp(tab, now > 0); d.insert_temp(gif_id, now == 2); }); }
             field -= first.rect.union(last.rect).width() + gap;
             if field < MIN_FIELD {
                 if !query.is_empty() { open = 2; } // a query must stay in sight
@@ -329,10 +333,9 @@ mod tests {
         let ctx = crate::icons::test_context();
         metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         let mut query = String::new();
-        // 360 pt: the field keeps MIN_FIELD even after a third tab as wide as the two there are.
+        // 360 pt: the field keeps MIN_FIELD beside the three tabs.
         let field = head_frame(&ctx, 360., 0., &mut query).expect("field beside the tabs");
-        let tabs = 360. - 2. * SIDE_PAD - field.width();
-        assert!(field.width() - tabs / 2. >= MIN_FIELD, "field {field:?}, tabs {tabs}");
+        assert!(field.width() >= MIN_FIELD, "field {field:?}");
         // The sticker tab's two buttons leave too little: a lens of touch size at the end of the row.
         let end = 2. * (metrics::button() + 8.);
         assert!(head_frame(&ctx, 360., end, &mut query).is_none());
