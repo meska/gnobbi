@@ -613,6 +613,14 @@ impl DeviceVerification {
         let forced = self.force_offer && kind == Some(crate::key_export::OfferKind::Enter);
         crate::key_export::should_offer(kind, suppressed && !forced, self.offer_asked, self.keys.is_some())
     }
+    /// The page's error has one way out: the «enter the recovery key» dialog, if this device lacks the keys.
+    fn open_recovery_key_dialog(&mut self) {
+        if crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete) == Some(crate::key_export::OfferKind::Enter) {
+            self.keys = None;
+            self.offer_asked = false;
+            self.force_offer = true;
+        }
+    }
     pub fn offers_recovery_key(&self, suppressed: bool) -> bool {
         self.recovery_offer(suppressed) == Some(crate::key_export::OfferKind::Create)
     }
@@ -807,6 +815,10 @@ impl DeviceVerification {
                 self.key_recovery = Some(state);
             }
             VerificationEvent::KeysExported { account_id, result } if account_id == self.account => {
+                // Nothing here to export while the keys are still in the backup: ask for the recovery key.
+                if result == Err(matrix_engine::key_export::KeyExportError::NoKeys) {
+                    self.open_recovery_key_dialog();
+                }
                 if let Some(page) = self.keys.as_mut().filter(|p| p.kind == crate::key_export::KeysKind::Export) {
                     page.busy = false;
                     page.refill = true;
@@ -821,6 +833,9 @@ impl DeviceVerification {
                 }
             }
             VerificationEvent::RecoveryKeyReset { account_id, result } if account_id == self.account => {
+                if matches!(result, Err(matrix_engine::recovery::RecoveryError::IdentityRequired)) {
+                    self.open_recovery_key_dialog();
+                }
                 if let Some(page) = self.keys.as_mut().filter(|p| p.kind == crate::key_export::KeysKind::Reset) {
                     page.busy = false;
                     match result {
@@ -1611,5 +1626,30 @@ mod key_recovery_tests {
         assert!(!v.reset_recovery(None), "no second reset while the key is shown");
         v.confirm_key_saved();
         assert!(v.keys.is_none());
+    }
+
+    #[test]
+    fn keys_missing_here_open_the_recovery_key_dialog_instead_of_a_dead_end() {
+        use crate::key_export::{KeysKind, KeysPage, OfferKind::Enter};
+        use matrix_engine::{key_export::KeyExportError, recovery::RecoveryError};
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        v.apply(VerificationEvent::RecoveryDisabled { account_id: a, disabled: false });
+        v.apply(complete(1, false));
+        v.decline_offer();
+        for kind in [KeysKind::Export, KeysKind::Reset] {
+            v.keys = Some(KeysPage::new(kind));
+            v.apply(match kind {
+                KeysKind::Export => VerificationEvent::KeysExported { account_id: a, result: Err(KeyExportError::NoKeys) },
+                KeysKind::Reset => VerificationEvent::RecoveryKeyReset { account_id: a, result: Err(RecoveryError::IdentityRequired) },
+            });
+            assert_eq!(v.recovery_offer(true), Some(Enter), "{kind:?}: the key dialog opens, even after «Non chiedere più»");
+            v.decline_offer();
+        }
+        // Keys complete here: a real «no keys» stays on the page.
+        v.apply(complete(1, true));
+        v.keys = Some(KeysPage::new(KeysKind::Export));
+        v.apply(VerificationEvent::KeysExported { account_id: a, result: Err(KeyExportError::NoKeys) });
+        assert!(v.keys.is_some() && v.recovery_offer(false).is_none());
     }
 }
