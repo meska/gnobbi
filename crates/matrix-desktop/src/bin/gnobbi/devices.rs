@@ -2,6 +2,7 @@
 use crate::list::rgb;
 use matrix_desktop::i18n;
 use eframe::egui::{self, RichText};
+use matrix_engine::signin::RecoveryState;
 use matrix_desktop::{DesignTokens, DeviceVerification, device_detail, device_title};
 
 /// Text the user is typing in the dialogs of this window; the secrets are wiped as soon as they are handed over.
@@ -283,56 +284,67 @@ pub enum Offer {
 
 /// The first-sign-in question: no recovery key → «Crea chiave di recupero» (nothing is written until then);
 /// a key exists but this device lacks it → «Inserisci chiave di recupero» (never Create: it would replace the key).
-pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &mut Fields) -> Option<Offer> {
-    use matrix_desktop::key_export::*;
-    use matrix_engine::signin::RecoveryState;
+pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
+    use matrix_desktop::key_export::OfferKind;
     let kind = v.recovery_offer(suppressed)?;
-    let enter = kind == OfferKind::Enter;
+    offer_window(ctx, kind == OfferKind::Enter, v.key_recovery(), v.key_recovery_message(), v.recovery_done(), f, t)
+}
+
+/// The dialog itself, from plain state (also driven by the screenshot hook). «Recupera» is the one primary action;
+/// «Annulla» is secondary, «Non chiedere più» a quiet link. The body scrolls when the keyboard leaves little room.
+fn offer_window(ctx: &egui::Context, enter: bool, state: Option<RecoveryState>, failure: Option<&str>, done: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
     let mut answer = None;
+    let busy = state == Some(RecoveryState::Pending);
+    let max_height = (ctx.content_rect().height() - 24.).max(120.);
     egui::Window::new(i18n::t("Recovery key")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_max_width(crate::dir::fit(ui, 380.));
-        ui.label(if enter { i18n::t("This device does not have the account's recovery keys: enter the key to read old encrypted messages") } else { i18n::t("This account has no recovery key: without one, encrypted messages are lost with the devices") });
-        ui.add_space(8.);
-        let busy = v.key_recovery() == Some(RecoveryState::Pending);
-        if enter {
-            let eye = egui::Id::new("offer-key-eye");
-            let shown = ui.data(|d| d.get_temp::<bool>(eye)).unwrap_or(false);
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - crate::metrics::button() - 8.).max(80.);
-                ui.add_enabled(!busy, crate::metrics::line(&mut f.key).password(!shown).desired_width(width).hint_text(i18n::t("Recovery key")));
-                let (icon, name) = if shown { (crate::icons::Icon::EyeSlash, i18n::t("Hide password")) } else { (crate::icons::Icon::Eye, i18n::t("Show password")) };
-                if crate::icons::button(ui, icon, false, name).on_hover_text(name).clicked() {
-                    ui.data_mut(|d| d.insert_temp(eye, !shown));
+        egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height.min(300.)).auto_shrink([true, true]).show(ui, |ui| {
+            if done {
+                ui.label(i18n::t("Keys recovered"));
+                ui.add_space(8.);
+                if primary(ui, true, i18n::t("Done"), t) {
+                    answer = Some(Offer::NotNow);
                 }
-            });
-            if busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(i18n::t("Restoring…"));
-                });
-            } else if let Some(message) = v.key_recovery_message() {
-                ui.colored_label(ui.visuals().error_fg_color, message);
+                return;
             }
-            ui.add_space(4.);
-        }
-        ui.horizontal_wrapped(|ui| {
+            ui.label(if enter { i18n::t("This device does not have the account's recovery keys: enter the key to read old encrypted messages") } else { i18n::t("This account has no recovery key: without one, encrypted messages are lost with the devices") });
+            ui.add_space(8.);
+            let mut submit = false;
             if enter {
-                if ui.add_enabled(!busy, egui::Button::new(i18n::t_ctx("menu", "Paste"))).clicked()
-                    && let Some(text) = clipboard_text()
-                {
-                    f.key = text.trim().to_owned();
+                let eye = egui::Id::new("offer-key-eye");
+                let shown = ui.data(|d| d.get_temp::<bool>(eye)).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - crate::metrics::button() - 8.).max(80.);
+                    let r = ui.add_enabled(!busy, crate::metrics::line(&mut f.key).password(!shown).desired_width(width).hint_text(i18n::t("Recovery key")));
+                    submit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let (icon, name) = if shown { (crate::icons::Icon::EyeSlash, i18n::t("Hide password")) } else { (crate::icons::Icon::Eye, i18n::t("Show password")) };
+                    if crate::icons::button(ui, icon, false, name).on_hover_text(name).clicked() {
+                        ui.data_mut(|d| d.insert_temp(eye, !shown));
+                    }
+                });
+                if busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(i18n::t("Restoring…"));
+                    });
+                } else if let Some(message) = failure {
+                    ui.colored_label(ui.visuals().error_fg_color, message);
                 }
-                if ui.add_enabled(!busy && !f.key.trim().is_empty(), egui::Button::new(i18n::t("Restore"))).clicked() {
+                ui.add_space(4.);
+            }
+            let ready = !busy && !f.key.trim().is_empty();
+            if enter {
+                if (primary(ui, ready, i18n::t("Recover"), t) || submit) && ready {
                     answer = Some(Offer::Recover(zeroize::Zeroizing::new(std::mem::take(&mut f.key))));
                 }
-            } else if ui.button(i18n::t("Create recovery key")).clicked() {
+            } else if primary(ui, true, i18n::t("Create recovery key"), t) {
                 answer = Some(Offer::Create);
             }
             // Not while restoring: «Annulla»/«Non ora» would hide the progress and the outcome.
             if ui.add_enabled(!busy, egui::Button::new(if enter { i18n::t("Cancel") } else { i18n::t("Not now") })).clicked() {
                 answer = Some(Offer::NotNow);
             }
-            if ui.add_enabled(!busy, egui::Button::new(i18n::t("Don't ask again for this account"))).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(egui::RichText::new(i18n::t("Don't ask again for this account")).small().weak()).frame(false)).clicked() {
                 answer = Some(Offer::Never);
             }
         });
@@ -341,6 +353,22 @@ pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &
         f.key.clear();
     }
     answer
+}
+
+fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, t: &DesignTokens) -> bool {
+    let button = egui::Button::new(egui::RichText::new(label).color(rgb(t.on_accent))).fill(rgb(t.accent));
+    ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], button)).inner.clicked()
+}
+
+/// Debug builds, GNOBBI_EGUI_VIEW=recovery-key[-filled|-busy|-failed|-done]: the dialog alone, with made-up state.
+pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
+    use matrix_engine::signin::RecoveryFailure;
+    let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
+    let Some(kind) = view.strip_prefix("recovery-key") else { return };
+    let mut f = Fields::default();
+    if !kind.is_empty() && kind != "-done" { f.key = "EsTu 4kqz 9x2m VWfa".into(); }
+    let state = match kind { "-busy" => Some(RecoveryState::Pending), "-failed" => Some(RecoveryState::Failed(RecoveryFailure::InvalidKey)), _ => None };
+    offer_window(ctx, true, state, (kind == "-failed").then(|| i18n::t("Wrong key. Check it and try again.")), kind == "-done", &mut f, t);
 }
 
 /// The one view of a freshly created recovery key (here and in the sign-in step): readable, selectable,
@@ -485,12 +513,4 @@ mod tests {
         assert_eq!(f.export_pass, "segreta");
         assert!(v.keys.is_none());
     }
-}
-
-/// iOS has no arboard (the system paste menu fills the field instead).
-fn clipboard_text() -> Option<String> {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    return arboard::Clipboard::new().and_then(|mut b| b.get_text()).ok();
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    None
 }

@@ -1075,6 +1075,8 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         invite::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        devices::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
         live_location::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         location::demo(&ctx, &t);
@@ -2512,7 +2514,7 @@ impl App {
             devices::new_key(ui.ctx(), v);
             // Test hook: GNOBBI_EGUI_NO_OFFER keeps the recovery-key offer out of a screenshot.
             let suppressed = account.is_some_and(|a| self.prefs.no_recovery_offer_accounts.contains(&a.as_u64())) || matrix_desktop::hooks::var_os("GNOBBI_EGUI_NO_OFFER").is_some();
-            match devices::offer(ui.ctx(), v, suppressed, &mut self.device_fields) {
+            match devices::offer(ui.ctx(), v, suppressed, &mut self.device_fields, t) {
                 Some(devices::Offer::Create) => v.accept_offer(),
                 Some(devices::Offer::Recover(key)) => { v.recover_keys(key); }
                 Some(devices::Offer::NotNow) => v.decline_offer(),

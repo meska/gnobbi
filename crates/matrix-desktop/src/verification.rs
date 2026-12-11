@@ -225,6 +225,8 @@ pub struct DeviceVerification {
     /// Key recovery complete (backup on, cross-signing keys held); None until the engine says.
     keys_complete: Option<bool>,
     key_recovery: Option<matrix_engine::signin::RecoveryState>,
+    /// The last recovery succeeded: the key dialog stays to say so until «Fatto».
+    recovery_done: bool,
     /// «Esporta chiavi…» / «Rigenera chiave di recupero…» sub-page of «Privacy e sicurezza».
     pub keys: Option<crate::key_export::KeysPage>,
     /// The engine's view of the account's recovery key: Some(true) = none exists; None until known.
@@ -301,6 +303,7 @@ impl DeviceVerification {
             profile_avatar: None,
             keys_complete: None,
             key_recovery: None,
+            recovery_done: false,
             keys: None,
             recovery_disabled: None,
             offer_asked: false,
@@ -527,6 +530,9 @@ impl DeviceVerification {
         self.key_recovery
     }
     /// One-line failure shown by the key field: the same wording as the sign-in step.
+    pub fn recovery_done(&self) -> bool {
+        self.recovery_done
+    }
     pub fn key_recovery_message(&self) -> Option<&'static str> {
         self.key_recovery.and_then(crate::signin_form::recovery_message)
     }
@@ -541,6 +547,7 @@ impl DeviceVerification {
             return false;
         };
         self.key_recovery = Some(RecoveryState::Pending);
+        self.recovery_done = false;
         self.pending = Some(VerificationCommand::RecoverKeys { account_id: self.account, key });
         true
     }
@@ -608,6 +615,9 @@ impl DeviceVerification {
     }
     /// Which recovery dialog (create / enter the existing key) is due now, if any.
     pub fn recovery_offer(&self, suppressed: bool) -> Option<crate::key_export::OfferKind> {
+        if self.recovery_done {
+            return Some(crate::key_export::OfferKind::Enter);
+        }
         let kind = crate::key_export::offer_kind(self.recovery_disabled, self.keys_complete);
         // The button forces only the «enter the key» offer it opened, never a later «create» one.
         let forced = self.force_offer && kind == Some(crate::key_export::OfferKind::Enter);
@@ -626,6 +636,7 @@ impl DeviceVerification {
     }
     /// «Non ora» / «Non chiedere più»: nothing more this session.
     pub fn decline_offer(&mut self) {
+        self.recovery_done = false;
         self.offer_asked = true;
         self.force_offer = false;
     }
@@ -812,6 +823,7 @@ impl DeviceVerification {
                 self.invalid_qr = true;
             }
             VerificationEvent::KeysRecovery { account_id, state } if account_id == self.account => {
+                self.recovery_done |= state == matrix_engine::signin::RecoveryState::Recovered;
                 self.key_recovery = Some(state);
             }
             VerificationEvent::KeysExported { account_id, result } if account_id == self.account => {
@@ -1559,6 +1571,18 @@ mod key_recovery_tests {
         assert!(!v.offers_recover_keys(false), "readable rows never offer it");
         v.apply(complete(1, true));
         assert!(!v.offers_recover_keys(true), "gone everywhere once complete");
+    }
+
+    #[test]
+    fn recovered_keys_keep_the_dialog_until_done() {
+        use crate::key_export::OfferKind::Enter;
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(VerificationEvent::KeysRecovery { account_id: AccountId::new(1), state: RecoveryState::Recovered });
+        v.apply(complete(1, true));
+        assert!(v.recovery_done());
+        assert_eq!(v.recovery_offer(true), Some(Enter), "the outcome is shown even when complete and suppressed");
+        v.decline_offer();
+        assert_eq!(v.recovery_offer(false), None);
     }
 
     #[test]
