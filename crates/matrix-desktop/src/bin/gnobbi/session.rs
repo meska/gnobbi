@@ -1931,9 +1931,8 @@ impl Session {
     /// Only the selected chat, only while the window is focused and the room is on screen (`reading.0`): no polling in the background
     /// or for other chats. Regaining focus reads at once if the value is older than the interval.
     fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
-        const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
         let mut changed = false;
-        // Frames already come at least every `PRESENCE_EVERY` (below), so the idle threshold needs no timer of its own.
+        // Frames already come at least every 60 s (`main.rs` repaint), so every `PRESENCE_EVERY` (below), so the idle threshold needs no timer of its own.
         let t = now.duration_since(self.presence_t0);
         let from_option = self.presence_machine.set_share_online(self.reading.2, t);
         let from_event = self.presence_event.take().and_then(|e| self.presence_machine.event(e, t));
@@ -4024,6 +4023,9 @@ fn profile_mention_preserves_draft_and_user() {
     assert_eq!(mentions[0].label, "@Àlice");
 }
 
+/// How often the open DM peer's presence is re-read; the dot in the list trusts a value for at most twice this.
+const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// DM peers' presence: when it was asked and what the server said (None = nothing to show).
 pub type Presences = std::collections::HashMap<String, (std::time::Instant, Option<matrix_engine::presence::Presence>)>;
 
@@ -4033,8 +4035,11 @@ fn presence_due(entry: Option<&(std::time::Instant, Option<matrix_engine::presen
 }
 
 /// The peer is online right now (a dot on the avatar); a free function so the list can borrow the field next to the sidebar.
-pub fn is_online(presence: &Presences, user: Option<&str>) -> bool {
-    user.and_then(|u| presence.get(u)).is_some_and(|(_, p)| *p == Some(matrix_engine::presence::Presence::Online))
+pub fn is_online(presence: &Presences, user: Option<&str>) -> bool { is_online_at(presence, user, std::time::Instant::now()) }
+
+/// Only a fresh value counts: chats no longer open are not re-read, so an old «online» must not stay lit.
+fn is_online_at(presence: &Presences, user: Option<&str>, now: std::time::Instant) -> bool {
+    user.and_then(|u| presence.get(u)).is_some_and(|(at, p)| *p == Some(matrix_engine::presence::Presence::Online) && now.duration_since(*at) < 2 * PRESENCE_EVERY)
 }
 
 /// Room-directory answers name their term (engine `SearchState`): one for a term no longer typed is stale.
@@ -4361,13 +4366,6 @@ mod outgoing_queue_tests {
 mod leave_tests {
     use super::*;
 
-    #[test]
-    fn presence_is_due_when_never_read_or_a_minute_old() {
-        let (t0, every) = (std::time::Instant::now(), std::time::Duration::from_secs(60));
-        assert!(presence_due(None, t0, every));
-        assert!(!presence_due(Some(&(t0, None)), t0 + every / 2, every));
-        assert!(presence_due(Some(&(t0, None)), t0 + every, every));
-    }
     use eframe::egui;
     use matrix_domain::{AccountId, RoomId, RoomScope};
     use matrix_engine::operations::OperationError;
@@ -4445,6 +4443,45 @@ mod leave_tests {
         let w = s.windows.close(&bots()).unwrap();
         s.return_draft(bots(), w.draft + "!");
         assert_eq!(s.drafts[&bots()], "hello!");
+    }
+
+    #[test]
+    fn presence_is_due_when_never_read_or_a_minute_old() {
+        let (t0, every) = (std::time::Instant::now(), std::time::Duration::from_secs(60));
+        assert!(presence_due(None, t0, every));
+        assert!(!presence_due(Some(&(t0, None)), t0 + every / 2, every));
+        assert!(presence_due(Some(&(t0, None)), t0 + every, every));
+    }
+
+    #[test]
+    fn presence_online_dot_goes_out_when_the_value_is_old() {
+        let t0 = std::time::Instant::now();
+        let p: Presences = [("@a:t".to_owned(), (t0, Some(matrix_engine::presence::Presence::Online)))].into();
+        assert!(is_online_at(&p, Some("@a:t"), t0));
+        assert!(!is_online_at(&p, Some("@a:t"), t0 + std::time::Duration::from_secs(600)));
+    }
+
+    fn queued_reads(s: &Session) -> Vec<String> {
+        s.op_queue.iter().filter_map(|c| match c { OperationCommand::ReadPresence { user } => Some(user.clone()), _ => None }).collect()
+    }
+
+    #[test]
+    fn presence_is_read_only_for_the_selected_direct_chat_on_screen() {
+        let (mut s, ctx) = (session(), egui::Context::default());
+        let now = std::time::Instant::now();
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope("!dm:t.invalid"), name: "Dm".into(), unread: 0,
+            info: RoomInfo { joined_members: 2, dm_user_id: Some("@peer:t".into()), ..Default::default() } })));
+        s.sidebar.select(&bots());
+        s.reading.0 = true;
+        s.drive_presence(&ctx, now);
+        assert!(queued_reads(&s).is_empty(), "not a direct room");
+        s.sidebar.select(&scope("!dm:t.invalid"));
+        s.reading.0 = false;
+        s.drive_presence(&ctx, now);
+        assert!(queued_reads(&s).is_empty(), "not on screen");
+        s.reading.0 = true;
+        s.drive_presence(&ctx, now);
+        assert_eq!(queued_reads(&s), ["@peer:t"], "only the selected peer");
     }
 
     fn other() -> RoomScope { scope("!other:t.invalid") }
