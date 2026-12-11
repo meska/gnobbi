@@ -37,11 +37,14 @@ fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool)
     (close, download && one(ui, corner(frame.right_bottom(), egui::vec2(-1., -1.)), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
 }
 
+/// A phone offers the system share sheet instead of «Save as» (the test hook stands in for it on desktop).
+fn shares() -> bool {
+    cfg!(any(target_os = "ios", target_os = "android")) || (cfg!(test) && crate::mobile::touch())
+}
+
 pub enum Action {
     None,
     Close,
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    Save(PathBuf),
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     SaveAs(String),
     Open,
@@ -167,6 +170,7 @@ impl Viewer {
         // The whole window (on a phone the safe area), above everything, on the panel colour.
         let fill = ctx.global_style().visuals.panel_fill;
         let saves = !self.avatar;
+        let sharing = shares();
         egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
             .show(ctx, |ui| {
                 egui::Frame::NONE.fill(fill).show(ui, |ui| {
@@ -176,11 +180,16 @@ impl Viewer {
                     if floating { ui.add_space(8.); }
                     if !floating {
                         if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
-                        if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(ctx); }
+                        if saves && sharing {
+                            // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
+                            let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
+                            if crate::icons::button(ui, icon, false, i18n::t("Share")).clicked() && !self.opening {
+                                self.opening = true;
+                                action = Action::Open;
+                            }
+                        } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
                     }
-                    #[cfg(any(target_os = "ios", target_os = "android"))]
-                    if saves && let Some(path) = crate::pick::done(i18n::t("Save as")) { action = Action::Save(path); }
-                    if (self.video || (cfg!(target_os = "android") && !self.avatar)) && ui.add_enabled(!self.opening, egui::Button::new(i18n::t(if cfg!(target_os = "android") { "Share" } else { "Open" })).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
+                    if self.video && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
                         action = Action::Open;
                     }
@@ -221,22 +230,19 @@ impl Viewer {
                 if floating {
                     let (close, save) = overlay(ui, screen, saves);
                     if close { action = Action::Close; }
-                    if save { action = self.save_action(ctx); }
+                    if save { action = self.save_action(); }
                 }
                 });
             });
         action
     }
 
-    fn save_action(&self, _ctx: &egui::Context) -> Action {
+    /// Desktop only: a phone shows the share icon instead of «Save as», so there it is never asked.
+    fn save_action(&self) -> Action {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         { Action::SaveAs(self.name.clone()) }
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        {
-            let name = std::path::Path::new(&self.name).file_name().and_then(|s| s.to_str()).unwrap_or("file");
-            crate::pick::save_start(_ctx, i18n::t("Save as"), &crate::pick::safe_name(name));
-            Action::None
-        }
+        Action::None
     }
 
     /// The picture with zoom, pan and the drag that steps or closes.
@@ -513,6 +519,43 @@ mod tests {
         assert_eq!(swipe(vec2(-45., 4.), -100., true), Swipe::None);
         assert_eq!(swipe(vec2(-45., 4.), 500., true), Swipe::None);
         assert_eq!(swipe(vec2(-10., 0.), -900., true), Swipe::None);
+    }
+
+    /// The viewer's screen-reader buttons at `width`, on a phone (`touch`) or on the desktop.
+    fn buttons(touch: bool, width: f32, video: bool) -> Vec<(bool, String, egui::Rect)> {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let mut v = Viewer::new(EventId::new("$a"), video, "foto.png".into());
+        let out = crate::media_cards::probe::bounds(vec2(width, 800.), |ui| { v.show(ui.ctx(), None, &[], None); });
+        crate::mobile::FORCE_TOUCH.set(false);
+        out
+    }
+
+    #[test]
+    fn a_phone_shares_instead_of_saving_and_the_desktop_keeps_save_as() {
+        for width in [1280., 436.] {
+            let phone = buttons(true, width, false);
+            assert!(phone.iter().all(|b| b.1 != i18n::t("Save as")), "no «Save as» on a phone at {width}: {phone:?}");
+            let share = phone.iter().find(|b| b.0 && b.1 == i18n::t("Share")).unwrap_or_else(|| panic!("no Share button at {width}: {phone:?}"));
+            assert!(share.2.width() >= crate::mobile::target(0.) && share.2.height() >= crate::mobile::target(0.), "touch target {:?}", share.2);
+            // A video has just the one: the text «Open» is gone too.
+            assert!(buttons(true, width, true).iter().all(|b| b.1 != i18n::t("Open")));
+        }
+        let desktop = buttons(false, 1280., false);
+        assert!(desktop.iter().any(|b| b.1 == i18n::t("Save as")), "{desktop:?}");
+        assert!(desktop.iter().all(|b| b.1 != i18n::t("Share")), "{desktop:?}");
+    }
+
+    #[test]
+    fn the_share_tap_asks_for_the_file_of_this_picture() {
+        // The answer to `Open` is the download of this event's file, which `open_external` then hands to the share sheet.
+        crate::mobile::FORCE_TOUCH.set(true);
+        let mut v = Viewer::new(EventId::new("$a"), false, "foto.png".into());
+        let mut got = Vec::new();
+        crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Share")), |ui| { got.push(v.show(ui.ctx(), None, &[], None)); });
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(got.iter().any(|a| matches!(a, Action::Open)) && got.iter().all(|a| !matches!(a, Action::SaveAs(_))));
+        assert_eq!(v.id.as_str(), "$a");
+        assert!(v.opening);
     }
 
     #[test]

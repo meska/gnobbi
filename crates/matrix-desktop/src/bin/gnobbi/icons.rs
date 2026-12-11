@@ -91,6 +91,7 @@ icons! {
     UserSwitch = 0xe756 "user-switch",
     ArrowSquareOut = 0xe5de "arrow-square-out",
     Export = 0xeaf0 "export",
+    ShareNetwork = 0xe408 "share-network",
     Key = 0xe2d6 "key",
 }
 
