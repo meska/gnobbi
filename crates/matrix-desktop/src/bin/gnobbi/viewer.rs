@@ -558,6 +558,41 @@ mod tests {
         assert!(v.opening);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_share_hands_the_downloaded_file_itself_to_the_opener_stub_and_a_missing_one_reports_failure() {
+        // GNOBBI_VIDEO_OPENER stands in for the sheet on desktop: it gets the exact path, even with spaces and quotes in it.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("got.txt");
+        let stub = dir.join("stub.sh");
+        std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n[ -e \"$1\" ]\n", log.display())).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: only this test sets the variable.
+        unsafe { std::env::set_var("GNOBBI_VIDEO_OPENER", &stub); }
+        for name in ["1-0.mp4", "foto d'estate (1) #2 è.png"] {
+            let file = dir.join(name);
+            std::fs::write(&file, b"x").unwrap();
+            assert!(open_external(file.clone(), &crate::pick::safe_name(name)).recv_timeout(std::time::Duration::from_secs(5)).unwrap(), "{name}");
+            assert_eq!(std::fs::read_to_string(&log).unwrap(), file.to_string_lossy(), "the opener got another path for {name}");
+        }
+        assert!(!open_external(dir.join("assente.png"), "assente.png").recv_timeout(std::time::Duration::from_secs(5)).unwrap(), "a missing file must not report success");
+        unsafe { std::env::remove_var("GNOBBI_VIDEO_OPENER"); }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_picture_has_one_share_icon_and_no_open_text_like_a_video() {
+        for (video, width) in [(false, 436.), (true, 436.), (false, 320.)] {
+            let b = buttons(true, width, video);
+            let shares = b.iter().filter(|b| b.1 == i18n::t("Share")).count();
+            assert_eq!(shares, 1, "video={video} width={width}: {b:?}");
+            assert!(b.iter().all(|b| b.1 != i18n::t("Open") && b.1 != i18n::t("Save as")), "{b:?}");
+        }
+    }
+
     #[test]
     fn neighbours_follow_the_chat_order_and_stop_at_both_ends() {
         let item = |s: &str| Item { id: EventId::new(s), video: false, name: s.into() };

@@ -817,6 +817,24 @@ mod tests {
     }
 
     #[test]
+    fn staged_names_with_spaces_quotes_and_unicode_stay_one_file_in_its_folder_and_clean_up() {
+        let tmp = scratch("odd");
+        let root = tmp.join(SHARE_DIR);
+        let src = tmp.join("9-0.jpg");
+        std::fs::write(&src, b"x").unwrap();
+        for name in ["foto d'estate (1) #2 è.jpg", "a b  c.jpg", "100%.jpg", "?.jpg", "日本語.jpg", "..\\..\\x.jpg", "x\u{202E}gpj.jpg"] {
+            let staged = stage_share(&root, &src, name).unwrap();
+            assert_eq!(staged.parent().unwrap().parent().unwrap(), root, "{name}: one folder deep");
+            assert_eq!(std::fs::read(&staged).unwrap(), b"x");
+            let shown = staged.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(shown.ends_with(".jpg") && !shown.contains('/') && !shown.contains('\u{202E}'), "{name} -> {shown}");
+            clear_share(&root, &staged);
+            assert!(!staged.exists() && !staged.parent().unwrap().exists(), "{name} left something");
+        }
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
     fn a_save_in_the_root_survives_the_clearing_of_a_share() {
         let tmp = scratch("save");
         let root = tmp.join(SHARE_DIR);
