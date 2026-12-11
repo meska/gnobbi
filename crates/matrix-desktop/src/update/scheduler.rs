@@ -114,10 +114,12 @@ fn target(channel: &Channel) -> &Path {
 }
 
 fn artifact_key(channel: &Channel, os: &str, arch: &str) -> Option<&'static str> {
-    use super::verify::{ANDROID_APK, LINUX_APPIMAGE, MACOS_DMG, WINDOWS_ZIP};
+    use super::verify::{ANDROID_APK, LINUX_APPIMAGE, LINUX_APPIMAGE_AARCH64, MACOS_DMG, WINDOWS_ZIP, WINDOWS_ZIP_AARCH64};
     match (channel, os, arch) {
         (Channel::AppImage { .. }, "linux", "x86_64") => Some(LINUX_APPIMAGE),
+        (Channel::AppImage { .. }, "linux", "aarch64") => Some(LINUX_APPIMAGE_AARCH64),
         (Channel::WindowsPortable { .. }, "windows", "x86_64") => Some(WINDOWS_ZIP),
+        (Channel::WindowsPortable { .. }, "windows", "aarch64") => Some(WINDOWS_ZIP_AARCH64),
         (Channel::MacDmg { .. }, "macos", "aarch64") => Some(MACOS_DMG),
         (Channel::AndroidDirect, "android", "aarch64") => Some(ANDROID_APK),
         _ => None,
@@ -251,8 +253,18 @@ mod tests {
         let win = Channel::WindowsPortable { exe: PathBuf::from("g.exe") };
         assert_eq!(artifact_key(&appimage(), "linux", "x86_64"), Some(super::super::verify::LINUX_APPIMAGE));
         assert_eq!(artifact_key(&win, "windows", "x86_64"), Some(super::super::verify::WINDOWS_ZIP));
-        assert_eq!(artifact_key(&appimage(), "linux", "aarch64"), None);
-        assert_eq!(artifact_key(&win, "windows", "aarch64"), None);
+        // Each architecture gets its own asset, never the other one's (no ARM -> x86 fallback).
+        assert_eq!(artifact_key(&appimage(), "linux", "aarch64"), Some("linux-aarch64-appimage"));
+        assert_eq!(artifact_key(&win, "windows", "aarch64"), Some("windows-aarch64-zip"));
+        assert_eq!(artifact_key(&appimage(), "linux", "riscv64"), None, "no asset for the architecture: no offer");
+        assert_eq!(artifact_key(&win, "windows", "x86"), None);
+        // macOS: only the arm64 dmg is published; Intel gets nothing rather than the wrong binary.
+        let mac = Channel::MacDmg { app: PathBuf::from("Gnobbi.app") };
+        assert_eq!(artifact_key(&mac, "macos", "aarch64"), Some(super::super::verify::MACOS_DMG));
+        assert_eq!(artifact_key(&mac, "macos", "x86_64"), None);
+        // Published key names stay as they are.
+        assert_eq!(super::super::verify::LINUX_APPIMAGE, "linux-x86_64-appimage");
+        assert_eq!(super::super::verify::WINDOWS_ZIP, "windows-x64-zip");
         assert_eq!(artifact_key(&win, "linux", "x86_64"), None);
         assert_eq!(artifact_key(&Channel::AndroidDirect, "android", "aarch64"), Some(super::super::verify::ANDROID_APK));
         assert_eq!(super::super::verify::ANDROID_APK, "android-arm64-apk");

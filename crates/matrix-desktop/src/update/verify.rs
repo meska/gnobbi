@@ -33,7 +33,10 @@ pub const MAX_SIGNATURE_BYTES: usize = 4 * 1024;
 pub const SCHEMA: u64 = 1;
 /// Artifact keys of `artifacts` (MANIFEST_SIGNING.md §2); pass one as `platform`.
 pub const LINUX_APPIMAGE: &str = "linux-x86_64-appimage";
+pub const LINUX_APPIMAGE_AARCH64: &str = "linux-aarch64-appimage";
+/// Historical key of the x86_64 zip (kept: published manifests use it).
 pub const WINDOWS_ZIP: &str = "windows-x64-zip";
+pub const WINDOWS_ZIP_AARCH64: &str = "windows-aarch64-zip";
 pub const MACOS_DMG: &str = "macos-arm64-dmg";
 pub const ANDROID_APK: &str = "android-arm64-apk";
 
