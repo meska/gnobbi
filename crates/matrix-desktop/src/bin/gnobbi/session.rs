@@ -1927,8 +1927,9 @@ impl Session {
         }
     }
 
-    /// Publishes our presence when the machine changes state and asks for the DM peers' one, a single read at a time (the selected chat first).
-    /// shortcut: every DM peer is polled each `PRESENCE_EVERY`, fine for a few dozen chats; upgrade to visible rows only if lists grow.
+    /// Publishes our presence when the option changes and re-reads the open DM peer's one every `PRESENCE_EVERY`.
+    /// Only the selected chat, only while the window is focused and the room is on screen (`reading.0`): no polling in the background
+    /// or for other chats. Regaining focus reads at once if the value is older than the interval.
     fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
         const PRESENCE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
         let mut changed = false;
@@ -1941,16 +1942,16 @@ impl Session {
             changed = true;
         }
         let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });
-        if !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
-            let selected = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
-            let stale = |u: &&str| self.presence.get(*u).is_none_or(|(at, _)| now.duration_since(*at) >= PRESENCE_EVERY);
-            let user = selected.into_iter().chain(self.sidebar.rooms().iter().filter_map(|r| r.info.dm_user_id.as_deref())).find(stale).map(str::to_owned);
-            if let Some(user) = user {
-                self.presence.insert(user.clone(), (now, None));
+        if self.reading.0 && !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
+            let user = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
+            if let Some(user) = user.filter(|u| presence_due(self.presence.get(*u), now, PRESENCE_EVERY)).map(str::to_owned) {
+                // Keep the shown value while the read is in flight, so the header does not blink.
+                let shown = self.presence.get(&user).and_then(|(_, p)| *p);
+                self.presence.insert(user.clone(), (now, shown));
                 self.op_queue.push(OperationCommand::ReadPresence { user });
             }
+            if user.is_some() { ctx.request_repaint_after(PRESENCE_EVERY); }
         }
-        ctx.request_repaint_after(PRESENCE_EVERY);
         changed
     }
 
@@ -4018,6 +4019,11 @@ fn profile_mention_preserves_draft_and_user() {
 /// DM peers' presence: when it was asked and what the server said (None = nothing to show).
 pub type Presences = std::collections::HashMap<String, (std::time::Instant, Option<matrix_engine::presence::Presence>)>;
 
+/// A peer's presence is due when never asked or asked `every` ago.
+fn presence_due(entry: Option<&(std::time::Instant, Option<matrix_engine::presence::Presence>)>, now: std::time::Instant, every: std::time::Duration) -> bool {
+    entry.is_none_or(|(at, _)| now.duration_since(*at) >= every)
+}
+
 /// The peer is online right now (a dot on the avatar); a free function so the list can borrow the field next to the sidebar.
 pub fn is_online(presence: &Presences, user: Option<&str>) -> bool {
     user.and_then(|u| presence.get(u)).is_some_and(|(_, p)| *p == Some(matrix_engine::presence::Presence::Online))
@@ -4346,6 +4352,14 @@ mod outgoing_queue_tests {
 #[cfg(test)]
 mod leave_tests {
     use super::*;
+
+    #[test]
+    fn presence_is_due_when_never_read_or_a_minute_old() {
+        let (t0, every) = (std::time::Instant::now(), std::time::Duration::from_secs(60));
+        assert!(presence_due(None, t0, every));
+        assert!(!presence_due(Some(&(t0, None)), t0 + every / 2, every));
+        assert!(presence_due(Some(&(t0, None)), t0 + every, every));
+    }
     use eframe::egui;
     use matrix_domain::{AccountId, RoomId, RoomScope};
     use matrix_engine::operations::OperationError;
