@@ -48,8 +48,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                     list = Some(on);
                 }
             }
-            // An endpoint the server lacks: no switch, like the picker.
-            Some(Err(matrix_engine::operations::OperationError::NotFound)) | None => {}
+            // Not loaded yet. A missing endpoint (404/405) is an error like any other, shown below.
+            None => {}
             Some(Err(err)) => {
                 ui.colored_label(ui.visuals().error_fg_color, i18n::t(if matches!(err, matrix_engine::operations::OperationError::Forbidden) { "Not allowed by the server" } else { "Operation failed, try again" }));
             }

@@ -4879,7 +4879,7 @@ mod leave_tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| crate::roomedit::show(ui.ctx(), &mut s, rights, title));
             out.textures_delta.clear();
-            seen = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| n.label().map(|l| (l.to_string(), !n.is_disabled()))).collect();
+            seen = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| n.label().or(n.value()).map(|l| (l.to_string(), !n.is_disabled()))).collect();
         }
         seen
     }
@@ -4890,8 +4890,10 @@ mod leave_tests {
 
     #[test]
     fn missing_directory_endpoint_shows_an_error() {
-        let seen = edit_form(true, None, "test-missing-endpoint", "Edit space");
-        assert_eq!(state(&seen, "Operation failed, try again"), Some(true), "{seen:?}");
+        for title in ["Edit space", "Edit room"] {
+            let seen = edit_form(true, None, "test-missing-endpoint", title);
+            assert_eq!(state(&seen, "Operation failed, try again"), Some(true), "{title}: {seen:?}");
+        }
     }
 
     #[test]
