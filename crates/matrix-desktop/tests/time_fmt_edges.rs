@@ -119,6 +119,8 @@ fn last_seen_line_and_presence_off() {
     let (at, now) = (ms(2026, 11, 6, 14, 5, 0, 0), ms(2026, 11, 6, 18, 0, 0, 0));
     assert_eq!(last_seen_in(at, now, &zone(0), &p), "last seen at 14:05");
     assert_eq!(last_seen_in(at - 8 * 86_400_000, now, &zone(0), &p), "last seen 29/10/26");
+    assert_eq!(last_seen_short_in(at, now, &zone(0), &p), "at 14:05");
+    assert_eq!(last_seen_short_in(at - 8 * 86_400_000, now, &zone(0), &p), "29/10/26");
     assert_eq!(presence_line(None), None, "presence off on the server: nothing is shown");
     assert_eq!(presence_line(Some(matrix_engine::presence::Presence::Online)).as_deref(), Some("online"));
     use matrix_engine::presence::Presence::Unavailable;
