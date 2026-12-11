@@ -21,6 +21,11 @@ const MAX_LIVE_BYTES: f64 = 192.0 * 1048576.0;
 const MAX_STYLE_LINKS: usize = 4_000_000;
 /// Dashes in all strokes together (a dash costs about 100 ns; 0.0002 over a 100 long line is 250 000 of them).
 const MAX_DASHES: f64 = 4e6;
+/// Style rules (`{` in a sheet) times elements: usvg tries every rule on every element, about 15-30 ns a pair.
+const MAX_STYLE_PAIRS: usize = 20_000_000;
+/// Pixel rows crossed by the edges of all paths, and the sum of their squares per row (many edges alive on one row cost more than linearly): about 1.3 s and 1 s.
+const MAX_EDGE_ROWS: f64 = 4e6;
+const MAX_EDGE_SQ: f64 = 4e10;
 /// Painted pixels (bounding boxes clipped to the canvas, summed over every shape, layer and filter pass): about 1-2 s of raster.
 const PIXEL_BUDGET: f64 = 5e8;
 /// A filter region or pattern tile larger than this many canvases is refused (one buffer of it is allocated).
@@ -128,6 +133,10 @@ struct Cost {
     h: f32,
     k2: f64,
     dashes: f64,
+    edge_rows: f64,
+    edge_sq: f64,
+    /// Edges crossing each row (as differences), reused from path to path; all zero between paths.
+    rows: Vec<i32>,
 }
 
 type Box4 = (f32, f32, f32, f32);
@@ -175,16 +184,87 @@ impl Cost {
         self.area(r, true) * self.k2 * 4.0
     }
 
+    /// Pixel rows crossed by each leg of the control polygon, clipped to the canvas (or its layer area), summed and squared per row.
+    /// Only the y axis matters; `ts` is the true transform of the path (a flat fan of crossing edges is slow however small its box).
+    fn edges(&mut self, p: &usvg::Path, ts: usvg::Transform, wide: bool) -> Result<(), SvgError> {
+        use usvg::tiny_skia_path::PathSegment as S;
+        let (k, top) = (self.k2.sqrt(), if wide { -2.0 * f64::from(self.h) } else { 0.0 });
+        let n = ((if wide { 5.0 } else { 1.0 }) * f64::from(self.h) * k).ceil() + 1.0;
+        if !(n < 1e6) {
+            return Err(SvgError::TooExpensive);
+        }
+        if self.rows.len() < n as usize + 1 {
+            self.rows.resize(n as usize + 1, 0);
+        }
+        let y = |q: usvg::tiny_skia_path::Point| f64::from(ts.ky) * f64::from(q.x) + f64::from(ts.sy) * f64::from(q.y) + f64::from(ts.ty);
+        let (mut s1, mut lo_row, mut hi_row) = (0.0f64, usize::MAX, 0usize);
+        let rows = &mut self.rows;
+        let mut leg = |a: f64, b: f64| {
+            let (lo, hi) = ((a.min(b) - top) * k, (a.max(b) - top) * k);
+            if !(lo.is_finite() && hi.is_finite()) {
+                s1 = f64::INFINITY;
+            } else if hi >= 0.0 && lo < n {
+                let (r0, r1) = (lo.max(0.0) as usize, hi.min(n - 1.0) as usize);
+                rows[r0] += 1;
+                rows[r1 + 1] -= 1;
+                s1 += (r1 - r0 + 1) as f64;
+                (lo_row, hi_row) = (lo_row.min(r0), hi_row.max(r1 + 1));
+            }
+        };
+        let (mut start, mut last) = (0.0, 0.0);
+        for s in p.data().segments() {
+            match s {
+                S::MoveTo(a) => {
+                    leg(last, start);
+                    (start, last) = (y(a), y(a));
+                }
+                S::LineTo(a) => leg(std::mem::replace(&mut last, y(a)), y(a)),
+                S::QuadTo(a, b) => {
+                    leg(last, y(a));
+                    leg(y(a), y(b));
+                    last = y(b);
+                }
+                S::CubicTo(a, b, c) => {
+                    leg(last, y(a));
+                    leg(y(a), y(b));
+                    leg(y(b), y(c));
+                    last = y(c);
+                }
+                S::Close => {
+                    leg(last, start);
+                    last = start;
+                }
+            }
+        }
+        leg(last, start);
+        let (mut c, mut s2) = (0i64, 0.0f64);
+        for r in self.rows.iter_mut().take(hi_row + 1).skip(lo_row.min(hi_row)) {
+            c += i64::from(*r);
+            *r = 0;
+            s2 += (c as f64) * (c as f64);
+        }
+        // fill outline once, stroke outline about twice (both sides, joins)
+        let w = f64::from(u8::from(p.fill().is_some()) + 2 * u8::from(p.stroke().is_some()));
+        self.edge_rows += s1 * w;
+        self.edge_sq += s2 * w * w;
+        if self.edge_rows > MAX_EDGE_ROWS || self.edge_sq > MAX_EDGE_SQ || self.edge_rows.is_nan() {
+            return Err(SvgError::TooExpensive);
+        }
+        Ok(())
+    }
+
+    /// `ts`: the true transform of the parent to the canvas, accumulated here (usvg's `abs_*` of a mask, clip or pattern start from its own root, not from the element that uses it).
     /// `live`: bytes of the pixmaps alive around this group.
-    fn walk(&mut self, g: &usvg::Group, layers: u32, live: f64, in_pattern: bool) -> Result<(), SvgError> {
+    fn walk(&mut self, g: &usvg::Group, ts: usvg::Transform, layers: u32, live: f64, in_pattern: bool) -> Result<(), SvgError> {
         use usvg::{Node as N, filter::Kind, Paint};
         if layers > MAX_LAYERS || live > MAX_LIVE_BYTES {
             return Err(SvgError::TooExpensive);
         }
         let layers = layers + u32::from(g.should_isolate());
+        let ts = ts.pre_concat(g.transform());
         let (mut live, mut own) = (live, 0.0);
         if g.should_isolate() {
-            let r = bx!(g.abs_layer_bounding_box());
+            let r = bx!(g.layer_bounding_box().transform(ts).ok_or(SvgError::TooExpensive)?);
             own = self.bytes(r);
             live += own;
             self.add(r, 1.0, true);
@@ -193,7 +273,7 @@ impl Cost {
             }
         }
         for f in g.filters() {
-            let r = f.rect().transform(g.abs_transform()).ok_or(SvgError::TooExpensive)?;
+            let r = f.rect().transform(ts).ok_or(SvgError::TooExpensive)?;
             if r.width() * r.height() > self.canvas * MAX_REGION_CANVASES {
                 return Err(SvgError::TooExpensive);
             }
@@ -204,7 +284,7 @@ impl Cost {
             for p in f.primitives() {
                 match p.kind() {
                     Kind::Morphology(_) | Kind::Turbulence(_) | Kind::ConvolveMatrix(_) => return Err(SvgError::TooExpensive),
-                    Kind::Image(i) => self.walk(i.root(), layers + 1, buffers, in_pattern)?,
+                    Kind::Image(i) => self.walk(i.root(), ts, layers + 1, buffers, in_pattern)?,
                     _ => {}
                 }
             }
@@ -216,17 +296,19 @@ impl Cost {
         let (mut mask, mut lm) = (g.mask(), live);
         for n in 0..MAX_LAYERS {
             let Some(m) = mask else { break };
-            let r = m.rect().transform(g.abs_transform()).ok_or(SvgError::TooExpensive)?;
+            let r = m.rect().transform(ts).ok_or(SvgError::TooExpensive)?;
             self.add(bx!(r), 2.0, true);
             lm += own.max(self.bytes(bx!(r)));
-            self.walk(m.root(), layers + n + 1, lm, in_pattern)?;
+            self.walk(m.root(), ts, layers + n + 1, lm, in_pattern)?;
             mask = m.mask();
         }
         let (mut clip, mut lc) = (g.clip_path(), live);
         for n in 0..MAX_LAYERS {
             let Some(c) = clip else { break };
+            // a clip draws the shape into a pixmap of the layer's size, then masks the layer with it
+            self.add(bx!(g.layer_bounding_box().transform(ts).ok_or(SvgError::TooExpensive)?), 2.0, true);
             lc += own;
-            self.walk(c.root(), layers + n + 1, lc, in_pattern)?;
+            self.walk(c.root(), ts, layers + n + 1, lc, in_pattern)?;
             clip = c.clip_path();
         }
         if mask.is_some() || clip.is_some() {
@@ -234,9 +316,10 @@ impl Cost {
         }
         for n in g.children() {
             match n {
-                N::Group(c) => self.walk(c, layers, live, in_pattern)?,
+                N::Group(c) => self.walk(c, ts, layers, live, in_pattern)?,
                 N::Path(p) if p.is_visible() => {
-                    self.add(bx!(p.abs_stroke_bounding_box()), 1.0, layers > 0);
+                    self.add(bx!(p.stroke_bounding_box().transform(ts).ok_or(SvgError::TooExpensive)?), 1.0, layers > 0);
+                    self.edges(p, ts, layers > 0)?;
                     if let Some(d) = p.stroke().and_then(|s| s.dasharray()) {
                         // dashes in user space: the whole path is cut before anything is clipped to the canvas
                         self.dashes += polyline_len(p.data()) / f64::from(d.iter().sum::<f32>()) * (d.len() / 2).max(1) as f64;
@@ -244,16 +327,17 @@ impl Cost {
                             return Err(SvgError::TooExpensive);
                         }
                     }
-                    let (sx, sy) = p.abs_transform().get_scale();
                     for paint in p.fill().map(|f| f.paint()).into_iter().chain(p.stroke().map(|s| s.paint())) {
                         if let Paint::Pattern(pt) = paint {
+                            // resvg sizes the tile by the scale of path x patternTransform, and draws its content at that scale alone
+                            let (sx, sy) = ts.pre_concat(pt.transform()).get_scale();
                             let t = pt.rect();
                             let tile = t.width() * sx * t.height() * sy;
-                            if in_pattern || tile > self.canvas * MAX_REGION_CANVASES {
+                            if in_pattern || !(tile <= self.canvas * MAX_REGION_CANVASES) {
                                 return Err(SvgError::TooExpensive);
                             }
                             self.units += f64::from(tile);
-                            self.walk(pt.root(), layers + 1, live + f64::from(tile) * self.k2 * 4.0, true)?;
+                            self.walk(pt.root(), usvg::Transform::from_scale(sx, sy), layers + 1, live + f64::from(tile) * self.k2 * 4.0, true)?;
                         }
                     }
                 }
@@ -302,10 +386,18 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
     for n in xml.descendants().filter(Node::is_element) {
         // usvg keeps the first of two equal ids, a map the last: a copy would hide what is counted
         if let Some(i) = n.attribute("id").filter(|i| !i.is_empty()) {
+            // svgtypes ends an id at a different character in href, url(#..) and url('#..'): such an id would hide links from `links`
+            if i.contains(|c: char| WS.contains(&c) || "'\"()".contains(c)) {
+                return Err(SvgError::Invalid);
+            }
             if ids.insert(i, n).is_some() {
                 return Err(SvgError::Invalid);
             }
         }
+    }
+    let rules: usize = xml.descendants().filter(|n| n.has_tag_name("style")).flat_map(|s| s.descendants().filter_map(|d| d.text())).map(|t| t.matches('{').count()).sum();
+    if rules.saturating_mul(xml.descendants().count()) > MAX_STYLE_PAIRS {
+        return Err(SvgError::TooExpensive);
     }
     let mut cited = style_ids(&xml);
     cited.retain(|i| ids.contains_key(i));
@@ -326,8 +418,8 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
     let (floor, mut side) = (max_side.min(BUBBLE_SIDE), max_side);
     loop {
         let k = f64::from(side) / f64::from(w.max(h));
-        let mut cost = Cost { units: 0.0, canvas: w * h, w, h, k2: k * k, dashes: 0.0 };
-        match cost.walk(tree.root(), 0, 0.0, false).and_then(|()| if cost.units * cost.k2 > PIXEL_BUDGET { Err(SvgError::TooExpensive) } else { Ok(()) }) {
+        let mut cost = Cost { units: 0.0, canvas: w * h, w, h, k2: k * k, dashes: 0.0, edge_rows: 0.0, edge_sq: 0.0, rows: Vec::new() };
+        match cost.walk(tree.root(), usvg::Transform::identity(), 0, 0.0, false).and_then(|()| if cost.units * cost.k2 > PIXEL_BUDGET { Err(SvgError::TooExpensive) } else { Ok(()) }) {
             Ok(()) => break,
             Err(_) if side / 2 >= floor => side /= 2,
             Err(e) => return Err(e),
@@ -598,6 +690,130 @@ mod tests {
         assert!(attack(groups, 512).is_err());
         // an ordinary dashed outline is fine
         assert!(attack(doc(r##"<rect width="90" height="90" x="5" y="5" fill="none" stroke="#000" stroke-dasharray="4 2"/>"##), 512).is_ok());
+    }
+
+    fn timed(svg: String, side: u32, secs: u64) -> Result<(), SvgError> {
+        let t = Instant::now();
+        let r = attack(svg, side);
+        assert!(t.elapsed() < Duration::from_secs(secs), "{:?}", t.elapsed());
+        r
+    }
+
+    #[test]
+    fn b11_the_pattern_tile_counts_pattern_transform() {
+        let pat = |t: &str| doc(&format!(r##"<defs><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse" patternTransform="{t}"><rect width="1" height="1" fill="#f00"/></pattern></defs><rect width="100" height="100" fill="url(#p)"/>"##));
+        for (t, side) in [("scale(1000)", 2048), ("scale(4000)", 512), ("scale(20000)", 512), ("scale(1e30)", 512), ("scale(1000) rotate(30)", 512)] {
+            assert_eq!(timed(pat(t), side, 2), Err(SvgError::TooExpensive), "{t}");
+        }
+        assert!(timed(pat("scale(4)"), 512, 5).is_ok());
+    }
+
+    #[test]
+    fn b12_ids_the_engine_would_read_differently_are_invalid() {
+        let target = |id: &str| format!(r##"<defs><marker id="{id}" markerWidth="2" markerHeight="2"><rect width="1" height="1"/></marker></defs>"##);
+        let by_href = doc(&format!(r##"{}<use xlink:href="#m&#9;x"/>"##, target("m&#9;x")));
+        let by_url = doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url(#m&#9;x)"/>"##, target("m&#9;x")));
+        let by_quote = doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url('#m x')"/>"##, target("m x")));
+        for svg in [by_href, by_url, by_quote, doc(&target("m'x")), doc(&target("m(x)"))] {
+            assert_eq!(attack(svg, 512), Err(SvgError::Invalid));
+        }
+        assert!(attack(doc(&format!(r##"{}<path d="M0 0l1 1l1 1" stroke="#000" marker-mid="url(#m.x-1_y:z)"/>"##, target("m.x-1_y:z"))), 512).is_ok());
+    }
+
+    #[test]
+    fn b13_content_of_masks_and_patterns_is_costed_under_the_scale_of_the_user() {
+        // groups in a mask, the mask used under scale(1000): usvg measures the mask content without the scale
+        let layers = |k: usize| {
+            let inner = format!("{}{}", (0..k).map(|i| format!(r##"<g opacity=".9" transform="translate(0.00{i} 0)"><rect x="-0.2" y="-0.2" width="0.5" height="0.5" fill="#fff"/>"##)).collect::<String>(), "</g>".repeat(k));
+            doc(&format!(r##"<defs><mask id="k">{inner}</mask></defs><g transform="scale(1000)"><rect width="0.1" height="0.1" fill="#f00" mask="url(#k)"/></g>"##))
+        };
+        assert_eq!(timed(layers(10), 2048, 5), Err(SvgError::TooExpensive));
+        let rects = |k: usize| {
+            let r = r##"<rect x="-0.2" y="-0.2" width="0.5" height="0.5" fill="#fff" fill-opacity=".5"/>"##.repeat(k);
+            doc(&format!(r##"<defs><mask id="k"><g opacity=".9">{r}</g></mask></defs><g transform="scale(1000)"><rect width="0.1" height="0.1" fill="#f00" mask="url(#k)"/></g>"##))
+        };
+        assert!(timed(rects(1000), 512, 5).is_err());
+        // a pattern drawn through its own patternTransform, content scaled again inside
+        let pat = doc(&format!(r##"<defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="scale(2)"><g opacity=".5" transform="scale(100)">{}</g></pattern></defs><rect width="100" height="100" fill="url(#p)"/>"##, r##"<rect width="1" height="1" fill="#f00" fill-opacity=".5"/>"##.repeat(500)));
+        assert!(timed(pat, 512, 5).is_err());
+        // the same mask under no scale is fine
+        assert!(timed(layers(10).replace("scale(1000)", "scale(1)"), 512, 5).is_ok());
+    }
+
+    #[test]
+    fn b14_style_rules_times_elements_are_capped() {
+        let sheet = |rules: usize, elems: usize| doc(&format!("<style>{}</style>{}", ".a{x:y}".repeat(rules), r#"<g class="b"/>"#.repeat(elems)));
+        assert_eq!(timed(sheet(30_000, 19_000), 512, 2), Err(SvgError::TooExpensive));
+        assert_eq!(timed(sheet(300_000, 19_000), 512, 2), Err(SvgError::TooExpensive));
+        assert!(timed(sheet(200, 2000), 512, 5).is_ok());
+    }
+
+    #[test]
+    fn b15_edges_crossing_the_same_rows_are_counted() {
+        let fan = |k: usize| {
+            let d: String = (0..k).map(|i| { let x = i as f64 * 100.0 / k as f64; format!("L{:.3} 0L{:.3} 100", x, 100.0 - x) }).collect();
+            doc(&format!(r##"<path d="M0 0{d}" fill="#f00" fill-rule="evenodd"/>"##))
+        };
+        for (k, side) in [(20_000, 2048), (60_000, 512), (200_000, 512)] {
+            assert_eq!(timed(fan(k), side, 3), Err(SvgError::TooExpensive), "{k}");
+        }
+        // a path that never crosses itself, and an ordinary one, still pass
+        let zig: String = (0..3000).map(|i| if i % 2 == 0 { "l.01 99" } else { "l.01-99" }).collect();
+        assert!(timed(doc(&format!(r##"<path d="M0 0{zig}" fill="#f00"/>"##)), 512, 5).is_ok());
+        assert!(timed(fan(100), 2048, 5).is_ok());
+    }
+
+    /// C10: every way of linking x every kind of target x scale x place, within a time cap each (no result is asserted but the tab ids, which are invalid).
+    #[test]
+    fn c10_link_forms_targets_scales_and_places_stay_within_the_time_cap() {
+        for (k, m) in [(2, 8), (6, 10)] {
+            for form in ["attr", "tab", "css", "quote"] {
+                for what in ["mask", "clip", "pattern", "filter", "marker", "use"] {
+                    for scale in ["out", "in", "pt"] {
+                        for place in ["on", "off"] {
+                            let id = |i: usize| if form == "tab" { format!("r{i}&#9;x") } else { format!("r{i}") };
+                            let url = |i: usize| match form { "quote" => format!("url('#{}')", id(i)), _ => format!("url(#{})", id(i)) };
+                            let pos = if place == "off" { r#"x="1e6" y="1e6""# } else { r#"x="0" y="0""# };
+                            let (attr, css_attr) = match what { "mask" => ("mask", "mask"), "clip" => ("clip-path", "clip-path"), "pattern" => ("fill", "fill"), "filter" => ("filter", "filter"), "marker" => ("marker-mid", "marker-mid"), _ => ("", "") };
+                            let sc = if scale == "in" { r#" transform="scale(1000)""# } else { "" };
+                            let pt = if scale == "pt" { r#" patternTransform="scale(1000)""# } else { "" };
+                            let link = |i: usize| match (what, form) {
+                                ("use", _) => format!(r##"<use xlink:href="#{}"{sc}/>"##, id(i)),
+                                ("filter", _) => format!(r##"<feImage xlink:href="#g{i}"/>"##),
+                                (_, "css") => format!(r#"<rect {pos} width="1" height="1" class="c{i}"{sc}/>"#),
+                                ("marker", _) => format!(r#"<path d="M0 0l1 1l1 1" stroke="black" {attr}="{}"{sc}/>"#, url(i)),
+                                _ => format!(r##"<rect {pos} width="100" height="100" fill="#fff" {attr}="{}"{sc}/>"##, url(i)),
+                            };
+                            let mut defs = String::new();
+                            for i in 0..=k {
+                                let body = if i == 0 { format!(r##"<rect {pos} width="1" height="1" fill="#fff"/>"##) } else { link(i - 1).repeat(m) };
+                                defs += &*match what {
+                                    "mask" => format!(r#"<mask id="{}" maskUnits="userSpaceOnUse" {pos} width="100" height="100">{body}</mask>"#, id(i)),
+                                    "clip" => format!(r#"<clipPath id="{}">{body}</clipPath>"#, id(i)),
+                                    "pattern" => format!(r#"<pattern id="{}" width="5" height="5" patternUnits="userSpaceOnUse"{pt}>{body}</pattern>"#, id(i)),
+                                    "filter" => format!(r##"<filter id="f{i}">{body}</filter><g id="g{i}" filter="url(#f{i})"><rect width="1" height="1"/></g>"##),
+                                    "marker" => format!(r#"<marker id="{}" markerWidth="2" markerHeight="2">{body}</marker>"#, id(i)),
+                                    _ => format!(r#"<g id="{}">{body}</g>"#, id(i)),
+                                };
+                            }
+                            let css = if form == "css" { format!("<style>{}</style>", (0..=k).map(|i| format!(".c{i}{{{css_attr}:{}}}", url(i))).collect::<String>()) } else { String::new() };
+                            let user = match what { "use" => format!(r##"<use xlink:href="#{}"/>"##, id(k)), "filter" => format!(r##"<use xlink:href="#g{k}"/>"##), _ if form == "css" => format!(r#"<rect {pos} width="100" height="100" class="c{k}"/>"#), "marker" => format!(r#"<path d="M0 0l1 1l1 1" stroke="black" {attr}="{}"/>"#, url(k)), _ => format!(r##"<rect {pos} width="100" height="100" fill="#f00" {attr}="{}"/>"##, url(k)) };
+                            let user = if scale == "out" { format!(r#"<g transform="scale(1000)">{user}</g>"#) } else { user };
+                            let svg = doc(&format!("{css}<defs>{defs}</defs>{user}"));
+                            // the 2048 raster of an allowed fan takes tens of seconds unoptimised: the viewer size is timed in release runs (probes) only
+                            for side in [BUBBLE_SIDE, VIEWER_SIDE].into_iter().take(if cfg!(debug_assertions) { 1 } else { 2 }) {
+                                let t = Instant::now();
+                                let r = attack(svg.clone(), side);
+                                assert!(t.elapsed() < Duration::from_secs(10), "{form} {what} {scale} {place} {k}x{m} side {side}: {:?}", t.elapsed());
+                                if form == "tab" && what != "filter" {
+                                    assert_eq!(r, Err(SvgError::Invalid), "{form} {what} {scale} {place} {k}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
