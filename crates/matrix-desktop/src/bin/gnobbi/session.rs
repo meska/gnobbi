@@ -1072,6 +1072,13 @@ impl Session {
         }
     }
 
+    /// A sticker picked in the thread drawer: an answer in that thread.
+    pub fn send_sticker_thread(&mut self, sticker: matrix_engine::stickers::Sticker) {
+        if let (Some(scope), Some(th)) = (self.draft_scope.clone(), &self.thread) {
+            self.op_queue.push(OperationCommand::SendThreadSticker { scope, root: th.root.clone(), sticker });
+        }
+    }
+
     /// The preview's «Send»: the position goes to the open room.
     pub fn send_location(&mut self, fix: matrix_domain::Fix) {
         if let Some(scope) = self.draft_scope.clone() {

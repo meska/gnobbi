@@ -2155,7 +2155,7 @@ impl App {
             let shown = panel.show_separator_line(false).frame(bar(t)).show(ui, |ui| {
                 ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
                 ui.style_mut().visuals.widgets.active.fg_stroke = active;
-                out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut acts, &mut close, t);
+                out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut s.stickers, &mut acts, &mut close, t);
             });
             ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
             ui.style_mut().visuals.widgets.active.fg_stroke = active;
@@ -2181,6 +2181,7 @@ impl App {
             }
             if let Some(follow) = out.follow { s.follow_thread(follow); }
             if let Some(body) = out.send { s.send_thread(body); }
+            if let Some(sticker) = s.stickers.chosen.take() { s.send_sticker_thread(sticker); }
             if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }

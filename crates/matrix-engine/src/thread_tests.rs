@@ -171,6 +171,9 @@ fn disposable_thread_composer_sends_into_the_thread() {
         // A voice note takes the attachment path: still an event of the thread.
         let note = crate::sending::Attachment { filename: "note.ogg".into(), data: b"OggS not really audio".to_vec(), voice: Some(crate::sending::Voice { duration_ms: 1200, waveform: vec![0.1, 0.9] }), ..Default::default() };
         let voice = sync.send_in_thread(&scope, &root_id, None, "", Some(&note)).await.unwrap();
+        // A sticker takes the same road: `m.sticker` with `m.thread`, set by the SDK.
+        let sticker = crate::stickers::Sticker { shortcode: "ciao".into(), body: "Ciao".into(), url: "mxc://matrix-desktop.test/ciaoSticker1".into(), mimetype: Some("image/png".into()), width: Some(64), height: Some(64), size: None };
+        let sticker_id = sync.send_sticker_in_thread(&scope, &root_id, &sticker).await.unwrap();
         // The other account reads what the server holds.
         let seen = |id: matrix_domain::EventId| {
             let (config, room) = (config.clone(), room.clone());
@@ -190,6 +193,10 @@ fn disposable_thread_composer_sends_into_the_thread() {
         println!("THREAD_VOICE {}", serde_json::json!({"msgtype": v["msgtype"], "relates": v["m.relates_to"], "voice": v.get("org.matrix.msc3245.voice").is_some()}));
         assert_eq!(v["msgtype"], "m.audio");
         assert_eq!((v["m.relates_to"]["rel_type"].as_str(), v["m.relates_to"]["event_id"].as_str()), (Some("m.thread"), Some(root.as_str())));
+        let sticker_event = seen(sticker_id).await;
+        assert_eq!(sticker_event["type"], "m.sticker");
+        let s = &sticker_event["content"]["m.relates_to"];
+        assert_eq!((s["rel_type"].as_str(), s["event_id"].as_str()), (Some("m.thread"), Some(root.as_str())), "a sticker from the thread is a reply in it");
         // The thread snapshot holds each exactly once, with the ID the server gave.
         let mut page = sync.open_thread(&scope, &root_id, 25).await.unwrap();
         for _ in 0..10 {

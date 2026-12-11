@@ -523,7 +523,7 @@ pub struct ThreadOut {
 
 /// Thread drawer: title bar, the root and its replies as the room's own bubbles (gathered at the bottom), and the room's composer bar.
 /// The bars keep the panel's colour, the messages lie on the chat background. `recording` = seconds of the note being recorded here.
-pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens) -> ThreadOut {
+pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, stickers: &mut crate::stickers::Panel, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens) -> ThreadOut {
     let mut out = ThreadOut::default();
     egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
         ui.horizontal(|ui| {
@@ -549,7 +549,7 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
             });
         }
         let (mut cancel, mut poll) = (false, false);
-        out.send = crate::composer::show(ui, crate::composer::THREAD, &mut th.draft, crate::composer::Mode::Send, th.attachment.as_mut(), &mut cancel, &mut out.attach, &mut poll, &mut out.picked, &mut out.pasted, recording, &mut out.voice, &[], &mut Vec::new(), None, t);
+        out.send = crate::composer::show(ui, crate::composer::THREAD, &mut th.draft, crate::composer::Mode::Send, th.attachment.as_mut(), &mut cancel, &mut out.attach, &mut poll, &mut out.picked, &mut out.pasted, recording, &mut out.voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
     }));
     th.tail_visible = false;
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(rgb(t.thread_background))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -989,7 +989,7 @@ mod tests {
             let mut clicked = None;
             crate::media_cards::probe::press(egui::vec2(320., 460.), Some(label), |ui| {
                 let mut acts = crate::timeline::Acts { saved: saved.then(|| id.clone()).into_iter().collect(), ..Default::default() };
-                let out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
+                let out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT);
                 clicked = Some((out, acts));
             });
             clicked.unwrap()
@@ -1033,7 +1033,7 @@ mod tests {
             let mut acts = crate::timeline::Acts::default();
             let mut out = ThreadOut::default();
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(320., 460.))), time: Some(time), events, ..Default::default() }, |ui| {
-                out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut acts, &mut false, &matrix_desktop::LIGHT);
+                out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT);
             });
             output.textures_delta.clear();
             (acts, out.save, th.menu.as_ref().map(|(id, _)| id.clone()), th.reply_to.clone(), output.platform_output.accesskit_update)

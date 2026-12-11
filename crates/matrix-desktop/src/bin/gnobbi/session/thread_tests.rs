@@ -47,7 +47,7 @@ fn frames(th: &mut ThreadState, n: usize) -> Vec<Drawn> {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), time: Some(i as f64 * 0.05), ..Default::default() };
         let mut close = false;
         let mut out = ctx.run_ui(raw, |ui| {
-            crate::info::thread(ui, th, &pictures, &avatars, 3, None, &mut Default::default(), &mut close, &tokens);
+            crate::info::thread(ui, th, &pictures, &avatars, 3, None, &mut Default::default(), &mut Default::default(), &mut close, &tokens);
         });
         out.textures_delta.clear();
         fn flat(s: &egui::Shape, into: &mut Vec<egui::Shape>) {

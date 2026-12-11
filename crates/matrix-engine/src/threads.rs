@@ -255,6 +255,34 @@ pub(crate) async fn send_scoped(
     .await
 }
 
+/// A sticker into the thread's own `Timeline`: the SDK adds `m.thread` to `m.sticker` itself (as it does for text).
+pub(crate) async fn send_sticker(
+    client: &matrix_sdk::Client,
+    timelines: &Timelines,
+    account: matrix_domain::AccountId,
+    scope: &matrix_domain::RoomScope,
+    root: &EventId,
+    sticker: &crate::stickers::Sticker,
+) -> Result<EventId, crate::operations::OperationError> {
+    use crate::operations::OperationError as E;
+    use matrix_sdk::ruma::{EventId as Ruma, RoomId};
+    if scope.account_id != account {
+        return Err(E::WrongScope);
+    }
+    let content = crate::stickers::content_of(sticker)?;
+    let room_id = RoomId::parse(scope.room_id.as_str()).map_err(|_| E::WrongScope)?;
+    let root_id = Ruma::parse(root.as_str()).map_err(|_| E::InvalidInput)?;
+    let room = client.get_room(&room_id).filter(|r| r.state() == matrix_sdk::RoomState::Joined).ok_or(E::Unavailable)?;
+    let timeline = timelines.thread(&room, &root_id).await.map_err(|_| E::Unavailable)?;
+    let mut updates = client.send_queue().subscribe();
+    timeline.send(content.into()).await.map_err(|_| E::Transport)?;
+    crate::operations::sent_event(&mut updates, &room, |e| {
+        let r = &e["content"]["m.relates_to"];
+        r["rel_type"] == "m.thread" && r["event_id"].as_str() == Some(root_id.as_str())
+    })
+    .await
+}
+
 /// Fills `ThreadInfo.unread` of the rows that are thread roots. The SDK (sliding sync, 0.20.0) has no
 /// per-thread counter, so it is read from the thread's own `Timeline`: replies by others after our
 /// read marker there (implicit receipts included). Servers do send per-thread counts, but only in

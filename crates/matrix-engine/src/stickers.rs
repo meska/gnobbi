@@ -1250,6 +1250,6 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, edit, hidden_rooms, packs, preview, room_packs, send};
+pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;

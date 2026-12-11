@@ -36,7 +36,7 @@ const FOCUS_ASK: &str = "composer-focus-ask";
 
 pub fn ask_focus(ctx: &egui::Context, salt: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), salt.to_owned())); }
 
-/// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar without the Emoji and Sticker buttons and without Poll and Location in the attach menu.
+/// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar without the wide Emoji and Sticker buttons (their rows are in the attach menu) and without Poll and Location in the attach menu.
 pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
     let avatars = stickers.as_ref().map(|(_, a)| *a);
     // The suggestions take Up/Down/Enter/Tab/Esc first, so Enter picks instead of sending.
@@ -264,7 +264,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{salt}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
         }
         // The paperclip always opens the same popup, anchored to it, on every screen.
-        let rows = attach_rows(extra, thread);
+        let rows = attach_rows(extra, thread, stickers.is_some());
         let mut row = None;
         let mut gallery = None;
         if attach.clicked() {
@@ -294,7 +294,9 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
                 }
                 crate::attach::SheetRow::Poll => *poll = true,
                 crate::attach::SheetRow::Location => crate::location::start(ui.ctx()),
-                crate::attach::SheetRow::Emoji => {
+                crate::attach::SheetRow::Emoji | crate::attach::SheetRow::Sticker => {
+                    // The same popup, on the tab the row names.
+                    ui.data_mut(|d| d.insert_temp(tab_id, r == crate::attach::SheetRow::Sticker));
                     open_popup(ui.ctx(), Popup::Emoji);
                     egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&emoji));
                 }
@@ -548,11 +550,12 @@ fn wide_extra_slots(touch: bool, available: f32, slot: f32, gap: f32, stickers: 
     if touch || field < MIN_WIDE_FIELD { 0 } else { extra }
 }
 
-/// The rows of the attach menu, in order. Emoji only when the bar has no Emoji button; a thread has no Poll and no Location.
-fn attach_rows(extra: usize, thread: bool) -> Vec<crate::attach::SheetRow> {
+/// The rows of the attach menu, in order. Emoji only when the bar has no Emoji button; Sticker only when the bar has no Sticker button; a thread has no Poll and no Location.
+fn attach_rows(extra: usize, thread: bool, stickers: bool) -> Vec<crate::attach::SheetRow> {
     use crate::attach::SheetRow::*;
     let mut rows = vec![];
     if extra == 0 && !crate::mobile::touch() { rows.push(Emoji); } // the phone has the button in the bar
+    if extra == 0 && !crate::mobile::touch() && stickers { rows.push(Sticker); }
     rows.extend([Media, File]);
     if crate::location::ENABLED && !thread { rows.push(Location); }
     if !thread { rows.push(Poll); }
@@ -1115,7 +1118,7 @@ mod tests {
             // The attach menu as the screen reader sees it: a button per row, «icon name», top to bottom.
             let mut rows: Vec<_> = nodes.into_iter().filter_map(|(_, n)| {
                 let (label, b) = (n.label()?, n.bounds()?);
-                let row = [Emoji, Media, File, Location, Poll].into_iter().find(|r| label.starts_with(r.icon().ch()) && label.ends_with(r.label()))?;
+                let row = [Emoji, Sticker, Media, File, Location, Poll].into_iter().find(|r| label.starts_with(r.icon().ch()) && label.ends_with(r.label()))?;
                 Some((row, egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
             }).collect();
             rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
@@ -1261,19 +1264,31 @@ mod tests {
     }
 
     #[test]
-    fn narrow_desktop_menu_starts_with_emoji_and_has_no_extra_buttons() {
+    fn narrow_desktop_menu_starts_with_emoji_and_sticker_and_has_no_extra_buttons() {
         let bar = Bar::new(436.);
         assert!(!bar.has("composer-emoji-button") && !bar.has("composer-sticker-button") && !bar.has("composer-poll-button"));
         bar.click("composer-attach");
-        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Media, File, Location, Poll]));
+        assert_eq!(bar.menu_rows(), menu_with_location(&[Emoji, Sticker, Media, File, Location, Poll]));
     }
 
     #[test]
-    fn thread_bar_at_1280_has_no_emoji_sticker_or_poll_button_and_its_menu_has_emoji_without_poll_or_location() {
+    fn thread_bar_at_1280_has_no_emoji_sticker_or_poll_button_and_its_menu_has_emoji_and_sticker_without_poll_or_location() {
         let bar = Bar::with(1280., super::THREAD);
         assert!(!bar.has("composer-emoji-button") && !bar.has("composer-sticker-button") && !bar.has("composer-poll-button"));
         bar.click("composer-attach-thread");
-        assert_eq!(bar.menu_rows(), [Emoji, Media, File]);
+        assert_eq!(bar.menu_rows(), [Emoji, Sticker, Media, File]);
+    }
+
+    #[test]
+    fn the_sticker_row_opens_the_same_popup_on_the_sticker_tab_in_the_thread_and_at_436() {
+        for (width, salt) in [(1280., super::THREAD), (436., super::THREAD), (436., "")] {
+            let bar = Bar::with(width, salt);
+            assert!(bar.has("composer-attach"), "{width} {salt}");
+            bar.pick(Sticker);
+            assert_eq!(tab(&bar), Some(true), "{width} {salt}");
+            bar.pick(Emoji);
+            assert_eq!(tab(&bar), Some(false), "{width} {salt}");
+        }
     }
 
     #[test]
@@ -1443,7 +1458,7 @@ mod tests {
             bar.click("composer-attach");
             for _ in 0..3 { bar.frame(vec![]); }
             assert!(!bar.small_popup());
-            let want = menu_with_location(if width < 800. && !touch { &[Emoji, Media, File, Location, Poll] } else { &[Media, File, Location, Poll] });
+            let want = menu_with_location(if width < 800. && !touch { &[Emoji, Sticker, Media, File, Location, Poll] } else { &[Media, File, Location, Poll] });
             assert_eq!(bar.menu_rows(), want);
             let (popup, clip, rows) = popup_geometry(&bar);
             let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(width, 1200.));

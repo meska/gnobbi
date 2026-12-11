@@ -181,6 +181,7 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SheetRow {
     Emoji,
+    Sticker,
     /// Pictures and videos only.
     Media,
     /// Any file.
@@ -194,6 +195,7 @@ impl SheetRow {
     pub fn label(self) -> &'static str {
         match self {
             Self::Emoji => i18n::t("Emoji"),
+            Self::Sticker => i18n::t("Sticker"),
             Self::Media => i18n::t("Photo or video"),
             Self::File => i18n::t("Document"),
             Self::Location => i18n::t("Location"),
@@ -204,6 +206,7 @@ impl SheetRow {
     pub fn icon(self) -> Icon {
         match self {
             Self::Emoji => Icon::Smiley,
+            Self::Sticker => Icon::Sticker,
             Self::Media => Icon::Image,
             Self::File => Icon::File,
             Self::Location => Icon::MapPin,

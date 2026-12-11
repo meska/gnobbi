@@ -517,6 +517,8 @@ pub enum OperationCommand {
     RoomPacks { scope: RoomScope },
     /// Send an `m.sticker` with the pack's plain `url`; answered with `OperationResult::StickerSent`.
     SendSticker { scope: RoomScope, sticker: crate::stickers::Sticker },
+    /// The same into a thread (the SDK's thread `Timeline` adds `m.thread`); answered with `OperationResult::StickerSent`.
+    SendThreadSticker { scope: RoomScope, root: EventId, sticker: crate::stickers::Sticker },
     /// Send an `m.location` (the SDK's `send_location`); answered with `OperationResult::LocationSent`.
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix },
     /// Follow the pinned events of this room (None: of no room); answered, now and on every change, with `OperationResult::Pinned`.
