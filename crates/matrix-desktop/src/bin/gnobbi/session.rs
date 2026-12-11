@@ -4863,6 +4863,66 @@ mod leave_tests {
         s.handle_result(listing(Err(OperationError::Forbidden)));
         assert!(s.edit.as_ref().is_some_and(|e| e.failed && e.visibility == Some(Ok(shown))));
     }
+
+    /// The edit form of `title` drawn headless: (label, enabled) of every widget the accessibility tree names.
+    fn edit_form(access_can_change: bool, listing: Option<bool>, current: &str, title: &str) -> Vec<(String, bool)> {
+        use matrix_engine::operations::{AccessInfo, VisibilityInfo};
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        ctx.enable_accesskit();
+        let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0 };
+        e.access = Some(AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: access_can_change });
+        e.visibility = listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change }));
+        s.edit = Some(e);
+        let rights = matrix_engine::EditRights { name: true, topic: true, avatar: false };
+        let mut seen = vec![];
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| crate::roomedit::show(ui.ctx(), &mut s, rights, title));
+            out.textures_delta.clear();
+            seen = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| n.label().map(|l| (l.to_string(), !n.is_disabled()))).collect();
+        }
+        seen
+    }
+
+    fn state(seen: &[(String, bool)], label: &str) -> Option<bool> { seen.iter().find(|(l, _)| l == label).map(|(_, on)| *on) }
+
+    const SWITCH: &str = "Show in the public directory";
+
+    #[test]
+    fn the_space_panel_has_the_access_row_and_the_directory_switch() {
+        let seen = edit_form(true, Some(true), "public", "Edit space");
+        assert!(seen.iter().any(|(l, _)| l == "Edit space"), "{seen:?}");
+        // «Chi può entrare»: the three rules offered, usable.
+        for rule in ["Public", "On request", "Invite only"] {
+            assert_eq!(state(&seen, rule), Some(true), "{rule}: {seen:?}");
+        }
+        assert_eq!(state(&seen, SWITCH), Some(true), "{seen:?}");
+    }
+
+    #[test]
+    fn without_rights_neither_the_access_row_nor_the_switch_can_be_used() {
+        let seen = edit_form(false, Some(false), "public", "Edit space");
+        // The switch stays visible but disabled; the row must not be usable (today it is hidden, not shown disabled).
+        assert_eq!(state(&seen, SWITCH), Some(false), "{seen:?}");
+        for rule in ["Public", "On request", "Invite only"] {
+            assert_ne!(state(&seen, rule), Some(true), "{rule}: {seen:?}");
+        }
+    }
+
+    #[test]
+    fn with_rights_but_a_rule_that_is_not_public_the_switch_is_disabled_and_the_row_works() {
+        let seen = edit_form(true, Some(false), "knock", "Edit space");
+        assert_eq!(state(&seen, SWITCH), Some(false), "{seen:?}");
+        assert_eq!(state(&seen, "Public"), Some(true), "{seen:?}");
+    }
+
+    #[test]
+    fn the_room_panel_has_the_switch_too_and_none_when_the_server_lacks_the_endpoint() {
+        let seen = edit_form(true, Some(true), "public", "Edit room");
+        assert!(seen.iter().any(|(l, _)| l == "Edit room"), "{seen:?}");
+        assert_eq!(state(&seen, SWITCH), Some(true), "{seen:?}");
+        assert_eq!(state(&edit_form(true, None, "public", "Edit room"), SWITCH), None);
+    }
 }
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
