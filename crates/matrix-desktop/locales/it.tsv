@@ -916,6 +916,7 @@ message	Unpin	Sgancia
 	online	online
 	last seen at {when}	ultimo accesso alle {when}
 	last seen {when}	ultimo accesso {when}
+	at {when}	alle {when}
 	Ask to enter	Chiedi di entrare
 	Request sent	Richiesta inviata
 	Cancel request	Annulla richiesta

@@ -212,6 +212,13 @@ pub fn last_seen_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -
     t(if today { "last seen at {when}" } else { "last seen {when}" }).replace("{when}", &list_stamp_in(ms, now_ms, tz, p))
 }
 
+/// `last_seen_in` without the words «last seen», for a header too narrow for them: «at 14:27» today, the bare weekday or date before.
+pub fn last_seen_short_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -> String {
+    let today = matches!((local(ms, tz), local(now_ms, tz)), (Some(t), Some(now)) if days_ago(&t, &now) <= 0);
+    let stamp = list_stamp_in(ms, now_ms, tz, p);
+    if today { crate::i18n::t("at {when}").replace("{when}", &stamp) } else { stamp }
+}
+
 /// What the header says of a peer: «online», the last-seen line, or nothing (presence off on the server).
 pub fn presence_line(presence: Option<matrix_engine::presence::Presence>) -> Option<String> {
     use matrix_engine::presence::Presence;
@@ -220,6 +227,15 @@ pub fn presence_line(presence: Option<matrix_engine::presence::Presence>) -> Opt
         Presence::Online => crate::i18n::t("online").to_owned(),
         Presence::LastSeen(ms) | Presence::Unavailable(Some(ms)) => last_seen_in(ms, now_ms(), &Local, active()),
     })
+}
+
+/// Short form of `presence_line`, only for a last-seen peer (the header falls back to it when the long one does not fit).
+pub fn presence_short(presence: Option<matrix_engine::presence::Presence>) -> Option<String> {
+    use matrix_engine::presence::Presence;
+    match presence? {
+        Presence::LastSeen(ms) | Presence::Unavailable(Some(ms)) => Some(last_seen_short_in(ms, now_ms(), &Local, active())),
+        _ => None,
+    }
 }
 
 /// Spoken form of a stamp known only as text (offline fixtures): a time is taken to contain «:».

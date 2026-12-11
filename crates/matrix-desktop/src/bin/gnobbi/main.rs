@@ -1918,6 +1918,7 @@ impl App {
         let (info_on, search_on) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
         let title = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| r.name.clone()));
         let status = self.session.as_ref().and_then(|s| s.header_status());
+        let status_short = self.session.as_ref().and_then(|s| s.header_status_short());
         let badge = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| (r.initials.clone(), r.color)));
         let head_pic = self.session.as_ref().map(|s| avatar::lookup(&s.avatars, s.sidebar.selected().and_then(|r| r.info.avatar.as_deref())));
         // A phone turned on its side with the keyboard up: the header would take what is left of the height (the composer needs it).
@@ -1930,7 +1931,7 @@ impl App {
                 if single && icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
                     self.list_open = true;
                 }
-                let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: head_pic.as_ref(), title: title.as_deref().unwrap_or(state), status: status.as_deref() };
+                let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: head_pic.as_ref(), title: title.as_deref().unwrap_or(state), status: status.as_deref(), status_short: status_short.as_deref() };
                 head(ui, &heading, t, |ui| {
                     ui.add_space(if single { 4. } else { 12. });
                     if has_room && let Some(s) = &mut self.session { list::header_menu(ui, s, t); }
@@ -3716,6 +3717,8 @@ struct Heading<'a> {
     pic: Option<&'a avatar::Avatar>,
     title: &'a str,
     status: Option<&'a str>,
+    /// Used instead of `status` when that does not fit the width left.
+    status_short: Option<&'a str>,
 }
 
 /// Avatar, then the buttons from the far side (`trailing`), then the text block, all on the avatar's centre line. Last, so the title gets
@@ -3735,7 +3738,10 @@ fn head(ui: &mut egui::Ui, h: &Heading, t: &DesignTokens, trailing: impl FnOnce(
             dir::v_center(ui, |ui| {
                 let mut rect = ui.add(egui::Label::new(crate::list::clean_single_line(h.title)).truncate()).rect;
                 if let Some(status) = h.status {
-                    rect = rect.union(ui.add(egui::Label::new(egui::RichText::new(status).size(12.).color(rgb(t.secondary))).truncate()).rect);
+                    let line = |s: &str| egui::RichText::new(s.to_owned()).size(12.).color(rgb(t.secondary));
+                    let width = |s: &str| egui::WidgetText::from(line(s)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+                    let status = h.status_short.filter(|_| width(status) > ui.available_width()).unwrap_or(status);
+                    rect = rect.union(ui.add(egui::Label::new(line(status)).truncate()).rect);
                 }
                 rect
             })
@@ -3787,6 +3793,47 @@ mod tests {
         assert_eq!(hook_room(rooms.into_iter(), None), Some(3));
     }
 
+    /// The second line of a phone header (436 wide, back button and three icons) keeps the time of a last-seen line by shortening it; the wide one keeps the full text.
+    #[test]
+    fn header_second_line_keeps_the_time_on_a_phone() {
+        let t = matrix_desktop::DARK;
+        let texts = |width: f32| {
+            fn walk(shape: &egui::epaint::Shape, into: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                    _ => {}
+                }
+            }
+            let ctx = crate::icons::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.));
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(bar(&t)).show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.add_space(4. + 110.); // what the touch size (44 pt buttons) and the larger text of a phone take from the line
+                            icons::button(ui, icons::Icon::CaretLeft, false, "Back");
+                            let h = Heading { badge: Some(("FE", 0x4a7fb5)), pic: None, title: "Federico", status: Some("ultimo accesso alle 12:14"), status_short: Some("alle 12:14") };
+                            head(ui, &h, &t, |ui| {
+                                for icon in [icons::Icon::DotsThreeVertical, icons::Icon::Info, icons::Icon::MagnifyingGlass] { icons::button(ui, icon, false, "x"); }
+                            });
+                        });
+                    });
+                });
+                out.textures_delta.clear();
+                texts.clear();
+                out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+            }
+            texts
+        };
+        let (wide, phone) = (texts(1280.), texts(436.));
+        assert!(wide.iter().any(|s| s == "ultimo accesso alle 12:14"), "{wide:?}");
+        assert!(phone.iter().any(|s| s == "alle 12:14"), "{phone:?}");
+        assert!(!phone.iter().any(|s| s.starts_with("ultimo")), "{phone:?}");
+    }
+
     /// Avatar, text block and right-hand buttons of the chat header share one centre line, with one and two lines of text, wide and narrow.
     #[test]
     fn header_text_and_buttons_are_centred_on_the_avatar() {
@@ -3801,7 +3848,7 @@ mod tests {
                     let mut out = ctx.run_ui(input, |ui| {
                         egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(bar(&t)).show(ui, |ui| {
                             ui.horizontal_centered(|ui| {
-                                let h = Heading { badge: Some(("FB", 0x4a7fb5)), pic: None, title: "The Fedibar ☕ - Chiacchiere OT", status };
+                                let h = Heading { badge: Some(("FB", 0x4a7fb5)), pic: None, title: "The Fedibar ☕ - Chiacchiere OT", status, status_short: None };
                                 (avatar_rect, text) = head(ui, &h, &t, |ui| { button = icons::button(ui, icons::Icon::Info, false, "Info").rect; });
                             });
                         });

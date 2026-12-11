@@ -1964,6 +1964,14 @@ impl Session {
         })
     }
 
+    /// Shorter second line for a narrow header (the last-seen time without its words); None = no short form.
+    pub fn header_status_short(&self) -> Option<String> {
+        let room = self.sidebar.selected()?;
+        if self.typers.line(&room.scope).is_some() { return None; }
+        let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
+        matrix_desktop::time_fmt::presence_short(*presence)
+    }
+
     /// Hands the next command to the engine; a full route keeps it for the next turn.
     fn send_next_command(&mut self) {
         if self.op_pending.is_none() && !self.op_queue.is_empty() {
