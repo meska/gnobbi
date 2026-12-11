@@ -428,6 +428,8 @@ pub struct Session {
     presence_machine: matrix_engine::presence::Machine,
     presence_t0: std::time::Instant,
     pub presence_event: Option<matrix_engine::presence::Event>,
+    /// Somebody can see the app (focused, not minimized or hidden, not in the background): the only time peers' presence is read.
+    pub watching: bool,
     /// Member whose card is open and what the engine answered about them.
     pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
@@ -702,6 +704,7 @@ impl Session {
             presence_machine: matrix_engine::presence::Machine::new(false, std::time::Duration::ZERO),
             presence_t0: std::time::Instant::now(),
             presence_event: None,
+            watching: false,
             space_placed: None,
             profile: None,
             rights: None,
@@ -1938,12 +1941,12 @@ impl Session {
         }
     }
 
-    /// Publishes our presence when the option changes and re-reads the open DM peer's one every `PRESENCE_EVERY`.
-    /// Only the selected chat, only while the window is focused and the room is on screen (`reading.0`): no polling in the background
-    /// or for other chats. Regaining focus reads at once if the value is older than the interval.
+    /// Publishes our presence when the option changes and re-reads DM peers' presence, one read at a time and each peer at most
+    /// every `PRESENCE_EVERY`: the open chat first, then the other direct chats for the dots in the list. Only while `watching`:
+    /// nothing is read in the background. Regaining focus reads at once what is older than the interval.
     fn drive_presence(&mut self, ctx: &egui::Context, now: std::time::Instant) -> bool {
         let mut changed = false;
-        // Frames already come at least every 60 s (`main.rs` repaint), so every `PRESENCE_EVERY` (below), so the idle threshold needs no timer of its own.
+        // Frames already come at least every 60 s (`main.rs` repaint), so the idle threshold needs no timer of its own.
         let t = now.duration_since(self.presence_t0);
         let from_option = self.presence_machine.set_share_online(self.reading.2, t);
         let from_event = self.presence_event.take().and_then(|e| self.presence_machine.event(e, t));
@@ -1952,15 +1955,21 @@ impl Session {
             changed = true;
         }
         let reading = |c: &OperationCommand| matches!(c, OperationCommand::ReadPresence { .. });
-        if self.reading.0 && !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
-            let user = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
-            if let Some(user) = user.filter(|u| presence_due(self.presence.get(*u), now, PRESENCE_EVERY)).map(str::to_owned) {
+        if self.watching && !self.op_queue.iter().any(reading) && !self.op_pending.as_ref().is_some_and(reading) {
+            let open = self.sidebar.selected().and_then(|r| r.info.dm_user_id.as_deref());
+            let peers = open.into_iter().chain(self.sidebar.rooms().iter().filter_map(|r| r.info.dm_user_id.as_deref()));
+            let (mut any, mut due) = (false, None);
+            for u in peers {
+                any = true;
+                if due.is_none() && presence_due(self.presence.get(u), now, PRESENCE_EVERY) { due = Some(u.to_owned()); }
+            }
+            if let Some(user) = due {
                 // Keep the shown value while the read is in flight, so the header does not blink.
                 let shown = self.presence.get(&user).and_then(|(_, p)| *p);
                 self.presence.insert(user.clone(), (now, shown));
                 self.op_queue.push(OperationCommand::ReadPresence { user });
             }
-            if user.is_some() { ctx.request_repaint_after(PRESENCE_EVERY); }
+            if any { ctx.request_repaint_after(PRESENCE_EVERY); }
         }
         changed
     }
@@ -4461,23 +4470,38 @@ mod leave_tests {
         s.op_queue.iter().filter_map(|c| match c { OperationCommand::ReadPresence { user } => Some(user.clone()), _ => None }).collect()
     }
 
+    fn dm(s: &mut Session, room: &str, peer: &str) {
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(room), name: "Dm".into(), unread: 0,
+            info: RoomInfo { joined_members: 2, dm_user_id: Some(peer.into()), ..Default::default() } })));
+    }
+
     #[test]
-    fn presence_is_read_only_for_the_selected_direct_chat_on_screen() {
+    fn presence_reads_every_direct_chat_one_at_a_time_and_only_while_watched() {
         let (mut s, ctx) = (session(), egui::Context::default());
         let now = std::time::Instant::now();
-        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope("!dm:t.invalid"), name: "Dm".into(), unread: 0,
-            info: RoomInfo { joined_members: 2, dm_user_id: Some("@peer:t".into()), ..Default::default() } })));
+        dm(&mut s, "!a:t.invalid", "@a:t");
+        dm(&mut s, "!b:t.invalid", "@b:t");
         s.sidebar.select(&bots());
-        s.reading.0 = true;
+        s.watching = false;
         s.drive_presence(&ctx, now);
-        assert!(queued_reads(&s).is_empty(), "not a direct room");
-        s.sidebar.select(&scope("!dm:t.invalid"));
-        s.reading.0 = false;
+        assert!(queued_reads(&s).is_empty(), "nobody is looking");
+        s.reading.2 = false;
+        s.watching = true;
         s.drive_presence(&ctx, now);
-        assert!(queued_reads(&s).is_empty(), "not on screen");
-        s.reading.0 = true;
+        assert_eq!(queued_reads(&s).len(), 1, "one at a time, whatever the receipts switch says");
+        let mut seen = queued_reads(&s);
+        for i in 1..=2u32 {
+            s.op_queue.clear();
+            s.drive_presence(&ctx, now + std::time::Duration::from_millis(i.into()));
+            seen.extend(queued_reads(&s));
+        }
+        seen.sort();
+        assert_eq!(seen, ["@a:t", "@b:t"], "each direct chat once; the third round has nothing due");
+        s.sidebar.select(&scope("!a:t.invalid"));
+        s.op_queue.clear();
+        s.presence.clear();
         s.drive_presence(&ctx, now);
-        assert_eq!(queued_reads(&s), ["@peer:t"], "only the selected peer");
+        assert_eq!(queued_reads(&s), ["@a:t"], "the open chat goes first");
     }
 
     fn other() -> RoomScope { scope("!other:t.invalid") }

@@ -702,6 +702,7 @@ impl eframe::App for App {
             self.reopen_account(again);
         }
         let presence = self.presence_event(ctx);
+        let watching = ctx.input(|i| i.focused && i.viewport().minimized != Some(true) && i.viewport().occluded != Some(true)) && self.window_visible && !suspend::away();
         let Some(session) = &mut self.session else {
             self.selection_step();
             return;
@@ -744,6 +745,7 @@ impl eframe::App for App {
         session.link_previews = self.prefs.link_previews;
         session.developer = self.prefs.debug;
         session.presence_event = presence;
+        session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
@@ -755,6 +757,7 @@ impl eframe::App for App {
             p.session.search_from = Some(if merged { session.query.clone() } else { String::new() });
             p.session.reading = (false, false, self.prefs.read_receipts);
             p.session.presence_event = presence;
+            p.session.watching = watching;
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification
                 && let Some((id, name)) = v.profile()
