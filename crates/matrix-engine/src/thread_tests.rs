@@ -211,6 +211,72 @@ fn disposable_thread_composer_sends_into_the_thread() {
     });
 }
 
+/// Sticker from the thread vs from the main chat, through the SDK (no hand-made relation): the thread one is an
+/// `m.sticker` with `m.thread` on the root, it is among the thread's replies and counts in the root's summary, and the
+/// main timeline shows it only as that count; the main-chat one has no `m.relates_to`. Run:
+/// `python3 the auth_smoke script --filter disposable_thread_sticker [--server tuwunel]`
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_thread_sticker_is_a_thread_reply_and_main_sticker_is_not() {
+    use crate::{ViewRequests, room_sync::RoomSync};
+    let config = fixture();
+    runtime().block_on(async {
+        let created = room_request(&config, "alice", reqwest::Method::POST, "createRoom",
+            serde_json::json!({"invite":["@bob:matrix-desktop.test"]})).await;
+        let room = created["room_id"].as_str().unwrap().to_owned();
+        room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        let root = room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/stk-root"),
+            serde_json::json!({"msgtype":"m.text","body":"root"})).await["event_id"].as_str().unwrap().to_owned();
+        let login = login(&config, "alice", 64).await;
+        let client = login.client.clone().unwrap();
+        let mut sync = RoomSync::new(login);
+        sync.sliding_round().await.unwrap();
+        let scope = matrix_domain::RoomScope { account_id: AccountId::new(64), room_id: matrix_domain::RoomId::new(room.clone()) };
+        let root_id = matrix_domain::EventId::new(root.clone());
+        let tag = ViewRequests::new().start(scope.clone()).unwrap();
+        sync.open_history(tag, crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: true }).await.unwrap();
+        let sticker = crate::stickers::Sticker { shortcode: "ciao".into(), body: "Ciao".into(), url: "mxc://matrix-desktop.test/ciaoSticker1".into(), mimetype: Some("image/png".into()), width: Some(64), height: Some(64), size: None };
+        let in_thread = sync.send_sticker_in_thread(&scope, &root_id, &sticker).await.unwrap();
+        let in_main = crate::stickers::send(&client, AccountId::new(64), &scope, &sticker).await.unwrap();
+        let seen = |id: matrix_domain::EventId| {
+            let (config, room) = (config.clone(), room.clone());
+            async move { room_request(&config, "bob", reqwest::Method::GET, &format!("rooms/{room}/event/{}", id.as_str()), serde_json::json!({})).await }
+        };
+        let (t, m) = (seen(in_thread.clone()).await, seen(in_main.clone()).await);
+        println!("STICKER_RELATIONS {}", serde_json::json!({"server": config["server"], "thread": t["content"]["m.relates_to"], "main": m["content"]["m.relates_to"]}));
+        assert_eq!((t["type"].as_str(), m["type"].as_str()), (Some("m.sticker"), Some("m.sticker")));
+        let r = &t["content"]["m.relates_to"];
+        assert_eq!((r["rel_type"].as_str(), r["event_id"].as_str()), (Some("m.thread"), Some(root.as_str())));
+        assert!(m["content"].get("m.relates_to").is_none(), "a sticker in the main chat has no relation: {m}");
+        // The thread holds the sticker once, among its replies.
+        let mut page = sync.open_thread(&scope, &root_id, 25).await.unwrap();
+        for _ in 0..10 {
+            if page.replies.iter().any(|r| r.event_id == in_thread) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            page = sync.open_thread(&scope, &root_id, 25).await.unwrap();
+        }
+        let ids: Vec<_> = page.replies.iter().map(|r| r.event_id.clone()).collect();
+        assert_eq!(ids.iter().filter(|i| **i == in_thread).count(), 1, "thread sticker once among the replies: {ids:?}");
+        assert!(!ids.contains(&in_main), "the main-chat sticker is no thread reply");
+        // The main timeline: the main sticker is a row, the thread one is not; the root counts it as a reply.
+        let mut main = None;
+        for _ in 0..10 {
+            let _ = sync.sliding_round().await;
+            let tag = ViewRequests::new().start(scope.clone()).unwrap();
+            let (p, _) = sync.open_history(tag, crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: true }).await.unwrap();
+            let ready = p.events.iter().any(|e| e.event_id == in_main) && p.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).is_some_and(|t| t.num_replies >= 1);
+            main = Some(p);
+            if ready { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        let main = main.unwrap();
+        assert!(main.events.iter().any(|e| e.event_id == in_main), "main sticker is a main row");
+        assert!(!main.events.iter().any(|e| e.event_id == in_thread), "thread sticker is no main row");
+        let n = main.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).map(|t| t.num_replies);
+        assert_eq!(n, Some(1), "the root counts the sticker as its one reply");
+    });
+}
+
 /// Receipts per thread (D7): what the server counts for a thread and for the main timeline after a
 /// `main` receipt and after a thread receipt, in both orders. Run:
 /// `python3 the auth_smoke script --filter disposable_thread_receipts [--server tuwunel]`
