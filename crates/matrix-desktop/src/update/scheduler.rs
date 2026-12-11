@@ -397,6 +397,37 @@ mod tests {
     }
 
     #[test]
+    fn gear_lever_nightly_with_a_distributed_build_starts_the_updater() {
+        let env = super::super::channel::Env {
+            os: "linux".into(),
+            home: Some("/home/u".into()),
+            appimage: Some("/home/u/AppImages/gnobbi.appimage".into()),
+            current_exe: Some("/tmp/.mount_gnobbiXX/usr/bin/gnobbi".into()),
+            ..Default::default()
+        };
+        assert!(super::super::channel::detect_channel(&env).self_updates());
+        assert!(release_build(true, "1740"));
+    }
+
+    /// CI guard: a job that compiles the app without GNOBBI_BUILD ships a build whose updater never starts (the 1/12 nightly).
+    #[test]
+    fn every_release_job_that_compiles_sets_gnobbi_build() {
+        let yml = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml")).unwrap();
+        let jobs = yml.split("\njobs:\n").nth(1).expect("jobs:");
+        let mut blocks: Vec<String> = Vec::new();
+        for l in jobs.lines() {
+            if l.starts_with("  ") && !l.starts_with("   ") { blocks.push(String::new()); }
+            if let Some(b) = blocks.last_mut() { b.push_str(l); b.push('\n'); }
+        }
+        let mut checked = 0;
+        for job in blocks.iter().filter(|j| j.contains("cargo build") || j.contains("cargo ndk")) {
+            assert!(job.contains("GNOBBI_BUILD:"), "job without GNOBBI_BUILD: {}", job.lines().next().unwrap_or(""));
+            checked += 1;
+        }
+        assert!(checked >= 4, "expected the linux, windows, mac and android jobs, found {checked}");
+    }
+
+    #[test]
     fn local_builds_never_check() {
         assert!(release_build(true, "812"));
         assert!(!release_build(false, "812"), "commit count without GNOBBI_BUILD");
