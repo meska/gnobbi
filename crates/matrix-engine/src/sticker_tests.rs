@@ -753,3 +753,37 @@ fn disposable_fed_sticker_pack_remote_server_down() {
         assert!(listed.is_empty(), "a failed import leaves nothing: {listed:?}");
     });
 }
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_animated_goes_to_the_gif_pack_and_a_static_one_stays_in_the_chosen_pack() {
+    use crate::stickers::{GIF_KEY, PackEdit, edit, is_gif_pack, packs, packs_of_kind, prepare};
+    runtime().block_on(async {
+        let config = fixture();
+        room_request(&config, "alice", reqwest::Method::PUT, "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms", serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 302).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "gif-route", "visibility": "private"})).await;
+        let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(made["room_id"].as_str().unwrap()) };
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let ready = prepare(64, 64, &[200u8; 64 * 64 * 4], false).unwrap();
+        edit(&client, PackEdit::Add { pack: None, default_name: "Miei".into(), shortcode: "fermo".into(), png: ready.png, side: ready.side }).await.unwrap();
+        // The pack is named by the caller but the animation still goes to the GIF pack, created now.
+        let gif = crate::sending::tests::two_frame_gif(40, 30);
+        edit(&client, PackEdit::AddAnimated { pack: None, default_name: "Miei".into(), shortcode: "mosso".into(), bytes: gif, mimetype: "image/gif".into(), width: 40, height: 30 }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let all = packs(&client, account, &scope).await.unwrap();
+        let (gifs, stickers) = (packs_of_kind(all.clone(), true), packs_of_kind(all, false));
+        assert_eq!((gifs.len(), stickers.len()), (1, 1));
+        assert!(gifs[0].id.ends_with(&format!("/{GIF_KEY}")) && is_gif_pack(&gifs[0].id));
+        assert_eq!((gifs[0].name.as_str(), gifs[0].stickers.iter().map(|s| s.shortcode.as_str()).collect::<Vec<_>>()), ("GIF", vec!["mosso"]));
+        assert_eq!(stickers[0].stickers.iter().map(|s| s.shortcode.as_str()).collect::<Vec<_>>(), vec!["fermo"]);
+        // Renamed, it is still the GIF pack; "Sposta in GIF" moves a GIF out of a normal pack.
+        edit(&client, PackEdit::Rename { pack: gifs[0].id.clone(), name: "Animazioni".into() }).await.unwrap();
+        edit(&client, PackEdit::MoveToGif { pack: stickers[0].id.clone(), shortcode: "fermo".into() }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let gifs = packs_of_kind(packs(&client, account, &scope).await.unwrap(), true);
+        assert_eq!((gifs.len(), gifs[0].name.as_str(), gifs[0].stickers.len()), (1, "Animazioni", 2));
+    });
+}

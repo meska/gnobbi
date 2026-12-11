@@ -52,12 +52,14 @@ pub fn share_link(room: &str, server: &str) -> String {
 pub enum PackEdit {
     /// Uploads `png` and adds it; with no `pack` the first own pack, created as `default_name` when there is none.
     Add { pack: Option<String>, default_name: String, shortcode: String, png: Vec<u8>, side: u32 },
-    /// Uploads an animated file as it is (`sticker_anim::prepare`): its own mimetype and size, no re-encoding; a pack as in `Add`.
+    /// Uploads an animated file as it is (`sticker_anim::prepare`): its own mimetype and size, no re-encoding; always into the GIF pack (created when missing), `pack` is ignored.
     AddAnimated { pack: Option<String>, default_name: String, shortcode: String, bytes: Vec<u8>, mimetype: String, width: u32, height: u32 },
     /// Adds a picture or sticker message of `room` as it is (its own mxc and mimetype, so a GIF stays animated); a pack as in `Add`.
     AddMessage { pack: Option<String>, default_name: String, room: String, event: String },
     Remove { pack: String, shortcode: String },
     Move { pack: String, shortcode: String, to: String },
+    /// `Move` into the GIF pack, created when missing. Existing GIFs are never moved on their own.
+    MoveToGif { pack: String, shortcode: String },
     /// Gives a sticker of the pack another shortcode, keeping its picture; refused when `to` is empty, invalid or already in the pack.
     RenameSticker { pack: String, shortcode: String, to: String },
     Create { name: String },
@@ -70,6 +72,20 @@ pub enum PackEdit {
     Import { room: String },
     /// A pack received by a link: leaves its pack room (only a room listed in `pack_rooms`) and disables it.
     Leave { pack: String },
+}
+
+/// State key of the reserved GIF pack (a plain image pack for every other client); the display name is the user's to change, so the pack is told by this.
+pub const GIF_KEY: &str = "chat.gnobbi.gif";
+pub const GIF_NAME: &str = "GIF";
+
+/// True for the reserved GIF pack: `id` is a `StickerPack::id` (`<room id>/<state key>`).
+pub fn is_gif_pack(id: &str) -> bool {
+    id.rsplit_once('/').is_some_and(|(_, key)| key == GIF_KEY)
+}
+
+/// The packs of the Sticker tab (`gif == false`) or of the GIF tab (`gif == true`).
+pub fn packs_of_kind(packs: Vec<StickerPack>, gif: bool) -> Vec<StickerPack> {
+    packs.into_iter().filter(|p| is_gif_pack(&p.id) == gif).collect()
 }
 
 /// Lowercase a-z, 0-9 and `_`, 1 to 32 characters.
@@ -504,6 +520,10 @@ mod sdk {
     /// A new enabled pack named `name`, alone in a room of its own: private, invite-only, not encrypted (the pack is
     /// public state and media by spec), federating so it can be shared later; only the author can write or invite.
     async fn create(client: &matrix_sdk::Client, name: &str) -> Result<String, OperationError> {
+        create_keyed(client, name, "").await
+    }
+
+    async fn create_keyed(client: &matrix_sdk::Client, name: &str, key: &str) -> Result<String, OperationError> {
         use matrix_sdk::ruma::api::client::room::{Visibility, create_room::v3::{Request, RoomPreset}};
         let name = name.trim();
         if name.is_empty() {
@@ -527,8 +547,8 @@ mod sdk {
             return Err(OperationError::Unsupported);
         }
         remember_pack_room(client, &room).await?;
-        let pack = format!("{room}/");
-        write_pack(client, &room, "", json!({"images": {}, "pack": {"display_name": name, "usage": ["sticker"]}})).await?;
+        let pack = format!("{room}/{key}");
+        write_pack(client, &room, key, json!({"images": {}, "pack": {"display_name": name, "usage": ["sticker"]}})).await?;
         enable(client, &pack, true).await?;
         Ok(pack)
     }
@@ -690,13 +710,23 @@ mod sdk {
         Some((Sticker { body: shortcode.clone(), shortcode, url, mimetype: Some(mimetype), width: number("w"), height: number("h"), size: number("size") }, file))
     }
 
-    /// The given pack, else the first own enabled one, else a new one called `default_name`.
+    /// The own enabled GIF pack, else a new one.
+    async fn gif_pack(client: &matrix_sdk::Client) -> Result<String, OperationError> {
+        for (room, key) in enabled_pairs(&read_rooms(client).await?) {
+            if key == GIF_KEY && let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
+                return Ok(format!("{room}/{key}"));
+            }
+        }
+        create_keyed(client, GIF_NAME, GIF_KEY).await
+    }
+
+    /// The given pack, else the first own enabled one (never the GIF pack), else a new one called `default_name`.
     async fn own_pack(client: &matrix_sdk::Client, pack: Option<String>, default_name: &str) -> Result<String, OperationError> {
         if let Some(pack) = pack {
             return Ok(pack);
         }
         for (room, key) in enabled_pairs(&read_rooms(client).await?) {
-            if let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
+            if key != GIF_KEY && let Ok(id) = OwnedRoomId::try_from(room.as_str()) && can_edit(client, &id).await {
                 return Ok(format!("{room}/{key}"));
             }
         }
@@ -741,7 +771,10 @@ mod sdk {
     pub async fn edit(client: &matrix_sdk::Client, edit: PackEdit) -> Result<(), OperationError> {
         match edit {
             PackEdit::Add { pack, default_name, shortcode, png, side } => upload(client, pack, &default_name, shortcode, png, "image/png".into(), side, side).await,
-            PackEdit::AddAnimated { pack, default_name, shortcode, bytes, mimetype, width, height } => upload(client, pack, &default_name, shortcode, bytes, mimetype, width, height).await,
+            PackEdit::AddAnimated { default_name, shortcode, bytes, mimetype, width, height, .. } => {
+                let gif = gif_pack(client).await?;
+                upload(client, Some(gif), &default_name, shortcode, bytes, mimetype, width, height).await
+            }
             PackEdit::AddMessage { pack, default_name, room, event } => {
                 let room = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| client.get_room(&id)).ok_or(OperationError::InvalidInput)?;
                 let event_id = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()).map_err(|_| OperationError::InvalidInput)?;
@@ -786,18 +819,14 @@ mod sdk {
                 .await
             }
             PackEdit::Remove { pack, shortcode } => change_pack(client, &pack, |content| Ok(without_sticker(content, &pack, &shortcode).0)).await,
-            PackEdit::Move { pack, shortcode, to } => {
-                let (room, key) = split(&pack)?;
-                let (rest, moved) = without_sticker(read_pack(client, &room, key).await?, &pack, &shortcode);
-                let mut moved = moved.ok_or(OperationError::Unavailable)?;
-                // Added first: a failure in between leaves the sticker in both packs, never in none.
-                change_pack(client, &to, |content| {
-                    moved.shortcode = free_shortcode(&content, &shortcode_from(&moved.shortcode)); // a pack made elsewhere may hold any shortcode
-                    with_sticker(content, &moved)
-                })
-                .await?;
-                write_pack(client, &room, key, rest).await
+            PackEdit::MoveToGif { pack, shortcode } => {
+                let to = gif_pack(client).await?;
+                if to == pack {
+                    return Ok(());
+                }
+                move_sticker(client, pack, shortcode, to).await
             }
+            PackEdit::Move { pack, shortcode, to } => move_sticker(client, pack, shortcode, to).await,
             PackEdit::RenameSticker { pack, shortcode, to } => change_pack(client, &pack, |content| renamed_sticker(content, &shortcode, &to)).await,
             PackEdit::Create { name } => create(client, &name).await.map(drop),
             PackEdit::Rename { pack, name } => {
@@ -819,6 +848,19 @@ mod sdk {
             PackEdit::Import { room } => import(client, &room).await,
             PackEdit::Leave { pack } => leave(client, &pack).await,
         }
+    }
+
+    async fn move_sticker(client: &matrix_sdk::Client, pack: String, shortcode: String, to: String) -> Result<(), OperationError> {
+        let (room, key) = split(&pack)?;
+        let (rest, moved) = without_sticker(read_pack(client, &room, key).await?, &pack, &shortcode);
+        let mut moved = moved.ok_or(OperationError::Unavailable)?;
+        // Added first: a failure in between leaves the sticker in both packs, never in none.
+        change_pack(client, &to, |content| {
+            moved.shortcode = free_shortcode(&content, &shortcode_from(&moved.shortcode)); // a pack made elsewhere may hold any shortcode
+            with_sticker(content, &moved)
+        })
+        .await?;
+        write_pack(client, &room, key, rest).await
     }
 
     /// The packs in a room's full state that the account has not enabled yet: valid, sticker usage, in state order.
@@ -1253,3 +1295,29 @@ pub use sdk::{Prepared, decode, prepare};
 pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs, send};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;
+
+#[cfg(test)]
+mod gif_pack_tests {
+    use super::*;
+
+    fn pack(id: &str, name: &str) -> StickerPack {
+        StickerPack { id: id.into(), name: name.into(), avatar: None, own: true, enabled: true, stickers: vec![], shared: None, link: None }
+    }
+
+    #[test]
+    fn the_gif_pack_is_told_by_its_key_even_renamed() {
+        let id = format!("!a:s/{GIF_KEY}");
+        assert!(is_gif_pack(&id));
+        assert!(is_gif_pack(&pack(&id, "Le mie animazioni").id));
+        assert!(!is_gif_pack("!a:s/"));
+        assert!(!is_gif_pack("!a:s/other"));
+    }
+
+    #[test]
+    fn tabs_split_gif_from_sticker_packs() {
+        let all = vec![pack("!a:s/", "Gatti"), pack(&format!("!b:s/{GIF_KEY}"), "Rinominato"), pack("!c:s/", "GIF")];
+        let names = |gif| packs_of_kind(all.clone(), gif).into_iter().map(|p| p.name).collect::<Vec<_>>();
+        assert_eq!(names(true), ["Rinominato"]);
+        assert_eq!(names(false), ["Gatti", "GIF"]);
+    }
+}
