@@ -52,6 +52,7 @@ mod members;
 mod report;
 mod upgrade;
 mod media_cards;
+mod renderer;
 #[cfg(test)]
 mod members_bench;
 mod message_hits;
@@ -802,20 +803,11 @@ impl eframe::App for App {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("android_keyboard_shown"), mobile::keyboard() > 0.));
     }
 
-    fn on_exit(&mut self) {
-        if let Some(s) = &mut self.session {
-            s.remember_scroll();
-            s.remember_room();
-        }
-        matrix_desktop::flush_writes();
-        // Each worker tells the server «offline» when it stops; the close waits for that one second at most.
-        let controls: Vec<_> = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.control()).collect();
-        controls.iter().for_each(|c| c.stop());
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while !controls.iter().all(|c| c.is_done()) && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
+    // The trait signature differs with eframe's `glow` feature (Linux only).
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { self.exit() }
+    #[cfg(not(target_os = "linux"))]
+    fn on_exit(&mut self) { self.exit() }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // First frame drawn: a freshly installed build is confirmed (else the next starts would roll it back).
@@ -1148,6 +1140,23 @@ impl eframe::App for App {
             if done || modal.should_close() { self.failed_web = None; }
         }
         secret_clip::forward_copies(&ctx);
+    }
+}
+
+impl App {
+    fn exit(&mut self) {
+        if let Some(s) = &mut self.session {
+            s.remember_scroll();
+            s.remember_room();
+        }
+        matrix_desktop::flush_writes();
+        // Each worker tells the server «offline» when it stops; the close waits for that one second at most.
+        let controls: Vec<_> = self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.control()).collect();
+        controls.iter().for_each(|c| c.stop());
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while !controls.iter().all(|c| c.is_done()) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -3411,6 +3420,10 @@ fn main() -> eframe::Result {
         }
     }
     let first = Theme::Classic.tokens();
+    let icon_pref = dirs.as_ref().map(Preferences::load).unwrap_or_default().icon;
+    let make_options = |backend: renderer::Backend| {
+    #[cfg(not(target_os = "linux"))]
+    let _ = backend;
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -3421,7 +3434,7 @@ fn main() -> eframe::Result {
             .with_titlebar_shown(false)
             .with_title_shown(false)
             .with_app_id(APP_ID)
-            .with_icon(app_icon(dirs.as_ref().map(Preferences::load).unwrap_or_default().icon).unwrap_or_default()),
+            .with_icon(app_icon(icon_pref.clone()).unwrap_or_default()),
         ..Default::default()
     };
     #[cfg(target_os = "android")]
@@ -3435,7 +3448,19 @@ fn main() -> eframe::Result {
         setup.device_descriptor = std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor { label: Some("gnobbi"), required_limits: adapter.limits(), ..Default::default() });
         options.wgpu_options.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(setup);
     }
-    let result = eframe::run_native(TITLE, options, Box::new(move |cc| {
+    #[cfg(target_os = "linux")]
+    {
+        options.renderer = match backend { renderer::Backend::Glow => eframe::Renderer::Glow, renderer::Backend::Wgpu => eframe::Renderer::Wgpu };
+    }
+    options
+    };
+    // A backend that fails to start never calls the creator, so the state stays in the slot for the next try.
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some((dirs, root, trust, link, multi))));
+    let order = renderer::order(std::env::var("GNOBBI_RENDERER").ok().as_deref(), cfg!(target_os = "linux"));
+    let result = renderer::first_ok(&order, |backend| eframe::run_native(TITLE, make_options(backend), {
+        let slot = slot.clone();
+        Box::new(move |cc| {
+        let (dirs, root, trust, link, multi) = slot.lock().unwrap().take().expect("creator runs once");
         register_emoji_font(&cc.egui_ctx);
         icons::register(&cc.egui_ctx);
         // Every worker that feeds the UI (engine channels, tray, notification taps) wakes it here: no tick while idle.
@@ -3452,6 +3477,7 @@ fn main() -> eframe::Result {
         let app = App::new(dirs.as_ref(), root, trust, link, multi);
         matrix_desktop::i18n::script::use_locale_fonts(&cc.egui_ctx, matrix_desktop::i18n::current());
         Ok(Box::new(app))
+        })
     }));
     result
 }

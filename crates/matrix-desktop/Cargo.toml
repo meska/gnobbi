@@ -116,6 +116,8 @@ windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Globaliz
 embed-resource = "=3.0.12"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# glow is the default painter on Linux (faster first frame); wgpu stays as the fallback.
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
 # nl_langinfo_l for time_fmt (already in the tree).
 libc = "=0.2.191"
 # StatusNotifierItem over D-Bus (ksni); the libappindicator default would need GTK.
