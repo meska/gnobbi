@@ -47,7 +47,6 @@ pub fn dots(ui: &mut egui::Ui, _t: &DesignTokens, label: &str) -> egui::Response
 /// «⋮» of the list header; draws nothing unless a space is selected.
 pub fn menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &DesignTokens) {
     let Some(scope) = session.sidebar.active_space().cloned() else { return };
-    let can_edit = session.sidebar.spaces().any(|r| r.scope == scope && r.info.edit_rights.any());
     let resp = dots(ui, t, i18n::t("Space menu"));
     if resp.clicked() {
         session.space_facts_for(scope.clone());
@@ -72,7 +71,8 @@ pub fn menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &Design
             session.open_space(scope.clone(), true);
             ui.close();
         }
-        if can_edit && ui.button(i18n::t("Edit")).clicked() {
+        // Also without rights: the panel then shows the access options read-only.
+        if ui.button(i18n::t("Edit")).clicked() {
             session.open_edit_of(&scope);
             ui.close();
         }

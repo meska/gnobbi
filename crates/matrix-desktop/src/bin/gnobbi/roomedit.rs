@@ -26,8 +26,10 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                 e.avatar = Some(p);
             }
         }
-        if let Some(a) = e.access.as_ref().filter(|a| pickable(a)) {
-            ui.horizontal_wrapped(|ui| {
+        if let Some(a) = e.access.as_ref() {
+            // Always shown; usable only when `pickable` (read-only without rights or for a rule the picker cannot show).
+            let usable = pickable(a);
+            ui.add_enabled_ui(usable, |ui| ui.horizontal_wrapped(|ui| {
                 for rule in &a.offered {
                     let label = match rule.as_str() {
                         "public" => i18n::t_ctx("room_access", "Public"),
@@ -36,7 +38,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                     };
                     ui.selectable_value(&mut e.join, rule.clone(), label);
                 }
-            });
+            }));
         }
         match &e.visibility {
             Some(Ok(v)) => {

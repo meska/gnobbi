@@ -41,9 +41,9 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
             ui.with_layout(crate::dir::col(), |ui| {
                 ui.set_max_width(ui.available_width() - 16.);
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - if room.info.edit_rights.any() { crate::metrics::button() + ui.spacing().item_spacing.x } else { 0. }).max(0.);
+                    let width = (ui.available_width() - (crate::metrics::button() + ui.spacing().item_spacing.x)).max(0.);
                     ui.add_sized([width, crate::metrics::button()], egui::Label::new(RichText::new(&room.name).heading()).truncate());
-                    if room.info.edit_rights.any() && crate::icons::button(ui, crate::icons::Icon::PencilSimple, false, i18n::t("Edit")).on_hover_text(i18n::t("Edit")).clicked() {
+                    if crate::icons::button(ui, crate::icons::Icon::PencilSimple, false, i18n::t("Edit")).on_hover_text(i18n::t("Edit")).clicked() {
                         out.edit = true;
                     }
                 });
