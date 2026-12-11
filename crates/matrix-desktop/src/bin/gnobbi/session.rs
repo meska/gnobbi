@@ -2196,7 +2196,11 @@ impl Session {
     fn result_visibility(&mut self, result: &OperationResult) -> Option<bool> {
         let OperationResult::Visibility { scope, result } = result else { return None };
         let Some(e) = self.edit.as_mut().filter(|e| &e.scope == scope) else { return Some(false) };
-        e.visibility = Some(result.clone());
+        // A refused change keeps the switch as the server last showed it and reports through the form's «Failed» line.
+        match (result, &e.visibility) {
+            (Err(_), Some(Ok(_))) => e.failed = true,
+            _ => e.visibility = Some(result.clone()),
+        }
         Some(true)
     }
 
@@ -4850,6 +4854,14 @@ mod leave_tests {
         s.handle_result(access(true));
         s.handle_result(OperationResult::RoomEdited { result: Ok(()) });
         assert!(s.edit.is_none());
+
+        // A refused listing change keeps the switch as the server showed it and raises «Failed».
+        s.edit = Some(edit(0));
+        let listing = |r| OperationResult::Visibility { scope: bots(), result: r };
+        let shown = matrix_engine::operations::VisibilityInfo { listed: false, can_change: true };
+        s.handle_result(listing(Ok(shown.clone())));
+        s.handle_result(listing(Err(OperationError::Forbidden)));
+        assert!(s.edit.as_ref().is_some_and(|e| e.failed && e.visibility == Some(Ok(shown))));
     }
 }
 

@@ -9,7 +9,7 @@ fn pickable(a: &matrix_engine::operations::AccessInfo) -> bool {
 }
 
 pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRights, title: &str) {
-    let (mut save, mut close) = (false, false);
+    let (mut save, mut close, mut list) = (false, false, None);
     let Some(e): Option<&mut RoomEdit> = s.edit.as_mut() else { return };
     egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_min_width(crate::dir::fit(ui, 320.));
@@ -38,6 +38,20 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
                 }
             });
         }
+        match &e.visibility {
+            Some(Ok(v)) => {
+                let mut on = v.listed;
+                // Enabled only for a public room the user may change (the engine already folds both into `can_change`).
+                if ui.add_enabled(v.can_change && !e.busy, egui::Checkbox::new(&mut on, i18n::t("Show in the public directory"))).changed() {
+                    list = Some(on);
+                }
+            }
+            // An endpoint the server lacks: no switch, like the picker.
+            Some(Err(matrix_engine::operations::OperationError::NotFound)) | None => {}
+            Some(Err(err)) => {
+                ui.colored_label(ui.visuals().error_fg_color, i18n::t(if matches!(err, matrix_engine::operations::OperationError::Forbidden) { "Not allowed by the server" } else { "Operation failed, try again" }));
+            }
+        }
         if e.failed {
             ui.colored_label(ui.visuals().error_fg_color, i18n::t("Failed"));
         }
@@ -48,6 +62,9 @@ pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRig
     }));
     if save {
         s.save_edit();
+    }
+    if let Some(on) = list {
+        s.set_visibility(on);
     }
     if close {
         s.edit = None;
