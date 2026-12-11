@@ -31,6 +31,7 @@ include!("recovery_tests.rs");
 include!("identity_reset_tests.rs");
 include!("media_tests.rs");
 include!("media_cache_tests.rs");
+include!("svg_live_tests.rs");
 include!("avatar_account_tests.rs");
 include!("room_tags_tests.rs");
 include!("sticker_tests.rs");
