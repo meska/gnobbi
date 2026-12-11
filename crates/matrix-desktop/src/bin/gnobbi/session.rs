@@ -4871,7 +4871,7 @@ mod leave_tests {
         ctx.enable_accesskit();
         let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0 };
         e.access = Some(AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: access_can_change });
-        e.visibility = listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change }));
+        e.visibility = if current == "test-missing-endpoint" { Some(Err(matrix_engine::operations::OperationError::NotFound)) } else { listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change })) };
         s.edit = Some(e);
         let rights = matrix_engine::EditRights { name: true, topic: true, avatar: false };
         let mut seen = vec![];
@@ -4887,6 +4887,12 @@ mod leave_tests {
     fn state(seen: &[(String, bool)], label: &str) -> Option<bool> { seen.iter().find(|(l, _)| l == label).map(|(_, on)| *on) }
 
     const SWITCH: &str = "Show in the public directory";
+
+    #[test]
+    fn missing_directory_endpoint_shows_an_error() {
+        let seen = edit_form(true, None, "test-missing-endpoint", "Edit space");
+        assert_eq!(state(&seen, "Operation failed, try again"), Some(true), "{seen:?}");
+    }
 
     #[test]
     fn the_space_panel_has_the_access_row_and_the_directory_switch() {
