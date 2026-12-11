@@ -16,6 +16,10 @@ matrix-domain = { path = "../matrix-domain" }
 matrix-engine = { path = "../matrix-engine", features = ["sdk"] }
 serde_json = "=1.0.154"
 
+# The engine's own iOS build needs its keychain feature (what matrix-desktop turns on for the app).
+[target.'cfg(target_os = "ios")'.dependencies]
+matrix-engine = { path = "../matrix-engine", features = ["ios-vault"] }
+
 # Only for examples/share_qa.rs (fixture on a TEST homeserver, host only).
 [dev-dependencies]
 matrix-sdk = { version = "=0.20.0", default-features = false, features = ["e2e-encryption", "bundled-sqlite", "rustls-aws-lc-rs"] }
