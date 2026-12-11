@@ -313,7 +313,8 @@ pub(crate) async fn download_png(
         .ok_or(MediaError::InvalidScope)?;
     let began = std::time::Instant::now();
     matrix_domain::vtrace!("engine download start id={} original={}", event_id, original);
-    cancellable(tag, async {
+    let svg_started = std::sync::atomic::AtomicBool::new(false);
+    let result = cancellable(tag, async {
         let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error);
         matrix_domain::vtrace!("engine event loaded id={} ok={} after_ms={}", event_id, event.is_ok(), began.elapsed().as_millis());
         let event = event?;
@@ -402,15 +403,18 @@ pub(crate) async fn download_png(
             },
             format: matrix_sdk::media::MediaFormat::File,
         };
+        // An SVG above what the rasteriser takes is useless: stop receiving there.
+        let cap = if mime == SVG_MIME { crate::svg_raster::MAX_INPUT_BYTES } else { MAX_MEDIA_BYTES };
         let config = client
             .request_config()
             .timeout(Some(Duration::MAX))
-            .max_response_size(Some(MAX_MEDIA_BYTES));
-        let bytes = fetch_cached(client, &request, config, MAX_MEDIA_BYTES)
+            .max_response_size(Some(cap));
+        let bytes = fetch_cached(client, &request, config, cap)
             .await
             .map_err(fetch_error);
         matrix_domain::vtrace!("engine bytes loaded id={} ok={} after_ms={}", event_id, bytes.is_ok(), began.elapsed().as_millis());
         let bytes = bytes?;
+        svg_started.store(mime == SVG_MIME, std::sync::atomic::Ordering::Relaxed);
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {
@@ -423,7 +427,12 @@ pub(crate) async fn download_png(
             variant: MediaVariant::Original,
         })
     })
-    .await
+    .await;
+    // The live view retries a Deadline: for an SVG the raster is the slow part and would only repeat.
+    match result {
+        Err(MediaError::Deadline) if svg_started.load(std::sync::atomic::Ordering::Relaxed) => Err(MediaError::InvalidImage),
+        result => result,
+    }
 }
 
 /// Explicit attachment write. A deadline may leave an orphan upload or an ACK
@@ -501,29 +510,40 @@ pub(crate) fn decodable_mime(mime: &str) -> bool {
 pub(crate) const SVG_MIME: &str = "image/svg+xml";
 
 /// The MIME to decode with: an SVG is told by its name even when the sender gave no MIME or a generic one.
+/// A MIME the decoder knows wins over the name (a PNG called x.svg is a PNG).
 pub(crate) fn svg_by_name(name: &str, mime: Option<String>) -> Option<String> {
-    if name.to_ascii_lowercase().ends_with(".svg") { Some(SVG_MIME.into()) } else { mime }
+    if name.to_ascii_lowercase().ends_with(".svg") && !mime.as_deref().is_some_and(|m| format_for_mime(m).is_some()) { Some(SVG_MIME.into()) } else { mime }
 }
 
 /// `mime_of` that also knows an SVG (cached bytes keep no metadata): text starting with `<` and holding `<svg` early on.
 pub(crate) fn mime_or_svg(bytes: &[u8]) -> Option<&'static str> {
     mime_of(bytes).or_else(|| {
-        let head = &bytes[..bytes.len().min(1024)];
+        let head = &bytes[..bytes.len().min(64 * 1024)];
         let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
         (head.first() == Some(&b'<') && head.windows(4).any(|w| w == b"<svg")).then_some(SVG_MIME)
     })
 }
 
+/// One SVG raster at a time in the process: resvg cannot be interrupted, so a slow one must not pile up threads.
+static SVG_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+const SVG_DEADLINE: Duration = Duration::from_secs(8);
+
 /// Rasterises an SVG on a blocking thread: bubble-sized unless the large view asked for more than the bubble limit.
+/// Waiting for the slot too long is `Failed` (worth a retry); a raster over the deadline is `InvalidImage` (never retried).
 async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32)) -> Result<Preview, MediaError> {
-    use crate::svg_raster::{BUBBLE_SIDE, SvgError, VIEWER_SIDE, render_svg};
+    use crate::svg_raster::{BUBBLE_SIDE, VIEWER_SIDE, render_svg};
     let tag = tag.clone();
     let side = if limit.0.max(limit.1) > BUBBLE_SIDE { VIEWER_SIDE } else { BUBBLE_SIDE };
-    tokio::task::spawn_blocking(move || {
+    let permit = tokio::time::timeout(SVG_DEADLINE, SVG_SLOT.acquire())
+        .await
+        .map_err(|_| MediaError::Failed)?
+        .map_err(|_| MediaError::Failed)?;
+    let raster = tokio::task::spawn_blocking(move || {
+        let _permit = permit; // held until the thread really ends, even after the deadline
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
-        let image = render_svg(&data, side).map_err(|e| if e == SvgError::InputTooLarge { MediaError::TooLarge } else { MediaError::InvalidImage })?;
+        let image = render_svg(&data, side).map_err(|e| if e == crate::svg_raster::SvgError::InputTooLarge { MediaError::TooLarge } else { MediaError::InvalidImage })?;
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
@@ -535,9 +555,11 @@ async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32)) -> Resul
             #[cfg(test)]
             decoded_on: std::thread::current().id(),
         })
-    })
-    .await
-    .map_err(|_| MediaError::Failed)?
+    });
+    tokio::time::timeout(SVG_DEADLINE, raster)
+        .await
+        .map_err(|_| MediaError::InvalidImage)?
+        .map_err(|_| MediaError::Failed)?
 }
 
 fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
@@ -681,6 +703,7 @@ mod image_source_tests {
         assert_eq!(image_source(&raw(&file("Logo La bottega della vespa.svg", "{}"))).unwrap().0, "image/svg+xml");
         assert_eq!(image_source(&raw(&file("a.SVG", r#"{"mimetype":"application/octet-stream"}"#))).unwrap().0, "image/svg+xml");
         assert_eq!(image_source(&raw(&file("a.bin", r#"{"mimetype":"image/svg+xml"}"#))).unwrap().0, "image/svg+xml");
+        assert_eq!(image_source(&raw(&file("x.svg", r#"{"mimetype":"image/png"}"#))).unwrap().0, "image/png");
         assert!(image_source(&raw(&file("a.bin", "{}"))).is_err());
         let image = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"logo","info":{"mimetype":"image/svg+xml"},"url":"mxc://x/a"}}"#;
         assert_eq!(image_source(&raw(image)).unwrap().0, "image/svg+xml");
@@ -693,6 +716,7 @@ mod image_source_tests {
         assert_eq!(mime_or_svg(b"<svg xmlns='x'/>"), Some("image/svg+xml"));
         assert_eq!(mime_or_svg(b"<html><body>no</body></html>"), None);
         assert_eq!(mime_or_svg(b"hello <svg"), None);
+        assert_eq!(mime_or_svg(format!("<!-- {} --><svg/>", "x".repeat(5000)).as_bytes()), Some("image/svg+xml"));
         assert_eq!(mime_or_svg(b""), None);
     }
 
