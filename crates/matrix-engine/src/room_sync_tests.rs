@@ -272,6 +272,9 @@ fn non_text_message_types_get_real_labels() {
             serde_json::json!({"msgtype":"m.text","body":""}),
             "Message without text",
         ),
+        // Blank is empty: a body of spaces or line breaks is a bubble with nothing in it.
+        (serde_json::json!({"msgtype":"m.text","body":" \n\u{a0} "}), "Message without text"),
+        (serde_json::json!({"msgtype":"m.emote","body":"  "}), "Message without text"),
         (
             serde_json::json!({"msgtype":"m.text","body":"ciao"}),
             "ciao",

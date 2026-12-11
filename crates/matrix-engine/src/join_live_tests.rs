@@ -49,13 +49,18 @@ impl JoinScene {
 
     /// History status rows of the room as the app serves them: (status, subject as worded, avatar of the person shown).
     async fn status_rows(&self) -> Vec<(crate::status_line::Status, String, Option<String>)> {
+        self.events().await.into_iter().filter_map(|e| e.status_row.map(|r| (r.status, r.subject, e.sender.avatar))).collect()
+    }
+
+    /// Every history row of the room as the app serves them.
+    async fn events(&self) -> Vec<crate::history::HistoryEvent> {
         let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
         let mut views = crate::ViewRequests::new();
         let tag = views.start(self.scope.clone()).unwrap();
         let request = crate::history::HistoryRequest { tag, before: None, open: false, until: None };
         assert!(crate::room_sync::serve_history(&self.client, &self.timelines, AccountId::new(61), request, &mut out).await);
         let page = tokio::time::timeout(std::time::Duration::from_secs(20), results.recv()).await.expect("history page in 20 s").unwrap().page.unwrap();
-        page.events.into_iter().filter_map(|e| e.status_row.map(|r| (r.status, r.subject, e.sender.avatar))).collect()
+        page.events
     }
 
     /// Waits (syncing) until a status row `status` about `subject` is in the history.
@@ -194,5 +199,47 @@ fn disposable_join_live_resent_join_adds_no_row() {
         };
         let joined = rows.iter().filter(|(s, who, _)| *s == Status::Joined && who == "Roberto Marker").count();
         assert_eq!(joined, 1, "one Joined row for bob, not one per resent join: {rows:?}");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run by tools/auth_smoke.py"]
+fn disposable_join_live_no_blank_row() {
+    use crate::status_line::Status;
+    let config = fixture();
+    runtime().block_on(async {
+        let (alice, bob) = (login(&config, "alice", 61).await, login(&config, "bob", 62).await);
+        let (alice_client, bob_client) = (alice.client.clone().unwrap(), bob.client.clone().unwrap());
+        // Joined with an empty display name (what Tuwunel keeps), then at once a name, an avatar and a name removed again.
+        println!("clear display name: {:?}", bob_client.account().set_display_name(None).await);
+        let rid = join_room(&alice_client, false).await;
+        let mut scene = JoinScene::open(&alice, rid.as_str()).await;
+        alice_client.get_room(&rid).unwrap().invite_user_by_id(bob_client.user_id().unwrap()).await.unwrap();
+        bob_client.join_room_by_id(&rid).await.unwrap();
+        bob_client.account().set_display_name(Some("Roberto Blank")).await.unwrap();
+        bob_client.account().set_avatar_url(Some("mxc://matrix-desktop.test/blankAvatar".try_into().unwrap())).await.unwrap();
+        bob_client.account().set_display_name(None).await.unwrap();
+        scene.sync_until("joined count 2 from the sync", |n| n == 2).await;
+        scene.row(Status::Joined, "bob").await;
+        // Messages made only of blanks: the row has a text anyway.
+        let room = bob_client.get_room(&rid).unwrap();
+        for body in [" ", "\n", "\u{a0}"] {
+            room.send(ruma::events::room::message::RoomMessageEventContent::text_plain(body)).await.unwrap();
+        }
+        let start = std::time::Instant::now();
+        let events = loop {
+            let events = scene.events().await;
+            if events.iter().filter(|e| !e.status).count() >= 3 {
+                break events;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(45), "timeout: no messages; rows: {}", events.len());
+            scene.sync.sliding_round().await.unwrap();
+        };
+        for e in &events {
+            let drawn = e.status_row.is_some() || e.media.is_some() || e.poll.is_some() || e.location.is_some();
+            assert!(drawn || !e.body.trim().is_empty(), "blank row {:?} from {}", e.event_id, e.sender.id);
+            assert!(e.sender.name.is_some() || !e.sender.id.is_empty(), "row {:?} without sender", e.event_id);
+        }
+        println!("{} rows, none blank", events.len());
     });
 }

@@ -3364,7 +3364,7 @@ async fn message_rich(
         let users = mention_senders(room, &f.body).await;
         let ctx = crate::rich_text::MentionCtx { users: &users, me: room.own_user_id().as_str(), at_room };
         let (text, styles, mentions) = crate::rich_text::from_html_mentions(&f.body, &ctx);
-        if !text.is_empty() {
+        if !text.trim().is_empty() {
             return (text, styles, mentions);
         }
     }
@@ -3471,7 +3471,7 @@ fn message_label(msgtype: &MessageType) -> String {
     };
     match msgtype {
         MessageType::Text(_) | MessageType::Notice(_) | MessageType::Emote(_)
-            if msgtype.body().is_empty() =>
+            if msgtype.body().trim().is_empty() =>
         {
             "Message without text".into()
         }
