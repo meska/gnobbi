@@ -4889,6 +4889,16 @@ mod leave_tests {
     const SWITCH: &str = "Show in the public directory";
 
     #[test]
+    fn directory_write_error_is_not_lost_when_save_is_pressed() {
+        let mut s = session();
+        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0 });
+        s.set_visibility(true);
+        s.save_edit();
+        s.handle_result(OperationResult::Visibility { scope: bots(), result: Err(OperationError::Forbidden) });
+        assert!(s.edit.as_ref().is_some_and(|e| e.failed), "server error lost when Save closes the pending form");
+    }
+
+    #[test]
     fn missing_directory_endpoint_shows_an_error() {
         for title in ["Edit space", "Edit room"] {
             let seen = edit_form(true, None, "test-missing-endpoint", title);
