@@ -787,3 +787,58 @@ fn disposable_animated_goes_to_the_gif_pack_and_a_static_one_stays_in_the_chosen
         assert_eq!((gifs.len(), gifs[0].name.as_str(), gifs[0].stickers.len()), (1, "Animazioni", 2));
     });
 }
+
+#[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_gif_pack_is_a_standard_image_pack_for_a_second_client_and_survives_a_rename() {
+    use crate::stickers::{GIF_KEY, PackEdit, edit, is_gif_pack, packs, packs_of_kind, prepare};
+    runtime().block_on(async {
+        let config = fixture();
+        room_request(&config, "alice", reqwest::Method::PUT, "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms", serde_json::json!({"rooms": {}})).await;
+        let alice = login(&config, "alice", 340).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"name": "gif-bob", "visibility": "private"})).await;
+        let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(made["room_id"].as_str().unwrap()) };
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        // A static picture first: it must not create or enter the GIF pack.
+        let ready = prepare(64, 64, &[200u8; 64 * 64 * 4], false).unwrap();
+        edit(&client, PackEdit::Add { pack: None, default_name: "Miei".into(), shortcode: "fermo".into(), png: ready.png, side: ready.side }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        assert!(packs_of_kind(packs(&client, account, &scope).await.unwrap(), true).is_empty(), "a static picture must not create the GIF pack");
+        // Animated upload: goes to the GIF pack, created now.
+        let gif = crate::sending::tests::two_frame_gif(40, 30);
+        edit(&client, PackEdit::AddAnimated { pack: None, default_name: "Miei".into(), shortcode: "mosso".into(), bytes: gif, mimetype: "image/gif".into(), width: 40, height: 30 }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let gifs = packs_of_kind(packs(&client, account, &scope).await.unwrap(), true);
+        assert_eq!(gifs.len(), 1);
+        let (room, key) = gifs[0].id.rsplit_once('/').map(|(r, k)| (r.to_owned(), k.to_owned())).unwrap();
+        assert_eq!(key, GIF_KEY);
+        // Second synthetic client: invited and joined, it reads the raw Matrix state.
+        room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{room}/invite"), serde_json::json!({"user_id": "@bob:matrix-desktop.test"})).await;
+        room_request(&config, "bob", reqwest::Method::POST, &format!("rooms/{room}/join"), serde_json::json!({})).await;
+        let path = format!("rooms/{room}/state/m.room.image_pack/{GIF_KEY}");
+        let raw = room_request(&config, "bob", reqwest::Method::GET, &path, serde_json::json!({})).await;
+        assert_eq!(raw["pack"]["display_name"], "GIF", "{raw}");
+        assert!(raw["pack"]["usage"].as_array().is_some_and(|u| u.iter().any(|x| x == "sticker")), "{raw}");
+        let images = raw["images"].as_object().expect("images map");
+        assert_eq!(images.keys().collect::<Vec<_>>(), ["mosso"], "only the animation is in the GIF pack: {raw}");
+        let img = &images["mosso"];
+        assert!(img["url"].as_str().is_some_and(|u| u.starts_with("mxc://")), "{raw}");
+        assert_eq!(img["info"]["mimetype"], "image/gif", "{raw}");
+        // Renamed: the display name changes, the state key does not, the engine still finds it.
+        edit(&client, PackEdit::Rename { pack: gifs[0].id.clone(), name: "Animazioni".into() }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let raw = room_request(&config, "bob", reqwest::Method::GET, &path, serde_json::json!({})).await;
+        assert_eq!(raw["pack"]["display_name"], "Animazioni", "{raw}");
+        let all = packs(&client, account, &scope).await.unwrap();
+        let again = packs_of_kind(all.clone(), true);
+        assert!(again.len() == 1 && is_gif_pack(&again[0].id) && again[0].name == "Animazioni", "{all:?}");
+        // Edge: a normal pack renamed "GIF" is NOT the GIF pack.
+        let normal = packs_of_kind(all, false);
+        edit(&client, PackEdit::Rename { pack: normal[0].id.clone(), name: "GIF".into() }).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let all = packs(&client, account, &scope).await.unwrap();
+        assert_eq!((packs_of_kind(all.clone(), true).len(), packs_of_kind(all, false).len()), (1, 1));
+    });
+}
