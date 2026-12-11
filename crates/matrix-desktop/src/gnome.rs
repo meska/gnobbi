@@ -395,8 +395,7 @@ pub fn render_gnome(seed: &str, female: bool, side: u32) -> Result<image::RgbaIm
     let mut pm = tiny_skia::Pixmap::new(side, side).ok_or("empty size")?;
     let k = side as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
-    let raw = pm.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect();
-    image::RgbaImage::from_raw(side, side, raw).ok_or_else(|| "bad buffer".into())
+    crate::svg_raster::to_rgba(&pm).ok_or_else(|| "bad buffer".into())
 }
 
 #[cfg(test)]
