@@ -3940,6 +3940,7 @@ dependencies = [
  "jni 0.22.4",
  "libc",
  "log",
+ "matrix-desktop",
  "matrix-domain",
  "matrix-engine",
  "md5",

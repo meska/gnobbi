@@ -14,6 +14,12 @@ const HARD_BYTES: usize = 2 * MAX_BYTES;
 /// A player stepped within this long is on screen (a playing one repaints at least every frame).
 const VISIBLE_FOR: Duration = Duration::from_secs(2);
 
+/// The clock; in tests frozen per thread, so a loaded machine cannot age a picture the test has just painted.
+#[cfg(not(test))]
+fn now() -> Instant { Instant::now() }
+#[cfg(test)]
+fn now() -> Instant { thread_local!(static T: Instant = Instant::now()); T.with(|t| *t) }
+
 struct Player {
     frames: Frames,
     started: Instant,
@@ -43,8 +49,8 @@ pub fn insert(key: String, frames: Frames) {
     STATE.with_borrow_mut(|s| {
         s.bytes += frames.bytes();
         // A reloaded one is about to be painted: counts as in view meanwhile, so the others do not ask for the room it takes.
-        let seen = s.dropped.contains_key(&key).then(Instant::now);
-        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: Instant::now(), shown: 0, seen }) {
+        let seen = s.dropped.contains_key(&key).then(now);
+        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: now(), shown: 0, seen }) {
             s.bytes -= old.frames.bytes();
         } else {
             s.order.push_back(key.clone());
@@ -52,7 +58,7 @@ pub fn insert(key: String, frames: Frames) {
         s.dropped.remove(&key);
         s.asked.remove(&key); // the fetch is over: a later hover may ask again if it gets dropped
         while s.bytes > MAX_BYTES {
-            let hidden = s.order.iter().position(|k| k != &key && s.players[k].seen.is_none_or(|t| t.elapsed() > VISIBLE_FOR));
+            let hidden = s.order.iter().position(|k| k != &key && s.players[k].seen.is_none_or(|t| now().saturating_duration_since(t) > VISIBLE_FOR));
             let oldest = || (s.bytes > HARD_BYTES).then(|| s.order.iter().position(|k| k != &key)).flatten();
             let Some(k) = hidden.or_else(oldest).and_then(|i| s.order.remove(i)) else { break }; // all on screen and under the hard cap
             if let Some(p) = s.players.remove(&k) {
@@ -125,7 +131,7 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
     let next = STATE.with_borrow_mut(|s| {
         let Some(p) = s.players.get_mut(key) else {
             // Over the hard cap with the pictures in view: stay still (no reload loop) until one leaves the view.
-            let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| t.elapsed() <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
+            let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| now().saturating_duration_since(t) <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
             // The reloads already asked for take their room too (one frame may ask for several).
             let asked: usize = s.asked.iter().filter(|k| *k != key).filter_map(|k| s.dropped.get(k)).sum();
             if play && s.dropped.get(key).is_some_and(|b| seen + asked + b <= HARD_BYTES) && s.asked.insert(key.to_owned()) {
@@ -134,11 +140,11 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
             return None;
         };
         if play {
-            p.seen = Some(Instant::now());
+            p.seen = Some(now());
         } else {
-            p.started = Instant::now();
+            p.started = now();
         }
-        let (due, wait) = if play { frame_at(&p.frames.delays_ms, p.started.elapsed().as_millis() as u64) } else { (0, 0) };
+        let (due, wait) = if play { frame_at(&p.frames.delays_ms, now().saturating_duration_since(p.started).as_millis() as u64) } else { (0, 0) };
         if due != p.shown {
             p.shown = due;
             let image = egui::ColorImage::from_rgba_unmultiplied([p.frames.width as usize, p.frames.height as usize], &p.frames.rgba[due]);
@@ -198,7 +204,7 @@ mod tests {
         let t = tex(&ctx);
         insert("a".into(), big());
         assert!(step(&ctx, "a", &t, true));
-        STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().seen = Some(Instant::now() - VISIBLE_FOR * 2));
+        STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().seen = Some(now() - VISIBLE_FOR * 2));
         insert("b".into(), big());
         insert("c".into(), big());
         assert!(!step(&ctx, "a", &t, false), "off screen: nothing asked");
@@ -256,7 +262,7 @@ mod tests {
             // One leaves the view: a still one starts again by itself.
             let still = keys.iter().find(|k| !STATE.with_borrow(|s| s.players.contains_key(*k))).unwrap().clone();
             let gone = keys.iter().find(|k| **k != still && STATE.with_borrow(|s| s.players.contains_key(*k))).unwrap().clone();
-            STATE.with_borrow_mut(|s| s.players.get_mut(&gone).unwrap().seen = Some(Instant::now() - VISIBLE_FOR * 2));
+            STATE.with_borrow_mut(|s| s.players.get_mut(&gone).unwrap().seen = Some(now() - VISIBLE_FOR * 2));
             step(&ctx, &still, &t, true);
             assert_eq!(take_reload().as_deref(), Some(still.as_str()), "{n} visible: nothing restarts");
             insert(still, big());
@@ -306,7 +312,7 @@ mod tests {
         for k in 0..20 {
             insert(format!("filler{k}"), big()); // keeps pushing the cache over the cap
             assert!(alive(&ctx, "a", &t), "frozen after {k} fillers");
-            STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().started = Instant::now() - Duration::from_millis(25));
+            STATE.with_borrow_mut(|s| s.players.get_mut("a").unwrap().started = now() - Duration::from_millis(25));
             step(&ctx, "a", &t, true);
             assert_eq!(STATE.with_borrow(|s| s.players["a"].shown), 1, "frame {k} must have moved on");
         }
@@ -361,7 +367,7 @@ mod tests {
             for shift in 0..36usize {
                 let vis: Vec<usize> = (0..w).map(|k| (shift + k) % 12).collect();
                 STATE.with_borrow_mut(|s| for (k, p) in s.players.iter_mut() {
-                    if !vis.iter().any(|v| format!("g{v}") == *k) { p.seen = Some(Instant::now() - VISIBLE_FOR * 2); }
+                    if !vis.iter().any(|v| format!("g{v}") == *k) { p.seen = Some(now() - VISIBLE_FOR * 2); }
                 });
                 let mut reloads = 0;
                 for _ in 0..60 {

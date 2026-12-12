@@ -15,16 +15,26 @@ fn store(title: &str, path: Option<PathBuf>) {
 }
 
 /// Several files at once (desktop multi-select), keyed like `DONE`.
-static MANY: Mutex<Option<(String, Vec<PathBuf>)>> = Mutex::new(None);
+type Many = Option<(String, Vec<PathBuf>)>;
+#[cfg(not(test))]
+static MANY: Mutex<Many> = Mutex::new(None);
+// Per thread in tests: every composer frame polls `done_many`, so a global slot is taken by whichever parallel test frames first.
+#[cfg(test)]
+thread_local!(static MANY: std::cell::RefCell<Many> = const { std::cell::RefCell::new(None) });
+
+fn with_many<R>(f: impl FnOnce(&mut Many) -> R) -> R {
+    #[cfg(not(test))]
+    { f(&mut MANY.lock().unwrap_or_else(|e| e.into_inner())) }
+    #[cfg(test)]
+    { MANY.with_borrow_mut(f) }
+}
 
 /// The files chosen for the dialog titled `title`, once; empty while open, closed or taken. A single-file picker
 /// answers through `done`, which this also reads.
 pub fn done_many(title: &str) -> Vec<PathBuf> {
-    let mut slot = MANY.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_some_and(|(t, _)| t == title) {
-        return slot.take().map(|(_, p)| p).unwrap_or_default();
+    if let Some(files) = with_many(|slot| if slot.as_ref().is_some_and(|(t, _)| t == title) { slot.take().map(|(_, p)| p) } else { None }) {
+        return files;
     }
-    drop(slot);
     done(title).into_iter().collect()
 }
 
@@ -43,7 +53,7 @@ pub fn start_many(ctx: &eframe::egui::Context, title: &str, media_only: bool) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread().build().expect("tokio runtime");
         let files = rt.block_on(pick).unwrap_or_default().into_iter().map(|h| h.path().to_path_buf()).collect();
-        *MANY.lock().unwrap_or_else(|e| e.into_inner()) = Some((title, files));
+        with_many(|slot| *slot = Some((title, files)));
         ctx.request_repaint();
     });
 }
@@ -106,7 +116,7 @@ pub(crate) mod ios;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 fn answer(title: &str, many: bool, files: Vec<PathBuf>) {
     if many {
-        *MANY.lock().unwrap_or_else(|e| e.into_inner()) = Some((title.to_owned(), files));
+        with_many(|slot| *slot = Some((title.to_owned(), files)));
     } else {
         store(title, files.into_iter().next());
     }
