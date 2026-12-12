@@ -465,7 +465,8 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     let left = ui.max_rect().left();
     ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, h)), egui::Sense::hover());
     let Some(id) = id.filter(|_| draw > 0.) else { return };
-    let rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, draw)).intersect(ui.ctx().viewport_rect());
+    // The tab row starts 6 pt under the bar's pill (the strip keeps its bottom edge, so it only loses 6 pt of body).
+    let rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom + 6.), egui::vec2(w, (draw - 6.).max(0.))).intersect(ui.ctx().viewport_rect());
     let tab = egui::Id::new(crate::stickers::TAB_ID);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect);
@@ -1325,6 +1326,37 @@ mod tests {
     }
 
     fn tray(bar: &Bar) -> crate::composer_state::Tray { bar.ctx.data(|d| d.get_temp(eframe::egui::Id::new(super::TRAY_ID))).unwrap_or_default() }
+
+    /// The phone panel's tab row starts below the message field, not against it, at every zoom and on both tabs.
+    #[test]
+    fn phone_panel_tabs_keep_a_gap_below_the_message_field_at_every_zoom() {
+        use eframe::egui;
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        for zoom in [1., 1.2, 1.5] {
+            for sticker in [true, false] {
+                let bar = Bar::new(436.);
+                bar.ctx.set_zoom_factor(zoom);
+                bar.ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(crate::stickers::TAB_ID), sticker));
+                bar.click("composer-emoji-button");
+                for _ in 0..6 { bar.frame(vec![]); }
+                // The field as drawn: the pill (the one shape with a big corner radius), not the text edit inside it.
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
+                let out = bar.ctx.run_ui(input, |ui| {
+                    super::panel(egui::Frame::NONE).show(ui, |ui| {
+                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    });
+                });
+                let field = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Rect(r) if r.corner_radius.nw >= 20 => Some(r.rect), _ => None }).expect("the pill");
+                let tabs = bar.labels.borrow().iter().filter(|l| l.0 == "Sticker").map(|l| l.1.y).fold(f32::MAX, f32::min);
+                let top = tabs - bar.ctx.global_style().spacing.interact_size.y / 2.; // the tab button is one interact-size tall
+                assert!(tabs < f32::MAX && top - field.bottom() >= 4., "zoom {zoom} sticker tab {sticker}: field {field:?}, tab row top {top}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
 
     #[test]
     fn phone_emoji_button_swaps_the_keyboard_for_the_panel_and_back_and_the_sheet_has_no_emoji_row() {
