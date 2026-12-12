@@ -114,3 +114,175 @@ fn disposable_live_location_share_moves_pauses_stops_and_expires() {
         syncing.abort();
     }).await.expect("live location deadline (280 s)"); });
 }
+
+// Investigation (t_36078af7): what the stop call returns, per scenario, on the real servers. Prints `LLSTOP <label>: <result>`;
+// no coordinates are ever sent (the position source is empty) and nothing but the SDK's error variant is printed.
+// Run: python3 tools/auth_smoke.py --filter disposable_live_location_stop [--server tuwunel]   (on the CT)
+
+async fn ll_sliding(client: &matrix_sdk::Client) -> matrix_sdk_ui::sync_service::SyncService {
+    client.set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
+    let service = matrix_sdk_ui::sync_service::SyncService::builder(client.clone()).build().await.unwrap();
+    service.start().await;
+    service
+}
+
+async fn ll_until<F: std::future::Future<Output = bool>>(mut f: impl FnMut() -> F) -> Option<u128> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(25) {
+        if f().await {
+            return Some(started.elapsed().as_millis());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    None
+}
+
+async fn ll_room_known(client: &matrix_sdk::Client, id: &str) -> Option<matrix_sdk::Room> {
+    let id = matrix_sdk::ruma::RoomId::parse(id).unwrap();
+    ll_until(|| { let (c, id) = (client.clone(), id.clone()); async move { match c.get_room(&id) { Some(r) => crate::live_location::can_share_in(&r).await, None => false } } }).await?;
+    client.get_room(&id)
+}
+
+async fn ll_has_info(room: &matrix_sdk::Room) -> bool {
+    let me = room.own_user_id().to_owned();
+    use matrix_sdk::deserialized_responses::SyncOrStrippedState::Sync;
+    use matrix_sdk::ruma::events::SyncStateEvent::Original;
+    // true when the local store holds the user's beacon_info AND it is live (a stale, stopped one counts as «not there yet»)
+    match room.get_state_event_static_for_key::<matrix_sdk::ruma::events::beacon_info::BeaconInfoEventContent, _>(&me).await {
+        Ok(Some(raw)) => matches!(raw.deserialize(), Ok(Sync(Original(e))) if e.content.live),
+        _ => false,
+    }
+}
+
+/// Stop at once, and when the SDK refuses, again once the room state has reached the local store.
+async fn ll_stop_twice(label: &str, room: &matrix_sdk::Room) -> bool {
+    let first = room.stop_live_location_share().await.map(|_| ());
+    eprintln!("LLSTOP {label} immediate: {first:?}");
+    if first.is_ok() {
+        return true;
+    }
+    let warm = ll_until(|| ll_has_info(room)).await;
+    eprintln!("LLSTOP {label} beacon_info in local store after: {warm:?} ms");
+    let second = room.stop_live_location_share().await.map(|_| ());
+    eprintln!("LLSTOP {label} after warm-up: {second:?}");
+    second.is_ok()
+}
+
+async fn ll_server_live(config: &serde_json::Value, room: &str, who: &str) -> String {
+    let mut out = String::new();
+    for ty in ["org.matrix.msc3672.beacon_info", "m.beacon_info"] {
+        let (status, text) = room_request_status(config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/{ty}/{who}"), serde_json::json!({})).await;
+        let live = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["live"].as_bool());
+        out.push_str(&format!(" {ty}: status {status} live {live:?};"));
+    }
+    out
+}
+
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py"]
+fn disposable_live_location_stop_scenarios() {
+    use crate::live_location::{ShareDuration, start};
+    use crate::persistence::AccountStore;
+    let config = fixture();
+    runtime().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(280), async {
+        let who = "@alice:matrix-desktop.test";
+        let root = std::path::PathBuf::from(std::env::var("FIXTURE_RUN_ROOT").unwrap()).join(format!("llstop-{}", std::process::id()));
+        { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap(); }
+        let pass = "long disposable live stop passphrase";
+        let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let homeserver = || crate::discovery::HomeserverUrl::parse(config["url"].as_str().unwrap()).unwrap();
+        for (n, encrypted) in [false, true].into_iter().enumerate() {
+            let tag = if encrypted { "encrypted" } else { "plain" };
+            let account = matrix_domain::AccountId::new(95 + n as u64);
+            let alice = AccountStore::create(&root, account).unwrap()
+                .password_login_with_http(homeserver(), who, config["alice_password"].as_str().unwrap(), pass, http(&config)).await.expect("login");
+            let mut a = alice.client.clone().unwrap();
+            let mut sync_a = ll_sliding(&a).await;
+            let mut body = serde_json::json!({"visibility": "private", "name": format!("ll-stop-{tag}"),
+                "power_level_content_override": {"events": {"org.matrix.msc3672.beacon_info": 0, "m.beacon_info": 0, "org.matrix.msc3672.beacon": 0, "m.beacon": 0}}});
+            if encrypted { body["initial_state"] = serde_json::json!([{"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}}]); }
+            let id = room_request(&config, "alice", reqwest::Method::POST, "createRoom", body).await["room_id"].as_str().unwrap().to_owned();
+            let room = ll_room_known(&a, &id).await.expect("room reaches A");
+
+            // (a) stop right after the start, then once the state was synced
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start");
+            drop(share);
+            ll_stop_twice(&format!("{tag} (a) right after start"), &room).await;
+            eprintln!("LLSTOP {tag} (a) server:{}", ll_server_live(&config, &id, who).await);
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start 2");
+            ll_until(|| ll_has_info(&room)).await;
+            drop(share);
+            ll_stop_twice(&format!("{tag} (a2) after the state was synced"), &room).await;
+
+            // (b) the app restarts: client restored from its store, share still live on the server (the engine's `stop_unowned`)
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start 3");
+            ll_until(|| ll_has_info(&room)).await;
+            drop(share);
+            sync_a.stop().await;
+            drop((room, sync_a, a, alice));
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let alice = AccountStore::open(&root, account).unwrap().restore_with_http(pass, http(&config)).await.expect("restore");
+            a = alice.client.clone().unwrap();
+            let room = a.get_room(&matrix_sdk::ruma::RoomId::parse(&id).unwrap());
+            eprintln!("LLSTOP {tag} (b) room in the restored store: {}", room.is_some());
+            if let Some(room) = &room {
+                eprintln!("LLSTOP {tag} (b) beacon_info in the restored store, no sync yet: {}", ll_has_info(room).await);
+                ll_stop_twice(&format!("{tag} (b) restart, no sync yet"), room).await;
+            }
+            sync_a = ll_sliding(&a).await;
+            let room = ll_room_known(&a, &id).await.expect("room after restart sync");
+
+
+            // (d) the share has been running with beacons for a few seconds; the app's own `LiveShare::stop` (what «Interrompi» calls)
+            let here = || Some(matrix_domain::Fix::new(1.0, 1.0, None).unwrap());
+            let share = start(&room, ShareDuration::Min15, true, clock, here).await.expect("start 5");
+            ll_until(|| ll_has_info(&room)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            eprintln!("LLSTOP {tag} (d) running share state {:?}", share.state());
+            eprintln!("LLSTOP {tag} (d) LiveShare::stop after 8 s: {:?}", share.stop().await);
+            eprintln!("LLSTOP {tag} (d) server:{}", ll_server_live(&config, &id, who).await);
+
+            // (e) stop twice in a row: start, stop (ok), start again and stop at once: the local copy still says «stopped»
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start 6");
+            ll_until(|| ll_has_info(&room)).await;
+            drop(share);
+            let _ = room.stop_live_location_share().await;
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start 7");
+            eprintln!("LLSTOP {tag} (e) second share stopped at once, local copy still the first (stopped) one: {:?}", room.stop_live_location_share().await.map(|_| ()));
+            drop(share);
+            // (f) the room raises the level for beacon_info after the start: the server refuses the stop
+            if !encrypted {
+                let bob_id = "@bob:matrix-desktop.test";
+                room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{id}/invite"), serde_json::json!({"user_id": bob_id})).await;
+                room_request(&config, "bob", reqwest::Method::POST, &format!("join/{id}"), serde_json::json!({})).await;
+                let bob = login(&config, "bob", 97).await.client.clone().unwrap();
+                let sync_bob = ll_sliding(&bob).await;
+                let room_bob = ll_room_known(&bob, &id).await.expect("room reaches bob");
+                start(&room_bob, ShareDuration::Min15, true, clock, || None).await.expect("bob start").stop().await.ok();
+                let share = start(&room_bob, ShareDuration::Min15, true, clock, || None).await.expect("bob start 2");
+                ll_until(|| ll_has_info(&room_bob)).await;
+                drop(share);
+                let mut levels = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{id}/state/m.room.power_levels"), serde_json::json!({})).await;
+                levels["events"]["org.matrix.msc3672.beacon_info"] = serde_json::json!(50);
+                levels["events"]["m.beacon_info"] = serde_json::json!(50);
+                room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{id}/state/m.room.power_levels"), levels).await;
+                ll_stop_twice("plain (f) level raised after start, bob stops", &room_bob).await;
+                sync_bob.stop().await;
+            }
+
+            // (c) a second device of the same account
+            let share = start(&room, ShareDuration::Min15, true, clock, || None).await.expect("start 4");
+            ll_until(|| ll_has_info(&room)).await;
+            drop(share);
+            let second = login(&config, "alice", 98 + n as u64).await;
+            let b = second.client.clone().unwrap();
+            let sync_c = ll_sliding(&b).await;
+            let room_b = ll_room_known(&b, &id).await.expect("room reaches device 2");
+            ll_stop_twice(&format!("{tag} (c) second device"), &room_b).await;
+            eprintln!("LLSTOP {tag} (c) server:{}", ll_server_live(&config, &id, who).await);
+            sync_c.stop().await;
+            sync_a.stop().await;
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }).await.expect("deadline 280 s"); });
+}
