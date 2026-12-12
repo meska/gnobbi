@@ -151,13 +151,11 @@ fn label(fix: &Fix, name: &str) -> String {
 }
 
 /// Apple Maps: `ll` centres the map, `q` is what puts the pin on it.
-#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn apple_maps_url(fix: &Fix, name: &str) -> String {
     format!("https://maps.apple.com/?ll={:.6},{:.6}&q={}", fix.lat, fix.lon, label(fix, name))
 }
 
 /// Android `geo:` intent: `0,0` plus `q=lat,lon(label)` is the form every maps app draws a pin for.
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 fn geo_uri(fix: &Fix, name: &str) -> String {
     format!("geo:0,0?q={:.6},{:.6}({})", fix.lat, fix.lon, label(fix, name))
 }

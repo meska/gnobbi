@@ -350,14 +350,44 @@ mod tests {
         assert_eq!(map_url(MapPlatform::Android, 1.5, -0.0000001), "geo:1.500000,0.000000?q=1.500000,0.000000");
     }
 
+    /// Child side: runs under the comma locale given by the parent and checks it is really active.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_comma_decimal_locale_still_gives_points() {
-        // SAFETY: only this test touches the environment, and no other thread reads the locale variables.
-        unsafe {
-            std::env::set_var("LC_ALL", "it_IT.UTF-8");
-            std::env::set_var("LANG", "it_IT.UTF-8");
+    fn locale_probe_comma_gives_points() {
+        if std::env::var("GNOBBI_LOCALE_PROBE").is_err() {
+            return;
         }
+        // SAFETY: setlocale in a child process whose only test thread is this one.
+        let point = unsafe {
+            assert!(!libc::setlocale(libc::LC_ALL, c"".as_ptr()).is_null(), "locale not usable");
+            *(*libc::localeconv()).decimal_point as u8
+        };
+        assert_eq!(point, b',', "the comma locale is not active");
         assert_eq!(map_url(MapPlatform::Apple, 1.5, 2.25), "https://maps.apple.com/?ll=1.500000,2.250000&q=1.500000,2.250000");
         assert_eq!(map_url(MapPlatform::Android, 1.5, 2.25), "geo:1.500000,2.250000?q=1.500000,2.250000");
+        println!("PROBE_OK");
+    }
+
+    /// The locale goes to a child process: changing LC_ALL here would leak into every other test of the binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_comma_decimal_locale_still_gives_points() {
+        for locale in ["it_IT.UTF-8", "de_DE.UTF-8"] {
+            let installed = std::process::Command::new("locale").arg("-a").output().unwrap();
+            let want = locale.replace("UTF-8", "utf8");
+            assert!(
+                String::from_utf8_lossy(&installed.stdout).lines().any(|l| l == want || l == locale),
+                "{locale} is not installed (see `locale -a`): the test cannot prove anything"
+            );
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["locale_probe_comma_gives_points", "--nocapture"])
+                .env_clear()
+                .env("LC_ALL", locale)
+                .env("GNOBBI_LOCALE_PROBE", "1")
+                .output()
+                .unwrap();
+            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && text.contains("PROBE_OK"), "{locale}: {text}");
+        }
     }
 }

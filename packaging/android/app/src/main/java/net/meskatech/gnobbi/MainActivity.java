@@ -283,7 +283,7 @@ public class MainActivity extends NativeActivity {
         });
     }
 
-    /** Called by the engine over JNI: a received location opens in the system maps app (the `geo:0,0?q=lat,lon(label)` URI built in place.rs). */
+    /** Called by the engine over JNI: a received location opens in the system maps app (the `geo:lat,lon?q=lat,lon` URI built by `map_url` in location.rs). */
     public boolean openMap(String geoUri) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)));
