@@ -391,7 +391,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let strip = if tray.compact() { crate::emoji_picker::compact_height() } else if tray.has_keyboard_height() { (height - reserved).max(0.) } else { height };
         // With the keyboard's inset in the layout the strip is nothing, but while the panel is held (the keyboard still rising) it is drawn
         // over the keyboard's place, outside the layout: the bar stays where it is and nothing flashes.
-        let draw = if keyboard > 0. && !tray.compact() { height } else { strip };
+        let draw = if keyboard > 0. && !tray.compact() && tray.over_keyboard() { height } else { strip };
         if height > 0. {
             if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); }
             phone_panel_view(ui, row_bottom, strip, draw, tray.shown().then(|| nid("composer-text")), tray.compact(), draft, &mut stickers, t);
@@ -1381,6 +1381,12 @@ mod tests {
     /// One frame as the app lays it out (the root ui cut to the safe area, which the keyboard's height is part of), the keyboard height
     /// `moving` or not. Returns the search field's rect when the panel is drawn, and the message field's y in the last pass.
     fn phone_step(bar: &Bar, draft: &mut String, kb: f32, moving: bool, events: Vec<eframe::egui::Event>) -> (Option<eframe::egui::Rect>, f32) {
+        let (field, y, _) = phone_paint(bar, draft, kb, moving, events);
+        (field, y)
+    }
+
+    /// `phone_step` plus how many shapes are painted below the message field inside the keyboard's place (under the layout's edge).
+    fn phone_paint(bar: &Bar, draft: &mut String, kb: f32, moving: bool, events: Vec<eframe::egui::Event>) -> (Option<eframe::egui::Rect>, f32, usize) {
         use eframe::egui;
         crate::mobile::set_keyboard(kb);
         crate::mobile::set_keyboard_moving(moving);
@@ -1398,7 +1404,9 @@ mod tests {
         let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| Some((format!("{:?}", n.role()), n.bounds()?))).collect();
         let field = nodes.iter().find(|(r, _)| r == "TextInput").map(|(_, b)| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
         let y = nodes.iter().find(|(r, _)| r == "MultilineTextInput").map(|(_, b)| ((b.y0 + b.y1) / 2.) as f32).expect("the message field");
-        (field, y)
+        let edge = 900. - if kb > 0. { kb } else { 34. };
+        let zone = out.shapes.iter().filter(|c| { let r = c.shape.visual_bounding_rect().intersect(c.clip_rect); r.is_positive() && r.height() < 800. && r.center().y > edge && r.center().y > y + 30. }).count();
+        (field, y, zone)
     }
 
     /// Panel open, a tap on «Search», the search keyboard (340) up. Returns the bar, its draft and the field's id.
@@ -1537,6 +1545,59 @@ mod tests {
         }
         let (field, now_y) = phone_step(&bar, &mut draft, 336., false, vec![]);
         assert!(field.is_none() && !tray(&bar).shown() && now_y == y, "stopped: panel gone, bar where it was");
+        crate::mobile::set_keyboard(0.);
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The emoji button is tapped on a phone with the keyboard at `kb`, then `frames` of (height, moving).
+    fn emoji_tap_then(bar: &Bar, draft: &mut String, kb: f32, frames: &[(f32, bool)]) {
+        use eframe::egui::{Event, Modifiers, PointerButton};
+        let pos = bar.center("composer-emoji-button");
+        let b = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for ev in [vec![Event::PointerMoved(pos)], vec![b(true)], vec![b(false)]] { phone_step(bar, draft, kb, false, ev); }
+        for &(k, m) in frames { phone_step(bar, draft, k, m, vec![]); }
+    }
+
+    #[test]
+    fn the_field_tapped_while_the_keyboard_goes_down_leaves_no_panel_behind_the_keyboard_and_the_next_emoji_tap_works() {
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        let bar = Bar::sized(436., 900., "");
+        let mut draft = String::new();
+        for _ in 0..6 { phone_step(&bar, &mut draft, 336., false, vec![]); }
+        emoji_tap_then(&bar, &mut draft, 336., &[(336., false), (0., true), (0., true), (336., true), (336., true), (336., false), (336., false)]);
+        assert!(!tray(&bar).open() && !tray(&bar).shown(), "keyboard up, no panel behind it");
+        emoji_tap_then(&bar, &mut draft, 336., &[]);
+        assert!(tray(&bar).open(), "the tap on Emoji opens the panel");
+        crate::mobile::set_keyboard(0.);
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn a_settled_hardware_keyboard_bar_paints_nothing_below_the_layout() {
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        let bar = Bar::sized(436., 900., "");
+        let mut draft = String::new();
+        for _ in 0..6 { phone_step(&bar, &mut draft, 336., false, vec![]); }
+        emoji_tap_then(&bar, &mut draft, 336., &[(55., true), (55., true), (55., false)]);
+        let (field, _, zone) = phone_paint(&bar, &mut draft, 55., false, vec![]);
+        assert!(tray(&bar).open() && field.is_some(), "the panel is open");
+        assert_eq!(zone, 0, "nothing under the layout's edge: the panel is all inside the layout");
+        crate::mobile::set_keyboard(0.);
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn the_search_keyboard_never_has_the_panel_drawn_under_the_layout() {
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        let (bar, mut draft, _) = searching();
+        for moving in [true, false] {
+            let (field, _, zone) = phone_paint(&bar, &mut draft, 340., moving, vec![]);
+            assert!(field.is_some() && tray(&bar).compact(), "compact search panel");
+            assert_eq!(zone, 0, "moving {moving}: the compact panel stays in the layout");
+        }
         crate::mobile::set_keyboard(0.);
         crate::mobile::FORCE_TOUCH.set(false);
     }

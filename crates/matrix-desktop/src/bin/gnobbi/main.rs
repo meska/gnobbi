@@ -803,7 +803,7 @@ impl eframe::App for App {
         // A keyboard left open across a rotation stays in the old orientation: close it (and forget its height).
         if self.insets.apply(raw, ctx.pixels_per_point()) && mobile::touch() {
             ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });
-            mobile::set_keyboard(0.);
+            mobile::set_keyboard(0.); mobile::set_keyboard_moving(false);
         }
         // Read by the vendored egui-winit: a tap on a focused field asks the system to show the keyboard only when it is not up.
         #[cfg(target_os = "android")]
