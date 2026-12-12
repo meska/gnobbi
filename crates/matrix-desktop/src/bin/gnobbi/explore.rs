@@ -559,6 +559,148 @@ mod tests {
         }
     }
 
+    /// One headless frame of `controls` at `points` wide, `ppp` pixels per point, with `events`; gives the used rects, the
+    /// accessible names announced on a click, and whether the star was used.
+    fn frame(ctx: &egui::Context, e: &mut Explore, points: f32, ppp: f32, events: Vec<egui::Event>) -> (Vec<egui::Rect>, Vec<String>, bool) {
+        let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.))), events, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        let (mut rects, mut used) = (vec![], false);
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+            ui.set_width(f32::min(460., points - 32.));
+            let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(f32::min(460., points - 32.), 400.));
+            used = controls(ui, e, &matrix_desktop::DARK);
+            crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+        });
+        out.textures_delta.clear();
+        let names = out.platform_output.events.iter().filter_map(|ev| match ev { egui::output::OutputEvent::Clicked(i) => i.label.clone(), _ => None }).collect();
+        (rects, names, used)
+    }
+
+    /// A real tap on the star: move, press, release in separate frames.
+    fn tap_star(ctx: &egui::Context, e: &mut Explore, store: &mut SavedServers) -> (bool, Vec<String>) {
+        let (rects, ..) = frame(ctx, e, 436., 1., vec![]);
+        let star = rects[rects.len() - 3]; // combo, [field], star, Rooms, Spaces
+        let pos = star.center();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(ctx, e, 436., 1., vec![egui::Event::PointerMoved(pos)]);
+        frame(ctx, e, 436., 1., vec![button(true)]);
+        let (_, names, used) = frame(ctx, e, 436., 1., vec![button(false)]);
+        (used && e.toggle_favorite(store), names)
+    }
+
+    #[test]
+    fn a_tap_on_the_star_adds_the_server_to_the_menu_and_a_second_tap_removes_it() {
+        crate::mobile::FORCE_TOUCH.set(false);
+        let ctx = crate::icons::test_context();
+        let mut e = typed(Some(1), "x.org");
+        let mut store = SavedServers::default();
+        let menu = |e: &Explore| directory_servers::choices(&e.home, &[], &e.saved);
+        assert!(!menu(&e).iter().any(|s| s == "x.org"));
+        let (changed, names) = tap_star(&ctx, &mut e, &mut store);
+        assert!(changed, "the first tap saves");
+        assert_eq!(names, [i18n::t("Add to favourites")], "the name of the button before the tap");
+        assert_eq!(store.for_account(1), ["x.org"]);
+        assert!(menu(&e).iter().any(|s| s == "x.org"), "listed in the server menu: {:?}", menu(&e));
+        assert_eq!((e.pick, e.shown()), (Pick::Saved(0), "x.org"));
+        // the next frame announces the opposite state
+        let (changed, names) = tap_star(&ctx, &mut e, &mut store);
+        assert!(changed, "the second tap removes");
+        assert_eq!(names, [i18n::t("Remove from favourites")], "the name of the button in the saved state");
+        assert!(store.for_account(1).is_empty());
+        assert!(!menu(&e).iter().any(|s| s == "x.org"), "gone from the menu");
+        assert_eq!((e.pick, e.other.as_str()), (Pick::Other, "x.org"), "the name goes back to the field");
+    }
+
+    #[test]
+    fn a_tap_on_a_disabled_star_does_nothing() {
+        let ctx = crate::icons::test_context();
+        for (account, pick, other) in [(Some(1), Pick::Other, ""), (Some(1), Pick::Other, "http://x.org"), (Some(1), Pick::Other, "A.org"), (Some(1), Pick::Own, ""), (None, Pick::Other, "x.org")] {
+            let mut e = Explore::new("a.org", account);
+            (e.pick, e.other) = (pick, other.into());
+            let mut store = SavedServers::default();
+            let (rects, ..) = frame(&ctx, &mut e, 436., 1., vec![]);
+            assert_eq!(e.favorite(), Favorite::Off, "{account:?} {pick:?} {other:?}");
+            assert_eq!(rects.len(), if pick == Pick::Other { 4 } else { 3 }, "disabled star is not a click target: {rects:?}");
+            // a tap exactly where the star is
+            let star = egui::Rect::from_center_size(rects[rects.len() - 3].right_center() + egui::vec2(20., 0.), Vec2::splat(10.));
+            let pos = star.center();
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for ev in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
+                let (_, names, used) = frame(&ctx, &mut e, 436., 1., ev);
+                assert!(!used && names.is_empty(), "{other:?}: {names:?}");
+            }
+            assert!(!e.toggle_favorite(&mut store) && store.for_account(1).is_empty());
+        }
+    }
+
+    #[test]
+    fn typed_forms_of_one_server_are_one_favorite() {
+        for same in ["x.org", "X.ORG", "  x.org  ", "https://x.org", "HTTPS://X.Org/", " https://x.org/ "] {
+            let mut store = SavedServers::default();
+            assert!(typed(Some(1), "x.org").toggle_favorite(&mut store));
+            let mut e = typed(Some(1), same);
+            e.saved = store.for_account(1).to_vec();
+            assert_eq!(e.favorite(), Favorite::Remove, "{same:?} is already a favorite");
+            assert_eq!(store.for_account(1), ["x.org"], "{same:?}: no duplicate");
+            assert!(e.toggle_favorite(&mut store) && store.for_account(1).is_empty(), "{same:?}");
+        }
+        // a port is part of the name, a plain http scheme, a path, credentials and a bad port are not servers
+        let mut store = SavedServers::default();
+        assert!(typed(Some(1), "x.org:8448").toggle_favorite(&mut store));
+        assert_eq!(store.for_account(1), ["x.org:8448"]);
+        for bad in ["", "   ", "http://x.org", "ftp://x.org", "x.org/path", "u@x.org", "x.org:0", "x.org:99999", "x org", "[::1]"] {
+            assert_eq!(typed(Some(1), bad).favorite(), Favorite::Off, "{bad:?}");
+            assert!(!typed(Some(1), bad).toggle_favorite(&mut store), "{bad:?}");
+        }
+        assert_eq!(store.for_account(1), ["x.org:8448"]);
+    }
+
+    #[test]
+    fn favorites_survive_a_restart_per_account() {
+        let root = std::env::temp_dir().join(format!("gnobbi-explore-fav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = matrix_desktop::AppDirs { config: root.join("cfg"), data: root.join("d"), cache: root.join("c") };
+        let mut store = SavedServers::load(&dirs);
+        assert!(typed(Some(1), " HTTPS://X.org/ ").toggle_favorite(&mut store));
+        assert!(typed(Some(1), "y.org").toggle_favorite(&mut store));
+        assert!(typed(Some(2), "z.org").toggle_favorite(&mut store));
+        store.save(&dirs).unwrap();
+        // restart: a new dialog loads the file, like `show` does when it opens
+        let mut again = Explore::new("a.org", Some(1));
+        again.saved = SavedServers::load(&dirs).for_account(1).to_vec();
+        assert_eq!(again.extras(), ["x.org", "y.org"]);
+        again.pick = Pick::Other;
+        again.other = "X.ORG".into();
+        assert_eq!(again.favorite(), Favorite::Remove, "the star shows the saved state after a restart");
+        let mut loaded = SavedServers::load(&dirs);
+        assert!(again.toggle_favorite(&mut loaded));
+        loaded.save(&dirs).unwrap();
+        assert_eq!(SavedServers::load(&dirs).for_account(1), ["y.org"], "the removal persists too");
+        assert_eq!(SavedServers::load(&dirs).for_account(2), ["z.org"], "another account is untouched");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_star_does_not_overlap_rooms_and_spaces_at_436_with_text_at_150_percent() {
+        // 436 UI points at zoom 1.5 = a 654 px window: the same points, bigger text
+        for (pick, other) in [(Pick::Other, "x.org"), (Pick::Other, "a-rather-long-homeserver.example.org"), (Pick::Saved(0), "")] {
+            for (points, ppp) in [(436., 1.5), (436., 1.), (290., 1.5)] {
+                let ctx = crate::icons::test_context();
+                let mut e = typed(Some(1), other);
+                e.saved = vec!["x.org".into()];
+                e.pick = pick;
+                let (rects, ..) = frame(&ctx, &mut e, points, ppp, vec![]); // frame() fails on any overlap or a widget outside the dialog
+                let n = rects.len();
+                let (star, rooms, spaces) = (rects[n - 3], rects[n - 2], rects[n - 1]);
+                assert!(!star.intersects(rooms) && !star.intersects(spaces) && !rooms.intersects(spaces), "{points}@{ppp}: {star:?} {rooms:?} {spaces:?}");
+                assert_eq!(rooms.top(), spaces.top(), "{points}@{ppp}: Rooms and Spaces on one row");
+                assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button(), "{points}@{ppp}: {star:?}");
+            }
+        }
+    }
+
     #[test]
     fn opens_on_the_home_server_never_on_other() {
         let e = Explore::new("gnobbi.chat", None);

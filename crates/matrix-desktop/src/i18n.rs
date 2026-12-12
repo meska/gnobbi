@@ -497,6 +497,19 @@ mod tests {
     }
 
     #[test]
+    fn the_favorite_star_labels_are_translated_in_every_catalog() {
+        for l in LANGUAGES.iter().filter(|l| l.code != "en") {
+            let (c, _) = parse(l.source, l.plural_forms);
+            let rows = c.get("").unwrap_or_else(|| panic!("{}: no catalog", l.code));
+            let (add, remove) = (rows.get("Add to favourites"), rows.get("Remove from favourites"));
+            for (key, got) in [("Add to favourites", add), ("Remove from favourites", remove)] {
+                assert!(got.is_some_and(|v| !v.trim().is_empty() && v != key), "{}: «{key}» is missing or untranslated", l.code);
+            }
+            assert_ne!(add, remove, "{}: both states carry the same name", l.code);
+        }
+    }
+
+    #[test]
     fn catalogs_are_well_formed() {
         for l in &LANGUAGES {
             let (_, errors) = parse(l.source, l.plural_forms);
