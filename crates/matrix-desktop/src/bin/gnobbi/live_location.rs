@@ -86,10 +86,12 @@ pub fn now_ms() -> u64 {
 pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &DesignTokens) -> bool {
     let now = now_ms();
     let mut stopped = false;
-    if let Some((state, end)) = sh.bar(now) {
-        stopped |= banner(ui, &Banner { state, until: &matrix_desktop::time_fmt::clock_time(end), stopping: sh.stopping }, t);
-    }
     let rows: Vec<_> = sh.rows(now).collect();
+    if let Some((state, end)) = sh.bar(now) {
+        // The bar says it all for the own share: the time of the last position goes in its second line, not in a line under the map.
+        let updated = rows.iter().find(|(_, s, own)| *own && *s != State::Ended).and_then(|(r, _, _)| r.last.as_ref()).map_or(String::new(), |(_, at)| matrix_desktop::time_fmt::clock_time(*at));
+        stopped |= banner(ui, &Banner { state, until: &matrix_desktop::time_fmt::clock_time(end), updated: &updated, stopping: sh.stopping }, t);
+    }
     if rows.is_empty() {
         return stopped;
     }
@@ -99,7 +101,7 @@ pub fn room(ui: &mut egui::Ui, sh: &Shares, open: &mut Option<SafeWebUrl>, t: &D
         ui.spacing_mut().item_spacing.y = 8.;
         for (r, state, own) in rows {
             let (fix, updated) = r.last.as_ref().map_or((None, String::new()), |(f, at)| (Some(*f), matrix_desktop::time_fmt::clock_time(*at)));
-            let live = Live { state, fix, updated: &updated };
+            let live = Live { state, fix, updated: &updated, line: !own || state == State::Ended };
             // The bubble is as wide as the map allows and sits in the middle of the panel, the name above it on the same edge.
             let (inner, panel) = (ui.available_width(), ui.available_size());
             ui.vertical_centered(|ui| {
@@ -184,6 +186,8 @@ pub struct Banner<'a> {
     pub state: State,
     /// When the share ends, as the timeline writes a time; empty leaves the line out.
     pub until: &'a str,
+    /// Time of the last position, as the timeline writes a time; empty leaves it out.
+    pub updated: &'a str,
     /// «Stop» was pressed and the answer is awaited: the button is off.
     pub stopping: bool,
 }
@@ -195,6 +199,8 @@ pub struct Live<'a> {
     pub fix: Option<Fix>,
     /// Time of the last position, as the timeline writes a time; empty leaves it out.
     pub updated: &'a str,
+    /// The state line under the map; the own share in the room has none (the bar says it).
+    pub line: bool,
 }
 
 /// The three durations, one row, the chosen one filled.
@@ -284,11 +290,15 @@ pub fn banner(ui: &mut egui::Ui, b: &Banner, t: &DesignTokens) -> bool {
     }
     let mut stopped = false;
     let (m, high, rtl) = (crate::metrics::get(), crate::metrics::button(), crate::dir::rtl());
-    let second = match b.state {
+    let mut second = match b.state {
         State::Paused => i18n::t("Paused").to_owned(),
         _ if !b.until.is_empty() => i18n::t("Until {time}").replace("{time}", b.until),
         _ => String::new(),
     };
+    if !b.updated.is_empty() {
+        let updated = i18n::t("Updated {time}").replace("{time}", b.updated);
+        second = if second.is_empty() { updated } else { format!("{second} · {updated}") };
+    }
     // Laid out before the panel: with large text the title takes a second line and the bar grows with it.
     let word = egui::WidgetText::from(i18n::t("Stop")).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button).size().x;
     let wide = word + 2. * ui.spacing().button_padding.x + 8.;
@@ -366,7 +376,9 @@ pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut O
             false
         }
     };
-    ui.scope(|ui| status(ui, live, side, t));
+    if live.line {
+        ui.scope(|ui| status(ui, live, side, t));
+    }
     if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
         *open = Some(url);
     }
@@ -379,12 +391,12 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     let Some(state) = view.strip_prefix("live-location") else { return };
     let fix = Fix::new(45.4642, 9.19, Some(12.));
-    let live = |state, fix, updated| Live { state, fix, updated };
+    let live = |state, fix, updated| Live { state, fix, updated, line: true };
     // The bar, then (outgoing, time, share).
     let (bar, bubbles) = match state {
-        "-paused" => (Some(Banner { state: State::Paused, until: "18:30", stopping: false }), vec![(true, "17:31", live(State::Paused, fix, "17:58")), (false, "17:40", live(State::Paused, fix, "17:52"))]),
-        "-ended" => (Some(Banner { state: State::Active, until: "", stopping: true }), vec![(false, "16:02", live(State::Ended, None, "")), (true, "16:10", live(State::Ended, fix, "16:25")), (true, "17:31", live(State::Active, fix, "18:04")), (false, "17:40", live(State::Active, None, ""))]),
-        _ => (Some(Banner { state: State::Active, until: "18:30", stopping: false }), vec![(false, "17:40", live(State::Active, fix, "18:03")), (true, "17:31", live(State::Active, fix, "18:04"))]),
+        "-paused" => (Some(Banner { state: State::Paused, until: "18:30", updated: "17:58", stopping: false }), vec![(true, "17:31", live(State::Paused, fix, "17:58")), (false, "17:40", live(State::Paused, fix, "17:52"))]),
+        "-ended" => (Some(Banner { state: State::Active, until: "", updated: "", stopping: true }), vec![(false, "16:02", live(State::Ended, None, "")), (true, "16:10", live(State::Ended, fix, "16:25")), (true, "17:31", live(State::Active, fix, "18:04")), (false, "17:40", live(State::Active, None, ""))]),
+        _ => (Some(Banner { state: State::Active, until: "18:30", updated: "18:04", stopping: false }), vec![(false, "17:40", live(State::Active, fix, "18:03")), (true, "17:31", live(State::Active, fix, "18:04"))]),
     };
     let (all, safe) = (ctx.viewport_rect(), ctx.content_rect());
     egui::Area::new(egui::Id::unique("live-location-demo")).order(egui::Order::Middle).fixed_pos(all.min).show(ctx, |ui| {
@@ -408,7 +420,8 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
                         ui.set_max_width((ui.available_width() - 24.).min(300.));
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 5.;
-                            bubble(ui, &format!("$live-demo-{i}"), share, ui.available_width(), &mut open, t);
+                            let share = Live { line: !*outgoing || share.state == State::Ended, ..*share };
+                            bubble(ui, &format!("$live-demo-{i}"), &share, ui.available_width(), &mut open, t);
                             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(RichText::new(*time).size(11.).color(rgb(t.secondary))).selectable(false)));
                         });
                     });
@@ -477,7 +490,7 @@ mod tests {
                 let what = format!("touch {touch} {state:?} stopping {stopping}");
                 let live = state != State::Ended && !stopping;
                 let row = (0..44).map(|i| pos2(5. + 10. * i as f32, 28.));
-                let bar = taps(row, |ui| banner(ui, &Banner { state, until: "18:30", stopping }, &matrix_desktop::DARK).then_some(()));
+                let bar = taps(row, |ui| banner(ui, &Banner { state, until: "18:30", updated: "", stopping }, &matrix_desktop::DARK).then_some(()));
                 assert_eq!(!bar.is_empty(), live, "bar, {what}");
             }
         }
@@ -566,11 +579,15 @@ mod tests {
 
     /// The room with the user's own share and another's running (made-up points): the labels (texts for labels) and bounds of the buttons and texts, from AccessKit.
     fn buttons(width: f32) -> Vec<(String, Rect)> {
+        room_labels(width, true)
+    }
+
+    fn room_labels(width: f32, with_other: bool) -> Vec<(String, Rect)> {
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         ctx.enable_accesskit();
         let mut sh = Shares::new();
-        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000), share("@b:x", ShareState::Active, now_ms() + 3_600_000)]);
+        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000), share("@b:x", ShareState::Active, now_ms() + 3_600_000)].into_iter().take(if with_other { 2 } else { 1 }).collect());
         let mut found = Vec::new();
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.))), ..Default::default() };
@@ -598,6 +615,21 @@ mod tests {
             let name = found.iter().find(|(l, _)| l == "@b:x").map(|(_, r)| *r).expect("the name");
             let below = maps.iter().filter(|m| m.top() >= name.top()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("its map");
             assert!((name.left() - below.left()).abs() <= 1., "width {width}: name {name:?} map {below:?}");
+        }
+    }
+
+    #[test]
+    fn the_own_share_has_one_stop_and_one_status_line_with_both_times() {
+        for width in [436., 1280., 291.] {
+            let found = room_labels(width, false);
+            let stops = found.iter().filter(|(l, _)| l == i18n::t("Stop sharing live location")).count();
+            assert_eq!(stops, 1, "width {width}: {found:?}");
+            // The «Live» line under the map is gone: the one line left is the bar's, with «Until» and «Updated».
+            let lines: Vec<_> = found.iter().filter(|(l, _)| l.starts_with(i18n::t("Live"))).collect();
+            assert_eq!(lines.len(), 1, "width {width}: {found:?}");
+            let (line, _) = lines[0];
+            assert!(line.starts_with(i18n::t("Live location")) && line.contains(&i18n::t("Until {time}").replace("{time}", "")) && line.contains(&i18n::t("Updated {time}").replace("{time}", "")), "width {width}: {line}");
+            assert_eq!(found.iter().filter(|(l, _)| l.contains(&i18n::t("Updated {time}").replace("{time}", ""))).count(), 1, "width {width}: {found:?}");
         }
     }
 
