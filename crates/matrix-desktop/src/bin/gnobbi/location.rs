@@ -254,6 +254,32 @@ pub fn demo(ctx: &egui::Context, t: &matrix_desktop::DesignTokens) {
     }
 }
 
+/// Where a point is opened: the maps app of the platform.
+#[expect(dead_code, reason = "not wired to a caller yet")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapPlatform {
+    Apple,
+    Android,
+    Desktop,
+}
+
+/// Six decimals with a point whatever the locale (Rust's `format!` never localises), and never a «-0.000000».
+fn degrees(v: f64) -> String {
+    let s = format!("{v:.6}");
+    if s.starts_with('-') && s[1..].bytes().all(|b| b == b'0' || b == b'.') { s[1..].to_owned() } else { s }
+}
+
+/// The link that opens the point in the maps app of `platform`.
+#[expect(dead_code, reason = "not wired to a caller yet")]
+pub fn map_url(platform: MapPlatform, lat: f64, lon: f64) -> String {
+    let (lat, lon) = (degrees(lat), degrees(lon));
+    match platform {
+        MapPlatform::Apple => format!("https://maps.apple.com/?ll={lat},{lon}&q={lat},{lon}"),
+        MapPlatform::Android => format!("geo:{lat},{lon}?q={lat},{lon}"),
+        MapPlatform::Desktop => format!("https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +317,49 @@ mod tests {
     fn accuracy_is_rounded_up_to_whole_metres() {
         assert_eq!(accuracy_label(4.2), "±5 m");
         assert_eq!(accuracy_label(0.), "±0 m");
+    }
+
+    #[test]
+    fn apple_maps_link() {
+        assert_eq!(map_url(MapPlatform::Apple, 12.345678, 98.765432), "https://maps.apple.com/?ll=12.345678,98.765432&q=12.345678,98.765432");
+    }
+
+    #[test]
+    fn android_geo_link() {
+        assert_eq!(map_url(MapPlatform::Android, 12.345678, 98.765432), "geo:12.345678,98.765432?q=12.345678,98.765432");
+    }
+
+    #[test]
+    fn desktop_keeps_the_openstreetmap_link() {
+        assert_eq!(
+            map_url(MapPlatform::Desktop, 12.345678, 98.765432),
+            "https://www.openstreetmap.org/?mlat=12.345678&mlon=98.765432#map=16/12.345678/98.765432"
+        );
+    }
+
+    #[test]
+    fn negative_coordinates() {
+        assert_eq!(map_url(MapPlatform::Apple, -23.456789, -45.678912), "https://maps.apple.com/?ll=-23.456789,-45.678912&q=-23.456789,-45.678912");
+        assert_eq!(map_url(MapPlatform::Android, -23.456789, -45.678912), "geo:-23.456789,-45.678912?q=-23.456789,-45.678912");
+        assert_eq!(
+            map_url(MapPlatform::Desktop, -23.456789, -45.678912),
+            "https://www.openstreetmap.org/?mlat=-23.456789&mlon=-45.678912#map=16/-23.456789/-45.678912"
+        );
+    }
+
+    #[test]
+    fn at_least_six_decimals_and_no_negative_zero() {
+        assert_eq!(map_url(MapPlatform::Android, 1.5, -0.0000001), "geo:1.500000,0.000000?q=1.500000,0.000000");
+    }
+
+    #[test]
+    fn a_comma_decimal_locale_still_gives_points() {
+        // SAFETY: only this test touches the environment, and no other thread reads the locale variables.
+        unsafe {
+            std::env::set_var("LC_ALL", "it_IT.UTF-8");
+            std::env::set_var("LANG", "it_IT.UTF-8");
+        }
+        assert_eq!(map_url(MapPlatform::Apple, 1.5, 2.25), "https://maps.apple.com/?ll=1.500000,2.250000&q=1.500000,2.250000");
+        assert_eq!(map_url(MapPlatform::Android, 1.5, 2.25), "geo:1.500000,2.250000?q=1.500000,2.250000");
     }
 }
