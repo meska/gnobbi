@@ -277,7 +277,7 @@ fn disposable_location_not_confirmed_is_withdrawn_and_never_arrives() {
     runtime().block_on(async {
         // The network is gone: after the wait the user is told «not sent» ...
         relay.go_offline();
-        assert!(commands.send(OperationCommand::SendLocation { scope: scope.clone(), fix }).await.is_ok());
+        assert!(commands.send(OperationCommand::SendLocation { scope: scope.clone(), fix, moved: false }).await.is_ok());
         let result = tokio::time::timeout(Duration::from_secs(30), results.recv()).await.expect("answer").expect("route open");
         assert!(matches!(result, OperationResult::LocationSent { result: Err(OperationError::Transport), .. }));
         // ... and when the network is back the position must not leave afterwards.
@@ -285,7 +285,7 @@ fn disposable_location_not_confirmed_is_withdrawn_and_never_arrives() {
         tokio::time::sleep(Duration::from_secs(15)).await;
         assert_eq!(room_locations(&config, &room).await, Vec::<String>::new());
         // The same send with the network present arrives, once.
-        assert!(commands.send(OperationCommand::SendLocation { scope, fix }).await.is_ok());
+        assert!(commands.send(OperationCommand::SendLocation { scope, fix, moved: false }).await.is_ok());
         let result = tokio::time::timeout(Duration::from_secs(30), results.recv()).await.expect("answer").expect("route open");
         assert!(matches!(result, OperationResult::LocationSent { result: Ok(()), .. }));
         assert_eq!(room_locations(&config, &room).await, [fix.body()]);

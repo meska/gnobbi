@@ -17,7 +17,7 @@ const MAX_IN_FLIGHT: usize = 2;
 const MAX_TILE_BYTES: usize = 256 * 1024;
 /// Decoded tiles kept (256x256x4 = 256 KB each); the least recently used one goes when it is full.
 const MAX_TILES: usize = 96;
-const MAX_ZOOM: u8 = 19;
+pub const MAX_ZOOM: u8 = 19;
 /// A failed tile is not asked again before this.
 const RETRY: Duration = Duration::from_secs(60);
 const BASE: &str = "https://tile.openstreetmap.org";
@@ -250,27 +250,6 @@ pub fn hold_downloads(on: bool) {
 pub fn put(ctx: &egui::Context, key: Key) {
     let texture = ctx.load_texture("test-tile", egui::ColorImage::filled([256, 256], egui::Color32::GRAY), egui::TextureOptions::LINEAR);
     state(|s| drop(s.tiles.insert(key, Slot::Ready(texture, 0))));
-}
-
-/// walkers' view of the same store, for the send dialog (desktop only).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub struct Shared(pub egui::Context);
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-impl walkers::Tiles for Shared {
-    fn at(&mut self, id: walkers::TileId) -> Option<walkers::TilePiece> {
-        let texture = get(&self.0, (id.zoom, id.x, id.y))?;
-        Some(walkers::TilePiece::new(walkers::Tile::Raster(texture), egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.))))
-    }
-
-    fn attribution(&self) -> walkers::sources::Attribution {
-        use walkers::sources::TileUrls;
-        walkers::sources::OpenStreetMap.attribution()
-    }
-
-    fn tile_size(&self) -> u32 {
-        256
-    }
 }
 
 #[cfg(test)]

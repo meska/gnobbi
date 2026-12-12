@@ -48,6 +48,7 @@ mod link_route;
 mod list;
 mod loading;
 mod location;
+mod map_pick;
 mod members;
 mod report;
 mod upgrade;
@@ -64,6 +65,7 @@ mod newchat;
 mod place;
 mod live_location;
 mod tiles;
+mod map_view;
 mod poll;
 mod poll_votes;
 mod rail;
@@ -1079,6 +1081,8 @@ impl eframe::App for App {
         live_location::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         location::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        map_pick::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         verify::demo(&ctx, &t);
         #[cfg(debug_assertions)]

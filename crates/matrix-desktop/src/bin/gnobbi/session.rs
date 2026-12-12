@@ -1086,11 +1086,11 @@ impl Session {
     }
 
     /// The preview's «Send»: the position goes to the open room.
-    pub fn send_location(&mut self, fix: matrix_domain::Fix) {
+    pub fn send_location(&mut self, fix: matrix_domain::Fix, moved: bool) {
         if let Some(scope) = self.draft_scope.clone() {
             self.location_pending = true;
             self.room_error = None;
-            self.op_queue.push(OperationCommand::SendLocation { scope, fix });
+            self.op_queue.push(OperationCommand::SendLocation { scope, fix, moved });
         }
     }
 

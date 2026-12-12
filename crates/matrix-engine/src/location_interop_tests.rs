@@ -66,7 +66,7 @@ fn disposable_location_interop_send_and_receive_plain_and_encrypted() {
             for fix in &sent {
                 let mut done = Err(crate::operations::OperationError::Unavailable);
                 for _ in 0..20 {
-                    done = crate::location::send(&alice, &timelines, AccountId::new(81), &scope, fix).await;
+                    done = crate::location::send(&alice, &timelines, AccountId::new(81), &scope, fix, false).await;
                     if done.is_ok() { break; }
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }

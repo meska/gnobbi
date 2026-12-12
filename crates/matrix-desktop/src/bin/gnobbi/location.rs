@@ -1,6 +1,6 @@
 //! «Location» of the phone's attach sheet: ONE reading of the position (CoreLocation on iOS, the system `LocationManager`
-//! on Android), then a confirmation window with the point and «Send». Nothing is sent without the tap. Desktop opens the
-//! map dialog instead (`map`), starting from the system's position when it gives one. The URI, the body and the
+//! on Android), then a confirmation window with the point and «Send»; a tap on its map opens the full-screen map (`map`) to
+//! choose another point. Nothing is sent without the tap. Desktop opens the map dialog at once, starting from the system's position when it gives one. The URI, the body and the
 //! validation are `matrix_domain::Fix`.
 use crate::session::Session;
 use eframe::egui;
@@ -68,7 +68,7 @@ pub fn seed(ctx: &egui::Context, outcome: Outcome) {
     if *state == State::Idle {
         *state = State::Done(outcome);
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        map::open();
+        map::open(None, false);
     }
     let _ = ctx;
 }
@@ -84,7 +84,7 @@ pub fn start(ctx: &egui::Context) {
     *lock(&CTX) = Some(ctx.clone());
     *lock(&STATE) = State::Reading;
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    map::open();
+    map::open(None, false);
     platform::request();
 }
 
@@ -102,7 +102,6 @@ pub fn take_live() -> Option<Fix> {
     lock(&LIVE_FIX).take()
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod map;
 
 #[cfg(target_os = "ios")]
@@ -179,12 +178,19 @@ fn accuracy_label(metres: f64) -> String {
     i18n::t("±{n} m").replace("{n}", &format!("{}", metres.ceil()))
 }
 
+/// A tap on the panel's map: the full-screen map opens on the same point.
+static EXPAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The point on the map, always loaded: the position is the user's own and was just asked for. Offline the neutral background stays.
 fn point(ui: &mut egui::Ui, fix: &Fix, t: &matrix_desktop::DesignTokens) {
     let side = ui.available_width().min(crate::dir::fit(ui, 320.));
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::click());
     let label = format!("{}, {}", i18n::t("Location"), fix.body());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+    let resp = crate::metrics::clickable(resp);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    if resp.clicked() {
+        EXPAND.store(true, std::sync::atomic::Ordering::Release);
+    }
     crate::place::map(ui, rect, fix, t);
     if let Some(url) = crate::tiles::credit(ui, 11.) {
         drop(matrix_desktop::open_url(&url));
@@ -196,7 +202,6 @@ static SPAN: Mutex<crate::live_location::Span> = Mutex::new(crate::live_location
 
 /// The window: spinner while reading, then the point with «Send», or the one line that says what went wrong.
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if map::active() {
         return map::show(ctx, s, t);
     }
@@ -206,12 +211,17 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
     }
     let press = window(ctx, state, s.live.offer(crate::live_location::now_ms()), t);
     match (press, state) {
-        (Some(crate::live_location::Press::Send), State::Done(Outcome::Fix(fix))) => s.send_location(fix),
+        (Some(crate::live_location::Press::Send), State::Done(Outcome::Fix(fix))) => s.send_location(fix, false),
         (Some(crate::live_location::Press::Live(span)), State::Done(Outcome::Fix(fix))) => s.start_live(span, fix),
         _ => {}
     }
     if press.is_some() {
         *lock(&STATE) = State::Idle;
+    }
+    if EXPAND.swap(false, std::sync::atomic::Ordering::AcqRel)
+        && let State::Done(Outcome::Fix(fix)) = state
+    {
+        map::open(Some(fix), true);
     }
     None
 }

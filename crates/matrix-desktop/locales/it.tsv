@@ -913,6 +913,13 @@ message	Unpin	Sgancia
 	Document	Documento
 	Live location not started	Posizione in tempo reale non avviata
 	Live location not stopped: {cause}	Posizione in tempo reale non interrotta: {cause}
+
+# map pick
+	Send this location	Invia questa posizione
+	Current location	Posizione attuale
+	Zoom {n}	Zoom {n}
+	{n} m	{n} m
+	{n} km	{n} km
 	Send ({n})	Invia ({n})
 	{a} is typing…	{a} sta scrivendo…
 	{a} and {b} are typing…	{a} e {b} stanno scrivendo…

@@ -1135,8 +1135,8 @@ impl RoomListWorker {
                                     }
                                     continue;
                                 }
-                                OperationCommand::SendLocation { scope, fix } => {
-                                    let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix).await;
+                                OperationCommand::SendLocation { scope, fix, moved } => {
+                                    let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix, moved).await;
                                     OperationResult::LocationSent { scope, result }
                                 }
                                 OperationCommand::PackPreview { room } => {

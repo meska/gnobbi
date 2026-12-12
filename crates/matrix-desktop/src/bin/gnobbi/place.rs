@@ -18,6 +18,10 @@ pub fn set_auto(on: bool) {
     AUTO.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub fn auto() -> bool {
+    AUTO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether a bubble's map is loaded: the preference, the debug hook, or a tap on this bubble.
 fn map_shown(auto: bool, hook: bool, tapped: bool) -> bool {
     auto || hook || tapped
@@ -44,7 +48,7 @@ pub(crate) fn world_px(fix: &Fix) -> (f64, f64) {
     (x, y)
 }
 
-fn marker(painter: &egui::Painter, at: egui::Pos2, t: &DesignTokens) {
+pub(crate) fn marker(painter: &egui::Painter, at: egui::Pos2, t: &DesignTokens) {
     painter.circle_filled(at, 9., crate::list::rgb(t.accent));
     painter.circle_stroke(at, 9., egui::Stroke::new(2., crate::list::rgb(t.on_accent)));
 }
