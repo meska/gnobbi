@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn a_jpeg_becomes_the_space_avatar_and_other_files_do_not() {
         let dir = std::env::temp_dir();
-        let (jpg, txt) = (dir.join("gnobbi-space-avatar-test.jpg"), dir.join("gnobbi-space-avatar-test.txt"));
+        let (jpg, txt) = (dir.join(format!("gnobbi-space-avatar-test-{}.jpg", std::process::id())), dir.join(format!("gnobbi-space-avatar-test-{}.txt", std::process::id())));
         image::RgbImage::from_pixel(200, 100, image::Rgb([200, 100, 50])).save_with_format(&jpg, image::ImageFormat::Jpeg).unwrap();
         std::fs::write(&txt, "ciao").unwrap();
         let ctx = crate::icons::test_context();

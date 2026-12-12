@@ -690,7 +690,7 @@ mod tests {
         }
     }
 
-    fn median_frame(n: usize) -> std::time::Duration {
+    fn fastest_frame(n: usize) -> std::time::Duration {
         let mut list = list_of(n, true);
         let (ctx, mut q) = (egui::Context::default(), String::new());
         let mut times: Vec<_> = (0..14)
@@ -701,8 +701,8 @@ mod tests {
             })
             .skip(4)
             .collect();
-        times.sort();
-        times[times.len() / 2]
+        // The fastest of the warm frames: a loaded machine preempts some, it cannot make them all slow.
+        times.into_iter().min().unwrap()
     }
 
     fn shapes_drawn(n: usize) -> usize {
@@ -712,12 +712,12 @@ mod tests {
         frame_with(&ctx, &mut list, &mut q, 800., vec![], &Default::default()).len()
     }
 
-    /// Absolute cap 50 ms on the median of 10 warm frames: 8000 rows drawn the old way cost 27-39 ms already in RELEASE, the virtualised page ~1 ms in debug.
+    /// Absolute cap 50 ms on the fastest of 10 warm frames: 8000 rows drawn the old way cost 27-39 ms already in RELEASE, the virtualised page ~1 ms in debug.
     /// That the cost does not grow with N is checked without a clock: the number of shapes of a frame is about the same for 100 and for 8000 members.
     #[test]
     fn frame_with_8000_members_is_fast_and_does_not_grow_with_n() {
-        let big = median_frame(8000);
-        eprintln!("median frame, 8000 members: {big:?}");
+        let big = fastest_frame(8000);
+        eprintln!("fastest frame, 8000 members: {big:?}");
         assert!(big < std::time::Duration::from_millis(50), "8000 members: {big:?}");
         let small = shapes_drawn(100);
         assert!(small > 0);

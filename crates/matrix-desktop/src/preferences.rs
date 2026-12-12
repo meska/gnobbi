@@ -737,13 +737,24 @@ pub fn flush_writes() {
 }
 
 pub(crate) fn write_later(job: Box<dyn FnOnce() + Send>) {
-    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> = std::sync::OnceLock::new();
-    let tx = WRITER.get_or_init(|| {
+    type Writer = std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>;
+    fn spawn() -> Writer {
         let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
         std::thread::spawn(move || rx.into_iter().for_each(|job| job()));
         tx
-    });
-    let _ = tx.send(job);
+    }
+    // Tests run in parallel: one writer per test thread, or the fsyncs of every test queue behind each other and a loaded disk
+    // delays a test's own `flush_writes` past its timeout.
+    #[cfg(test)]
+    {
+        thread_local!(static WRITER: Writer = spawn());
+        WRITER.with(|tx| { let _ = tx.send(job); });
+    }
+    #[cfg(not(test))]
+    {
+        static WRITER: std::sync::OnceLock<Writer> = std::sync::OnceLock::new();
+        let _ = WRITER.get_or_init(spawn).send(job);
+    }
 }
 
 /// One log line: stable code + ErrorKind only, never paths, JSON or ids.

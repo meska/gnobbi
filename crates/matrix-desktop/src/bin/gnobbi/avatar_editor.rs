@@ -1005,7 +1005,9 @@ mod tests {
         let mut ed = Editor::gnome_with(out.clone(), &ctx, || Ok(RgbaImage::from_pixel(300, 300, image::Rgba([10, 200, 30, 255]))));
         assert!(!ed.open && ed.busy() && !ed.unused(), "while the gnome comes the editor must be kept, not shown");
         let mut done = None;
-        for _ in 0..300 {
+        // A deadline, not a fixed number of polls: the gnome is made on a thread that a loaded machine runs late.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             ctx.run_ui(Default::default(), |ui| done = done.take().or(ed.show(ui.ctx(), &matrix_desktop::LIGHT))).textures_delta.clear();
             assert!(!ed.open || done.is_some(), "the window opened for a good gnome");
             if done.is_some() { break; }

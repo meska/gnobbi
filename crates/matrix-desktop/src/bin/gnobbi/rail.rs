@@ -499,7 +499,10 @@ fn page(ctx: &egui::Context, name: &str, shown: bool, child: bool) -> (f32, f32,
     };
     let swiped = drag == Some(BackDrag::Released(true));
     let hidden = !shown || swiped;
-    nav.step(true, hidden, match drag { Some(BackDrag::Moving(p)) => Some(p), _ => None }, std::time::Instant::now(), crate::mobile::reduce_motion());
+    // The frame's own clock (egui's `time`), not the wall one: a test steps frames faster than the 0.25 s move runs.
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = *START.get_or_init(std::time::Instant::now) + std::time::Duration::from_secs_f64(ctx.input(|i| i.time));
+    nav.step(true, hidden, match drag { Some(BackDrag::Moving(p)) => Some(p), _ => None }, now, crate::mobile::reduce_motion());
     if let Some(p) = crate::mobile::nav_forced().filter(|_| shown) {
         nav.progress = if above > 0. { 0. } else { p };
     }
@@ -886,7 +889,9 @@ mod tests {
             for top in [true, false] {
                 for _ in 0..30 {
                     let (a, f) = step(top);
-                    assert_eq!(a, settled, "round {round}, top {top}, frame {f}");
+                    // Never another alpha (no fade-in). Missing is fine while the page is slid off to the side by the one above it:
+                    // egui does not emit a label outside its clip (the move runs on the frames' clock, 0.25 s = 16 frames).
+                    assert!(a.is_none_or(|a| Some(a) == settled), "round {round}, top {top}, frame {f}: {a:?} instead of {settled:?}");
                 }
             }
         }
