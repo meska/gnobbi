@@ -2,4 +2,5 @@
 <resources>
     <string name="channel_messages">Messaggi</string>
     <string name="notification_generic">Nuovo messaggio</string>
+    <string name="channel_verification">Verifica</string>
 </resources>

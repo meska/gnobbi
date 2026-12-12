@@ -345,6 +345,30 @@ pub fn set_bar_icons(light_theme: bool) {
     }
 }
 
+/// Android: the engine's hook for a flow with one of the account's own devices (`set_own_flow_hook`). A request left waiting
+/// posts a local notification if the app is in the background (the activity decides), anything else removes it.
+#[cfg(target_os = "android")]
+pub fn own_flow_hook(s: &matrix_engine::verification::VerificationSnapshot) {
+    use jni::{jni_sig, jni_str, objects::JObject};
+    let (Ok(ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return };
+    let requested = s.state == matrix_engine::verification::VerificationState::Requested;
+    // SAFETY: as in android_insets.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let res = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        if requested {
+            let (title, text) = (env.new_string(matrix_desktop::i18n::t("Verification request"))?, env.new_string(&s.device_id)?);
+            env.call_method(&activity, jni_str!("verificationRequest"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[(&title).into(), (&text).into()]).map(|_| ())
+        } else {
+            env.call_method(&activity, jni_str!("verificationClear"), jni_sig!("()V"), &[]).map(|_| ())
+        }
+    });
+    if let Err(e) = res {
+        log::warn!("gnobbi verification notice: {e:?}");
+    }
+}
+
 /// Android: the system maps app on a `geo:` URI (`MainActivity.openMap`; the chooser appears when several apps answer).
 #[cfg(target_os = "android")]
 pub fn open_geo(uri: &str) -> bool {

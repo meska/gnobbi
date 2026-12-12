@@ -779,6 +779,7 @@ pub(crate) async fn run_service(
             match flow.snapshot().await {
                 Ok(snapshot) if previous.as_ref() != Some(&snapshot) => {
                     previous = Some(snapshot.clone());
+                    notify_own_flow(client.user_id().map(|u| u.as_str()), &snapshot);
                     if events
                         .send(VerificationEvent::Snapshot(snapshot))
                         .await

@@ -82,4 +82,41 @@ final class Notifier {
         nm.notify(tag(p), 0, build(ctx, p, alert));
         return true;
     }
+
+    static final String VERIFY_CHANNEL_ID = "verification";
+    static final String VERIFY_TAG = "verification";
+
+    /**
+     * A request from one of the user's own devices arrived while the app is in the background but alive (to-device events are
+     * never pushed). Posts nothing when the app is on screen (the dialog is already open) or notifications are off; the tap
+     * brings the app back, where the dialog is already waiting.
+     */
+    static boolean showVerification(Context ctx, String title, String text, boolean appVisible) {
+        if (appVisible) return false;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null || !nm.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= 33
+                && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        nm.createNotificationChannel(new NotificationChannel(VERIFY_CHANNEL_ID,
+                ctx.getString(R.string.channel_verification), NotificationManager.IMPORTANCE_HIGH));
+        Intent open = new Intent(ctx, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(ctx, VERIFY_TAG.hashCode(), open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        nm.notify(VERIFY_TAG, 0, new Notification.Builder(ctx, VERIFY_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .build());
+        return true;
+    }
+
+    /** The request was answered, cancelled or the app came back: the notification has nothing left to say. */
+    static void clearVerification(Context ctx) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(VERIFY_TAG, 0);
+    }
 }

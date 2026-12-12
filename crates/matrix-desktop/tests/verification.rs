@@ -575,3 +575,19 @@ fn recovery_key_action_never_shows_in_the_qr_steps() {
     p.apply(Event::Snapshot(snapshot(State::QrScanned)));
     no_key(&p, "scanned");
 }
+
+// Android freezes the frame loop in the background: a request from another own device (to-device, never pushed) waits in the
+// event route and is applied by the first frame after the app is back. The dialog must then be open, with nothing else to do.
+#[test]
+fn request_waiting_while_in_the_background_opens_the_dialog_on_the_first_frame_back() {
+    let mut panel = DeviceVerification::new(AccountId::new(7));
+    assert!(panel.popup_view().is_none());
+    panel.apply(Event::Snapshot(snapshot(State::Requested)));
+    let view = panel.popup_view().expect("the dialog opens without any tap");
+    assert!(matches!(view.body, PopupBody::Request(_)));
+    assert_eq!(view.buttons, vec![PopupButton::Accept, PopupButton::Decline]);
+    // The same request seen again (next sync) does not reopen a dialog the user closed.
+    panel.popup_close();
+    panel.apply(Event::Snapshot(snapshot(State::Requested)));
+    assert!(panel.popup_view().is_none());
+}
