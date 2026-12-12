@@ -9,8 +9,9 @@ pub const MIN_ZOOM: f64 = 2.;
 pub const MAX_ZOOM_F: f64 = MAX_ZOOM as f64;
 /// Web Mercator ends here: beyond it the projection runs away.
 const MAX_LAT: f64 = 85.051_128_779_806_59;
-/// The centre counts as «away from the GPS point» past this distance on screen.
-const MOVED_PX: f64 = 0.5;
+/// The centre counts as «away from the GPS point» past half a pixel at the deepest zoom, in world units: it must not depend
+/// on the current zoom, or zooming out would shrink a chosen offset under the threshold and turn it back into the GPS.
+const MOVED_WORLD: f64 = 0.5 / (TILE * (1u64 << MAX_ZOOM) as f64);
 
 /// Position on the one-unit world square (x west to east, y north to south) of a point; the latitude is clamped.
 fn to_world(lat: f64, lon: f64) -> (f64, f64) {
@@ -97,8 +98,7 @@ impl MapView {
 
     fn update_moved(&mut self) {
         let (gx, gy) = to_world(self.gps.0, self.gps.1);
-        let s = self.world_px();
-        self.moved = (wrap_delta(self.cx - gx) * s).hypot((self.cy - gy) * s) > MOVED_PX;
+        self.moved = wrap_delta(self.cx - gx).hypot(self.cy - gy) > MOVED_WORLD;
     }
 
     /// Drag by `dx`, `dy` pixels (the map follows the finger).

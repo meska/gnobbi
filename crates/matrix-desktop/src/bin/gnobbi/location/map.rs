@@ -404,6 +404,24 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_point_survives_zooming_out_and_locate_goes_back_to_the_exact_reading() {
+        for size in SIZES {
+            let (ctx, mut d) = setup(size, FAKE, 15.);
+            let (send, map) = (rect(&ctx, "map-pick-send"), rect(&ctx, "map-pick-map"));
+            run_at(&ctx, &mut d, size, drag(map.center(), vec2(60., 0.)));
+            let chosen = d.view.point();
+            d.view.set_zoom(crate::map_view::MIN_ZOOM);
+            assert_eq!(d.view.point(), chosen, "{size:?}");
+            let Some(Done::Send(fix, true)) = run_at(&ctx, &mut d, size, tap(send.center())) else { panic!("{size:?}: must send the chosen point") };
+            assert_eq!((fix.lat, fix.lon, fix.accuracy), (chosen.0, chosen.1, None), "{size:?}");
+            run_at(&ctx, &mut d, size, tap(rect(&ctx, "map-pick-locate").center()));
+            assert!(!d.view.moved());
+            assert_eq!(run_at(&ctx, &mut d, size, tap(send.center())), Some(Done::Send(FAKE, false)), "{size:?}");
+            teardown();
+        }
+    }
+
+    #[test]
     fn untouched_it_is_m_self_with_the_accuracy_at_both_widths() {
         for size in SIZES {
             let (ctx, mut d) = setup(size, FAKE, 15.);
