@@ -455,3 +455,61 @@ fn disposable_live_location_stop_with_stale_local_copy() {
         assert_eq!(info["live"], false, "the stop answered Ok but the share is still live on the server: {info}");
     }).await.expect("probe deadline"); });
 }
+
+/// Bob's local copy is stuck on a first, stopped share while a second one is live on the server (his sync does not run from then
+/// on), so `stop` has to read the server. Returns the room id and the second share.
+async fn ll_stale_copy_second_share(config: &serde_json::Value, bob: &matrix_sdk::Client, name: &str) -> (String, crate::live_location::LiveShare) {
+    use crate::live_location::{ShareDuration, can_share_in, start};
+    let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let position = || Some(ll_fix(45.0, 9.0));
+    let settings = || matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500));
+    let room_id = ll_room(config, name, 0).await;
+    let mut n = 0;
+    let room = loop {
+        let _ = bob.sync_once(settings()).await;
+        if let Some(r) = bob.get_room(&matrix_sdk::ruma::RoomId::parse(&room_id).unwrap()) { if can_share_in(&r).await { break r; } }
+        n += 1;
+        assert!(n < 40, "room never known");
+    };
+    let s1 = start(&room, ShareDuration::Hour1, true, clock, position).await.expect("start 1");
+    n = 0;
+    while !ll_has_info(&room).await { let _ = bob.sync_once(settings()).await; n += 1; assert!(n < 40, "copy never live"); }
+    s1.stop().await.expect("first stop");
+    n = 0;
+    while ll_has_info(&room).await { let _ = bob.sync_once(settings()).await; n += 1; assert!(n < 40, "copy never stopped"); }
+    let s2 = start(&room, ShareDuration::Hour1, true, clock, position).await.expect("start 2");
+    (room_id, s2)
+}
+
+/// The two ways the server can refuse a stop that has to read the server: the PUT is refused (the room raised the level for
+/// `beacon_info` and bob's copy does not know), and the GET fails (not a 404). Neither may read as stopped: the answer is an `Err`,
+/// the sending is off, and the share is still live on the server (fake coordinates, no positions logged).
+// Run: python3 tools/auth_smoke.py --filter disposable_live_location_stop [--server tuwunel]   (on the CT)
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py"]
+fn disposable_live_location_stop_server_path_errors() {
+    use crate::{live_location::ShareState, operations::OperationError};
+    let config = fixture();
+    runtime().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(200), async {
+        // PUT refused (403)
+        let bob = login(&config, "bob", 99).await.client.clone().unwrap();
+        let (room_id, share) = ll_stale_copy_second_share(&config, &bob, "ll-put-refused").await;
+        let mut levels = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room_id}/state/m.room.power_levels"), serde_json::json!({})).await;
+        levels["events"]["org.matrix.msc3672.beacon_info"] = serde_json::json!(50);
+        levels["events"]["m.beacon_info"] = serde_json::json!(50);
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room_id}/state/m.room.power_levels"), levels).await;
+        assert_eq!(share.stop().await, Err(OperationError::Forbidden), "a refused PUT must say Forbidden");
+        assert_eq!(share.state(), ShareState::Ended, "the sending must be off after a refused stop");
+        let live = ll_server_live(&config, &room_id, "@bob:matrix-desktop.test").await;
+        assert!(live.contains("live Some(true)"), "the share must still be live on the server: {live}");
+
+        // GET fails (not 404): bob's session is gone, so the read of the server answers 401
+        let bob = login(&config, "bob", 100).await.client.clone().unwrap();
+        let (room_id, share) = ll_stale_copy_second_share(&config, &bob, "ll-get-fails").await;
+        bob.matrix_auth().logout().await.expect("logout");
+        assert_eq!(share.stop().await, Err(OperationError::Transport), "a failed GET must be a Transport error, never Ok");
+        assert_eq!(share.state(), ShareState::Ended, "the sending must be off after a failed stop");
+        let live = ll_server_live(&config, &room_id, "@bob:matrix-desktop.test").await;
+        assert!(live.contains("live Some(true)"), "the share must still be live on the server: {live}");
+    }).await.expect("server path errors deadline"); });
+}
