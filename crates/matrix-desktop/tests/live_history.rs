@@ -115,6 +115,9 @@ fn switching_account_cancels_inflight_live_refresh() {
     other.account_id = AccountId::new(20);
     let initial = view.select(Some(other.clone())).unwrap();
     view.apply(page(&initial, &["$other"], None));
+    // The open's first page asks for one read of the newest rows (`fresh`): take it so only stale work is left.
+    let fresh = view.refresh().unwrap();
+    view.apply_live(page(&fresh, &["$other"], None));
     assert!(stale.tag.is_cancelled());
     assert!(view.apply_live(page(&stale, &["$wrong"], None)).is_none());
     view.activity(&room);
@@ -309,6 +312,9 @@ fn cancelled_live_gap_cannot_publish_after_room_switch_or_removal() {
         view.select(None);
         if let Some(first) = view.select(next_room) {
             view.apply(page(&first, &["$current"], None));
+            // One read of the newest rows follows the open's first page: take it.
+            let fresh = view.refresh().unwrap();
+            view.apply_live(page(&fresh, &["$current"], None));
         }
         assert!(gap.tag.is_cancelled());
         assert!(!view.is_live(&gap.tag));
@@ -822,6 +828,11 @@ fn a_loading_quote_is_read_again_and_republished_once_resolved() {
     let mut first = page(&initial, &["$reply"], None);
     first.page.as_mut().unwrap().events[0].reply_to = quote(ReplyState::Loading);
     view.apply(first).unwrap();
+    // The open's first page asks for one read of the newest rows; the quote is still Loading, so it re-arms the settle delay.
+    let fresh = view.refresh().expect("the open reads the newest rows once");
+    let mut same = page(&fresh, &["$reply"], None);
+    same.page.as_mut().unwrap().events[0].reply_to = quote(ReplyState::Loading);
+    assert!(view.apply_live(same).unwrap().is_empty());
     assert!(view.refresh().is_none(), "no activity yet: the settle delay has not passed");
     std::thread::sleep(matrix_desktop::SETTLE);
     let refresh = view.refresh().expect("a loading quote is read again by itself");
