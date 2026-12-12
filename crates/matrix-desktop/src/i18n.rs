@@ -269,25 +269,28 @@ pub fn tr<'a>(lang: &str, context: &str, source: &'a str) -> &'a str {
     catalog(lang).and_then(|c| c.get(context)?.get(source)).map_or(source, String::as_str)
 }
 
-#[cfg(not(any(test, feature = "test-thread-language")))]
+#[cfg(not(any(test, all(feature = "test-thread-language", not(target_os = "android")))))]
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 // Tests run on parallel threads: a language per thread keeps text assertions apart from the hot-switch test.
 // The binary's tests link the library without cfg(test): its dev-dependency feature gives them the same isolation.
-#[cfg(any(test, feature = "test-thread-language"))]
+// Android's app is the example `gnobbi`, which cargo builds with dev-dependency features too: never a per-thread language there.
+#[cfg(all(target_os = "android", not(test)))]
+const _: fn() = || { let _: &AtomicUsize = &CURRENT; }; // fails to compile if CURRENT is thread-local
+#[cfg(any(test, all(feature = "test-thread-language", not(target_os = "android"))))]
 thread_local!(static CURRENT: AtomicUsize = const { AtomicUsize::new(0) });
 
 fn swap_current(index: usize) -> usize {
-    #[cfg(not(any(test, feature = "test-thread-language")))]
+    #[cfg(not(any(test, all(feature = "test-thread-language", not(target_os = "android")))))]
     return CURRENT.swap(index, Ordering::Relaxed);
-    #[cfg(any(test, feature = "test-thread-language"))]
+    #[cfg(any(test, all(feature = "test-thread-language", not(target_os = "android"))))]
     CURRENT.with(|c| c.swap(index, Ordering::Relaxed))
 }
 
 /// The active language code (`en` until a preference is applied).
 pub fn current() -> &'static str {
-    #[cfg(not(any(test, feature = "test-thread-language")))]
+    #[cfg(not(any(test, all(feature = "test-thread-language", not(target_os = "android")))))]
     let index = CURRENT.load(Ordering::Relaxed);
-    #[cfg(any(test, feature = "test-thread-language"))]
+    #[cfg(any(test, all(feature = "test-thread-language", not(target_os = "android"))))]
     let index = CURRENT.with(|c| c.load(Ordering::Relaxed));
     LANGUAGES[index.min(LANGUAGES.len() - 1)].code
 }
