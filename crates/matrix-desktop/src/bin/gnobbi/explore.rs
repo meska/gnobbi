@@ -92,6 +92,15 @@ impl Explore {
         std::mem::take(&mut self.reason)
     }
 
+    /// Test hook (`GNOBBI_EGUI_VIEW=explore-star[-on]`): «Altro server…» with x.org typed, `saved`: already a favorite.
+    pub fn preview(&mut self, saved: bool) {
+        (self.pick, self.other) = (Pick::Other, "x.org".into());
+        self.account.get_or_insert(0); // the smoke session has no catalog account: without one the star is off
+        if saved {
+            (self.saved, self.fresh) = (vec!["x.org".into()], false); // `show` would reload the file otherwise
+        }
+    }
+
     pub fn new(home: &str, account: Option<u64>) -> Self {
         Self { fresh: true, home: home.to_owned(), account, ..Default::default() }
     }
