@@ -235,23 +235,46 @@ mod sdk {
     }
 
     /// The SDK's stop reads the user's `beacon_info` from the local store, which the sync fills: right after the start it is still
-    /// missing (`NotFound`) or still the previous, stopped share (`NotLive`). Both are retried until the sync delivers it.
-    /// shortcut: polls every 500 ms for `STOP_SYNC_WAIT`, then `NotLive` counts as done (the server most likely says live=false already).
-    const STOP_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
+    /// missing (`NotFound`) or still the previous, stopped share (`NotLive`). Then the server is asked and the same content is sent
+    /// with `live: false`; a network error is an `Err` the user can retry, never an `Ok` for a stop that was not sent.
     pub(crate) async fn stop_room(room: &Room) -> Result<(), OperationError> {
-        let deadline = std::time::Instant::now() + STOP_SYNC_WAIT;
-        loop {
-            match room.stop_live_location_share().await {
-                Ok(_) => return Ok(()),
-                Err(BeaconError::NotFound | BeaconError::NotLive) if std::time::Instant::now() < deadline => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
-                Err(BeaconError::NotLive) => return Ok(()),
-                Err(e) => {
-                    tracing::warn!("live location stop failed: {e}");
-                    return Err(stop_error(&e));
-                }
+        let e = match room.stop_live_location_share().await {
+            Ok(_) => return Ok(()),
+            Err(e @ (BeaconError::NotFound | BeaconError::NotLive)) => e,
+            Err(e) => {
+                tracing::warn!("live location stop failed: {e}");
+                return Err(stop_error(&e));
+            }
+        };
+        match stop_from_server(room).await {
+            Ok(done) => done.then_some(()).ok_or_else(|| stop_error(&e)),
+            Err(e) => {
+                tracing::warn!("live location stop failed: {e:?}");
+                Err(e)
             }
         }
+    }
+
+    /// Reads the own `beacon_info` from the server and ends it. `Ok(false)`: the server has none (nothing to stop).
+    async fn stop_from_server(room: &Room) -> Result<bool, OperationError> {
+        use matrix_sdk::ruma::{api::client::state::get_state_event_for_key, events::beacon_info::BeaconInfoEventContent};
+        let request = get_state_event_for_key::v3::Request::new(room.room_id().to_owned(), StateEventType::BeaconInfo, room.own_user_id().to_string());
+        let response = match room.client().send(request).await {
+            Ok(r) => r,
+            Err(e) if e.as_client_api_error().is_some_and(|a| a.status_code.as_u16() == 404) => return Ok(false),
+            Err(e) => return Err(stop_error_http(e.as_client_api_error())),
+        };
+        // An unreadable event is not live for anyone: nothing to stop.
+        let Ok(mut content) = serde_json::from_str::<BeaconInfoEventContent>(response.event_or_content.get()) else { return Ok(false) };
+        if content.live {
+            content.stop();
+            room.send_state_event_for_key(room.own_user_id(), content).await.map_err(|e| stop_error_http(e.as_client_api_error()))?;
+        }
+        Ok(true)
+    }
+
+    fn stop_error_http(api: Option<&matrix_sdk::ruma::api::error::Error>) -> OperationError {
+        if api.is_some_and(|a| a.status_code.as_u16() == 403) { OperationError::Forbidden } else { OperationError::Transport }
     }
 
     /// What the user can act on: refused by the room (403), nothing to stop, or a network/server problem to retry.

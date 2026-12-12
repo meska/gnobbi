@@ -2293,8 +2293,10 @@ impl Session {
             }
             OperationResult::LiveStopped { result, .. } => {
                 self.live.stopping = false;
+                // The user asked to stop: the readings end either way; the bar (from `rows`) keeps «Stop» for a failed one.
+                self.live.mine = None;
                 match result {
-                    Ok(()) => self.live.mine = None,
+                    Ok(()) => {}
                     // The engine has stopped sending; «Stop» stays on the bar to end the share in the room again.
                     Err(e) => {
                         let cause = i18n::t(if *e == matrix_engine::operations::OperationError::Forbidden { "Not allowed by the server" } else { "Operation failed, try again" });
@@ -4842,6 +4844,29 @@ mod leave_tests {
         put(&mut s, "!bots:t.invalid", "Bots", RoomInfo { joined_members: 3, preview: Some("x".into()), ..Default::default() });
         s.queue_lookups();
         assert_eq!(members_reads(&s), 1, "a join from the sync asks again");
+    }
+
+    fn live_stops(s: &Session) -> usize { s.op_queue.iter().filter(|c| matches!(c, OperationCommand::LiveStop { .. })).count() }
+
+    /// A refused or failed stop names the cause, ends the readings (the user asked to stop) and leaves «Stop» usable again.
+    #[test]
+    fn a_failed_live_stop_names_the_cause_stops_the_readings_and_can_be_asked_again() {
+        use matrix_engine::operations::OperationError;
+        for (error, cause) in [(OperationError::Forbidden, "Not allowed by the server"), (OperationError::Transport, "Operation failed, try again")] {
+            let mut s = session();
+            s.draft_scope = Some(bots());
+            s.live.active = true;
+            s.live.mine = Some((bots(), crate::live_location::now_ms() + 3_600_000));
+            s.stop_live();
+            assert!(s.live.stopping && live_stops(&s) == 1);
+            s.op_queue.clear();
+            s.handle_result(OperationResult::LiveStopped { scope: bots(), result: Err(error) });
+            assert!(!s.live.stopping, "{error:?}: the button is usable again");
+            assert_eq!(s.room_error, Some(i18n::t("Live location not stopped: {cause}").replace("{cause}", i18n::t(cause))), "{error:?}");
+            assert!(!s.live.read_due(crate::live_location::now_ms()), "{error:?}: the phone is not asked for positions any more");
+            s.stop_live();
+            assert_eq!(live_stops(&s), 1, "{error:?}: a second «Stop» is queued again");
+        }
     }
 
     fn saves(s: &Session) -> usize { s.stickers.edits.len() + usize::from(s.sticker_from.is_some()) }

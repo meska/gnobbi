@@ -326,10 +326,11 @@ fn disposable_live_location_stop_from_another_session_is_effective() {
         let position = { let moving = moving.clone(); move || Some(ll_fix(45.0 + moving.fetch_add(1, Ordering::SeqCst) as f64 * 0.001, 9.0)) };
 
         // Two shares of alice's first session: in `restart_room` the app goes away (share handle dropped), in `device_room` it keeps sending.
-        let restart_share = start(&room_of(&alice1, &restart_room), ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
-        let share = start(&room_of(&alice1, &device_room), ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
+        let (restart_alice, device_alice) = (ll_room_known(&alice1, &restart_room).await.expect("room reaches alice"), ll_room_known(&alice1, &device_room).await.expect("room reaches alice"));
+        let restart_share = start(&restart_alice, ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
+        let share = start(&device_alice, ShareDuration::Hour1, true, clock.clone(), position.clone()).await.expect("share started");
         for room in [&restart_room, &device_room] {
-            let shares = Shares::new(&room_of(&bob, room)).await;
+            let shares = Shares::new(&ll_room_known(&bob, room).await.expect("room reaches bob")).await;
             let seen = ll_wait(&bob, &shares, &clock, |s| s.iter().any(|r| r.user_id == alice_id && r.state == ShareState::Active && r.last.is_some())).await;
             assert!(seen.iter().any(|r| r.user_id == alice_id && r.state == ShareState::Active && r.last.is_some()), "share not live with a position in {room}: {seen:?}");
         }
@@ -422,4 +423,35 @@ fn disposable_live_location_stop_right_after_start_and_when_refused() {
         syncing.abort();
         syncing_bob.abort();
     }).await.expect("live location stop deadline (280 s)"); });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse or Tuwunel; run with tools/auth_smoke.py"]
+fn disposable_live_location_stop_with_stale_local_copy() {
+    use crate::live_location::{ShareDuration, start};
+    let config = fixture();
+    runtime().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(200), async {
+        let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let position = || Some(ll_fix(45.0, 9.0));
+        let settings = || matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500));
+        let alice = login(&config, "alice", 98).await.client.clone().unwrap();
+        let room_id = ll_room(&config, "ll-probe", 0).await;
+        for _ in 0..2 { let _ = alice.sync_once(settings()).await; }
+        let room = ll_room_known(&alice, &room_id).await.expect("room known");
+        let s1 = start(&room, ShareDuration::Hour1, true, clock, position).await.expect("start 1");
+        let mut n = 0;
+        while !ll_has_info(&room).await { let _ = alice.sync_once(settings()).await; n += 1; assert!(n < 40, "copy never live"); }
+        let first = s1.stop().await;
+        n = 0;
+        while ll_has_info(&room).await { let _ = alice.sync_once(settings()).await; n += 1; assert!(n < 40, "copy never stopped"); }
+        // second share; from here the sync does not run (network gone or long poll stalled)
+        let s2 = start(&room, ShareDuration::Hour1, true, clock, position).await.expect("start 2");
+        let t = std::time::Instant::now();
+        let stopped = s2.stop().await;
+        let ms = t.elapsed().as_millis();
+        let info = ll_beacon_info(&config, &room_id).await;
+        assert!(first.is_ok(), "first stop failed with {first:?}");
+        assert!(stopped.is_ok(), "stop with a stale local copy (the previous share, stopped) failed with {stopped:?} after {ms} ms");
+        assert_eq!(info["live"], false, "the stop answered Ok but the share is still live on the server: {info}");
+    }).await.expect("probe deadline"); });
 }
