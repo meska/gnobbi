@@ -260,7 +260,7 @@ impl Alert {
 }
 
 /// Pure: the alert for a push. `read` (fetch + decrypt) only runs when the content may be shown; a failure never invents content.
-pub fn alert(notifications: bool, preview: bool, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
+pub fn alert(notifications: bool, preview: bool, lang: &str, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
     if !notifications {
         return Alert::Suppress;
     }
@@ -270,7 +270,7 @@ pub fn alert(notifications: bool, preview: bool, read: impl FnOnce() -> Result<O
     match read() {
         Ok(Outcome::Message { sender, body, .. }) => Alert::Text { title: sender, body: matrix_engine::push::trim_body(&body) },
         Ok(Outcome::Other { sender, .. }) => Alert::Sender(sender),
-        Ok(Outcome::Verification { sender, .. }) => Alert::Text { title: sender.clone(), body: crate::i18n::t("Verification request from {name}").replace("{name}", &sender) },
+        Ok(Outcome::Verification { sender, .. }) => Alert::Text { title: sender.clone(), body: crate::i18n::tr(lang, "", "Verification request from {name}").replace("{name}", &sender) },
         Ok(Outcome::Suppress) => Alert::Suppress,
         Ok(Outcome::Encrypted) | Err(_) => Alert::Generic,
     }
@@ -292,7 +292,7 @@ mod android {
         // HOME as android_main sets it: the XDG fallbacks of app_dirs land in the app's private dir.
         let Some(dirs) = crate::app_dirs(crate::Platform::CURRENT, |k| (k == "HOME").then(|| files_dir.to_owned())) else { return super::Alert::Generic };
         let prefs = crate::Preferences::load(&dirs);
-        super::alert(prefs.notifications, prefs.message_preview, || {
+        super::alert(prefs.notifications, prefs.message_preview, crate::i18n::resolve(prefs.language), || {
             matrix_engine::push::read_live(account, room, event, BUDGET)
                 .unwrap_or_else(|| matrix_engine::push::read_cold(&dirs.data, account, room, event, BUDGET))
         })
@@ -571,27 +571,30 @@ mod tests {
 
     #[test]
     fn alert_shows_the_text_only_with_the_switch_and_the_preview_on() {
-        assert_eq!(alert(true, true, msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
-        assert_eq!(alert(true, false, || panic!("must not fetch with the preview off")), Alert::Generic);
-        assert_eq!(alert(false, true, || panic!("must not fetch with notifications off")), Alert::Suppress);
+        assert_eq!(alert(true, true, "en", msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
+        assert_eq!(alert(true, false, "en", || panic!("must not fetch with the preview off")), Alert::Generic);
+        assert_eq!(alert(false, true, "en", || panic!("must not fetch with notifications off")), Alert::Suppress);
     }
 
     #[test]
     fn alert_falls_back_to_generic_and_never_invents_content() {
         for failed in [Err(Fail::Net), Err(Fail::Store), Err(Fail::BadInput), Ok(Outcome::Encrypted)] {
-            assert_eq!(alert(true, true, || failed), Alert::Generic);
+            assert_eq!(alert(true, true, "en", || failed), Alert::Generic);
         }
-        assert_eq!(alert(true, true, || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
-        assert_eq!(alert(true, true, || Ok(Outcome::Suppress)), Alert::Suppress);
+        assert_eq!(alert(true, true, "en", || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
+        assert_eq!(alert(true, true, "en", || Ok(Outcome::Suppress)), Alert::Suppress);
     }
 
     #[test]
     fn alert_names_who_asks_to_verify() {
         let ask = |sender: &str| Ok(Outcome::Verification { sender: sender.into(), sender_id: "@a:t".into(), room: None });
-        assert_eq!(alert(true, true, || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
+        assert_eq!(alert(true, true, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
+        // a cold Android process never applied the language: the text follows the lang passed in
+        assert_eq!(alert(true, true, "it", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Richiesta di verifica da Ann".into() });
+        assert_eq!(alert(true, true, "it", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Richiesta di verifica da @a:t".into() });
         // no display name: the engine already put the MXID in `sender`
-        assert_eq!(alert(true, true, || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
-        assert_eq!(alert(true, false, || panic!("preview off")), Alert::Generic);
+        assert_eq!(alert(true, true, "en", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
+        assert_eq!(alert(true, false, "en", || panic!("preview off")), Alert::Generic);
     }
 
     #[test]

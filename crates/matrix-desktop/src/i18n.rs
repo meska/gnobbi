@@ -337,11 +337,16 @@ pub fn on_change(hook: impl Fn(&'static str) + Send + Sync + 'static) {
 
 /// Applies a preference now, without restart. Hooks run only when the language actually changes;
 /// the repaint is requested either way. Returns the active code.
+/// The language code a preference gives on this system (no global state: the push service of a cold Android process never runs `apply`).
+pub fn resolve(pref: Preference) -> &'static str {
+    let locales = sys_locale::get_locales().collect::<Vec<_>>();
+    script::usable(pref.resolve(&locales))
+}
+
 pub fn apply(pref: Preference, ctx: Option<&eframe::egui::Context>) -> &'static str {
     // The notification bodies are built in matrix-domain; give it our translator (set once).
     matrix_domain::notifications::set_translator(|k| t(k).to_owned());
-    let locales = sys_locale::get_locales().collect::<Vec<_>>();
-    let code = script::usable(pref.resolve(&locales));
+    let code = resolve(pref);
     let index = LANGUAGES.iter().position(|l| l.code == code).unwrap_or(0);
     if swap_current(index) != index {
         for hook in HOOKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {

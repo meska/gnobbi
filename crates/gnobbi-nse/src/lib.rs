@@ -400,7 +400,15 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
                 .map(str::to_owned)
         }
     );
-    Ok(classify(&event, who, room))
+    Ok(for_me(classify(&event, who, room), &event, client.user_id().map(|u| u.as_str())))
+}
+
+/// A verification request for another member of a group is an ordinary event for us, not a request to us.
+fn for_me(outcome: Outcome, event: &Value, me: Option<&str>) -> Outcome {
+    match (outcome, event["content"]["to"].as_str()) {
+        (Outcome::Verification { sender, sender_id, room }, Some(to)) if me.is_some_and(|me| me != to) => Outcome::Other { sender, sender_id, room, thread_root: None },
+        (o, _) => o,
+    }
 }
 
 /// Blocking entry point: a current-thread runtime (no worker pool inside the extension) bounded by [`BUDGET`].
@@ -755,6 +763,12 @@ mod tests {
         assert_eq!(bare, Outcome::Verification { sender: "@a:h".into(), sender_id: "@a:h".into(), room: None });
         assert_eq!(to_json(&dm), json!({"kind": "verification", "title": "Ann", "sender_id": "@a:h", "group": null, "thread_root": null}));
         assert_eq!(to_json(&bare)["title"], "@a:h");
+        // addressed to someone else in a group: not ours
+        let mut other = req.clone();
+        other["content"]["to"] = "@b:h".into();
+        assert!(matches!(for_me(classify(&req, None, None), &other, Some("@me:h")), Outcome::Other { .. }));
+        assert!(matches!(for_me(classify(&req, None, None), &other, Some("@b:h")), Outcome::Verification { .. }));
+        assert!(matches!(for_me(classify(&req, None, None), &req, Some("@me:h")), Outcome::Verification { .. }));
     }
 
     #[test]
