@@ -562,6 +562,7 @@ menu	Bring All to Front	Lägg alla överst
 	Failed. Try again.	Misslyckades. Försök igen.
 	Verification failed	Verifieringen misslyckades
 	Verification request	Verifieringsbegäran
+	Verification request from {name}	Verifieringsbegäran från {name}
 	Cancel the verification?	Avbryta verifieringen?
 	Verification cancelled	Verifieringen avbröts
 	The emoji don't match	Emojierna stämmer inte

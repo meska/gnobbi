@@ -562,6 +562,7 @@ menu	Bring All to Front	Όλα μπροστά
 	Failed. Try again.	Απέτυχε. Δοκιμάστε ξανά.
 	Verification failed	Η επαλήθευση απέτυχε
 	Verification request	Αίτημα επαλήθευσης
+	Verification request from {name}	Αίτημα επαλήθευσης από {name}
 	Cancel the verification?	Να ακυρωθεί η επαλήθευση;
 	Verification cancelled	Η επαλήθευση ακυρώθηκε
 	The emoji don't match	Τα emoji δεν ταιριάζουν

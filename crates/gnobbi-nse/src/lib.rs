@@ -54,6 +54,13 @@ pub enum Outcome {
         room: Option<String>,
         thread_root: Option<String>,
     },
+    /// `m.key.verification.request` in a room (a DM): the other user asks to verify. The app opens on the room and its own
+    /// sync raises the verification dialog (a pusher never forwards to-device events, only room events like this one).
+    Verification {
+        sender: String,
+        sender_id: String,
+        room: Option<String>,
+    },
     /// Encrypted and the key is not (yet) available.
     Encrypted,
     /// Edit or redaction: the user must not be alerted a second time.
@@ -155,6 +162,9 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
     let content = shown.as_ref().unwrap_or(content);
     let sender_id = event["sender"].as_str().unwrap_or_default().to_owned();
     let sender = sender_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| sender_id.clone());
+    if event["type"] == "m.room.message" && content["msgtype"] == "m.key.verification.request" {
+        return Outcome::Verification { sender, sender_id, room };
+    }
     let text = event["type"] == "m.room.message"
         && matches!(
             content["msgtype"].as_str(),
@@ -464,6 +474,10 @@ fn to_json(o: &Outcome) -> Value {
         Outcome::Other { sender, sender_id, room, thread_root } => {
             json!({"kind": "other", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": thread_root})
         }
+        // The shell words the text (it has the phone's language); the title is the name, else the MXID.
+        Outcome::Verification { sender, sender_id, room } => {
+            json!({"kind": "verification", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
+        }
         Outcome::Encrypted => json!({"kind": "encrypted"}),
         Outcome::Suppress => json!({"kind": "suppress"}),
     }
@@ -729,6 +743,18 @@ mod tests {
             ),
             Outcome::Suppress
         );
+    }
+
+    #[test]
+    fn a_verification_request_in_a_dm_is_its_own_outcome() {
+        let req = json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.key.verification.request", "body": "a:h is requesting to verify your key", "from_device": "D", "methods": ["m.sas.v1"]}});
+        let dm = Outcome::Verification { sender: "Ann".into(), sender_id: "@a:h".into(), room: Some("Ann".into()) };
+        assert_eq!(classify(&req, Some("Ann".into()), Some("Ann".into())), dm);
+        // no display name: the MXID stands in
+        let bare = classify(&req, None, None);
+        assert_eq!(bare, Outcome::Verification { sender: "@a:h".into(), sender_id: "@a:h".into(), room: None });
+        assert_eq!(to_json(&dm), json!({"kind": "verification", "title": "Ann", "sender_id": "@a:h", "group": null, "thread_root": null}));
+        assert_eq!(to_json(&bare)["title"], "@a:h");
     }
 
     #[test]

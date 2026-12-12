@@ -517,6 +517,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Failed. Try again.	Sikertelen. Próbáld újra.
 	Verification failed	Az ellenőrzés sikertelen
 	Verification request	Ellenőrzési kérés
+	Verification request from {name}	Hitelesítési kérés tőle: {name}
 	Cancel the verification?	Megszakítod az ellenőrzést?
 	Verification cancelled	Ellenőrzés megszakítva
 	The emoji don't match	Az emojik nem egyeznek

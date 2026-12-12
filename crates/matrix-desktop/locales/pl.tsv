@@ -516,6 +516,7 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Failed. Try again.	Nie powiodło się. Spróbuj ponownie.
 	Verification failed	Weryfikacja nie powiodła się
 	Verification request	Prośba o weryfikację
+	Verification request from {name}	Prośba o weryfikację od {name}
 	Cancel the verification?	Anulować weryfikację?
 	Verification cancelled	Weryfikacja anulowana
 	The emoji don't match	Emoji się nie zgadzają

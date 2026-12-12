@@ -516,6 +516,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	Failed. Try again.	Nezdařilo se. Zkuste to znovu.
 	Verification failed	Ověření se nezdařilo
 	Verification request	Žádost o ověření
+	Verification request from {name}	Žádost o ověření od {name}
 	Cancel the verification?	Zrušit ověření?
 	Verification cancelled	Ověření zrušeno
 	The emoji don't match	Emoji se neshodují

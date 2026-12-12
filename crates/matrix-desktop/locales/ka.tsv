@@ -562,6 +562,7 @@ menu	Bring All to Front	ყველა წინ
 	Failed. Try again.	ვერ შესრულდა. სცადეთ ხელახლა.
 	Verification failed	დადასტურება ვერ მოხერხდა
 	Verification request	დადასტურების მოთხოვნა
+	Verification request from {name}	ვერიფიკაციის მოთხოვნა: {name}
 	Cancel the verification?	გაუქმდეს დადასტურება?
 	Verification cancelled	დადასტურება გაუქმდა
 	The emoji don't match	ემოჯი არ ემთხვევა

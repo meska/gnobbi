@@ -517,6 +517,7 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Failed. Try again.	Neuspjelo. Pokušaj ponovo.
 	Verification failed	Verifikacija nije uspjela
 	Verification request	Zahtjev za verifikaciju
+	Verification request from {name}	Zahtjev za verifikaciju od {name}
 	Cancel the verification?	Otkazati verifikaciju?
 	Verification cancelled	Verifikacija otkazana
 	The emoji don't match	Emoji se ne podudaraju
