@@ -25,12 +25,6 @@ impl Fix {
         uri
     }
 
-    /// The point on openstreetmap.org (`mlat`/`mlon` marker, view centred on it): what a tap on a received location opens.
-    pub fn osm_url(&self) -> String {
-        let (lat, lon) = (degrees(self.lat), degrees(self.lon));
-        format!("https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}")
-    }
-
     /// The plain-text fallback of the message: language-neutral, readable by clients that ignore `m.location`.
     pub fn body(&self) -> String {
         format!("{}, {}", degrees(self.lat), degrees(self.lon))
@@ -97,11 +91,6 @@ mod tests {
     fn a_tiny_negative_value_does_not_print_a_negative_zero() {
         assert_eq!(fix(-0.0000001, 0., None).geo_uri(), "geo:0.000000,0.000000");
         assert_eq!(fix(-0.0000001, 0., None).body(), "0.000000, 0.000000");
-    }
-
-    #[test]
-    fn osm_url_marks_the_point() {
-        assert_eq!(fix(45.4642, -9.19, None).osm_url(), "https://www.openstreetmap.org/?mlat=45.464200&mlon=-9.190000#map=16/45.464200/-9.190000");
     }
 
     #[test]

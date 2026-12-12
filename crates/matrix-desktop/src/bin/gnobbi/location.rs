@@ -255,7 +255,6 @@ pub fn demo(ctx: &egui::Context, t: &matrix_desktop::DesignTokens) {
 }
 
 /// Where a point is opened: the maps app of the platform.
-#[expect(dead_code, reason = "not wired to a caller yet")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapPlatform {
     Apple,
@@ -270,7 +269,6 @@ fn degrees(v: f64) -> String {
 }
 
 /// The link that opens the point in the maps app of `platform`.
-#[expect(dead_code, reason = "not wired to a caller yet")]
 pub fn map_url(platform: MapPlatform, lat: f64, lon: f64) -> String {
     let (lat, lon) = (degrees(lat), degrees(lon));
     match platform {

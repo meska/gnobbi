@@ -385,7 +385,7 @@ pub fn open_geo(uri: &str) -> bool {
     if let Err(e) = &res {
         log::warn!("gnobbi open map: {e:?}");
     }
-    // False: no maps app answered (or the call failed); the caller opens the point on openstreetmap.org instead.
+    // False: no maps app answered (or the call failed); the caller opens the OpenStreetMap link instead.
     matches!(res, Ok(true))
 }
 

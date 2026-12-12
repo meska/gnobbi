@@ -2,6 +2,7 @@
 //! coordinates and the place's name. The tiles come from `tiles` (OSM usage policy: only the few tiles under a bubble that is
 //! on screen, never a prefetch).
 use eframe::egui;
+use crate::location::{MapPlatform, map_url};
 use matrix_desktop::{DesignTokens, SafeWebUrl, i18n};
 use matrix_domain::Fix;
 use std::collections::HashSet;
@@ -161,42 +162,66 @@ fn geo_uri(fix: &Fix, name: &str) -> String {
     format!("geo:0,0?q={:.6},{:.6}({})", fix.lat, fix.lon, label(fix, name))
 }
 
-/// The system maps app (iOS: Apple Maps through its https link; Android: a `geo:` intent). Phones only. False when nothing
-/// took the point (no maps app): the caller then opens the page on openstreetmap.org.
+/// The link of the platform: Apple Maps on iOS/macOS, a `geo:` intent on Android, OpenStreetMap elsewhere.
+const PLATFORM: MapPlatform = if cfg!(any(target_os = "ios", target_os = "macos")) {
+    MapPlatform::Apple
+} else if cfg!(target_os = "android") {
+    MapPlatform::Android
+} else {
+    MapPlatform::Desktop
+};
+
+/// Hands a link to the system (iOS: its https link; Android: the `geo:` intent). Phones only. False when nothing took it.
 #[cfg(target_os = "ios")]
-pub fn open_in_maps(fix: &Fix, name: &str) -> bool {
-    SafeWebUrl::parse(&apple_maps_url(fix, name)).is_some_and(|url| {
+fn open_system(url: &str) -> bool {
+    SafeWebUrl::parse(url).is_some_and(|url| {
         drop(matrix_desktop::open_url(&url));
         true
     })
 }
 
 #[cfg(target_os = "android")]
-pub fn open_in_maps(fix: &Fix, name: &str) -> bool {
-    crate::mobile::open_geo(&geo_uri(fix, name))
+fn open_system(url: &str) -> bool {
+    crate::mobile::open_geo(url)
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn open_in_maps(_: &Fix, _: &str) -> bool {
+fn open_system(_: &str) -> bool {
     false
 }
 
+/// The «Open in Maps» button: the pin carries the place's name. False when no maps app took it.
+fn open_in_maps(fix: &Fix, name: &str) -> bool {
+    open_system(&if cfg!(target_os = "android") { geo_uri(fix, name) } else { apple_maps_url(fix, name) })
+}
+
+/// A tap on the point. On a phone the link goes straight to the maps app, with no dialog: it is ours, built from the point and
+/// aimed at a system app, like the «Open in Maps» button. Everywhere else (and when no maps app answers) it is a web page, so
+/// it goes to `open`, where the «Open link» dialog asks first, as for every link that leaves the app.
+fn open_point(fix: &Fix, open: &mut Option<SafeWebUrl>) {
+    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    if phone && open_system(&map_url(PLATFORM, fix.lat, fix.lon)) {
+        return;
+    }
+    let web = if phone { MapPlatform::Desktop } else { PLATFORM };
+    *open = SafeWebUrl::parse(&map_url(web, fix.lat, fix.lon));
+}
+
 /// The bubble's content. `id` is the event (a map is shown per message), `inner` the room the bubble allows.
-/// A tap on the preview shows the map first and, once shown, opens the point on openstreetmap.org; the coordinates always do.
+/// A tap on the preview shows the map first and, once shown, opens the point (`open_point`); the coordinates always do.
 pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) {
     if !name.is_empty() {
         ui.label(egui::RichText::new(name).strong());
     }
     let shown = preview(ui, id, fix, inner, open, t);
-    let link = SafeWebUrl::parse(&fix.osm_url());
     if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
-        open.clone_from(&link);
+        open_point(fix, open);
     }
     if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
         *open = Some(url);
     }
     if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix, name) {
-        open.clone_from(&link);
+        *open = SafeWebUrl::parse(&map_url(MapPlatform::Desktop, fix.lat, fix.lon));
     }
 }
 
@@ -210,11 +235,10 @@ pub fn preview(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Op
     // Test hook (debug builds): GNOBBI_EGUI_MAP=1 shows every map without the tap.
     let hook = cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_EGUI_MAP").is_some();
     let shown = map_shown(AUTO.load(std::sync::atomic::Ordering::Relaxed), hook, lock(&SHOWN).get_or_insert_with(HashSet::new).contains(id));
-    let link = SafeWebUrl::parse(&fix.osm_url());
     if shown {
         map(ui, rect, fix, t);
         if resp.clicked() {
-            open.clone_from(&link);
+            open_point(fix, open);
         }
     } else {
         let painter = ui.painter_at(rect);
@@ -365,7 +389,7 @@ mod tests {
         assert!(lock(&SHOWN).get_or_insert_with(HashSet::new).contains("$tap-test"), "the first tap shows the map");
         assert!(open.is_none(), "and opens nothing");
         tap(&mut open);
-        assert_eq!(open.map(|u| u.as_str().to_owned()), Some("https://www.openstreetmap.org/?mlat=45.464200&mlon=9.190000#map=16/45.464200/9.190000".to_owned()));
+        assert_eq!(open.map(|u| u.as_str().to_owned()), Some(map_url(PLATFORM, 45.4642, 9.19)));
         crate::tiles::hold_downloads(false);
     }
 }
