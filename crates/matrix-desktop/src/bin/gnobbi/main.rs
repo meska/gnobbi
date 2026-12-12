@@ -290,6 +290,7 @@ impl App {
         self.wake = None;
         self.add_from = None;
         let p = self.parked.remove(i);
+        let (unread_view, query) = self.session.as_ref().map(|s| (s.sidebar.unread_view(), s.query.clone())).unwrap_or_default();
         if let Some(session) = self.session.take() {
             self.parked.push(Parked { root: self.root.clone(), session, recorded: self.recorded });
         }
@@ -300,9 +301,12 @@ impl App {
         self.recovery_switch = false;
         self.remembered_root = None;
         self.reset_account_ui();
-        // A space left picked from when this account was shown would narrow the unified list: every way of switching ends here.
-        let unified = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, true, self.parked.len(), false);
-        if let Some(s) = self.session.as_mut().filter(|s| unified && s.sidebar.active_space().is_some()) { s.sidebar.set_space(None); }
+        // The merged list stays whole from every way of switching: a space left picked on the account coming forward is closed, view and search carried.
+        let unified = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, self.rail.one_account, self.parked.len(), false);
+        if let Some(s) = self.session.as_mut().filter(|_| unified) {
+            matrix_desktop::carry_view(&mut s.sidebar, unread_view, &query);
+            s.query = query;
+        }
         self.remember_current();
     }
 

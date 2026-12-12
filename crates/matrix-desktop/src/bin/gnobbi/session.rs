@@ -5397,8 +5397,38 @@ mod restore_tests {
     }
 
     #[test]
+    fn switch_to_closes_the_space_when_the_list_is_merged_without_an_account_picked() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("unified-nopick", false);
+        app.rail.one_account = false;
+        app.switch_to(0);
+        assert!(!in_space(&app));
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
+    fn switch_to_carries_view_and_search_when_the_list_is_merged() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("unified-carry", true);
+        { let s = app.session.as_mut().unwrap(); s.query = "ab".into(); s.sidebar.set_query("ab"); s.sidebar.set_unread_view(true); }
+        app.switch_to(0);
+        let s = app.session.as_ref().unwrap();
+        assert_eq!((s.query.as_str(), s.sidebar.query(), s.sidebar.unread_view()), ("ab", "ab", true));
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
+    fn foreign_space_is_set_after_the_switch() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("unified-foreign", true);
+        app.switch_to(0);
+        assert!(!in_space(&app));
+        assert!(app.session.as_mut().unwrap().sidebar.set_space(Some(scope("!s:t.invalid"))), "set_space after switch_to sticks");
+        assert!(in_space(&app));
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
+
+    #[test]
     fn switching_account_with_every_account_off_keeps_the_space_of_the_one_chosen() {
         let (mut app, dirs) = two_accounts_one_in_a_space("unified-off", false);
+        app.rail.one_account = true;
         app.switch_to(0);
         assert!(in_space(&app));
         for d in dirs { let _ = std::fs::remove_dir_all(&d); }
