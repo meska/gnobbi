@@ -2,7 +2,7 @@
 //! top of a room while a share runs (`banner`) and the bubble of a share (`bubble`). The caller owns every state and acts on
 //! what is returned; nothing here reads a position, starts or stops a share. The map is the still preview of `place`.
 use crate::icons::Icon;
-use crate::list::{one_line, rgb};
+use crate::list::rgb;
 use eframe::egui::{self, Rect, RichText, Sense, Vec2, pos2, vec2};
 use matrix_desktop::{DesignTokens, SafeWebUrl, i18n};
 use matrix_domain::{Fix, RoomScope};
@@ -308,7 +308,8 @@ pub fn banner(ui: &mut egui::Ui, b: &Banner, t: &DesignTokens) -> bool {
     job.wrap.max_rows = 2;
     job.halign = if rtl { egui::Align::RIGHT } else { egui::Align::LEFT };
     let title = ui.painter().layout_job(job);
-    let under = (!second.is_empty()).then(|| one_line(ui, &second, m.secondary + 1., rgb(t.secondary), room));
+    // Wraps (no cap): on a narrow phone or with zoom neither time may be cut.
+    let under = (!second.is_empty()).then(|| ui.painter().layout(second.clone(), egui::FontId::proportional(m.secondary + 1.), rgb(t.secondary), room));
     let all = title.size().y + under.as_ref().map_or(0., |g| 2. + g.size().y);
     egui::Panel::top("live-location-banner").exact_size(high.max(all) + 12.).show_separator_line(false).frame(egui::Frame::NONE.fill(crate::list_fill(t))).show(ui, |ui| {
         let rect = ui.max_rect();
@@ -615,6 +616,41 @@ mod tests {
             let name = found.iter().find(|(l, _)| l == "@b:x").map(|(_, r)| *r).expect("the name");
             let below = maps.iter().filter(|m| m.top() >= name.top()).min_by(|a, b| a.top().total_cmp(&b.top())).expect("its map");
             assert!((name.left() - below.left()).abs() <= 1., "width {width}: name {name:?} map {below:?}");
+        }
+    }
+
+    /// The status line as painted: (glyphs on show, the whole text, elided), read from the shapes.
+    fn painted_status(width: f32) -> (String, String, bool) {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut sh = Shares::new();
+        sh.set(true, "@me:x".into(), vec![share("@me:x", ShareState::Active, now_ms() + 3_600_000)]);
+        let mut found = None;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                room(ui, &sh, &mut None, &matrix_desktop::DARK);
+            });
+            out.textures_delta.clear();
+            found = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.job.text.contains(&i18n::t("Updated {time}").replace("{time}", "")) => {
+                    let shown: String = t.galley.rows.iter().flat_map(|r| r.glyphs.iter().map(|g| g.chr)).collect();
+                    Some((shown, t.galley.job.text.clone(), t.galley.elided))
+                }
+                _ => None,
+            });
+        }
+        found.expect("the status line is painted")
+    }
+
+    #[test]
+    fn both_times_of_the_status_line_are_painted_whole_on_narrow_phones_in_italian() {
+        i18n::apply(i18n::Preference::Fixed("it"), None);
+        let seen: Vec<_> = [291., 353., 363., 436., 1280.].map(|w| (w, painted_status(w))).into();
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        for (width, (shown, whole, elided)) in seen {
+            let strip = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+            assert!(!elided && strip(&shown) == strip(&whole) && whole.contains("Aggiornata"), "width {width}: {shown:?} of {whole:?}");
         }
     }
 
