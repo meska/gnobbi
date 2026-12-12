@@ -3304,6 +3304,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         }
     }
     let _ = ANDROID_APP.set(app);
+    matrix_engine::verification::set_own_flow_hook(mobile::own_flow_hook);
     if let Err(e) = main() {
         log::error!("gnobbi exited: {e}");
     }

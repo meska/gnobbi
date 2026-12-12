@@ -115,4 +115,23 @@ public class NotifierTest {
     @Test public void withoutTheNativeLibraryTheAlertIsGeneric() {
         assertEquals("", Native.alert(ctx, sample("3:7:a", "!r:x")));
     }
+
+    @Test public void verificationRequestInTheBackgroundPostsAndTheTapOnlyBringsTheAppBack() {
+        android.app.NotificationManager nm = ctx.getSystemService(android.app.NotificationManager.class);
+        Shadows.shadowOf((android.app.Application) ctx).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        assertTrue(Notifier.showVerification(ctx, "Verification request", "DEVICE1", false));
+        Notification n = Shadows.shadowOf(nm).getNotification(Notifier.VERIFY_TAG, 0);
+        assertEquals("Verification request", n.extras.getString(Notification.EXTRA_TITLE));
+        Intent i = Shadows.shadowOf(n.contentIntent).getSavedIntent();
+        assertEquals(MainActivity.class.getName(), i.getComponent().getClassName());
+        assertNull(i.getStringExtra(Notifier.EXTRA_ROOM));
+        Notifier.clearVerification(ctx);
+        assertEquals(0, Shadows.shadowOf(nm).size());
+    }
+
+    @Test public void verificationRequestWithTheAppOnScreenPostsNothing() {
+        Shadows.shadowOf((android.app.Application) ctx).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        assertFalse(Notifier.showVerification(ctx, "t", "d", true));
+        assertEquals(0, Shadows.shadowOf(ctx.getSystemService(android.app.NotificationManager.class)).size());
+    }
 }

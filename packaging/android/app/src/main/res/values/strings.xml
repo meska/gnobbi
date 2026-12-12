@@ -3,4 +3,5 @@
     <string name="app_name">Gnobbi</string>
     <string name="channel_messages">Messages</string>
     <string name="notification_generic">New message</string>
+    <string name="channel_verification">Verification</string>
 </resources>

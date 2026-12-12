@@ -417,6 +417,22 @@ pub enum VerificationEvent {
 #[cfg(feature = "sdk")]
 pub(crate) use sdk::run_service;
 
+/// Called from the service thread with every changed snapshot of a flow with one of the account's own devices
+/// (to-device requests: no pusher forwards them). The app uses it for a local notification while it is in the
+/// background but alive; nothing runs when the process is gone.
+static OWN_FLOW_HOOK: std::sync::OnceLock<fn(&VerificationSnapshot)> = std::sync::OnceLock::new();
+
+pub fn set_own_flow_hook(hook: fn(&VerificationSnapshot)) {
+    let _ = OWN_FLOW_HOOK.set(hook);
+}
+
+/// A flow with another user (DM, covered by the room push) never reaches the hook.
+pub(crate) fn notify_own_flow(own: Option<&str>, snapshot: &VerificationSnapshot) {
+    if own == Some(snapshot.user_id.as_str()) && let Some(hook) = OWN_FLOW_HOOK.get() {
+        hook(snapshot);
+    }
+}
+
 #[cfg(test)]
 mod sort_tests {
     use super::*;
@@ -436,5 +452,30 @@ mod sort_tests {
         sort_devices(&mut v);
         let ids: Vec<_> = v.iter().map(|x| x.device_id.as_str()).collect();
         assert_eq!(ids, ["C", "A2", "B", "A", "Z"]);
+    }
+}
+
+#[cfg(test)]
+mod own_flow_hook_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn snap(user: &str) -> VerificationSnapshot {
+        VerificationSnapshot {
+            account_id: AccountId::new(1), user_id: user.into(), device_id: "D".into(), flow_id: "f".into(),
+            state: VerificationState::Requested, device_verified: false, sas_emoji: None, qr: None,
+            peer_scans: false, peer_shows: false, target: VerificationTargetInfo::AnyOf(vec![]),
+        }
+    }
+
+    // One test: the hook is process-wide and set once.
+    #[test]
+    fn only_flows_with_the_accounts_own_devices_reach_the_hook() {
+        set_own_flow_hook(|s| { assert_eq!(s.state, VerificationState::Requested); CALLS.fetch_add(1, Ordering::SeqCst); });
+        notify_own_flow(Some("@me:x"), &snap("@me:x"));
+        notify_own_flow(Some("@me:x"), &snap("@other:x"));
+        notify_own_flow(None, &snap("@me:x"));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     }
 }

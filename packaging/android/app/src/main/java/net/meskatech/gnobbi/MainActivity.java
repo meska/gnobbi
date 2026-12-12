@@ -46,6 +46,7 @@ public class MainActivity extends NativeActivity {
         Native.onUiMode(Native.uiMode(this)); // before super: super wakes the Rust thread, which must not draw a frame with a stale mode
         super.onResume();
         resumed = true;
+        Notifier.clearVerification(this);
     }
 
     // Not onResume: there the window has no focus yet and the system still answers a null clip (the wipe would be skipped for good).
@@ -63,6 +64,15 @@ public class MainActivity extends NativeActivity {
     public void onConfigurationChanged(android.content.res.Configuration config) {
         Native.onUiMode(config.uiMode); // uiMode is in configChanges: no recreation, so this is the only signal
         super.onConfigurationChanged(config);
+    }
+
+    /** Called from the engine's thread (JNI) for a request from the user's own device; see {@link Notifier#showVerification}. */
+    public void verificationRequest(String title, String text) {
+        Notifier.showVerification(this, title, text, resumed);
+    }
+
+    public void verificationClear() {
+        Notifier.clearVerification(this);
     }
 
     @Override
