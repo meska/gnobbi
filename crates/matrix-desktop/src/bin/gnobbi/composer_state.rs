@@ -30,9 +30,12 @@ pub struct Tray {
     panel: bool,
     /// The keyboard was told to close and has not finished: its height must not close the panel.
     closing: bool,
+    /// The keyboard that was closing settled on a lower height and stays (the bar of a hardware keyboard): the panel is all there is.
+    down: bool,
     /// Height of the keyboard last seen, which the panel takes over.
     kept: f32,
-    /// The panel was closed for the keyboard, which has not arrived yet: its space stays reserved so the bar does not drop.
+    /// The panel gives way to a keyboard that is not all the way up yet (asked for, or the field was tapped): the panel stays drawn
+    /// in the keyboard's place and its space reserved, so nothing flashes and the bar does not move.
     opening: bool,
     /// When `opening` began.
     since: f64,
@@ -40,26 +43,35 @@ pub struct Tray {
     search: bool,
     /// The search keyboard has been up: only then is its height gone for good a system close, and the panel shrinks above it.
     seen: bool,
+    /// The keyboard height of the last `observe` is its end frame, not yet where the keyboard is (iOS: until the keyboard stopped).
+    moving: bool,
 }
 
 /// A keyboard that does not show up (hardware keyboard) stops being waited for after this many seconds.
 pub const OPENING_MAX: f64 = 1.;
 
 impl Tray {
-    /// Called every frame with the keyboard height now (0 = closed), in the same points the layout reserves for it, and the time.
-    pub fn observe(&mut self, keyboard: f32, now: f64) {
+    /// Called every frame with the keyboard height now (0 = closed), in the same points the layout reserves for it, whether that height
+    /// is still on its way (`moving`: the system gives the final height at once and the keyboard follows), and the time.
+    pub fn observe(&mut self, keyboard: f32, moving: bool, now: f64) {
+        self.moving = moving;
         if keyboard <= 0. {
-            self.closing = false;
+            if !moving { self.closing = false; self.down = false; } // gone, not just on its way down
             if self.search && self.seen { self.search = false; self.seen = false; } // the system closed the search keyboard: back to the full panel
         } else {
             self.seen = self.seen || self.search;
-            self.opening = false;
             if self.panel && !self.closing && !self.search {
-                self.panel = false; // the field was tapped: the keyboard is back and the panel gives way
+                // The field was tapped: the keyboard is coming back and the panel gives way, but only once it is up.
+                self.panel = false;
+                self.opening = true;
+                self.since = now;
+            } else if self.closing && !moving && keyboard < self.kept - 0.5 {
+                self.down = true;
             }
+            if self.opening && !moving { self.opening = false; }
         }
         if self.opening && now - self.since > OPENING_MAX { self.opening = false; }
-        if keyboard > 0. && !self.panel {
+        if keyboard > 0. && !self.panel && !self.opening {
             self.kept = keyboard;
         }
     }
@@ -68,13 +80,20 @@ impl Tray {
     pub fn toggle(&mut self, keyboard: f32, now: f64) -> Handover {
         self.panel = !self.panel;
         self.search = false;
+        self.down = false;
         self.closing = self.panel && keyboard > 0.;
-        self.opening = !self.panel && keyboard <= 0.;
+        self.opening = !self.panel && (keyboard <= 0. || self.moving); // not all the way up: its space stays reserved
         self.since = now;
         if self.panel { Handover::ToPanel } else { Handover::ToKeyboard }
     }
 
     pub fn open(&self) -> bool { self.panel }
+
+    /// The panel is drawn: open, or kept in place while the keyboard rises (never a blank hole between the two).
+    pub fn shown(&self) -> bool { self.panel || self.opening }
+
+    /// The toggle shows the keyboard icon: the panel is in place (the keyboard is gone) or still there waiting for the keyboard. Never ahead of the panel.
+    pub fn keyboard_icon(&self) -> bool { (self.panel && (!self.closing || self.down)) || self.opening }
 
     /// The picker's search field took the focus: the keyboard that follows belongs to the search, the panel stays.
     pub fn search_focus(&mut self) { self.search = self.panel; if !self.search { self.seen = false; } }
@@ -96,7 +115,7 @@ impl Tray {
     pub fn back(&mut self) -> bool { self.dismiss_search() || { let was = self.panel; self.close(); was } }
 
     /// The bar is not in the room any more: no panel, nothing reserved.
-    pub fn close(&mut self) { self.panel = false; self.search = false; self.seen = false; self.closing = false; self.opening = false; }
+    pub fn close(&mut self) { self.panel = false; self.search = false; self.seen = false; self.closing = false; self.down = false; self.opening = false; }
 
     pub fn has_keyboard_height(&self) -> bool { self.kept > 0. }
 
@@ -121,44 +140,44 @@ mod tests {
     #[test]
     fn search_again_after_the_system_closed_the_search_keyboard() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         t.search_focus();
-        t.observe(340., 0.);
-        t.observe(0., 0.); // the system closed the keyboard
+        t.observe(340., false, 0.);
+        t.observe(0., false, 0.); // the system closed the keyboard
         assert!(t.open() && !t.search());
         t.search_focus();
-        t.observe(0., 0.); // not up yet
+        t.observe(0., false, 0.); // not up yet
         assert!(t.search(), "the second tap is waited for like the first");
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert!(t.open() && t.search() && t.compact());
     }
 
     #[test]
     fn keyboard_hands_over_to_the_panel_at_the_same_height_and_back() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         assert_eq!(t.toggle(336., 0.), Handover::ToPanel);
         assert!(t.open() && t.height(852.) == 336.);
         // The keyboard is still sliding down: its height neither closes the panel nor changes the height.
-        t.observe(200., 0.);
+        t.observe(200., false, 0.);
         assert!(t.open() && t.height(852.) == 336.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         assert!(t.open() && t.height(852.) == 336.);
         assert_eq!(t.toggle(0., 0.), Handover::ToKeyboard);
         assert!(!t.open() && t.height(852.) == 336., "blank until the keyboard arrives");
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         assert!(!t.open() && t.height(852.) == 0.);
     }
 
     #[test]
     fn tapping_the_field_with_the_panel_open_brings_the_keyboard_back_and_closes_the_panel() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
-        t.observe(340., 0.);
+        t.observe(0., false, 0.);
+        t.observe(340., false, 0.);
         assert!(!t.open());
     }
 
@@ -166,7 +185,7 @@ mod tests {
     fn panel_without_a_keyboard_uses_the_default_height_and_stays_open_until_closed() {
         let mut t = Tray::default();
         assert_eq!(t.toggle(0., 0.), Handover::ToPanel);
-        for _ in 0..3 { t.observe(0., 0.); }
+        for _ in 0..3 { t.observe(0., false, 0.); }
         assert!(t.open() && t.height(852.) == 0.4 * 852.);
         assert_eq!(t.height(1000.), 400., "the share follows the screen: no state kept");
     }
@@ -187,15 +206,15 @@ mod tests {
     #[test]
     fn opening_and_closing_the_panel_many_times_never_gets_stuck() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         for i in 0..20 {
             let kb = if i % 2 == 0 { 336. } else { 0. };
             let first = t.toggle(kb, 0.);
             assert_eq!(first, Handover::ToPanel, "round {i}");
-            t.observe(0., 0.);
+            t.observe(0., false, 0.);
             assert!(t.open() && t.height(852.) == 336., "round {i}");
             assert_eq!(t.toggle(0., 0.), Handover::ToKeyboard);
-            t.observe(336., 0.);
+            t.observe(336., false, 0.);
             assert!(!t.open() && t.height(852.) == 0., "round {i}");
         }
     }
@@ -203,19 +222,19 @@ mod tests {
     #[test]
     fn rotation_with_the_panel_open_keeps_it_open() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         // Rotation: iOS reports no keyboard while the panel is up; the panel must not close or lose its height.
-        for _ in 0..5 { t.observe(0., 0.); }
+        for _ in 0..5 { t.observe(0., false, 0.); }
         assert!(t.open() && t.height(852.) == 336.);
     }
 
     #[test]
     fn rotation_with_the_keyboard_open_updates_the_height_the_panel_will_take() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
-        t.observe(200., 0.); // landscape keyboard
+        t.observe(336., false, 0.);
+        t.observe(200., false, 0.); // landscape keyboard
         t.toggle(200., 0.);
         assert_eq!(t.height(852.), 200.);
     }
@@ -223,26 +242,130 @@ mod tests {
     #[test]
     fn going_back_to_the_keyboard_keeps_the_height_reserved_until_it_arrives_or_a_second_passes() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         assert_eq!(t.toggle(0., 5.), Handover::ToKeyboard);
         assert!(!t.open() && t.height(852.) == 336., "blank space where the keyboard will be");
-        t.observe(0., 5.5);
+        t.observe(0., false, 5.5);
         assert_eq!(t.height(852.), 336.);
-        t.observe(336., 5.6);
+        t.observe(336., false, 5.6);
         assert!(t.height(852.) == 0., "keyboard is here: the space is its own");
         t.toggle(336., 6.);
-        t.observe(0., 6.);
+        t.observe(0., false, 6.);
         t.toggle(0., 7.);
-        t.observe(0., 8.5);
+        t.observe(0., false, 8.5);
         assert!(t.height(852.) == 0., "no keyboard came (hardware keyboard): stop waiting");
+    }
+
+    /// A step of what iOS reports: the keyboard height as it goes (end frame at once) and whether it is still on its way.
+    type Step = (f32, bool);
+
+    /// Feeds the steps one per frame; at each of them the panel is drawn (`shown`) and has its height reserved exactly when `want` says.
+    fn frames(t: &mut Tray, now: &mut f64, steps: &[Step], want: bool, what: &str) {
+        for &(k, moving) in steps {
+            *now += 0.016;
+            t.observe(k, moving, *now);
+            assert_eq!((t.shown(), t.height(852.) > 0.), (want, want), "{what}: keyboard {k} moving {moving}");
+        }
+    }
+
+    /// The panel is open and the keyboard is gone (settled at 0).
+    fn panel_open() -> (Tray, f64) {
+        let (mut t, mut now) = (Tray::default(), 0.);
+        t.observe(336., false, now);
+        t.toggle(336., now);
+        frames(&mut t, &mut now, &[(0., true), (0., true), (0., false)], true, "keyboard leaves");
+        (t, now)
+    }
+
+    #[test]
+    fn emoji_to_keyboard_holds_the_panel_and_the_height_until_the_keyboard_has_stopped() {
+        for back in [336., 291.] {
+            let (mut t, mut now) = panel_open();
+            t.toggle(0., now);
+            assert!(!t.open() && t.keyboard_icon());
+            frames(&mut t, &mut now, &[(0., false), (0., false)], true, "asked, not here");
+            // iOS: the end frame at once, the keyboard still rising.
+            frames(&mut t, &mut now, &[(back, true), (back, true), (back, true)], true, "rising");
+            assert!(t.height(852.) == 336. && t.keyboard_icon(), "same space and icon while it rises");
+            frames(&mut t, &mut now, &[(back, false), (back, false)], false, "stopped");
+            assert!(!t.keyboard_icon() && t.has_keyboard_height());
+            assert_eq!(t.kept, back, "the next panel takes this keyboard's height");
+        }
+    }
+
+    #[test]
+    fn tapping_the_field_with_the_panel_open_keeps_the_panel_until_the_keyboard_has_stopped() {
+        let (mut t, mut now) = panel_open();
+        frames(&mut t, &mut now, &[(0., false)], true, "panel only");
+        frames(&mut t, &mut now, &[(336., true), (336., true)], true, "keyboard rising");
+        assert!(!t.open(), "the panel has given way");
+        frames(&mut t, &mut now, &[(336., false)], false, "keyboard up");
+    }
+
+    #[test]
+    fn keyboard_to_emoji_changes_the_icon_when_the_keyboard_is_gone() {
+        let (mut t, mut now) = (Tray::default(), 0.);
+        t.observe(336., false, now);
+        t.toggle(336., now);
+        frames(&mut t, &mut now, &[(336., false)], true, "asked, still up");
+        assert!(t.open() && !t.keyboard_icon());
+        frames(&mut t, &mut now, &[(0., true), (0., true)], true, "going");
+        assert!(!t.keyboard_icon(), "the keyboard is still on its way down");
+        frames(&mut t, &mut now, &[(0., false)], true, "gone");
+        assert!(t.keyboard_icon() && t.height(852.) == 336.);
+    }
+
+    #[test]
+    fn a_keyboard_that_stays_low_after_the_panel_is_asked_does_not_hold_the_icon() {
+        let (mut t, mut now) = (Tray::default(), 0.);
+        t.observe(336., false, now);
+        t.toggle(336., now);
+        frames(&mut t, &mut now, &[(55., true), (55., true)], true, "going");
+        assert!(!t.keyboard_icon());
+        frames(&mut t, &mut now, &[(55., false), (55., false)], true, "stopped at 55");
+        assert!(t.open() && t.keyboard_icon(), "panel open: the button offers the keyboard");
+    }
+
+    #[test]
+    fn a_keyboard_that_never_arrives_stops_being_waited_for_the_height_included() {
+        let (mut t, mut now) = panel_open();
+        t.toggle(0., now);
+        frames(&mut t, &mut now, &[(0., false)], true, "waiting");
+        now += OPENING_MAX + 0.1;
+        t.observe(0., false, now);
+        assert!(!t.shown() && t.height(852.) == 0.);
+    }
+
+    /// Taps at every spacing, with the keyboard answering the way iOS does (end height at once, settled a few frames later): at every
+    /// frame the bottom is a panel, the reserved blank, or a keyboard that has stopped; the icon is never ahead of the panel.
+    #[test]
+    fn quick_repeated_taps_never_reserve_zero() {
+        for gap in 1..=9 {
+            let (mut t, mut now, mut kb, mut moving_for) = (Tray::default(), 0., 336f32, 0);
+            t.observe(kb, false, now);
+            for frame in 0..120 {
+                now += 0.016;
+                if moving_for > 0 { moving_for -= 1; }
+                t.observe(kb, moving_for > 0, now);
+                if frame % gap == 0 {
+                    kb = match t.toggle(kb, now) { Handover::ToPanel => 0., Handover::ToKeyboard => 336. };
+                    moving_for = 4;
+                }
+                let h = t.height(852.);
+                assert!(h > 0. || kb >= 336. && moving_for == 0, "gap {gap} frame {frame}: keyboard {kb}, nothing reserved");
+                assert!(h == 0. || h == 336., "gap {gap} frame {frame}: height {h} jumped");
+                assert!(!t.open() || t.shown(), "gap {gap} frame {frame}: panel open but not drawn");
+                assert!(!t.keyboard_icon() || t.shown(), "gap {gap} frame {frame}: keyboard icon without a panel");
+            }
+        }
     }
 
     #[test]
     fn close_drops_the_panel_and_the_reserved_space() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
         t.close();
         assert!(!t.open() && t.height(852.) == 0.);
@@ -251,27 +374,27 @@ mod tests {
     #[test]
     fn focusing_the_picker_search_keeps_the_panel_and_its_height_when_the_keyboard_arrives() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         t.search_focus();
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert!(t.open() && t.search() && t.height(852.) == 336.);
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert!(t.open() && t.search(), "stays so while the keyboard stays");
     }
 
     #[test]
     fn esc_or_a_tap_outside_the_search_returns_to_the_full_panel_without_keyboard() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         t.search_focus();
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert!(t.dismiss_search());
-        t.observe(200., 0.); // the keyboard is still sliding down
-        t.observe(0., 0.);
+        t.observe(200., false, 0.); // the keyboard is still sliding down
+        t.observe(0., false, 0.);
         assert!(t.open() && !t.search() && t.height(852.) == 336.);
         assert!(!t.dismiss_search(), "nothing left to dismiss");
     }
@@ -279,11 +402,11 @@ mod tests {
     #[test]
     fn only_the_keyboard_icon_leaves_the_panel_for_the_message_keyboard() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         t.search_focus();
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert_eq!(t.toggle(340., 1.), Handover::ToKeyboard);
         assert!(!t.open() && !t.search());
     }
@@ -291,14 +414,14 @@ mod tests {
     #[test]
     fn android_back_closes_search_and_keyboard_first_then_the_panel() {
         let mut t = Tray::default();
-        t.observe(336., 0.);
+        t.observe(336., false, 0.);
         t.toggle(336., 0.);
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         t.search_focus();
-        t.observe(340., 0.);
+        t.observe(340., false, 0.);
         assert!(t.back());
         assert!(t.open() && !t.search(), "first step: the panel stays");
-        t.observe(0., 0.);
+        t.observe(0., false, 0.);
         assert!(t.open());
         assert!(t.back());
         assert!(!t.open() && !t.search(), "second step: the panel closes");

@@ -1,7 +1,7 @@
 //! Phone facts in one place: safe-area insets, on-screen keyboard height, touch targets. The rest of the UI only reads
 //! `content_rect()` and `target()`. On desktop all of it is zero/off unless the test hooks below simulate a phone.
 use eframe::egui;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Smallest side of anything tappable on a touch screen (iOS HIG 44 pt, Android 48 dp).
 const TOUCH: f32 = if cfg!(target_os = "android") { 48. } else { 44. };
@@ -14,6 +14,18 @@ static KEYBOARD: AtomicU32 = AtomicU32::new(0);
 /// Points of the window bottom covered by the on-screen keyboard (0 = closed). The platform observer calls this from any thread.
 pub fn set_keyboard(points: f32) {
     KEYBOARD.store(points.max(0.).to_bits(), Ordering::Relaxed);
+}
+
+/// The height in `KEYBOARD` is where the keyboard is going, not yet where it is (iOS gives the end frame when it starts to move).
+static MOVING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_keyboard_moving(moving: bool) {
+    MOVING.store(moving, Ordering::Relaxed);
+}
+
+/// The keyboard is still on its way to `keyboard()`; false where the platform has no such signal.
+pub fn keyboard_moving() -> bool {
+    MOVING.load(Ordering::Relaxed)
 }
 
 /// Points of the window bottom the keyboard covers now (0 = closed).
@@ -102,6 +114,7 @@ pub fn observe_keyboard(ctx: &egui::Context) {
             };
             let covered = if source.ends_with("Hide") { Some(0.) } else { covered_by_keyboard((bounds.size.width, bounds.size.height), (local.min().y, local.size.width)) };
             let Some(covered) = covered else { return };
+            set_keyboard_moving(source.starts_with("Will")); // first, so a frame that sees the new height never sees it as settled
             set_keyboard(covered);
             ctx.request_repaint();
         });

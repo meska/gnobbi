@@ -160,7 +160,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         // A tap on the message field while searching: its keyboard is the one that stays, the panel gives way.
         if focus { tray.search_focus(); } else if tray.search() && ui.memory(|m| m.has_focus(nid("composer-text"))) { tray.close(); } else { tray.dismiss_search(); }
         let was = tray.search();
-        tray.observe(keyboard, now);
+        tray.observe(keyboard, crate::mobile::keyboard_moving(), now);
         // The system closed the search keyboard without taking the focus: let go of the field too.
         if was && !tray.search() && let Some(s) = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::new(SEARCH_ID))) { ui.memory_mut(|m| m.surrender_focus(s)); }
     }
@@ -232,7 +232,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
         if let Some(p) = phone {
             // One emoji button, always inside the pill. Room bar: it swaps the keyboard for the panel (keyboard icon while open); the thread bar has no panel and opens the popup.
-            let open = phone_panel && tray.open();
+            let open = phone_panel && tray.keyboard_icon();
             if round_at(ui, p[1], &format!("composer-emoji-button{salt}"), if open { Icon::Keyboard } else { Icon::Smiley }, None, 1., true, if open { i18n::t("Keyboard") } else { i18n::t("Emoji") }).clicked() {
                 if phone_panel {
                     match tray.toggle(keyboard, now) {
@@ -389,9 +389,12 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         // Keyboard heights include the home indicator; the fallback is measured inside the safe area.
         // Search: the keyboard is up and already out of the layout, so the panel shrinks to the search field and a row or two above it.
         let strip = if tray.compact() { crate::emoji_picker::compact_height() } else if tray.has_keyboard_height() { (height - reserved).max(0.) } else { height };
+        // With the keyboard's inset in the layout the strip is nothing, but while the panel is held (the keyboard still rising) it is drawn
+        // over the keyboard's place, outside the layout: the bar stays where it is and nothing flashes.
+        let draw = if keyboard > 0. && !tray.compact() { height } else { strip };
         if height > 0. {
             if !tray.open() { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::composer_state::OPENING_MAX)); }
-            phone_panel_view(ui, row_bottom, strip, tray.open().then(|| nid("composer-text")), tray.compact(), draft, &mut stickers, t);
+            phone_panel_view(ui, row_bottom, strip, draw, tray.shown().then(|| nid("composer-text")), tray.compact(), draft, &mut stickers, t);
         }
         // The bottom panel is as tall as it was last frame: when the strip appears or goes, draw again at once so the bar does not jump for a frame.
         let strip_id = egui::Id::new("composer-tray-strip");
@@ -456,15 +459,16 @@ pub fn timeline_pull(ui: &egui::Ui, timeline: egui::Rect) {
 }
 
 /// The phone panel under the bar: Emoji | Sticker tabs (`id` = the text field; None = blank while the keyboard is on its way).
-fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, id: Option<egui::Id>, compact: bool, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
+fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: Option<egui::Id>, compact: bool, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
     // The bar's row may have grown the ui past the screen: the panel ends at the screen's edge.
     let w = ui.available_width().min(ui.ctx().content_rect().right() - ui.max_rect().left());
-    let rect = egui::Rect::from_min_size(egui::pos2(ui.max_rect().left(), row_bottom), egui::vec2(w, h));
-    ui.allocate_rect(rect, egui::Sense::hover());
-    let Some(id) = id.filter(|_| h > 0.) else { return };
+    let left = ui.max_rect().left();
+    ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, h)), egui::Sense::hover());
+    let Some(id) = id.filter(|_| draw > 0.) else { return };
+    let rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, draw)).intersect(ui.ctx().viewport_rect());
     let tab = egui::Id::new(crate::stickers::TAB_ID);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    ui.set_clip_rect(rect);
     let ui = &mut ui;
     let head = Head { tabs: stickers.is_some(), end: 0. };
     let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
@@ -1371,18 +1375,30 @@ mod tests {
 
     /// The room bar on a phone with a given keyboard height (also in the safe area, as on a device) and the events of one frame.
     fn phone_frame(bar: &Bar, draft: &mut String, kb: f32, events: Vec<eframe::egui::Event>) -> Option<eframe::egui::Rect> {
+        phone_step(bar, draft, kb, false, events).0
+    }
+
+    /// One frame as the app lays it out (the root ui cut to the safe area, which the keyboard's height is part of), the keyboard height
+    /// `moving` or not. Returns the search field's rect when the panel is drawn, and the message field's y in the last pass.
+    fn phone_step(bar: &Bar, draft: &mut String, kb: f32, moving: bool, events: Vec<eframe::egui::Event>) -> (Option<eframe::egui::Rect>, f32) {
         use eframe::egui;
         crate::mobile::set_keyboard(kb);
+        crate::mobile::set_keyboard_moving(moving);
         let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: if kb > 0. { kb } else { 34. }, ..Default::default() });
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), safe_area_insets: Some(insets), events, ..Default::default() };
-        let mut out = bar.ctx.run_ui(input, |ui| { super::panel(egui::Frame::NONE).show(ui, |ui| {
+        let mut out = bar.ctx.run_ui(input, |ui| { let mut ui = crate::mobile::safe_ui(ui, egui::Color32::BLACK); super::panel(egui::Frame::NONE).show(&mut ui, |ui| {
             let (mut a, mut b, mut c, mut d, mut e, mut f) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
             let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
             super::show(ui, "", draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
         }); });
         out.textures_delta.clear();
-        // The picker's search field (the only text input but the message one, which is a multiline TextInput too: the first is the search).
-        out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).find(|(_, n)| format!("{:?}", n.role()) == "TextInput").and_then(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+        crate::mobile::set_keyboard_moving(false);
+        // The whole tree of the last pass (`read_response` would still give the discarded one). The message field is the multiline input,
+        // the picker's search field the only other.
+        let nodes: Vec<_> = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| Some((format!("{:?}", n.role()), n.bounds()?))).collect();
+        let field = nodes.iter().find(|(r, _)| r == "TextInput").map(|(_, b)| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
+        let y = nodes.iter().find(|(r, _)| r == "MultilineTextInput").map(|(_, b)| ((b.y0 + b.y1) / 2.) as f32).expect("the message field");
+        (field, y)
     }
 
     /// Panel open, a tap on «Search», the search keyboard (340) up. Returns the bar, its draft and the field's id.
@@ -1448,6 +1464,79 @@ mod tests {
         phone_frame(&bar, &mut draft, 0., vec![]);
         assert!(!tray(&bar).open(), "one Back closes the panel");
         assert!(!super::back_phone_panel(&bar.ctx), "the next Back is the app's");
+        crate::mobile::set_keyboard(0.);
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// What the phone shows in each frame of a keyboard <-> emoji round trip as iOS reports it: the keyboard's end height at once (`rise` and
+    /// `fall` frames, still moving), then the settled height. Returns (what, panel drawn, bar's y) per frame.
+    fn ios_round_trip(back: f32) -> Vec<(&'static str, bool, f32)> {
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+        let bar = Bar::sized(436., 900., "");
+        let mut draft = String::new();
+        let mut seen = vec![];
+        let mut step = |what: &'static str, kb: f32, moving: bool, ev: Vec<Event>| {
+            let (field, y) = phone_step(&bar, &mut draft, kb, moving, ev);
+            seen.push((what, field.is_some(), y));
+        };
+        let tap = |pos: egui::Pos2| {
+            let b = move |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            [vec![Event::PointerMoved(pos)], vec![b(true)], vec![b(false)]]
+        };
+        for _ in 0..6 { step("up", 336., false, vec![]); }
+        for ev in tap(bar.center("composer-emoji-button")) { step("tap", 336., false, ev); }
+        for _ in 0..2 { step("tapped", 336., false, vec![]); }
+        for _ in 0..2 { step("fall", 0., true, vec![]); }
+        for _ in 0..3 { step("down", 0., false, vec![]); }
+        for ev in tap(bar.center("composer-emoji-button")) { step("tap back", 0., false, ev); }
+        for _ in 0..2 { step("asked", 0., false, vec![]); }
+        for _ in 0..4 { step("rise", back, true, vec![]); }
+        for _ in 0..3 { step("up again", back, false, vec![]); }
+        seen
+    }
+
+    #[test]
+    fn the_panel_stays_drawn_and_the_bar_does_not_move_while_the_ios_keyboard_comes_and_goes() {
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        for back in [336., 291.] {
+            let seen = ios_round_trip(back);
+            let rest = seen[5].2;
+            let at = |what: &str| seen.iter().enumerate().filter(move |(_, s)| s.0 == what).map(|(i, _)| i).collect::<Vec<_>>();
+            let (released, last_rise, first_back) = (at("tap")[2], *at("rise").last().unwrap(), at("up again")[0]);
+            for (i, (what, drawn, y)) in seen.iter().enumerate().skip(5) {
+                let moving_to_new = i >= first_back && back != 336.; // a shorter keyboard moves the bar once, when it has stopped
+                assert!(*y == rest || moving_to_new, "frame {i} {what} (keyboard back at {back}): bar at {y}, was {rest}");
+                assert_eq!(*drawn, (released..=last_rise).contains(&i), "frame {i} {what} (keyboard back at {back}): panel drawn?");
+            }
+            let end: Vec<f32> = seen[first_back..].iter().map(|s| s.2).collect();
+            assert!(end.iter().all(|y| *y == end[0]), "bar settled in one step: {end:?}");
+        }
+        crate::mobile::set_keyboard(0.);
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn tapping_the_field_with_the_panel_open_keeps_the_panel_drawn_until_the_ios_keyboard_has_stopped() {
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        let bar = Bar::sized(436., 900., "");
+        let mut draft = String::new();
+        for _ in 0..6 { phone_step(&bar, &mut draft, 336., false, vec![]); }
+        let pos = bar.center("composer-emoji-button");
+        let b = |pressed| eframe::egui::Event::PointerButton { pos, button: eframe::egui::PointerButton::Primary, pressed, modifiers: eframe::egui::Modifiers::NONE };
+        for ev in [vec![eframe::egui::Event::PointerMoved(pos)], vec![b(true)], vec![b(false)]] { phone_step(&bar, &mut draft, 336., false, ev); }
+        for (kb, moving) in [(0., true), (0., true), (0., false), (0., false)] { phone_step(&bar, &mut draft, kb, moving, vec![]); }
+        let (rest, _) = phone_step(&bar, &mut draft, 0., false, vec![]);
+        assert!(rest.is_some() && tray(&bar).open(), "panel open, no keyboard");
+        let y = phone_step(&bar, &mut draft, 0., false, vec![]).1;
+        for i in 0..4 { // the field is tapped: the end height at once, the keyboard still rising
+            let (field, now_y) = phone_step(&bar, &mut draft, 336., true, vec![]);
+            assert!(field.is_some() && tray(&bar).shown(), "rising frame {i}: panel drawn");
+            assert_eq!(now_y, y, "rising frame {i}: bar moved");
+        }
+        let (field, now_y) = phone_step(&bar, &mut draft, 336., false, vec![]);
+        assert!(field.is_none() && !tray(&bar).shown() && now_y == y, "stopped: panel gone, bar where it was");
         crate::mobile::set_keyboard(0.);
         crate::mobile::FORCE_TOUCH.set(false);
     }

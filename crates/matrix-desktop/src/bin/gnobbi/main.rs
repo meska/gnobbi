@@ -1353,7 +1353,7 @@ impl App {
                         let mut tray = composer_state::Tray::default();
                         // Seed a previous keyboard without reserving the space of a currently open one.
                         let kept = matrix_desktop::hooks::var("GNOBBI_EGUI_PANEL_KEPT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.);
-                        tray.observe(kept, 0.);
+                        tray.observe(kept, false, 0.);
                         tray.toggle(0., 0.);
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new(composer::TRAY_ID), tray));
                     }
