@@ -286,6 +286,17 @@ mod tests {
     }
 
     #[test]
+    fn moved_point_stays_selected_when_zooming_out() {
+        let mut v = view(15.);
+        v.pan(60., 0.);
+        assert!(v.moved());
+        let selected = v.point();
+        v.set_zoom(MIN_ZOOM);
+        assert_eq!(v.point(), selected);
+        assert!(v.moved(), "zooming out must not turn a selected point into GPS");
+    }
+
+    #[test]
     fn zoom_stays_between_the_limits() {
         let mut v = view(18.5);
         v.double_tap(10., 10.);
