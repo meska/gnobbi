@@ -5365,6 +5365,45 @@ mod restore_tests {
         for d in [source, target] { let _ = std::fs::remove_dir_all(&d); }
     }
 
+    /// Two accounts, `unified_list` on; the one parked still has a space picked from when it was shown.
+    fn two_accounts_one_in_a_space(name: &str, unified_all: bool) -> (crate::App, [std::path::PathBuf; 2]) {
+        let (source, target) = (dir(&format!("{name}-source")), dir(&format!("{name}-target")));
+        let mut app = crate::App::new(None, source.join("root"), None, None, false);
+        app.prefs.unified_list = true;
+        app.prefs.unified_all = unified_all;
+        let mut parked = session(&target);
+        parked.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope("!s:t.invalid"), name: "S".into(), unread: 0, info: RoomInfo { is_space: true, children: vec![RoomId::new(A)], ..Default::default() } })));
+        assert!(parked.sidebar.set_space(Some(scope("!s:t.invalid"))));
+        app.session = Some(session(&source));
+        app.parked.push(crate::Parked { root: target.join("root"), session: parked, recorded: false });
+        (app, [source, target])
+    }
+
+    fn in_space(app: &crate::App) -> bool { app.session.as_ref().unwrap().sidebar.active_space().is_some() }
+
+    #[test]
+    fn every_way_to_switch_account_keeps_the_unified_list_whole() {
+        // switch_to is what the tray, the drawer, the wake-up and the links call; open_account is the menu's; the merged row carries view and search too.
+        for via in 0..3 {
+            let (mut app, dirs) = two_accounts_one_in_a_space(&format!("unified-{via}"), true);
+            match via {
+                0 => app.switch_to(0),
+                1 => { let root = app.parked[0].root.clone(); app.open_account(root) }
+                _ => app.switch_keeping_view(0),
+            }
+            assert!(!in_space(&app), "via {via}: the space left over from before narrows the unified list");
+            for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+        }
+    }
+
+    #[test]
+    fn switching_account_with_every_account_off_keeps_the_space_of_the_one_chosen() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("unified-off", false);
+        app.switch_to(0);
+        assert!(in_space(&app));
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
+
     #[test]
     fn message_hit_in_the_already_open_room_overrides_restore() {
         let d = dir("message-hit");

@@ -300,6 +300,9 @@ impl App {
         self.recovery_switch = false;
         self.remembered_root = None;
         self.reset_account_ui();
+        // A space left picked from when this account was shown would narrow the unified list: every way of switching ends here.
+        let unified = matrix_desktop::unified_applies(self.prefs.unified_list, self.prefs.unified_all, true, self.parked.len(), false);
+        if let Some(s) = self.session.as_mut().filter(|s| unified && s.sidebar.active_space().is_some()) { s.sidebar.set_space(None); }
         self.remember_current();
     }
 
@@ -1733,8 +1736,8 @@ impl App {
             self.open_merged_room(i, scope);
         }
         if let Some((i, scope)) = self.rail.foreign.take() {
-            if let Some(p) = self.parked.get_mut(i) { p.session.sidebar.set_space(Some(scope)); }
             self.switch_to(i);
+            if let Some(s) = &mut self.session { s.sidebar.set_space(Some(scope)); }
         }
         if let Some((i, hit)) = self.merged_hit.take() {
             self.open_account_hit(i, &hit);
