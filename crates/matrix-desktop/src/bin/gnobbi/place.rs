@@ -212,15 +212,45 @@ pub fn show(ui: &mut egui::Ui, id: &str, fix: &Fix, name: &str, inner: f32, open
         ui.label(egui::RichText::new(name).strong());
     }
     let shown = preview(ui, id, fix, inner, open, t);
-    if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
-        open_point(fix, open);
-    }
-    if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
-        *open = Some(url);
-    }
+    foot(ui, id, fix, inner, open, |ui, open| {
+        if ui.link(egui::RichText::new(coordinates(fix)).color(crate::list::rgb(t.accent))).clicked() {
+            open_point(fix, open);
+        }
+        if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
+            *open = Some(url);
+        }
+    });
     if cfg!(any(target_os = "ios", target_os = "android")) && ui.button(i18n::t("Open in Maps")).clicked() && !open_in_maps(fix, name) {
         *open = SafeWebUrl::parse(&map_url(MapPlatform::Desktop, fix.lat, fix.lon));
     }
+}
+
+/// The lines under the map (`rows`) and, at their far end, the globe: it opens the point on openstreetmap.org on every
+/// platform, through `open`, so the «Open link» dialog asks first. As wide as the map, in the direction of the bubble; the
+/// globe is a square of the button size (44 on touch) and the lines are centred on it when they are shorter.
+pub fn foot(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Option<SafeWebUrl>, rows: impl FnOnce(&mut egui::Ui, &mut Option<SafeWebUrl>)) -> egui::Response {
+    let rtl = ui.layout().prefer_right_to_left();
+    // Per message: the uis of two bubbles have the same id.
+    let id = egui::Id::unique(("place-globe", id));
+    let (side, button) = (inner.clamp(120., 300.), crate::metrics::button());
+    let block = ui.allocate_ui_with_layout(egui::vec2(side, button), crate::dir::col_of(rtl), |ui| {
+        ui.set_min_size(egui::vec2(side, button));
+        // The height of the lines comes from the frame before (egui lays a column from its top).
+        let known = ui.data(|d| d.get_temp::<f32>(id));
+        ui.add_space(known.map_or(0., |h| ((button - h) / 2.).max(0.)));
+        let height = ui.allocate_ui_with_layout(egui::vec2(side - button - 4., 0.), crate::dir::col_of(rtl), |ui| rows(ui, open)).response.rect.height();
+        if known.is_none_or(|h| (h - height).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(id, height));
+            ui.request_repaint();
+        }
+    });
+    let rect = block.response.rect;
+    let centre = egui::pos2(if rtl { rect.left() + button / 2. } else { rect.right() - button / 2. }, rect.center().y);
+    let globe = crate::icons::button_at(ui, egui::Rect::from_center_size(centre, egui::Vec2::splat(button)), id, crate::icons::Icon::Globe, false, crate::metrics::get().icon, i18n::t("Open in OpenStreetMap"), None, true, 1.);
+    if globe.clicked() {
+        *open = SafeWebUrl::parse(&map_url(MapPlatform::Desktop, fix.lat, fix.lon));
+    }
+    globe
 }
 
 /// The preview alone (the live bubble draws it too): the placeholder until the tap, then the map. True while the map is on
@@ -350,6 +380,55 @@ mod tests {
             }
         }
         crate::tiles::hold_downloads(false);
+    }
+
+    /// The globe under the map, at the widths a 436 and a 291 pt window give the bubble and at the narrowest one, in both
+    /// directions, on touch: under the map's far corner, never outside it, 44 pt, and a tap puts the point's OpenStreetMap page in `open`.
+    #[test]
+    fn the_globe_stays_under_the_map_and_opens_the_point_on_openstreetmap() {
+        use egui::{Event, Modifiers, PointerButton};
+        crate::mobile::FORCE_TOUCH.set(true);
+        let fix = Fix::new(12.345678, -9.87, Some(12.)).unwrap();
+        for (window, inner) in [(436., 300f32), (291., 213.), (291., 120.)] {
+            for rtl in [false, true] {
+                let ctx = crate::icons::test_context();
+                crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+                let mut open = None;
+                let mut frame = |events: Vec<Event>, open: &mut Option<SafeWebUrl>| {
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window, 400.))), events, ..Default::default() };
+                    let mut rects = None;
+                    let mut out = ctx.run_ui(input, |ui| {
+                        ui.with_layout(crate::dir::col_of(rtl), |ui| {
+                            let side = inner.clamp(120., 300.);
+                            let (map, _) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
+                            let mut lines = egui::Rect::NOTHING;
+                            let globe = foot(ui, "$globe-test", &fix, inner, open, |ui, _| {
+                                let _ = ui.link(coordinates(&fix));
+                                let _ = crate::tiles::credit(ui, 11.);
+                                lines = ui.min_rect();
+                            });
+                            rects = Some((map, globe.rect, lines));
+                        });
+                    });
+                    out.textures_delta.clear();
+                    rects.unwrap()
+                };
+                frame(vec![], &mut open);
+                let (map, globe, lines) = frame(vec![], &mut open);
+                let what = format!("window {window} inner {inner} rtl {rtl}: map {map:?} globe {globe:?} lines {lines:?}");
+                assert!(globe.width() >= 44. && globe.height() >= 44., "{what}");
+                assert!(globe.left() >= map.left() - 0.5 && globe.right() <= map.right() + 0.5 && globe.top() >= map.bottom(), "{what}");
+                assert!(if rtl { (globe.left() - map.left()).abs() < 0.5 } else { (globe.right() - map.right()).abs() < 0.5 }, "{what}");
+                assert!(lines.left() >= map.left() - 0.5 && lines.right() <= map.right() + 0.5 && !lines.intersects(globe), "{what}");
+                let at = globe.center();
+                frame(vec![Event::PointerMoved(at)], &mut open);
+                frame(vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], &mut open);
+                assert!(open.is_none(), "{what}");
+                frame(vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], &mut open);
+                assert_eq!(open.map(|u| u.as_str().to_owned()).as_deref(), Some("https://www.openstreetmap.org/?mlat=12.345678&mlon=-9.870000#map=16/12.345678/-9.870000"), "{what}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]

@@ -377,11 +377,17 @@ pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut O
             false
         }
     };
-    if live.line {
-        ui.scope(|ui| status(ui, live, side, t));
-    }
-    if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
-        *open = Some(url);
+    let lines = |ui: &mut egui::Ui, open: &mut Option<SafeWebUrl>| {
+        if live.line {
+            ui.scope(|ui| status(ui, live, side, t));
+        }
+        if shown && let Some(url) = crate::tiles::credit(ui, 11.) {
+            *open = Some(url);
+        }
+    };
+    match &live.fix {
+        Some(fix) => drop(crate::place::foot(ui, id, fix, inner, open, lines)),
+        None => lines(ui, open),
     }
 }
 
@@ -415,14 +421,19 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
             let mut open = None;
-            for (i, (outgoing, time, share)) in bubbles.iter().enumerate() {
+            // The plain view also has a sent point (made up), above the shares.
+            let spot = Fix::new(12.345678, -9.87, Some(12.)).filter(|_| state.is_empty());
+            for (i, (outgoing, time, share)) in spot.iter().map(|_| &bubbles[0]).chain(&bubbles).enumerate() {
                 ui.with_layout(egui::Layout::top_down(if *outgoing { egui::Align::Max } else { egui::Align::Min }), |ui| {
                     egui::Frame::NONE.fill(rgb(if *outgoing { t.outgoing } else { t.surface })).corner_radius(14).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                         ui.set_max_width((ui.available_width() - 24.).min(300.));
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 5.;
                             let share = Live { line: !*outgoing || share.state == State::Ended, ..*share };
-                            bubble(ui, &format!("$live-demo-{i}"), &share, ui.available_width(), &mut open, t);
+                            match spot.filter(|_| i == 0) {
+                                Some(spot) => crate::place::show(ui, "$place-demo", &spot, "Punto di prova", ui.available_width(), &mut open, t),
+                                None => bubble(ui, &format!("$live-demo-{i}"), &share, ui.available_width(), &mut open, t),
+                            }
                             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| ui.add(egui::Label::new(RichText::new(*time).size(11.).color(rgb(t.secondary))).selectable(false)));
                         });
                     });
