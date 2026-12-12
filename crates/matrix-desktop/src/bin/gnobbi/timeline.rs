@@ -205,6 +205,17 @@ pub(crate) fn link_parts(text: &str) -> Vec<(&str, Option<matrix_desktop::SafeWe
 #[cfg(test)]
 mod tests {
     #[test]
+    fn reactions_sit_under_the_caption_else_on_the_media_edge() {
+        use matrix_engine::history::MediaKind::{Image, Video};
+        for (kind, label) in [(Image, "Photo"), (Video, "Video"), (Image, "Sticker")] {
+            let mut e = super::test_media("$m", kind, label, None);
+            assert!(super::pills_over_media(&e), "{label} without caption: on the bottom edge");
+            e.text = "caption".into();
+            assert!(!super::pills_over_media(&e), "{label} with caption: under the text");
+        }
+    }
+
+    #[test]
     fn the_previous_room_row_shows_only_at_the_start_of_a_replacing_room() {
         use matrix_desktop::HistoryStatus::*;
         assert!(super::previous_room_shows(Start, Some("!old:t")));
@@ -1485,10 +1496,10 @@ fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::
     now - if tail + FOOT_GAP + foot <= inner { s } else { 2. + FOOT_H + s }
 }
 
-/// A picture, sticker or video (not a file or audio): its reactions straddle the media's bottom edge.
+/// A picture, sticker or video without a caption (not a file or audio): its reactions straddle the media's bottom edge. With a caption they sit under the text, as in a text bubble.
 fn pills_over_media(e: &DemoEvent) -> bool {
     use matrix_engine::history::MediaKind::{Image, Video};
-    matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && e.media.as_ref().is_some_and(|m| matches!(m.kind, Image | Video))
+    matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && e.text.is_empty() && e.media.as_ref().is_some_and(|m| matches!(m.kind, Image | Video))
 }
 
 /// The widest a bubble gets in a column `avail` wide (`avatar`: a group's incoming one leaves room for the avatar).
