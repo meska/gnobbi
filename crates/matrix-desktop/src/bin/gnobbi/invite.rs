@@ -243,7 +243,7 @@ mod tests {
         // A name and no picture: her initials.
         let r = room(Some(Inviter { user_id: id(), name: Some("Anna".to_owned()), avatar: None }));
         let i = Invite::of(&r, &avatars, InviteState::Failed);
-        assert_eq!((i.sender, i.initials.as_str(), i.failed), ("Anna", "An", true));
+        assert_eq!((i.sender, i.initials.as_str(), i.failed), ("Anna", "AN", true));
         assert!(matches!(i.picture, Avatar::Missing));
         // A direct chat carries her name already: the line shows the id.
         let r = room(Some(Inviter { user_id: id(), name: Some("Gita".to_owned()), avatar: Some("mxc://x/anna".to_owned()) }));

@@ -269,24 +269,25 @@ pub fn tr<'a>(lang: &str, context: &str, source: &'a str) -> &'a str {
     catalog(lang).and_then(|c| c.get(context)?.get(source)).map_or(source, String::as_str)
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-thread-language")))]
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 // Tests run on parallel threads: a language per thread keeps text assertions apart from the hot-switch test.
-#[cfg(test)]
+// The binary's tests link the library without cfg(test): its dev-dependency feature gives them the same isolation.
+#[cfg(any(test, feature = "test-thread-language"))]
 thread_local!(static CURRENT: AtomicUsize = const { AtomicUsize::new(0) });
 
 fn swap_current(index: usize) -> usize {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-thread-language")))]
     return CURRENT.swap(index, Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-thread-language"))]
     CURRENT.with(|c| c.swap(index, Ordering::Relaxed))
 }
 
 /// The active language code (`en` until a preference is applied).
 pub fn current() -> &'static str {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-thread-language")))]
     let index = CURRENT.load(Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-thread-language"))]
     let index = CURRENT.with(|c| c.load(Ordering::Relaxed));
     LANGUAGES[index.min(LANGUAGES.len() - 1)].code
 }
