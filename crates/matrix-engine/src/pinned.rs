@@ -152,21 +152,22 @@ pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_d
         // The room subscription (it waits for the sync service) runs alongside the server's list, not after it.
         // Only a subscribed room carries `m.room.pinned_events` in its sliding-sync required state; the call replaces the previous subscription.
         let room_id = room.room_id().to_owned();
-        let subscribe = tokio::spawn(async move {
-            let service = rooms.wait_for(Option::is_some).await.ok()?.clone()?;
-            service.set_room_subscriptions(&[&room_id]).await;
-            Some(())
-        });
-        let (server, seed) = from_server(&room).await;
-        if !seed.is_empty() && out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries: seed, may_pin: may_pin(&client, &room).await }).is_err() {
-            return;
-        }
-        if !matches!(subscribe.await, Ok(Some(()))) { return }
+        let seeding = async {
+            let (server, seed) = from_server(&room).await;
+            let shown: Vec<String> = seed.iter().map(|e| e.event_id.clone()).collect();
+            if !seed.is_empty() && out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries: seed, may_pin: may_pin(&client, &room).await }).is_err() {
+                return None;
+            }
+            Some((server, shown))
+        };
+        let (seeded, subscribed) = subscribe_alongside(&mut rooms, |service| async move { service.set_room_subscriptions(&[&room_id]).await }, seeding).await;
+        let (Some((server, mut shown)), Some(())) = (seeded, subscribed) else { return };
         let Ok((mut watch, mut entries)) = PinnedWatch::open(&client, &room, server).await else { return };
         loop {
             // Pins that are known (state or server) but whose events the cache has not loaded yet (it answers empty while it reloads from the network)
             // are «not there yet», not «nothing pinned»: an empty list would wipe the bar until the reload ends.
-            if !(entries.is_empty() && !watch.ids().is_empty()) {
+            if !hold_back(&entries, &shown, &watch.ids()) {
+                shown = entries.iter().map(|e| e.event_id.clone()).collect();
                 let may_pin = may_pin(&client, &room).await;
                 if out.send(crate::operations::OperationResult::Pinned { scope: scope.clone(), entries, may_pin }).is_err() {
                     return;
@@ -178,6 +179,22 @@ pub fn follow(client: Client, account: matrix_domain::AccountId, scope: matrix_d
             }
         }
     }))
+}
+
+/// Runs `other` and, once the slot holds a service, `apply` on it, both in the caller's task: no inner task outlives an abort of `follow`,
+/// so a closed room can never subscribe after the one that replaced it. None: the slot's sender is gone.
+async fn subscribe_alongside<S: Clone, T, F: std::future::Future<Output = ()>>(rooms: &mut tokio::sync::watch::Receiver<Option<S>>, apply: impl FnOnce(S) -> F, other: impl std::future::Future<Output = T>) -> (T, Option<()>) {
+    let subscribe = async {
+        let service = rooms.wait_for(Option::is_some).await.ok()?.clone()?;
+        apply(service).await;
+        Some(())
+    };
+    tokio::join!(other, subscribe)
+}
+
+/// An empty list is not sent while one of the ids on show is still pinned (the cache is reloading); when none of them is, it is the truth.
+fn hold_back(entries: &[PinnedEntry], shown: &[String], ids: &[OwnedEventId]) -> bool {
+    entries.is_empty() && ids.iter().any(|i| shown.iter().any(|s| s == i.as_str()))
 }
 
 /// Pin (`on`) or unpin one event, with the usual 20 s limit. Already in the wanted state is success.
@@ -265,6 +282,36 @@ mod tests {
         })).unwrap().cast_unchecked());
         let ids = [EventId::parse("$d").unwrap()];
         assert_eq!(entries(&[gone], &ids).iter().map(|e| (e.sender.as_str(), e.kind)).collect::<Vec<_>>(), [("@a:x", matrix_domain::pinned::PinKind::Deleted)]);
+    }
+
+    #[tokio::test]
+    async fn a_closed_room_never_replaces_the_open_rooms_subscription() {
+        let (tx, rx) = tokio::sync::watch::channel(None::<u8>);
+        let applied = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let follow = |room: &'static str| {
+            let (mut rx, applied) = (rx.clone(), applied.clone());
+            Following(tokio::spawn(async move { subscribe_alongside(&mut rx, move |_| async move { applied.lock().unwrap().push(room) }, std::future::pending::<()>()).await; }))
+        };
+        let a = follow("A");
+        tokio::task::yield_now().await;
+        drop(a);
+        let _b = follow("B");
+        tokio::task::yield_now().await;
+        tx.send(Some(1)).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(*applied.lock().unwrap(), ["B"]);
+    }
+
+    #[test]
+    fn the_bar_follows_the_server_when_no_shown_pin_is_left() {
+        let id = |s: &str| EventId::parse(format!("${s}")).unwrap();
+        let entry = |s: &str| PinnedEntry { event_id: format!("${s}"), ..Default::default() };
+        // the pin on show is still pinned, the cache is reloading: keep the bar
+        assert!(hold_back(&[], &["$a".into()], &[id("a")]));
+        // replaced by pins this member cannot read: say «nothing»
+        assert!(!hold_back(&[], &["$a".into()], &[id("b")]));
+        assert!(!hold_back(&[], &["$a".into()], &[]));
+        assert!(!hold_back(&[entry("b")], &["$a".into()], &[id("b")]));
     }
 
     #[test]
