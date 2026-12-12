@@ -439,7 +439,6 @@ menu	Bring All to Front	Lägg alla överst
 	Search public rooms	Sök offentliga rum
 	Your server	Din server
 	Other server…	Annan server …
-	Add to servers	Lägg till bland servrar
 	server name	servernamn
 	Already in	Redan med
 	Join	Gå med
@@ -767,3 +766,5 @@ menu	Bring All to Front	Lägg alla överst
 	Load maps automatically	Läs in kartor automatiskt
 	Keys recovered	Nycklarna återställdes
 	Not a recovery key. Check it and try again.	Det här är inte en återställningsnyckel. Kontrollera och försök igen.
+	Add to favourites	Lägg till i favoriter
+	Remove from favourites	Ta bort från favoriter

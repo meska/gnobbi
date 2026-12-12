@@ -373,7 +373,6 @@ menu	Bring All to Front	העברת הכול לחזית
 	Search public rooms	חיפוש חדרים ציבוריים
 	Your server	השרת שלך
 	Other server…	שרת אחר…
-	Add to servers	הוספה לשרתים
 	server name	שם השרת
 	Already in	כבר הצטרפת
 	Join	הצטרפות
@@ -682,3 +681,5 @@ menu	Bring All to Front	העברת הכול לחזית
 	Load maps automatically	טעינת מפות אוטומטית
 	Keys recovered	המפתחות שוחזרו
 	Not a recovery key. Check it and try again.	זה לא מפתח שחזור. בדקו אותו ונסו שוב.
+	Add to favourites	הוספה למועדפים
+	Remove from favourites	הסרה מהמועדפים

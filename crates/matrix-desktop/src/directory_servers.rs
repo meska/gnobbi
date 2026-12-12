@@ -28,11 +28,22 @@ pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec
     out
 }
 
-/// «Aggiungi ai server» icon next to the «Altro server…» field: the typed name is a valid server
-/// (`typed`), the directory answered it (`answered`, zero rooms included), and it is not yet among
-/// the `listed` menu entries (any case).
-pub fn can_add_icon(typed: Option<&str>, answered: bool, listed: &[String]) -> bool {
-    answered && typed.is_some_and(|t| !listed.iter().any(|s| s.eq_ignore_ascii_case(t)))
+/// What the star next to the «Altro server…» field does for the server in play (`typed`: a valid name).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Favorite {
+    /// Empty/invalid name, the account's server or `matrix.org` (always in the menu): the star is disabled.
+    Off,
+    Add,
+    Remove,
+}
+
+pub fn favorite(typed: Option<&str>, home: &str, saved: &[String]) -> Favorite {
+    match typed {
+        Some(t) if t.eq_ignore_ascii_case(home) || t.eq_ignore_ascii_case(FALLBACK) => Favorite::Off,
+        Some(t) if saved.iter().any(|s| s.eq_ignore_ascii_case(t)) => Favorite::Remove,
+        Some(_) => Favorite::Add,
+        None => Favorite::Off,
+    }
 }
 
 /// Added servers by account id, as stored under `directory_servers`.
@@ -83,6 +94,13 @@ impl SavedServers {
     /// The account is gone: its servers must not stay in `settings.json`.
     pub fn remove_account(&mut self, account: u64) {
         self.0.remove(&account);
+    }
+
+    /// Adds the server when absent, removes it otherwise; true when it is a favorite afterwards.
+    pub fn toggle(&mut self, account: u64, server: &str) -> bool {
+        let was = self.for_account(account).iter().any(|s| s.eq_ignore_ascii_case(server));
+        if was { self.remove(account, server) } else { self.add(account, server) }
+        !was
     }
 
     pub fn remove(&mut self, account: u64, server: &str) {
@@ -380,12 +398,25 @@ mod tests {
     }
 
     #[test]
-    fn add_icon_needs_a_valid_answered_unlisted_server() {
-        let listed = v(&["a.org", "matrix.org", "z.org"]);
-        assert!(can_add_icon(Some("x.org"), true, &listed));
-        assert!(!can_add_icon(Some("x.org"), false, &listed), "searching or error");
-        assert!(!can_add_icon(None, true, &listed), "invalid name");
-        assert!(!can_add_icon(Some("Z.ORG"), true, &listed), "already saved");
+    fn the_star_adds_removes_and_is_off_for_fixed_or_invalid_servers() {
+        let saved = v(&["z.org"]);
+        assert_eq!(favorite(Some("x.org"), "a.org", &saved), Favorite::Add);
+        assert_eq!(favorite(Some("Z.ORG"), "a.org", &saved), Favorite::Remove);
+        assert_eq!(favorite(Some("A.org"), "a.org", &saved), Favorite::Off, "the account's server");
+        assert_eq!(favorite(Some("matrix.org"), "a.org", &saved), Favorite::Off);
+        assert_eq!(favorite(None, "a.org", &saved), Favorite::Off, "empty or invalid");
+    }
+
+    #[test]
+    fn toggle_never_duplicates_and_persists() {
+        let mut store = SavedServers::default();
+        assert!(store.toggle(1, "x.org"));
+        assert!(!store.toggle(1, "X.ORG"));
+        assert!(store.for_account(1).is_empty());
+        assert!(store.toggle(1, "x.org") && store.toggle(2, "y.org"));
+        let d = dirs("favorite-toggle");
+        store.save(&d).unwrap();
+        assert_eq!(SavedServers::load(&d), store);
     }
 
     fn picker(saved: &[&str]) -> ServerPicker {

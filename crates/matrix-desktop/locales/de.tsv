@@ -439,7 +439,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Search public rooms	Öffentliche Räume durchsuchen
 	Your server	Dein Server
 	Other server…	Anderer Server …
-	Add to servers	Zu Servern hinzufügen
 	server name	Servername
 	Already in	Bereits drin
 	Join	Beitreten
@@ -787,3 +786,5 @@ room_access	Invite only	Nur auf Einladung
 	Show in the public directory	Im öffentlichen Verzeichnis anzeigen
 	Keys recovered	Schlüssel wiederhergestellt
 	Not a recovery key. Check it and try again.	Das ist kein Wiederherstellungsschlüssel. Prüfen und erneut versuchen.
+	Add to favourites	Zu Favoriten hinzufügen
+	Remove from favourites	Aus Favoriten entfernen

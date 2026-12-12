@@ -408,7 +408,6 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Search public rooms	Pesquisar salas públicas
 	Your server	Seu servidor
 	Other server…	Outro servidor…
-	Add to servers	Adicionar aos servidores
 	server name	nome do servidor
 	Already in	Já está
 	Join	Entrar
@@ -682,3 +681,5 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Load maps automatically	Carregar mapas automaticamente
 	Keys recovered	Chaves recuperadas
 	Not a recovery key. Check it and try again.	Isto não é uma chave de recuperação. Confira e tente de novo.
+	Add to favourites	Adicionar aos favoritos
+	Remove from favourites	Remover dos favoritos

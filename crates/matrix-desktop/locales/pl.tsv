@@ -407,7 +407,6 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Search public rooms	Szukaj pokoi publicznych
 	Your server	Twój serwer
 	Other server…	Inny serwer…
-	Add to servers	Dodaj do serwerów
 	server name	nazwa serwera
 	Already in	Już w
 	Join	Dołącz
@@ -681,3 +680,5 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Load maps automatically	Wczytuj mapy automatycznie
 	Keys recovered	Klucze odzyskane
 	Not a recovery key. Check it and try again.	To nie jest klucz odzyskiwania. Sprawdź go i spróbuj ponownie.
+	Add to favourites	Dodaj do ulubionych
+	Remove from favourites	Usuń z ulubionych

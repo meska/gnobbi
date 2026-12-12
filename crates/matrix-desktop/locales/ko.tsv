@@ -408,7 +408,6 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Search public rooms	공개 방 검색
 	Your server	내 서버
 	Other server…	다른 서버…
-	Add to servers	서버에 추가
 	server name	서버 이름
 	Already in	이미 참여 중
 	Join	참여
@@ -682,3 +681,5 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Load maps automatically	지도 자동 불러오기
 	Keys recovered	키를 복구했습니다
 	Not a recovery key. Check it and try again.	복구 키가 아닙니다. 확인 후 다시 시도하세요.
+	Add to favourites	즐겨찾기에 추가
+	Remove from favourites	즐겨찾기에서 제거

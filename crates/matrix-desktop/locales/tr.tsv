@@ -408,7 +408,6 @@ menu	Bring All to Front	Tümünü öne getir
 	Search public rooms	Herkese açık odalarda ara
 	Your server	Sunucunuz
 	Other server…	Başka sunucu…
-	Add to servers	Sunuculara ekle
 	server name	sunucu adı
 	Already in	Zaten içinde
 	Join	Katıl
@@ -682,3 +681,5 @@ menu	Bring All to Front	Tümünü öne getir
 	Load maps automatically	Haritaları otomatik yükle
 	Keys recovered	Anahtarlar kurtarıldı
 	Not a recovery key. Check it and try again.	Bu bir kurtarma anahtarı değil. Kontrol edip tekrar deneyin.
+	Add to favourites	Favorilere ekle
+	Remove from favourites	Favorilerden kaldır

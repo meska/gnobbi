@@ -197,7 +197,7 @@ banner	Reply	Risposta
 	Symbols	Simboli
 	Flags	Bandiere
 	Favourites	Preferiti
-	Remove from favourites	Togli dai preferiti
+	Remove from favourites	Rimuovi dai preferiti
 	Add to favourites	Aggiungi ai preferiti
 	Move to pack	Sposta nel pacchetto
 	Remove from my pack	Togli dal mio pacchetto
@@ -522,7 +522,6 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Search public rooms	Cerca stanze pubbliche
 	Your server	Il tuo server
 	Other server…	Altro server…
-	Add to servers	Aggiungi ai server
 	server name	nome del server
 	Already in	Già dentro
 	Join	Entra

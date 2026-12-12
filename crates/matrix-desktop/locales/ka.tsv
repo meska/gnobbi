@@ -439,7 +439,6 @@ menu	Bring All to Front	ყველა წინ
 	Search public rooms	საჯარო ოთახების ძებნა
 	Your server	თქვენი სერვერი
 	Other server…	სხვა სერვერი…
-	Add to servers	სერვერებში დამატება
 	server name	სერვერის სახელი
 	Already in	უკვე დამატებულია
 	Join	შეერთება
@@ -767,3 +766,5 @@ menu	Bring All to Front	ყველა წინ
 	Load maps automatically	რუკების ავტომატური ჩატვირთვა
 	Keys recovered	გასაღებები აღდგენილია
 	Not a recovery key. Check it and try again.	ეს არ არის აღდგენის გასაღები. შეამოწმეთ და სცადეთ ისევ.
+	Add to favourites	რჩეულებში დამატება
+	Remove from favourites	რჩეულებიდან ამოღება

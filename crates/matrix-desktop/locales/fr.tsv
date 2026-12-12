@@ -408,7 +408,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Search public rooms	Rechercher des salons publics
 	Your server	Votre serveur
 	Other server…	Autre serveur…
-	Add to servers	Ajouter aux serveurs
 	server name	nom du serveur
 	Already in	Déjà dedans
 	Join	Rejoindre
@@ -702,3 +701,5 @@ room_access	Invite only	Sur invitation uniquement
 	Show in the public directory	Afficher dans l'annuaire public
 	Keys recovered	Clés récupérées
 	Not a recovery key. Check it and try again.	Ce n’est pas une clé de récupération. Vérifiez-la et réessayez.
+	Add to favourites	Ajouter aux favoris
+	Remove from favourites	Retirer des favoris

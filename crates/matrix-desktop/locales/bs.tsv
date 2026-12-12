@@ -408,7 +408,6 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Search public rooms	Traži javne sobe
 	Your server	Tvoj server
 	Other server…	Drugi server…
-	Add to servers	Dodaj na servere
 	server name	naziv servera
 	Already in	Već unutra
 	Join	Pridruži se
@@ -682,3 +681,5 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Load maps automatically	Automatski učitaj karte
 	Keys recovered	Ključevi su obnovljeni
 	Not a recovery key. Check it and try again.	Ovo nije ključ za oporavak. Provjerite ga i pokušajte ponovo.
+	Add to favourites	Dodaj u omiljene
+	Remove from favourites	Ukloni iz omiljenih

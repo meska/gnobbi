@@ -439,7 +439,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Search public rooms	Tìm phòng công khai
 	Your server	Máy chủ của bạn
 	Other server…	Máy chủ khác…
-	Add to servers	Thêm vào máy chủ
 	server name	tên máy chủ
 	Already in	Đã tham gia
 	Join	Tham gia
@@ -768,3 +767,5 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Load maps automatically	Tự động tải bản đồ
 	Keys recovered	Đã khôi phục khóa
 	Not a recovery key. Check it and try again.	Đây không phải khóa khôi phục. Hãy kiểm tra và thử lại.
+	Add to favourites	Thêm vào mục yêu thích
+	Remove from favourites	Xóa khỏi mục yêu thích

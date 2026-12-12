@@ -439,7 +439,6 @@ menu	Bring All to Front	Όλα μπροστά
 	Search public rooms	Αναζήτηση δημόσιων δωματίων
 	Your server	Ο διακομιστής σας
 	Other server…	Άλλος διακομιστής…
-	Add to servers	Προσθήκη στους διακομιστές
 	server name	όνομα διακομιστή
 	Already in	Ήδη μέλος
 	Join	Συμμετοχή
@@ -767,3 +766,5 @@ menu	Bring All to Front	Όλα μπροστά
 	Load maps automatically	Αυτόματη φόρτωση χαρτών
 	Keys recovered	Τα κλειδιά ανακτήθηκαν
 	Not a recovery key. Check it and try again.	Δεν είναι κλειδί ανάκτησης. Ελέγξτε το και δοκιμάστε ξανά.
+	Add to favourites	Προσθήκη στα αγαπημένα
+	Remove from favourites	Αφαίρεση από τα αγαπημένα

@@ -439,7 +439,6 @@ menu	Bring All to Front	Всички най-отпред
 	Search public rooms	Търсене на публични стаи
 	Your server	Вашият сървър
 	Other server…	Друг сървър…
-	Add to servers	Добавяне към сървърите
 	server name	име на сървър
 	Already in	Вече е добавен
 	Join	Присъедини се
@@ -767,3 +766,5 @@ menu	Bring All to Front	Всички най-отпред
 	Load maps automatically	Автоматично зареждане на картите
 	Keys recovered	Ключовете са възстановени
 	Not a recovery key. Check it and try again.	Това не е ключ за възстановяване. Проверете го и опитайте отново.
+	Add to favourites	Добави в любимите
+	Remove from favourites	Премахни от любимите

@@ -408,7 +408,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Search public rooms	Nyilvános szobák keresése
 	Your server	A te szervered
 	Other server…	Másik szerver…
-	Add to servers	Hozzáadás a szerverekhez
 	server name	szerver neve
 	Already in	Már benne vagy
 	Join	Csatlakozás
@@ -682,3 +681,5 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Load maps automatically	Térképek automatikus betöltése
 	Keys recovered	A kulcsok helyreálltak
 	Not a recovery key. Check it and try again.	Ez nem helyreállítási kulcs. Ellenőrizze, és próbálja újra.
+	Add to favourites	Hozzáadás a kedvencekhez
+	Remove from favourites	Eltávolítás a kedvencekből

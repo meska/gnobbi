@@ -439,7 +439,6 @@ menu	Bring All to Front	Все окна — на передний план
 	Search public rooms	Поиск публичных комнат
 	Your server	Ваш сервер
 	Other server…	Другой сервер…
-	Add to servers	Добавить в серверы
 	server name	имя сервера
 	Already in	Уже добавлено
 	Join	Войти
@@ -767,3 +766,5 @@ menu	Bring All to Front	Все окна — на передний план
 	Load maps automatically	Загружать карты автоматически
 	Keys recovered	Ключи восстановлены
 	Not a recovery key. Check it and try again.	Это не ключ восстановления. Проверьте его и повторите попытку.
+	Add to favourites	Добавить в избранное
+	Remove from favourites	Убрать из избранного

@@ -3,6 +3,7 @@
 use matrix_desktop::i18n;
 use crate::{join::JoinState, list::{one_line, rgb}, session::Session};
 use eframe::egui::{self, Align2, Sense, Vec2};
+use matrix_desktop::directory_servers::{self, Favorite, SavedServers};
 use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status}};
 use matrix_engine::{operations::DirectoryRoom, search::{More, SearchState}};
 
@@ -100,20 +101,26 @@ impl Explore {
         self.saved.iter().filter(|s| !s.eq_ignore_ascii_case(&self.home) && !s.eq_ignore_ascii_case("matrix.org")).collect()
     }
 
-    /// The «Aggiungi ai server» icon: «Altro server…» holds a valid, not yet listed server the directory answered.
-    fn can_add(&self, answered: bool) -> bool {
-        let listed = matrix_desktop::directory_servers::choices(&self.home, &[], &self.saved);
-        self.pick == Pick::Other && self.account.is_some() && matrix_desktop::directory_servers::can_add_icon(self.server().ok().flatten().as_deref(), answered, &listed)
+    /// The star next to the server field, for the server in play.
+    fn favorite(&self) -> Favorite {
+        if self.account.is_none() {
+            return Favorite::Off;
+        }
+        directory_servers::favorite(self.server().ok().flatten().as_deref(), &self.home, &self.saved)
     }
 
-    /// The icon was used: the typed server joins the account's saved ones and becomes the selected entry.
-    /// True when `store` changed (persist it).
-    fn add_to_servers(&mut self, store: &mut matrix_desktop::directory_servers::SavedServers) -> bool {
+    /// The star was used: the server joins or leaves the account's saved ones. A new one becomes the selected entry,
+    /// a removed one goes back to the field. True when `store` changed (persist it).
+    fn toggle_favorite(&mut self, store: &mut SavedServers) -> bool {
         let (Some(account), Ok(Some(server))) = (self.account, self.server()) else { return false };
-        store.add(account, &server);
+        if directory_servers::favorite(Some(&server), &self.home, store.for_account(account)) == Favorite::Off {
+            return false;
+        }
+        let now = store.toggle(account, &server);
         self.saved = store.for_account(account).to_vec();
-        if let Some(i) = self.extras().iter().position(|s| s.eq_ignore_ascii_case(&server)) {
-            self.pick = Pick::Saved(i);
+        match self.extras().iter().position(|s| s.eq_ignore_ascii_case(&server)).filter(|_| now) {
+            Some(i) => self.pick = Pick::Saved(i),
+            None => (self.pick, self.other) = (Pick::Other, server),
         }
         true
     }
@@ -150,11 +157,14 @@ impl Explore {
 }
 
 /// Server picker and Rooms/Spaces switch: the picker and the field share a row when they fit, the switch moves down as one block, labels are never cut.
-/// True when «Aggiungi ai server» (shown only if `can_add`) was used.
-fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, can_add: bool) -> bool {
-    let mut add = false;
+/// True when the favorites star (icon only; disabled when `Explore::favorite` is `Off`) was used.
+fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
+    let mut star = false;
+    let favorite = e.favorite();
     ui.horizontal_wrapped(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        // every control as tall as the star, so a row's items line up
+        ui.spacing_mut().interact_size.y = crate::metrics::button();
         let font = egui::TextStyle::Button.resolve(ui.style());
         let text_w = |ui: &egui::Ui, s: &str| ui.ctx().fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
         let sp = ui.spacing().clone();
@@ -172,17 +182,19 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, can_add: bool)
             ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
         });
         crate::metrics::clickable(combo.response);
+        let star_w = crate::metrics::button() + sp.item_spacing.x;
         if e.pick == Pick::Other {
             const FIELD: f32 = 150.;
-            if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x {
+            if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x + star_w {
                 ui.end_row();
             }
-            let width = if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x { ui.available_size_before_wrap().x } else { FIELD };
+            let width = (ui.available_size_before_wrap().x - star_w).clamp(20., FIELD);
             ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
-            if can_add {
-                add = crate::icons::button(ui, crate::icons::Icon::Plus, false, i18n::t("Add to servers")).on_hover_text(i18n::t("Add to servers")).clicked();
-            }
         }
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
+        let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
+        let active = favorite != Favorite::Off;
+        star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
         let button_w = |ui: &egui::Ui, s: &str| (text_w(ui, s) + 2. * sp.button_padding.x).max(sp.interact_size.x);
         if ui.available_size_before_wrap().x < button_w(ui, i18n::t("Rooms")) + button_w(ui, i18n::t("Spaces")) + sp.item_spacing.x {
             ui.end_row();
@@ -194,11 +206,10 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, can_add: bool)
         ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms"));
         ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
     });
-    add
+    star
 }
 
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option<&matrix_desktop::AppDirs>) {
-    use matrix_desktop::directory_servers::SavedServers;
     let Some(mut e) = s.explore.take() else { return };
     if e.fresh && let (Some(d), Some(a)) = (dirs, e.account) {
         e.saved = SavedServers::load(d).for_account(a).to_vec();
@@ -212,7 +223,6 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     e.paging(&state);
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
-    let can_add = e.can_add(matches!(state, SearchState::Results { .. } | SearchState::NoResults { .. }));
     let mut add = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 460.));
@@ -221,7 +231,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
             field.request_focus();
         }
         ui.add_space(12.);
-        add = controls(ui, &mut e, t, can_add);
+        add = controls(ui, &mut e, t);
         if e.pick == Pick::Other && !e.other.trim().is_empty() && let Err(err) = e.server() {
             ui.colored_label(rgb(t.error), err.text());
         }
@@ -272,7 +282,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     }
     if add && let Some(d) = dirs {
         let mut store = SavedServers::load(d);
-        if e.add_to_servers(&mut store) {
+        if e.toggle_favorite(&mut store) {
             let _ = store.save(d);
         }
     }
@@ -415,7 +425,7 @@ mod tests {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             ui.set_width(w);
             let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(w, 400.));
-            controls(ui, &mut e, &matrix_desktop::DARK, pick == Pick::Other);
+            controls(ui, &mut e, &matrix_desktop::DARK);
             assert!(ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
             crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
@@ -432,7 +442,7 @@ mod tests {
             let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
             assert!(text <= r.width(), "{width}@{ppp}: «{label}» {text} > {}", r.width());
         }
-        let top = rects.iter().map(|r| r.top() as i32).collect::<std::collections::BTreeSet<_>>();
+        let top = rects.iter().map(|r| r.center().y.round() as i32).collect::<std::collections::BTreeSet<_>>();
         top.len() // rows used
     }
 
@@ -481,71 +491,72 @@ mod tests {
         assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 1, "wide: one row");
     }
 
-    fn answered(e: &Explore) -> bool {
-        e.can_add(true)
+    fn typed(account: Option<u64>, other: &str) -> Explore {
+        let mut e = Explore::new("a.org", account);
+        e.pick = Pick::Other;
+        e.other = other.into();
+        e
     }
 
     #[test]
-    fn the_add_icon_follows_answer_validity_and_saved_servers() {
-        let mut e = Explore::new("a.org", Some(1));
-        e.pick = Pick::Other;
-        e.other = "x.org".into();
-        assert!(answered(&e), "answered, even with zero rooms");
-        assert!(!e.can_add(false), "searching or error");
-        e.other = "http://x".into();
-        assert!(!answered(&e), "invalid name");
-        e.other = "matrix.org".into();
-        assert!(!answered(&e), "already in the menu");
+    fn the_star_follows_validity_account_and_saved_servers() {
+        assert_eq!(typed(Some(1), "x.org").favorite(), Favorite::Add);
+        assert_eq!(typed(Some(1), "").favorite(), Favorite::Off, "empty");
+        assert_eq!(typed(Some(1), "http://x").favorite(), Favorite::Off, "invalid");
+        assert_eq!(typed(Some(1), "A.ORG").favorite(), Favorite::Off, "the account's server");
+        assert_eq!(typed(Some(1), "matrix.org").favorite(), Favorite::Off);
+        assert_eq!(typed(None, "x.org").favorite(), Favorite::Off, "no account: nowhere to save");
+        let mut e = typed(Some(1), "x.org");
         e.pick = Pick::Own;
-        e.other = "x.org".into();
-        assert!(!answered(&e), "only under «Other server…»");
-        assert!(!{ let mut n = Explore::new("a.org", None); n.pick = Pick::Other; n.other = "x.org".into(); n.can_add(true) }, "no account: nowhere to save");
+        assert_eq!(e.favorite(), Favorite::Off);
     }
 
     #[test]
-    fn using_the_icon_saves_for_the_account_selects_it_and_hides_the_icon() {
-        use matrix_desktop::directory_servers::SavedServers;
-        let mut e = Explore::new("a.org", Some(7));
-        e.pick = Pick::Other;
-        e.other = " HTTPS://X.org/ ".into();
+    fn the_star_saves_selects_then_removes_and_never_duplicates() {
+        let mut e = typed(Some(7), " HTTPS://X.org/ ");
         let mut store = SavedServers::default();
-        assert!(e.add_to_servers(&mut store));
+        assert!(e.toggle_favorite(&mut store));
         assert_eq!(store.for_account(7), ["x.org"]);
-        assert_eq!((e.pick, e.shown()), (Pick::Saved(0), "x.org"));
+        assert_eq!((e.pick, e.shown(), e.favorite()), (Pick::Saved(0), "x.org", Favorite::Remove));
         assert_eq!(e.request().and_then(|r| r.1), Some("x.org".into()));
+        // the same name typed again with other case is already a favorite: the star removes it
         e.pick = Pick::Other;
-        assert!(!e.can_add(true), "saved now");
+        e.other = "  X.ORG ".into();
+        assert_eq!(e.favorite(), Favorite::Remove);
+        assert!(e.toggle_favorite(&mut store));
+        assert!(store.for_account(7).is_empty());
+        assert_eq!((e.pick, e.other.as_str(), e.favorite()), (Pick::Other, "x.org", Favorite::Add));
+        // a saved server picked from the menu is removed too; another account sees none
+        assert!(e.toggle_favorite(&mut store));
+        e.pick = Pick::Saved(0);
+        assert_eq!(e.favorite(), Favorite::Remove);
+        assert!(e.toggle_favorite(&mut store) && store.for_account(7).is_empty());
+        assert!(!typed(Some(7), "a.org").toggle_favorite(&mut store), "the account's server: nothing");
+        assert!(Explore::new("a.org", Some(8)).extras().is_empty());
     }
 
     #[test]
-    fn icon_edge_cases_duplicates_address_change_and_accounts() {
-        use matrix_desktop::directory_servers::SavedServers;
-        let mut store = SavedServers::default();
-        store.add(7, "x.org");
-        // duplicate typed with other case/spaces: not offered, and saving it again changes nothing
-        let mut e = Explore::new("a.org", Some(7));
-        e.saved = store.for_account(7).to_vec();
-        e.pick = Pick::Other;
-        e.other = "  X.ORG ".into();
-        assert!(!e.can_add(true), "case/space duplicate of a saved server");
-        e.other = "A.ORG".into();
-        assert!(!e.can_add(true), "case duplicate of the home server");
-        e.other = "  X.ORG ".into();
-        assert!(e.add_to_servers(&mut store));
-        assert_eq!(store.for_account(7), ["x.org"], "no duplicate saved");
-        // address changed after the add: a new valid server shows the icon again, the saved one stays selectable
-        let mut e = Explore::new("a.org", Some(7));
-        e.pick = Pick::Other;
-        e.other = "y.org".into();
-        assert!(e.add_to_servers(&mut store));
-        assert_eq!(store.for_account(7), ["x.org", "y.org"]);
-        assert_eq!((e.pick, e.shown()), (Pick::Saved(1), "y.org"), "the new server is selected, after x.org");
-        e.pick = Pick::Other;
-        e.other = "z.org".into();
-        assert!(e.can_add(true), "new address after the add");
-        // another account does not see them
-        let other = Explore::new("a.org", Some(8));
-        assert!(other.extras().is_empty() && store.for_account(8).is_empty());
+    fn the_star_is_a_touch_target_and_disabled_for_the_own_server() {
+        let ctx = crate::icons::test_context();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 400.));
+        for (pick, other, clickable) in [(Pick::Own, "", false), (Pick::Other, "x.org", true)] {
+            let mut e = Explore::new("a.org", Some(1));
+            e.pick = pick;
+            e.other = other.into();
+            let mut rects = vec![];
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                controls(ui, &mut e, &matrix_desktop::DARK);
+                rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+            });
+            out.textures_delta.clear();
+            // combo, [field], [star], Rooms, Spaces: the star is the third-from-last when it is active
+            assert_eq!(rects.len(), if clickable { 5 } else { 3 }, "{pick:?}");
+            if clickable {
+                let star = rects[rects.len() - 3];
+                assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button());
+            }
+        }
     }
 
     #[test]
