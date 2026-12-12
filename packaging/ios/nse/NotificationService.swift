@@ -15,6 +15,11 @@ private var encryptedText: String {
     Locale.preferredLanguages.first?.hasPrefix("it") == true ? "Nuovo messaggio cifrato" : "New encrypted message"
 }
 
+/// Body of a user's verification request; the name is the sender's display name, else the MXID. Other languages: English.
+private func verificationText(_ name: String) -> String {
+    Locale.preferredLanguages.first?.hasPrefix("it") == true ? "Richiesta di verifica da \(name)" : "Verification request from \(name)"
+}
+
 final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
     private var handler: ((UNNotificationContent) -> Void)?
@@ -83,6 +88,9 @@ final class NotificationService: UNNotificationServiceExtension {
             return UNNotificationContent()
         case "encrypted":
             content.body = encryptedText
+        case "verification":
+            // The tap opens the room (userInfo below); the app's sync then raises the verification dialog.
+            if let title = reply["title"] as? String, !title.isEmpty { content.title = title; content.body = verificationText(title) }
         case "message", "other":
             // Title, subtitle and trimmed body come ready from the Rust formatter (`gnobbi_nse::shown`).
             if let title = reply["title"] as? String, !title.isEmpty { content.title = title }

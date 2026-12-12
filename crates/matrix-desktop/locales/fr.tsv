@@ -518,6 +518,7 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Failed. Try again.	Échec. Réessayez.
 	Verification failed	Échec de la vérification
 	Verification request	Demande de vérification
+	Verification request from {name}	Demande de vérification de {name}
 	Cancel the verification?	Annuler la vérification ?
 	Verification cancelled	Vérification annulée
 	The emoji don't match	Les émojis ne correspondent pas

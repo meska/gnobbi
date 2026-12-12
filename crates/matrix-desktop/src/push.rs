@@ -270,6 +270,7 @@ pub fn alert(notifications: bool, preview: bool, read: impl FnOnce() -> Result<O
     match read() {
         Ok(Outcome::Message { sender, body, .. }) => Alert::Text { title: sender, body: matrix_engine::push::trim_body(&body) },
         Ok(Outcome::Other { sender, .. }) => Alert::Sender(sender),
+        Ok(Outcome::Verification { sender, .. }) => Alert::Text { title: sender.clone(), body: crate::i18n::t("Verification request from {name}").replace("{name}", &sender) },
         Ok(Outcome::Suppress) => Alert::Suppress,
         Ok(Outcome::Encrypted) | Err(_) => Alert::Generic,
     }
@@ -582,6 +583,15 @@ mod tests {
         }
         assert_eq!(alert(true, true, || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
         assert_eq!(alert(true, true, || Ok(Outcome::Suppress)), Alert::Suppress);
+    }
+
+    #[test]
+    fn alert_names_who_asks_to_verify() {
+        let ask = |sender: &str| Ok(Outcome::Verification { sender: sender.into(), sender_id: "@a:t".into(), room: None });
+        assert_eq!(alert(true, true, || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
+        // no display name: the engine already put the MXID in `sender`
+        assert_eq!(alert(true, true, || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
+        assert_eq!(alert(true, false, || panic!("preview off")), Alert::Generic);
     }
 
     #[test]

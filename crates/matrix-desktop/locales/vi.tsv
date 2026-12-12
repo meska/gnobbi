@@ -562,6 +562,7 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Failed. Try again.	Thất bại. Hãy thử lại.
 	Verification failed	Xác minh thất bại
 	Verification request	Yêu cầu xác minh
+	Verification request from {name}	Yêu cầu xác minh từ {name}
 	Cancel the verification?	Hủy xác minh?
 	Verification cancelled	Đã hủy xác minh
 	The emoji don't match	Biểu tượng cảm xúc không khớp

@@ -562,6 +562,7 @@ menu	Bring All to Front	Усі вікна на передній план
 	Failed. Try again.	Не вдалося. Спробуйте ще раз.
 	Verification failed	Не вдалося підтвердити
 	Verification request	Запит на підтвердження
+	Verification request from {name}	Запит на верифікацію від {name}
 	Cancel the verification?	Скасувати підтвердження?
 	Verification cancelled	Підтвердження скасовано
 	The emoji don't match	Емодзі не збігаються

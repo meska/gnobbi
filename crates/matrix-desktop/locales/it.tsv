@@ -665,6 +665,7 @@ message	Unpin	Sgancia
 	Failed. Try again.	Non riuscito. Riprova.
 	Verification failed	Verifica non riuscita
 	Verification request	Richiesta di verifica
+	Verification request from {name}	Richiesta di verifica da {name}
 	Cancel the verification?	Annullare la verifica?
 	Verification cancelled	Verifica annullata
 	The emoji don't match	Gli emoji non corrispondono

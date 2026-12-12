@@ -518,6 +518,7 @@ menu	Bring All to Front	Traer todo al frente
 	Failed. Try again.	Error. Inténtalo de nuevo.
 	Verification failed	Verificación fallida
 	Verification request	Solicitud de verificación
+	Verification request from {name}	Solicitud de verificación de {name}
 	Cancel the verification?	¿Cancelar la verificación?
 	Verification cancelled	Verificación cancelada
 	The emoji don't match	Los emojis no coinciden

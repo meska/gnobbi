@@ -512,6 +512,7 @@ menu	Bring All to Front	העברת הכול לחזית
 	Failed. Try again.	נכשל. יש לנסות שוב.
 	Verification failed	האימות נכשל
 	Verification request	בקשת אימות
+	Verification request from {name}	בקשת אימות מ-{name}
 	Cancel the verification?	לבטל את האימות?
 	Verification cancelled	האימות בוטל
 	The emoji don't match	האמוג׳י אינם תואמים

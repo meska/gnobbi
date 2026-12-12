@@ -562,6 +562,7 @@ menu	Bring All to Front	Всички най-отпред
 	Failed. Try again.	Неуспешно. Опитайте пак.
 	Verification failed	Потвърждаването не успя
 	Verification request	Заявка за потвърждение
+	Verification request from {name}	Заявка за потвърждаване от {name}
 	Cancel the verification?	Да се откаже ли потвърждението?
 	Verification cancelled	Потвърждението е отказано
 	The emoji don't match	Емотиконите не съвпадат

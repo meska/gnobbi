@@ -517,6 +517,7 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Failed. Try again.	Falhou. Tente de novo.
 	Verification failed	Falha na verificação
 	Verification request	Pedido de verificação
+	Verification request from {name}	Pedido de verificação de {name}
 	Cancel the verification?	Cancelar a verificação?
 	Verification cancelled	Verificação cancelada
 	The emoji don't match	Os emojis não são iguais

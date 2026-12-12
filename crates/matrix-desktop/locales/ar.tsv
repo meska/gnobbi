@@ -512,6 +512,7 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Failed. Try again.	فشل. حاول مجددًا.
 	Verification failed	فشل التحقق
 	Verification request	طلب تحقق
+	Verification request from {name}	طلب تحقق من {name}
 	Cancel the verification?	إلغاء التحقق؟
 	Verification cancelled	أُلغي التحقق
 	The emoji don't match	الرموز التعبيرية غير متطابقة

@@ -563,6 +563,7 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Failed. Try again.	Fehlgeschlagen. Versuche es erneut.
 	Verification failed	Verifizierung fehlgeschlagen
 	Verification request	Verifizierungsanfrage
+	Verification request from {name}	Verifizierungsanfrage von {name}
 	Cancel the verification?	Verifizierung abbrechen?
 	Verification cancelled	Verifizierung abgebrochen
 	The emoji don't match	Die Emoji stimmen nicht überein

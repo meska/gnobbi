@@ -516,6 +516,7 @@ menu	Bring All to Front	すべてを手前に移動
 	Failed. Try again.	失敗しました。もう一度お試しください。
 	Verification failed	確認に失敗しました
 	Verification request	確認リクエスト
+	Verification request from {name}	{name}からの確認リクエスト
 	Cancel the verification?	確認をキャンセルしますか？
 	Verification cancelled	確認をキャンセルしました
 	The emoji don't match	絵文字が一致しません
