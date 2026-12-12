@@ -586,6 +586,18 @@ mod tests {
     }
 
     #[test]
+    fn alert_verification_text_is_safe_with_odd_names() {
+        for lang in ["it", "en", "ar", "ja", "xx"] {
+            for name in ["{name}", "Ann {name}", "a\nb", "😀", "x".repeat(2000).as_str()] {
+                let got = alert(true, true, lang, || Ok(Outcome::Verification { sender: name.into(), sender_id: "@a:t".into(), room: None }));
+                let Alert::Text { title, body } = got else { panic!("{lang} {name:?}") };
+                assert_eq!(title, name);
+                assert!(body.contains(name) && !body.contains("{name}") || name.contains("{name}"), "{lang} {body:?}");
+            }
+        }
+    }
+
+    #[test]
     fn alert_names_who_asks_to_verify() {
         let ask = |sender: &str| Ok(Outcome::Verification { sender: sender.into(), sender_id: "@a:t".into(), room: None });
         assert_eq!(alert(true, true, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });

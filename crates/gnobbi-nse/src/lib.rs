@@ -772,6 +772,21 @@ mod tests {
     }
 
     #[test]
+    fn a_verification_request_with_an_empty_or_blank_name_shows_the_mxid() {
+        let req = json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.key.verification.request", "from_device": "D", "methods": ["m.sas.v1"]}});
+        for name in ["", " ", "\t\n"] {
+            assert!(matches!(classify(&req, Some(name.into()), None), Outcome::Verification { sender, .. } if sender == "@a:h"), "{name:?}");
+        }
+        // a name is shown as is, whatever it holds
+        for name in ["{name}", "Ann <b>&</b>", "مرحبا 😀", &"x".repeat(2000)] {
+            assert!(matches!(classify(&req, Some(name.into()), None), Outcome::Verification { sender, .. } if sender == name));
+        }
+        // an edit or a redaction of the request never alerts again
+        let edit = json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.key.verification.request", "m.relates_to": {"rel_type": "m.replace", "event_id": "$x"}, "m.new_content": {"msgtype": "m.text", "body": "e"}}});
+        assert!(!matches!(classify(&edit, None, None), Outcome::Verification { .. }), "{:?}", classify(&edit, None, None));
+    }
+
+    #[test]
     fn thread_root_comes_from_the_thread_relation_only() {
         let msg = |rel: Value| json!({"type": "m.room.message", "sender": "@a:h", "content": {"msgtype": "m.text", "body": "hi", "m.relates_to": rel}});
         let root = |e: &Value| match classify(e, None, None) {
