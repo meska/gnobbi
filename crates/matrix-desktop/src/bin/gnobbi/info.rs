@@ -568,6 +568,7 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
         // The finger that opened the reply menu must not also activate the file on release.
         if crate::mobile::touch() && (th.menu.is_some() || acts.held.is_some()) {
             acts.open_file = None;
+            acts.share_file = None;
             acts.fetch = None;
             acts.cancel_transfer = false;
         } else {
@@ -598,7 +599,7 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
                     let name = row.and_then(|e| e.sender.as_ref()).map(|s| s.name.clone().unwrap_or_else(|| s.id.clone())).unwrap_or_default();
                     th.reply_to = Some((id, name));
                 }
-                (Some(Action::Share), Some((event, name))) => acts.open_file = Some((event.clone(), name.to_owned())),
+                (Some(Action::Share), Some((event, name))) => acts.share_file = Some((event.clone(), name.to_owned())),
                 (Some(Action::Save), Some((event, name))) => out.save = Some((event.clone(), name.to_owned())),
                 _ => {}
             }
@@ -1041,7 +1042,7 @@ mod tests {
         let mut pos = None;
         for i in 0..6 {
             let update = frame(f64::from(i) / 60., vec![]).4;
-            pos = named_button(update, "Share, relazione.pdf").or(pos);
+            pos = named_button(update, "Open, relazione.pdf").or(pos);
         }
         let pos = pos.expect("file card");
         let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
@@ -1050,14 +1051,15 @@ mod tests {
         assert_eq!(frame(0.50, vec![]).2, Some(id.clone()), "hold opens the reply menu");
         frame(0.51, vec![]);
         let (acts, save, menu, reply, update) = frame(0.52, vec![button(pos, false), Event::PointerGone]);
-        assert!(acts.open_file.is_none() && acts.fetch.is_none() && !acts.cancel_transfer && save.is_none() && reply.is_none(), "release must not activate any action");
+        assert!(acts.open_file.is_none() && acts.share_file.is_none() && acts.fetch.is_none() && !acts.cancel_transfer && save.is_none() && reply.is_none(), "release must not activate any action");
         assert_eq!(menu, Some(id.clone()), "menu must survive the opening release");
         let at = named_button(frame(0.53, vec![]).4, choice).or_else(|| named_button(update, choice)).expect(choice);
         frame(0.7, vec![Event::PointerMoved(at), button(at, true)]);
         let (acts, save, menu, reply, _) = frame(0.71, vec![button(at, false), Event::PointerGone]);
         assert!(menu.is_none());
         let file = (id.clone(), "relazione.pdf".into());
-        assert_eq!(acts.open_file, (choice == "Share").then(|| file.clone()));
+        assert_eq!(acts.share_file, (choice == "Share").then(|| file.clone()));
+        assert!(acts.open_file.is_none(), "the menu never opens in place: {choice}");
         assert_eq!(save, (choice == "Save").then_some(file));
         assert_eq!(reply.map(|(id, _)| id), (choice == "Reply").then_some(id));
     }

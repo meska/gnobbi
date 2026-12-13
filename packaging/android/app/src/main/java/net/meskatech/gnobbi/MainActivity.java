@@ -370,8 +370,7 @@ public class MainActivity extends NativeActivity {
             File file = new File(path).getCanonicalFile();
             File dir = file.getParentFile();
             if (dir == null || !"video-tmp".equals(dir.getName())) return false;
-            String ext = MimeTypeMap.getFileExtensionFromUrl(name);
-            String mime = ext == null ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.ROOT));
+            String mime = mimeOf(name);
             Uri uri = FileProvider.getUriForFile(context, "net.meskatech.gnobbi.files", file, name);
             Intent send = new Intent(Intent.ACTION_SEND)
                 .setType(mime == null ? "application/octet-stream" : mime)
@@ -381,6 +380,34 @@ public class MainActivity extends NativeActivity {
             return true;
         } catch (java.io.IOException | RuntimeException e) { // a path outside the provider's folders, or no app to take it
             Log.w("Gnobbi", "share failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static String mimeOf(String name) {
+        String ext = MimeTypeMap.getFileExtensionFromUrl(name);
+        return ext == null ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.ROOT));
+    }
+
+    /** Called by the engine over JNI: a tap on a document opens it in the app the system picks for its type; false when none does. */
+    public boolean viewFile(String path, String name) {
+        return view(this, path, name);
+    }
+
+    /** As {@link #share}, but `ACTION_VIEW` with the file's own MIME type: an unknown type or no app is a failure, never a chooser. */
+    static boolean view(Context context, String path, String name) {
+        try {
+            File file = new File(path).getCanonicalFile();
+            File dir = file.getParentFile();
+            if (dir == null || !"video-tmp".equals(dir.getName())) return false;
+            String mime = mimeOf(name);
+            if (mime == null) return false;
+            Uri uri = FileProvider.getUriForFile(context, "net.meskatech.gnobbi.files", file, name);
+            context.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (java.io.IOException | RuntimeException e) { // a path outside the provider's folders, or no app to open it (ActivityNotFoundException)
+            Log.w("Gnobbi", "view failed: " + e.getClass().getSimpleName());
             return false;
         }
     }

@@ -2077,6 +2077,7 @@ impl App {
         if let Some(tab) = out.tab.filter(|n| *n != tab) { s.open_shared(tab); }
         if let Some((id, video, name)) = out.picture { s.open_shared_viewer(id, video, name); }
         if let Some((id, name)) = out.open { s.open_file(id, name); }
+        if let Some((id, name)) = out.share { s.share_file(id, name); }
         if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
         if let Some(id) = out.reveal { s.reveal_file(&id); }
         if out.cancel { s.cancel_transfer(); }
@@ -2207,6 +2208,7 @@ impl App {
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
             if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
+            if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
             if let Some(id) = acts.reveal_file.take() { s.reveal_file(&id); }
             if std::mem::take(&mut acts.cancel_transfer) { s.cancel_transfer(); }
             if let Some(user) = acts.profile.take() { s.open_profile_from_chat(user); }
@@ -2395,6 +2397,7 @@ impl App {
                         } else {
                             (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
                             acts.open_file = None;
+                            acts.share_file = None;
                             acts.fetch = None;
                             acts.cancel_transfer = false;
                             acts.react = Default::default();
@@ -2427,6 +2430,7 @@ impl App {
                 if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
                 if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
                 if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
+                if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
                 if let Some(id) = acts.reveal_file.take() { s.reveal_file(&id); }
                 if std::mem::take(&mut acts.cancel_transfer) { s.cancel_transfer(); }
                 if let Some(user) = acts.profile.take() { s.open_profile_from_chat(user); }

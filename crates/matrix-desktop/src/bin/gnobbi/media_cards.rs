@@ -363,6 +363,8 @@ fn indeterminate_bar(ui: &mut egui::Ui, fill: egui::Color32) {
 pub struct CardOut {
     pub fetch: bool,
     pub open: bool,
+    /// The Export icon of a touch card: the system share sheet, only from there.
+    pub share: bool,
     pub reveal: bool,
     pub save: bool,
     pub cancel: bool,
@@ -379,11 +381,13 @@ fn ring(p: &egui::Painter, c: egui::Pos2, r: f32, frac: Option<f32>, time: f64, 
 }
 
 /// On touch the card is the only control: a tap opens (or saves) the file, downloads it when held back, or cancels an active download.
+/// The Export icon at its end is the one place that shares.
 fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Option<(u64, Option<u64>)>, held: Option<Option<u64>>, t: &DesignTokens) -> CardOut {
     let mut out = CardOut::default();
     // Only what the system may open without running anything; the rest is saved.
     let openable = matrix_engine::video_file::openable_name(name).is_some();
     let share = openable && transfer.is_none() && held.is_none();
+    let mut share_rect = None;
     let card = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.;
@@ -417,6 +421,7 @@ fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: O
             });
             if share {
                 let (rect, _) = ui.allocate_exact_size(vec2(icon, 44.), egui::Sense::hover());
+                share_rect = Some(rect.expand2(vec2(ui.spacing().item_spacing.x, 0.)));
                 crate::icons::paint(ui.painter(), rect.center(), crate::icons::Icon::Export, false, icon, rgb(t.secondary));
             }
         });
@@ -427,7 +432,7 @@ fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: O
         let label = match (transfer, held) {
             (Some(_), _) => format!("{}, {name}", i18n::t("Cancel")),
             (None, Some(_)) => format!("{}, {name}", i18n::t("Download")),
-            (None, None) => format!("{}, {name}", i18n::t(if openable { "Share" } else { "Save" })),
+            (None, None) => format!("{}, {name}", i18n::t(if openable { "Open" } else { "Save" })),
         };
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
@@ -435,7 +440,10 @@ fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: O
         match (transfer, held) {
             (Some(_), _) => out.cancel = true,
             (None, Some(_)) => out.fetch = true,
-            (None, None) if openable => out.open = true,
+            (None, None) if openable => {
+                let on_share = share_rect.is_some_and(|r| ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| r.contains(p)));
+                (out.share, out.open) = (on_share, !on_share);
+            }
             (None, None) => out.save = true,
         }
     }
@@ -484,7 +492,8 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
         } else {
             if open {
                 let share = cfg!(any(target_os = "ios", target_os = "android"));
-                out.open = icon(ui, if share { Icon::Export } else { Icon::ArrowSquareOut }, i18n::t(if share { "Share" } else { "Open" }));
+                let pressed = icon(ui, if share { Icon::Export } else { Icon::ArrowSquareOut }, i18n::t(if share { "Share" } else { "Open" }));
+                (out.share, out.open) = (share && pressed, !share && pressed);
             }
             out.save = icon(ui, Icon::DownloadSimple, i18n::t("Save"));
             if saved {
@@ -763,12 +772,12 @@ mod tests {
     #[test]
     fn touch_file_card_has_one_named_target_and_taps_its_name() {
         crate::mobile::FORCE_TOUCH.set(true);
-        let flags = |o: &CardOut| [o.open, o.save, o.fetch, o.cancel];
+        let flags = |o: &CardOut| [o.open, o.save, o.fetch, o.cancel, o.share];
         for (name, transfer, held, label, expected) in [
-            ("a.pdf", None, None, "Share, a.pdf", [true, false, false, false]),
-            ("a.exe", None, None, "Save, a.exe", [false, true, false, false]),
-            ("a.pdf", None, Some(Some(4096)), "Download, a.pdf", [false, false, true, false]),
-            ("a.pdf", Some((1, None)), None, "Cancel, a.pdf", [false, false, false, true]),
+            ("a.pdf", None, None, "Open, a.pdf", [true, false, false, false, false]),
+            ("a.exe", None, None, "Save, a.exe", [false, true, false, false, false]),
+            ("a.pdf", None, Some(Some(4096)), "Download, a.pdf", [false, false, true, false, false]),
+            ("a.pdf", Some((1, None)), None, "Cancel, a.pdf", [false, false, false, true, false]),
         ] {
             let draw = |ui: &mut egui::Ui| file_card(ui, Some(4096), name, transfer, held, true, &matrix_desktop::DARK);
             let nodes = probe::bounds(vec2(320., 120.), |ui| { draw(ui); });
@@ -791,7 +800,8 @@ mod tests {
                 _ => None,
             });
             assert_eq!(glyph.is_some(), expected[0], "Export is painted only when ready to share");
-            for at in std::iter::once(text.2.center()).chain(glyph) {
+            // The body opens; only the Export icon shares (one tap, one action).
+            for (at, expected) in std::iter::once((text.2.center(), expected)).chain(glyph.map(|g| (g, [false, false, false, false, true]))) {
                 assert!(buttons[0].2.contains(at), "part of the same target: {label}");
                 let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
                 frame(vec![egui::Event::PointerMoved(at)]);

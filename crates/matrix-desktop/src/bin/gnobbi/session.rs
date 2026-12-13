@@ -325,6 +325,8 @@ pub struct Session {
     opening_file: Option<EventId>,
     /// The attachment name (cleaned) the file is offered under when it is shared (Android).
     opening_name: String,
+    /// The file being fetched goes to the share sheet (Share) rather than the system viewer (tap).
+    opening_share: bool,
     opener: Option<std::sync::mpsc::Receiver<bool>>,
     /// A voice note being recorded (the microphone is open); `voice` is the note waiting to be sent with the next send.
     pub recorder: Option<matrix_desktop::voice_recorder::Recorder>,
@@ -637,6 +639,7 @@ impl Session {
             send_control,
             opening_file: None,
             opening_name: String::new(),
+            opening_share: false,
             opener: None,
             recorder: None,
             record_thread: false,
@@ -1429,7 +1432,7 @@ impl Session {
                         let path = file.path().to_owned();
                         self.media.hold_playing(file);
                         self.sheet_on_video = cfg!(target_os = "ios");
-                        self.opener = Some(crate::viewer::open_external(path, &self.opening_name));
+                        self.opener = Some(if self.opening_share { crate::viewer::open_external(path, &self.opening_name) } else { crate::viewer::open_document(path, &self.opening_name) });
                     }
                     Err(_) => self.notice = Some(i18n::t("Cannot open the content").to_owned()),
                 }
@@ -3690,8 +3693,14 @@ impl Session {
     }
 
     /// Downloads the file of `event` and opens it with the system's program for it.
-    pub fn open_file(&mut self, event: EventId, name: String) {
+    pub fn open_file(&mut self, event: EventId, name: String) { self.fetch_file(event, name, false); }
+
+    /// Downloads the file of `event` and offers it to the system share sheet.
+    pub fn share_file(&mut self, event: EventId, name: String) { self.fetch_file(event, name, true); }
+
+    fn fetch_file(&mut self, event: EventId, name: String, share: bool) {
         let Some(scope) = self.draft_scope.clone() else { return };
+        self.opening_share = share;
         self.media.cancel_original();
         self.opening_file = Some(event.clone());
         self.opening_name = crate::pick::safe_name(&name);

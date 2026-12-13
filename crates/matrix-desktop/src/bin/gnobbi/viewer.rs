@@ -342,6 +342,27 @@ pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
     rx
 }
 
+/// Shows a tapped document in the system's viewer (iOS: the preview, Android: `ACTION_VIEW`); the answer is whether it opened.
+/// A file no viewer takes is an error, never a share sheet: sharing is only what the user asked for with Share.
+/// Desktop: as `open_external`.
+pub fn open_document(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<bool> {
+    #[cfg(target_os = "ios")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let staged = crate::pick::stage_share(&crate::pick::share_root(), &path, name).unwrap_or_else(|e| { log::warn!("gnobbi preview: staging failed, using the source: {e}"); path });
+        let _ = tx.send(crate::pick::preview(&staged, "video"));
+        return rx;
+    }
+    #[cfg(target_os = "android")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(crate::pick::view_android(&path, name));
+        return rx;
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    open_external(path, name)
+}
+
 #[derive(Clone, Copy)]
 #[allow(dead_code)] // each platform builds only its own arm; the tests build all three
 pub enum Os { Mac, Windows, Linux }

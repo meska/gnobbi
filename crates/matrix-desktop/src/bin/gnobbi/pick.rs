@@ -556,10 +556,85 @@ pub fn share(path: &Path, who: &'static str) {
 #[cfg(not(target_os = "ios"))]
 pub fn share(_path: &Path, _who: &'static str) {}
 
+#[cfg(target_os = "ios")]
+mod preview_ios {
+    use std::{cell::RefCell, path::PathBuf};
+    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
+    use objc2_foundation::{NSObject, NSObjectProtocol};
+    use objc2_ui_kit::{UIDocumentInteractionController, UIDocumentInteractionControllerDelegate, UIViewController};
+
+    struct Ivars { path: PathBuf, who: &'static str }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = Ivars]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UIDocumentInteractionControllerDelegate for Delegate {
+            #[unsafe(method(documentInteractionControllerViewControllerForPreview:))]
+            #[allow(non_snake_case)]
+            fn documentInteractionControllerViewControllerForPreview(&self, _: &UIDocumentInteractionController) -> *mut UIViewController {
+                top_controller(MainThreadMarker::from(self)).map_or(std::ptr::null_mut(), Retained::autorelease_return)
+            }
+
+            #[unsafe(method(documentInteractionControllerDidEndPreview:))]
+            #[allow(non_snake_case)]
+            fn documentInteractionControllerDidEndPreview(&self, _: &UIDocumentInteractionController) {
+                // Closed: the staged copy goes (it may be a decrypted attachment); the session then drops the source.
+                super::clear_share(&super::share_root(), &self.ivars().path);
+                super::sheets().finish(self.ivars().who, Some(true));
+                LIVE.with(|l| l.borrow_mut().take());
+            }
+        }
+    );
+
+    thread_local! { static LIVE: RefCell<Option<(Retained<UIDocumentInteractionController>, Retained<Delegate>)>> = const { RefCell::new(None) }; }
+
+    fn top_controller(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
+        let mut top = objc2_ui_kit::UIApplication::sharedApplication(mtm).keyWindow().and_then(|w| w.rootViewController())?;
+        while let Some(next) = top.presentedViewController() { top = next; }
+        Some(top)
+    }
+
+    /// QuickLook preview of `path` over the app; false when UIKit has nothing to show it with (then nothing is shared instead).
+    pub fn show(path: &std::path::Path, who: &'static str) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else { return false };
+        let fail = || { super::clear_share(&super::share_root(), path); false };
+        if top_controller(mtm).is_none() { return fail(); }
+        let url = objc2_foundation::NSURL::fileURLWithPath(&objc2_foundation::NSString::from_str(&path.to_string_lossy()));
+        let delegate: Retained<Delegate> = unsafe { msg_send![super(Delegate::alloc(mtm).set_ivars(Ivars { path: path.to_owned(), who })), init] };
+        let controller = UIDocumentInteractionController::interactionControllerWithURL(&url, mtm);
+        controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        super::sheets().open(who, std::time::Instant::now());
+        if !controller.presentPreviewAnimated(true) {
+            super::sheets().finish(who, Some(false));
+            return fail();
+        }
+        super::sheets().presented(who);
+        LIVE.with(|l| *l.borrow_mut() = Some((controller, delegate)));
+        true
+    }
+}
+
+/// Previews a finished file in the system's viewer (QuickLook); `shared(who)` answers once it is closed.
+#[cfg(target_os = "ios")]
+pub fn preview(path: &Path, who: &'static str) -> bool { preview_ios::show(path, who) }
+
 /// Android: the system chooser for `ACTION_SEND` on a file of the app's private folder, through `MainActivity.shareFile`
 /// (a FileProvider URI named `name`, read access granted to the chosen app only). True when the call went through.
 #[cfg(target_os = "android")]
-pub fn share_android(path: &Path, name: &str) -> bool {
+pub fn share_android(path: &Path, name: &str) -> bool { file_intent_android(true, path, name) }
+
+/// Android: the viewer app for the file's type (`ACTION_VIEW`, same URI as the share), through `MainActivity.viewFile`.
+/// False when the call failed or no app opens that type.
+#[cfg(target_os = "android")]
+pub fn view_android(path: &Path, name: &str) -> bool { file_intent_android(false, path, name) }
+
+#[cfg(target_os = "android")]
+fn file_intent_android(share: bool, path: &Path, name: &str) -> bool {
     use jni::{jni_sig, jni_str, objects::JObject};
     let (Ok(ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return false };
     // SAFETY: as in mobile::set_bar_icons.
@@ -569,10 +644,10 @@ pub fn share_android(path: &Path, name: &str) -> bool {
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         let file = env.new_string(path.to_string_lossy())?;
         let shown = env.new_string(name)?;
-        env.call_method(&activity, jni_str!("shareFile"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[(&file).into(), (&shown).into()])?.z()
+        env.call_method(&activity, if share { jni_str!("shareFile") } else { jni_str!("viewFile") }, jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &[(&file).into(), (&shown).into()])?.z()
     });
     if let Err(e) = &res {
-        log::warn!("gnobbi share: {e:?}");
+        log::warn!("gnobbi {}: {e:?}", if share { "share" } else { "view" });
     }
     res.unwrap_or(false)
 }

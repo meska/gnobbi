@@ -67,6 +67,8 @@ pub struct Out {
     pub tab: Option<SharedTab>,
     pub picture: Option<(EventId, bool, String)>,
     pub open: Option<(EventId, String)>,
+    /// The Export icon of a touch card.
+    pub share: Option<(EventId, String)>,
     pub save: Option<(EventId, String)>,
     pub reveal: Option<EventId>,
     pub cancel: bool,
@@ -148,6 +150,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                             let card = ui.push_id(("file", &i.event_id), |ui| crate::media_cards::file_card(ui, i.size, &i.name, running, None, saved.contains(&id), t)).inner;
                             if card.reveal { out.reveal = Some(id.clone()); }
                             if card.open { out.open = Some((id.clone(), i.name.clone())); }
+                            if card.share { out.share = Some((id.clone(), i.name.clone())); }
                             if card.save { out.save = Some((id.clone(), i.name.clone())); }
                             out.cancel |= card.cancel;
                             ui.label(byline(i, t));

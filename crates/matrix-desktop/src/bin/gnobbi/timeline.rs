@@ -80,6 +80,8 @@ pub struct Acts {
     pub react: crate::reactions::Acts,
     /// The card of this file was asked to open it.
     pub open_file: Option<(matrix_domain::EventId, String)>,
+    /// The Share of the file's menu or the card's Export icon: the only ways to the system share sheet.
+    pub share_file: Option<(matrix_domain::EventId, String)>,
     pub reveal_file: Option<matrix_domain::EventId>,
     /// Files saved this session.
     pub saved: std::collections::HashSet<matrix_domain::EventId>,
@@ -1151,6 +1153,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let card = ui.push_id(("file", id), |ui| crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t)).inner;
                     if card.fetch { acts.fetch = Some((id.clone(), matrix_desktop::auto_download::Kind::File)); }
                     if card.open { acts.open_file = Some((id.clone(), name.clone())); }
+                    if card.share { acts.share_file = Some((id.clone(), name.clone())); }
                     if card.reveal { acts.reveal_file = Some(id.clone()); }
                     save |= card.save;
                     acts.cancel_transfer |= card.cancel;

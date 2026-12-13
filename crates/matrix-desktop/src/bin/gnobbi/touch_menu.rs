@@ -436,7 +436,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             if let Some(id) = image { s.save(ctx, id, &name); }
             if let Some((id, name)) = file {
                 if action == Action::Save { s.save(ctx, id, &name); }
-                else if matrix_engine::video_file::openable_name(&name).is_some() { s.open_file(id, name); }
+                else if matrix_engine::video_file::openable_name(&name).is_some() { s.share_file(id, name); }
             }
         }
         Action::Pin | Action::Unpin => {
