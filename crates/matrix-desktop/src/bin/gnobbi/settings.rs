@@ -67,11 +67,11 @@ pub fn choice(ui: &mut egui::Ui, label: &str, selected: &str, add: impl FnOnce(&
     choice_in(ui, label, label, selected, add);
 }
 
-/// [`choice`] for a label that appears more than once on the page: `salt` tells the lists apart.
-fn choice_in(ui: &mut egui::Ui, salt: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
+/// [`choice`] for a label that appears more than once on the page: `scope` tells the lists apart.
+fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            let combo = crate::metrics::clickable(egui::ComboBox::from_id_salt(salt).selected_text(selected).width(150.).show_ui(ui, |ui| crate::dir::scope(ui, add)).response);
+            let combo = crate::metrics::clickable(egui::ComboBox::from_id_salt(scope).selected_text(selected).width(150.).show_ui(ui, |ui| crate::dir::scope(ui, add)).response);
             combo.labelled_by(wrapped_label(ui, label).id);
         });
     });

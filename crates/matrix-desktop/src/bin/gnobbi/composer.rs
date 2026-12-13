@@ -28,25 +28,25 @@ pub enum Mode {
 /// Returns the text to send when Enter was pressed on a non-empty draft; `cancel` is set by the X of the mode bar.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
-/// Salt of the composer in a secondary chat window: the thread bar without its hint, and without the attach and voice buttons (text only).
+/// Scope of the composer in a secondary chat window: the thread bar without its hint, and without the attach and voice buttons (text only).
 pub const WINDOW: &str = "-window";
 
-/// Which composer (its salt) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
+/// Which composer (its scope) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
 const FOCUS_ASK: &str = "composer-focus-ask";
 
-pub fn ask_focus(ctx: &egui::Context, salt: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), salt.to_owned())); }
+pub fn ask_focus(ctx: &egui::Context, scope: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), scope.to_owned())); }
 
-/// `salt` is `""` for the room composer and `THREAD` for the drawer: the same bar without the wide Emoji and Sticker buttons (their rows are in the attach menu) and without Poll and Location in the attach menu.
-pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
+/// `scope` is `""` for the room composer and `THREAD` for the drawer: the same bar without the wide Emoji and Sticker buttons (their rows are in the attach menu) and without Poll and Location in the attach menu.
+pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
     let avatars = stickers.as_ref().map(|(_, a)| *a);
     // The suggestions take Up/Down/Enter/Tab/Esc first, so Enter picks instead of sending.
-    crate::mention_popup::keys(ui, egui::Id::new(format!("composer-text{salt}")), draft, members, mentions);
+    crate::mention_popup::keys(ui, egui::Id::new(format!("composer-text{scope}")), draft, members, mentions);
     // Taken before the editor sees it, so a bare Enter never inserts a newline.
     // consume_key matches Shift loosely, so Shift+Enter is checked on the event and left to the TextEdit (it inserts the newline).
     let shift_enter = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
-    let nid = |base: &str| egui::Id::new(format!("{base}{salt}"));
-    let thread = !salt.is_empty();
-    let window = salt == WINDOW;
+    let nid = |base: &str| egui::Id::new(format!("{base}{scope}"));
+    let thread = !scope.is_empty();
+    let window = scope == WINDOW;
     // Two composers on screen: Enter belongs to the focused one; the room one also keeps it when nothing is focused.
     let focus = ui.memory(|m| m.focused());
     let mine = focus == Some(nid("composer-text")) || (!thread && focus != Some(egui::Id::new(format!("composer-text{THREAD}"))));
@@ -210,7 +210,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         }
         let out = scroll.inner;
         let ask = egui::Id::new(FOCUS_ASK);
-        if ui.data(|d| d.get_temp::<String>(ask)).as_deref() == Some(salt) {
+        if ui.data(|d| d.get_temp::<String>(ask)).as_deref() == Some(scope) {
             ui.data_mut(|d| d.remove::<String>(ask));
             ui.memory_mut(|m| m.request_focus(id)); // on a phone: the keyboard comes up, as with a tap
         }
@@ -226,14 +226,14 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let mut wide = wide.into_iter();
         let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[0]);
-        let attach_id = format!("composer-attach{salt}");
+        let attach_id = format!("composer-attach{scope}");
         let attach = if window { ui.interact(rect, egui::Id::new(&attach_id), egui::Sense::hover()) } else { icon_at(ui, rect, &attach_id, Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file")) };
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
-        let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{salt}")), egui::Sense::hover());
+        let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{scope}")), egui::Sense::hover());
         if let Some(p) = phone {
             // One emoji button, always inside the pill. Room bar: it swaps the keyboard for the panel (keyboard icon while open); the thread bar has no panel and opens the popup.
             let open = phone_panel && tray.keyboard_icon();
-            if round_at(ui, p[1], &format!("composer-emoji-button{salt}"), if open { Icon::Keyboard } else { Icon::Smiley }, None, 1., true, if open { i18n::t("Keyboard") } else { i18n::t("Emoji") }).clicked() {
+            if round_at(ui, p[1], &format!("composer-emoji-button{scope}"), if open { Icon::Keyboard } else { Icon::Smiley }, None, 1., true, if open { i18n::t("Keyboard") } else { i18n::t("Emoji") }).clicked() {
                 if phone_panel {
                     match tray.toggle(keyboard, now) {
                         Handover::ToPanel => ui.memory_mut(|m| m.surrender_focus(id)),
@@ -250,7 +250,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let tab_id = egui::Id::new(crate::stickers::TAB_ID);
         let mut emoji_hover = None;
         if let Some(r) = wide_emoji {
-            let button = icon_at(ui, r, &format!("composer-emoji-button{salt}"), Icon::Smiley, 1., true, i18n::t("Emoji"));
+            let button = icon_at(ui, r, &format!("composer-emoji-button{scope}"), Icon::Smiley, 1., true, i18n::t("Emoji"));
             // Emoji and Sticker open the same drawer on their own tab: a click on the tab already shown closes it.
             let toggle = |ui: &mut egui::Ui, sticker: bool| {
                 let open = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(false);
@@ -261,7 +261,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
             };
             if button.clicked() { toggle(ui, false); }
             emoji_hover = Some(button);
-            if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{salt}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
+            if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{scope}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
         }
         // The paperclip always opens the same popup, anchored to it, on every screen.
         let rows = attach_rows(extra, thread, stickers.is_some());
@@ -372,7 +372,7 @@ pub fn show(ui: &mut egui::Ui, salt: &str, draft: &mut String, mode: Mode, mut a
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[2]);
         let accent = ui.visuals().hyperlink_color;
         // Phone: the send button is the one round, filled button of the bar; the rest are plain icons.
-        let button = |ui: &mut egui::Ui, id: &str, icon, alpha, active, label| if touch && icon == Icon::PaperPlaneRight { round_at(ui, rect, &format!("{id}{salt}"), icon, Some((accent, on_accent)), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{salt}"), icon, alpha, active, label) };
+        let button = |ui: &mut egui::Ui, id: &str, icon, alpha, active, label| if touch && icon == Icon::PaperPlaneRight { round_at(ui, rect, &format!("{id}{scope}"), icon, Some((accent, on_accent)), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{scope}"), icon, alpha, active, label) };
         if !window && t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
             *voice = Some(VoiceAct::Start);
         }
@@ -776,7 +776,7 @@ mod image_tests {
 
     type Batch = (Option<egui::Id>, Vec<Result<(Vec<u8>, Option<String>), String>>);
 
-    fn image_input(salt: &str, focus: &str, mode: Mode, occupied: bool, events: Vec<egui::Event>, native: Option<Batch>) -> (Option<Result<egui::ColorImage, String>>, bool) {
+    fn image_input(scope: &str, focus: &str, mode: Mode, occupied: bool, events: Vec<egui::Event>, native: Option<Batch>) -> (Option<Result<egui::ColorImage, String>>, bool) {
         let ctx = crate::icons::test_context();
         let mut result = None;
         let mut text_paste = false;
@@ -785,7 +785,7 @@ mod image_tests {
             if let Some(batch) = native.clone() {
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("winit_image_insertions"), batch));
             }
-            result = take_image_input(ui, egui::Id::new(format!("composer-text{salt}")), mode, occupied, &mut String::new());
+            result = take_image_input(ui, egui::Id::new(format!("composer-text{scope}")), mode, occupied, &mut String::new());
             text_paste = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
         });
         output.textures_delta.clear();
@@ -838,8 +838,8 @@ mod image_tests {
 
     #[test]
     fn image_paste_requires_the_focused_room_or_thread_composer_and_preserves_text_paste() {
-        for (salt, focus) in [("", "composer-text"), (THREAD, "composer-text-thread")] {
-            let (result, text) = image_input(salt, focus, Mode::Send, false, vec![event(), egui::Event::Paste("caption".into())], None);
+        for (scope, focus) in [("", "composer-text"), (THREAD, "composer-text-thread")] {
+            let (result, text) = image_input(scope, focus, Mode::Send, false, vec![event(), egui::Event::Paste("caption".into())], None);
             assert_eq!(result.unwrap().unwrap().size, [2, 1]);
             assert!(text);
         }
@@ -1092,15 +1092,15 @@ mod tests {
     use crate::attach::SheetRow::{self, *};
 
     /// The bar driven with a pointer; `width` 1280 is the wide desktop, 436 the narrow one (or a phone with `FORCE_TOUCH`).
-    struct Bar { ctx: eframe::egui::Context, width: f32, height: f32, salt: &'static str, poll: std::cell::Cell<bool>, labels: std::cell::RefCell<Vec<(String, eframe::egui::Pos2)>>, picked: std::cell::RefCell<Vec<std::path::PathBuf>>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
+    struct Bar { ctx: eframe::egui::Context, width: f32, height: f32, scope: &'static str, poll: std::cell::Cell<bool>, labels: std::cell::RefCell<Vec<(String, eframe::egui::Pos2)>>, picked: std::cell::RefCell<Vec<std::path::PathBuf>>, rows: std::cell::RefCell<Vec<(SheetRow, eframe::egui::Pos2, eframe::egui::Rect)>> }
 
     impl Bar {
         fn new(width: f32) -> Self { Self::with(width, "") }
-        fn with(width: f32, salt: &'static str) -> Self { Self::sized(width, 1200., salt) }
-        fn sized(width: f32, height: f32, salt: &'static str) -> Self {
+        fn with(width: f32, scope: &'static str) -> Self { Self::sized(width, 1200., scope) }
+        fn sized(width: f32, height: f32, scope: &'static str) -> Self {
             let ctx = crate::icons::test_context();
             ctx.enable_accesskit();
-            let bar = Bar { ctx, width, height, salt, poll: Default::default(), labels: Default::default(), picked: Default::default(), rows: Default::default() };
+            let bar = Bar { ctx, width, height, scope, poll: Default::default(), labels: Default::default(), picked: Default::default(), rows: Default::default() };
             for _ in 0..4 { bar.frame(vec![]); }
             bar
         }
@@ -1112,7 +1112,7 @@ mod tests {
                     let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                     c |= self.poll.get();
                     let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                    super::show(ui, self.salt, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    super::show(ui, self.scope, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     self.poll.set(c);
                     self.picked.borrow_mut().extend(d);
                 });
@@ -1130,7 +1130,7 @@ mod tests {
             *self.rows.borrow_mut() = rows;
         }
         fn center(&self, id: &str) -> eframe::egui::Pos2 { self.ctx.read_response(eframe::egui::Id::new(id)).unwrap().rect.center() }
-        fn has(&self, id: &str) -> bool { self.ctx.read_response(eframe::egui::Id::new(format!("{id}{}", self.salt))).is_some() }
+        fn has(&self, id: &str) -> bool { self.ctx.read_response(eframe::egui::Id::new(format!("{id}{}", self.scope))).is_some() }
         fn hover(&self, id: &str) {
             let pos = self.center(id);
             for _ in 0..3 { self.frame(vec![eframe::egui::Event::PointerMoved(pos)]); }
@@ -1151,7 +1151,7 @@ mod tests {
         fn menu_rows(&self) -> Vec<SheetRow> { self.rows.borrow().iter().map(|r| r.0).collect() }
         /// Opens the menu with the paperclip and taps one of its rows.
         fn pick(&self, row: SheetRow) {
-            self.click(&format!("composer-attach{}", self.salt));
+            self.click(&format!("composer-attach{}", self.scope));
             for _ in 0..3 { self.frame(vec![]); }
             let at = self.rows.borrow().iter().find(|r| r.0 == row).unwrap_or_else(|| panic!("no {row:?} row in {:?}", self.menu_rows())).1;
             self.press(at);
@@ -1297,13 +1297,13 @@ mod tests {
 
     #[test]
     fn the_sticker_row_opens_the_same_popup_on_the_sticker_tab_in_the_thread_and_at_436() {
-        for (width, salt) in [(1280., super::THREAD), (436., super::THREAD), (436., "")] {
-            let bar = Bar::with(width, salt);
-            assert!(bar.has("composer-attach"), "{width} {salt}");
+        for (width, scope) in [(1280., super::THREAD), (436., super::THREAD), (436., "")] {
+            let bar = Bar::with(width, scope);
+            assert!(bar.has("composer-attach"), "{width} {scope}");
             bar.pick(Sticker);
-            assert_eq!(tab(&bar), Some(true), "{width} {salt}");
+            assert_eq!(tab(&bar), Some(true), "{width} {scope}");
             bar.pick(Emoji);
-            assert_eq!(tab(&bar), Some(false), "{width} {salt}");
+            assert_eq!(tab(&bar), Some(false), "{width} {scope}");
         }
     }
 
