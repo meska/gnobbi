@@ -265,6 +265,11 @@ impl Viewer {
         Action::None
     }
 
+    /// Where the picture sits from the middle: zoomed it pans; at 1x it follows the finger sideways only on a phone (a vertical drag closes, it does not move the picture).
+    fn offset(&self, phone: bool) -> egui::Vec2 {
+        if self.zoom > 1. { self.pan } else { egui::vec2(self.drag.x, if phone { 0. } else { self.drag.y }) }
+    }
+
     /// The picture with zoom, pan and the drag that steps or closes.
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, (previous, next): (Option<&Item>, Option<&Item>), action: &mut Action) {
@@ -306,7 +311,7 @@ impl Viewer {
         }
         if !ui.input(|i| i.pointer.any_down()) { self.pinched = false; }
         if self.pinched { self.drag = egui::Vec2::ZERO; }
-        let rect = egui::Rect::from_center_size(area.center() + self.pan + if self.zoom == 1. { self.drag } else { egui::Vec2::ZERO }, shown);
+        let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
     }

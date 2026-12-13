@@ -21,6 +21,8 @@ struct Rig {
     under_taps: usize,
     back: Vec<String>,
     origin: Pos2,
+    /// Largest vertical offset the picture was drawn with on a phone.
+    drawn_dy: f32,
 }
 
 impl Rig {
@@ -31,7 +33,7 @@ impl Rig {
         let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
         let tex = ctx.load_texture("swipe-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
         let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
-        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO };
+        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO, drawn_dy: 0. };
         r.frame(vec![], "idle", Pos2::ZERO); // the Area is laid out invisibly on its first frame
         r.frame(vec![], "idle", Pos2::ZERO);
         r
@@ -65,6 +67,7 @@ impl Rig {
             Action::Close => self.closed = true,
             _ => {}
         }
+        self.drawn_dy = self.drawn_dy.max(self.v.offset(true).y.abs());
         self.under_taps += taps;
         self.under_scroll = offset;
         if let Some(b) = &back { self.back.push(format!("{b:?}")); }
@@ -295,4 +298,33 @@ fn a_quick_mouse_drag_is_not_a_flick() {
     let (a, b) = r.from_middle(-80., 2.);
     r.mouse(a, b, 10, 0.02);
     assert_eq!((r.at, r.gos), (3, 1), "80 pt with a mouse steps");
+}
+
+#[test]
+fn at_normal_size_a_phone_swipe_has_no_vertical_offset_and_still_steps() {
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(-120., 60.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.at, r.gos), (3, 1), "horizontal swipe still steps");
+    assert_eq!(r.drawn_dy, 0., "the picture never moved up or down at 1x");
+    let mut r = Rig::new(2);
+    let (a, b) = r.from_middle(6., 150.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.closed, r.drawn_dy), (true, 0.), "drag down still closes, without moving the picture");
+}
+
+#[test]
+fn zoomed_the_pan_is_free_inside_the_borders_and_normal_size_resets_both_axes() {
+    let mut r = Rig::new(2);
+    let c = pos2(W / 2., 450.);
+    r.frame(vec![Event::PointerMoved(c), Event::Zoom(3.)], "zoom", c);
+    let (a, b) = r.from_middle(-60., 80.);
+    r.swipe(a, b, 10, 0.03);
+    assert!(r.v.pan.x < -1. && r.v.pan.y > 1., "pan on both axes: {:?}", r.v.pan);
+    r.swipe(pos2(300., 100.), pos2(-3000., 3000.), 10, 0.03);
+    let shown = fit(r.tex.size_vec2(), vec2(W, H)) * r.v.zoom;
+    let room = ((shown - vec2(W, H - 60.)) / 2.).max(egui::Vec2::ZERO);
+    assert!(r.v.pan.x.abs() <= room.x + 0.5 && r.v.pan.y.abs() <= room.y + 0.5, "pan {:?} within {room:?}", r.v.pan);
+    r.frame(vec![Event::PointerMoved(c), Event::Zoom(0.1)], "zoom", c);
+    assert_eq!((r.v.zoom, r.v.pan), (1., egui::Vec2::ZERO));
 }
