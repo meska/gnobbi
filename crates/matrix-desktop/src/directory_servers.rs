@@ -12,8 +12,15 @@ const MINE: &str = "Il tuo server";
 const FALLBACK: &str = "matrix.org";
 const KEY: &str = "directory_servers";
 
+/// One spelling per server: `matrix.org`, `MATRIX.org.`, `https://matrix.org/` and `matrix.org:443` are the same.
+/// A name that is not a valid server name is only trimmed and lowercased, never dropped.
+pub fn canon(name: &str) -> String {
+    let n = crate::add_server::normalize_server(name.trim().trim_end_matches('.')).unwrap_or_else(|_| name.trim().to_lowercase());
+    n.strip_suffix(":443").map_or(n.clone(), str::to_owned)
+}
+
 /// Active account's server, the other accounts' servers, the added ones, then `matrix.org`
-/// when absent. Case-insensitive on the server name, first occurrence wins.
+/// when absent. Names are compared in canonical form (`canon`), first occurrence wins.
 pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in std::iter::once(active)
@@ -21,8 +28,9 @@ pub fn choices(active: &str, other_accounts: &[String], saved: &[String]) -> Vec
         .chain(saved.iter().map(String::as_str))
         .chain(std::iter::once(FALLBACK))
     {
-        if !out.iter().any(|o| o.eq_ignore_ascii_case(s)) {
-            out.push(s.to_owned());
+        let s = canon(s);
+        if !out.contains(&s) {
+            out.push(s);
         }
     }
     out
@@ -37,10 +45,14 @@ pub enum Favorite {
     Remove,
 }
 
+pub fn same_server(a: &str, b: &str) -> bool {
+    canon(a) == canon(b)
+}
+
 pub fn favorite(typed: Option<&str>, home: &str, saved: &[String]) -> Favorite {
     match typed {
-        Some(t) if t.eq_ignore_ascii_case(home) || t.eq_ignore_ascii_case(FALLBACK) => Favorite::Off,
-        Some(t) if saved.iter().any(|s| s.eq_ignore_ascii_case(t)) => Favorite::Remove,
+        Some(t) if same_server(t, home) || same_server(t, FALLBACK) => Favorite::Off,
+        Some(t) if saved.iter().any(|s| same_server(s, t)) => Favorite::Remove,
         Some(_) => Favorite::Add,
         None => Favorite::Off,
     }
@@ -57,12 +69,13 @@ impl SavedServers {
             return Self::default();
         };
         let accounts = map.into_iter().filter_map(|(id, list)| {
-            let list: Vec<String> = list
-                .as_array()?
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
-            Some((id.parse().ok()?, list))
+            let mut clean: Vec<String> = Vec::new();
+            for name in list.as_array()?.iter().filter_map(Value::as_str).map(canon) {
+                if !name.is_empty() && !clean.contains(&name) {
+                    clean.push(name);
+                }
+            }
+            Some((id.parse().ok()?, clean))
         });
         Self(accounts.collect())
     }
@@ -86,8 +99,9 @@ impl SavedServers {
 
     pub fn add(&mut self, account: u64, server: &str) {
         let list = self.0.entry(account).or_default();
-        if !list.iter().any(|s| s.eq_ignore_ascii_case(server)) {
-            list.push(server.to_owned());
+        let server = canon(server);
+        if !list.contains(&server) {
+            list.push(server);
         }
     }
 
@@ -98,14 +112,14 @@ impl SavedServers {
 
     /// Adds the server when absent, removes it otherwise; true when it is a favorite afterwards.
     pub fn toggle(&mut self, account: u64, server: &str) -> bool {
-        let was = self.for_account(account).iter().any(|s| s.eq_ignore_ascii_case(server));
+        let was = self.for_account(account).iter().any(|s| same_server(s, server));
         if was { self.remove(account, server) } else { self.add(account, server) }
         !was
     }
 
     pub fn remove(&mut self, account: u64, server: &str) {
         if let Some(list) = self.0.get_mut(&account) {
-            list.retain(|s| !s.eq_ignore_ascii_case(server));
+            list.retain(|s| !same_server(s, server));
         }
     }
 }
@@ -146,7 +160,7 @@ impl ServerPicker {
     pub fn new(account: u64, active: &str, others: Vec<String>, store: SavedServers) -> Self {
         Self {
             account,
-            active: active.to_owned(),
+            active: canon(active),
             others,
             store,
             selected: None,
@@ -159,7 +173,7 @@ impl ServerPicker {
     /// A different account became active: its server is chosen again.
     pub fn switch_account(&mut self, account: u64, active: &str, others: Vec<String>) {
         self.account = account;
-        self.active = active.to_owned();
+        self.active = canon(active);
         self.others = others;
         self.selected = None;
         self.open = false;
@@ -188,7 +202,7 @@ impl ServerPicker {
         let list = choices(&self.active, &self.others, self.saved());
         let mut rows: Vec<Row> = list.into_iter().map(Row::Server).collect();
         rows.push(Row::Add);
-        rows.extend(self.saved().iter().filter(|s| !s.eq_ignore_ascii_case(&self.active)).cloned().map(Row::Remove));
+        rows.extend(self.saved().iter().filter(|s| !same_server(s, &self.active)).cloned().map(Row::Remove));
         rows
     }
 
@@ -258,10 +272,10 @@ impl ServerPicker {
                 self.adding = Some(AddState::Idle);
                 Choice::AddStarted
             }
-            Some(Row::Remove(s)) if !s.eq_ignore_ascii_case(&self.active) => {
+            Some(Row::Remove(s)) if !same_server(&s, &self.active) => {
                 self.store.remove(self.account, &s);
                 self.adding = None;
-                if self.selected.as_deref() == Some(s.as_str()) && !self.rows().iter().any(|r| matches!(r, Row::Server(x) if x.eq_ignore_ascii_case(&s))) {
+                if self.selected.as_deref() == Some(s.as_str()) && !self.rows().iter().any(|r| matches!(r, Row::Server(x) if same_server(x, &s))) {
                     self.selected = None;
                 }
                 Choice::Removed
@@ -304,7 +318,7 @@ impl ServerPicker {
             return adding.submit(name);
         };
         let existing = self.rows().into_iter().find_map(|r| match r {
-            Row::Server(s) if s.eq_ignore_ascii_case(&canonical) => Some(s),
+            Row::Server(s) if same_server(&s, &canonical) => Some(s),
             _ => None,
         });
         if let Some(s) = existing {
@@ -340,7 +354,7 @@ impl ServerPicker {
             return false;
         }
         self.store.add(self.account, server);
-        self.selected = Some(server.to_owned());
+        self.selected = Some(canon(server));
         self.adding = None;
         true
     }
@@ -385,6 +399,40 @@ mod tests {
             choices("a.org", &[], &v(&["A.org", "a.org:8448", "z.org", "Z.ORG"])),
             v(&["a.org", "a.org:8448", "z.org", "matrix.org"])
         );
+    }
+
+    #[test]
+    fn spelling_variants_of_one_server_are_listed_once() {
+        for same in ["matrix.org ", "matrix.org.", "https://matrix.org", "https://Matrix.org/", "matrix.org:443", "MATRIX.ORG"] {
+            assert_eq!(choices("a.org", &[], &v(&[same])), v(&["a.org", "matrix.org"]), "{same}");
+            assert_eq!(choices(same, &[], &[]), v(&["matrix.org"]), "{same} as the account's server");
+            assert!(same_server(same, "matrix.org"), "{same}");
+        }
+        assert_eq!(choices("a.org", &[], &v(&["a.org:8448"])), v(&["a.org", "a.org:8448", "matrix.org"]), "other ports stay");
+    }
+
+    #[test]
+    fn saved_duplicates_are_cleaned_on_load_without_losing_other_entries() {
+        let d = dirs("clean");
+        std::fs::create_dir_all(&d.config).unwrap();
+        std::fs::write(
+            d.config.join("settings.json"),
+            r#"{"directory_servers":{"1":["matrix.org ","z.org","https://Matrix.org/","Z.ORG","not a server!"],"2":["y.org"]}}"#,
+        )
+        .unwrap();
+        let s = SavedServers::load(&d);
+        assert_eq!(s.for_account(1), ["matrix.org", "z.org", "not a server!"]);
+        assert_eq!(s.for_account(2), ["y.org"]);
+    }
+
+    #[test]
+    fn adding_a_variant_of_a_saved_server_changes_nothing() {
+        let mut s = SavedServers::default();
+        s.add(1, "x.org");
+        s.add(1, "https://X.org/");
+        assert_eq!(s.for_account(1), ["x.org"]);
+        s.remove(1, "x.org.");
+        assert!(s.for_account(1).is_empty());
     }
 
     #[test]

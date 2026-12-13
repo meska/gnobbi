@@ -102,12 +102,17 @@ impl Explore {
     }
 
     pub fn new(home: &str, account: Option<u64>) -> Self {
-        Self { fresh: true, home: home.to_owned(), account, ..Default::default() }
+        Self { fresh: true, home: if home.is_empty() { String::new() } else { directory_servers::canon(home) }, account, ..Default::default() }
     }
 
     /// Added servers that the fixed entries do not already show.
     fn extras(&self) -> Vec<&String> {
-        self.saved.iter().filter(|s| !s.eq_ignore_ascii_case(&self.home) && !s.eq_ignore_ascii_case("matrix.org")).collect()
+        self.saved.iter().filter(|s| !directory_servers::same_server(s, &self.home) && !directory_servers::same_server(s, "matrix.org")).collect()
+    }
+
+    /// The account lives on matrix.org: «Il tuo server» already is that entry.
+    fn home_is_matrix_org(&self) -> bool {
+        directory_servers::same_server(&self.home, "matrix.org")
     }
 
     /// The star next to the server field, for the server in play.
@@ -183,7 +188,9 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
             let combo = egui::ComboBox::from_id_salt("explore-server").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
                 let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
                 ui.selectable_value(&mut e.pick, Pick::Own, own);
-                ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+                if !e.home_is_matrix_org() {
+                    ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+                }
                 for (i, name) in extras.iter().enumerate() {
                     ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
                 }
@@ -752,6 +759,16 @@ mod tests {
                 assert!(list >= (h - 32.) * 0.5, "{w}x{h}: the list gets only {list}");
             }
         }
+    }
+
+    #[test]
+    fn an_account_on_matrix_org_does_not_get_a_second_matrix_org_entry() {
+        for home in ["matrix.org", "MATRIX.org.", "https://matrix.org/"] {
+            let e = Explore::new(home, None);
+            assert!(e.home_is_matrix_org(), "{home}");
+            assert_eq!(e.shown(), "matrix.org");
+        }
+        assert!(!Explore::new("a.org", None).home_is_matrix_org());
     }
 
     #[test]
