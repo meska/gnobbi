@@ -111,7 +111,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         let name = crate::list::clean_single_line(&room.name);
         let (unread, members, tombstoned) = (room.unread, room.info.joined_members, room.info.tombstoned);
         let readers = w.messages.as_ref().map(|m| m.readers_by_row(&room.info.public_read_receipts)).unwrap_or_default();
-        let builder = egui::ViewportBuilder::default()
+        let builder = egui::ViewportBuilder::default();
+        #[cfg(target_os = "macos")]
+        let builder = crate::viewer::integrated_titlebar(builder);
+        let builder = builder
             .with_title(name)
             .with_app_id(matrix_desktop::app_id::APP_ID)
             .with_inner_size([520., 700.])
@@ -121,6 +124,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 closed.push(scope.clone());
                 return;
             }
+            #[cfg(target_os = "macos")]
+            crate::viewer::titlebar_strip(ui, crate::list::rgb(t.surface));
             let mut to_send = None;
             if !tombstoned {
                 composer::panel(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {

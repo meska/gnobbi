@@ -15,6 +15,26 @@ pub struct Item {
 /// Height of the strip the macOS window keeps for the traffic lights (the content runs under the transparent titlebar).
 pub const TITLEBAR: f32 = 28.;
 
+/// macOS: content under a transparent titlebar, no visible title (the window keeps its title for Mission Control and the Window menu).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn integrated_titlebar(b: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    b.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+}
+
+/// The strip over the native titlebar, painted `fill`; the clicks land here, so it hands the drag and the double-click zoom back to the window.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn titlebar_strip(ui: &mut egui::Ui, fill: egui::Color32) {
+    egui::Panel::top("titlebar").exact_size(TITLEBAR).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
+        let bar = ui.interact(ui.max_rect(), ui.id().with("drag"), egui::Sense::click_and_drag());
+        if bar.double_clicked() {
+            let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        } else if bar.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+    });
+}
+
 /// The window area the viewer may cover: all of it, minus the macOS titlebar strip.
 fn frame(window: egui::Rect, titlebar: bool) -> egui::Rect {
     egui::Rect::from_min_max(window.min + egui::vec2(0., if titlebar { TITLEBAR } else { 0. }), window.max)
@@ -399,6 +419,33 @@ mod tests {
         // The test hook gets the file path alone, on every platform.
         let (p, a) = reveal_command(Os::Linux, Some("hook".into()), file);
         assert_eq!((p.as_str(), a), ("hook", vec![file.into()]));
+    }
+
+    #[test]
+    fn integrated_titlebar_sets_the_main_window_flags() {
+        let b = integrated_titlebar(egui::ViewportBuilder::default().with_title("room"));
+        assert_eq!((b.fullsize_content_view, b.titlebar_shown, b.title_shown), (Some(true), Some(false), Some(false)));
+        assert_eq!(b.title.as_deref(), Some("room"));
+    }
+
+    #[test]
+    fn titlebar_strip_is_titlebar_high_and_double_click_zooms() {
+        let ctx = crate::icons::test_context();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.));
+        let at = egui::pos2(200., TITLEBAR / 2.);
+        let (mut height, mut zoom) = (0., false);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let click = |pressed| vec![egui::Event::PointerMoved(at), button(pressed)];
+        for events in [click(true), click(false), click(true), click(false)] {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(window), events, ..Default::default() }, |ui| {
+                titlebar_strip(ui, egui::Color32::RED);
+                height = ui.min_rect().height();
+            });
+            out.textures_delta.clear();
+            zoom |= out.viewport_output.values().any(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true))));
+        }
+        assert_eq!(height, TITLEBAR);
+        assert!(zoom, "double click on the strip must zoom the window");
     }
 
     #[test]

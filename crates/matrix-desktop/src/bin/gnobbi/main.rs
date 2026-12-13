@@ -999,16 +999,7 @@ impl eframe::App for App {
         let ui = &mut mobile::safe_ui(ui, list_fill(&t));
         // macOS: the content runs under the transparent titlebar; paint that strip like the bars below it.
         #[cfg(target_os = "macos")]
-        egui::Panel::top("titlebar").exact_size(viewer::TITLEBAR).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(rgb(t.surface))).show(ui, |ui| {
-            // The strip covers the native titlebar, so the clicks land here: hand the drag and the double-click zoom back to the window.
-            let bar = ui.interact(ui.max_rect(), ui.id().with("drag"), egui::Sense::click_and_drag());
-            if bar.double_clicked() {
-                let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
-            } else if bar.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-        });
+        viewer::titlebar_strip(ui, rgb(t.surface));
         if let Some(line) = &self.account_notice {
             egui::Panel::top("account-selection-notice").frame(bar(&t)).show(ui, |ui| {
                 ui.add(egui::Label::new(line).wrap());
@@ -3443,13 +3434,10 @@ fn main() -> eframe::Result {
     let _ = backend;
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
+        viewport: viewer::integrated_titlebar(ViewportBuilder::default())
             .with_inner_size([first.width, first.height])
             .with_min_inner_size([MIN_WIDTH, MIN_HEIGHT])
             .with_title(TITLE)
-            .with_fullsize_content_view(true)
-            .with_titlebar_shown(false)
-            .with_title_shown(false)
             .with_app_id(APP_ID)
             .with_icon(app_icon(icon_pref.clone()).unwrap_or_default()),
         ..Default::default()
