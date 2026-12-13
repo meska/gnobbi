@@ -35,8 +35,26 @@ const EXCERPT_CHARS: usize = 200;
 
 pub use crate::message_match::find_ranges;
 
+/// The body as one line of plain text: some clients put HTML (custom emoji `<img ...>`) in `body`; a «<» not opening a tag stays text.
 fn one_line(body: &str) -> String {
-    body.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut plain = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(i) = rest.find('<') {
+        plain.push_str(&rest[..i]);
+        let tag = &rest[i + 1..];
+        match tag.find('>') {
+            Some(end) if tag.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') => {
+                plain.push(' ');
+                rest = &tag[end + 1..];
+            }
+            _ => {
+                plain.push('<');
+                rest = tag;
+            }
+        }
+    }
+    plain.push_str(rest);
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Where the words of `term` are in `text`, in order and without overlaps (a hit is highlighted word by word).

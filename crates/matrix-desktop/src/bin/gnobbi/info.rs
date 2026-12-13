@@ -342,7 +342,7 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
 }
 
 /// Message search of the open room.
-pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, t: &DesignTokens) -> Option<(matrix_domain::EventId, bool)> {
+pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, t: &DesignTokens) -> Option<matrix_engine::operations::MessageHit> {
     let mut selected = None;
     use matrix_engine::operations::MessageSearchState as S;
     ui.add_space(12.);
@@ -368,6 +368,7 @@ pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::opera
                 for h in hits {
                     ui.add_space(6.);
                     let response = ui.horizontal(|ui| {
+                        ui.set_min_width(ui.available_width()); // the whole row is the target, not only its text
                         ui.add_space(12.);
                         ui.with_layout(crate::dir::col(), |ui| {
                             ui.set_max_width(ui.available_width() - 12.);
@@ -377,7 +378,7 @@ pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::opera
                     }).response.interact(egui::Sense::click());
                     let response = crate::metrics::clickable(response);
                     if crate::touch_list::tapped(&response) {
-                        selected = Some((matrix_domain::EventId::new(h.thread_root.as_deref().unwrap_or(&h.event_id)), h.thread_root.is_some()));
+                        selected = Some(h.clone());
                     }
                     ui.separator();
                 }

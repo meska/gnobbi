@@ -99,3 +99,16 @@ fn every_word_must_be_in_the_message_and_each_is_marked() {
     assert_eq!(marked, ["mon", "ciao"]);
     assert!(word_ranges("ciao ciao", "ci ia").len() == 2);
 }
+
+#[test]
+fn excerpts_are_plain_text_without_html_tags() {
+    let html = r#"Il quasar <img data-mx-emoticon height="32" src="mxc://s/abc" alt=":party:"> piace a <b>tutti</b>"#;
+    let hits = server_hits(&[msg("$h", "@al:s", 10, html)], "quasar");
+    assert_eq!(hits[0].excerpt, "Il quasar piace a tutti");
+    assert_eq!(&hits[0].excerpt[hits[0].matches[0].clone()], "quasar");
+    // A lone «<» in a sentence is text, not a tag.
+    let hits = server_hits(&[msg("$m", "@al:s", 11, "se a < b e b > c allora")], "allora");
+    assert_eq!(hits[0].excerpt, "se a < b e b > c allora");
+    let local = local_hits(&[msg("$l", "@al:s", 12, "ciao <img src=\"mxc://s/x\"> mondo")], "mondo");
+    assert_eq!(local[0].excerpt, "ciao mondo");
+}

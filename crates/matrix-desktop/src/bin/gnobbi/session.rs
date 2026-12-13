@@ -2802,6 +2802,13 @@ impl Session {
         true
     }
 
+    /// A result of the open room's own search: the same jump as the room list's search. A single column shows the chat, not the search panel over it.
+    pub fn open_room_search_hit(&mut self, hit: &matrix_engine::operations::MessageHit, one_column: bool) -> bool {
+        let found = self.open_message_hit(hit);
+        if found && one_column { self.search_open = false; }
+        found
+    }
+
     /// A link to an event: one SDK fetch of it first (an event that is not there costs no page); when it exists the search's loop pages back (SDK) to it, within `LINK_LIMIT`.
     pub fn open_link_event(&mut self, scope: matrix_domain::RoomScope, event: &str) {
         self.jump_term = None;
@@ -5508,6 +5515,26 @@ mod restore_tests {
         assert!(s.open_message_hit(&hit));
         assert_eq!(saved(&d), A);
         assert_eq!(s.search_jump, Some((EventId::new("$hit"), false)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn room_search_hit_jumps_like_the_list_search_and_leaves_the_panel_on_one_column() {
+        let d = dir("room-search-hit");
+        let mut s = session(&d);
+        s.sidebar.select(&scope(A));
+        let hit = |thread_root: Option<&str>| matrix_engine::operations::MessageHit {
+            room_id: A.into(), event_id: "$old".into(), sender: "@a:t.invalid".into(),
+            sender_name: "A".into(), ts: 0, excerpt: "quasar".into(), matches: vec![0..6], thread_root: thread_root.map(str::to_owned),
+        };
+        s.search_open = true;
+        assert!(s.open_room_search_hit(&hit(None), false));
+        assert_eq!(s.search_jump, Some((EventId::new("$old"), false)));
+        assert_eq!(s.jump_term.as_deref(), Some("quasar"));
+        assert!(s.search_open, "two columns: the panel stays next to the chat");
+        assert!(s.open_room_search_hit(&hit(Some("$root")), true));
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)), "a thread message goes through its root");
+        assert!(!s.search_open, "one column: the chat shows the highlighted message");
         let _ = std::fs::remove_dir_all(&d);
     }
 

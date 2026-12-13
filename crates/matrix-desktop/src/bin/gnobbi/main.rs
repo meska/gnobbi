@@ -2149,10 +2149,9 @@ impl App {
             let mut more = false;
             dir::panel_end("search").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, t)));
             if more { s.more_messages(); }
-            if selected.is_some() {
-                s.search_jump = selected;
-                s.jump_term = Some(s.search_term.trim().to_owned());
+            if let Some(hit) = selected {
                 s.notice = None;
+                s.open_room_search_hit(&hit, single);
             }
         }
     }
