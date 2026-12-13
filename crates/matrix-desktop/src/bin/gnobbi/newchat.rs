@@ -221,8 +221,11 @@ pub fn people(ui: &mut egui::Ui, s: &mut Session, t: &matrix_desktop::DesignToke
         }
         Notice::None => {}
     }
+    if s.new_busy {
+        ui.spinner();
+    }
     if !rows.is_empty() {
-        egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| ui.add_enabled_ui(!s.new_busy, |ui| {
             let duplicates = crate::rows::duplicate_names(rows.iter().map(|(id, name, _)| name.as_deref().unwrap_or(id)));
             for ((id, name, picture), duplicate) in rows.iter().zip(duplicates) {
                 let name = name.as_deref().unwrap_or(id);
@@ -230,7 +233,7 @@ pub fn people(ui: &mut egui::Ui, s: &mut Session, t: &matrix_desktop::DesignToke
                     picked = Some(id.clone());
                 }
             }
-        });
+        }));
     }
     picked
 }

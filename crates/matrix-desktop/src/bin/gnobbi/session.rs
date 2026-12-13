@@ -2348,6 +2348,7 @@ impl Session {
                 return Some(true);
             }
             OperationResult::RoomStarted { result } => {
+                self.new_busy = false;
                 match result {
                     Ok(scope) => {
                         if std::mem::take(&mut self.feedback_pending) {
@@ -2669,6 +2670,9 @@ impl Session {
     }
 
     pub fn start_dm(&mut self, user_id: String) {
+        // One DM request at a time: a second click before the answer would race the first and create another room.
+        if self.new_busy { return; }
+        self.new_busy = true;
         self.new_failed = false;
         self.new_error = "";
         self.op_queue.push(OperationCommand::StartDm { user_id });
@@ -5244,6 +5248,19 @@ mod restore_tests {
 
     fn saved(d: &std::path::Path) -> String { std::fs::read_to_string(d.join("root/last_room")).unwrap_or_default() }
     fn open(s: &Session) -> Option<String> { s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) }
+
+    #[test]
+    fn repeated_clicks_start_one_direct_chat() {
+        let d = dir("dm-once");
+        let mut s = session(&d);
+        s.start_dm("@b:x.test".into());
+        s.start_dm("@b:x.test".into());
+        assert_eq!(s.op_queue.len(), 1);
+        s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) });
+        s.start_dm("@b:x.test".into());
+        assert_eq!(s.op_queue.len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn feedback_composer_has_blank_line_after_diagnostic() {
