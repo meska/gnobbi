@@ -80,10 +80,22 @@ pub fn pill_h() -> f32 {
     PILL_H * scale()
 }
 
+/// A custom emoji (MSC4027) arrives as an `mxc://` key: never shown as text.
+// shortcut: neutral placeholder only, the image needs the media path wired into the pill; upgrade when asked.
+fn is_custom(key: &str) -> bool {
+    key.starts_with("mxc://")
+}
+
+/// What names the reaction in text (accessible label, popup head): the key, or «Emoji» for a custom emoji.
+fn name_of(key: &str) -> &str {
+    if is_custom(key) { i18n::t("Emoji") } else { key }
+}
+
 fn label_of(r: &Reaction) -> String {
+    let name = name_of(&r.key);
     let mut s = match count_label(r.count) {
-        Some(n) => format!("{} · {n}", r.key),
-        None => r.key.clone(),
+        Some(n) => format!("{name} · {n}"),
+        None => name.to_string(),
     };
     if r.mine {
         s.push_str(" · ");
@@ -94,7 +106,11 @@ fn label_of(r: &Reaction) -> String {
 
 fn galleys(ui: &egui::Ui, r: &Reaction, ink: Color32) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let k = scale();
-    let emoji = ui.painter().layout_no_wrap(r.key.clone(), egui::FontId::proportional(15. * k), ink);
+    let emoji = if is_custom(&r.key) {
+        ui.painter().layout_no_wrap(crate::icons::Icon::Smiley.ch().to_string(), egui::FontId::new(15. * k, crate::icons::family(false)), ink)
+    } else {
+        ui.painter().layout_no_wrap(r.key.clone(), egui::FontId::proportional(15. * k), ink)
+    };
     let count = count_label(r.count).map(|n| ui.painter().layout_no_wrap(n, egui::FontId::proportional(12. * k), ink));
     (emoji, count)
 }
@@ -301,8 +317,8 @@ pub fn popup(ctx: &egui::Context, anchor: Rect, r: &Reaction, fresh: bool, t: &D
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_max_width(260.);
             let head = match count_label(r.count) {
-                Some(n) => format!("{}  {n}", r.key),
-                None => r.key.clone(),
+                Some(n) => format!("{}  {n}", name_of(&r.key)),
+                None => name_of(&r.key).to_string(),
             };
             ui.label(egui::RichText::new(head).strong().color(rgb(t.text)));
             for s in r.senders.iter().take(MAX_NAMES) {
@@ -420,6 +436,20 @@ mod tests {
         // 100 + 4 + 50 + 4 + 40 = 198 = 218 - 2 * 10: it fits; a hair less room and it does not.
         assert_eq!(in_bubble(100., 100., 50., 40., 218., 10.), InBubbleLayout { mode: InBubble::LastLine, width: 218. });
         assert_eq!(in_bubble(100., 100., 50., 40., 217.9, 10.).mode, InBubble::OwnRow);
+    }
+
+    #[test]
+    fn a_custom_emoji_key_never_reaches_the_text() {
+        let r = Reaction { key: "mxc://example.org/abc".into(), count: 2, mine: true, pending: false, senders: Vec::new() };
+        assert!(!label_of(&r).contains("mxc://"));
+        assert!(!name_of(&r.key).contains("mxc://"));
+        assert_eq!(name_of("👍"), "👍");
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let (e, _) = galleys(ui, &r, Color32::WHITE);
+            assert_eq!(e.text(), crate::icons::Icon::Smiley.ch().to_string());
+        });
+        out.textures_delta.clear();
     }
 
     #[test]
