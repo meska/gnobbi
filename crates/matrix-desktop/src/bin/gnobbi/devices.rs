@@ -336,17 +336,18 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
                 ui.add_space(4.);
             }
             let ready = !busy && !f.key.trim().is_empty();
-            if enter {
-                if (primary(ui, ready, i18n::t("Recover"), t) || submit) && ready {
-                    answer = Some(Offer::Recover(zeroize::Zeroizing::new(std::mem::take(&mut f.key))));
-                }
-            } else if primary(ui, true, i18n::t("Create recovery key"), t) {
+            // Not while restoring: «Annulla»/«Non ora» would hide the progress and the outcome.
+            let (go, no) = if enter { (i18n::t("Recover"), i18n::t("Cancel")) } else { (i18n::t("Create recovery key"), i18n::t("Not now")) };
+            let (yes, cancel) = action_pair(ui, enter.then_some(ready).unwrap_or(true), !busy, go, no, t);
+            if enter && (yes || submit) && ready {
+                answer = Some(Offer::Recover(zeroize::Zeroizing::new(std::mem::take(&mut f.key))));
+            } else if !enter && yes {
                 answer = Some(Offer::Create);
             }
-            // Not while restoring: «Annulla»/«Non ora» would hide the progress and the outcome.
-            if ui.add_enabled(!busy, egui::Button::new(if enter { i18n::t("Cancel") } else { i18n::t("Not now") })).clicked() {
+            if cancel {
                 answer = Some(Offer::NotNow);
             }
+            ui.add_space(8.);
             if ui.add_enabled(!busy, egui::Button::new(egui::RichText::new(i18n::t("Don't ask again for this account")).small().weak()).frame(false)).clicked() {
                 answer = Some(Offer::Never);
             }
@@ -378,6 +379,18 @@ fn mxid_line(ui: &mut egui::Ui, mxid: Option<&str>) {
     if let Some(id) = mxid {
         ui.add(egui::Label::new(RichText::new(id).monospace()).selectable(true));
     }
+}
+
+/// The two actions of a dialog on one row, equal width and button height: primary left, secondary right (like `list::confirm_modal`).
+fn action_pair(ui: &mut egui::Ui, yes_on: bool, no_on: bool, yes: &str, no: &str, t: &DesignTokens) -> (bool, bool) {
+    let gap = ui.spacing().item_spacing.x;
+    let size = egui::vec2(((ui.available_width() - gap) / 2.).floor(), crate::metrics::button());
+    ui.horizontal(|ui| {
+        let a = egui::Button::new(egui::RichText::new(yes).color(rgb(t.on_accent))).fill(rgb(t.accent));
+        let a = ui.add_enabled_ui(yes_on, |ui| ui.add_sized(size, a)).inner.clicked();
+        let b = ui.add_enabled_ui(no_on, |ui| ui.add_sized(size, egui::Button::new(no))).inner.clicked();
+        (a, b)
+    }).inner
 }
 
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, t: &DesignTokens) -> bool {
@@ -456,15 +469,13 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
                 });
             } else if let Some((text, _)) = &page.line {
                 ui.colored_label(ui.visuals().error_fg_color, text.as_str());
-                close = ui.button(i18n::t("Close")).clicked();
+                close = ui.add_sized([ui.available_width(), crate::metrics::button()], egui::Button::new(i18n::t("Close"))).clicked();
             }
             return;
         };
         key_view(ui, key, &mut page.kept);
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut page.kept, i18n::t("I kept it elsewhere"));
-            close = ui.add_enabled(page.kept, egui::Button::new(i18n::t("Done"))).clicked();
-        });
+        ui.checkbox(&mut page.kept, i18n::t("I kept it elsewhere"));
+        close = ui.add_enabled(page.kept, egui::Button::new(i18n::t("Done")).min_size(egui::vec2(ui.available_width(), crate::metrics::button()))).clicked();
     }));
     if close {
         v.confirm_key_saved();
@@ -539,5 +550,24 @@ mod tests {
         export_picked(&mut v, &mut f, None, |_, _, _| panic!("no export"));
         assert_eq!(f.export_pass, "segreta");
         assert!(v.keys.is_none());
+    }
+
+    #[test]
+    fn dialog_actions_share_one_row_equal_and_at_button_height() {
+        for width in [436., 1280.] {
+            let ctx = crate::icons::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.));
+            let mut rect = None;
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let avail = ui.available_width();
+                    rect = Some((avail, ui.scope(|ui| action_pair(ui, true, true, "Recupera", "Annulla", &matrix_desktop::DARK)).response.rect));
+                });
+            });
+            out.textures_delta.clear();
+            let (avail, used) = rect.unwrap();
+            assert_eq!(used.height().round(), crate::metrics::button().round(), "{width}: one row at button height");
+            assert!((used.width() - avail).abs() <= 1., "{width}: the pair fills the dialog {used:?}");
+        }
     }
 }
