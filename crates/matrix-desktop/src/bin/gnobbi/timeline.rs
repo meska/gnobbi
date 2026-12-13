@@ -400,6 +400,40 @@ mod tests {
     }
 
     #[test]
+    fn waiting_tiles_hold_a_centred_icon_and_no_text() {
+        use matrix_engine::history::MediaKind::{Image, Video};
+        for (kind, glyph) in [(Image, crate::icons::Icon::Image), (Video, crate::icons::Icon::Play)] {
+            for width in [436., 1280.] {
+                let ctx = crate::icons::test_context();
+                let mut e = super::test_media("$p", kind, if kind == Video { "Video" } else { "Image" }, None);
+                e.media.as_mut().unwrap().dims = Some((400, 300));
+                let (mut tile, mut icon, mut text) = (egui::Rect::NOTHING, None, String::new());
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+                });
+                for s in &out.shapes {
+                    match &s.shape {
+                        egui::Shape::Rect(r) if r.rect.width() >= 30. && r.rect.height() >= 30. && r.corner_radius == egui::CornerRadius::same(8) => tile = r.rect,
+                        egui::Shape::Text(t) if t.galley.text() == glyph.ch().to_string() => icon = Some(t.pos + t.galley.size() / 2.),
+                        egui::Shape::Text(t) => text += t.galley.text(),
+                        _ => {}
+                    }
+                }
+                out.textures_delta.clear();
+                let c = icon.unwrap_or_else(|| panic!("{kind:?} at {width}: no icon"));
+                assert!((c - tile.center()).length() < 1., "{kind:?} at {width}: icon {c:?} not centred in {tile:?}");
+                assert!(!text.contains("Image") && !text.contains("Video"), "{kind:?} at {width}: text {text:?}");
+                let (buttons, _) = crate::media_cards::probe::press(egui::vec2(width, 600.), None, |ui| {
+                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+                });
+                let name = i18n::t(if kind == Video { "Video" } else { "Image" });
+                assert!(buttons.iter().any(|b| *b == name), "{kind:?} at {width}: no accessible «{name}» in {buttons:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_picture_row_is_not_given_the_file_card_icons() {
         use matrix_engine::history::MediaKind::Image;
         let e = super::test_media("$p", Image, "Image", Some(1 << 20));
@@ -1044,8 +1078,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if video {
                                     crate::media_cards::video_badge(ui, rect, e);
                                 } else {
-                                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, media.translated(|k| i18n::t(k).to_owned()), egui::FontId::proportional(12.), rgb(t.secondary));
+                                    crate::media_cards::placeholder_icon(ui.painter(), rect, rgb(t.secondary));
                                 }
+                                tile.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, media.translated(|k| i18n::t(k).to_owned())));
                                 if crate::metrics::clickable(tile).clicked() {
                                     open(acts);
                                 }

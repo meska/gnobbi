@@ -220,6 +220,17 @@ pub fn video_badge(ui: &egui::Ui, rect: Rect, e: &DemoEvent) {
     play_badge(ui, rect, e.video.as_ref().and_then(|v| v.duration.as_deref()));
 }
 
+/// Where the icon of a waiting picture goes: centred in the tile, a third of its short side, 48 at most, so it never leaves a small tile.
+pub fn placeholder_icon_rect(tile: Rect) -> Rect {
+    Rect::from_center_size(tile.center(), Vec2::splat((tile.width().min(tile.height()) / 3.).min(48.)))
+}
+
+/// The «image» glyph of a picture still to come or without a preview.
+pub fn placeholder_icon(p: &egui::Painter, tile: Rect, color: Color32) {
+    let r = placeholder_icon_rect(tile);
+    crate::icons::paint(p, r.center(), crate::icons::Icon::Image, false, r.width(), color);
+}
+
 /// An empty tile of the shape of a picture still to come.
 pub fn tile(ui: &mut egui::Ui, size: Vec2, t: &DesignTokens) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -600,6 +611,16 @@ pub mod probe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_placeholder_icon_is_centred_and_inside_the_tile() {
+        use eframe::egui::{pos2, vec2, Rect};
+        for (w, h) in [(436., 327.), (320., 240.), (1280., 600.), (30., 30.), (12., 8.), (200., 20.)] {
+            let tile = Rect::from_min_size(pos2(7., 9.), vec2(w, h));
+            let r = super::placeholder_icon_rect(tile);
+            assert!((r.center() - tile.center()).length() < 0.01, "{w}x{h}");
+            assert!(tile.contains_rect(r) && r.width() <= 48. && r.width() > 0., "{w}x{h}: {r:?}");
+        }
+    }
     use super::*;
 
     fn ev(index: u8, album: Option<&str>, who: &str) -> DemoEvent {
