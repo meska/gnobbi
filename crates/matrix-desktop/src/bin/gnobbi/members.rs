@@ -114,6 +114,8 @@ thread_local!(static SORTS: std::cell::Cell<usize> = const { std::cell::Cell::ne
 /// changes and never per frame. Fields are private so a change cannot leave the derived data stale.
 pub struct MemberList {
     pub scope: RoomScope,
+    /// The account's own user id: its row is always the first one.
+    me: String,
     rows: Vec<Member>,
     duplicate: Vec<bool>,
     /// Lowercase "name\nid" per row, for the search.
@@ -126,8 +128,8 @@ pub struct MemberList {
 }
 
 impl MemberList {
-    pub fn new(scope: RoomScope, rows: Vec<Member>, activity: &Activity, mark: Mark) -> Self {
-        let mut l = Self { scope, rows, duplicate: Vec::new(), keys: Vec::new(), mark, query: Default::default(), hits: Vec::new() };
+    pub fn new(scope: RoomScope, rows: Vec<Member>, me: &str, activity: &Activity, mark: Mark) -> Self {
+        let mut l = Self { scope, me: me.to_owned(), rows, duplicate: Vec::new(), keys: Vec::new(), mark, query: Default::default(), hits: Vec::new() };
         l.resort(mark, activity);
         l
     }
@@ -151,7 +153,8 @@ impl MemberList {
     pub fn resort(&mut self, mark: Mark, activity: &Activity) {
         #[cfg(test)]
         SORTS.with(|c| c.set(c.get() + 1));
-        self.rows.sort_by_cached_key(|m| matrix_domain::role::member_sort_key(m.role, activity.get(&m.user_id).copied(), &m.name));
+        let me = &self.me;
+        self.rows.sort_by_cached_key(|m| matrix_domain::role::member_sort_key(m.user_id == *me, m.role, activity.get(&m.user_id).copied(), &m.name));
         self.mark = mark;
         self.derive();
     }
@@ -174,6 +177,7 @@ impl MemberList {
     }
 
     /// Rows whose name or id contain `query` (case-insensitive), `without` excluded. Recomputed only when the question changed.
+    /// With a search the own row stays first only if it matches like any other (it is the first row, so the hits keep it first).
     pub fn refresh_filter(&mut self, query: &str, without: Option<&str>) {
         let q = query.trim().to_lowercase();
         if self.query.0 == q && self.query.1.as_deref() == without {
@@ -238,7 +242,7 @@ fn row(ui: &mut egui::Ui, m: &Member, duplicate: bool, perms: MemberPermissions,
                     // The own row has no «⋮»: its place stays empty so the badges line up.
                     ui.add_space(40.);
                 }
-                if crate::touch_list::tapped(&crate::info::member_row(ui, avatars, m, duplicate, t)) {
+                if crate::touch_list::tapped(&crate::info::member_row(ui, avatars, m, duplicate, m.user_id == me, t)) {
                     act = Some(Act::Profile(m.user_id.clone()));
                 }
             });
@@ -531,7 +535,7 @@ mod tests {
 
     fn list_of(n: usize, avatar: bool) -> MemberList {
         let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:x") };
-        MemberList::new(scope, crate::members_bench::synthetic(n, avatar), &Activity::new(), (0, 0, 0))
+        MemberList::new(scope, crate::members_bench::synthetic(n, avatar), "@me:x", &Activity::new(), (0, 0, 0))
     }
 
     fn frame(ctx: &egui::Context, list: &mut MemberList, query: &mut String) {
@@ -963,7 +967,46 @@ mod tests {
         assert_eq!((a["@w:x"], a["@me:x"], a["@r:x"]), (30, 40, 25));
         assert!(!a.contains_key("@nobody:x"));
         // Sorted: who wrote after sits above who only read, who only read above who did nothing.
-        let key = |u: &str, name: &str| matrix_domain::role::member_sort_key(matrix_domain::role::MemberRole::Member, a.get(u).copied(), name);
+        let key = |u: &str, name: &str| matrix_domain::role::member_sort_key(false, matrix_domain::role::MemberRole::Member, a.get(u).copied(), name);
         assert!(key("@w:x", "Z") < key("@r:x", "Y") && key("@r:x", "Y") < key("@none:x", "A"));
+    }
+
+    const ME: &str = "@user7001:example.org";
+
+    fn list_with_me() -> MemberList {
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:x") };
+        MemberList::new(scope, crate::members_bench::synthetic(8000, false), ME, &Activity::new(), (0, 0, 0))
+    }
+
+    #[test]
+    fn own_user_is_the_first_row_once_and_only_a_matching_search_keeps_it_there() {
+        let mut list = list_with_me();
+        assert_eq!(list.rows()[0].user_id, ME);
+        assert_eq!(list.rows().iter().filter(|m| m.user_id == ME).count(), 1);
+        // The role changes and a new sort leave it in front of the admins.
+        list.set_role(ME, matrix_domain::role::MemberRole::Member, &Activity::new());
+        assert_eq!(list.rows()[0].user_id, ME);
+        // Search: it matches, so it is the first hit; it does not match, so it is simply absent.
+        list.refresh_filter("numero 7001", None);
+        assert_eq!(list.rows()[list.hits()[0] as usize].user_id, ME);
+        list.refresh_filter("numero 15", None);
+        assert!(list.hits().iter().all(|&i| list.rows()[i as usize].user_id != ME));
+    }
+
+    #[test]
+    fn own_row_is_drawn_above_the_admins_at_phone_and_desktop_width() {
+        for w in [436., 1280.] {
+            let (ctx, mut list, mut q) = (crate::icons::test_context(), list_with_me(), String::new());
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                ctx.data_mut(|d| d.remove_temp::<Vec<String>>(egui::Id::new(crate::avatar::MEMBER_AVATARS)));
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 800.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { page(ui, &mut list, &mut q, None, None, ME, &Default::default(), &matrix_desktop::LIGHT); });
+                out.textures_delta.clear();
+                shapes = out.shapes;
+            }
+            let (me, admin, other) = (text_y(&shapes, i18n::t("(you)")), text_y(&shapes, "Marco"), text_y(&shapes, "Utente numero 3"));
+            assert!(me.is_some() && me < admin && admin < other, "width {w}: {me:?} {admin:?} {other:?}");
+        }
     }
 }

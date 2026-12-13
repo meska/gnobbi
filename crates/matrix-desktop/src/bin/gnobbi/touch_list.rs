@@ -354,7 +354,7 @@ mod tests {
         let m = matrix_engine::operations::Member { user_id: "@one:example.org".into(), name: "Marco".into(), avatar: None, role: matrix_domain::role::MemberRole::Admin };
         let mut pad = Pad::new(move |ui, range, seen| {
             for _ in range {
-                let r = crate::info::member_row(ui, &Default::default(), &m, false, &matrix_desktop::LIGHT);
+                let r = crate::info::member_row(ui, &Default::default(), &m, false, false, &matrix_desktop::LIGHT);
                 seen.tapped.set(seen.tapped.get() | tapped(&r));
             }
         });

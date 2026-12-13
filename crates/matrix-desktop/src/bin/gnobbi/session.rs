@@ -2612,11 +2612,11 @@ impl Session {
                 self.members_failed = members.is_err();
                 if let Ok(list) = members {
                     let activity = self.member_activity(&scope);
-                    self.members = Some(crate::members::MemberList::new(scope.clone(), list, &activity, self.timeline_mark(&scope)));
+                    self.members = Some(crate::members::MemberList::new(scope.clone(), list, &self.user, &activity, self.timeline_mark(&scope)));
                 }
                 changed = true;
             } else if let Some(v) = &mut self.space_view && v.scope == scope {
-                v.members = Some(crate::members::MemberList::new(scope, members.unwrap_or_default(), &Default::default(), (0, 0, 0)));
+                v.members = Some(crate::members::MemberList::new(scope, members.unwrap_or_default(), &self.user, &Default::default(), (0, 0, 0)));
                 changed = true;
             }
             return changed;

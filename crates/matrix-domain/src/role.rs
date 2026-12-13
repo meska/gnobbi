@@ -36,9 +36,9 @@ pub fn cmp_by_role_then_name(a: (MemberRole, &str), b: (MemberRole, &str)) -> Or
         .then_with(|| a.1.cmp(b.1))
 }
 
-/// Groups by role; inside a group the most recent activity first, members without activity last by name.
-pub fn member_sort_key(role: MemberRole, activity_ms: Option<u64>, name: &str) -> (MemberRole, std::cmp::Reverse<Option<u64>>, String, String) {
-    (role, std::cmp::Reverse(activity_ms), name.to_lowercase(), name.to_owned())
+/// The own member first, above every role group; then groups by role; inside a group the most recent activity first, members without activity last by name.
+pub fn member_sort_key(own: bool, role: MemberRole, activity_ms: Option<u64>, name: &str) -> (std::cmp::Reverse<bool>, MemberRole, std::cmp::Reverse<Option<u64>>, String, String) {
+    (std::cmp::Reverse(own), role, std::cmp::Reverse(activity_ms), name.to_lowercase(), name.to_owned())
 }
 
 #[cfg(test)]
@@ -77,7 +77,14 @@ mod tests {
     #[test]
     fn activity_orders_inside_the_role_group() {
         let mut v = vec![(Member, None, "zoe"), (Member, Some(5), "bob"), (Admin, None, "al"), (Member, Some(9), "carl"), (Member, None, "Anna"), (Moderator, Some(1), "mo")];
-        v.sort_by_cached_key(|(r, a, n)| member_sort_key(*r, *a, n));
+        v.sort_by_cached_key(|(r, a, n)| member_sort_key(false, *r, *a, n));
         assert_eq!(v.iter().map(|x| x.2).collect::<Vec<_>>(), ["al", "mo", "carl", "bob", "Anna", "zoe"]);
+    }
+
+    #[test]
+    fn own_member_sorts_above_every_role_group() {
+        let mut rows = [(false, Admin, "Ada"), (false, Moderator, "Bob"), (true, Member, "Zed"), (false, Member, "Cy")];
+        rows.sort_by_cached_key(|&(own, role, name)| member_sort_key(own, role, Some(1), name));
+        assert_eq!(rows.map(|r| r.2), ["Zed", "Ada", "Bob", "Cy"]);
     }
 }

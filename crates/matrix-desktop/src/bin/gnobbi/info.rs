@@ -249,7 +249,7 @@ mod topic_tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 200.))), events, ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let r = super::member_row(ui, &Default::default(), &m, true, &matrix_desktop::LIGHT);
+                    let r = super::member_row(ui, &Default::default(), &m, true, false, &matrix_desktop::LIGHT);
                     rect = r.rect;
                     clicked |= r.clicked();
                 });
@@ -298,7 +298,7 @@ mod topic_tests {
 }
 
 /// One member: initials, name on one line and the role badge at the right edge.
-pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Member, duplicate: bool, t: &DesignTokens) -> egui::Response {
+pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Member, duplicate: bool, own: bool, t: &DesignTokens) -> egui::Response {
     use matrix_domain::role::MemberRole;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), crate::members::row_h()), egui::Sense::click());
     let resp = crate::metrics::clickable(resp);
@@ -325,7 +325,8 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
     };
     ui.painter().galley(shown.center() - label.size() / 2., label, ink);
     let width = (pill.left() - 8. - rect.left() - 52.).max(20.);
-    let name = crate::list::one_line(ui, &m.name, 14., rgb(t.text), width);
+    let shown = if own { format!("{} {}", m.name, i18n::t("(you)")) } else { m.name.clone() };
+    let name = crate::list::one_line(ui, &shown, 14., rgb(t.text), width);
     // A name that repeats shows the id under it, inside the same fixed height.
     let id = duplicate.then(|| crate::list::one_line(ui, &m.user_id, 12., rgb(t.secondary), width));
     let mut y = rect.center().y - (name.size().y + id.as_ref().map_or(0., |g| g.size().y)) / 2.;
@@ -335,7 +336,7 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
     if let Some(id) = id {
         ui.painter().galley(crate::dir::place(rect, egui::pos2(rect.left() + 52., y), id.size().x), id, rgb(t.secondary));
     }
-    let label = if duplicate { format!("{}, {}, {role}", m.name, m.user_id) } else { format!("{}, {role}", m.name) };
+    let label = if duplicate { format!("{shown}, {}, {role}", m.user_id) } else { format!("{shown}, {role}") };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
     resp
 }
