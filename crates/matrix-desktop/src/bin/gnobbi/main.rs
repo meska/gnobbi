@@ -439,7 +439,7 @@ impl App {
         }
     }
 
-    /// «Cambia password» over the settings; «‹» returns to the settings. What was typed is wiped as soon as the page goes.
+    /// «Cambia password» over the settings; «‹» returns to the account page. What was typed is wiped as soon as the page goes.
     fn password_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         let sent = &mut self.password_sent;
         let verification = self.session.as_mut().and_then(|s| s.verification.as_mut());
@@ -477,7 +477,7 @@ impl App {
             }
         }
         if out.back {
-            self.rail.set_settings(true);
+            self.rail.set_accounts(true);
         } else if out.closed {
             self.rail.password = false;
         }

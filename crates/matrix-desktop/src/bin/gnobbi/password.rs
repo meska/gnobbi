@@ -1,4 +1,4 @@
-//! «Change password» page, opened from the settings: current, new and confirm password, one button, one status line.
+//! «Change password» page, opened from Account → Active account: current, new and confirm password, one button, one status line.
 //! Only the look: the caller owns the state and sends the change.
 use crate::list::rgb;
 use eframe::egui::{self, RichText, Vec2};
@@ -60,7 +60,7 @@ pub struct Out {
     pub submit: bool,
 }
 
-/// The page as a drawer beside the rail (`panel`), with «‹» back to the settings.
+/// The page as a drawer beside the rail (`panel`), with «‹» back to the account page.
 pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, f: &mut Fields, state: State, t: &DesignTokens) -> Out {
     let (mut back, mut submit) = (false, false);
     // With a real keyboard the first field has the focus when the page opens; on touch the keyboard waits for a tap.
@@ -352,42 +352,29 @@ mod tests {
         assert_eq!(done.len(), empty.len() + 1, "one more line, the outcome: {done:?}");
     }
 
-    /// The settings row (found by its key icon) opens the page; «‹» returns to the settings. Desktop width: the phone's slide runs on
-    /// the wall clock (see about.rs).
+    /// Opened from Account → Active account (the row is in `accounts`, which needs a session): «‹» returns to the account page.
+    /// Desktop width: the phone's slide runs on the wall clock (see about.rs).
     #[test]
-    fn the_settings_row_opens_the_page_and_back_returns() {
+    fn back_returns_to_the_account_page() {
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         let mut rail = crate::rail::State { panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(72., 1300.))), ..Default::default() };
-        rail.set_settings(true);
-        let (mut f, mut frame) = (Fields::default(), 0);
-        // Six frames 0.5 s apart, so the slide finishes; the click is in the first.
-        let mut step = |rail: &mut crate::rail::State, click: Option<egui::Pos2>| {
-            let mut seen = vec![];
-            for i in 0..6 {
-                frame += 1;
-                let pos = click.filter(|_| i == 0);
-                let button = |pressed| pos.map(|pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-                let mut events: Vec<Event> = pos.map(Event::PointerMoved).into_iter().collect();
-                events.extend(button(true));
-                events.extend(button(false));
-                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 1300.))), time: Some(frame as f64 * 0.5), events, ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| {
-                    let ctx = ui.ctx().clone();
-                    crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, None, &matrix_desktop::DARK);
-                    let o = super::show(&ctx, rail.panel, rail.password, &mut f, State::Idle, &matrix_desktop::DARK);
-                    if o.back { rail.set_settings(true); } else if o.closed { rail.password = false; }
-                });
-                out.textures_delta.clear();
-                seen = texts(&out.shapes);
-            }
-            seen
-        };
-        let key = crate::icons::Icon::Key.ch().to_string();
-        let row = step(&mut rail, None).into_iter().find(|(t, _)| *t == key).expect("no row with the key icon").1;
-        step(&mut rail, Some(row));
-        assert!(rail.password && !rail.settings, "the row did not open the page");
-        step(&mut rail, Some(egui::pos2(72. + 30., 28.)));
-        assert!(rail.settings && !rail.password, "back did not return to the settings");
+        rail.set_accounts(true);
+        rail.set_password(true);
+        let mut f = Fields::default();
+        for i in 0..12 {
+            let click = (i == 6).then(|| egui::pos2(72. + 30., 28.));
+            let button = |pressed| click.map(|pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            let mut events: Vec<Event> = click.map(Event::PointerMoved).into_iter().collect();
+            events.extend(button(true));
+            events.extend(button(false));
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 1300.))), time: Some(i as f64 * 0.5), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let o = super::show(ui.ctx(), rail.panel, rail.password, &mut f, State::Idle, &matrix_desktop::DARK);
+                if o.back { rail.set_accounts(true); } else if o.closed { rail.password = false; }
+            });
+            out.textures_delta.clear();
+        }
+        assert!(rail.accounts && !rail.password && !rail.settings, "back did not return to the account page");
     }
 }

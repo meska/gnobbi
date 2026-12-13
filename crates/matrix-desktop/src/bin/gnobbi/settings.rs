@@ -40,7 +40,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, t: &DesignTokens) {
 }
 
 /// A row that opens another drawer: icon, label, «›» on the right.
-fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &DesignTokens) -> egui::Response {
+pub fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &DesignTokens) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), crate::metrics::button() + 8.), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() || resp.has_focus() {
@@ -147,7 +147,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut password) = (false, false, false, false, false, false);
+    let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
     let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
@@ -158,7 +158,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     section(ui, tr("Account and security"), t);
                     accounts = nav_row(ui, tr("Account"), crate::icons::Icon::Users, t).clicked();
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
-                    password = nav_row(ui, tr("Change password"), crate::icons::Icon::Key, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
                     section(ui, tr("Chat"), t);
                     changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
@@ -255,9 +254,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     if about {
         rail.set_about(true);
     }
-    if password {
-        rail.set_password(true);
-    }
     if !changed {
         return None;
     }
@@ -292,5 +288,44 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.auto_maps = new.auto_maps;
             saved.debug = new.debug;
         }, |_| {});
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui;
+
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    /// «Cambia password» lives in Account → Account attivo: the settings list no longer has the row, at any width, with one account or several.
+    #[test]
+    fn settings_list_has_no_change_password_row() {
+        for (width, several) in [(436., false), (1280., true)] {
+            let ctx = crate::icons::test_context();
+            let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 800.))), ..Default::default() };
+            let (mut seen, mut account) = (vec![], false);
+            for _ in 0..40 {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), ..Default::default() }, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, None, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear();
+                seen = texts(&out.shapes);
+            }
+            account |= seen.iter().any(|s| s == matrix_desktop::i18n::t("Account"));
+            assert!(account, "{width}: the drawer was drawn (row «Account» present)");
+            assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Change password")), "{width}: no «Change password» row in the settings");
+        }
     }
 }

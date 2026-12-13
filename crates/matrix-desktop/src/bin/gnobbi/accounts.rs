@@ -367,8 +367,11 @@ fn sign_out_button(ui: &mut egui::Ui) -> bool {
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, t: &DesignTokens) -> Option<Launch> {
     let mut out = None;
     let mut back = false;
+    let mut pw = false;
+    // One column: the password page slides over this one, which stays under it.
+    let under = crate::layout::compact(ctx) && rail.password;
     let own = session.as_ref().map_or(crate::avatar::Avatar::Missing, |s| s.own_avatar());
-    let closed = crate::rail::drawer_back(ctx, rail.panel, "accounts-drawer", i18n::t("Account"), rail.accounts, t, Some(&mut back), |ui, rect| {
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "accounts-drawer", i18n::t("Account"), rail.accounts || under, t, Some(&mut back), |ui, rect| {
         let size = crate::metrics::button() + 4.;
         let action = crate::dir::flip(rect, egui::Rect::from_center_size(egui::pos2(rect.right() - 30. - size, rect.top() - 28.), egui::Vec2::splat(size)));
         let label = matrix_desktop::i18n::t("Add account");
@@ -386,7 +389,11 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
                         if will {
                             crate::settings::section(ui, i18n::t("Active account"), t);
                         }
-                        card(ui, s, form, current, &mut logout, t)
+                        let shown = card(ui, s, form, current, &mut logout, t);
+                        if shown {
+                            pw |= crate::settings::nav_row(ui, i18n::t("Change password"), crate::icons::Icon::Key, t).clicked();
+                        }
+                        shown
                     });
                     if logout {
                         out = Some(Launch::SignOut(current.to_owned()));
@@ -434,6 +441,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
     // Not while a «Salva» is on its way: the worker has yet to read the draft file.
     if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
         form.discard();
+    }
+    if pw {
+        rail.set_password(true);
     }
     if back {
         rail.set_settings(true);
