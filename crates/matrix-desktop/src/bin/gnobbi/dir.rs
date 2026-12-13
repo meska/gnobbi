@@ -147,6 +147,16 @@ pub fn fit(ui: &Ui, wanted: f32) -> f32 {
     wanted.min((ui.ctx().content_rect().width() - 32.).max(120.))
 }
 
+/// On a phone, makes the dialog as tall as the screen leaves it (keyboard and safe area are already out of `content_rect`), 16 pt margin
+/// each side and the window's title bar left out; a list below then takes what `available_height` says is left. Desktop: untouched.
+pub fn fill_height(ui: &mut Ui) {
+    if crate::mobile::phone(ui.ctx()) {
+        let h = ui.ctx().content_rect().height() - 32. - ui.spacing().window_margin.sum().y - ui.spacing().interact_size.y;
+        ui.set_min_height(h);
+        ui.set_max_height(h);
+    }
+}
+
 /// An anchor named for LTR (`LEFT_CENTER`…), on the side it belongs in the current direction.
 pub fn align(a: Align2) -> Align2 {
     mirror_align(a, rtl())

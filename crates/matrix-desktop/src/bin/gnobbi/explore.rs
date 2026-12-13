@@ -165,49 +165,39 @@ impl Explore {
     }
 }
 
-/// Server picker and Rooms/Spaces switch: the picker and the field share a row when they fit, the switch moves down as one block, labels are never cut.
+/// Server picker + favorites star on one row (the picker takes what the star leaves, so they touch), the typed server under them, then
+/// the Rooms/Spaces switch. No width is computed: egui hands each widget the rest of its row.
 /// True when the favorites star (icon only; disabled when `Explore::favorite` is `Off`) was used.
 fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
-    let mut star = false;
     let favorite = e.favorite();
-    ui.horizontal_wrapped(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        // every control as tall as the star, so a row's items line up
-        ui.spacing_mut().interact_size.y = crate::metrics::button();
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let text_w = |ui: &egui::Ui, s: &str| ui.ctx().fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
-        let sp = ui.spacing().clone();
-        let label = e.shown().to_owned();
-        // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
-        let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
-        let extras: Vec<String> = e.extras().into_iter().cloned().collect();
-        let combo = egui::ComboBox::from_id_salt("explore-server").width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
-            let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
-            ui.selectable_value(&mut e.pick, Pick::Own, own);
-            ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
-            for (i, name) in extras.iter().enumerate() {
-                ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
-            }
-            ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+    let mut star = false;
+    ui.spacing_mut().interact_size.y = crate::metrics::button();
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
+            let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
+            let active = favorite != Favorite::Off;
+            star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
+            let label = e.shown().to_owned();
+            let extras: Vec<String> = e.extras().into_iter().cloned().collect();
+            let combo = egui::ComboBox::from_id_salt("explore-server").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+                let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
+                ui.selectable_value(&mut e.pick, Pick::Own, own);
+                ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+                for (i, name) in extras.iter().enumerate() {
+                    ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
+                }
+                ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+            });
+            crate::metrics::clickable(combo.response);
         });
-        crate::metrics::clickable(combo.response);
-        let star_w = crate::metrics::button() + sp.item_spacing.x;
-        if e.pick == Pick::Other {
-            const FIELD: f32 = 150.;
-            if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x + star_w {
-                ui.end_row();
-            }
-            let width = (ui.available_size_before_wrap().x - star_w).clamp(20., FIELD);
-            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
-        }
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
-        let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
-        let active = favorite != Favorite::Off;
-        star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
-        let button_w = |ui: &egui::Ui, s: &str| (text_w(ui, s) + 2. * sp.button_padding.x).max(sp.interact_size.x);
-        if ui.available_size_before_wrap().x < button_w(ui, i18n::t("Rooms")) + button_w(ui, i18n::t("Spaces")) + sp.item_spacing.x {
-            ui.end_row();
-        }
+    });
+    if e.pick == Pick::Other {
+        ui.add_space(8.);
+        ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(ui.available_width()));
+    }
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
         ui.visuals_mut().selection.bg_fill = rgb(t.selection);
         ui.visuals_mut().selection.stroke = egui::Stroke::new(1., rgb(t.text));
         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
@@ -216,6 +206,26 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
         ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
     });
     star
+}
+
+/// The dialog's content: search field, server + star, Rooms/Spaces, then `list`. True when the star was used.
+fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool, list: impl FnOnce(&mut egui::Ui, &mut Explore)) -> bool {
+    ui.set_width(crate::dir::fit(ui, 460.));
+    crate::dir::fill_height(ui);
+    let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
+    if std::mem::take(&mut e.fresh) {
+        field.request_focus();
+    }
+    ui.add_space(12.);
+    let add = controls(ui, e, t);
+    if e.pick == Pick::Other && !e.other.trim().is_empty() && let Err(err) = e.server() {
+        ui.colored_label(rgb(t.error), err.text());
+    }
+    ui.add_space(12.);
+    if !no_request {
+        list(ui, e);
+    }
+    add
 }
 
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option<&matrix_desktop::AppDirs>) {
@@ -234,47 +244,37 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     let mut more = false;
     let mut add = false;
     egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_width(crate::dir::fit(ui, 460.));
-        let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
-        if std::mem::take(&mut e.fresh) {
-            field.request_focus();
-        }
-        ui.add_space(12.);
-        add = controls(ui, &mut e, t);
-        if e.pick == Pick::Other && !e.other.trim().is_empty() && let Err(err) = e.server() {
-            ui.colored_label(rgb(t.error), err.text());
-        }
-        ui.add_space(12.);
-        let line = |ui: &mut egui::Ui, text: &str, color: u32| {
-            ui.label(egui::RichText::new(text).color(rgb(color)));
-        };
-        match &state {
-            _ if request.is_none() => {}
-            SearchState::Results { hits, more: m, .. } => {
-                more |= scroll_rows(ui, hits.len(), *m, &mut e.asked, t, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.;
-                    if hits.iter().any(DirectoryRoom::knock) {
-                        ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_size_before_wrap().x));
-                    }
-                    for room in hits {
-                        let mine = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id);
-                        let act = action(mine.is_some_and(|r| !r.info.pending()), mine.is_some_and(|r| r.info.knocked), room.knock(), s.joins.get(&room.room_id));
-                        if row(ui, s, room, &act, t) {
-                            click = Some((room.clone(), act));
+        add = panel(ui, &mut e, t, request.is_none(), |ui, e| {
+            let line = |ui: &mut egui::Ui, text: &str, color: u32| {
+                ui.label(egui::RichText::new(text).color(rgb(color)));
+            };
+            match &state {
+                SearchState::Results { hits, more: m, .. } => {
+                    more |= scroll_rows(ui, hits.len(), *m, &mut e.asked, t, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        if hits.iter().any(DirectoryRoom::knock) {
+                            ui.add(crate::metrics::line(&mut e.reason).hint_text(i18n::t("Reason")).desired_width(ui.available_size_before_wrap().x));
                         }
-                    }
-                });
+                        for room in hits {
+                            let mine = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id);
+                            let act = action(mine.is_some_and(|r| !r.info.pending()), mine.is_some_and(|r| r.info.knocked), room.knock(), s.joins.get(&room.room_id));
+                            if row(ui, s, room, &act, t) {
+                                click = Some((room.clone(), act));
+                            }
+                        }
+                    });
+                }
+                other => {
+                    let status = status_row(other);
+                    ui.horizontal(|ui| {
+                        if status == Status::Searching {
+                            ui.spinner();
+                        }
+                        line(ui, status.text(), if matches!(status, Status::Error(_)) { t.error } else { t.secondary });
+                    });
+                }
             }
-            other => {
-                let status = status_row(other);
-                ui.horizontal(|ui| {
-                    if status == Status::Searching {
-                        ui.spinner();
-                    }
-                    line(ui, status.text(), if matches!(status, Status::Error(_)) { t.error } else { t.secondary });
-                });
-            }
-        }
+        });
     }));
     if let Some((room, act)) = click {
         let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone());
@@ -313,7 +313,8 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
         *asked = None; // loading, failed or last page: the request is answered or none is wanted
     }
     let mut retry = false;
-    let height = 380.;
+    // a phone gives the list the rest of the panel; a desktop window keeps its 380 pt cap
+    let height = if crate::mobile::phone(ui.ctx()) { ui.available_height() } else { ui.available_height().min(380.) };
     let page = ui.input_mut(|i| {
         let down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
         let up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
@@ -497,7 +498,7 @@ mod tests {
     fn the_largest_zoom_at_the_narrowest_width_goes_to_a_second_row() {
         // 320 / 2 = 160 points: dialog 128 wide, the field and the switch cannot share a row
         assert!(check_controls(320., 2., Pick::Other, "gnobbi.chat") >= 2);
-        assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 1, "wide: one row");
+        assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 2, "wide: the picker row and the switch");
     }
 
     fn typed(account: Option<u64>, other: &str) -> Explore {
@@ -590,7 +591,7 @@ mod tests {
     /// A real tap on the star: move, press, release in separate frames.
     fn tap_star(ctx: &egui::Context, e: &mut Explore, store: &mut SavedServers) -> (bool, Vec<String>) {
         let (rects, ..) = frame(ctx, e, 436., 1., vec![]);
-        let star = rects[rects.len() - 3]; // combo, [field], star, Rooms, Spaces
+        let star = rects[0]; // star, combo, [field], Rooms, Spaces
         let pos = star.center();
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         frame(ctx, e, 436., 1., vec![egui::Event::PointerMoved(pos)]);
@@ -702,10 +703,53 @@ mod tests {
                 e.pick = pick;
                 let (rects, ..) = frame(&ctx, &mut e, points, ppp, vec![]); // frame() fails on any overlap or a widget outside the dialog
                 let n = rects.len();
-                let (star, rooms, spaces) = (rects[n - 3], rects[n - 2], rects[n - 1]);
+                let (star, rooms, spaces) = (rects[0], rects[n - 2], rects[n - 1]);
                 assert!(!star.intersects(rooms) && !star.intersects(spaces) && !rooms.intersects(spaces), "{points}@{ppp}: {star:?} {rooms:?} {spaces:?}");
                 assert_eq!(rooms.top(), spaces.top(), "{points}@{ppp}: Rooms and Spaces on one row");
                 assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button(), "{points}@{ppp}: {star:?}");
+            }
+        }
+    }
+
+    /// The whole panel at `w`×`h` points: (star, server picker, Rooms, Spaces, visible list height, list bottom).
+    fn panel_geometry(w: f32, h: f32, touch: bool) -> (egui::Rect, egui::Rect, egui::Rect, egui::Rect, f32, f32) {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = crate::icons::test_context();
+        let mut e = typed(Some(1), "x.org");
+        let (mut rects, mut list) = (vec![], (0., 0.));
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+            let mut asked = None;
+            panel(ui, &mut e, &matrix_desktop::DARK, false, |ui, _| {
+                scroll_rows(ui, 30, More::None, &mut asked, &matrix_desktop::DARK, |ui| {
+                    list = (ui.clip_rect().height(), ui.clip_rect().bottom());
+                    for _ in 0..30 {
+                        ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());
+                    }
+                });
+            });
+            rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+        });
+        out.textures_delta.clear();
+        let btn = crate::metrics::button();
+        crate::mobile::FORCE_TOUCH.set(false);
+        let star = *rects.iter().find(|r| (r.width() - btn).abs() < 0.5 && (r.height() - btn).abs() < 0.5 && r.top() > btn).expect("star");
+        let n = rects.len();
+        let combo = *rects.iter().find(|r| r.top() > btn && r.top() < star.bottom() && r.width() > btn + 0.5 && **r != star).expect("picker");
+        (star, combo, rects[n - 2], rects[n - 1], list.0, list.1)
+    }
+
+    #[test]
+    fn the_panel_puts_the_star_by_the_picker_tabs_below_and_the_list_in_the_rest() {
+        for (w, h, touch) in [(436., 900., true), (436., 560., true), (1280., 800., false)] {
+            let (star, combo, rooms, spaces, list, bottom) = panel_geometry(w, h, touch);
+            assert!((star.left() - combo.right()).abs() <= 8. && (star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not next to {combo:?}");
+            assert!(rooms.top() >= combo.bottom() && spaces.top() >= combo.bottom(), "{w}x{h}: tabs {rooms:?} not under {combo:?}");
+            assert!(list > 0., "{w}x{h}: list height {list}");
+            assert!(bottom <= h, "{w}x{h}: list ends at {bottom}");
+            if touch {
+                assert!(list >= (h - 32.) * 0.5, "{w}x{h}: the list gets only {list}");
             }
         }
     }
