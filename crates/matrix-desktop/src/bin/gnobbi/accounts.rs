@@ -589,6 +589,13 @@ pub fn wipe(dir: &std::path::Path, cache: Option<PathBuf>) {
     });
 }
 
+/// Drops the directory servers the removed account had saved in `settings.json`; the others keep theirs.
+pub fn forget_servers(dirs: &matrix_desktop::AppDirs, id: matrix_domain::AccountId) {
+    let mut saved = matrix_desktop::directory_servers::SavedServers::load(dirs);
+    saved.remove_account(id.as_u64());
+    let _ = saved.save(dirs);
+}
+
 fn wipe_with(dir: &std::path::Path, cache: Option<PathBuf>, mut forget: impl FnMut(matrix_domain::AccountId, &[PathBuf])) {
     // The store folders are `account-<n>`; their vault items are keyed by that path and number.
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -908,6 +915,23 @@ mod tests {
         assert!(b.join("account-1").is_dir());
         assert!(!a.exists());
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn removing_an_account_drops_its_saved_servers_from_settings() {
+        use matrix_desktop::directory_servers::SavedServers;
+        let base = std::env::temp_dir().join(format!("gnobbi-forget-servers-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        let mut saved = SavedServers::default();
+        saved.add(1, "one.example");
+        saved.add(2, "two.example");
+        saved.save(&dirs).unwrap();
+        super::forget_servers(&dirs, matrix_domain::AccountId::new(1));
+        let saved = SavedServers::load(&dirs);
+        assert!(saved.for_account(1).is_empty());
+        assert_eq!(saved.for_account(2), ["two.example"]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

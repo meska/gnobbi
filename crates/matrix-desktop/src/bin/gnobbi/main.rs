@@ -588,6 +588,9 @@ impl App {
         if let Some(id) = id && catalog.remove(id) {
             let _ = catalog.save(&d);
         }
+        if let Some(id) = id {
+            accounts::forget_servers(&d, id);
+        }
     }
 
     /// Opens the profile in `dir` next to the others (or shows it when it already runs) and brings it on screen.
