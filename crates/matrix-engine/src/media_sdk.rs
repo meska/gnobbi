@@ -53,6 +53,14 @@ fn redacted<T>(raw: &matrix_sdk::ruma::serde::Raw<T>) -> bool {
     raw.get_field::<serde_json::Value>("unsigned").ok().flatten().is_some_and(|u| u.get("redacted_because").is_some())
 }
 
+/// The event from the local event cache first (a restart with no network still shows the stored media), the server otherwise.
+/// A cached event the SDK could not decrypt is asked again: it may decrypt now, and only the server round trip tells.
+async fn local_or_fetch_event(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::EventId) -> matrix_sdk::Result<matrix_sdk::deserialized_responses::TimelineEvent> {
+    use matrix_sdk::deserialized_responses::TimelineEventKind;
+    let event = room.load_or_fetch_event(id, None).await?;
+    if matches!(event.kind, TimelineEventKind::UnableToDecrypt { .. }) { room.event(id, None).await } else { Ok(event) }
+}
+
 const VIDEO_THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMB_SIZE: (u32, u32) = (320, 240);
@@ -172,10 +180,7 @@ pub(crate) async fn download_video_thumbnail(
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
     cancellable(tag, async {
-        let event = room
-            .event(&event_id, None)
-            .await
-            .map_err(fetch_error)?;
+        let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error)?;
         if redacted(event.raw()) {
             return Err(MediaError::NotFound);
         }
@@ -272,10 +277,7 @@ pub(crate) async fn download_png(
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
     cancellable(tag, async {
-        let event = room
-            .event(&event_id, None)
-            .await
-            .map_err(fetch_error)?;
+        let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error)?;
         if redacted(event.raw()) {
             return Err(MediaError::NotFound);
         }

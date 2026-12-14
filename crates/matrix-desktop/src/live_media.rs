@@ -7,9 +7,10 @@ use matrix_engine::{
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// Reads of one thumbnail in all while it keeps failing transiently (timeout, network, 5xx), and the wait before the next (times the attempt).
-const RETRIES: u8 = 3;
+/// A thumbnail that keeps failing transiently (timeout, network, 5xx) is read again until it shows or its cell leaves:
+/// the wait starts at `RETRY_AFTER`, doubles each attempt and stops growing at `RETRY_MAX`.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct LiveMedia {
@@ -428,11 +429,10 @@ impl LiveMedia {
             Err(MediaError::NotFound) => { self.gone.insert(event.clone()); }
             Err(MediaError::Failed | MediaError::Deadline) => {
                 let tries = self.retry.get(&event).map_or(0, |(n, _)| *n) + 1;
-                self.retry.insert(event.clone(), (tries, Instant::now() + RETRY_AFTER * u32::from(tries)));
-                if tries < RETRIES {
-                    self.error = result.err();
-                    return true;
-                }
+                let wait = RETRY_AFTER.saturating_mul(1 << (tries - 1).min(5)).min(RETRY_MAX);
+                self.retry.insert(event.clone(), (tries, Instant::now() + wait));
+                self.error = result.err();
+                return true;
             }
             _ => {}
         }
@@ -493,27 +493,36 @@ mod tests {
     }
 
     #[test]
-    fn a_thumbnail_that_timed_out_keeps_its_cell_and_is_read_again_a_few_times() {
+    fn a_thumbnail_that_keeps_timing_out_is_read_again_with_a_growing_wait_and_never_settles() {
         let mut media = LiveMedia::default();
         let ids = [EventId::new("$slow"), EventId::new("$ok")];
-        for (attempt, error) in [MediaError::Deadline, MediaError::Failed, MediaError::Deadline].into_iter().enumerate() {
+        let mut waits = Vec::new();
+        for attempt in 0..8 {
+            let error = if attempt % 2 == 0 { MediaError::Deadline } else { MediaError::Failed };
             assert_eq!(answer(&mut media, &ids, Err(error)), Some(ids[0].clone()), "attempt {attempt}");
             assert!(!media.gone("$slow"), "a transient error never drops the cell");
-            if attempt + 1 == usize::from(RETRIES) {
-                break;
-            }
+            waits.push(media.retry_in().unwrap().as_secs_f32().round() as u64);
             // While it waits, the other cells go ahead; then the time comes and it is read again.
-            assert!(media.retry_in().is_some_and(|w| w > Duration::ZERO));
             if attempt == 0 {
                 assert_eq!(answer(&mut media, &ids, Ok(())), Some(ids[1].clone()));
             }
             assert_eq!(answer(&mut media, &ids, Ok(())), None, "not before its time");
             media.retry.get_mut(&ids[0]).unwrap().1 = Instant::now();
         }
-        // Out of attempts: settled like before, no more reads, the cell stays.
-        assert!(media.retry_in().is_none());
-        assert_eq!(answer(&mut media, &ids, Ok(())), None);
-        assert!(!media.gone("$slow"));
+        assert_eq!(waits, [5, 10, 20, 40, 60, 60, 60, 60]);
+        assert_eq!(answer(&mut media, &ids, Ok(())), Some(ids[0].clone()), "still asked after eight failures");
+        assert!(media.take_preview().is_some());
+    }
+
+    #[test]
+    fn a_thumbnail_that_can_never_decode_is_not_asked_again() {
+        for error in [MediaError::UnsupportedType, MediaError::InvalidImage] {
+            let mut media = LiveMedia::default();
+            let ids = [EventId::new("$heic")];
+            assert_eq!(answer(&mut media, &ids, Err(error)), Some(ids[0].clone()));
+            assert!(media.retry_in().is_none());
+            assert_eq!(answer(&mut media, &ids, Ok(())), None, "{error:?}: settled");
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@ struct CountingRelay {
     port: u16,
     down: std::sync::Arc<std::sync::atomic::AtomicU64>,
     up: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// While set, new connections are dropped: the homeserver is unreachable.
+    offline: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl CountingRelay {
@@ -18,9 +20,12 @@ impl CountingRelay {
         let port = listener.local_addr().unwrap().port();
         let (down, up) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let counters = (down.clone(), up.clone());
+        let offline = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gate = offline.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((client, _)) = listener.accept().await else { return };
+                if gate.load(Ordering::Relaxed) { continue }
                 let Ok(server) = tokio::net::TcpStream::connect(("localhost", upstream)).await else { continue };
                 let (cr, cw) = client.into_split();
                 let (sr, sw) = server.into_split();
@@ -37,7 +42,7 @@ impl CountingRelay {
                 tokio::spawn(pipe(sr, cw, d));
             }
         });
-        Self { port, down, up }
+        Self { port, down, up, offline }
     }
 
     fn url(&self) -> String {
@@ -200,6 +205,48 @@ fn disposable_media_cache_second_open_restart_cap_and_logout() {
             let mut left = Vec::new();
             files_under(&root.join(format!("account-{id}")), &mut left);
             assert!(left.iter().all(|f| f.file_name().unwrap() == ".lock"), "{label}: left after logout: {left:?}");
+        }
+    });
+}
+
+// After a restart with the homeserver unreachable, a stored thumbnail still shows: the store is read before the network.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; run with tools/auth_smoke.py"]
+fn disposable_media_cache_restart_offline_shows_the_stored_thumbnail() {
+    use matrix_domain::{RoomId, RoomScope, TransactionId};
+    let config = fixture();
+    let root = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
+    let phrase = "media cache fixture passphrase";
+    runtime().block_on(async {
+        let relay = CountingRelay::start(config["url"].as_str().unwrap()).await;
+        let png = media_cache_png(300, 200);
+        for (encrypted, id) in [(false, 291u64), (true, 292u64)] {
+            let label = if encrypted { "encrypted" } else { "plain" };
+            let mut body = serde_json::json!({"visibility":"private", "name": format!("media-offline-{label}")});
+            if encrypted {
+                body["initial_state"] = serde_json::json!([{"type":"m.room.encryption", "state_key":"", "content":{"algorithm":"m.megolm.v1.aes-sha2"}}]);
+            }
+            let room = room_request(&config, "alice", reqwest::Method::POST, "createRoom", body).await["room_id"].as_str().unwrap().to_owned();
+            let scope = RoomScope { account_id: AccountId::new(id), room_id: RoomId::new(&room) };
+            let session = AccountStore::create(root, AccountId::new(id)).unwrap()
+                .password_login_with_http(HomeserverUrl::parse(&relay.url()).unwrap(), "@alice:matrix-desktop.test",
+                    config["alice_password"].as_str().unwrap(), phrase, http(&config)).await.unwrap();
+            let client = session.client.as_ref().unwrap();
+            client.encryption().wait_for_e2ee_initialization_tasks().await;
+            crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap();
+            let event = session.send_png(&scope, &TransactionId::new(&format!("offline-{label}")), png.clone()).await.unwrap();
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(scope.clone()).unwrap();
+            let first = session.download_png(&tag, &event, false).await.unwrap();
+            drop(session);
+
+            // Restart with no network at all.
+            relay.offline.store(true, std::sync::atomic::Ordering::Relaxed);
+            let session = AccountStore::open(root, AccountId::new(id)).unwrap().restore_with_http(phrase, http(&config)).await.unwrap();
+            let shown = session.download_png(&tag, &event, false).await;
+            relay.offline.store(false, std::sync::atomic::Ordering::Relaxed);
+            assert!(shown.as_ref().is_ok_and(|d| d.bytes == first.bytes), "{label}: offline restart must show the stored thumbnail, got {:?}", shown.map(|d| d.bytes.len()));
         }
     });
 }
