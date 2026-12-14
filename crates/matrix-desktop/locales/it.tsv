@@ -883,8 +883,7 @@ message	Unpin	Sgancia
 	Not added: {n}	Non aggiunte: {n}
 	Report	Segnala
 	Copy JSON source	Copia sorgente JSON
-	Developer	Sviluppatore
-	Developer mode	Modalità sviluppatore
+	Debug mode	Modalità debug
 	Also ignore this user	Ignora anche questo utente
 	Report sent	Segnalazione inviata
 	Report sent, user not ignored	Segnalazione inviata, utente non ignorato

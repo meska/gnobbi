@@ -425,7 +425,10 @@ impl App {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let built = b.built();
         let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" };
-        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, t);
+        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, t);
+        if out.debug_changed {
+            settings::persist(self.dirs.as_ref(), &self.prefs);
+        }
         // Same path as a link in a message: a refusal shows «Could not open the link.».
         for (clicked, address) in [(out.open_site, "https://gnobbi.chat"), (out.open_github, matrix_desktop::build_info::GITHUB_URL)] {
             if clicked && let Some(url) = matrix_desktop::SafeWebUrl::parse(address) {

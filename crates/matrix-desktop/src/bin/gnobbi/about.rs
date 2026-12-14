@@ -25,19 +25,24 @@ pub struct Out {
     pub back: bool,
     pub open_site: bool,
     pub open_github: bool,
+    /// The «Debug mode» switch was flipped in this frame.
+    pub debug_changed: bool,
 }
 
 /// The page as a drawer beside the rail (`panel`), with «‹» back to the settings.
-pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &Info, t: &DesignTokens) -> Out {
-    let (mut back, mut links) = (false, [false; 2]);
+pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &Info, debug: &mut bool, t: &DesignTokens) -> Out {
+    let (mut back, mut links, mut debug_changed) = (false, [false; 2], false);
     let closed = crate::rail::drawer_back(ctx, panel, "about-drawer", i18n::t_ctx("menu", "About Gnobbi"), shown, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| links = body(ui, info, t).map(|r| r.clicked()));
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
+                    links = body(ui, info, t).map(|r| r.clicked());
+                    debug_changed = crate::settings::switch(ui, i18n::t("Debug mode"), debug, t);
+                });
             });
         });
     });
-    Out { closed, back, open_site: links[0], open_github: links[1] }
+    Out { closed, back, open_site: links[0], open_github: links[1], debug_changed }
 }
 
 /// The content alone, centred in the width it gets; the responses are the site link's and the GitHub link's.
@@ -96,7 +101,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let content = ctx.content_rect();
     // No rail on the sign-in screen: an empty one at the window's start edge.
     let panel = crate::dir::flip(content, egui::Rect::from_min_size(content.min, Vec2::new(0., content.height())));
-    show(ctx, Some(panel), true, &sample(), t);
+    show(ctx, Some(panel), true, &sample(), &mut false, t);
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -198,7 +203,7 @@ mod tests {
             let mut out = self.ctx.run_ui(input, |ui| {
                 let ctx = ui.ctx().clone();
                 crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, None, &matrix_desktop::DARK);
-                let o = super::show(&ctx, rail.panel, rail.about, info, &matrix_desktop::DARK);
+                let o = super::show(&ctx, rail.panel, rail.about, info, &mut false, &matrix_desktop::DARK);
                 back = o.back;
                 if o.back { rail.set_settings(true); } else if o.closed { rail.about = false; }
             });
@@ -226,13 +231,14 @@ mod tests {
     }
 
     /// Settings has the row, a click opens the page with the build version and gnobbi.chat, «‹» returns to the Settings.
-    fn flow(width: f32, touch: bool, lang: &'static str, label: &str) {
+    fn flow(width: f32, touch: bool, lang: &'static str, label: &str, debug: &str) {
         let info = from_build();
         let mut f = Flow::new(width, touch, lang);
         f.rail.set_settings(true);
         f.settle(&info);
         assert!(f.has(label), "settings has no «{label}» row: {:?}", f.seen);
         assert!(!f.has("gnobbi.chat"), "the page is open before the click");
+        assert!(!f.has(debug) && !f.has("Developer mode") && !f.has("Modalità sviluppatore"), "the debug switch is still in the settings: {:?}", f.seen);
         // The row is wide: a click on its label hits it.
         f.click = Some(f.at(label) + egui::vec2(10., 6.));
         f.settle(&info);
@@ -242,6 +248,8 @@ mod tests {
         assert!(f.seen.iter().all(|(t, _)| !t.contains("sconosciuto")), "a fallback value is on screen: {:?}", f.seen);
         assert!(f.at("GitHub").y > f.at("gnobbi.chat").y);
         assert!(f.has(matrix_desktop::build_info::COPYRIGHT));
+        assert!(f.has(debug), "About has no «{debug}» switch: {:?}", f.seen);
+        assert!(f.at(debug).y > f.at("GitHub").y, "the switch is the last row");
         let build = [info.sha, info.date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         assert!(build.is_empty() || f.has(&build), "build line {build:?} missing: {:?}", f.seen);
         // «‹»: 30 pt in from the page's start edge, in the 56 pt title band.
@@ -273,10 +281,10 @@ mod tests {
     #[test]
     fn settings_row_opens_the_page_with_build_version_and_link_then_back_in_both_languages_and_widths() {
         let _en = English;
-        flow(436., true, "en", "About Gnobbi");
-        flow(1280., false, "en", "About Gnobbi");
-        flow(436., true, "it", "Informazioni su Gnobbi");
-        flow(1280., false, "it", "Informazioni su Gnobbi");
+        flow(436., true, "en", "About Gnobbi", "Debug mode");
+        flow(1280., false, "en", "About Gnobbi", "Debug mode");
+        flow(436., true, "it", "Informazioni su Gnobbi", "Modalità debug");
+        flow(1280., false, "it", "Informazioni su Gnobbi", "Modalità debug");
     }
 
     #[test]

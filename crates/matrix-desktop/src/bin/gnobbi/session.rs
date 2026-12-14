@@ -494,7 +494,7 @@ pub struct Session {
     avatar_slot: matrix_engine::avatar::AvatarSlot,
     /// The «Link previews» setting (set by the app every frame); the engine's rule adds the room's encryption.
     pub link_previews: bool,
-    /// The «Developer mode» setting (set by the app every frame): «Copy JSON source» in the message menu.
+    /// The «Debug mode» setting (set by the app every frame): «Copy JSON source» in the message menu.
     pub developer: bool,
     /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
     json_copy: Option<String>,
@@ -3567,7 +3567,7 @@ impl Session {
         self.op_queue.push(OperationCommand::Forward { scope, target, rooms });
     }
 
-    /// Developer mode: asks the engine for the raw JSON of `target`.
+    /// Debug mode: asks the engine for the raw JSON of `target`.
     pub fn request_json(&mut self, scope: matrix_domain::RoomScope, target: EventId) {
         self.op_queue.push(OperationCommand::EventJson { scope, target });
     }

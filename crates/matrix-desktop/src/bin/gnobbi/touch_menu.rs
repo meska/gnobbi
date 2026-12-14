@@ -112,7 +112,7 @@ pub enum Action {
     /// Takes back the first tap on «Close poll».
     Cancel,
     Report,
-    /// Developer mode: the message's raw JSON onto the clipboard.
+    /// Debug mode: the message's raw JSON onto the clipboard.
     CopyJson,
     Delete,
 }

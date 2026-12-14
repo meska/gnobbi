@@ -230,8 +230,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             ui.label(if ok { tr("Added to menu") } else { tr("Could not add to menu") });
                         }
                     }
-                    section(ui, tr("Developer"), t);
-                    changed |= switch(ui, tr("Developer mode"), &mut p.debug, t);
                     feedback = nav_row(ui, tr("Send feedback"), crate::icons::Icon::ChatCircleDots, t).clicked();
                     about = nav_row(ui, i18n::t_ctx("menu", "About Gnobbi"), crate::icons::Icon::Info, t).clicked();
                 });

@@ -983,7 +983,7 @@ mod scale_tests {
     }
 
     #[test]
-    fn developer_mode_round_trips_and_is_off_by_default() {
+    fn debug_mode_round_trips_and_is_off_by_default() {
         let mut map = serde_json::Map::new();
         Preferences { debug: true, ..Preferences::default() }.encode(&mut map);
         assert!(Preferences::from_map(&map).debug);

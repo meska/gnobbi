@@ -26,7 +26,7 @@
 - Explore rooms loads the next page by itself near the end of the list.
 - Message menu redesigned as one block beside the lifted bubble; it closes when the window shrinks under it.
 - Pictures show only as pictures, including files with a picture type; Save is in the message menu on pictures.
-- Developer mode: show event IDs and copy a message's JSON source.
+- Debug mode (About Gnobbi): show event IDs and copy a message's JSON source.
 - Account card: Save and Restore buttons; an unsaved draft is dropped when the account changes.
 - Media viewer: a flick steps between items on touch, a pinch never steps or closes.
 - Android: «Photo or video» uses the system photo picker; the photo and video permissions are gone.
