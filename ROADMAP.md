@@ -22,11 +22,24 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
-- Change password from Settings.
+- Location: pick a point on an interactive map; a globe under a position opens it on OpenStreetMap; the phone hands the point to its maps app.
+- Explore rooms: a star saves a server as a favourite, and «Add to servers» saves the one you browsed; the phone dialog fills the screen.
+- Message search also asks the server for unencrypted rooms; a result in room search opens the highlighted message on one column.
+- Room and space settings: a switch lists the room in the public directory.
+- Recovery key: the Keys page and dialogs show the account's address; a new key is checked against secret storage before it is shown; one Recover button.
+- Phone: the viewer has a system share icon; a tap on a document opens it; swiping a picture at normal size moves it sideways only.
+- Presence is read for every direct chat of every account while the app is in front.
+- Verification requests in a direct chat send a push notification; Android also notifies while the app is in the background.
+- Stickers can be sent into a thread.
+- Received videos show a play tile and one download icon.
+- macOS: in-app update of the signed dmg.
+- Linux: faster first frame with the glow renderer by default.
+- Member list shows your own entry first, marked «(you)».
+- Change password moved to Account > Active account.
 - Explore rooms loads the next page by itself near the end of the list.
 - Message menu redesigned as one block beside the lifted bubble; it closes when the window shrinks under it.
 - Pictures show only as pictures, including files with a picture type; Save is in the message menu on pictures.
-- Debug mode (About Gnobbi): show event IDs and copy a message's JSON source.
+- Debug mode (About Gnobbi): copy a message's JSON source.
 - Account card: Save and Restore buttons; an unsaved draft is dropped when the account changes.
 - Media viewer: a flick steps between items on touch, a pinch never steps or closes.
 - Android: «Photo or video» uses the system photo picker; the photo and video permissions are gone.
@@ -79,4 +92,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-10
+Last updated: 2026-12-14
