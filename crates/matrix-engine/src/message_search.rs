@@ -1,7 +1,8 @@
 //! Message search, the single service behind the chat header's lens (ONE room) and the room list's
 //! «Messaggi» section (ALL rooms). Unencrypted rooms of a one-room search ask the server (`POST /search`,
-//! `room_events`); everything else (encrypted rooms, unknown state, all rooms) reads ONLY the local
-//! message index (`search_index`), and the term never leaves the device. Built like `UserSearch`:
+//! `room_events`); encrypted rooms and unknown state read ONLY the local message index (`search_index`),
+//! and the term never leaves the device for them. All rooms: the index of every room, plus the server for
+//! the unencrypted ones (a cold index does not know their history). Built like `UserSearch`:
 //! debounce, abort + generation, nothing here logs the term, an excerpt or an event ID.
 use crate::operations::{MessageHit, MessageSearchState, MessageSource, MoreHits};
 use matrix_sdk::{Client, ruma::{OwnedRoomId, RoomId}};
@@ -32,6 +33,10 @@ const PER_ROOM: usize = 30;
 const ROOM_HITS: usize = 200;
 const ALL_HITS: usize = 300;
 const EXCERPT_CHARS: usize = 200;
+/// All rooms, server side: only the most recent unencrypted rooms are asked, a few at a time, within a time limit.
+const SERVER_ROOMS: usize = 60;
+const SERVER_PARALLEL: usize = 6;
+const SERVER_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub use crate::message_match::find_ranges;
 
@@ -285,7 +290,8 @@ impl MessageSearch {
             let first = tokio::time::timeout(TIMEOUT, async {
                 match (source, &room_id) {
                     (MessageSource::Server, Some(id)) => server_page(&client, id, &term, None).await,
-                    _ => indexed(&client, room_id.as_deref(), &term).await,
+                    (_, Some(_)) => indexed(&client, room_id.as_deref(), &term).await,
+                    (_, None) => everywhere_page(&client, &term).await,
                 }
             })
             .await
@@ -443,6 +449,35 @@ async fn server_page(client: &Client, room_id: &OwnedRoomId, term: &str, next: O
     let mut hits = server_hits(&events, term);
     hits.iter_mut().for_each(|h| h.room_id = room_id.to_string());
     Ok((hits, found.next_batch))
+}
+
+/// All rooms: the local index plus `POST /search` of the unencrypted rooms, one hit per event (the index wins).
+/// A server that fails or has no `/search` contributes nothing.
+/// shortcut: 60 most recent rooms, first page (20) of each, upgrade when a user misses older hits of large rooms.
+async fn everywhere_page(client: &Client, term: &str) -> Result<Page, ()> {
+    use futures_util::StreamExt;
+    let (mut hits, _) = indexed(client, None, term).await?;
+    let mut rooms: Vec<_> = client.joined_rooms().into_iter().map(|r| (r.recency_stamp().map_or(0, u64::from), r.room_id().to_owned())).collect();
+    rooms.sort_by_key(|(recency, _)| std::cmp::Reverse(*recency));
+    let mut asked = Vec::new();
+    for (_, id) in rooms.into_iter().take(SERVER_ROOMS) {
+        if source_of(client, &id).await == MessageSource::Server {
+            asked.push(id);
+        }
+    }
+    // A named fn, not a closure: a closure over borrows makes the future of the spawned task not `Send`-general.
+    async fn ask(client: &Client, id: OwnedRoomId, term: &str) -> Result<Page, ()> {
+        server_page(client, &id, term, None).await
+    }
+    let mut pages = futures_util::stream::iter(asked).map(|id| ask(client, id, term)).buffer_unordered(SERVER_PARALLEL);
+    let deadline = tokio::time::Instant::now() + SERVER_TIMEOUT;
+    let mut seen: HashSet<_> = hits.iter().map(|h| h.event_id.clone()).collect();
+    while let Ok(Some(page)) = tokio::time::timeout_at(deadline, pages.next()).await {
+        hits.extend(page.into_iter().flat_map(|(h, _)| h).filter(|h| seen.insert(h.event_id.clone())));
+    }
+    hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+    hits.truncate(ALL_HITS);
+    Ok((hits, None))
 }
 
 /// Hits of the local index, newest first: the matches of one room, or of every joined room. Each match is

@@ -357,3 +357,68 @@ fn global_search_backfill() {
     });
     assert!(failed.is_empty(), "failed scenarios: {failed:?}");
 }
+
+/// A cold client (no index, no backfill) still finds the messages of an unencrypted room: the global search also asks the server.
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn global_search_cold_plain_room() {
+    use matrix_engine::sdk::ruma::events::room::message::FileMessageEventContent;
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("FIXTURE_AUTH_CONFIG").unwrap()).unwrap()).unwrap();
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let (store_a, store_b) = (home.join("stores/alice-cold"), home.join("stores/bob-cold"));
+    let mut failed = Vec::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let a = build(&config, &store_a, None).await;
+        let b = build(&config, &store_b, None).await;
+        login(&a, &config, "alice").await;
+        login(&b, &config, "bob").await;
+        let room_id = b.create_room(room_request(false, None)).await.unwrap().room_id().to_owned();
+        let sb = SyncService::builder(b.clone()).build().await.unwrap();
+        sb.start().await;
+        let room_b = until("room", 60, async || b.get_room(&room_id)).await.expect("room");
+        let mut want_mxc = Vec::new();
+        want_mxc.push(send(&room_b, "foto mxc://example.org/uno").await);
+        want_mxc.push(room_b.send(RoomMessageEventContent::notice_plain("allegato mxc://example.org/due")).await.unwrap().response.event_id);
+        want_mxc.push(room_b.send(RoomMessageEventContent::new(matrix_engine::sdk::ruma::events::room::message::MessageType::File(FileMessageEventContent::plain("mxc://example.org/tre".to_owned(), "mxc://example.org/tre".into())))).await.unwrap().response.event_id);
+        want_mxc.push(send(&room_b, "la parola mxc").await);
+        let normal = send(&room_b, "ciao pianeta").await;
+        for i in 0..60 {
+            send(&room_b, &format!("riempitivo numero{i}")).await;
+        }
+        room_b.invite_user_by_id(a.user_id().unwrap()).await.unwrap();
+        let sa = SyncService::builder(a.clone()).build().await.unwrap();
+        sa.start().await;
+        until("invited", 60, async || a.get_room(&room_id)).await.expect("invite reached alice");
+        a.join_room_by_id(&room_id).await.unwrap();
+        until("joined", 60, async || a.get_room(&room_id).filter(|r| r.state() == matrix_engine::sdk::RoomState::Joined)).await.expect("joined");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let want: std::collections::HashSet<_> = want_mxc.iter().map(|e| e.to_string()).collect();
+        let word = global_until(&a, "mxc", |s| ids(s).len() >= 4).await;
+        let got: std::collections::HashSet<_> = ids(&word).into_iter().collect();
+        report(&mut failed, "cold.mxc-finds-4-of-4", got == want, format!("n={} state={}", got.len(), state_name(&word)));
+        let uri = global_until(&a, "mxc://", |s| ids(s).len() >= 3).await;
+        report(&mut failed, "cold.mxc-scheme-finds-3", ids(&uri).len() >= 3, format!("n={}", ids(&uri).len()));
+        let normal_hit = global_until(&a, "pianeta", |s| ids(s).len() == 1).await;
+        report(&mut failed, "cold.plain-word-finds-1", ids(&normal_hit) == [normal.to_string()], format!("n={}", ids(&normal_hit).len()));
+        report(&mut failed, "cold.no-partial-flag", matches!(word, MessageSearchState::Results { partial: false, .. }), String::new());
+        // Same events from the server and from the index: counted once. The index now holds them.
+        let stop = AtomicBool::new(false);
+        matrix_engine::search_index::backfill(&a, Some(&index_dir(&store_a)), &stop).await;
+        let both = global_until(&a, "mxc", |s| ids(s).len() >= 4).await;
+        let list = ids(&both);
+        let unique: std::collections::HashSet<_> = list.iter().collect();
+        report(&mut failed, "cold.indexed-and-server-hit-count-once", list.len() == 4 && unique.len() == 4, format!("n={} unique={}", list.len(), unique.len()));
+        // The server answers with an error: the local results stay.
+        let session = a.matrix_auth().session().unwrap();
+        let _ = sa.stop().await;
+        drop(a);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let offline = build(&config, &store_a, Some("https://localhost:1/")).await;
+        offline.restore_session(session).await.unwrap();
+        let local = global_until(&offline, "mxc", |s| ids(s).len() >= 4).await;
+        report(&mut failed, "cold.server-error-keeps-local-results", ids(&local).len() == 4, state_name(&local).into());
+        let _ = sb.stop().await;
+    });
+    assert!(failed.is_empty(), "failed scenarios: {failed:?}");
+}
