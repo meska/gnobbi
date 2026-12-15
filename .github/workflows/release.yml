@@ -193,6 +193,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            packaging/android/**/*.gradle*
+            packaging/android/gradle/wrapper/gradle-wrapper.properties
       - uses: Swatinem/rust-cache@v2
       - name: Native library
         # Same command as tools/android-build.sh; GNOBBI_BUILD switches the updater on (build.rs). The runner's NDK is used.
@@ -208,7 +212,13 @@ jobs:
           trap 'rm -f packaging/android/app/google-services.json' EXIT
           (umask 077; printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > packaging/android/app/google-services.json)
           cd packaging/android
-          ./gradlew --no-daemon -q assembleDirectRelease -PgnobbiVersionCode="$GNOBBI_BUILD" -PgnobbiVersionName="$VERSION"
+          # Maven Central/Google downloads fail now and then on the runner: retry the whole build, fail after the 3rd attempt.
+          for delay in 20 60 0; do
+            ./gradlew --no-daemon -q assembleDirectRelease -PgnobbiVersionCode="$GNOBBI_BUILD" -PgnobbiVersionName="$VERSION" && exit 0
+            [ "$delay" -gt 0 ] || break
+            echo "::warning::Gradle failed, retrying in ${delay}s"; sleep "$delay"
+          done
+          exit 1
       - name: Sign
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DIRECT_KEYSTORE_B64 }}
