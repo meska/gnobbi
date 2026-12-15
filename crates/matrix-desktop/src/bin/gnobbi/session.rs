@@ -1981,9 +1981,9 @@ impl Session {
         changed
     }
 
-    /// Second line of the room header: who is typing, else a DM peer's «online» / «last seen»; None = nothing.
-    pub fn header_status(&self) -> Option<String> {
-        let room = self.sidebar.selected()?;
+    /// Second line of the header of room `scope` (the main one's or a window's): who is typing, else a DM peer's «online» / «last seen»; None = nothing.
+    pub fn header_status(&self, scope: &matrix_domain::RoomScope) -> Option<String> {
+        let room = self.sidebar.rooms().iter().find(|r| r.scope == *scope)?;
         self.typers.line(&room.scope).or_else(|| {
             let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
             matrix_desktop::time_fmt::presence_line(*presence)
@@ -1991,8 +1991,8 @@ impl Session {
     }
 
     /// Shorter second line for a narrow header (the last-seen time without its words); None = no short form.
-    pub fn header_status_short(&self) -> Option<String> {
-        let room = self.sidebar.selected()?;
+    pub fn header_status_short(&self, scope: &matrix_domain::RoomScope) -> Option<String> {
+        let room = self.sidebar.rooms().iter().find(|r| r.scope == *scope)?;
         if self.typers.line(&room.scope).is_some() { return None; }
         let (_, presence) = self.presence.get(room.info.dm_user_id.as_deref()?)?;
         matrix_desktop::time_fmt::presence_short(*presence)
@@ -4466,6 +4466,50 @@ mod leave_tests {
         s.sidebar.apply_diff(RoomListDiff::Remove(bots()));
         frame(&mut s);
         assert!(s.windows.is_empty());
+    }
+
+    /// One frame of the open windows: every text drawn, with its centre.
+    fn window_frame(ctx: &egui::Context, s: &mut Session, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        fn texts(shape: &egui::epaint::Shape, into: &mut Vec<(String, egui::Pos2)>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => into.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+                _ => {}
+            }
+        }
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), crate::wallpaper::Variant::None, &matrix_desktop::DARK); });
+        out.textures_delta.clear();
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+        found
+    }
+
+    #[test]
+    fn a_window_has_its_own_header_and_its_info_and_search_open_inside_it_not_in_the_main_window() {
+        use crate::icons::Icon;
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.sidebar.select_outside_view(&other());
+        s.open_window(bots());
+        window_frame(&ctx, &mut s, vec![]);
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        let at = |glyph: char| shown.iter().find(|(t, _)| t.chars().eq([glyph])).map(|(_, p)| *p).unwrap_or_else(|| panic!("{glyph:?} not drawn: {shown:?}"));
+        assert!(shown.iter().any(|(t, _)| t == "Bots"), "the room's name is in the header: {shown:?}");
+        let (info, search, _dots) = (at(Icon::Info.ch()), at(Icon::MagnifyingGlass.ch()), at(Icon::DotsThreeVertical.ch()));
+        let click = |ctx: &egui::Context, s: &mut Session, p: egui::Pos2| {
+            let b = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            window_frame(ctx, s, vec![egui::Event::PointerMoved(p)]);
+            window_frame(ctx, s, vec![b(true)]);
+            window_frame(ctx, s, vec![b(false)]);
+            window_frame(ctx, s, vec![])
+        };
+        click(&ctx, &mut s, info);
+        fn flags(s: &Session) -> (bool, bool) { let (_, w) = s.windows.iter().next().unwrap(); (w.info_open, w.search_open) }
+        assert_eq!(flags(&s), (true, false));
+        click(&ctx, &mut s, search);
+        assert_eq!(flags(&s), (false, true));
+        assert!(!s.info_open && !s.search_open, "the main window's panels are untouched");
+        assert_eq!(s.sidebar.selected().unwrap().scope, other());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Secondary window of one room: history and composer only, on the account's own session (no second login).
+//! Secondary window of one room: header, history and composer, on the account's own session (no second login).
 //! Immediate viewport: it draws with `&mut Session`, so the timeline and the composer are the main window's own.
 use crate::timeline;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -27,6 +27,10 @@ pub struct ChatWindow {
     pub reading: (bool, bool),
     pub read_dirty: bool,
     pub read_after: Option<Instant>,
+    /// Info and search panels of this window (the main window's are the session's).
+    pub info_open: bool,
+    pub search_open: bool,
+    pub search_term: String,
 }
 
 impl ChatWindow {
@@ -34,7 +38,7 @@ impl ChatWindow {
         let mut history = HistorySession::new();
         let pending = history.select(Some(scope.clone()));
         let messages = pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
-        Self { history, pending, messages, heights: Default::default(), first_visible: 0, near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None }
+        Self { history, pending, messages, heights: Default::default(), first_visible: 0, near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new() }
     }
 
     /// A page or live read that belongs to this window's history.
@@ -86,6 +90,26 @@ impl ChatWindow {
     }
 }
 
+/// «Search in room» of a window: the loaded messages that contain `term` (the engine's search follows the main window's room only).
+/// shortcut: no engine search and no jump to a hit, a window searches what it has loaded; upgrade when the engine takes a scope per search.
+fn local_search(messages: &DemoHistory, term: &str) -> matrix_engine::operations::MessageSearchState {
+    use matrix_engine::operations::{MessageHit, MessageSearchState as S, MessageSource};
+    let term = term.trim();
+    if term.is_empty() { return S::Idle; }
+    let needle = term.to_lowercase();
+    let hits: Vec<MessageHit> = messages.events().iter().rev().filter(|e| !e.redacted && e.text.to_lowercase().contains(&needle)).filter_map(|e| {
+        let matrix_domain::TimelineId::Server(id) = &e.id.id else { return None };
+        let excerpt: String = e.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+        let lower = excerpt.to_lowercase();
+        // Lowercasing can change byte lengths: marks only when the offsets still line up.
+        let matches = if lower.len() == excerpt.len() { lower.match_indices(&needle).map(|(i, m)| i..i + m.len()).collect() } else { Vec::new() };
+        let sender = e.sender.as_ref();
+        Some(MessageHit { room_id: e.id.scope.room_id.as_str().to_owned(), event_id: id.as_str().to_owned(), sender: sender.map_or_else(String::new, |s| s.id.clone()), sender_name: sender.map_or_else(String::new, |s| s.name.clone().unwrap_or_else(|| s.id.clone())), ts: e.timestamp_ms, excerpt, matches, thread_root: None })
+    }).collect();
+    let term = term.to_owned();
+    if hits.is_empty() { S::NoResults { term, source: MessageSource::LocalCache } } else { S::Results { term, source: MessageSource::LocalCache, hits, more: matrix_engine::operations::MoreHits::None, partial: false } }
+}
+
 pub fn viewport_id(root: &std::path::Path, scope: &RoomScope) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("chat-window", root, scope.room_id.as_str()))
 }
@@ -115,7 +139,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         #[cfg(target_os = "macos")]
         let builder = crate::viewer::integrated_titlebar(builder);
         let builder = builder
-            .with_title(name)
+            .with_title(name.clone())
             .with_app_id(matrix_desktop::app_id::APP_ID)
             .with_inner_size([520., 700.])
             .with_min_inner_size([360., 240.]);
@@ -126,11 +150,37 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             }
             #[cfg(target_os = "macos")]
             crate::viewer::titlebar_strip(ui, crate::list::rgb(t.surface));
+            egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| ui.horizontal_centered(|ui| {
+                ui.add_space(16.);
+                crate::room_head(ui, t, Some(&mut *s), Some(scope), &name, true, true, false, (&mut w.info_open, &mut w.search_open));
+            })));
             let mut to_send = None;
             if !tombstoned {
                 composer::panel(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let (mut cancel, mut attach, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                     to_send = composer::show(ui, composer::WINDOW, &mut w.draft, composer::Mode::Send, None, &mut cancel, &mut attach, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut w.mentions, None, t);
+                }));
+            }
+            // Info and search of this window's room, inside the window (the main window's panels and flags stay as they are).
+            if w.info_open {
+                crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                    let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) else { return };
+                    let members = s.members.as_ref().filter(|m| m.scope == *scope);
+                    let room_id = scope.room_id.as_str().to_owned();
+                    let mut status = s.status_choices.get(&room_id);
+                    let was = status;
+                    let hidden = w.messages.as_ref().map_or(0, |m| m.hidden_status_count());
+                    let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
+                    let mut alias_input = String::new();
+                    let mut aliases = crate::info::AliasView { data: None, error: None, input: &mut alias_input, action: None };
+                    let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, &s.avatars, t);
+                    link = link.take().or(out.open_link);
+                    if status != was { s.status_choices.set(&room_id, status); }
+                }));
+            } else if w.search_open {
+                let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
+                crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                    crate::info::search(ui, &mut w.search_term, &state, &mut false, t);
                 }));
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -160,4 +210,20 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     }
     s.windows = windows;
     link
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_engine::operations::MessageSearchState as S;
+
+    #[test]
+    fn a_window_search_finds_the_loaded_messages_case_blind() {
+        let mut row = crate::timeline::test_media("$a:t.invalid", matrix_engine::history::MediaKind::Image, "x", None);
+        row.text = "Holiday photo".into();
+        let h = matrix_desktop::DemoHistory::seeded(row.id.scope.clone(), row);
+        assert!(matches!(super::local_search(&h, " "), S::Idle));
+        assert!(matches!(super::local_search(&h, "zzz"), S::NoResults { .. }));
+        let S::Results { hits, .. } = super::local_search(&h, "HOLIDAY") else { panic!("hit expected") };
+        assert_eq!((hits.len(), hits[0].matches.clone()), (1, vec![0..7]));
+    }
 }

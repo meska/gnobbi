@@ -1942,12 +1942,7 @@ impl App {
     /// The header bar of the chat.
     fn header(&mut self, ui: &mut egui::Ui, t: &DesignTokens, state: &str, single: bool) {
         let has_room = self.session.as_ref().is_some_and(|s| s.messages.is_some());
-        let (info_on, search_on) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
-        let title = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| r.name.clone()));
-        let status = self.session.as_ref().and_then(|s| s.header_status());
-        let status_short = self.session.as_ref().and_then(|s| s.header_status_short());
-        let badge = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| (r.initials.clone(), r.color)));
-        let head_pic = self.session.as_ref().map(|s| avatar::lookup(&s.avatars, s.sidebar.selected().and_then(|r| r.info.avatar.as_deref())));
+        let scope = self.session.as_ref().and_then(|s| s.sidebar.selected().map(|r| r.scope.clone()));
         // A phone turned on its side with the keyboard up: the header would take what is left of the height (the composer needs it).
         let type_in_landscape = header_hidden(mobile::touch() && mobile::keyboard() > 0., ui.ctx().content_rect().height());
         if !type_in_landscape {
@@ -1958,23 +1953,10 @@ impl App {
                 if single && icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
                     self.list_open = true;
                 }
-                let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: head_pic.as_ref(), title: title.as_deref().unwrap_or(state), status: status.as_deref(), status_short: status_short.as_deref() };
-                head(ui, &heading, t, |ui| {
-                    ui.add_space(if single { 4. } else { 12. });
-                    if has_room && let Some(s) = &mut self.session { list::header_menu(ui, s, t); }
-                    if has_room && icons::button(ui, icons::Icon::Info, info_on, i18n::t("Info")).clicked()
-                        && let Some(s) = &mut self.session
-                    {
-                        s.info_open = !s.info_open;
-                        s.search_open = false;
-                    }
-                    if has_room && icons::button(ui, icons::Icon::MagnifyingGlass, search_on, i18n::t("Search in room")).clicked()
-                        && let Some(s) = &mut self.session
-                    {
-                        s.search_open = !s.search_open;
-                        s.info_open = false;
-                    }
-                });
+                let (mut info, mut search) = self.session.as_ref().map_or((false, false), |s| (s.info_open, s.search_open));
+                let was = (info, search);
+                room_head(ui, t, self.session.as_mut(), scope.as_ref(), state, has_room, false, single, (&mut info, &mut search));
+                if let Some(s) = self.session.as_mut().filter(|_| (info, search) != was) { (s.info_open, s.search_open) = (info, search); }
             });
         }));
         if single && let Some(error) = self.session.as_ref().and_then(|s| s.room_error.as_deref()) {
@@ -3756,6 +3738,30 @@ fn recovery_screen(ui: &mut egui::Ui, t: &DesignTokens, who: Option<(&str, Optio
         });
     });
     (retry, again, out)
+}
+
+/// The chat header of room `scope` (None: `fallback` as title, no buttons), shared by the main window and a room's own window
+/// (`window`: its «⋮» has no «Open in new window»). Info and Search toggle the two flags, which the caller owns (the main
+/// window's are the session's, a window's its own); `buttons` false = title only.
+#[allow(clippy::too_many_arguments)]
+fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Session>, scope: Option<&matrix_domain::RoomScope>, fallback: &str, buttons: bool, window: bool, single: bool, (info, search): (&mut bool, &mut bool)) {
+    let room = s.as_deref().zip(scope).and_then(|(s, sc)| s.sidebar.rooms().iter().find(|r| r.scope == *sc).map(|r| (s, r)));
+    let title = room.map(|(_, r)| r.name.clone());
+    let badge = room.map(|(_, r)| (r.initials.clone(), r.color));
+    let pic = room.map(|(s, r)| avatar::lookup(&s.avatars, r.info.avatar.as_deref()));
+    let (status, status_short) = room.zip(scope).map_or((None, None), |((s, _), sc)| (s.header_status(sc), s.header_status_short(sc)));
+    let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: pic.as_ref(), title: title.as_deref().unwrap_or(fallback), status: status.as_deref(), status_short: status_short.as_deref() };
+    head(ui, &heading, t, |ui| {
+        ui.add_space(if single { 4. } else { 12. });
+        let (Some(s), Some(scope), true) = (s.as_deref_mut(), scope, buttons) else { return };
+        list::header_menu(ui, s, scope, window, t);
+        if icons::button(ui, icons::Icon::Info, *info, i18n::t("Info")).clicked() {
+            (*info, *search) = (!*info, false);
+        }
+        if icons::button(ui, icons::Icon::MagnifyingGlass, *search, i18n::t("Search in room")).clicked() {
+            (*search, *info) = (!*search, false);
+        }
+    });
 }
 
 /// What the header shows next to the buttons: avatar, title and the optional second line.

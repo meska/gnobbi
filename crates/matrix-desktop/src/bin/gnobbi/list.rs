@@ -459,7 +459,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                 if new_window_click(ui) && !room.info.pending() { *menu_pick = Some((slot, room.scope.clone(), crate::session::RoomAction::OpenWindow)); } else { *pick = Some((slot, room.scope.clone())); }
             }
             // Another account's room: no space entries (the space window belongs to the shown account), the rest works on its own session.
-            if !room.info.pending() && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, &owner.space_choices, &mut owner.space_pick, t) {
+            if !room.info.pending() && let Some(choice) = room_menu(row_popup(&resp, long, &room.scope), room, false, &owner.space_choices, &mut owner.space_pick, t) {
                 *menu_pick = Some((slot, room.scope.clone(), choice));
             }
         };
@@ -533,7 +533,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                     // No pointer in a headless run: the menu is pinned to the row instead.
                     if view == "room-menu" { menu = menu.open(true).at_position(rect.center()); }
                 }
-                if let Some(choice) = room_menu(menu, room, &session.space_choices, &mut session.space_pick, t) { action = Some((room.scope.clone(), choice)); }
+                if let Some(choice) = room_menu(menu, room, false, &session.space_choices, &mut session.space_pick, t) { action = Some((room.scope.clone(), choice)); }
             }
     };
     // Messages of every room under the matching chats: the list is short then (a term filters it), so no virtual rows.
@@ -615,7 +615,8 @@ fn new_window_click(ui: &egui::Ui) -> bool {
 }
 
 /// The room menu on `menu` (a context menu or a pinned one); what the user picked. Shared by the single list and the multi-account list.
-fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>, pick: &mut Option<(matrix_domain::RoomScope, Option<matrix_domain::RoomScope>)>, t: &DesignTokens) -> Option<crate::session::RoomAction> {
+/// `window`: the menu of a room's own window, which has no «Open in new window».
+fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, window: bool, choices: &Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>, pick: &mut Option<(matrix_domain::RoomScope, Option<matrix_domain::RoomScope>)>, t: &DesignTokens) -> Option<crate::session::RoomAction> {
     let mut action = None;
     // The area is kept inside the screen: the transparent margin leaves 8 pt to the edge, like the message menu.
     let frame = egui::Frame::popup(&menu.ctx().global_style()).outer_margin(8);
@@ -632,7 +633,7 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Op
             if pinned { (Icon::PushPinSlash, i18n::t("Unpin"), RoomAction::Tag("m.favourite")) } else { (Icon::PushPin, i18n::t("Pin to top"), RoomAction::Tag("m.favourite")) },
             if low { (Icon::ArrowUp, i18n::t("Remove from low priority"), RoomAction::Tag("m.lowpriority")) } else { (Icon::Archive, i18n::t("Mark as low priority"), RoomAction::Tag("m.lowpriority")) },
         ] {
-            if matches!(choice, RoomAction::OpenWindow) && crate::mobile::touch() { continue; }
+            if matches!(choice, RoomAction::OpenWindow) && (window || crate::mobile::touch()) { continue; }
             if menu_item(ui, icon, label, None, t).clicked() { action = Some(choice); ui.close(); }
         }
         if let Some((asked, Some(choices))) = &choices && asked == &room.scope {
@@ -655,19 +656,19 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, choices: &Op
 }
 
 /// «⋮» of the room header: the room menu of the list (right click, long press) for the open room, one body. Needs room for a 44 pt button.
-pub fn header_menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &DesignTokens) {
-    let Some(room) = session.sidebar.selected().filter(|r| !r.info.pending()) else { return };
-    let scope = room.scope.clone();
-    let (opened, choice) = header_button(ui, room, &session.space_choices, &mut session.space_pick, t);
+pub fn header_menu(ui: &mut egui::Ui, session: &mut crate::session::Session, scope: &matrix_domain::RoomScope, window: bool, t: &DesignTokens) {
+    let Some(room) = session.sidebar.rooms().iter().find(|r| r.scope == *scope).filter(|r| !r.info.pending()) else { return };
+    let scope = scope.clone();
+    let (opened, choice) = header_button(ui, room, window, &session.space_choices, &mut session.space_pick, t);
     // Opening asks which spaces take the room, as the list does.
     let action = choice.or(opened.then_some(crate::session::RoomAction::Spaces));
     if let Some(action) = action { session.room_action(scope, action); }
 }
 
 /// The «⋮» button and its menu: whether it was clicked, and what was picked.
-fn header_button(ui: &mut egui::Ui, room: &matrix_desktop::SidebarRoom, choices: &Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>, pick: &mut Option<(matrix_domain::RoomScope, Option<matrix_domain::RoomScope>)>, t: &DesignTokens) -> (bool, Option<crate::session::RoomAction>) {
+fn header_button(ui: &mut egui::Ui, room: &matrix_desktop::SidebarRoom, window: bool, choices: &Option<(matrix_domain::RoomScope, Option<matrix_engine::operations::SpaceChoices>)>, pick: &mut Option<(matrix_domain::RoomScope, Option<matrix_domain::RoomScope>)>, t: &DesignTokens) -> (bool, Option<crate::session::RoomAction>) {
     let resp = crate::icons::button(ui, Icon::DotsThreeVertical, false, i18n::t("More"));
-    (resp.clicked(), room_menu(egui::Popup::menu(&resp), room, choices, pick, t))
+    (resp.clicked(), room_menu(egui::Popup::menu(&resp), room, window, choices, pick, t))
 }
 
 /// The three notification modes as indented entries, the `current` one checked; the mode tapped. Used by the room menu.
@@ -758,11 +759,44 @@ mod tests {
             let input = eframe::egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), events, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let (_, resp) = ui.allocate_exact_size(egui::vec2(300., 52.), egui::Sense::click());
-                room_menu(egui::Popup::context_menu(&resp), &room, &None, &mut pick, &matrix_desktop::DARK);
+                room_menu(egui::Popup::context_menu(&resp), &room, false, &None, &mut pick, &matrix_desktop::DARK);
             });
             out.textures_delta.clear();
         }
         assert!(egui::Popup::is_any_open(&ctx));
+    }
+
+    /// The menu of a room's own window has no «Open in new window»; the list's and the main header's keep it.
+    #[test]
+    fn the_window_menu_has_no_open_in_new_window() {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        fn texts(shape: &egui::epaint::Shape, into: &mut String) {
+            match shape {
+                egui::epaint::Shape::Text(t) => into.push_str(t.galley.text()),
+                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| texts(s, into)),
+                _ => {}
+            }
+        }
+        fn has_open(window: bool) -> bool {
+            let room = matrix_desktop::SidebarRoom { scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:x") }, name: "a".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
+            let ctx = crate::icons::test_context();
+            let (mut pick, mut text) = (None, String::new());
+            let at = egui::pos2(50., 30.);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let (_, resp) = ui.allocate_exact_size(egui::vec2(300., 52.), egui::Sense::click());
+                    room_menu(egui::Popup::context_menu(&resp), &room, window, &None, &mut pick, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear();
+                text.clear();
+                out.shapes.iter().for_each(|c| texts(&c.shape, &mut text));
+            }
+            assert!(text.contains(&*matrix_desktop::i18n::t("Leave")), "the menu is open");
+            text.contains(&*matrix_desktop::i18n::t("Open in new window"))
+        }
+        assert!(has_open(false) && !has_open(true));
     }
 
     /// The «Leave» entry of the room menu, clicked, asks to leave (the modal's own start; `session.rs` tests what follows).
@@ -786,7 +820,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), events, ..Default::default() };
             let mut out = ctx.run_ui(input, |ui| {
                 let (_, resp) = ui.allocate_exact_size(egui::vec2(300., 52.), egui::Sense::click());
-                *action = action.take().or(room_menu(egui::Popup::context_menu(&resp), &room, &None, &mut pick, &matrix_desktop::DARK));
+                *action = action.take().or(room_menu(egui::Popup::context_menu(&resp), &room, false, &None, &mut pick, &matrix_desktop::DARK));
             });
             found.clear();
             out.shapes.iter().for_each(|c| texts(&c.shape, found));
@@ -821,7 +855,7 @@ mod tests {
                 swallowed |= swallow;
                 let long = pressed_here(ui, rect, press);
                 opened |= resp.clicked() && !swallow;
-                room_menu(row_popup(&resp, long, &room.scope), &room, &None, &mut pick, &matrix_desktop::DARK);
+                room_menu(row_popup(&resp, long, &room.scope), &room, false, &None, &mut pick, &matrix_desktop::DARK);
             });
             out.textures_delta.clear();
             open_after_each_frame.push(egui::Popup::is_any_open(&ctx));
@@ -866,7 +900,7 @@ mod tests {
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), crate::touch_list::pad::ROW_H), egui::Sense::click());
                 let long = pressed_here(ui, rect, press);
                 seen.tapped.set(seen.tapped.get() | (crate::touch_list::tapped(&resp) && !swallow));
-                room_menu(row_popup(&resp, long, &room.scope), &room, &None, &mut pick, &matrix_desktop::DARK);
+                room_menu(row_popup(&resp, long, &room.scope), &room, false, &None, &mut pick, &matrix_desktop::DARK);
             }
             seen.menu.set(egui::Popup::is_any_open(ui.ctx()));
         })
@@ -906,7 +940,7 @@ mod tests {
                 room.scope.room_id = RoomId::new(format!("!{i}:x"));
                 let (_, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), crate::touch_list::pad::ROW_H), egui::Sense::click());
                 seen.tapped.set(seen.tapped.get() | (crate::touch_list::tapped(&resp) && !swallow));
-                room_menu(row_popup(&resp, i == 0 && first.replace(false), &room.scope), &room, &None, &mut pick, &matrix_desktop::DARK);
+                room_menu(row_popup(&resp, i == 0 && first.replace(false), &room.scope), &room, false, &None, &mut pick, &matrix_desktop::DARK);
             }
             seen.menu.set(egui::Popup::is_any_open(ui.ctx()));
         });
@@ -964,7 +998,7 @@ mod tests {
                 let (press, swallow) = (crate::touch_menu::long_press(ui.ctx()), released_after_press(ui.ctx()));
                 let long = pressed_here(ui, r1, press);
                 if time > 0.7 { opened_second |= resp2.clicked() && !swallow; }
-                room_menu(row_popup(&resp1, long, &room.scope), &room, &None, &mut pick, &matrix_desktop::DARK);
+                room_menu(row_popup(&resp1, long, &room.scope), &room, false, &None, &mut pick, &matrix_desktop::DARK);
             });
             out.textures_delta.clear();
         }
@@ -982,7 +1016,7 @@ mod tests {
         let (mut pick, mut size) = (None, egui::Vec2::ZERO);
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 400.))), ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
-            header_button(ui, &room, &None, &mut pick, &matrix_desktop::DARK);
+            header_button(ui, &room, false, &None, &mut pick, &matrix_desktop::DARK);
             size = ui.min_rect().size();
         });
         out.textures_delta.clear();
