@@ -474,6 +474,84 @@ mod tests {
         assert!(zoom, "double click on the strip must zoom the window");
     }
 
+    /// One frame of `titlebar_strip` in viewport `vp` (maximized or not) with `events`: the viewport commands it sent, its height and the colours it painted.
+    fn strip_frame(ctx: &egui::Context, vp: egui::ViewportId, maximized: bool, fill: egui::Color32, events: Vec<egui::Event>) -> (Vec<egui::ViewportCommand>, f32, Vec<egui::Color32>) {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.));
+        let info = egui::ViewportInfo { maximized: Some(maximized), ..Default::default() };
+        let raw = egui::RawInput { viewport_id: vp, viewports: std::iter::once((vp, info)).collect(), screen_rect: Some(window), events, ..Default::default() };
+        let mut height = 0.;
+        let mut out = ctx.run_ui(raw, |ui| {
+            titlebar_strip(ui, fill);
+            height = ui.min_rect().height();
+        });
+        out.textures_delta.clear();
+        let cmds = out.viewport_output.get(&vp).map(|v| v.commands.clone()).unwrap_or_default();
+        let fills = out.shapes.iter().filter_map(|s| if let egui::epaint::Shape::Rect(r) = &s.shape { Some(r.fill) } else { None }).collect();
+        (cmds, height, fills)
+    }
+
+    fn primary(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn titlebar_strip_drag_starts_the_window_drag_and_a_single_click_does_not_zoom() {
+        let ctx = crate::icons::test_context();
+        let (from, to) = (egui::pos2(100., TITLEBAR / 2.), egui::pos2(160., TITLEBAR / 2.));
+        let mut all = Vec::new();
+        strip_frame(&ctx, egui::ViewportId::ROOT, false, egui::Color32::RED, vec![]);
+        for ev in [vec![egui::Event::PointerMoved(from), primary(from, true)], vec![egui::Event::PointerMoved(to)], vec![egui::Event::PointerMoved(to)], vec![primary(to, false)]] {
+            all.extend(strip_frame(&ctx, egui::ViewportId::ROOT, false, egui::Color32::RED, ev).0);
+        }
+        assert!(all.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)), "drag on the strip must start the window drag: {all:?}");
+        assert!(!all.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(_))), "a drag must not zoom: {all:?}");
+        // A plain single click does neither.
+        let ctx = crate::icons::test_context();
+        let at = egui::pos2(200., 10.);
+        strip_frame(&ctx, egui::ViewportId::ROOT, false, egui::Color32::RED, vec![]);
+        let mut all = Vec::new();
+        for ev in [vec![egui::Event::PointerMoved(at), primary(at, true)], vec![primary(at, false)], vec![]] {
+            all.extend(strip_frame(&ctx, egui::ViewportId::ROOT, false, egui::Color32::RED, ev).0);
+        }
+        assert!(!all.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(_) | egui::ViewportCommand::StartDrag)), "single click: {all:?}");
+    }
+
+    #[test]
+    fn titlebar_strip_double_click_on_a_zoomed_window_restores_it() {
+        let ctx = crate::icons::test_context();
+        let at = egui::pos2(200., TITLEBAR / 2.);
+        let mut all = Vec::new();
+        strip_frame(&ctx, egui::ViewportId::ROOT, true, egui::Color32::RED, vec![]);
+        for ev in [vec![egui::Event::PointerMoved(at), primary(at, true)], vec![primary(at, false)], vec![primary(at, true)], vec![primary(at, false)]] {
+            all.extend(strip_frame(&ctx, egui::ViewportId::ROOT, true, egui::Color32::RED, ev).0);
+        }
+        assert!(all.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(false))), "{all:?}");
+    }
+
+    #[test]
+    fn titlebar_strip_follows_the_theme_fill_and_each_window_gets_its_own_command() {
+        let ctx = crate::icons::test_context();
+        let (dark, light) = (egui::Color32::from_rgb(20, 22, 30), egui::Color32::from_rgb(240, 240, 245));
+        for fill in [dark, light, dark] {
+            let (_, h, fills) = strip_frame(&ctx, egui::ViewportId::ROOT, false, fill, vec![]);
+            assert_eq!(h, TITLEBAR);
+            assert!(fills.contains(&fill), "strip not painted {fill:?}: {fills:?}");
+        }
+        // Two open chat windows with the same panel id: the zoom of one must not leak into the other.
+        let (a, b) = (egui::ViewportId::from_hash_of("chat-a"), egui::ViewportId::from_hash_of("chat-b"));
+        let at = egui::pos2(200., TITLEBAR / 2.);
+        let (mut ca, mut cb) = (Vec::new(), Vec::new());
+        strip_frame(&ctx, a, false, dark, vec![]);
+        for ev in [vec![egui::Event::PointerMoved(at), primary(at, true)], vec![primary(at, false)], vec![primary(at, true)], vec![primary(at, false)]] {
+            ca.extend(strip_frame(&ctx, a, false, dark, ev).0);
+            let (c, h, _) = strip_frame(&ctx, b, false, dark, vec![]);
+            assert_eq!(h, TITLEBAR);
+            cb.extend(c);
+        }
+        assert!(ca.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true))), "{ca:?}");
+        assert!(!cb.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(_) | egui::ViewportCommand::StartDrag)), "{cb:?}");
+    }
+
     #[test]
     fn viewer_starts_below_the_macos_titlebar() {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 800.));
