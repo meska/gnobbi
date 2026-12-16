@@ -153,6 +153,10 @@ impl Default for Form {
 }
 
 impl Form {
+    #[cfg(test)]
+    pub fn filled(question: &str, answers: [&str; 2]) -> Self {
+        Self { question: question.into(), answers: answers.map(String::from).to_vec(), ..Default::default() }
+    }
     fn add_option(&mut self) {
         if self.answers.len() < PollDraft::MAX_ANSWERS { self.answers.push(String::new()); }
     }

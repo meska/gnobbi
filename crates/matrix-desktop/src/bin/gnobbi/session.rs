@@ -3818,17 +3818,18 @@ impl Session {
             return;
         }
         match matrix_desktop::voice_attachment(&samples, rate, self.upload_limit.unwrap_or(50 << 20)) {
-            Some(note) => {
-                let target = self.record_target.clone();
-                // A thread or window closed meanwhile: the note has nowhere to go and is dropped.
-                self.set_voice(&target, note.filename, note.data, note.voice);
-                match target {
-                    Target::Thread => self.send_thread(String::new()),
-                    Target::Room => self.send(String::new()),
-                    Target::Window(scope) => if let Some(voice) = self.slot(&Target::Window(scope.clone())).and_then(Option::take) { self.send_to(scope, String::new(), Some(voice), Vec::new()) },
-                }
-            }
+            Some(note) => { let target = self.record_target.clone(); self.send_voice(target, note); }
             None => self.notice = Some(i18n::t("No audio recorded").to_owned()),
+        }
+    }
+
+    /// The finished note goes out from the composer that recorded it. A thread or window closed meanwhile: it has nowhere to go and is dropped.
+    fn send_voice(&mut self, target: Target, note: matrix_engine::sending::Attachment) {
+        self.set_voice(&target, note.filename, note.data, note.voice);
+        match target {
+            Target::Thread => self.send_thread(String::new()),
+            Target::Room => self.send(String::new()),
+            Target::Window(scope) => if let Some(voice) = self.slot(&Target::Window(scope.clone())).and_then(Option::take) { self.send_to(scope, String::new(), Some(voice), Vec::new()) },
         }
     }
 
@@ -4493,6 +4494,11 @@ mod leave_tests {
 
     /// One frame of the open windows: every text drawn, with its centre.
     fn window_frame(ctx: &egui::Context, s: &mut Session, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        window_frame_at(ctx, s, egui::RawInput { events, ..Default::default() })
+    }
+
+    /// Same, with the rest of the input (time, dropped files) set by the caller.
+    fn window_frame_at(ctx: &egui::Context, s: &mut Session, mut input: egui::RawInput) -> Vec<(String, egui::Pos2)> {
         fn texts(shape: &egui::epaint::Shape, into: &mut Vec<(String, egui::Pos2)>) {
             match shape {
                 egui::epaint::Shape::Text(t) => into.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
@@ -4500,12 +4506,151 @@ mod leave_tests {
                 _ => {}
             }
         }
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), events, ..Default::default() };
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)));
         let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), crate::wallpaper::Variant::None, &matrix_desktop::DARK); });
         out.textures_delta.clear();
         let mut found = Vec::new();
         out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
         found
+    }
+
+    fn text_at(shown: &[(String, egui::Pos2)], text: &str) -> egui::Pos2 {
+        shown.iter().find(|(t, _)| t == text).map(|(_, p)| *p).unwrap_or_else(|| panic!("{text:?} not drawn: {shown:?}"))
+    }
+
+    fn click_at(ctx: &egui::Context, s: &mut Session, p: egui::Pos2) -> Vec<(String, egui::Pos2)> {
+        let b = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        window_frame(ctx, s, vec![egui::Event::PointerMoved(p)]);
+        window_frame(ctx, s, vec![b(true)]);
+        window_frame(ctx, s, vec![b(false)]);
+        window_frame(ctx, s, vec![])
+    }
+
+    /// A session whose main composer is on «Other» and that has a window on «Bots», with a send queue to read.
+    fn window_on_bots() -> (Session, egui::Context, matrix_engine::Receiver<matrix_engine::sending::SendRequest>) {
+        use std::num::NonZeroUsize;
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        s.open_window(bots());
+        let (tx, rx) = matrix_engine::bounded_writes::<matrix_engine::sending::SendRequest>(NonZeroUsize::new(4).unwrap(), |_| true);
+        let (_tx_events, rx_events) = matrix_engine::bounded::<matrix_engine::sending::SendEvent>(NonZeroUsize::new(4).unwrap());
+        s.send = Some((tx, rx_events));
+        window_frame(&ctx, &mut s, vec![]);
+        (s, ctx, rx)
+    }
+
+    fn window_files(s: &Session) -> Option<usize> { s.windows.iter().next().unwrap().1.attachment.as_ref().map(|p| p.items.len()) }
+
+    // The window's composer routes through the real frame: a file dropped on it or picked in its menu joins ITS preview.
+    #[test]
+    fn a_file_dropped_on_a_window_joins_its_preview_not_the_main_one() {
+        let (mut s, ctx, _rx) = window_on_bots();
+        let path = std::env::temp_dir().join(format!("gnobbi-drop-{}.txt", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        #[derive(Debug)]
+        struct Dropped(std::path::PathBuf);
+        impl egui::DroppedFile for Dropped {
+            fn path(&self) -> &std::path::Path { &self.0 }
+            fn bytes(&self) -> Result<Vec<u8>, String> { std::fs::read(&self.0).map_err(|e| e.to_string()) }
+        }
+        window_frame_at(&ctx, &mut s, egui::RawInput { dropped_files: vec![std::sync::Arc::new(Dropped(path.clone()))], ..Default::default() });
+        for _ in 0..200 { if s.take_files() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); }
+        let _ = std::fs::remove_file(path);
+        assert_eq!((window_files(&s), s.attachment.is_none()), (Some(1), true));
+    }
+
+    // A pasted picture, the preview's X and the microphone go through the deferred loop: all for the window.
+    #[test]
+    fn a_picture_pasted_in_a_window_joins_its_preview_and_its_x_clears_only_it() {
+        let (mut s, ctx, _rx) = window_on_bots();
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        click_at(&ctx, &mut s, text_at(&shown, i18n::t("Write a message")));
+        let image = std::sync::Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::RED));
+        window_frame(&ctx, &mut s, vec![egui::Event::PasteImage(image)]);
+        assert_eq!((window_files(&s), s.attachment.is_none()), (Some(1), true));
+        s.attachment = Some(crate::attach::Pending::single("main".into(), vec![1], None));
+        s.attach_acts(&crate::attach::Acts { clear: true, ..Default::default() }, Target::Window(bots()));
+        assert_eq!((window_files(&s), s.attachment.is_some()), (None, true));
+    }
+
+    #[test]
+    fn a_poll_sent_from_the_window_dialog_goes_to_the_window_room() {
+        let (mut s, ctx, mut rx) = window_on_bots();
+        s.windows.iter_mut().next().unwrap().1.poll_open = true;
+        s.windows.iter_mut().next().unwrap().1.poll_form = crate::poll::Form::filled("Q", ["a", "b"]);
+        let shown = (0..4).map(|_| window_frame(&ctx, &mut s, vec![])).last().unwrap();
+        click_at(&ctx, &mut s, text_at(&shown, i18n::t("Send")));
+        let poll = rx.try_recv().expect("the poll is sent");
+        assert_eq!((poll.scope, poll.poll.is_some()), (bots(), true));
+    }
+
+    #[test]
+    fn a_sticker_chosen_while_the_window_draws_goes_to_the_window_room() {
+        let (mut s, ctx, _rx) = window_on_bots();
+        s.stickers.chosen = Some(matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: None, width: None, height: None, size: None });
+        window_frame(&ctx, &mut s, vec![]);
+        assert!(s.stickers.chosen.is_none());
+        let sent: Vec<_> = s.op_queue.iter().filter_map(|c| if let OperationCommand::SendSticker { scope, .. } = c { Some(scope.clone()) } else { None }).collect();
+        assert_eq!(sent, [bots()]);
+    }
+
+    // The note a window recorded goes to the window's room, whatever the main composer shows (no microphone needed).
+    #[test]
+    fn a_voice_note_recorded_for_a_window_is_sent_to_the_window_room() {
+        let (mut s, _ctx, mut rx) = window_on_bots();
+        let note = matrix_desktop::voice_attachment(&[1000; 800], 8000, 1 << 20).expect("note");
+        s.send_voice(Target::Window(bots()), note);
+        let sent = rx.try_recv().expect("the note is sent");
+        assert_eq!((sent.scope, sent.attachment.is_some()), (bots(), true));
+        assert!(rx.try_recv().is_err() && s.attachment.is_none());
+    }
+
+    fn at(t: f64, events: Vec<egui::Event>) -> egui::RawInput { egui::RawInput { time: Some(t), events, ..Default::default() } }
+
+    fn ctrl_z() -> egui::Event {
+        egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() } }
+    }
+
+    /// Clicks the window's message field (at `t`) and returns the position it was found at.
+    fn click_field(ctx: &egui::Context, s: &mut Session, t: f64) {
+        window_frame_at(ctx, s, at(t, vec![]));
+        let field = text_at(&window_frame_at(ctx, s, at(t + 0.1, vec![])), i18n::t("Write a message"));
+        let e = |pressed| egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for (dt, events) in [(0.2, vec![egui::Event::PointerMoved(field)]), (0.3, vec![e(true)]), (0.4, vec![e(false)])] { window_frame_at(ctx, s, at(t + dt, events)); }
+    }
+
+    fn window_draft(s: &Session) -> &str { &s.windows.iter().next().unwrap().1.draft }
+
+    /// «hello world» typed in the window's field in two steps, seconds apart (two undo states).
+    fn type_hello_world(ctx: &egui::Context, s: &mut Session) {
+        click_field(ctx, s, 1.);
+        for (i, word) in ["hello ", "world"].iter().enumerate() { window_frame_at(ctx, s, at(3. + 3. * i as f64, vec![egui::Event::Text((*word).into())])); }
+        window_frame_at(ctx, s, at(10., vec![]));
+        assert_eq!(window_draft(s), "hello world");
+    }
+
+    // Two windows draw the composer with the same widget id and the text editor keeps its undo history by id:
+    // Ctrl+Z in B must not bring back what was typed in A. A and B are two sessions on one context (the test
+    // context cannot open real viewports, so two windows would share one focus).
+    #[test]
+    fn ctrl_z_in_a_window_does_not_bring_back_the_text_of_another_window() {
+        // Control, on its own context: the same keys do undo in the window that typed, so the probe below can see it.
+        let (ctx, mut a) = (crate::icons::test_context(), session());
+        a.open_window(bots());
+        type_hello_world(&ctx, &mut a);
+        window_frame_at(&ctx, &mut a, at(15., vec![ctrl_z()]));
+        window_frame_at(&ctx, &mut a, at(16., vec![]));
+        assert_eq!(window_draft(&a), "hello ", "Ctrl+Z undoes nothing: the probe would prove nothing");
+        // Probe: A types, then B (another room) is focused and gets Ctrl+Z.
+        let (ctx, mut a, mut b) = (crate::icons::test_context(), session(), session());
+        a.open_window(bots());
+        b.open_window(other());
+        type_hello_world(&ctx, &mut a);
+        click_field(&ctx, &mut b, 20.);
+        window_frame_at(&ctx, &mut b, at(21., vec![ctrl_z()]));
+        window_frame_at(&ctx, &mut b, at(22., vec![]));
+        assert_eq!(window_draft(&b), "", "B got A's text back");
     }
 
     #[test]

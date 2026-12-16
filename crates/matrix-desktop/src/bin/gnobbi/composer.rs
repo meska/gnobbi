@@ -28,7 +28,8 @@ pub enum Mode {
 /// Returns the text to send when Enter was pressed on a non-empty draft; `cancel` is set by the X of the mode bar.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
-/// Scope of the composer in a secondary chat window: only the suffix of its widget ids and state; it is the room bar in everything else
+/// Scope of the composer in a secondary chat window: `WINDOW` followed by the window's room, so two windows never share a widget id
+/// (the text field's undo history is kept by id); only the suffix of its widget ids and state; it is the room bar in everything else
 /// (its files, voice notes, stickers and polls go to the window's room). Location is not offered: it is sent to the open room only.
 pub const WINDOW: &str = "-window";
 
@@ -47,7 +48,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     let shift_enter = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
     let nid = |base: &str| egui::Id::new(format!("{base}{scope}"));
     let thread = scope == THREAD;
-    let window = scope == WINDOW;
+    let window = scope.starts_with(WINDOW);
     // Two composers on screen: Enter belongs to the focused one; the room one also keeps it when nothing is focused.
     let focus = ui.memory(|m| m.focused());
     let mine = focus == Some(nid("composer-text")) || (scope.is_empty() && focus != Some(egui::Id::new(format!("composer-text{THREAD}"))));
