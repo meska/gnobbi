@@ -1293,6 +1293,29 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn share_on_an_openable_file_starts_the_share_and_not_the_open() {
+        use matrix_engine::history::MediaKind;
+        let dir = std::env::temp_dir().join(format!("gnobbi-share-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        for (name, expected) in [("a.pdf", Some(true)), ("a.exe", None)] {
+            let mut e = crate::timeline::test_media("$m", MediaKind::File, "File", Some(1024));
+            e.attachment_name = Some(name.into());
+            let id = e.id.clone();
+            s.draft_scope = Some(id.scope.clone());
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            assert!(s.ops.select(id));
+            apply(&ctx, &mut s, Action::Share);
+            assert_eq!(s.file_request(), expected, "{name}");
+            s.close_menu();
+            s.cancel_transfer();
+        }
+    }
+
+    #[test]
     fn entries_by_kind_of_message() {
         use Action::*;
         let own = MessagePermissions { reply: true, edit: true, redact: true, react: true, forward: false };

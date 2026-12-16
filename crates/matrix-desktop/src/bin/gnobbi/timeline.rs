@@ -257,6 +257,25 @@ mod tests {
     }
 
     #[test]
+    fn the_export_icon_of_a_file_row_raises_the_share_and_not_the_open() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let mut e = super::test_media("$pdf:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(1024));
+        e.attachment_name = Some("relazione.pdf".into());
+        let history = matrix_desktop::DemoHistory::seeded(e.id.scope.clone(), e);
+        let (mut heights, pictures, avatars, readers) = (super::Heights::default(), Default::default(), Default::default(), Default::default());
+        let mut acts = super::Acts::default();
+        let tapped = crate::media_cards::probe::tap_export(egui::vec2(500., 600.), |ui| {
+            let mut a = super::Acts::default();
+            super::show(ui, 0, history.events(), &history, &mut heights, &pictures, &avatars, &mut a, 2, &readers, &matrix_desktop::LIGHT, None, None);
+            (acts.share_file, acts.open_file) = (a.share_file.or(acts.share_file.take()), a.open_file.or(acts.open_file.take()));
+        });
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(tapped, "the Export icon is painted");
+        assert_eq!(acts.share_file, Some((matrix_domain::EventId::new("$pdf:fixture.invalid"), "relazione.pdf".into())));
+        assert!(acts.open_file.is_none());
+    }
+
+    #[test]
     fn the_download_button_shows_only_where_the_settings_hold_the_file_back() {
         use super::AutoView;
         use matrix_desktop::auto_download::{Kind, Limit, Network};

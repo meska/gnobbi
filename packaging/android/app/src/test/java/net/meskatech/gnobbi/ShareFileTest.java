@@ -10,6 +10,7 @@ import android.provider.OpenableColumns;
 import androidx.test.core.app.ApplicationProvider;
 import java.io.File;
 import java.nio.file.Files;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -20,6 +21,13 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 35)
 public class ShareFileTest {
     private final Context ctx = ApplicationProvider.getApplicationContext();
+
+    /** FileProvider caches its roots per authority for the whole JVM; every test has its own files dir. */
+    @Before public void forgetProviderRoots() throws Exception {
+        java.lang.reflect.Field cache = androidx.core.content.FileProvider.class.getDeclaredField("sCache");
+        cache.setAccessible(true);
+        ((java.util.HashMap<?, ?>) cache.get(null)).clear();
+    }
 
     private File file(String folder) throws Exception {
         File dir = new File(ctx.getFilesDir(), ".local/share/gnobbi/acct/" + folder);

@@ -353,4 +353,22 @@ mod tests {
         assert_eq!(items.iter().map(|i| (i.id.as_str(), i.video)).collect::<Vec<_>>(), [("$new", false), ("$clip", true), ("$old", false)]);
         assert_eq!(items[0].name, i18n::t("image"));
     }
+
+    #[test]
+    fn the_export_icon_of_a_file_in_the_panel_reports_the_share() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let mut st = State::new(scope(), SharedTab::Files);
+        let mut file = picture("$f", SharedKind::File);
+        (file.name, file.size) = ("relazione.pdf".into(), Some(1 << 20));
+        st.set(SharedState { items: vec![file], more: MoreHits::None });
+        let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
+        let tapped = crate::media_cards::probe::tap_export(egui::vec2(360., 700.), |ui| {
+            let o = show(ui, &mut st, &pictures, None, &Default::default(), 3, &matrix_desktop::LIGHT);
+            (out.share, out.open) = (o.share.or(out.share.take()), o.open.or(out.open.take()));
+        });
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(tapped, "the Export icon is painted");
+        assert_eq!(out.share, Some((EventId::new("$f"), "relazione.pdf".into())));
+        assert!(out.open.is_none());
+    }
 }

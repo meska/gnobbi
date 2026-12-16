@@ -3728,6 +3728,10 @@ impl Session {
     /// Downloads the file of `event` and offers it to the system share sheet.
     pub fn share_file(&mut self, event: EventId, name: String) { self.fetch_file(event, name, true); }
 
+    /// Test hook: a file download is under way, and whether it ends in the share sheet (`Some(true)`) or in the viewer.
+    #[cfg(test)]
+    pub fn file_request(&self) -> Option<bool> { self.opening_file.as_ref().map(|_| self.opening_share) }
+
     fn fetch_file(&mut self, event: EventId, name: String, share: bool) {
         let Some(scope) = self.draft_scope.clone() else { return };
         self.opening_share = share;

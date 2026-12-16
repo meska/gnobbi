@@ -607,6 +607,31 @@ pub mod probe {
         }
         (buttons, shown)
     }
+
+    /// Settles `draw` (called once per frame), then taps the painted Export glyph (the touch card's share icon); false when none is painted.
+    pub fn tap_export(size: Vec2, mut draw: impl FnMut(&mut egui::Ui)) -> bool {
+        let ctx = crate::icons::test_context();
+        let export = crate::icons::Icon::Export.ch().to_string();
+        let mut at = None;
+        for step in 0..14 {
+            let events = match (step, at) {
+                (10, Some(pos)) => vec![egui::Event::PointerMoved(pos)],
+                (11, Some(pos)) => vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+                (12, Some(pos)) => vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+                _ => vec![],
+            };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)), time: Some(step as f64 * 0.05), events, ..Default::default() };
+            let mut frame = ctx.run_ui(raw, |ui| draw(ui));
+            frame.textures_delta.clear();
+            if step == 9 {
+                at = frame.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == export => Some(t.pos + t.galley.size() / 2.),
+                    _ => None,
+                });
+            }
+        }
+        at.is_some()
+    }
 }
 
 #[cfg(test)]

@@ -601,18 +601,15 @@ mod preview_ios {
 
     /// QuickLook preview of `path` over the app; false when UIKit has nothing to show it with (then nothing is shared instead).
     pub fn show(path: &std::path::Path, who: &'static str) -> bool {
-        let Some(mtm) = MainThreadMarker::new() else { return false };
-        let fail = || { super::clear_share(&super::share_root(), path); false };
+        super::sheets().open(who, std::time::Instant::now());
+        let fail = || { super::sheets().finish(who, Some(false)); super::clear_share(&super::share_root(), path); false };
+        let Some(mtm) = MainThreadMarker::new() else { return fail() };
         if top_controller(mtm).is_none() { return fail(); }
         let url = objc2_foundation::NSURL::fileURLWithPath(&objc2_foundation::NSString::from_str(&path.to_string_lossy()));
         let delegate: Retained<Delegate> = unsafe { msg_send![super(Delegate::alloc(mtm).set_ivars(Ivars { path: path.to_owned(), who })), init] };
         let controller = UIDocumentInteractionController::interactionControllerWithURL(&url, mtm);
         controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        super::sheets().open(who, std::time::Instant::now());
-        if !controller.presentPreviewAnimated(true) {
-            super::sheets().finish(who, Some(false));
-            return fail();
-        }
+        if !controller.presentPreviewAnimated(true) { return fail(); }
         super::sheets().presented(who);
         LIVE.with(|l| *l.borrow_mut() = Some((controller, delegate)));
         true

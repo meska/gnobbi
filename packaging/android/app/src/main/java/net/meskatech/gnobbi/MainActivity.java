@@ -385,8 +385,9 @@ public class MainActivity extends NativeActivity {
     }
 
     private static String mimeOf(String name) {
-        String ext = MimeTypeMap.getFileExtensionFromUrl(name);
-        return ext == null ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.ROOT));
+        // Not getFileExtensionFromUrl: it gives "" for names with spaces, accents, '+' or brackets.
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
     /** Called by the engine over JNI: a tap on a document opens it in the app the system picks for its type; false when none does. */
