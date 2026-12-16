@@ -52,6 +52,8 @@ pub struct LiveMedia {
     fetch_command: Option<MediaCommand>,
     /// Events whose original is in memory (until the engine drops it for room: then Open and Save fetch it again).
     fetched: HashSet<EventId>,
+    /// Videos with no server thumbnail: their first frame is asked again once the file is in memory.
+    awaiting_file: HashSet<EventId>,
     /// Fetches that failed or were cancelled by the user: never started again by themselves.
     stopped: HashSet<EventId>,
     /// A fetch the user asked for failed (not cancelled): the app says so once.
@@ -389,7 +391,10 @@ impl LiveMedia {
                 let manual = self.fetching.take().is_some_and(|(_, manual)| manual);
                 if self.transfer.as_ref().map(|t| &t.0) == Some(&event) { self.transfer = None; }
                 match result {
-                    Ok(()) => { self.fetched.insert(event); }
+                    Ok(()) => {
+                        if self.awaiting_file.remove(&event) { self.settled.remove(&event); }
+                        self.fetched.insert(event);
+                    }
                     Err(e) => {
                         self.fetch_failed |= manual && !matches!(e, MediaError::Cancelled);
                         self.stopped.insert(event);
@@ -435,6 +440,9 @@ impl LiveMedia {
                 return true;
             }
             _ => {}
+        }
+        if self.videos.contains(&event) && matches!(result, Err(MediaError::UnsupportedType)) {
+            self.awaiting_file.insert(event.clone());
         }
         self.settled.insert(event);
         match result {
@@ -523,6 +531,29 @@ mod tests {
             assert!(media.retry_in().is_none());
             assert_eq!(answer(&mut media, &ids, Ok(())), None, "{error:?}: settled");
         }
+    }
+
+    #[test]
+    fn a_video_with_no_server_thumbnail_asks_for_its_first_frame_once_the_file_is_fetched() {
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let ids = [EventId::new("$clip")];
+        let mut media = LiveMedia::default();
+        media.mark_videos(ids.clone());
+        let mut ask = |media: &mut LiveMedia, result: Result<(), MediaError>| {
+            if !media.next_inline(scope.clone(), ids.clone()) { return false; }
+            let Some(MediaCommand::VideoThumbnail { tag, event }) = media.command.take() else { panic!("a video asks for its thumbnail") };
+            let preview = Preview { width: 1, height: 1, rgba: vec![0; 4], anim: None };
+            let result = result.map(|()| matrix_engine::media::DownloadedPng { variant: matrix_engine::media::MediaVariant::Thumbnail, bytes: Vec::new(), preview });
+            assert!(media.apply(MediaEvent::Downloaded { tag, event, result }));
+            true
+        };
+        assert!(ask(&mut media, Err(MediaError::UnsupportedType)), "no thumbnail and no file yet");
+        assert!(!ask(&mut media, Ok(())), "settled until the file is there");
+        let (tag, _) = started(&mut media, "$clip", false).unwrap();
+        assert!(media.apply(MediaEvent::Prefetched { tag, event: ids[0].clone(), result: Ok(()) }));
+        assert!(ask(&mut media, Ok(())), "the file is in memory: the first frame is asked");
+        assert!(media.take_preview().is_some());
+        assert!(!ask(&mut media, Ok(())), "and then it is settled");
     }
 
     #[test]

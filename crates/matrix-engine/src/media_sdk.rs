@@ -221,6 +221,27 @@ pub(crate) async fn download_video_thumbnail(
     .await
 }
 
+/// What a video's bubble shows: the server's thumbnail, else the first frame of the file the app already holds in
+/// memory (`frame` returns it as PNG; the system decodes the video), else nothing and the tile stays. Never the MP4 as a picture.
+pub(crate) async fn video_poster(
+    server: Option<DownloadedPng>,
+    file: Option<Vec<u8>>,
+    frame: fn(&[u8]) -> Option<Vec<u8>>,
+    tag: &RequestTag,
+) -> Result<DownloadedPng, MediaError> {
+    if let Some(server) = server {
+        return Ok(server);
+    }
+    let file = file.ok_or(MediaError::UnsupportedType)?;
+    let bytes = tokio::task::spawn_blocking(move || frame(&file))
+        .await
+        .ok()
+        .flatten()
+        .ok_or(MediaError::UnsupportedType)?;
+    let preview = decode_png(bytes.clone(), "image/png", tag).await?;
+    Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail })
+}
+
 /// Mime and source of an `m.image` message or an `m.sticker` (spec v1.19: plain `url`; an
 /// encrypted `file` is only what the SDK reads back from other clients).
 fn image_source<T>(

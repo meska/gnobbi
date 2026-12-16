@@ -191,6 +191,35 @@ fn disposable_video_thumbnail_decodes_and_lands_in_sealed_store() {
 }
 
 #[test]
+fn a_video_poster_is_the_server_thumbnail_then_the_first_frame_and_never_the_mp4() {
+    runtime().block_on(async {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use crate::media_sdk::video_poster;
+        let mut requests = crate::ViewRequests::new();
+        let tag = requests.start(matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new("!video:test") }).unwrap();
+        let mp4 = b"\0\0\0\x18ftypmp42 not a picture".to_vec();
+        static ASKED: AtomicUsize = AtomicUsize::new(0); // the frame reader runs on a blocking thread
+        fn frame(file: &[u8]) -> Option<Vec<u8>> {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            file.starts_with(b"\0\0\0\x18ftyp").then(|| MEDIA_PNG.to_vec())
+        }
+        fn none(_: &[u8]) -> Option<Vec<u8>> { ASKED.fetch_add(1, Ordering::SeqCst); None }
+        // The server's thumbnail wins and nobody looks at the file.
+        let server = crate::media::DownloadedPng { variant: crate::media::MediaVariant::Thumbnail, bytes: vec![7], preview: crate::media_sdk::decode_png(MEDIA_PNG.to_vec(), "image/png", &tag).await.unwrap() };
+        let got = video_poster(Some(server), Some(mp4.clone()), frame, &tag).await.unwrap();
+        assert_eq!((got.bytes, ASKED.load(Ordering::SeqCst)), (vec![7], 0));
+        // No thumbnail: the first frame of the file the app already holds.
+        let got = video_poster(None, Some(mp4.clone()), frame, &tag).await.unwrap();
+        assert_eq!((got.preview.width, got.preview.height, got.bytes), (2, 2, MEDIA_PNG.to_vec()));
+        assert_eq!(got.preview.rgba, image::load_from_memory(MEDIA_PNG).unwrap().into_rgba8().into_raw());
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        // No file yet, or a file the system cannot decode: no picture (the tile stays), the MP4 is never decoded as an image.
+        assert!(matches!(video_poster(None, None, frame, &tag).await, Err(crate::media::MediaError::UnsupportedType)));
+        assert!(matches!(video_poster(None, Some(mp4), none, &tag).await, Err(crate::media::MediaError::UnsupportedType)));
+    });
+}
+
+#[test]
 fn media_preview_rejects_unsupported_types_before_decode() {
     runtime().block_on(async {
         let mut requests = crate::ViewRequests::new();

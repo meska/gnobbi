@@ -394,15 +394,16 @@ impl RoomListWorker {
                                         continue;
                                     }
                                     let read = async {
-                                        // No thumbnail is not an error for the video, but there is no picture to draw.
-                                        crate::media_sdk::download_video_thumbnail(
+                                        // No server thumbnail: the first frame of the file once the app holds it; until then no picture to draw.
+                                        let server = crate::media_sdk::download_video_thumbnail(
                                             &media_client,
                                             account,
                                             &tag,
                                             &event,
                                         )
-                                        .await?
-                                        .ok_or(crate::media::MediaError::UnsupportedType)
+                                        .await?;
+                                        let file = server.is_none().then(|| crate::media::auto_get(tag.scope(), &event)).flatten();
+                                        crate::media_sdk::video_poster(server, file, crate::video_frame::first_frame, &tag).await
                                     };
                                     let Some(result) = until_stopped(&media_stop, read).await
                                     else {

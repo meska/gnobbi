@@ -293,6 +293,8 @@ pub mod vault;
 pub mod wincred;
 #[cfg(feature = "sdk")]
 pub mod video_file;
+#[cfg(feature = "sdk")]
+mod video_frame;
 pub mod wake;
 pub use generation::{GenerationExhausted, RequestTag, ViewRequests};
 mod channel;
