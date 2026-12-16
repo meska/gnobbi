@@ -422,3 +422,71 @@ fn global_search_cold_plain_room() {
     });
     assert!(failed.is_empty(), "failed scenarios: {failed:?}");
 }
+
+/// Cold client, TWO plain rooms: global search per term (mxc, mxc://, plain word, a term with no match) against the room search.
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn global_search_cold_two_rooms() {
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("FIXTURE_AUTH_CONFIG").unwrap()).unwrap()).unwrap();
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let (store_a, store_b) = (home.join("stores/alice-two"), home.join("stores/bob-two"));
+    let mut failed = Vec::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let a = build(&config, &store_a, None).await;
+        let b = build(&config, &store_b, None).await;
+        login(&a, &config, "alice").await;
+        login(&b, &config, "bob").await;
+        let sb = SyncService::builder(b.clone()).build().await.unwrap();
+        sb.start().await;
+        let mut rooms = Vec::new();
+        let mut want_mxc = std::collections::HashSet::new();
+        let mut want_word = std::collections::HashSet::new();
+        for (i, name) in ["uno", "due"].iter().enumerate() {
+            let id = b.create_room(room_request(false, None)).await.unwrap().room_id().to_owned();
+            let room = until("room", 60, async || b.get_room(&id)).await.expect("room");
+            want_mxc.insert(send(&room, &format!("foto mxc://example.org/{name}")).await.to_string());
+            want_mxc.insert(send(&room, "la parola mxc").await.to_string());
+            want_word.insert(send(&room, &format!("ciao pianeta {name}")).await.to_string());
+            send(&room, &format!("altro {i}")).await;
+            room.invite_user_by_id(a.user_id().unwrap()).await.unwrap();
+            rooms.push(id);
+        }
+        let sa = SyncService::builder(a.clone()).build().await.unwrap();
+        sa.start().await;
+        for id in &rooms {
+            until("invited", 60, async || a.get_room(id)).await.expect("invite");
+            a.join_room_by_id(id).await.unwrap();
+            until("joined", 60, async || a.get_room(id).filter(|r| r.state() == matrix_engine::sdk::RoomState::Joined)).await.expect("joined");
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let set = |s: &MessageSearchState| ids(s).into_iter().collect::<std::collections::HashSet<_>>();
+        let room_set = |s: &MessageSearchState| hits(s).iter().map(|h| h.room_id.clone()).collect::<std::collections::HashSet<_>>();
+        for (term, want) in [("mxc", &want_mxc), ("mxc://", &want_mxc), ("pianeta", &want_word)] {
+            let need = if term == "mxc://" { 2 } else { want.len() };
+            let g = global_until(&a, term, |s| ids(s).len() >= need).await;
+            let n = ids(&g).len();
+            let ok = if term == "mxc://" { n >= 2 && set(&g).is_subset(&want_mxc) } else { set(&g) == *want };
+            println!("QA global {term:?}: {} hits in {} rooms state={}", n, room_set(&g).len(), state_name(&g));
+            report(&mut failed, &format!("two.global-{term}"), ok && room_set(&g).len() == 2, format!("n={n} want={}", want.len()));
+            let mut per_room = std::collections::HashSet::new();
+            for id in &rooms {
+                let mut s = MessageSearch::for_room(a.clone(), id.clone());
+                let mut rx = s.subscribe();
+                s.set_query(term);
+                tokio::time::sleep(DEBOUNCE).await;
+                let r = tokio::time::timeout(Duration::from_secs(60), async { loop { let st = rx.borrow_and_update().clone(); if !matches!(st, MessageSearchState::Searching { .. }) { return st; } rx.changed().await.unwrap(); } }).await.expect("room search settled");
+                println!("QA room {id} {term:?}: {} hits state={}", ids(&r).len(), state_name(&r));
+                per_room.extend(ids(&r));
+            }
+            if term != "mxc://" {
+                report(&mut failed, &format!("two.room-sum-equals-global-{term}"), per_room == set(&g), format!("rooms={} global={}", per_room.len(), n));
+            }
+        }
+        let none = global_until(&a, "zzqxnessuno", |s| matches!(s, MessageSearchState::NoResults { .. })).await;
+        println!("QA global no-match: state={}", state_name(&none));
+        report(&mut failed, "two.no-match-is-NoResults", matches!(none, MessageSearchState::NoResults { .. }), state_name(&none).into());
+        let _ = (sa.stop().await, sb.stop().await);
+    });
+    assert!(failed.is_empty(), "failed scenarios: {failed:?}");
+}
