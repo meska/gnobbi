@@ -22,6 +22,15 @@ struct Env {
 
 fn env() -> Option<Env> {
     let cfg: Value = serde_json::from_slice(&std::fs::read(std::env::var("EMAIL_FLOWS").ok()?).unwrap()).unwrap();
+    if cfg["smtp"] == false { return None; } // the server has no mail: only `f_` runs, through `env_any`
+    env_of(cfg)
+}
+
+fn env_any() -> Option<Env> {
+    env_of(serde_json::from_slice(&std::fs::read(std::env::var("EMAIL_FLOWS").ok()?).unwrap()).unwrap())
+}
+
+fn env_of(cfg: Value) -> Option<Env> {
     let ca = reqwest::Certificate::from_pem(&std::fs::read(cfg["ca"].as_str().unwrap()).unwrap()).unwrap();
     let http = reqwest::Client::builder().add_root_certificate(ca).timeout(Duration::from_secs(20)).build().unwrap();
     let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("gnobbi-test-emailflows-{}", std::process::id()));
@@ -169,7 +178,8 @@ async fn a_add_email_and_open_link() {
 async fn reset_flow(e: &Env, who: &str, addr: &str, premature: bool) -> Vec<String> {
     let (_old_session, _flow) = e.bind(who, addr).await;
     assert_eq!(e.raw(who, "/_matrix/client/v3/account/whoami").await.0, 200, "fixture token valid before the reset");
-    let api = SdkReset::connect(e.cfg["url"].as_str().unwrap()).await.expect("connect (fixture CA through SSL_CERT_FILE)");
+    let ca = std::fs::read(e.cfg["ca"].as_str().unwrap()).unwrap();
+    let api = SdkReset::connect(e.cfg["url"].as_str().unwrap(), Some(&ca)).await.expect("connect with the private CA the sign-in was given");
     assert!(api.can_reset_password().await, "{} offers password reset", e.kind());
     let mut m = PasswordReset::new();
     let c = m.submit_email("nobody@mail.test").unwrap();
@@ -200,6 +210,17 @@ async fn reset_flow(e: &Env, who: &str, addr: &str, premature: bool) -> Vec<Stri
     assert!(e.login(who, &new).await.is_ok(), "new password works");
     assert_eq!(e.raw(who, "/_matrix/client/v3/account/whoami").await.0, 401, "old session invalidated");
     deviations
+}
+
+/// (e) The private CA is what makes the reset work: with it the server is reached, without it (no SSL_CERT_FILE either) TLS refuses.
+#[tokio::test]
+async fn e_reset_trusts_the_private_ca_only_when_given() {
+    let Some(e) = env() else { return };
+    let url = e.cfg["url"].as_str().unwrap();
+    let ca = std::fs::read(e.cfg["ca"].as_str().unwrap()).unwrap();
+    assert!(SdkReset::connect(url, Some(&ca)).await.unwrap().can_reset_password().await);
+    assert!(matches!(SdkReset::connect(url, None).await, Err(ResetError::NoConnection)), "no CA, no connection: TLS is not relaxed");
+    assert!(matches!(SdkReset::connect(url, Some(b"not a pem")).await, Err(ResetError::Failed)));
 }
 
 /// (b) Login → «Forgot password?», normal path: link opened, then the new password.
@@ -267,4 +288,26 @@ async fn c_email_pusher_created_and_removed() {
     flow.set(&api, addr, false).await;
     assert_eq!(flow.view().rows, [(addr.to_owned(), false)], "switch off");
     assert!(pushers(&e.raw("carol", "/_matrix/client/v3/pushers").await.1).is_empty(), "GET /pushers empty again");
+}
+
+/// (f) Server WITHOUT outgoing mail (cfg smtp=false): what the two token requests really answer, and the line the engine gives.
+#[tokio::test]
+async fn f_server_without_smtp_says_it_cannot_send_email() {
+    let Some(e) = env_any() else { return };
+    if e.cfg["smtp"] != false { return; }
+    for path in ["/_matrix/client/v3/account/3pid/email/requestToken", "/_matrix/client/v3/account/password/email/requestToken"] {
+        let (st, v) = e.post_json(path, serde_json::json!({ "client_secret": "nosmtp0123456789", "email": "nobody@mail.test", "send_attempt": 1 })).await;
+        println!("{}: {} -> {st} {} {}", e.kind(), path.rsplit("/account/").next().unwrap(), v["errcode"], v["error"]);
+    }
+    let session = e.login("alice", &e.pw("alice")).await.expect("login");
+    let mut flow = EmailFlow::default();
+    flow.add(&session.email_api().unwrap(), "alice@mail.test").await;
+    println!("{}: add address -> {:?}", e.kind(), flow.view().error);
+    let ca = std::fs::read(e.cfg["ca"].as_str().unwrap()).unwrap();
+    let api = SdkReset::connect(e.cfg["url"].as_str().unwrap(), Some(&ca)).await.unwrap();
+    let mut m = PasswordReset::new();
+    let c = m.submit_email("alice@mail.test").unwrap();
+    m.apply(reset_run(&api, c).await);
+    println!("{}: reset -> {:?}", e.kind(), m.error());
+    assert_eq!((flow.view().error, m.error()), (Some(EmailError::NotConfigured), Some(ResetError::NotConfigured)), "{}: one precise line, not «Failed»", e.kind());
 }

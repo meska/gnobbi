@@ -149,6 +149,17 @@ fn map_error(error: &matrix_sdk::Error) -> EmailError {
     }
 }
 
+/// The token request of a server that cannot send mail: Synapse 400 M_UNKNOWN (reset) or M_THREEPID_MEDIUM_NOT_SUPPORTED (add),
+/// Tuwunel 403 M_THREEPID_DENIED with a «not configured» text (shortcut: matched on that text, the errcode alone means «denied»).
+pub(crate) fn mail_not_configured(e: &matrix_sdk::Error) -> bool {
+    use matrix_sdk::ruma::api::error::ErrorBody;
+    match e.client_api_error_kind() {
+        Some(ErrorKind::Unknown | ErrorKind::ThreepidMediumNotSupported) => true,
+        Some(ErrorKind::ThreepidDenied) => matches!(e.as_client_api_error().map(|x| &x.body), Some(ErrorBody::Standard(b)) if b.message.contains("not configured")),
+        _ => false,
+    }
+}
+
 /// The SDK's `Account` (get_3pids, request_3pid_email_token, add_3pid, delete_3pid), no endpoint written by hand.
 pub struct SdkEmail<'a>(&'a matrix_sdk::Client);
 
@@ -160,11 +171,7 @@ impl ThreepidApi for SdkEmail<'_> {
 
     async fn request(&self, secret: &str, email: &str, attempt: u32) -> Result<String, EmailError> {
         let secret = ClientSecret::parse(secret).map_err(|_| EmailError::Failed)?;
-        let r = self.0.account().request_3pid_email_token(&secret, email, attempt.into()).await.map_err(|e| match map_error(&e) {
-            // Synapse without outgoing mail answers a plain 400 M_UNKNOWN here.
-            EmailError::Failed if matches!(e.client_api_error_kind(), Some(ErrorKind::Unknown)) => EmailError::NotConfigured,
-            other => other,
-        })?;
+        let r = self.0.account().request_3pid_email_token(&secret, email, attempt.into()).await.map_err(|e| if mail_not_configured(&e) { EmailError::NotConfigured } else { map_error(&e) })?;
         Ok(r.sid.to_string())
     }
 

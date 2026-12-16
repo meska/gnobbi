@@ -98,13 +98,15 @@ fn sdk_adapter_maps_the_homeserver_answers() {
     let list = routed(vec![("/3pid", 200, r#"{"threepids":[{"medium":"email","address":"a@x.test","validated_at":1,"added_at":1},{"medium":"msisdn","address":"1","validated_at":1,"added_at":1}]}"#)]);
     let in_use = routed(vec![("requestToken", 400, r#"{"errcode":"M_THREEPID_IN_USE","error":"x"}"#)]);
     let no_mail = routed(vec![("requestToken", 400, r#"{"errcode":"M_UNKNOWN","error":"x"}"#)]);
+    let synapse_no_mail = routed(vec![("requestToken", 400, r#"{"errcode":"M_THREEPID_MEDIUM_NOT_SUPPORTED","error":"Adding an email to your account is disabled on this server"}"#)]);
+    let tuwunel_no_mail = routed(vec![("requestToken", 403, r#"{"errcode":"M_THREEPID_DENIED","error":"Email verification is not configured"}"#)]);
     let uia = routed(vec![("/3pid/add", 401, r#"{"flows":[{"stages":["m.login.password"]}],"params":{},"session":"S"}"#)]);
     run(async {
         let (url, mut flow) = (list.await, EmailFlow::default());
         let s = session(&url).await;
         flow.refresh(&s.email_api().unwrap()).await;
         assert_eq!(flow.view().emails, vec!["a@x.test".to_owned()]);
-        for (url, want) in [(in_use.await, EmailError::InUse), (no_mail.await, EmailError::NotConfigured)] {
+        for (url, want) in [(in_use.await, EmailError::InUse), (no_mail.await, EmailError::NotConfigured), (synapse_no_mail.await, EmailError::NotConfigured), (tuwunel_no_mail.await, EmailError::NotConfigured)] {
             let (s, mut flow) = (session(&url).await, EmailFlow::default());
             flow.add(&s.email_api().unwrap(), "a@x.test").await;
             assert_eq!(flow.view().error, Some(want));

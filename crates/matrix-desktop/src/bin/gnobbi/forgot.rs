@@ -35,6 +35,7 @@ pub fn error_line(error: ResetError) -> &'static str {
 struct Page {
     machine: PasswordReset,
     server: String,
+    trust: Option<Vec<u8>>,
     email: String,
     new: String,
     again: String,
@@ -51,11 +52,11 @@ impl Drop for Page {
 impl Page {
     fn spawn(&mut self, ctx: &egui::Context, command: Option<ResetCommand>) {
         let Some(command) = command else { return };
-        let (server, tx, ctx) = (self.server.clone(), self.inbox.0.clone(), ctx.clone());
+        let (server, trust, tx, ctx) = (self.server.clone(), self.trust.clone(), self.inbox.0.clone(), ctx.clone());
         std::thread::spawn(move || {
             let event = tokio::runtime::Builder::new_current_thread().enable_all().build().map_or(ResetEvent::Failed(ResetError::Failed), |rt| {
                 rt.block_on(async {
-                    match SdkReset::connect(&server).await {
+                    match SdkReset::connect(&server, trust.as_deref()).await {
                         Ok(api) => run(&api, command).await,
                         Err(e) => ResetEvent::Failed(e),
                     }
@@ -96,7 +97,7 @@ struct Probe {
 }
 
 /// Whether to offer «Forgot password?»: the server (stable for a moment) answered that it has password accounts.
-fn offered(ctx: &egui::Context, server: &str) -> bool {
+fn offered(ctx: &egui::Context, server: &str, trust: Option<&[u8]>) -> bool {
     let id = egui::Id::new(PROBE);
     let mut p = ctx.data(|d| d.get_temp::<Probe>(id)).unwrap_or_default();
     let server = server.trim().to_owned();
@@ -111,10 +112,10 @@ fn offered(ctx: &egui::Context, server: &str) -> bool {
     }
     if !server.is_empty() && settled && p.started != server {
         p.started = server.clone();
-        let (answer, ctx2) = (p.answer.clone(), ctx.clone());
+        let (answer, ctx2, trust) = (p.answer.clone(), ctx.clone(), trust.map(<[u8]>::to_vec));
         std::thread::spawn(move || {
             let ok = tokio::runtime::Builder::new_current_thread().enable_all().build().is_ok_and(|rt| {
-                rt.block_on(async { match SdkReset::connect(&server).await { Ok(api) => api.can_reset_password().await, Err(_) => false } })
+                rt.block_on(async { match SdkReset::connect(&server, trust.as_deref()).await { Ok(api) => api.can_reset_password().await, Err(_) => false } })
             });
             *answer.lock().unwrap() = Some((server, ok));
             ctx2.request_repaint();
@@ -126,8 +127,8 @@ fn offered(ctx: &egui::Context, server: &str) -> bool {
 }
 
 /// «Forgot password?» under the password field, only when the server offers the flow. True when opened.
-pub fn link(ui: &mut egui::Ui, server: &str, t: &DesignTokens) -> bool {
-    if !offered(ui.ctx(), server) {
+pub fn link(ui: &mut egui::Ui, server: &str, trust: Option<&[u8]>, t: &DesignTokens) -> bool {
+    if !offered(ui.ctx(), server, trust) {
         return false;
     }
     let m = crate::metrics::get();
@@ -135,7 +136,7 @@ pub fn link(ui: &mut egui::Ui, server: &str, t: &DesignTokens) -> bool {
     ui.add_space(m.gap * 1.5);
     if r.clicked() {
         clear_done(ui.ctx());
-        let page = Page { machine: PasswordReset::new(), server: server.trim().to_owned(), email: String::new(), new: String::new(), again: String::new(), inbox: mpsc::channel() };
+        let page = Page { machine: PasswordReset::new(), server: server.trim().to_owned(), trust: trust.map(<[u8]>::to_vec), email: String::new(), new: String::new(), again: String::new(), inbox: mpsc::channel() };
         ui.data_mut(|d| d.insert_temp::<Shared>(egui::Id::new(PAGE), Arc::new(Mutex::new(page))));
         return true;
     }

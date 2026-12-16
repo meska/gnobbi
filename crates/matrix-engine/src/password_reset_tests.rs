@@ -122,7 +122,7 @@ const UIA_EMAIL: &str = r#"{"flows":[{"stages":["m.login.email.identity"]}],"par
 fn sdk_flow(routes: Vec<(&'static str, u16, &'static str)>, email: &str, password: &str) -> PasswordReset {
     runtime().block_on(async {
         let url = scripted(routes).await;
-        let api = SdkReset::for_url(&HomeserverUrl::parse(&url).unwrap()).await.unwrap();
+        let api = SdkReset::for_url(&HomeserverUrl::parse(&url).unwrap(), None).await.unwrap();
         let mut m = PasswordReset::new();
         let c = m.submit_email(email).unwrap();
         m.apply(reset_run(&api, c).await);
@@ -158,6 +158,11 @@ fn sdk_adapter_maps_server_lines() {
     // Mail not configured: a plain 400 M_UNKNOWN.
     let m = sdk_flow(vec![("requestToken", 400, r#"{"errcode":"M_UNKNOWN","error":"x"}"#)], "a@b.org", "p");
     assert_eq!(m.error(), Some(ResetError::NotConfigured));
+    // Tuwunel without mail: 403 M_THREEPID_DENIED saying so; a plain denial stays «denied».
+    let m = sdk_flow(vec![("requestToken", 403, r#"{"errcode":"M_THREEPID_DENIED","error":"Email verification is not configured"}"#)], "a@b.org", "p");
+    assert_eq!(m.error(), Some(ResetError::NotConfigured));
+    let m = sdk_flow(vec![("requestToken", 403, r#"{"errcode":"M_THREEPID_DENIED","error":"nope"}"#)], "a@b.org", "p");
+    assert_eq!(m.error(), Some(ResetError::Denied));
     // Link not opened: the UIA challenge comes back even with the proof.
     let m = sdk_flow(vec![("requestToken", 200, r#"{"sid":"s"}"#), ("/account/password", 401, UIA_EMAIL)], "a@b.org", "p");
     assert_eq!((m.step(), m.error()), (Step::Link, Some(ResetError::NotConfirmed)));
@@ -165,4 +170,24 @@ fn sdk_adapter_maps_server_lines() {
     let weak = r#"{"errcode":"M_PASSWORD_TOO_SHORT","error":"x"}"#;
     let m = sdk_flow(vec![("requestToken", 200, r#"{"sid":"s"}"#), ("threepid_creds", 400, weak), ("/account/password", 401, UIA_EMAIL)], "a@b.org", "p");
     assert_eq!((m.step(), m.error()), (Step::Passwords, Some(ResetError::WeakPassword)));
+}
+
+#[test]
+fn sdk_adapter_on_tuwunel_answers_without_a_uia_session() {
+    // Tuwunel: 401 M_MISSING_TOKEN without flows to the first request, the stage accepted at once; 403 M_FORBIDDEN while the link is closed.
+    let missing = r#"{"errcode":"M_MISSING_TOKEN","error":"x"}"#;
+    let ok = vec![("requestToken", 200, r#"{"sid":"s"}"#), ("threepid_creds", 200, "{}"), ("/account/password", 401, missing)];
+    let m = sdk_flow(ok, "a@b.org", "p");
+    assert_eq!((m.step(), m.error()), (Step::Done, None));
+    let closed = vec![("requestToken", 200, r#"{"sid":"s"}"#), ("threepid_creds", 403, r#"{"errcode":"M_FORBIDDEN","error":"x"}"#), ("/account/password", 401, missing)];
+    let m = sdk_flow(closed, "a@b.org", "p");
+    assert_eq!((m.step(), m.error()), (Step::Link, Some(ResetError::NotConfirmed)));
+}
+
+#[test]
+fn sdk_adapter_refuses_a_bad_trust_root_and_keeps_tls() {
+    runtime().block_on(async {
+        let url = HomeserverUrl::parse(&scripted(vec![]).await).unwrap();
+        assert!(matches!(SdkReset::for_url(&url, Some(b"not a pem")).await, Err(ResetError::Failed)));
+    });
 }

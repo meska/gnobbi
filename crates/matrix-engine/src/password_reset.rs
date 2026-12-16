@@ -199,16 +199,22 @@ pub struct SdkReset(matrix_sdk::Client);
 
 impl SdkReset {
     /// Resolves the typed server (name with .well-known, or https URL) and opens a client with no session.
-    pub async fn connect(server: &str) -> Result<Self, ResetError> {
+    pub async fn connect(server: &str, trust: Option<&[u8]>) -> Result<Self, ResetError> {
         let typed = crate::signin::normalize_homeserver(server);
         let bare = !typed.contains("://");
         let url = HomeserverUrl::parse(&if bare { format!("https://{typed}") } else { typed }).map_err(|_| ResetError::Failed)?;
-        let found = Discovery::for_homeserver(&url, None).map_err(|_| ResetError::Failed)?.resolve(url, bare).await.map_err(|_| ResetError::NoConnection)?;
-        Self::for_url(&found.homeserver).await
+        let found = Discovery::for_homeserver(&url, trust).map_err(|_| ResetError::Failed)?.resolve(url, bare).await.map_err(|_| ResetError::NoConnection)?;
+        Self::for_url(&found.homeserver, trust).await
     }
 
-    pub(crate) async fn for_url(url: &HomeserverUrl) -> Result<Self, ResetError> {
-        let http = http_builder_for(url).build().map_err(|_| ResetError::Failed)?;
+    /// `trust`: the PEM the sign-in was given for a private homeserver, added to the platform roots (hostname and expiry still checked).
+    pub(crate) async fn for_url(url: &HomeserverUrl, trust: Option<&[u8]>) -> Result<Self, ResetError> {
+        let mut http = http_builder_for(url);
+        if let Some(pem) = trust {
+            let certs = reqwest::Certificate::from_pem_bundle(pem).ok().filter(|c| !c.is_empty() && pem.len() <= 1 << 20).ok_or(ResetError::Failed)?;
+            http = crate::auth::with_trust_roots(http, certs);
+        }
+        let http = http.build().map_err(|_| ResetError::Failed)?;
         let client = matrix_sdk::Client::builder()
             .homeserver_url(url.as_str())
             .disable_well_known_lookup(true)
@@ -230,11 +236,7 @@ impl ResetApi for SdkReset {
     async fn request(&self, secret: &str, email: &str, attempt: u32) -> Result<String, ResetError> {
         let secret = ClientSecret::parse(secret).map_err(|_| ResetError::Failed)?;
         let request = request_password_change_token_via_email::v3::Request::new(secret, email.to_owned(), attempt.into());
-        let response = self.0.send(request).await.map_err(|e| matrix_sdk::Error::from(e)).map_err(|e| match map_error(&e) {
-            // Synapse without outgoing mail answers a plain 400 M_UNKNOWN here.
-            ResetError::Failed if matches!(e.client_api_error_kind(), Some(ErrorKind::Unknown)) => ResetError::NotConfigured,
-            other => other,
-        })?;
+        let response = self.0.send(request).await.map_err(matrix_sdk::Error::from).map_err(|e| if crate::email_account::mail_not_configured(&e) { ResetError::NotConfigured } else { map_error(&e) })?;
         Ok(response.sid.to_string())
     }
 
@@ -244,23 +246,22 @@ impl ResetApi for SdkReset {
             ClientSecret::parse(secret).map_err(|_| ResetError::Failed)?,
         );
         let account = self.0.account();
-        // First try without auth: the server answers with the UIA session.
-        let info = match account.change_password(password, None).await {
+        // First try without auth: Synapse answers with the UIA session, Tuwunel (401 M_MISSING_TOKEN, no session) wants the stage at once.
+        let session = match account.change_password(password, None).await {
             Ok(_) => return Ok(()),
             Err(e) => match e.as_uiaa_response() {
-                Some(info) => info.clone(),
+                Some(info) if info.flows.iter().any(|f| f.stages == [AuthType::EmailIdentity]) => info.session.clone(),
+                Some(_) => return Err(ResetError::Unsupported),
+                None if matches!(e.client_api_error_kind(), Some(ErrorKind::MissingToken)) => None,
                 None => return Err(map_error(&e)),
             },
         };
-        if !info.flows.iter().any(|f| f.stages == [AuthType::EmailIdentity]) {
-            return Err(ResetError::Unsupported);
-        }
         // ruma has no constructor for the (non-exhaustive) EmailIdentity: `AuthData::new` builds it from the credentials.
         let data = serde_json::json!({ "threepid_creds": creds }).as_object().cloned().ok_or(ResetError::Failed)?;
-        let auth = AuthData::new("m.login.email.identity", info.session, data).map_err(|_| ResetError::Failed)?;
+        let auth = AuthData::new("m.login.email.identity", session, data).map_err(|_| ResetError::Failed)?;
         account.change_password(password, Some(auth)).await.map(|_| ()).map_err(|e| {
-            // A link not opened yet comes back as a repeated UIA challenge.
-            if e.as_uiaa_response().is_some() { ResetError::NotConfirmed } else { map_error(&e) }
+            // A link not opened yet: a repeated UIA challenge (Synapse) or 403 M_FORBIDDEN of the stage (Tuwunel).
+            if e.as_uiaa_response().is_some() || matches!(e.client_api_error_kind(), Some(ErrorKind::Forbidden { .. })) { ResetError::NotConfirmed } else { map_error(&e) }
         })
     }
 }

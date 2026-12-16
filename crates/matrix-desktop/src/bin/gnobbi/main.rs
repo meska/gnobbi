@@ -2777,7 +2777,7 @@ impl App {
                 let top = ui.cursor().top();
                 ui.vertical_centered(|ui| {
                     ui.allocate_ui_with_layout(egui::vec2(width, 0.), dir::col(), |ui| match &mut self.session {
-                        Some(session) => retry = sign_in_form(ui, session, t, self.prefs.icon),
+                        Some(session) => retry = sign_in_form(ui, session, self.trust.as_deref(), t, self.prefs.icon),
                         None if self.reopening.is_some() => { ui.spinner(); }
                         None => { ui.label(i18n::t("Start failed")); }
                     });
@@ -2960,7 +2960,7 @@ fn keep_in_view(offset: f32, top: f32, bottom: f32, height: f32) -> f32 {
 }
 
 /// True when «Retry» was clicked: the profile failed to open for good (the worker is gone), so the session restarts.
-fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matrix_desktop::IconChoice) -> bool {
+fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &DesignTokens, icon: matrix_desktop::IconChoice) -> bool {
     use matrix_engine::signin::SignInMode;
     if s.recovering() {
         recovery_form(ui, s, t);
@@ -3119,7 +3119,7 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens, icon: matr
                 field(ui, &mut s.user, user_label, false, egui::IMEPurpose::Username, "", Some(server_label), user_error);
                 field(ui, &mut s.homeserver, server_label, false, egui::IMEPurpose::Url, i18n::t("example.org"), Some(password_label), server_error);
                 field(ui, &mut s.password, password_label, true, egui::IMEPurpose::LoginPassword, "", (!vault).then_some(i18n::t("Local passphrase")), password_error);
-                forgot::link(ui, &s.homeserver, t);
+                forgot::link(ui, &s.homeserver, trust, t);
                 if !vault {
                     field(ui, &mut s.phrase, i18n::t("Local passphrase"), true, egui::IMEPurpose::Password, "", None, None);
                 }
