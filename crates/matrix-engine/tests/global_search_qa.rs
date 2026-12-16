@@ -490,3 +490,164 @@ fn global_search_cold_two_rooms() {
     });
     assert!(failed.is_empty(), "failed scenarios: {failed:?}");
 }
+
+/// A plain-HTTP front for the test server that writes down every request line: what a client asks the server, counted outside the product code.
+async fn recording_proxy(upstream: String, ca: &str) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let http = Certificate::from_pem(&std::fs::read(ca).unwrap()).map(|c| matrix_engine::sdk::reqwest::Client::builder().add_root_certificate(c).build().unwrap()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let log = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { continue };
+            let (http, upstream, log) = (http.clone(), upstream.clone(), log.clone());
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let (head_end, length) = loop {
+                    let mut chunk = [0u8; 8192];
+                    match sock.read(&mut chunk).await {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                        _ => return,
+                    }
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+                        let length = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        break (i + 4, length);
+                    }
+                };
+                while buf.len() < head_end + length {
+                    let mut chunk = [0u8; 8192];
+                    match sock.read(&mut chunk).await {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                let mut lines = head.lines();
+                let mut first = lines.next().unwrap_or_default().split(' ');
+                let (method, path) = (first.next().unwrap_or_default().to_owned(), first.next().unwrap_or_default().to_owned());
+                log.lock().unwrap().push(format!("{method} {path}"));
+                let mut req = http.request(method.parse().unwrap(), format!("{upstream}{path}")).body(buf[head_end..head_end + length].to_vec());
+                for l in lines {
+                    if let Some((k, v)) = l.split_once(':') {
+                        if ["authorization", "content-type"].contains(&k.to_lowercase().as_str()) {
+                            req = req.header(k, v.trim());
+                        }
+                    }
+                }
+                let Ok(resp) = req.send().await else { return };
+                let status = resp.status();
+                let kind = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_owned();
+                let Ok(body) = resp.bytes().await else { return };
+                let out = format!("HTTP/1.1 {} {}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", status.as_u16(), status.canonical_reason().unwrap_or(""), body.len());
+                let _ = sock.write_all(out.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
+            });
+        }
+    });
+    (url, seen)
+}
+
+async fn settled(rx: &mut tokio::sync::watch::Receiver<MessageSearchState>) -> MessageSearchState {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let s = rx.borrow_and_update().clone();
+            if !matches!(s, MessageSearchState::Searching { .. }) {
+                return s;
+            }
+            rx.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("search never settled")
+}
+
+/// The refresh of the global search (the index grew) asks the index only, never the server again; and the local hits
+/// of a full index come out at once even when the server accepts the connection and never answers.
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn global_search_refresh_and_stalled_server() {
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("FIXTURE_AUTH_CONFIG").unwrap()).unwrap()).unwrap();
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let (store_a, store_b) = (home.join("stores/alice-refresh"), home.join("stores/bob-refresh"));
+    let mut failed = Vec::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let a = build(&config, &store_a, None).await;
+        let b = build(&config, &store_b, None).await;
+        login(&a, &config, "alice").await;
+        login(&b, &config, "bob").await;
+        let sb = SyncService::builder(b.clone()).build().await.unwrap();
+        sb.start().await;
+        let mut rooms = Vec::new();
+        for name in ["uno", "due", "tre"] {
+            let id = b.create_room(room_request(false, None)).await.unwrap().room_id().to_owned();
+            let room = until("room", 60, async || b.get_room(&id)).await.expect("room");
+            send(&room, &format!("la parola mxc {name}")).await;
+            room.invite_user_by_id(a.user_id().unwrap()).await.unwrap();
+            rooms.push(id);
+        }
+        let sa = SyncService::builder(a.clone()).build().await.unwrap();
+        sa.start().await;
+        for id in &rooms {
+            until("invited", 60, async || a.get_room(id)).await.expect("invite");
+            a.join_room_by_id(id).await.unwrap();
+            until("joined", 60, async || a.get_room(id).filter(|r| r.state() == matrix_engine::sdk::RoomState::Joined)).await.expect("joined");
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let session = a.matrix_auth().session().unwrap();
+        let _ = sa.stop().await;
+        drop(a);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        // The same account again, through a front that counts the requests.
+        let (proxy, seen) = recording_proxy(config["url"].as_str().unwrap().trim_end_matches('/').to_owned(), config["ca"].as_str().unwrap()).await;
+        let a = build(&config, &store_a, Some(&proxy)).await;
+        a.restore_session(session.clone()).await.unwrap();
+        let searches = || seen.lock().unwrap().iter().filter(|l| l.starts_with("POST ") && l.contains("/search")).count();
+        let mut s = MessageSearch::everywhere(a.clone());
+        let mut rx = s.subscribe();
+        s.set_query("mxc");
+        settled(&mut rx).await;
+        // The index may answer first; the server's hits join a moment later.
+        let first = until("three hits", 20, async || Some(rx.borrow().clone()).filter(|s| ids(s).len() == 3)).await.unwrap_or_else(|| rx.borrow().clone());
+        let asked = searches();
+        report(&mut failed, "refresh.server-asked-for-the-term", asked >= 3 && ids(&first).len() == 3, format!("posts={asked} hits={} state={}", ids(&first).len(), state_name(&first)));
+        for i in 0..3 {
+            while s.refresh() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let now = rx.borrow_and_update().clone();
+            report(&mut failed, &format!("refresh.{i}.no-new-server-request"), searches() == asked && ids(&now) == ids(&first), format!("posts={} hits={}", searches(), ids(&now).len()));
+        }
+        // Index everything, then talk to a server that never answers.
+        let stop = AtomicBool::new(false);
+        matrix_engine::search_index::backfill(&a, Some(&index_dir(&store_a)), &stop).await;
+        drop((s, a));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stalled = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let _hold = tokio::spawn(async move {
+            let mut keep = Vec::new();
+            loop {
+                if let Ok((sock, _)) = listener.accept().await {
+                    keep.push(sock);
+                }
+            }
+        });
+        let off = build(&config, &store_a, Some(&stalled)).await;
+        off.restore_session(session).await.unwrap();
+        let mut s = MessageSearch::everywhere(off.clone());
+        let mut rx = s.subscribe();
+        let started = Instant::now();
+        s.set_query("mxc");
+        let local = settled(&mut rx).await;
+        let took = started.elapsed();
+        report(&mut failed, "stalled.local-results-do-not-wait-for-the-server", took < Duration::from_secs(2) && ids(&local).len() == 3, format!("ms={} hits={} state={}", took.as_millis(), ids(&local).len(), state_name(&local)));
+        let _ = sb.stop().await;
+    });
+    assert!(failed.is_empty(), "failed scenarios: {failed:?}");
+}

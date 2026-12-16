@@ -233,6 +233,8 @@ struct Paging {
     shown: Vec<MessageHit>,
     /// Local cache: the start of the room was not reached, older messages may be missing.
     partial: bool,
+    /// All rooms: what the server answered for `term`, kept so a refresh asks only the index again.
+    server: Vec<MessageHit>,
 }
 
 pub struct MessageSearch {
@@ -292,7 +294,7 @@ impl MessageSearch {
         if term.chars().count() < MIN_CHARS {
             return;
         }
-        self.launch(term, gen_now, DEBOUNCE, None);
+        self.launch(term, gen_now, DEBOUNCE, None, None);
     }
 
     /// The index grew (backfill, new messages): the same term again, in place and without a spinner. Only when the
@@ -307,13 +309,25 @@ impl MessageSearch {
             MessageSearchState::Searching { .. } => return true,
             _ => return false,
         };
+        // The server answer of this term is still on its way: its task must not be aborted.
+        if self.room_id.is_none() && self.task.as_ref().is_some_and(|t| !t.is_finished()) {
+            return true;
+        }
+        let known = {
+            let p = self.paging.lock().unwrap();
+            (p.term == term).then(|| p.server.clone()).unwrap_or_default()
+        };
         let gen_now = self.restart(|| state.clone());
-        self.launch(term, gen_now, Duration::ZERO, Some(state));
+        self.launch(term, gen_now, Duration::ZERO, Some(state), Some(known));
         false
     }
 
     /// `keep`: what stays on screen when the search fails (a refresh must not turn a list into an error).
-    fn launch(&mut self, term: String, gen_now: u64, debounce: Duration, keep: Option<MessageSearchState>) {
+    /// `server`: all rooms only, `None` asks the server, `Some` reuses what it already answered for the term.
+    fn launch(&mut self, term: String, gen_now: u64, debounce: Duration, keep: Option<MessageSearchState>, server: Option<Vec<MessageHit>>) {
+        if self.room_id.is_none() {
+            return self.launch_everywhere(term, gen_now, debounce, keep, server);
+        }
         let (client, room_id, paging) = (self.client.clone(), self.room_id.clone(), self.paging.clone());
         let (generation, tx) = (self.generation.clone(), self.tx.clone());
         self.task = Some(tokio::spawn(async move {
@@ -331,8 +345,7 @@ impl MessageSearch {
             let first = tokio::time::timeout(TIMEOUT, async {
                 match (source, &room_id) {
                     (MessageSource::Server, Some(id)) => server_page(&client, id, &term, None).await,
-                    (_, Some(_)) => indexed(&client, room_id.as_deref(), &term).await,
-                    (_, None) => everywhere_page(&client, &term).await,
+                    _ => indexed(&client, room_id.as_deref(), &term).await,
                 }
             })
             .await
@@ -356,8 +369,39 @@ impl MessageSearch {
         }));
     }
 
+    /// All rooms: the index answers first and is published at once; the server's hits join when they arrive.
+    fn launch_everywhere(&mut self, term: String, gen_now: u64, debounce: Duration, keep: Option<MessageSearchState>, known: Option<Vec<MessageHit>>) {
+        let (client, paging) = (self.client.clone(), self.paging.clone());
+        let (generation, tx) = (self.generation.clone(), self.tx.clone());
+        self.task = Some(tokio::spawn(async move {
+            tokio::time::sleep(debounce).await;
+            let Ok((local, _)) = tokio::time::timeout(TIMEOUT, indexed(&client, None, &term)).await.unwrap_or(Err(())) else {
+                publish(&generation, &tx, gen_now, keep.unwrap_or(MessageSearchState::Error { term }));
+                return;
+            };
+            let asking = known.is_none();
+            let none = MessageSearchState::NoResults { term: term.clone(), source: MessageSource::LocalCache };
+            // Nothing from the index yet and the server still to ask: stay on the spinner.
+            let first = everywhere_state(&client, &paging, &term, &local, known.unwrap_or_default()).await;
+            if !asking {
+                publish(&generation, &tx, gen_now, first.unwrap_or(none));
+                return;
+            }
+            if let Some(state) = first {
+                publish(&generation, &tx, gen_now, state);
+            }
+            let server = tokio::time::timeout(TIMEOUT, ask_server(&client, &term)).await.unwrap_or_default();
+            let state = everywhere_state(&client, &paging, &term, &local, server).await;
+            publish(&generation, &tx, gen_now, state.unwrap_or(none));
+        }));
+    }
+
     /// Only in `Results` with `Available` or `Failed`: the next page, no debounce, hits appended.
     pub fn more(&mut self) {
+        // shortcut: while the server of an all-rooms search is still answering (at most SERVER_TIMEOUT) a click does nothing, upgrade when that shows.
+        if self.room_id.is_none() && self.task.as_ref().is_some_and(|t| !t.is_finished()) {
+            return;
+        }
         if !matches!(
             *self.tx.borrow(),
             MessageSearchState::Results { more: MoreHits::Available | MoreHits::Failed, .. }
@@ -366,7 +410,7 @@ impl MessageSearch {
         }
         let mut p = {
             let p = self.paging.lock().unwrap();
-            Paging { term: p.term.clone(), source: p.source, next: p.next.clone(), queue: p.queue.clone(), shown: p.shown.clone(), partial: p.partial }
+            Paging { term: p.term.clone(), source: p.source, next: p.next.clone(), queue: p.queue.clone(), shown: p.shown.clone(), partial: p.partial, server: p.server.clone() }
         };
         let gen_now = self.restart(|| {
             let mut loading = results(&p);
@@ -492,16 +536,43 @@ async fn server_page(client: &Client, room_id: &OwnedRoomId, term: &str, next: O
     Ok((hits, found.next_batch))
 }
 
-/// All rooms: the local index plus `POST /search` of the unencrypted rooms, one hit per event (the index wins).
-/// A server that fails or has no `/search` contributes nothing.
-/// shortcut: 60 most recent rooms, first page (20) of each, upgrade when a user misses older hits of large rooms.
-async fn everywhere_page(client: &Client, term: &str) -> Result<Page, ()> {
+/// All rooms: the index hits plus the server's, one hit per event (the index wins), newest first.
+fn merged(local: &[MessageHit], server: &[MessageHit]) -> Vec<MessageHit> {
+    let mut seen = HashSet::new();
+    let mut hits: Vec<_> = local.iter().chain(server).filter(|h| seen.insert(h.event_id.clone())).cloned().collect();
+    hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+    hits.truncate(ALL_HITS);
+    hits
+}
+
+/// The state of an all-rooms search, stored with the server's hits for the next refresh. `None`: nothing to show.
+async fn everywhere_state(client: &Client, paging: &Mutex<Paging>, term: &str, local: &[MessageHit], server: Vec<MessageHit>) -> Option<MessageSearchState> {
+    let mut hits = merged(local, &server);
+    let mut p = Paging { term: term.to_owned(), source: Some(MessageSource::LocalCache), server, ..Paging::default() };
+    if hits.is_empty() {
+        *paging.lock().unwrap() = p;
+        return None;
+    }
+    p.queue = hits.split_off(hits.len().min(PAGE));
+    name_senders(client, &mut hits).await;
+    p.shown = hits;
+    let state = results(&p);
+    *paging.lock().unwrap() = p;
+    Some(state)
+}
+
+/// `POST /search` of the 60 most recent unencrypted rooms, first page (20) of each. A server that fails or has
+/// no `/search` contributes nothing.
+/// shortcut: first page of each room, upgrade when a user misses older hits of large rooms.
+async fn ask_server(client: &Client, term: &str) -> Vec<MessageHit> {
     use futures_util::StreamExt;
-    let (mut hits, _) = indexed(client, None, term).await?;
     let mut rooms: Vec<_> = client.joined_rooms().into_iter().map(|r| (r.recency_stamp().map_or(0, u64::from), r.room_id().to_owned())).collect();
     rooms.sort_by_key(|(recency, _)| std::cmp::Reverse(*recency));
     let mut asked = Vec::new();
-    for (_, id) in rooms.into_iter().take(SERVER_ROOMS) {
+    for (_, id) in rooms {
+        if asked.len() == SERVER_ROOMS {
+            break;
+        }
         if source_of(client, &id).await == MessageSource::Server {
             asked.push(id);
         }
@@ -512,13 +583,11 @@ async fn everywhere_page(client: &Client, term: &str) -> Result<Page, ()> {
     }
     let mut pages = futures_util::stream::iter(asked).map(|id| ask(client, id, term)).buffer_unordered(SERVER_PARALLEL);
     let deadline = tokio::time::Instant::now() + SERVER_TIMEOUT;
-    let mut seen: HashSet<_> = hits.iter().map(|h| h.event_id.clone()).collect();
+    let mut hits = Vec::new();
     while let Ok(Some(page)) = tokio::time::timeout_at(deadline, pages.next()).await {
-        hits.extend(page.into_iter().flat_map(|(h, _)| h).filter(|h| seen.insert(h.event_id.clone())));
+        hits.extend(page.into_iter().flat_map(|(h, _)| h));
     }
-    hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
-    hits.truncate(ALL_HITS);
-    Ok((hits, None))
+    hits
 }
 
 /// Hits of the local index, newest first: the matches of one room, or of every joined room. Each match is
