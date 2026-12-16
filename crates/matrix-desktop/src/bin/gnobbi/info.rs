@@ -372,8 +372,8 @@ pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::opera
                         ui.add_space(12.);
                         ui.with_layout(crate::dir::col(), |ui| {
                             ui.set_max_width(ui.available_width() - 12.);
-                            ui.label(RichText::new(&h.sender_name).strong().size(12.).color(rgb(t.accent)));
-                            ui.label(&h.excerpt);
+                            ui.add(egui::Label::new(RichText::new(&h.sender_name).strong().size(12.).color(rgb(t.accent))).selectable(false)); // selectable labels would take the click
+                            ui.add(egui::Label::new(&h.excerpt).selectable(false));
                         });
                     }).response.interact(egui::Sense::click());
                     let response = crate::metrics::clickable(response);
@@ -1064,5 +1064,43 @@ mod tests {
         assert!(acts.open_file.is_none(), "the menu never opens in place: {choice}");
         assert_eq!(save, (choice == "Save").then_some(file));
         assert_eq!(reply.map(|(id, _)| id), (choice == "Reply").then_some(id));
+    }
+
+    /// Clicks the centre of the on-screen text named `at` in the real room search panel; what the panel reports as chosen.
+    fn click_text(at: &str) -> Option<String> {
+        let hit = |id: &str| matrix_engine::operations::MessageHit {
+            room_id: "!r:t.invalid".into(), event_id: id.into(), sender: "@a:t.invalid".into(), sender_name: "Anna".into(),
+            ts: 0, excerpt: format!("testo di {id}"), matches: vec![], thread_root: None,
+        };
+        let state = matrix_engine::operations::MessageSearchState::Results { term: "testo".into(), source: matrix_engine::operations::MessageSource::Server, hits: vec![hit("$one"), hit("$two")], more: matrix_engine::operations::MoreHits::None, partial: false };
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let (mut pos, mut chosen, mut term) = (None, None, String::new());
+        for step in 0..8 {
+            let events = match (step, pos) {
+                (4, Some(p)) => vec![egui::Event::PointerMoved(p)],
+                (5, Some(p)) => vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+                (6, Some(p)) => vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+                _ => vec![],
+            };
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 500.))), time: Some(step as f64 * 0.05), events, ..Default::default() };
+            let mut frame = ctx.run_ui(raw, |ui| {
+                if let Some(h) = search(ui, &mut term, &state, &mut false, &matrix_desktop::LIGHT) { chosen = Some(h.event_id); }
+            });
+            frame.textures_delta.clear();
+            if step == 2 {
+                let nodes = frame.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+                pos = nodes.filter(|(_, n)| n.label().or(n.value()) == Some(at)).find_map(|(_, n)| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32));
+                assert!(pos.is_some(), "no text {at:?} on screen");
+            }
+        }
+        chosen
+    }
+
+    #[test]
+    fn room_search_result_opens_when_its_text_is_clicked() {
+        assert_eq!(click_text("testo di $two").as_deref(), Some("$two"), "preview text");
+        assert_eq!(click_text("Anna").as_deref(), Some("$one"), "sender name");
     }
 }

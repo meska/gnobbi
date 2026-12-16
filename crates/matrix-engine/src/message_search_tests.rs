@@ -112,3 +112,20 @@ fn excerpts_are_plain_text_without_html_tags() {
     let local = local_hits(&[msg("$l", "@al:s", 12, "ciao <img src=\"mxc://s/x\"> mondo")], "mondo");
     assert_eq!(local[0].excerpt, "ciao mondo");
 }
+
+#[test]
+fn text_between_angle_brackets_that_is_not_html_stays_searchable_and_visible() {
+    for (body, term, shown) in [
+        ("usa Vec<String> e Option<T> qui", "string", "usa Vec<String> e Option<T> qui"),
+        ("premi <Invio> per mandare", "invio", "premi <Invio> per mandare"),
+        ("scrivi a Mario <mario@example.com> domani", "example", "scrivi a Mario <mario@example.com> domani"),
+        ("vedi <https://example.org/pagina> grazie", "pagina", "vedi <https://example.org/pagina> grazie"),
+        ("if a <b && c> d allora", "allora", "if a d allora"),
+        ("ciao <b>forte</b> <a href=\"https://x.y\">link</a><br/>fine", "forte", "ciao forte link fine"),
+    ] {
+        let local = local_hits(&[msg("$l", "@al:s", 1, body)], term);
+        let server = server_hits(&[msg("$s", "@al:s", 2, body)], term);
+        assert_eq!(local.len(), 1, "local: {body}");
+        assert_eq!((local[0].excerpt.as_str(), server[0].excerpt.as_str()), (shown, shown), "{body}");
+    }
+}

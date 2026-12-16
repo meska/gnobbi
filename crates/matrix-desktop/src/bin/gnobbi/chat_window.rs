@@ -206,6 +206,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
                 crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     crate::info::search(ui, &mut w.search_term, &state, &mut false, t);
+                    // This window has no jump to a result yet: no pointing hand over the rows.
+                    if ui.rect_contains_pointer(ui.max_rect()) && ui.ctx().output(|o| o.cursor_icon) == egui::CursorIcon::PointingHand {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+                    }
                 }));
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| crate::dir::scope(ui, |ui| {

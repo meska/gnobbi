@@ -40,19 +40,33 @@ const SERVER_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub use crate::message_match::find_ranges;
 
-/// The body as one line of plain text: some clients put HTML (custom emoji `<img ...>`) in `body`; a «<» not opening a tag stays text.
+/// HTML elements Matrix clients put in `body` (custom emoji `<img ...>`, formatting); anything else between «<» and «>» is text.
+const TAGS: &[&str] = &[
+    "a", "b", "i", "u", "s", "em", "strong", "del", "strike", "sub", "sup", "code", "pre", "blockquote", "span", "font", "p", "br", "hr", "div",
+    "img", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", "details", "summary", "mx-reply",
+];
+
+/// Length of the HTML tag at the start of `s` (after its «<»), if it is one: a known element name followed by space, «/» or «>».
+fn tag_len(s: &str) -> Option<usize> {
+    let name = s.strip_prefix('/').unwrap_or(s);
+    let n = name.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(name.len());
+    let known = TAGS.iter().any(|t| t.eq_ignore_ascii_case(&name[..n]));
+    (known && name[n..].starts_with([' ', '/', '>', '\n', '\t'])).then(|| s.find('>')).flatten()
+}
+
+/// The body as one line of plain text: only real HTML tags go; «<Invio>», «<https://…>», «Vec<T>» and «a < b» stay text.
 fn one_line(body: &str) -> String {
     let mut plain = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(i) = rest.find('<') {
         plain.push_str(&rest[..i]);
         let tag = &rest[i + 1..];
-        match tag.find('>') {
-            Some(end) if tag.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') => {
+        match tag_len(tag) {
+            Some(end) => {
                 plain.push(' ');
                 rest = &tag[end + 1..];
             }
-            _ => {
+            None => {
                 plain.push('<');
                 rest = tag;
             }
