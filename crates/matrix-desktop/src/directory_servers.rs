@@ -12,11 +12,12 @@ const MINE: &str = "Il tuo server";
 const FALLBACK: &str = "matrix.org";
 const KEY: &str = "directory_servers";
 
-/// One spelling per server: `matrix.org`, `MATRIX.org.`, `https://matrix.org/` and `matrix.org:443` are the same.
-/// A name that is not a valid server name is only trimmed and lowercased, never dropped.
+/// One spelling per server: `matrix.org`, `MATRIX.org.`, `https://matrix.org./` and `https://matrix.org/` are the same.
+/// The port is never touched: `matrix.org:443` is another name (an explicit port skips well-known/SRV).
+/// A name that is not a valid server name is only trimmed and lowercased, never dropped. Idempotent.
 pub fn canon(name: &str) -> String {
-    let n = crate::add_server::normalize_server(name.trim().trim_end_matches('.')).unwrap_or_else(|_| name.trim().to_lowercase());
-    n.strip_suffix(":443").map_or(n.clone(), str::to_owned)
+    let t = name.trim().trim_end_matches(['.', '/']);
+    crate::add_server::normalize_server(t).unwrap_or_else(|_| t.to_lowercase())
 }
 
 /// Active account's server, the other accounts' servers, the added ones, then `matrix.org`
@@ -403,12 +404,33 @@ mod tests {
 
     #[test]
     fn spelling_variants_of_one_server_are_listed_once() {
-        for same in ["matrix.org ", "matrix.org.", "https://matrix.org", "https://Matrix.org/", "matrix.org:443", "MATRIX.ORG"] {
+        for same in ["matrix.org ", "matrix.org.", "https://matrix.org", "https://Matrix.org/", "https://matrix.org./", "MATRIX.ORG"] {
             assert_eq!(choices("a.org", &[], &v(&[same])), v(&["a.org", "matrix.org"]), "{same}");
             assert_eq!(choices(same, &[], &[]), v(&["matrix.org"]), "{same} as the account's server");
             assert!(same_server(same, "matrix.org"), "{same}");
         }
         assert_eq!(choices("a.org", &[], &v(&["a.org:8448"])), v(&["a.org", "a.org:8448", "matrix.org"]), "other ports stay");
+    }
+
+    #[test]
+    fn port_443_is_a_different_name_and_is_kept_when_saved() {
+        assert_eq!(canon("matrix.org:443"), "matrix.org:443");
+        assert!(!same_server("matrix.org:443", "matrix.org"));
+        assert_eq!(choices("a.org", &[], &v(&["matrix.org:443"])), v(&["a.org", "matrix.org:443", "matrix.org"]));
+        let d = dirs("keep443");
+        std::fs::create_dir_all(&d.config).unwrap();
+        std::fs::write(d.config.join("settings.json"), r#"{"directory_servers":{"1":["B.org:443"]}}"#).unwrap();
+        assert_eq!(SavedServers::load(&d).for_account(1), ["b.org:443"]);
+    }
+
+    #[test]
+    fn canon_is_idempotent_and_handles_empty_and_trailing_dot_slash() {
+        assert_eq!(canon(""), "");
+        assert_eq!(canon("  "), "");
+        assert_eq!(canon("https://matrix.org./"), "matrix.org");
+        for x in ["", "https://matrix.org./", " A.ORG:443 ", "a.org:8448", "not a server!.", "http://x.org", "https://X.org//", "1.2.3.4."] {
+            assert_eq!(canon(&canon(x)), canon(x), "{x:?}");
+        }
     }
 
     #[test]

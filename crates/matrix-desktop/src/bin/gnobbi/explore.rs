@@ -132,7 +132,7 @@ impl Explore {
         }
         let now = store.toggle(account, &server);
         self.saved = store.for_account(account).to_vec();
-        match self.extras().iter().position(|s| s.eq_ignore_ascii_case(&server)).filter(|_| now) {
+        match self.extras().iter().position(|s| directory_servers::same_server(s, &server)).filter(|_| now) {
             Some(i) => self.pick = Pick::Saved(i),
             None => (self.pick, self.other) = (Pick::Other, server),
         }
