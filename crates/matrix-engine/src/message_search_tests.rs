@@ -120,7 +120,8 @@ fn text_between_angle_brackets_that_is_not_html_stays_searchable_and_visible() {
         ("premi <Invio> per mandare", "invio", "premi <Invio> per mandare"),
         ("scrivi a Mario <mario@example.com> domani", "example", "scrivi a Mario <mario@example.com> domani"),
         ("vedi <https://example.org/pagina> grazie", "pagina", "vedi <https://example.org/pagina> grazie"),
-        ("if a <b && c> d allora", "allora", "if a d allora"),
+        ("if a <b && c> d allora", "allora", "if a <b && c> d allora"),
+        ("se a <b c> d allora", "allora", "se a <b c> d allora"),
         ("ciao <b>forte</b> <a href=\"https://x.y\">link</a><br/>fine", "forte", "ciao forte link fine"),
     ] {
         let local = local_hits(&[msg("$l", "@al:s", 1, body)], term);
@@ -128,4 +129,13 @@ fn text_between_angle_brackets_that_is_not_html_stays_searchable_and_visible() {
         assert_eq!(local.len(), 1, "local: {body}");
         assert_eq!((local[0].excerpt.as_str(), server[0].excerpt.as_str()), (shown, shown), "{body}");
     }
+}
+
+#[test]
+fn words_inside_bracketed_text_are_searchable_but_tag_attributes_are_not() {
+    for (body, term) in [("if a <b && c> d allora", "&&"), ("if a <b && c> d allora", "c> d"), ("x <b && c> y", "x c")] {
+        assert_eq!(local_hits(&[msg("$l", "@al:s", 1, body)], term).len(), 1, "{body} / {term}");
+    }
+    let tagged = "<a href=\"https://x.y/segreto\">link</a>";
+    assert!(local_hits(&[msg("$l", "@al:s", 1, tagged)], "segreto").is_empty());
 }

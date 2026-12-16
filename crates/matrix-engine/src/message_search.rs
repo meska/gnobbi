@@ -46,12 +46,39 @@ const TAGS: &[&str] = &[
     "img", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", "details", "summary", "mx-reply",
 ];
 
-/// Length of the HTML tag at the start of `s` (after its «<»), if it is one: a known element name followed by space, «/» or «>».
+/// Length of the HTML tag at the start of `s` (after its «<»), if it is one: a known element name, then only `name="value"`
+/// attributes, then «>» or «/>». «<b && c>», «<b c>» and «a <b» are text.
 fn tag_len(s: &str) -> Option<usize> {
     let name = s.strip_prefix('/').unwrap_or(s);
     let n = name.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(name.len());
-    let known = TAGS.iter().any(|t| t.eq_ignore_ascii_case(&name[..n]));
-    (known && name[n..].starts_with([' ', '/', '>', '\n', '\t'])).then(|| s.find('>')).flatten()
+    if !TAGS.iter().any(|t| t.eq_ignore_ascii_case(&name[..n])) {
+        return None;
+    }
+    let base = s.len() - name.len() + n;
+    let mut rest = &s[base..];
+    loop {
+        let trimmed = rest.trim_start();
+        if let Some(r) = trimmed.strip_prefix('>').or_else(|| trimmed.strip_prefix("/>")) {
+            return Some(s.len() - r.len() - 1);
+        }
+        if trimmed.len() == rest.len() {
+            return None; // attributes must be separated by whitespace
+        }
+        let key = trimmed.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '_'))).unwrap_or(trimmed.len());
+        if key == 0 {
+            return None;
+        }
+        let Some(value) = trimmed[key..].strip_prefix('=') else {
+            // Only Matrix's `data-mx-*` flags (custom emoji, spoiler) may stand alone; «<b c>» is text.
+            if !trimmed.starts_with("data-") {
+                return None;
+            }
+            rest = &trimmed[key..];
+            continue;
+        };
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest = &value[1..][value[1..].find(quote)? + 1..];
+    }
 }
 
 /// The body as one line of plain text: only real HTML tags go; «<Invio>», «<https://…>», «Vec<T>» and «a < b» stay text.
