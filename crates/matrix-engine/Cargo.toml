@@ -48,7 +48,7 @@ secret-service = { version = "=5.2.0", optional = true, default-features = false
 getrandom = { version = "=0.4.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", optional = true, default-features = false, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows = { version = "=0.101.0", optional = true, default-features = false, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 getrandom = { version = "=0.4.4", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

@@ -152,11 +152,11 @@ mod platform {
     use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
 
     fn read() -> Outcome {
-        let Ok(access) = Geolocator::RequestAccessAsync().and_then(|a| a.get()) else { return Outcome::Unavailable };
+        let Ok(access) = Geolocator::RequestAccessAsync().and_then(|a| a.join()) else { return Outcome::Unavailable };
         if access != GeolocationAccessStatus::Allowed {
             return Outcome::Denied;
         }
-        let fix = Geolocator::new().and_then(|g| g.GetGeopositionAsync()?.get()).and_then(|p| p.Coordinate()).and_then(|c| Ok((c.Point()?.Position()?, c.Accuracy()?)));
+        let fix = Geolocator::new().and_then(|g| g.GetGeopositionAsync()?.join()).and_then(|p| p.Coordinate()).and_then(|c| Ok((c.Point()?.Position()?, c.Accuracy()?)));
         fix.ok().and_then(|(p, u)| matrix_domain::Fix::new(p.Latitude, p.Longitude, Some(u))).map_or(Outcome::Unavailable, Outcome::Fix)
     }
 

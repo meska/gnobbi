@@ -12,7 +12,7 @@ use windows::{
             CredFree, CredReadW, CredWriteW,
         },
     },
-    core::{HRESULT, PCWSTR, PWSTR},
+    core::{PCWSTR, PWSTR},
 };
 
 pub use crate::signin::VaultError;
@@ -44,7 +44,7 @@ fn target(name: &str) -> Vec<u16> {
 }
 
 fn classify(error: &windows::core::Error) -> VaultError {
-    if error.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) {
+    if error.code() == ERROR_NOT_FOUND.to_hresult() {
         VaultError::Missing
     } else {
         VaultError::Unavailable
