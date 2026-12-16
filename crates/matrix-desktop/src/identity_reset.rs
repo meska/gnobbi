@@ -203,6 +203,24 @@ mod tests {
     }
 
     #[test]
+    fn declining_the_question_sends_nothing_and_a_failure_can_be_closed_and_reopened() {
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        v.open_identity_reset();
+        v.cancel_identity_reset();
+        assert!(v.identity.is_none() && v.pending.is_none(), "«Cancel» on the question: no command, no flow");
+        v.open_identity_reset();
+        v.start_identity_reset();
+        v.pending = None;
+        v.apply(done(a, Err(ResetError::Transport)));
+        assert!(matches!(v.identity, Some(Step::Failed(ResetError::Transport))));
+        v.cancel_identity_reset();
+        assert!(v.identity.is_none() && v.pending.is_none(), "«Close» after a failure sends no cancel");
+        v.open_identity_reset();
+        assert!(v.start_identity_reset(), "a new attempt starts from the question");
+    }
+
+    #[test]
     fn an_approval_page_must_be_https() {
         let a = AccountId::new(1);
         let mut v = DeviceVerification::new(a);
