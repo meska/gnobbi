@@ -2655,8 +2655,13 @@ impl App {
             }
         }
         self.sign_out_step(ui.ctx());
-        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available()), self.dirs.as_ref(), t)
+        let mut flipped = None;
+        let email_push = self.session.as_ref().and_then(|s| s.verification.as_ref()).map(|v| v.email_push().rows.clone()).unwrap_or_default();
+        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available()), &email_push, &mut flipped, self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
+        if let (Some((address, on)), Some(v)) = (flipped, self.session.as_mut().and_then(|s| s.verification.as_mut())) {
+            v.set_email_push(address, on);
+        }
         self.about_page(ui.ctx(), t);
         self.password_page(ui.ctx(), t);
         self.email_page(ui.ctx(), t);

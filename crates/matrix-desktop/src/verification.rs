@@ -241,6 +241,7 @@ pub struct DeviceVerification {
     delete: Option<DeleteDialog>,
     password: Option<PasswordChange>,
     email: EmailPage,
+    email_push: matrix_engine::email_push::EmailPushView,
     rename: Option<RenameDialog>,
     pub(crate) account: AccountId,
     snapshot: Option<VerificationSnapshot>,
@@ -323,6 +324,7 @@ impl DeviceVerification {
             delete: None,
             password: None,
             email: EmailPage::default(),
+            email_push: Default::default(),
             rename: None,
             account,
             snapshot: None,
@@ -516,6 +518,19 @@ impl DeviceVerification {
         }
         self.email.busy = true;
         self.pending = Some(VerificationCommand::Email { account_id: self.account, command });
+        true
+    }
+    /// The addresses that get a «Notifications via email» switch (empty: the entry is hidden).
+    pub fn email_push(&self) -> &matrix_engine::email_push::EmailPushView {
+        &self.email_push
+    }
+    /// A switch was flipped; false while another command waits.
+    pub fn set_email_push(&mut self, address: String, on: bool) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.email_push.rows.iter_mut().filter(|r| r.0 == address).for_each(|r| r.1 = on);
+        self.pending = Some(VerificationCommand::EmailPush { account_id: self.account, command: matrix_engine::email_push::EmailPushCommand::Set(address, on) });
         true
     }
     pub fn password_change(&self) -> Option<&PasswordChange> {
@@ -839,6 +854,7 @@ impl DeviceVerification {
             VerificationEvent::PasswordChanged { account_id } if account_id == self.account => self.password = None,
             VerificationEvent::EmailAvailable { account_id, available } if account_id == self.account => self.email.available = available,
             VerificationEvent::Email { account_id, view } if account_id == self.account => (self.email.view, self.email.busy) = (view, false),
+            VerificationEvent::EmailPush { account_id, view } if account_id == self.account => self.email_push = view,
             VerificationEvent::PasswordChangeFailed { account_id, error } if account_id == self.account => {
                 use matrix_engine::verification::PasswordChangeError::*;
                 if let Some(d) = self.password.as_mut() {
@@ -1215,6 +1231,19 @@ mod profile_tests {
         assert_eq!(email_error_line(EmailError::InUse), "This address is already in use");
         v.apply(VerificationEvent::EmailAvailable { account_id: a, available: false });
         assert!(!v.email_available());
+    }
+
+    #[test]
+    fn email_push_rows_follow_the_engine_and_a_flip_queues_one_command() {
+        use matrix_engine::email_push::{EmailPushCommand, EmailPushView};
+        let a = AccountId::new(1);
+        let mut v = DeviceVerification::new(a);
+        assert!(v.email_push().rows.is_empty(), "hidden until the engine reports an address");
+        v.apply(VerificationEvent::EmailPush { account_id: a, view: EmailPushView { rows: vec![("a@x.test".into(), false)] } });
+        assert!(v.set_email_push("a@x.test".into(), true));
+        assert_eq!(v.email_push().rows, [("a@x.test".to_owned(), true)]);
+        assert!(!v.set_email_push("a@x.test".into(), false), "one at a time");
+        assert!(matches!(v.pending, Some(VerificationCommand::EmailPush { command: EmailPushCommand::Set(_, true), .. })));
     }
 
     #[test]

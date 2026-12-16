@@ -144,7 +144,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 }
 
 /// Draws the drawer beside the rail; returns the new preferences when something was changed (already saved).
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, email_push: &[(String, bool)], flipped: &mut Option<(String, bool)>, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity, mut email) = (false, false, false, false, false, false, false);
@@ -177,6 +177,12 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
+                    for (address, on) in email_push {
+                        let mut now = *on;
+                        if switch(ui, &format!("{} ({address})", tr("Notifications via email")), &mut now, t) {
+                            *flipped = Some((address.clone(), now));
+                        }
+                    }
                     let push = crate::push_choice::providers();
                     if let Some((_, shown)) = push.items.get(push.current) {
                         choice(ui, tr("Push"), shown, |ui| {
@@ -324,7 +330,7 @@ mod tests {
             for _ in 0..40 {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, None, &matrix_desktop::DARK);
+                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, true, &[], &mut None, None, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 seen = texts(&out.shapes);
