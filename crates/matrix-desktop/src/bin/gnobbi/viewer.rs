@@ -118,6 +118,8 @@ pub struct Viewer {
     pub failed: bool,
     pub opening: bool,
     player: Option<std::sync::mpsc::Receiver<bool>>,
+    /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
+    share: bool,
     /// 1 = the picture fits the screen.
     zoom: f32,
     /// Where the zoomed picture's centre sits, from the middle of the screen.
@@ -130,7 +132,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -164,7 +166,9 @@ impl Viewer {
     }
 
     pub fn open_player(&mut self, path: PathBuf) {
-        self.player = Some(open_external(path, &crate::pick::safe_name(&self.name)));
+        let name = crate::pick::safe_name(&self.name);
+        // Only the Share icon shares; a tap on a video plays it (iOS QuickLook, Android viewer), never the share sheet.
+        self.player = Some(if self.share { open_external(path, &name) } else { open_document(path, &name) });
     }
 
     /// `items`: the pictures and videos of the chat in order, to step through; `transfer`: how far the video being opened has got.
@@ -205,12 +209,14 @@ impl Viewer {
                             let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
                             if crate::icons::button(ui, icon, false, i18n::t("Share")).clicked() && !self.opening {
                                 self.opening = true;
+                                self.share = true;
                                 action = Action::Open;
                             }
                         } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
                     }
                     if self.video && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
+                        self.share = false;
                         action = Action::Open;
                     }
                     if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
@@ -232,6 +238,7 @@ impl Viewer {
                     crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
                     if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
                         self.opening = true;
+                        self.share = false;
                         action = Action::Open;
                     }
                 } else if !self.failed {
@@ -706,7 +713,22 @@ mod tests {
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(got.iter().any(|a| matches!(a, Action::Open)) && got.iter().all(|a| !matches!(a, Action::SaveAs(_))));
         assert_eq!(v.id.as_str(), "$a");
-        assert!(v.opening);
+        assert!(v.opening && v.share, "the Share icon asks for the sheet");
+    }
+
+    #[test]
+    fn a_tap_on_a_video_plays_it_and_only_the_share_icon_shares() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let mut v = Viewer::new(EventId::new("$v"), true, "clip.mp4".into());
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 800.));
+        let ctx = crate::icons::test_context();
+        let idle = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+        for raw in std::iter::once(idle.clone()).chain(std::iter::once(idle)).chain(click_frames(window, window.center())) {
+            let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &[], None); });
+            out.textures_delta.clear();
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(v.opening && !v.share, "the play disc opens the player, not the share sheet");
     }
 
     #[cfg(unix)]
