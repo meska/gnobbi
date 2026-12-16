@@ -28,7 +28,8 @@ pub enum Mode {
 /// Returns the text to send when Enter was pressed on a non-empty draft; `cancel` is set by the X of the mode bar.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
-/// Scope of the composer in a secondary chat window: the thread bar without its hint, and without the attach and voice buttons (text only).
+/// Scope of the composer in a secondary chat window: only the suffix of its widget ids and state; it is the room bar in everything else
+/// (its files, voice notes, stickers and polls go to the window's room). Location is not offered: it is sent to the open room only.
 pub const WINDOW: &str = "-window";
 
 /// Which composer (its scope) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
@@ -45,11 +46,11 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     // consume_key matches Shift loosely, so Shift+Enter is checked on the event and left to the TextEdit (it inserts the newline).
     let shift_enter = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
     let nid = |base: &str| egui::Id::new(format!("{base}{scope}"));
-    let thread = !scope.is_empty();
+    let thread = scope == THREAD;
     let window = scope == WINDOW;
     // Two composers on screen: Enter belongs to the focused one; the room one also keeps it when nothing is focused.
     let focus = ui.memory(|m| m.focused());
-    let mine = focus == Some(nid("composer-text")) || (!thread && focus != Some(egui::Id::new(format!("composer-text{THREAD}"))));
+    let mine = focus == Some(nid("composer-text")) || (scope.is_empty() && focus != Some(egui::Id::new(format!("composer-text{THREAD}"))));
     // On touch the on-screen Return stays with the TextEdit (newline) and only the Send button sends; an Enter with a physical key
     // is a hardware keyboard (the iOS view reports only those), which sends like on desktop.
     let hardware = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, physical_key: Some(_), .. })));
@@ -197,7 +198,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         let scroll = egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(0.).id_salt(nid("composer-scroll")).show(&mut child, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, pad as i8)).show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = row; // else the editor is 20 px tall and the text sits at its top
-                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(if thread && !window { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
+                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(if thread { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
             }).inner
         });
         let text_h = scroll.content_size.y.min(max_h);
@@ -227,7 +228,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         let (wide_emoji, wide_sticker) = (wide.next(), wide.next());
         let rect = phone.map_or_else(|| ui.allocate_exact_size(egui::Vec2::splat(slot), egui::Sense::hover()).0, |p| p[0]);
         let attach_id = format!("composer-attach{scope}");
-        let attach = if window { ui.interact(rect, egui::Id::new(&attach_id), egui::Sense::hover()) } else { icon_at(ui, rect, &attach_id, Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file")) };
+        let attach = icon_at(ui, rect, &attach_id, Icon::Paperclip, 1. - grow, !full, i18n::t("Attach a file"));
         // Invisible twin of the button: the emoji popup hangs from it, opened by the menu entry.
         let emoji = ui.interact(wide_emoji.or(phone.map(|p| p[1])).unwrap_or(rect), egui::Id::new(format!("composer-emoji{scope}")), egui::Sense::hover());
         if let Some(p) = phone {
@@ -247,6 +248,8 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         }
         // The picker answers by its title, the same for both bars: remember which one asked.
         let asker = egui::Id::new("composer-attach-asker");
+        // The picker answers once for the whole app: the composer (bar and window) that asked takes the files.
+        let who = (scope.to_owned(), ui.ctx().viewport_id());
         let tab_id = egui::Id::new(crate::stickers::TAB_ID);
         let mut emoji_hover = None;
         if let Some(r) = wide_emoji {
@@ -264,7 +267,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
             if let Some(r) = wide_sticker && icon_at(ui, r, &format!("composer-sticker-button{scope}"), Icon::Sticker, 1., true, i18n::t("Sticker")).clicked() { toggle(ui, true); }
         }
         // The paperclip always opens the same popup, anchored to it, on every screen.
-        let rows = attach_rows(extra, thread, stickers.is_some());
+        let rows = attach_rows(extra, thread, window, stickers.is_some());
         let mut row = None;
         let mut gallery = None;
         if attach.clicked() {
@@ -287,7 +290,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         if let Some(r) = row {
             match r {
                 crate::attach::SheetRow::Media | crate::attach::SheetRow::File => {
-                    ui.data_mut(|d| d.insert_temp(asker, thread));
+                    ui.data_mut(|d| d.insert_temp(asker, who.clone()));
                     let media = r == crate::attach::SheetRow::Media;
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("composer-attach-media"), media));
                     crate::pick::start_many(ui.ctx(), i18n::t(if media { "Photo or video" } else { "Attach a file" }), media);
@@ -303,13 +306,13 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
             }
         }
         if let Some(ids) = gallery {
-            ui.data_mut(|d| { d.insert_temp(asker, thread); d.insert_temp(egui::Id::new("composer-attach-media"), true); });
+            ui.data_mut(|d| { d.insert_temp(asker, who.clone()); d.insert_temp(egui::Id::new("composer-attach-media"), true); });
             crate::pick::start_assets(ui.ctx(), i18n::t("Photo or video"), ids);
         }
         // The preview's «Add» opens the same file dialog.
         if attach_acts.add {
             attach_acts.add = false;
-            ui.data_mut(|d| d.insert_temp(asker, thread));
+            ui.data_mut(|d| d.insert_temp(asker, who.clone()));
             // The picker that began the series, so a phone adds the next photo from the library and not from Files.
             let media = ui.data(|d| d.get_temp::<bool>(egui::Id::new("composer-attach-media"))).unwrap_or(false);
             crate::pick::start_many(ui.ctx(), i18n::t(if media { "Photo or video" } else { "Attach a file" }), media);
@@ -361,7 +364,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
                 ui.data_mut(|d| d.insert_temp(hid, (false, last)));
             }
         }
-        if ui.data(|d| d.get_temp::<bool>(asker)) == Some(thread) {
+        if ui.data(|d| d.get_temp::<(String, egui::ViewportId)>(asker)).as_ref() == Some(&who) {
             for title in ["Photo or video", "Attach a file"] {
                 picked.extend(crate::pick::done_many(i18n::t(title)));
             }
@@ -373,7 +376,7 @@ pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         let accent = ui.visuals().hyperlink_color;
         // Phone: the send button is the one round, filled button of the bar; the rest are plain icons.
         let button = |ui: &mut egui::Ui, id: &str, icon, alpha, active, label| if touch && icon == Icon::PaperPlaneRight { round_at(ui, rect, &format!("{id}{scope}"), icon, Some((accent, on_accent)), alpha, active, label) } else { icon_at(ui, rect, &format!("{id}{scope}"), icon, alpha, active, label) };
-        if !window && t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
+        if t < 1. && button(ui, "composer-voice", Icon::Microphone, 1. - t, !has_text, i18n::t("Voice message")).clicked() {
             *voice = Some(VoiceAct::Start);
         }
         if t > 0. && button(ui, "composer-send", Icon::PaperPlaneRight, t, has_text, i18n::t("Send")).clicked() {
@@ -556,13 +559,13 @@ fn wide_extra_slots(touch: bool, available: f32, slot: f32, gap: f32, stickers: 
 }
 
 /// The rows of the attach menu, in order. Emoji only when the bar has no Emoji button; Sticker only when the bar has no Sticker button; a thread has no Poll and no Location.
-fn attach_rows(extra: usize, thread: bool, stickers: bool) -> Vec<crate::attach::SheetRow> {
+fn attach_rows(extra: usize, thread: bool, window: bool, stickers: bool) -> Vec<crate::attach::SheetRow> {
     use crate::attach::SheetRow::*;
     let mut rows = vec![];
     if extra == 0 && !crate::mobile::touch() { rows.push(Emoji); } // the phone has the button in the bar
     if extra == 0 && !crate::mobile::touch() && stickers { rows.push(Sticker); }
     rows.extend([Media, File]);
-    if crate::location::ENABLED && !thread { rows.push(Location); }
+    if crate::location::ENABLED && !thread && !window { rows.push(Location); }
     if !thread { rows.push(Poll); }
     rows
 }

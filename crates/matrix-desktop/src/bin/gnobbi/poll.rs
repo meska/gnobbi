@@ -161,8 +161,9 @@ impl Form {
     }
 }
 
-pub fn show(ctx: &egui::Context, s: &mut Session, f: &mut Form, t: &matrix_desktop::DesignTokens) {
-    let mut open = true;
+/// `Some(Some(draft))`: «Send» was pressed; `Some(None)`: the window was closed; the caller sends it to the room it belongs to.
+pub fn show(ctx: &egui::Context, f: &mut Form, t: &matrix_desktop::DesignTokens) -> Option<Option<PollDraft>> {
+    let (mut open, mut sent) = (true, None);
     egui::Window::new(i18n::t("New poll")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_min_width(crate::dir::fit(ui, 320.));
         ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.question).hint_text(i18n::t("Question")));
@@ -190,14 +191,11 @@ pub fn show(ctx: &egui::Context, s: &mut Session, f: &mut Form, t: &matrix_deskt
         };
         let valid = draft.validate().is_ok();
         if ui.add_enabled(valid, egui::Button::new(i18n::t("Send"))).clicked() {
-            s.send_poll(draft);
+            sent = Some(draft);
             *f = Form::default();
-            s.poll_open = false;
         }
     }));
-    if !open {
-        s.poll_open = false;
-    }
+    if sent.is_some() { Some(sent) } else { (!open).then_some(None) }
 }
 
 #[cfg(test)]

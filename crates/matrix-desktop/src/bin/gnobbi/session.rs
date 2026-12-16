@@ -192,8 +192,17 @@ pub enum RoomAction {
     OpenWindow,
 }
 
-/// Files read from disk: `(for the thread's composer, [(name, bytes or None when unreadable / too big)])`.
-type FileBatch = (bool, Option<matrix_domain::RoomScope>, Vec<(Option<String>, Option<Vec<u8>>)>);
+/// Where a composer's files and voice note go: the open room's, the thread drawer's, or a secondary window's own room.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Target {
+    #[default]
+    Room,
+    Thread,
+    Window(matrix_domain::RoomScope),
+}
+
+/// Files read from disk: `(the composer they were picked in, [(name, bytes or None when unreadable / too big)])`.
+type FileBatch = (Target, Option<matrix_domain::RoomScope>, Vec<(Option<String>, Option<Vec<u8>>)>);
 
 /// Pages of older history one viewer opening (or step) may load by itself: it must not walk a whole chat for one picture.
 const VIEWER_PAGES: u8 = 2;
@@ -330,8 +339,8 @@ pub struct Session {
     opener: Option<std::sync::mpsc::Receiver<bool>>,
     /// A voice note being recorded (the microphone is open); `voice` is the note waiting to be sent with the next send.
     pub recorder: Option<matrix_desktop::voice_recorder::Recorder>,
-    /// The recording was started from the thread's composer: its bar shows there and the note goes into the thread.
-    record_thread: bool,
+    /// The composer the recording was started from: its bar shows there and the note goes to its room, thread or window.
+    record_target: Target,
     /// Set by the app each frame: the window has focus, the newest message is in view, the «Conferme di lettura» setting.
     /// That setting (`Preferences::read_receipts`, on by default) is also the privacy switch for «is typing» and online presence:
     /// `reading.2` off = no typing notice and no presence is published.
@@ -381,7 +390,7 @@ pub struct Session {
     /// iOS: the share sheet shows the held video file; it is dropped (and deleted) when the sheet closes.
     sheet_on_video: bool,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
-    mic_pending: Option<bool>,
+    mic_pending: Option<Target>,
     pub new_open: bool,
     pub new_term: String,
     new_sent: String,
@@ -642,7 +651,7 @@ impl Session {
             opening_share: false,
             opener: None,
             recorder: None,
-            record_thread: false,
+            record_target: Target::Room,
             reading: (false, false, true),
             auto: Default::default(),
             read_dirty: true,
@@ -981,9 +990,9 @@ impl Session {
         if let Some(left) = self.thread.as_ref().and_then(|th| th.read_at).and_then(|at| (at + THREAD_READ_GAP).checked_duration_since(std::time::Instant::now())) {
             ctx.request_repaint_after(left);
         }
-        if let Some(thread) = self.mic_pending && matrix_desktop::voice_recorder::permission_granted() {
+        if let Some(target) = self.mic_pending.clone() && matrix_desktop::voice_recorder::permission_granted() {
             self.mic_pending = None;
-            self.start_recording(thread, ctx);
+            self.start_recording(target, ctx);
             changed = true;
         }
         if self.mic_pending.is_some() && let Some(error) = matrix_desktop::voice_recorder::permission_denied() {
@@ -1076,9 +1085,12 @@ impl Session {
     }
 
     pub fn send_sticker(&mut self, sticker: matrix_engine::stickers::Sticker) {
-        if let Some(scope) = self.draft_scope.clone() {
-            self.op_queue.push(OperationCommand::SendSticker { scope, sticker });
-        }
+        if let Some(scope) = self.draft_scope.clone() { self.send_sticker_to(scope, sticker); }
+    }
+
+    /// A sticker picked in a secondary window: it goes to that window's room.
+    pub fn send_sticker_to(&mut self, scope: matrix_domain::RoomScope, sticker: matrix_engine::stickers::Sticker) {
+        self.op_queue.push(OperationCommand::SendSticker { scope, sticker });
     }
 
     /// A sticker picked in the thread drawer: an answer in that thread.
@@ -2939,8 +2951,8 @@ impl Session {
         self.ops.vote(scope, target, &poll, ix, matrix_engine::sending::fresh_transaction_id());
     }
 
-    pub fn send_poll(&mut self, draft: matrix_domain::PollDraft) {
-        let (Some(scope), Some((tx, _))) = (self.draft_scope.clone(), &mut self.send) else { return };
+    pub fn send_poll(&mut self, scope: matrix_domain::RoomScope, draft: matrix_domain::PollDraft) {
+        let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true);
         let request = matrix_engine::sending::SendRequest {
             scope,
@@ -3389,8 +3401,8 @@ impl Session {
 
     /// Adds the picked, dropped or pasted files to the room's (or the thread's) preview, each up to the server's upload limit
     /// (50 MB until it is known). A file that cannot be read or does not fit is reported and skipped.
-    /// `thread`: for the open thread's composer instead of the room's.
-    pub fn attach_all(&mut self, paths: &[std::path::PathBuf], thread: bool) {
+    /// `target`: the composer they join (the room's, the open thread's or a window's).
+    pub fn attach_all(&mut self, paths: &[std::path::PathBuf], target: Target) {
         if paths.is_empty() { return; }
         let (paths, limit, tx, room) = (paths.to_vec(), self.upload_limit.unwrap_or(50 << 20), self.files_in.0.clone(), self.draft_scope.clone());
         self.reads += 1;
@@ -3401,23 +3413,23 @@ impl Session {
                 let data = std::fs::metadata(path).ok().filter(|m| 0 < m.len() && m.len() <= limit).and_then(|_| std::fs::read(path).ok());
                 (name, data)
             }).collect();
-            let _ = tx.send((thread, room, files));
+            let _ = tx.send((target, room, files));
         });
     }
 
     /// The files read in the background join the previews, in the order they were picked.
     fn take_files(&mut self) -> bool {
         let mut changed = false;
-        while let Ok((thread, room, files)) = self.files_in.1.try_recv() {
+        while let Ok((target, room, files)) = self.files_in.1.try_recv() {
             self.reads = self.reads.saturating_sub(1);
             changed = true;
-            let elsewhere = room.filter(|r| !thread && self.draft_scope.as_ref() != Some(r));
+            let elsewhere = room.filter(|r| target == Target::Room && self.draft_scope.as_ref() != Some(r));
             for (name, data) in files {
                 match (name, data) {
                     // The room was changed while the file was being read: it joins the preview of the room it was picked in.
                     (Some(name), Some(data)) => match &elsewhere {
                         Some(r) => if !self.shelf.add(r.clone(), name, data) { self.notice = Some(i18n::t("At most 10 files").to_owned()); },
-                        None => self.add_attachment(thread, name, data),
+                        None => self.add_attachment(&target, name, data),
                     },
                     _ => self.notice = Some(i18n::t("File cannot be attached").to_owned()),
                 }
@@ -3426,28 +3438,27 @@ impl Session {
         changed
     }
 
-    pub fn attach(&mut self, path: &std::path::Path, thread: bool) {
-        self.attach_all(&[path.to_path_buf()], thread);
+    pub fn attach(&mut self, path: &std::path::Path, target: Target) {
+        self.attach_all(&[path.to_path_buf()], target);
     }
 
     /// A pasted picture goes out as a PNG; a pasted GIF as its original bytes, so it stays animated.
-    pub fn attach_image(&mut self, pasted: crate::composer::Pasted, thread: bool) {
+    pub fn attach_image(&mut self, pasted: crate::composer::Pasted, target: Target) {
         use crate::composer::Pasted;
         let limit = self.upload_limit.unwrap_or(50 << 20);
         match pasted {
             Pasted::Picture(image) => match matrix_desktop::composer_image::prepare(&image, limit) {
-                Ok(data) => self.add_attachment(thread, i18n::t("Image.png").to_owned(), data),
+                Ok(data) => self.add_attachment(&target, i18n::t("Image.png").to_owned(), data),
                 Err(_) => self.notice = Some(i18n::t("Image cannot be attached").to_owned()),
             },
-            Pasted::Gif(data) if data.len() as u64 <= limit => self.add_attachment(thread, "Image.gif".to_owned(), data),
+            Pasted::Gif(data) if data.len() as u64 <= limit => self.add_attachment(&target, "Image.gif".to_owned(), data),
             Pasted::Gif(_) => self.notice = Some(i18n::t("Image cannot be attached").to_owned()),
         }
     }
 
     /// What the preview card asked for: take one file out, or all of them.
-    pub fn attach_acts(&mut self, acts: &crate::attach::Acts, thread: bool) {
-        let slot = if thread { self.thread.as_mut().map(|th| &mut th.attachment) } else { Some(&mut self.attachment) };
-        let Some(slot) = slot else { return };
+    pub fn attach_acts(&mut self, acts: &crate::attach::Acts, target: Target) {
+        let Some(slot) = self.slot(&target) else { return };
         if let Some(i) = acts.remove && let Some(p) = slot.as_mut() && i < p.items.len() {
             p.items.remove(i);
         }
@@ -3456,10 +3467,18 @@ impl Session {
         }
     }
 
-    /// Appends to the pending files of the room's composer or of the thread's (a voice note starts its own).
-    fn add_attachment(&mut self, thread: bool, name: String, data: Vec<u8>) {
-        let slot = if thread { self.thread.as_mut().map(|th| &mut th.attachment) } else { Some(&mut self.attachment) };
-        let Some(slot) = slot else { return };
+    /// The pending files of a composer; none when its thread or window is gone.
+    pub fn slot(&mut self, target: &Target) -> Option<&mut Option<crate::attach::Pending>> {
+        match target {
+            Target::Room => Some(&mut self.attachment),
+            Target::Thread => self.thread.as_mut().map(|th| &mut th.attachment),
+            Target::Window(scope) => self.windows.iter_mut().find(|(s, _)| *s == scope).map(|(_, w)| &mut w.attachment),
+        }
+    }
+
+    /// Appends to the pending files of a composer (a voice note starts its own).
+    fn add_attachment(&mut self, target: &Target, name: String, data: Vec<u8>) {
+        let Some(slot) = self.slot(target) else { return };
         let full = match slot.as_mut() {
             Some(pending) => !pending.push(name, data),
             None => {
@@ -3472,13 +3491,8 @@ impl Session {
     }
 
     /// A voice note ready to go out.
-    fn set_voice(&mut self, thread: bool, name: String, data: Vec<u8>, voice: Option<matrix_engine::sending::Voice>) {
-        let pending = Some(crate::attach::Pending::single(name, data, voice));
-        if !thread {
-            self.attachment = pending;
-        } else if let Some(th) = &mut self.thread {
-            th.attachment = pending;
-        }
+    fn set_voice(&mut self, target: &Target, name: String, data: Vec<u8>, voice: Option<matrix_engine::sending::Voice>) {
+        if let Some(slot) = self.slot(target) { *slot = Some(crate::attach::Pending::single(name, data, voice)); }
         self.notice = None;
     }
 
@@ -3645,6 +3659,11 @@ impl Session {
         before != self.outgoing.len()
     }
 
+    /// The upload cards of one room (a window's).
+    pub fn uploads_of<'a>(&'a self, scope: &'a matrix_domain::RoomScope) -> impl Iterator<Item = &'a Upload> {
+        self.uploads.iter().filter(move |u| u.room.as_ref() == Some(scope))
+    }
+
     /// The upload cards of the open room.
     pub fn room_uploads(&self) -> impl Iterator<Item = &Upload> {
         self.uploads.iter().filter(|u| u.room.is_none() || u.room == self.draft_scope)
@@ -3770,23 +3789,23 @@ impl Session {
     }
 
     /// Seconds recorded so far, for the composer the recording belongs to.
-    pub fn recording(&self, thread: bool) -> Option<u64> {
-        self.recorder.as_ref().filter(|_| self.record_thread == thread).map(|r| r.elapsed_secs())
+    pub fn recording(&self, target: &Target) -> Option<u64> {
+        self.recorder.as_ref().filter(|_| self.record_target == *target).map(|r| r.elapsed_secs())
     }
 
     /// One microphone: a second start (the other composer) while a note is being recorded does nothing.
-    pub fn start_recording(&mut self, thread: bool, ctx: &egui::Context) {
+    pub fn start_recording(&mut self, target: Target, ctx: &egui::Context) {
         if self.recorder.is_some() { return; }
         #[cfg(target_os = "android")]
-        if !crate::pick::mic_allowed() { return self.mic_pending = Some(thread); } // first tap: the prompt is up; poll() answers
+        if !crate::pick::mic_allowed() { return self.mic_pending = Some(target); } // first tap: the prompt is up; poll() answers
         match matrix_desktop::voice_recorder::Recorder::start(self.upload_limit.unwrap_or(50 << 20), { let ctx = ctx.clone(); move || ctx.request_repaint() }) {
             Ok(recorder) => {
-                self.record_thread = thread;
+                self.record_target = target;
                 self.recorder = Some(recorder);
                 self.notice = None;
             }
             // First tap: the permission prompt is up; poll() restarts after «Consenti».
-            Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => self.mic_pending = Some(thread),
+            Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => self.mic_pending = Some(target),
             Err(error) => self.notice = Some(error.to_owned()),
         }
     }
@@ -3800,10 +3819,14 @@ impl Session {
         }
         match matrix_desktop::voice_attachment(&samples, rate, self.upload_limit.unwrap_or(50 << 20)) {
             Some(note) => {
-                let thread = self.record_thread;
-                // A thread closed meanwhile: the note has nowhere to go and is dropped.
-                self.set_voice(thread, note.filename, note.data, note.voice);
-                if thread { self.send_thread(String::new()) } else { self.send(String::new()) }
+                let target = self.record_target.clone();
+                // A thread or window closed meanwhile: the note has nowhere to go and is dropped.
+                self.set_voice(&target, note.filename, note.data, note.voice);
+                match target {
+                    Target::Thread => self.send_thread(String::new()),
+                    Target::Room => self.send(String::new()),
+                    Target::Window(scope) => if let Some(voice) = self.slot(&Target::Window(scope.clone())).and_then(Option::take) { self.send_to(scope, String::new(), Some(voice), Vec::new()) },
+                }
             }
             None => self.notice = Some(i18n::t("No audio recorded").to_owned()),
         }
@@ -4745,6 +4768,51 @@ mod leave_tests {
         let request = rx.try_recv().expect("sent");
         assert_eq!((request.scope, request.body.as_str()), (bots(), "hi"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_window_composer_has_the_four_icons_of_the_main_one() {
+        use crate::icons::Icon;
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.sidebar.select_outside_view(&other());
+        s.open_window(bots());
+        window_frame(&ctx, &mut s, vec![]);
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        for icon in [Icon::Smiley, Icon::Sticker, Icon::Paperclip, Icon::Microphone] {
+            assert!(shown.iter().any(|(t, _)| t.chars().eq([icon.ch()])), "{icon:?} not drawn: {shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_attachment_and_poll_go_to_its_room_and_stay_out_of_the_main_composer() {
+        use std::num::NonZeroUsize;
+        use crate::composer::Pasted;
+        let mut s = session();
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        s.open_window(bots());
+        let (tx, mut rx) = matrix_engine::bounded_writes::<matrix_engine::sending::SendRequest>(NonZeroUsize::new(4).unwrap(), |_| true);
+        let (_tx_events, rx_events) = matrix_engine::bounded::<matrix_engine::sending::SendEvent>(NonZeroUsize::new(4).unwrap());
+        s.send = Some((tx, rx_events));
+        let window = Target::Window(bots());
+        s.attach_image(Pasted::Gif(vec![1, 2, 3]), window.clone());
+        assert!(s.attachment.is_none(), "the main composer has nothing");
+        assert_eq!(s.windows.iter().next().unwrap().1.attachment.as_ref().map(|p| p.items.len()), Some(1));
+        // And the other way: a file for the main composer stays out of the window's.
+        s.attach_image(Pasted::Gif(vec![4]), Target::Room);
+        assert_eq!(s.attachment.as_ref().map(|p| p.items.len()), Some(1));
+        assert_eq!(s.windows.iter().next().unwrap().1.attachment.as_ref().map(|p| p.items.len()), Some(1));
+        // The card's X clears the window's own files only.
+        s.attach_acts(&crate::attach::Acts { clear: true, ..Default::default() }, window.clone());
+        assert!(s.windows.iter().next().unwrap().1.attachment.is_none() && s.attachment.is_some());
+        // Send and poll carry the window's scope, never the open room's.
+        s.attach_image(Pasted::Gif(vec![5]), window);
+        let files = s.windows.iter_mut().next().unwrap().1.attachment.take();
+        s.send_to(bots(), String::new(), files, Vec::new());
+        s.send_poll(bots(), matrix_domain::PollDraft { question: "Q".into(), answers: vec!["a".into(), "b".into()], multiple: false, disclosed: false });
+        let (file, poll) = (rx.try_recv().expect("file"), rx.try_recv().expect("poll"));
+        assert_eq!((file.scope, file.attachment.is_some()), (bots(), true));
+        assert_eq!((poll.scope, poll.poll.is_some()), (bots(), true));
     }
 
     #[test]

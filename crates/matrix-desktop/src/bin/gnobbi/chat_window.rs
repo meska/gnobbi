@@ -31,6 +31,11 @@ pub struct ChatWindow {
     pub info_open: bool,
     pub search_open: bool,
     pub search_term: String,
+    /// Files and voice note waiting to go out from this window's composer (not the main window's).
+    pub attachment: Option<crate::attach::Pending>,
+    /// The «New poll» dialog is open in this window, and what is typed in it.
+    pub poll_open: bool,
+    pub poll_form: crate::poll::Form,
 }
 
 impl ChatWindow {
@@ -38,7 +43,7 @@ impl ChatWindow {
         let mut history = HistorySession::new();
         let pending = history.select(Some(scope.clone()));
         let messages = pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
-        Self { history, pending, messages, heights: Default::default(), first_visible: 0, near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new() }
+        Self { history, pending, messages, heights: Default::default(), first_visible: 0, near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default() }
     }
 
     /// A page or live read that belongs to this window's history.
@@ -126,6 +131,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     // Taken out for the frame: the callback needs the session whole (send), and no window opens while it draws.
     let mut windows = std::mem::take(&mut s.windows);
     let (mut closed, mut link) = (Vec::new(), None);
+    // What a window's composer asked for that needs the window back in the session (it is taken out while it draws).
+    let mut deferred: Vec<(RoomScope, Option<composer::Pasted>, crate::attach::Acts, Option<composer::VoiceAct>)> = Vec::new();
     for (scope, w) in windows.iter_mut() {
         let room = s.sidebar.rooms().iter().find(|r| r.scope == *scope);
         let Some(room) = room else {
@@ -157,9 +164,27 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             let mut to_send = None;
             if !tombstoned {
                 composer::panel(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                    let target = crate::session::Target::Window(scope.clone());
                     let (mut cancel, mut attach, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                    to_send = composer::show(ui, composer::WINDOW, &mut w.draft, composer::Mode::Send, None, &mut cancel, &mut attach, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut w.mentions, None, t);
+                    let mut stop = None;
+                    for u in s.uploads_of(scope) {
+                        if ui.push_id(("upload", u.id.as_str()), |ui| crate::media_cards::upload_card(ui, &u.name, u.sent, u.total, t)).inner { stop = Some(u.id.clone()); }
+                    }
+                    let recording = s.recording(&target);
+                    to_send = composer::show(ui, composer::WINDOW, &mut w.draft, composer::Mode::Send, w.attachment.as_mut(), &mut cancel, &mut attach, &mut poll, &mut picked, &mut pasted, recording, &mut voice, &[], &mut w.mentions, Some((&mut s.stickers, &s.avatars)), t);
+                    if let Some(id) = stop { s.cancel_upload(&id); }
+                    w.poll_open |= poll;
+                    // Files dropped on this window and the ones picked in its menu go to its room.
+                    let dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+                    s.attach_all(&dropped, target.clone());
+                    s.attach_all(&picked, target);
+                    if let Some(sticker) = s.stickers.chosen.take() { s.send_sticker_to(scope.clone(), sticker); }
+                    deferred.push((scope.clone(), pasted, attach, voice));
                 }));
+            }
+            if w.poll_open && let Some(done) = crate::poll::show(ui.ctx(), &mut w.poll_form, t) {
+                w.poll_open = false;
+                if let Some(draft) = done { s.send_poll(scope.clone(), draft); }
             }
             // Info and search of this window's room, inside the window (the main window's panels and flags stay as they are).
             if w.info_open {
@@ -198,17 +223,29 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             }));
             w.reading = (ui.input(|i| i.focused), w.heights.at_bottom);
             if let Some(body) = to_send {
-                s.send_to(scope.clone(), body, None, std::mem::take(&mut w.mentions));
+                s.send_to(scope.clone(), body, w.attachment.take(), std::mem::take(&mut w.mentions));
                 w.activity(scope);
             }
         });
     }
     for scope in closed {
+        if s.recording(&crate::session::Target::Window(scope.clone())).is_some() { s.stop_recording(false); }
         if let Some(w) = windows.close(&scope) {
             s.return_draft(scope, w.draft);
         }
     }
     s.windows = windows;
+    for (scope, pasted, acts, voice) in deferred {
+        let target = crate::session::Target::Window(scope);
+        if let Some(image) = pasted { s.attach_image(image, target.clone()); }
+        s.attach_acts(&acts, target.clone());
+        match voice {
+            Some(composer::VoiceAct::Start) => s.start_recording(target, ctx),
+            Some(composer::VoiceAct::Send) => s.stop_recording(true),
+            Some(composer::VoiceAct::Cancel) => s.stop_recording(false),
+            None => {}
+        }
+    }
     link
 }
 

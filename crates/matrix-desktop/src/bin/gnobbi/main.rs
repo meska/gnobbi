@@ -888,7 +888,7 @@ impl eframe::App for App {
                         }
                     }
                     _ if self.rail.accounts && session.profile_caps.is_some_and(|c| c.1) => self.account_form.pick(path.clone(), &self.root, &ctx),
-                    _ => session.attach_all(&dropped, false),
+                    _ => session.attach_all(&dropped, session::Target::Room),
                 }
             }
             if session.account.is_some() && !session.recovering() {
@@ -1375,7 +1375,7 @@ impl App {
                 static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                 if !ATTACHED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     let files: Vec<_> = path.split(':').map(std::path::PathBuf::from).collect();
-                    s.attach_all(&files, false);
+                    s.attach_all(&files, session::Target::Room);
                 }
             }
             // A headless seat never focuses the window, and egui drops the text focus with it: say it is focused.
@@ -2153,7 +2153,7 @@ impl App {
             let (mut close, mut out) = (false, info::ThreadOut::default());
             let mut acts = timeline::Acts { now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), ..Default::default() };
             let members = s.sidebar.selected().map_or(3, |r| r.info.joined_members);
-            let recording = s.recording(true);
+            let recording = s.recording(&session::Target::Thread);
             let w = self.prefs.thread_width.map_or(320., |w| w as f32);
             let hovered = ui.style().visuals.widgets.hovered.fg_stroke;
             let active = ui.style().visuals.widgets.active.fg_stroke;
@@ -2179,11 +2179,11 @@ impl App {
             } else if recording.is_some() {
                 s.stop_recording(false);
             }
-            if let Some(image) = out.pasted { s.attach_image(image, true); }
-            s.attach_all(&out.picked, true);
-            s.attach_acts(&out.attach, true);
+            if let Some(image) = out.pasted { s.attach_image(image, session::Target::Thread); }
+            s.attach_all(&out.picked, session::Target::Thread);
+            s.attach_acts(&out.attach, session::Target::Thread);
             match out.voice {
-                Some(composer::VoiceAct::Start) => s.start_recording(true, ui.ctx()),
+                Some(composer::VoiceAct::Start) => s.start_recording(session::Target::Thread, ui.ctx()),
                 Some(composer::VoiceAct::Send) => s.stop_recording(true),
                 Some(composer::VoiceAct::Cancel) => s.stop_recording(false),
                 None => {}
@@ -2269,7 +2269,7 @@ impl App {
                 let mut voice_act = None;
                 s.focus_feedback_composer(ui.ctx());
                 let members = s.members.as_ref().map_or(&[][..], |l| l.rows());
-                let recording = s.recording(false);
+                let recording = s.recording(&session::Target::Room);
                 let mut stop = None;
                 for u in s.room_uploads() {
                     if ui.push_id(("upload", u.id.as_str()), |ui| media_cards::upload_card(ui, &u.name, u.sent, u.total, t)).inner { stop = Some(u.id.clone()); }
@@ -2278,16 +2278,16 @@ impl App {
                 to_send = composer::show(ui, "", &mut s.draft, mode, s.attachment.as_mut(), &mut cancel, &mut attach_acts, &mut open_poll, &mut picked_files, &mut pasted_image, recording, &mut voice_act, &members, &mut s.mentions, Some((&mut s.stickers, &s.avatars)), t);
                 if let Some(id) = stop { s.cancel_upload(&id); } // after the composer: `members` borrows the session until then
                 if let Some(image) = pasted_image {
-                    s.attach_image(image, false);
+                    s.attach_image(image, session::Target::Room);
                 }
-                s.attach_acts(&attach_acts, false);
+                s.attach_acts(&attach_acts, session::Target::Room);
                 s.poll_open |= open_poll;
                 if let Some(sticker) = s.stickers.chosen.take() {
                     s.send_sticker(sticker);
                 }
-                s.attach_all(&picked_files, false);
+                s.attach_all(&picked_files, session::Target::Room);
                 match voice_act {
-                    Some(composer::VoiceAct::Start) => s.start_recording(false, ui.ctx()),
+                    Some(composer::VoiceAct::Start) => s.start_recording(session::Target::Room, ui.ctx()),
                     Some(composer::VoiceAct::Send) => s.stop_recording(true),
                     Some(composer::VoiceAct::Cancel) => s.stop_recording(false),
                     None => {}
@@ -2540,7 +2540,10 @@ impl App {
         if let Some(s) = &mut self.session
             && s.poll_open
         {
-            poll::show(ui.ctx(), s, &mut self.poll_form, t);
+            if let Some(done) = poll::show(ui.ctx(), &mut self.poll_form, t) {
+                s.poll_open = false;
+                if let (Some(draft), Some(scope)) = (done, s.draft_scope.clone()) { s.send_poll(scope, draft); }
+            }
         }
         if let Some(s) = &mut self.session
             && let Some(screen) = &mut s.poll_votes
