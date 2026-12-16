@@ -227,6 +227,18 @@ fn label_of(json: serde_json::Value) -> String {
 }
 
 #[test]
+fn marcos_event_has_no_mxc_the_pill_was_a_reaction_key() {
+    // The event of the report, verbatim: nothing in it is media, the row text is the body untouched.
+    let event = serde_json::json!({"body":"can you write in chat with a S pen","msgtype":"m.text","m.mentions":{}});
+    assert_eq!(label_of(event), "can you write in chat with a S pen");
+    // What carried an mxc:// on that row is a custom-emoji reaction (MSC4027): the engine hands its key on as is
+    // (it is the key to take the reaction back with) and the pill, not the text, must hide it (desktop `reactions.rs`).
+    let uri = "mxc://matrix.org/TgDWlYkloVkZul";
+    let rs = crate::history::aggregate_reactions(vec![(uri.into(), vec![("@me:x".into(), false)])], "@me:x");
+    assert_eq!((rs[0].key.as_str(), rs[0].count, rs[0].mine), (uri, 1, true));
+}
+
+#[test]
 fn non_text_message_types_get_real_labels() {
     let table = [
         (
