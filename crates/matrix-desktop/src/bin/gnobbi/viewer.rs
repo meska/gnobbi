@@ -970,3 +970,6 @@ mod swipe_tests;
 #[cfg(test)]
 #[path = "viewer_play_tests.rs"]
 mod play_tests;
+#[cfg(test)]
+#[path = "viewer_layout_tests.rs"]
+mod layout_tests;
