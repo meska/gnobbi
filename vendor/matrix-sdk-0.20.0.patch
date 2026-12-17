@@ -1083,3 +1083,44 @@ diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest
      }
 
      #[async_test]
+diff --git a/src/message_search.rs b/src/message_search.rs
+index 7e60effe..444557ff 100644
+--- a/src/message_search.rs
++++ b/src/message_search.rs
+@@ -144,6 +144,13 @@ impl Room {
+     }
+ }
+ 
++impl Room {
++    /// Gnobbi: how many messages this room's search index holds (local, no network).
++    pub async fn indexed_message_count(&self) -> Option<u64> {
++        self.client.search_index().lock().await.message_count(self.room_id())
++    }
++}
++
+ /// An error that can occur while searching messages, using the high-level
+ /// search helpers provided by this module.
+ #[derive(thiserror::Error, Debug)]
+diff --git a/src/search_index/mod.rs b/src/search_index/mod.rs
+index 45f2356a..c7519742 100644
+--- a/src/search_index/mod.rs
++++ b/src/search_index/mod.rs
+@@ -305,6 +305,18 @@ impl SearchIndexGuard<'_> {
+         index.bulk_execute(operations)
+     }
+ 
++    /// Gnobbi: how many messages the room's index holds; `None` when nothing was ever indexed or the index cannot be read.
++    pub fn message_count(&mut self, room_id: &RoomId) -> Option<u64> {
++        if !self.has_index(room_id) {
++            return None;
++        }
++        if !self.index_map.contains_key(room_id) {
++            let index = create_index(self.search_index_store_kind, room_id).ok()?;
++            self.index_map.insert(room_id.to_owned(), index);
++        }
++        self.index_map.get(room_id)?.message_count().ok()
++    }
++
+     /// Search a [`Room`]'s index for the query and return at most
+     /// max_number_of_results results.
+     pub(crate) fn search(

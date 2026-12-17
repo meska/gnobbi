@@ -225,6 +225,11 @@ impl RoomIndex {
         })
     }
 
+    /// Gnobbi: how many messages the committed index holds (read only, no query).
+    pub fn message_count(&self) -> Result<u64, IndexError> {
+        Ok(self.reader()?.searcher().num_docs())
+    }
+
     /// Do the costly part of opening this index ahead of the first search, i.e.
     /// opening all its segments.
     pub fn warm_up(&self) -> Result<(), IndexError> {

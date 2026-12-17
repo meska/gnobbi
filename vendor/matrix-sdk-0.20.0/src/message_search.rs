@@ -144,6 +144,13 @@ impl Room {
     }
 }
 
+impl Room {
+    /// Gnobbi: how many messages this room's search index holds (local, no network).
+    pub async fn indexed_message_count(&self) -> Option<u64> {
+        self.client.search_index().lock().await.message_count(self.room_id())
+    }
+}
+
 /// An error that can occur while searching messages, using the high-level
 /// search helpers provided by this module.
 #[derive(thiserror::Error, Debug)]

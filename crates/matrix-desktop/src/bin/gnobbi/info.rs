@@ -34,7 +34,7 @@ pub fn members_block(have_list: bool, failed: bool) -> MembersBlock {
     if have_list { MembersBlock::List } else if failed { MembersBlock::Failed } else { MembersBlock::Loading }
 }
 
-pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: bool, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
+pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::members::MemberList>, members_failed: bool, admin: Option<&crate::members::Admin>, knocks: Option<&mut crate::knocks::State>, me: &str, aliases: &mut AliasView, (status, hidden_status): (&mut matrix_desktop::StatusChoice, usize), upgrade: bool, developer: Option<Option<&matrix_engine::room_cache::RoomCache>>, avatars: &crate::avatar::Avatars, t: &DesignTokens) -> Out {
     let mut out = Out::default();
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
@@ -95,13 +95,16 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                 out.report = true;
             }
         });
-        if developer {
+        if developer.is_some() {
             ui.add_space(8.);
             ui.horizontal(|ui| {
                 ui.add_space(16.);
                 let width = (ui.available_width() - 16.).max(0.);
                 out.copy_state = ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::File, i18n::t("Copy room state")))).clicked();
             });
+        }
+        if let Some(cache) = developer {
+            cache_section(ui, cache, t);
         }
         if room.info.knock_admin && let Some(k) = knocks {
             ui.add_space(8.);
@@ -130,6 +133,35 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
     });
     crate::touch_list::after(ui.ctx(), &area);
     out
+}
+
+/// Debug mode: the room's «Cache», read only; «Copy» puts the same lines on the clipboard. `None`: still loading.
+fn cache_section(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::RoomCache>, t: &DesignTokens) {
+    ui.add_space(12.);
+    ui.horizontal(|ui| {
+        ui.add_space(16.);
+        ui.label(RichText::new(i18n::t("Cache")).strong().color(rgb(t.text)));
+    });
+    let Some(cache) = cache else {
+        ui.vertical_centered(|ui| ui.spinner());
+        return;
+    };
+    let rows = crate::cache_rows::rows(cache, &chrono::Local, matrix_desktop::time_fmt::active());
+    for (label, value) in &rows {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(16.);
+            ui.label(RichText::new(format!("{label}:")).size(12.).color(rgb(t.secondary)));
+            ui.label(RichText::new(value).size(12.).color(rgb(t.text)));
+        });
+    }
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
+        ui.add_space(16.);
+        let width = (ui.available_width() - 16.).max(0.);
+        if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::Copy, i18n::t("Copy")))).clicked() {
+            ui.ctx().copy_text(crate::cache_rows::summary(&rows));
+        }
+    });
 }
 
 /// One stretch of the topic drawn in a single style; `url` makes it a link.
@@ -1171,6 +1203,7 @@ mod developer_tests {
         let room = matrix_desktop::SidebarRoom { scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!a:x") }, name: "a".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
         let profile = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
         let tokens = matrix_desktop::Theme::Dark.tokens();
+        let cache = matrix_engine::room_cache::RoomCache { in_memory: 7, on_disk: 41, ..Default::default() };
         let ctx = crate::icons::test_context();
         let json = super::user_copy(on, "@a:t", Some(&profile), None, None);
         let mut texts = Vec::new();
@@ -1179,7 +1212,7 @@ mod developer_tests {
                 if panel {
                     let (mut status, mut input) = (Default::default(), String::new());
                     let mut view = super::AliasView { data: None, error: None, input: &mut input, action: None };
-                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on, &Default::default(), &tokens);
+                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), &tokens);
                 } else {
                     let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
                     super::card(ui, "@a:t", Some(&profile), None, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
@@ -1205,6 +1238,15 @@ mod developer_tests {
         let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
         assert!(super::user_copy(false, "@a:t", Some(&p), None, None).is_none());
         assert!(super::user_copy(true, "@a:t", Some(&p), None, None).is_some());
+    }
+
+    #[test]
+    fn cache_section_has_every_row_and_copy_only_with_the_switch_on() {
+        let (on, off) = (painted(true), painted(false));
+        for text in ["Cache", "Events in memory:", "Events on disk:", "First known event:", "Last known event:", "Back token:", "Forward token:", "Start of history reached:", "Indexed messages:", "Copy", "41"] {
+            assert!(on.contains(text), "{text} missing with the switch on: {on}");
+        }
+        assert!(!off.contains("Events in memory") && !off.split('|').any(|t| t == "Cache" || t == "Copy"), "cache shown with the switch off: {off}");
     }
 
     #[test]

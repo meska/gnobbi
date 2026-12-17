@@ -454,6 +454,9 @@ pub enum OperationCommand {
     /// Debug mode, «Copy room state»: the SDK's view of `scope`; answered with `OperationResult::EventJson` (empty `target`).
     #[cfg(feature = "sdk")]
     RoomStateJson { scope: RoomScope },
+    /// Debug mode, «Cache» in room info: what the local stores hold for `scope`; answered with `OperationResult::RoomCache`.
+    #[cfg(feature = "sdk")]
+    RoomCache { scope: RoomScope },
     /// «Condividi pack» → «Invia in una chat»: `link` as a plain message into each room of `rooms`; answered with `OperationResult::LinkSent`.
     SendLink {
         link: String,
@@ -758,6 +761,11 @@ pub enum OperationResult {
     EventJson {
         target: EventId,
         json: Option<String>,
+    },
+    #[cfg(feature = "sdk")]
+    RoomCache {
+        scope: RoomScope,
+        cache: Option<crate::room_cache::RoomCache>,
     },
     #[cfg(feature = "sdk")]
     LinkSent {

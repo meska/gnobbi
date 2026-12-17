@@ -892,6 +892,16 @@ message	Unpin	Sgancia
 	Copy JSON source	Copia sorgente JSON
 	Copy room state	Copia stato stanza
 	Copy user	Copia utente
+	Cache	Cache
+	Events in memory	Eventi in memoria
+	Events on disk	Eventi su disco
+	First known event	Primo evento noto
+	Last known event	Ultimo evento noto
+	Back token	Token indietro
+	Forward token	Token avanti
+	Start of history reached	Inizio cronologia raggiunto
+	Indexed messages	Messaggi indicizzati
+	unknown	sconosciuto
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
 	Layout boxes	Riquadri di layout

@@ -524,6 +524,8 @@ pub struct Session {
     pub developer: bool,
     /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
     json_copy: Option<String>,
+    /// Debug mode: the «Cache» of the open room info, asked once per opening (`None` data: still loading).
+    pub room_cache: Option<(matrix_domain::RoomScope, Option<matrix_engine::room_cache::RoomCache>)>,
     /// Previews the server returned, by URL; the cards read it through `Acts`. A URL with none is only in `previews_asked`.
     previews: std::sync::Arc<std::collections::HashMap<String, matrix_engine::link_preview::LinkPreview>>,
     previews_asked: std::collections::HashSet<String>,
@@ -781,6 +783,7 @@ impl Session {
             link_previews: true,
             developer: false,
             json_copy: None,
+            room_cache: None,
             previews: Default::default(),
             previews_asked: Default::default(),
             previews_chan: std::sync::mpsc::channel(),
@@ -2532,6 +2535,12 @@ impl Session {
             self.json_copy = json;
             return true; // a repaint, so the next poll copies it
         }
+        if let OperationResult::RoomCache { scope, cache } = result {
+            if self.developer && let Some(slot) = self.room_cache.as_mut().filter(|(s, _)| *s == scope) {
+                slot.1 = cache;
+            }
+            return true;
+        }
         if let Some(changed) = self.result_room_and_space(&result) {
             return changed;
         }
@@ -3747,6 +3756,16 @@ impl Session {
         self.op_queue.push(OperationCommand::RoomStateJson { scope });
     }
 
+    /// Debug mode: asks once for the cache of `scope` (room info open). With the switch off nothing is read and nothing is kept.
+    pub fn want_room_cache(&mut self, scope: &matrix_domain::RoomScope) {
+        if !self.developer {
+            self.room_cache = None;
+        } else if self.room_cache.as_ref().is_none_or(|(s, _)| s != scope) {
+            self.room_cache = Some((scope.clone(), None));
+            self.op_queue.push(OperationCommand::RoomCache { scope: scope.clone() });
+        }
+    }
+
     /// A sticker pack's link, as a plain message, into each of `rooms`.
     pub fn link_send(&mut self, link: String, rooms: Vec<String>) {
         self.op_queue.push(OperationCommand::SendLink { link, rooms });
@@ -4611,6 +4630,24 @@ mod leave_tests {
         assert_eq!(owner_of(&b, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&window));
         assert_eq!(owner_of(&a, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&main));
         assert_eq!(owner_of(&EventId::new("$z"), rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), None);
+    }
+
+    #[test]
+    fn the_room_cache_is_asked_once_and_never_with_the_switch_off() {
+        let mut s = session();
+        let (a, b) = (scope("a"), scope("b"));
+        s.want_room_cache(&a);
+        assert!(s.room_cache.is_none() && s.op_queue.is_empty(), "switch off: nothing asked, nothing kept");
+        s.developer = true;
+        s.want_room_cache(&a);
+        s.want_room_cache(&a);
+        assert_eq!(s.op_queue.len(), 1);
+        assert!(s.handle_result(OperationResult::RoomCache { scope: b.clone(), cache: Some(Default::default()) }));
+        assert!(s.room_cache.as_ref().is_some_and(|(_, c)| c.is_none()), "the answer of another room is dropped");
+        assert!(s.handle_result(OperationResult::RoomCache { scope: a.clone(), cache: Some(Default::default()) }));
+        assert!(s.room_cache.as_ref().is_some_and(|(_, c)| c.is_some()));
+        s.want_room_cache(&b);
+        assert_eq!(s.op_queue.len(), 2);
     }
 
     #[test]

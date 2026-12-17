@@ -282,6 +282,7 @@ pub mod sticker_anim;
 pub mod forward;
 #[cfg(feature = "sdk")]
 pub mod room_state;
+pub mod room_cache;
 pub mod media;
 #[cfg(feature = "sdk")]
 pub mod matrix_link;

@@ -13,6 +13,7 @@ use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
 mod about;
+mod cache_rows;
 mod frame_times;
 mod layout_boxes;
 mod password;
@@ -2024,7 +2025,11 @@ impl App {
             s.watch_knocks();
             if s.info_open && s.sidebar.selected().is_some() {
                 s.refresh_member_order();
+                if let Some(scope) = s.sidebar.selected().map(|r| r.scope.clone()) {
+                    s.want_room_cache(&scope);
+                }
             } else {
+                s.room_cache = None; // reopened: read again
                 (s.member_order_fresh, s.members_page) = (false, false);
                 s.member_query.clear();
             }
@@ -2055,7 +2060,7 @@ impl App {
                     let p = members::page(ui, list, &mut s.member_query, None, admin, &s.user, &s.avatars, t);
                     (out.member, page_back) = (p.act, p.back);
                 } else {
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer, &s.avatars, t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).map(|(_, d)| d.as_ref())).flatten(), &s.avatars, t);
                 }
             }));
             alias_action = view.action.take();

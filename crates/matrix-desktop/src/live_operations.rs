@@ -342,6 +342,7 @@ impl LiveOperations {
             | OperationResult::Forwarded { .. }
             | OperationResult::LinkSent { .. }
             | OperationResult::EventJson { .. }
+            | OperationResult::RoomCache { .. }
             | OperationResult::Profile { .. }
             | OperationResult::Ignored { .. }
             | OperationResult::Reported { .. }

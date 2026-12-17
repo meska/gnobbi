@@ -305,6 +305,18 @@ impl SearchIndexGuard<'_> {
         index.bulk_execute(operations)
     }
 
+    /// Gnobbi: how many messages the room's index holds; `None` when nothing was ever indexed or the index cannot be read.
+    pub fn message_count(&mut self, room_id: &RoomId) -> Option<u64> {
+        if !self.has_index(room_id) {
+            return None;
+        }
+        if !self.index_map.contains_key(room_id) {
+            let index = create_index(self.search_index_store_kind, room_id).ok()?;
+            self.index_map.insert(room_id.to_owned(), index);
+        }
+        self.index_map.get(room_id)?.message_count().ok()
+    }
+
     /// Search a [`Room`]'s index for the query and return at most
     /// max_number_of_results results.
     pub(crate) fn search(

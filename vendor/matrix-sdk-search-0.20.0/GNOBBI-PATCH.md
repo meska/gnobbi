@@ -8,4 +8,6 @@ Only `src/index/mod.rs` changes; the full diff is `vendor/matrix-sdk-search-0.20
 - `search_query`: the upstream query-syntax search. `search`: plain-text search where every word must match and the last word also matches as a prefix; user text is never parsed as tantivy query syntax (`(`, `a:b`, `"…"` raise errors upstream). Results are newest first via upstream ordering.
 - `contains()` uses `search_query`.
 
+- `RoomIndex::message_count()`: documents in the committed index (read only), for the debug «Cache» section.
+
 Remove this directory and the `[patch]` entry once upstream offers the same.

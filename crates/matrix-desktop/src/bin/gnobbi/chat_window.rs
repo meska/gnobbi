@@ -198,7 +198,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
                     let mut alias_input = String::new();
                     let mut aliases = crate::info::AliasView { data: None, error: None, input: &mut alias_input, action: None };
-                    let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, false, &s.avatars, t);
+                    let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, None, &s.avatars, t);
                     link = link.take().or(out.open_link);
                     if status != was { s.status_choices.set(&room_id, status); }
                 }));
