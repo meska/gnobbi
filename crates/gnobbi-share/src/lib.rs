@@ -32,7 +32,7 @@ pub fn write_index(dir: &Path, accounts: &[IndexAccount]) -> io::Result<()> {
             let rooms: Vec<_> = a
                 .rooms
                 .iter()
-                .filter(|r| !r.info.invited && !r.info.is_space)
+                .filter(|r| !r.info.pending() && !r.info.is_space)
                 .map(|r| json!({"id": r.scope.room_id.as_str(), "name": r.name, "ts": r.info.last_event_ts, "dm": r.info.dm_user_id}))
                 .collect();
             json!({"tag": a.tag, "label": a.label, "rooms": rooms})
@@ -121,7 +121,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut invite = room("9", "invite", Some(99), None);
         invite.info.invited = true;
-        let a = [room("1", "Anna Rossi", Some(10), Some("@arossi:x.org")), room("2", "Family", Some(30), None), invite];
+        let mut knock = room("8", "knock", Some(98), None);
+        knock.info.knocked = true;
+        let a = [room("1", "Anna Rossi", Some(10), Some("@arossi:x.org")), room("2", "Family", Some(30), None), invite, knock];
         let b = [room("3", "Famiglia", Some(50), None)];
         write_index(&dir, &[IndexAccount { tag: "1:1:accounts/1", label: "@a:x.org", rooms: &a }, IndexAccount { tag: "2:2:accounts/2", label: "@b:y.org", rooms: &b }]).unwrap();
 

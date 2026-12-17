@@ -162,7 +162,7 @@ fn list_max_width(window_width: f32) -> f32 { (window_width - MIN_WIDTH).clamp(2
 fn publish_share_index(data: &std::path::Path, accounts: &[(&Session, &std::path::Path)]) {
     let rooms: Vec<Vec<matrix_engine::RoomSummary>> = accounts.iter().map(|(s, _)| s.sidebar.rooms().iter().map(|r| matrix_engine::RoomSummary {
         scope: r.scope.clone(), name: r.name.clone(), unread: 0,
-        info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, is_space: r.info.is_space, ..Default::default() },
+        info: matrix_engine::RoomInfo { last_event_ts: r.info.last_event_ts, dm_user_id: r.info.dm_user_id.clone(), invited: r.info.invited, knocked: r.info.knocked, is_space: r.info.is_space, ..Default::default() },
     }).collect()).collect();
     let tags: Vec<Option<String>> = accounts.iter().zip(&rooms).map(|((s, root), rooms)| {
         let dir = root.strip_prefix(data).ok()?.to_string_lossy().into_owned();
@@ -793,6 +793,12 @@ impl eframe::App for App {
         // Here, not in `ui`: a window hidden to the tray is never drawn (on Wayland it gets no frame callbacks), and a tray click must still reach it.
         self.tray(ctx);
         let Some(session) = &mut self.session else {
+            // Signed out of every account: the share extension must not keep offering their chats.
+            #[cfg(target_os = "ios")]
+            if let Some(d) = &self.dirs && !self.share_key.is_empty() && self.parked.is_empty() {
+                publish_share_index(&d.data, &[]);
+                self.share_key.clear();
+            }
             self.selection_step();
             return;
         };
@@ -1089,7 +1095,7 @@ impl eframe::App for App {
         static WAKER: std::sync::Once = std::sync::Once::new();
         WAKER.call_once(|| { let c = ctx.clone(); matrix_desktop::share_intake::set_waker(move || c.request_repaint()); });
         #[cfg(target_os = "android")]
-        if self.session.as_ref().is_some_and(|s| s.account.is_some()) { self.shortcuts_step(&ctx); }
+        self.shortcuts_step(&ctx);
         if self.share_step(&ctx, &t) { return; }
         let ui = &mut mobile::safe_ui(ui, list_fill(&t));
         // macOS: the content runs under the transparent titlebar; paint that strip like the bars below it.

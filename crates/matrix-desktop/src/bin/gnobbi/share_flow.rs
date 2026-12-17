@@ -123,8 +123,15 @@ fn request(job: &Job, limit: u64) -> Option<SendRequest> {
     Some(SendRequest { scope: job.scope.clone(), transaction_id: fresh_transaction_id(), body: job.body.clone(), attachment, poll: None, mentions: Vec::new() })
 }
 
-fn key(slot: usize, scope: &RoomScope) -> String {
-    format!("{slot}\t{}", scope.room_id.as_str())
+/// The tick of a chat: the account's user id, not its slot (a tap on a notification swaps the slots under an open sheet).
+fn key(user: &str, scope: &RoomScope) -> String {
+    format!("{user}\t{}", scope.room_id.as_str())
+}
+
+/// The slot the account of a `key` has now, and the room id.
+fn locate<'a>(users: &[String], key: &'a str) -> Option<(usize, &'a str)> {
+    let (user, room) = key.split_once('\t')?;
+    Some((users.iter().position(|u| u == user)?, room))
 }
 
 fn user_id(s: &crate::session::Session) -> String {
@@ -149,6 +156,7 @@ impl App {
         let sessions = self.share_sessions();
         let rooms: Vec<Vec<RoomSummary>> = sessions.iter().map(|s| summaries(s)).collect();
         let refs: Vec<&[RoomSummary]> = rooms.iter().map(Vec::as_slice).collect();
+        let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
         let several = sessions.iter().filter(|s| s.account.is_some()).count() > 1;
         flow.sheet.targets = share::share_targets(&refs, &flow.sheet.query)
             .into_iter()
@@ -156,7 +164,7 @@ impl App {
                 let (owner, room) = (sessions[t.account], &sessions[t.account].sidebar.rooms()[t.room]);
                 let who = if owner.account_name.is_empty() { &owner.user } else { &owner.account_name };
                 Target {
-                    key: key(t.account, &room.scope),
+                    key: key(&users[t.account], &room.scope),
                     name: room.name.clone(),
                     initials: room.initials.clone(),
                     color: room.color,
@@ -166,7 +174,7 @@ impl App {
             })
             .collect();
         if let Some(((user, room), since)) = flow.want.clone() {
-            let found = sessions.iter().enumerate().find_map(|(slot, s)| (user_id(s) == user).then(|| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(slot, &r.scope))).flatten());
+            let found = sessions.iter().enumerate().find_map(|(slot, s)| (users[slot] == user).then(|| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(&users[slot], &r.scope))).flatten());
             if let Some(k) = found {
                 flow.sheet.selected = vec![k];
                 flow.want = None;
@@ -179,11 +187,11 @@ impl App {
     /// The scope of each ticked chat.
     fn share_chats(&self, selected: &[String]) -> Vec<(usize, RoomScope)> {
         let sessions = self.share_sessions();
+        let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
         selected
             .iter()
             .filter_map(|k| {
-                let (slot, room) = k.split_once('\t')?;
-                let slot: usize = slot.parse().ok()?;
+                let (slot, room) = locate(&users, k)?;
                 sessions.get(slot)?.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| (slot, r.scope.clone()))
             })
             .collect()
@@ -234,7 +242,9 @@ impl App {
         }
         let Some(mut f) = flow else { return false };
         // The Back key (Android) or Esc is Cancel, as on the button.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack) | i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        // While the messages go out it does nothing: ending the process would leave the queued requests to start on the next launch.
+        let busy = matches!(f.sheet.phase, Phase::Sending(_));
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack) | i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) && !busy {
             mobile::finish_share(None);
             return true;
         }
@@ -268,7 +278,8 @@ impl App {
             return true;
         }
         match share_sheet::show(ctx, &mut f.sheet, t) {
-            Some(Action::Cancel) => { mobile::finish_share(None); return true; }
+            Some(Action::Cancel) if !busy => { mobile::finish_share(None); return true; }
+            Some(Action::Cancel) => {}
             Some(Action::Send) => {
                 let mut sending = match f.sending.take() {
                     Some(retry) => retry, // after a failure: only what did not go
@@ -312,6 +323,11 @@ impl App {
                 })
                 .collect();
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+            // No chat left (signed out everywhere): the tiles go too.
+            if entries.is_empty() && !state.published.is_empty() {
+                mobile::commit_shortcuts();
+                state.published.clear();
+            }
             if entries.is_empty() || ids == state.published {
                 self.shortcuts = state;
                 return;
@@ -423,6 +439,16 @@ mod tests {
     fn links_and_sizes() {
         assert!(is_link("https://example.org/a?b=1") && !is_link("see https://example.org") && !is_link("example.org"));
         assert_eq!((size_label(1), size_label(2048), size_label(5 << 20)), ("1 kB".into(), "2 kB".into(), "5.0 MB".into()));
-        assert_eq!(key(1, &scope("a")), "1\t!a:t.invalid");
+        assert_eq!(key("@u:t.invalid", &scope("a")), "@u:t.invalid\t!a:t.invalid");
+    }
+
+    #[test]
+    fn the_tick_follows_the_account_when_the_slots_swap() {
+        let users = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+        // Two accounts in the same room; the second one is ticked, then a notification brings it to slot 0.
+        let ticked = key("@b:t.invalid", &scope("shared"));
+        assert_eq!(locate(&users("@a:t.invalid", "@b:t.invalid"), &ticked), Some((1, "!shared:t.invalid")));
+        assert_eq!(locate(&users("@b:t.invalid", "@a:t.invalid"), &ticked), Some((0, "!shared:t.invalid")));
+        assert_eq!(locate(&users("@a:t.invalid", "@c:t.invalid"), &ticked), None, "the account is gone");
     }
 }

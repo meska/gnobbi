@@ -103,7 +103,7 @@ pub fn show(ctx: &egui::Context, s: &mut Sheet, t: &DesignTokens) -> Option<Acti
         let compact = safe.height() < 3. * side + 2. * crate::rows::ROW + THUMB + 60.;
         egui::Panel::top("share-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 6))).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
             ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), side), crate::dir::row_rev(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new(i18n::t("Cancel")).min_size(Vec2::new(side, side))).clicked() {
+                if ui.add_enabled(!busy, egui::Button::new(i18n::t("Cancel")).min_size(Vec2::new(side, side))).clicked() {
                     action = Some(Action::Cancel);
                 }
                 ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
@@ -390,6 +390,19 @@ mod tests {
     fn tap(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         vec![vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]]
+    }
+
+    #[test]
+    fn cancel_does_nothing_while_the_messages_go_out() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let screen = Vec2::new(402., 800.);
+        let at = egui::pos2(screen.x - PAD - crate::metrics::button() / 2., 6. + crate::metrics::button() / 2.);
+        let ctx = crate::icons::test_context();
+        let mut s = fixture(&ctx, "");
+        assert_eq!(run(&ctx, &mut s, screen, tap(at)).0, Some(Action::Cancel), "while picking");
+        s.phase = Phase::Sending(0.3);
+        assert_eq!(run(&ctx, &mut s, screen, tap(at)).0, None, "while sending");
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
