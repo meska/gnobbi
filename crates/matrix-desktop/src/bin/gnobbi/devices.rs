@@ -388,19 +388,23 @@ fn action_pair(ui: &mut egui::Ui, yes_on: bool, no_on: bool, yes: &str, no: &str
     let font = egui::TextStyle::Button.resolve(ui.style());
     let wide = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x + 2. * ui.spacing().button_padding.x > half;
     let stacked = wide(yes) || wide(no);
-    let size = egui::vec2(if stacked { ui.available_width() } else { half }, crate::metrics::button());
+    // Desktop: natural width, left-aligned like `list::confirm_modal`; the equal/stacked layout is for touch.
+    let size = egui::vec2(if !crate::mobile::touch() { 0. } else if stacked { ui.available_width() } else { half }, crate::metrics::button());
     let draw = |ui: &mut egui::Ui| {
         let a = egui::Button::new(egui::RichText::new(yes).color(rgb(t.on_accent))).fill(rgb(t.accent));
-        let a = ui.add_enabled_ui(yes_on, |ui| ui.add_sized(size, a)).inner.clicked();
-        let b = ui.add_enabled_ui(no_on, |ui| ui.add_sized(size, egui::Button::new(no))).inner.clicked();
+        let a = ui.add_enabled_ui(yes_on, |ui| ui.add(a.min_size(size))).inner.clicked();
+        let b = ui.add_enabled_ui(no_on, |ui| ui.add(egui::Button::new(no).min_size(size))).inner.clicked();
         (a, b)
     };
-    if stacked { ui.vertical(draw).inner } else { ui.horizontal(draw).inner }
+    if stacked && crate::mobile::touch() { ui.vertical(draw).inner } else { ui.horizontal(draw).inner }
 }
+
+/// Full row on touch (equal, easy targets), natural width on desktop.
+fn full_width(ui: &egui::Ui) -> f32 { if crate::mobile::touch() { ui.available_width() } else { 0. } }
 
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, t: &DesignTokens) -> bool {
     let button = egui::Button::new(egui::RichText::new(label).color(rgb(t.on_accent))).fill(rgb(t.accent));
-    ui.add_enabled_ui(enabled, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], button)).inner.clicked()
+    ui.add_enabled_ui(enabled, |ui| ui.add(button.min_size(egui::vec2(full_width(ui), crate::metrics::button())))).inner.clicked()
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=recovery-key[-filled|-busy|-failed|-done]: the dialog alone, with made-up state.
@@ -426,7 +430,7 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
     });
     ui.label(i18n::t("Save it now: it will not be shown again"));
     let failed = save_failed_id(ui, key);
-    if ui.add_sized([ui.available_width(), crate::metrics::button()], egui::Button::new(i18n::t("Save to file"))).clicked() {
+    if ui.add(egui::Button::new(i18n::t("Save to file")).min_size(egui::vec2(full_width(ui), crate::metrics::button()))).clicked() {
         ui.data_mut(|d| d.remove::<bool>(failed));
         crate::pick::save_start(ui.ctx(), i18n::t("Save to file"), i18n::t("gnobbi-recovery-key.txt"));
     }
@@ -474,13 +478,13 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
                 });
             } else if let Some((text, _)) = &page.line {
                 ui.colored_label(ui.visuals().error_fg_color, text.as_str());
-                close = ui.add_sized([ui.available_width(), crate::metrics::button()], egui::Button::new(i18n::t("Close"))).clicked();
+                close = ui.add(egui::Button::new(i18n::t("Close")).min_size(egui::vec2(full_width(ui), crate::metrics::button()))).clicked();
             }
             return;
         };
         key_view(ui, key, &mut page.kept);
         ui.checkbox(&mut page.kept, i18n::t("I kept it elsewhere"));
-        close = ui.add_enabled(page.kept, egui::Button::new(i18n::t("Done")).min_size(egui::vec2(ui.available_width(), crate::metrics::button()))).clicked();
+        close = ui.add_enabled(page.kept, egui::Button::new(i18n::t("Done")).min_size(egui::vec2(full_width(ui), crate::metrics::button()))).clicked();
     }));
     if close {
         v.confirm_key_saved();
@@ -580,7 +584,14 @@ mod tests {
         let (a, b) = (find("Button", first), find("Button", second));
         let win = found.iter().find(|(r, _, _)| r == "Window").unwrap_or_else(|| panic!("{what}: no window")).2;
         let inside = |r: egui::Rect, o: egui::Rect| r.left() >= o.left() - 1. && r.right() <= o.right() + 1. && r.top() >= o.top() - 1. && r.bottom() <= o.bottom() + 1.;
-        assert!((a.width() - b.width()).abs() <= 1., "{what}: widths {} vs {}", a.width(), b.width());
+        if width > 600. {
+            // Desktop: natural widths on one row, left-aligned, not stretched across the dialog.
+            // The new-key buttons sit one under the other (save, checkbox, done); the offer's sit on one row.
+            assert!(what.ends_with("new key") || ((a.top() - b.top()).abs() <= 1. && (a.right() < b.left() || b.right() < a.left())), "{what}: desktop buttons not on one row {a:?} {b:?}");
+            assert!(a.width() < win.width() - 40. && b.width() < win.width() - 40., "{what}: desktop buttons stretched {a:?} {b:?} in {win:?}");
+        } else {
+            assert!((a.width() - b.width()).abs() <= 1., "{what}: widths {} vs {}", a.width(), b.width());
+        }
         assert!((a.top() - b.top()).abs() <= 1. || b.top() >= a.bottom() - 1., "{what}: neither one row nor stacked {a:?} {b:?}");
         assert!(inside(a, win) && inside(b, win), "{what}: buttons outside the window {win:?} {a:?} {b:?}");
         assert!(inside(win, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))), "{what}: window outside the screen {win:?}");
