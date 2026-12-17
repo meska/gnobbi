@@ -18,6 +18,8 @@ pub struct Info<'a> {
     pub license: &'a str,
     /// The diagnostic block, built when «Copy diagnostics» is clicked.
     pub diagnostics: &'a dyn Fn() -> String,
+    /// The «Sync status» rows (label, value); empty drops the section.
+    pub sync: &'a [(String, String)],
 }
 
 /// What the user did on the page in this frame.
@@ -51,6 +53,17 @@ pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &
                             ui.label(RichText::new(i18n::t("Copy diagnostics")).color(rgb(t.text)));
                             crate::info::copy_button_lazy(ui, "diagnostics", i18n::t("Copy diagnostics"), info.diagnostics);
                         });
+                    }
+                    // Not drawn at all with the debug mode off.
+                    if *debug && !info.sync.is_empty() {
+                        crate::settings::section(ui, i18n::t("Sync status"), t);
+                        for (label, value) in info.sync {
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| ui.add(egui::Label::new(value).wrap()));
+                            });
+                        }
+                        crate::info::copy_button(ui, "sync-status", &crate::sync_state::text(info.sync));
                     }
                 });
             });
@@ -120,7 +133,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 
 #[cfg(any(debug_assertions, test))]
 fn sample() -> Info<'static> {
-    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new }
+    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new, sync: &[] }
 }
 
 #[cfg(test)]
@@ -242,7 +255,7 @@ mod tests {
     fn from_build() -> Info<'static> {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let date: &'static str = Box::leak(b.built().into_boxed_str()); // a test: the leak is a few bytes
-        Info { icon: IconChoice::default(), version: b.version, sha: b.shown_sha(), date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new }
+        Info { icon: IconChoice::default(), version: b.version, sha: b.shown_sha(), date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new, sync: &[] }
     }
 
     /// Settings has the row, a click opens the page with the build version and gnobbi.chat, «‹» returns to the Settings.
@@ -307,6 +320,23 @@ mod tests {
             assert_eq!(f.has("Frame times"), debug, "debug {debug}: {:?}", f.seen);
             assert_eq!(f.has("Layout boxes"), debug, "debug {debug}: {:?}", f.seen);
             if debug { assert!(f.at("Frame times").y > f.at("Debug mode").y); }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// «Sync status» is drawn only with debug mode on, even when the caller hands over rows.
+    #[test]
+    fn sync_status_section_exists_only_with_debug_mode() {
+        let _en = English;
+        let rows = vec![("Rooms".to_owned(), "7".to_owned())];
+        let info = Info { sync: &rows, ..from_build() };
+        for debug in [false, true] {
+            let mut f = Flow::new(436., true, "en");
+            f.debug = debug;
+            f.rail.about = true;
+            f.settle(&info);
+            assert_eq!(f.has("Sync status"), debug, "debug {debug}: {:?}", f.seen);
+            assert_eq!(f.has("7"), debug, "debug {debug}: {:?}", f.seen);
         }
         crate::mobile::FORCE_TOUCH.set(false);
     }

@@ -16,6 +16,7 @@ mod about;
 mod cache_rows;
 mod frame_times;
 mod layout_boxes;
+mod sync_state;
 mod password;
 mod email;
 mod forgot;
@@ -465,8 +466,12 @@ impl App {
     fn about_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let built = b.built();
+        let rows = match &self.session {
+            Some(s) if self.prefs.debug => s.sync_state.rows(s.sync, &s.user, s.sidebar.rooms().len()),
+            _ => Vec::new(),
+        };
         let (self_dirs, self_root, theme, prefs) = (&self.dirs, &self.root, self.theme, self.prefs.clone());
-        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs) };
+        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs), sync: &rows };
         let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, t);
         if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed {
             // On: the buffer is created here; off: it is dropped.

@@ -1,0 +1,112 @@
+//! «Sync status» of the debug mode: what the engine already reported (room-list status, send queue), kept per session.
+//! No request of its own; the numbers count what this run saw plus the messages an earlier run left in the queue.
+use matrix_desktop::i18n;
+use matrix_engine::{RoomSyncStatus, sending::{SendEvent, SendNotice}};
+use std::collections::HashMap;
+use std::time::SystemTime;
+
+#[derive(Default)]
+pub struct SyncState {
+    last_ok: Option<SystemTime>,
+    last_error: Option<RoomSyncStatus>,
+    /// Messages in the send queue: transaction → failed.
+    queue: HashMap<matrix_domain::TransactionId, bool>,
+}
+
+impl SyncState {
+    pub fn status(&mut self, s: RoomSyncStatus) {
+        match s {
+            // shortcut: «Ready» is reported once per recovery, not per sync round; upgrade if the engine reports every round.
+            RoomSyncStatus::Ready => self.last_ok = Some(SystemTime::now()),
+            RoomSyncStatus::AuthenticationFailed | RoomSyncStatus::SyncFailed => self.last_error = Some(s),
+            RoomSyncStatus::Connecting => {}
+        }
+    }
+
+    pub fn send(&mut self, e: &SendEvent) {
+        match e {
+            SendEvent::Result(r) => match &r.result {
+                Err(err) if *err != matrix_engine::sending::SendError::Cancelled => { self.queue.insert(r.transaction_id.clone(), true); }
+                _ => { self.queue.remove(&r.transaction_id); }
+            },
+            SendEvent::Notice { transaction_id, notice, .. } => match notice {
+                SendNotice::Queued | SendNotice::Retrying => { self.queue.insert(transaction_id.clone(), false); }
+                SendNotice::Restored { failed, .. } => { self.queue.insert(transaction_id.clone(), *failed); }
+                SendNotice::Cancelled => { self.queue.remove(transaction_id); }
+                SendNotice::Edited { .. } => {}
+            },
+        }
+    }
+
+    /// The rows, already in the app language.
+    pub fn rows(&self, sync: Option<RoomSyncStatus>, account: &str, rooms: usize) -> Vec<(String, String)> {
+        let state = match sync {
+            None => "Stopped",
+            Some(RoomSyncStatus::Connecting) => "Connecting…",
+            Some(RoomSyncStatus::Ready) => "Running",
+            Some(_) => "Error",
+        };
+        let at = self.last_ok.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or_else(
+            || "—".to_owned(),
+            |d| matrix_desktop::time_fmt::date_time_in(d.as_millis() as u64, &chrono::Local, matrix_desktop::time_fmt::active()),
+        );
+        let error = match self.last_error {
+            Some(RoomSyncStatus::AuthenticationFailed) => i18n::t("Sign-in failed"),
+            Some(_) => i18n::t("Sync interrupted"),
+            None => "—",
+        };
+        let failed = self.queue.values().filter(|f| **f).count();
+        let queue = i18n::t("{pending} pending · {failed} failed").replace("{pending}", &(self.queue.len() - failed).to_string()).replace("{failed}", &failed.to_string());
+        vec![
+            (i18n::t("Sync").into(), i18n::t(state).into()),
+            (i18n::t("Last successful sync").into(), at),
+            (i18n::t("Last error").into(), error.into()),
+            (i18n::t("Queued messages").into(), queue),
+            (i18n::t("Account").into(), account.into()),
+            (i18n::t("Rooms").into(), rooms.to_string()),
+        ]
+    }
+}
+
+/// The rows as plain text for the clipboard.
+pub fn text(rows: &[(String, String)]) -> String {
+    rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_domain::{RoomScope, TransactionId};
+    use matrix_engine::sending::SendError;
+
+    fn scope() -> RoomScope { RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x.invalid") } }
+
+    fn notice(id: &str, notice: SendNotice) -> SendEvent {
+        SendEvent::Notice { scope: scope(), transaction_id: TransactionId::new(id), notice }
+    }
+
+    #[test]
+    fn queue_counts_follow_the_send_events() {
+        let mut s = SyncState::default();
+        s.send(&notice("a", SendNotice::Queued));
+        s.send(&notice("b", SendNotice::Queued));
+        s.send(&notice("c", SendNotice::Restored { body: String::new(), failed: true }));
+        s.send(&notice("b", SendNotice::Cancelled));
+        s.send(&SendEvent::Result(matrix_engine::sending::SendResult { scope: scope(), transaction_id: TransactionId::new("a"), result: Err(SendError::TooLarge) }));
+        assert_eq!((s.queue.len(), s.queue.values().filter(|f| **f).count()), (2, 2));
+        s.send(&notice("a", SendNotice::Retrying));
+        assert_eq!(s.queue.values().filter(|f| **f).count(), 1);
+    }
+
+    #[test]
+    fn rows_show_state_error_and_text_copies_them() {
+        let mut s = SyncState::default();
+        assert_eq!(s.rows(None, "@a:x.invalid", 3)[0].1, "Stopped");
+        s.status(RoomSyncStatus::SyncFailed);
+        let rows = s.rows(Some(RoomSyncStatus::SyncFailed), "@a:x.invalid", 3);
+        assert_eq!((rows[0].1.as_str(), rows[2].1.as_str(), rows[1].1.as_str()), ("Error", "Sync interrupted", "—"));
+        s.status(RoomSyncStatus::Ready);
+        assert_ne!(s.rows(Some(RoomSyncStatus::Ready), "@a:x.invalid", 3)[1].1, "—");
+        assert!(text(&rows).contains("Rooms: 3\n"));
+    }
+}

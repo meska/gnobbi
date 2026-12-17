@@ -911,6 +911,15 @@ message	Unpin	Sgancia
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
 	Layout boxes	Riquadri di layout
+	Sync status	Stato sync
+	Sync	Sync
+	Running	In corso
+	Stopped	Fermo
+	Error	Errore
+	Last successful sync	Ultimo sync riuscito
+	Last error	Ultimo errore
+	Queued messages	Messaggi in coda
+	{pending} pending · {failed} failed	{pending} in attesa · {failed} falliti
 	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ripitture {n}
 	Also ignore this user	Ignora anche questo utente
 	Report sent	Segnalazione inviata

@@ -573,6 +573,8 @@ pub struct Session {
     pub near_top: bool,
     pub query: String,
     pub sync: Option<RoomSyncStatus>,
+    /// What the debug mode's «Sync status» shows.
+    pub sync_state: crate::sync_state::SyncState,
     /// Since when the room list has been waiting for the first sync.
     pub list_wait: crate::loading::Clock,
     pub homeserver: String,
@@ -845,6 +847,7 @@ impl Session {
             admin: None,
             knocks: None,
             sync: None,
+            sync_state: Default::default(),
             list_wait: Default::default(),
             homeserver: SignInForm::default().homeserver,
             user: String::new(),
@@ -919,6 +922,7 @@ impl Session {
                     {
                         h.cancel_pending();
                     }
+                    self.sync_state.status(s);
                     self.sync = Some(s);
                 }
                 RoomListEvent::Diff(diff) => {
@@ -1597,6 +1601,7 @@ impl Session {
             // Outcomes show up as the message's own row once the live view refreshes (S5: no separate failure UI yet); a share waits for its own, an upload's card goes away.
             while let Ok(event) = rx.try_recv() {
                 use matrix_engine::sending::{SendEvent, SendNotice};
+                self.sync_state.send(&event);
                 // Every word of the send queue (queued, sent, failed, retried) changes a row: read the room now, not at the next sync.
                 history_activity(&mut self.history, &mut self.windows, match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
                 if let SendEvent::Result(r) = &event && self.share_wait.remove(&r.transaction_id) {
