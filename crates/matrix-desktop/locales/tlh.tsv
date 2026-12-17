@@ -1,0 +1,938 @@
+# Gnobbi translation: tlh tlhIngan Hol
+# Original translation, AI-assisted, not yet reviewed by a fluent speaker.
+# License: MIT OR Apache-2.0
+# Date: 2026-12-17
+# Reviewed by: —
+# Format: UTF-8, one row per string: context<TAB>English source<TAB>translation. Empty context = plain label; menu = menu item.
+# In source and translation: \t = tab, \n = newline, \\ = backslash. Keep placeholders such as {n} and {name} unchanged.
+# @plural rows: the context is @plural, the source is the English "one" form, the translation has the forms of tlh in this order, separated by |: one|other.
+# See TRANSLATING.md.
+
+	New chat	QIn ghom chu'
+	Search conversations	QIn ghommey tInej
+	Leave {name}?	{name} Damej'a'?
+	Leave	yImej
+	Add	yIchel
+	Remove from {name}	{name}vo' yIteq
+	All messages	Hoch QInmey
+	Muted	tammoHlu'pu'
+banner	Reply	yIjang
+	Edit	yIDI'
+	Send note	QInHom yIngeH
+	Write a message	QIn yIghItlh
+	Attach a file	'a'baqa' yIchel
+	Send files	'a'baqa'mey tIngeH
+	Voice message	ghogh QIn
+	Send	yIngeH
+	Today	DaHjaj
+	Yesterday	wa'Hu'
+	Message deleted	QIn Qaw'lu'pu'
+	Message unavailable	QIn tu'lu'be'
+	Encrypted message	peghmoHlu'pu'bogh QIn
+	Loading…	lI'lI'…
+	New messages	QInmey chu'
+	Loading messages…	QInmey lI'lI'…
+	No messages yet	QIn tu'lu'be' wej
+	image	vo'nIng
+	video	HaSta
+@plural	{n} reply	{n} jangmeH QIn|{n} jangmeH QInmey
+	Encrypted	peghmoHlu'pu'
+	Show	yI'ang
+	Hide	yISo'
+	Search in room	pa'Daq yInej
+	No results	pagh tu'lu'
+	Messages	QInmey
+	Search failed	nej Qapbe'
+	Retry	yInIDqa'
+	More results	latlh tu'lu'bogh
+	Profile picture	lo'wI' mIllogh
+	Open profile	lo'wI' De' yIpoSmoH
+	Verified	'ollu'pu'
+	Not verified	'ollu'pu'be'
+	Message	QIn
+	Verify	yI'ol
+	Disconnect	yIrarHa'
+	Confirm	yIwoq
+	Kick	yIpup
+	Ban	yIbot
+	Failed	Qapbe'
+	Thread	QIn tlhegh
+	Reply	yIjang
+	main	potlh
+	Main	potlh
+	name	pong
+@plural	{n} member	{n} ghom jeSwI'|{n} ghom jeSwI'pu'
+	Admin	loHwI'
+	Moderator	SeHwI'
+	Member	ghom jeSwI'
+	Invite	yIrIt
+	Banned	botlu'pu'bogh
+	Unban	yIbotHa'
+	Reason	meq
+	Actions for {name}	{name}vaD vang
+	Name	pong
+	Topic	qech
+	Choose photo…	mIllogh yIwIv…
+	Room photo	pa' mIllogh
+	Save	yIpol
+	Photo: {name}	mIllogh: {name}
+	Question	yu'
+	Video	HaSta
+	Image	vo'nIng
+	Save as	latlh pong yIpol
+	Open	yIpoSmoH
+	Recent	ret lo'lu'bogh
+	Food	Soj
+	Activities	Quj
+	Travel	leng
+	Objects	Dochmey
+	Symbols	Deghmey
+	Flags	joqwI'mey
+	Favourites	maSghach
+	Remove from favourites	maSghachvo' yIteq
+	Add to favourites	maSghachDaq yIchel
+	Show {name}	{name} yI'ang
+	Move up	yISalmoH
+	Move down	yIghIrmoH
+	Room address	pa' Daq
+	Settings	SeHmeH
+	Account and security	mab 'ej ngaQ
+	Account	mab
+	Devices	janmey
+	Appearance	rurmeH
+	Language	Hol
+	Theme	Segh
+	System	pat
+	Chat	QIn ghom
+	Hide deleted messages	Qaw'lu'pu'bogh QInmey tISo'
+	Show status messages	Dotlh QInmey tI'ang
+	Notifications	vepmey
+	More	latlh
+	Day	jaj
+	Dark	Hurgh
+	Night	ram
+	No	ghobe'
+	Blue	chal SuD
+	Green	Sor SuD
+	Red	Doq
+	Connected	rarlu'pu'
+	Connecting…	rarlI'…
+	Connection failed	rar Qapbe'
+	Message not available	QIn tu'lu'be'
+	Not allowed	chaw'lu'be'
+	Operation failed	vang Qapbe'
+	Room not found	pa' tu'lu'be'
+	Saved	pollu'pu'
+	Saving failed	pol Qapbe'
+	Server unreachable	jabwI' SIchlaHbe'
+	Sign-in failed	'el Qapbe'
+	Location not available	Daq tu'lu'be'
+	Space not found	logh tu'lu'be'
+	Show Gnobbi	Gnobbi yI'ang
+	Quit Gnobbi	Gnobbi yIbup
+	New message	QIn chu'
+	📷 Photo	📷 mIllogh
+	🎥 Video	🎥 HaSta
+	🎤 Voice message	🎤 ghogh QIn
+	📎 File	📎 'a'baqa'
+	📍 Location	📍 Daq
+menu	Quit Gnobbi	Gnobbi yIbup
+menu	About Gnobbi	Gnobbi De'
+menu	Settings…	SeHmeH…
+menu	Hide Gnobbi	Gnobbi yISo'
+menu	Hide Others	latlhmey tISo'
+menu	Show All	Hoch yI'ang
+menu	Edit	yIDI'
+menu	Cut	yIpe'
+menu	Copy	yInIbmoH
+menu	Paste	yIlan
+menu	Select All	Hoch yIwIv
+menu	Window	Qorwagh
+	Small	mach
+	Normal	motlh
+	Large	tIn
+	Preview	yIlegh
+	Button	leQ
+	Remove attachment	'a'baqa' yIteq
+	Copy	yInIbmoH
+	Pause	yIyev
+	Play	yIchu'
+	New	chu'
+	New space	logh chu'
+	Close	yISoQmoH
+	Add account	mab yIchel
+	Rename	pong yIchoH
+	Profile photo	lo'wI' mIllogh
+	Edit photo	mIllogh yIDI'
+	Apply	yIlo'
+	Reset	yIchoHHa'
+	Original	wa'DIch
+	Open link	rarmeH yIpoSmoH
+	Copy link	rarmeH yInIbmoH
+	Server	jabwI'
+	Server not found	jabwI' tu'lu'be'
+	No connection	pagh rar
+	Password	chaw' ngoq
+	Local passphrase	naDev chaw' ngoq mu'tlhegh
+	Sign in	yI'el
+	Unlock	yIngaQHa'moH
+	Signing in…	'ellI'…
+	Unlocking…	ngaQHa'moHlI'…
+	Show password	chaw' ngoq yI'ang
+	Hide password	chaw' ngoq yISo'
+	Accept	yIlaj
+	Decline	yIlajQo'
+	Edit space	logh yIDI'
+	Edit room	pa' yIDI'
+	Search	yInej
+	Conversations	QIn ghommey
+	Users	lo'wI'pu'
+	Public rooms	HochvaD pa'mey
+	Delete	yIQaw'
+	Unread	laDlu'pu'be'
+	All chats	Hoch QIn
+	Spaces	loghmey
+	Members	ghom jeSwI'pu'
+	All members	Hoch ghom jeSwI'pu'
+	Leave space	logh yImej
+	Delete space	logh yIQaw'
+	Forget	yIlIj
+	No rooms	pagh pa'mey
+	Rooms	pa'mey
+	Remove	yIteq
+	Your server	jabwI'lIj
+	Other server…	latlh jabwI'…
+	Join	yImuv
+	Remove photo	mIllogh yIteq
+	Active	vangtaH
+	Other accounts	latlh mabmey
+	This device	janvam
+	Other devices	latlh janmey
+	Sign out	yIngaQmoH
+	Device name	jan pong
+	Done	rIn
+	Direct chat	pIQ QIn ghom
+	Room	pa'
+	Space	logh
+	Join a room	pa' yImuv
+	Public	HochvaD
+	Create	yIchenmoH
+	Search people	nuvpu' tInej
+	Forward	yIngeHqa'
+	No chats	pagh QIn ghommey
+	Sending…	ngeHlI'…
+	Images	vo'nIngmey
+	Audio	wab ta
+	File	'a'baqa'
+	Photo	mIllogh
+	Log out	yIngaQmoH
+	Yes	HIja'
+	Verification	'olmeH
+	Scan the code	ngoq yIHotlh
+	Show the code	ngoq yI'ang
+	Camera	mIllogh chenmoHwI'
+	Restore	yIcheghmoH
+	Not now	DaH Qo'
+	Save to file	'a'baqa'Daq yIpol
+	Searching	nejlI'
+	Loading	lI'lI'
+	All	Hoch
+	People	nuvpu'
+	Location	Daq
+	Call	yIrI'
+	Closed	SoQmoHlu'pu'
+@plural	{n} vote	{n} wIv|{n} wIvmey
+	Previous	ret
+	Next	veb
+	Share	yIlIn
+	Update	yIchu'moH
+	Never	not
+	Always	reH
+	Report	yIja'
+	Report sent	ja'lu'pu'
+	Live	DaH
+	Paused	yevlu'pu'
+	Ended	mevlu'pu'
+	Stop	yImev
+	Send ({n})	yIngeH ({n})
+	{a} is typing…	{a} ghItlhtaH…
+	{a} and {b} are typing…	{a} {b} je ghItlhtaH…
+	last seen {when}	{when} leghlu'pu'
+	Request sent	tlhoblu'pu'
+	Requesting…	tlhoblI'…
+	Request declined	lajQo'lu'pu'
+	Request not allowed	tlhob chaw'lu'be'
+	Join requests ({n})	'elmeH tlhob ({n})
+room_access	On request	tlhoblu'DI'
+room_access	Invite only	rItlu'DI' neH
+
+	#room:server or !id:server	#pa':jabwI' qoj !id:jabwI'
+	1 h	wa' rep
+	15 min	wa'maH vagh tup
+	8 h	chorgh rep
+	A key for this profile already exists in the system keychain. The profile was not changed.	lo'wI' De' ngaQHa'moHwI' ghaj pat ngaQ Daq. lo'wI' De' choHlu'pu'be'.
+	A save is already in progress	pol vang taH
+	A space cannot go inside itself	logh 'oHvaD ngaQbe'
+	A user	wa' lo'wI'
+	Account no longer connected	mab rarlu'be'
+	Account unavailable	mab tu'lu'be'
+	Actions not available for this event	vangmey tu'lu'be' wanI'vaD
+	Active account	mab vangtaH
+	Add ({n})	yIchel ({n})
+	Add existing room	pa' tu'lu'bogh yIchel
+	Add option	wIv yIchel
+	Add pack	nagh mach ghom yIchel
+	Add pack from link	rarmeH nagh mach ghom yIchel
+	Add sticker	nagh mach yIchel
+	Add to a space	loghDaq yIchel
+	Add to a space…	loghDaq yIchel…
+	Add to my stickers	nagh machmeywIj yIchel
+	Address already in use	Daq lo'lu'pu'
+	Addresses	Daqmey
+	Allow installs from Gnobbi, then update again	Gnobbi vo' jomlu'meH yIchaw', vaj yIchu'moHqa'
+	Already in	'elpu'
+	Already joined	muvpu'
+	Already present	pa' tu'lu'
+	Also ignore this user	lo'wI'vam yIbuSHa' je
+	Anonymous poll	pegh wIvmeH tlhob
+	Anyone with the link will be able to see and use all the stickers in this pack and receive the ones you add. Copies already downloaded cannot be taken back.	rarmeH ghaj Hoch, nagh mach ghom Hoch legh lo' je, 'ej Dachelbogh Hoch Hev. nIbmoHlu'pu'bogh Hoch cheghmoHlu'laHbe'.
+	Ask to enter	'elmeH yItlhob
+	At most 10 files	wa'maH 'a'baqa'mey neH
+	Audio playback not available	wab ta Qoylu'laHbe'
+	B&W	qIj chIS je
+	Back	yIchegh
+	Banned list unavailable	botlu'pu'bogh tetlh tu'lu'be'
+	Brightness	wov
+	Can't write to this location	naDev ghItlhlu'laHbe'
+	Cancel	yIqIl
+	Cancel reply	jang yIqIl
+	Cancel request	tlhob yIqIl
+	Cancel the verification?	'olmeH DaqIl'a'?
+	Cannot open the content	De' poSmoHlu'laHbe'
+	Change password	chaw' ngoq yIchoH
+	Chat unavailable	QIn ghom tu'lu'be'
+	Checking permissions…	chaw'mey 'ollI'…
+	Choose a file that does not exist yet	'a'baqa' tu'lu'be'bogh yIwIv
+	Classic	ngo'
+	Clear search	nej yIchImmoH
+	Close card	paq yISoQmoH
+	Close poll	wIvmeH yISoQmoH
+	Close thread	QIn tlhegh yISoQmoH
+	Comfortable	teybe'
+	Compact	tey
+	Compare emoji	mIllogh Degh yIDay
+	Compress images	vo'nIngmey tIngaH
+	Confirm closing	SoQmoH yIwoq
+	Confirm deletion	Qaw' yIwoq
+	Confirm new password	chaw' ngoq chu' yIwoq
+	Continue without recovery	cheghmoH pagh yItaH
+	Contrast	wov Hurgh je pIm
+	Cool	Qey'
+	Copied	nIbmoHlu'pu'
+	Copy JSON source	JSON pe' yInIbmoH
+	Copy recovery key	cheghmoH ngaQHa'moHwI' yInIbmoH
+	Could not open the link.	rarmeH poSmoHlaHbe'.
+	Could not open this account.	mabvam poSmoHlaHbe'.
+	Could not open {account}. Switched to another account.	{account} poSmoHlaHbe'. latlh mab lo'lu'pu'.
+	Could not save the file	'a'baqa' polmoHlaHbe'
+	Couldn't load members	ghom jeSwI'pu' lI'laHbe'
+	Couldn't load messages	QInmey lI'laHbe'
+	Create pack	nagh mach ghom yIchenmoH
+	Create recovery key	cheghmoH ngaQHa'moHwI' yIchenmoH
+	Creating the recovery and backup…	cheghmoH 'ej chach chenmoHlI'…
+	Creating the recovery failed. Try again or continue without recovery.	cheghmoH chenmoHlaHbe'. yInIDqa' qoj cheghmoH pagh yItaH.
+	Creation took too long. Try again or continue without recovery.	chenmoH poH tlhoy law'. yInIDqa' qoj cheghmoH pagh yItaH.
+	Credentials not accepted. Try again.	'ellu'meH De' lajbe'. yInIDqa'.
+	Current password	chaw' ngoq DaH
+	Data folder not available	De' DeSwar tu'lu'be'
+	Delete pack	nagh mach ghom yIQaw'
+	Delete the selected message? This cannot be undone.	wIvlu'pu'bogh QIn DaQaw''a'? vangHa'lu'laHbe'.
+	Demo room {n}	'agh pa' {n}
+	Did the other device read the code?	latlh jan ngoq laDpu''a'?
+	Document	ghItlh
+	Don't ask again for this account	mabvamvaD yItlhobqa'Qo'
+	Download	yIlI'
+	Download failed	lI' Qapbe'
+	Emoji	mIllogh Degh
+	Encrypted history	peghmoHlu'pu'bogh qun
+	Encryption keys on this device not backed up are lost.	janvamDaq ngaQHa'moHwI'mey chachbe'bogh Qaw'lu'.
+	Enter a server name or a valid HTTPS address.	jabwI' pong qoj HTTPS Daq ghenbogh yIchel.
+	Enter a valid username or Matrix ID.	lo'wI' pong qoj Matrix ID ghenbogh yIchel.
+	Enter the Matrix password.	Matrix chaw' ngoq yIchel.
+	Enter the profile's local passphrase.	lo'wI' De' naDev chaw' ngoq mu'tlhegh yIchel.
+	Explore public rooms	HochvaD pa'mey tInej
+	Export failed: try again	lab Qapbe': yInIDqa'
+	Export keys	ngaQHa'moHwI'mey tIlab
+	Export password	lab chaw' ngoq
+	Fade	ngab
+	Failed, no change guaranteed: try again	Qapbe', choH woqlu'be': yInIDqa'
+	Failed. Try again.	Qapbe'. yInIDqa'.
+	Favorites	maSghach
+	File cannot be attached	'a'baqa' chellu'laHbe'
+	File not sent	'a'baqa' ngeHlu'be'
+	Files	'a'baqa'mey
+	Fill the square	meyrI' yIteb
+	Filter: {label}	QIb: {label}
+	Follow the system	pat yItlha'
+	Follow the text	mu'mey tItlha'
+	Forward to…	yIngeHqa'…
+	Forwarded	ngeHqa'lu'pu'
+	Gnobbi recovery key	Gnobbi cheghmoH ngaQHa'moHwI'
+	Gnome	SIqnaSwaq
+	Gnomes	SIqnaSwaqmey
+	Go to bottom	bIng yIghoS
+	Go to the new room	pa' chu' yIjaH
+	Hand over the admin role…	loHwI' vang yInob…
+	High contrast	wov Hurgh je pIm tIn
+	I kept it elsewhere	latlh Daq vIpol
+	I saved the key: continue	ngaQHa'moHwI' vIpolpu': yItaH
+	Ignore	yIbuSHa'
+	Image cannot be attached	vo'nIng chellu'laHbe'
+	Image cannot be used	vo'nIng lo'lu'laHbe'
+	Image.png	vo'nIng.png
+	Incorrect password	chaw' ngoq muj
+	Incorrect username or password	lo'wI' pong qoj chaw' ngoq muj
+	Info	De'
+	Invalid IP address	IP Daq ghenbe'
+	Invalid code	ngoq ghenbe'
+	Invalid name	pong ghenbe'
+	Invalid port	lojmIt ghenbe'
+	Invalid server certificate	jabwI' Qoyje' ghenbe'
+	Invalid server certificate (TLS).	jabwI' Qoyje' ghenbe' (TLS).
+	Invalid server name	jabwI' pong ghenbe'
+	Joining…	muvlI'…
+	Keyboard	ghItlhmeH jan
+	Keys	ngaQHa'moHwI'mey
+	Last active {when}	{when} vang Qav
+	Last activity {time}	{time} vang Qav
+	Last read	laD Qav
+	Link timed out	rarmeH poH Dor
+	Links	rarmeH
+	Little monster	tlhapraghHom
+	Live location	DaH Daq
+	Live location not started	DaH Daq chu'lu'be'
+	Loading conversations…	QIn ghommey lI'lI'…
+	Local profile unavailable.	naDev lo'wI' De' tu'lu'be'.
+	Local profile unavailable. Close and check the profile path.	naDev lo'wI' De' tu'lu'be'. yISoQmoH 'ej Daq yI'ol.
+	Location access is off: allow it in Settings	Daq poSmoH Qapbe': SeHmeH yIchaw'
+	Location not sent	Daq ngeHlu'be'
+	Low priority	ngep 'eS
+	Make admin	loHwI' yIchenmoH
+	Manage stickers	nagh mach yIloH
+	Mark as low priority	ngep 'eS yIwIv
+	Mark as read	laDlu'pu' yIwIv
+	Mark as unread	laDlu'pu'be' yIwIv
+	Matrix recovery key	Matrix cheghmoH ngaQHa'moHwI'
+	Media	HaSta wab je
+	Media, files and links	HaSta wab je, 'a'baqa'mey, rarmeH je
+	Member list not read	ghom jeSwI'pu' tlhegh laDlu'pu'be'
+	Members removed: {n}	ghom jeSwI'pu' teqlu'pu': {n}
+	Members who will be removed: {n}	ghom jeSwI'pu' teqlu'ta'bogh: {n}
+	Mention	yIqawmoH
+	Mentions only	qawmoHwI'mey neH
+	Message not found or inaccessible	QIn tu'lu'be' qoj SIchlaHbe'
+	Message without text	mu'mey ghajbe'bogh QIn
+	Microphone access was denied. Allow it in the system settings and try again.	Daytlhay chaw'lu'pu'be'. pat SeHmeH yIchaw', vaj yInIDqa'.
+	Microphone not available	Daytlhay tu'lu'be'
+	Minimal mark	DoD mach
+	Minimize	yImach
+	Mirror	SIla'
+	More reactions	latlh mIllogh Degh
+	More results not loaded	latlh tu'lu'bogh lI'lu'be'
+	Move to pack	nagh mach ghomDaq yIvIHmoH
+	Move {name}	{name} yIvIHmoH
+	Move {name} down	{name} yIghIrmoH
+	Move {name} up	{name} yISalmoH
+	Multiple choice	law' wIvmeH
+	Name already used	pong lo'lu'pu'
+	New pack	nagh mach ghom chu'
+	New password	chaw' ngoq chu'
+	New poll	wIvmeH chu'
+	New recovery key	cheghmoH ngaQHa'moHwI' chu'
+	New sticker	nagh mach chu'
+	No audio recorded	wab ta pollu'be'
+	No key backup on the server. Continue without recovery.	jabwI'Daq ngaQHa'moHwI' chach tu'lu'be'. cheghmoH pagh yItaH.
+	No keys to export on this device	janvamDaq pagh ngaQHa'moHwI'mey lablaH
+	No pinned messages	pagh QIn vevlu'
+	No spaces	pagh loghmey
+	No sticker packs	pagh nagh mach ghommey
+	No stickers	pagh nagh machmey
+	No votes	pagh wIv
+	None	pagh
+	Not a Matrix server	Matrix jabwI' 'oHbe'
+	Not added: {n}	chelpu'be': {n}
+	Not allowed by the server	jabwI' chaw'be'
+	Not available with this account	mabvamvaD tu'lu'be'
+	Not forwarded to {name}	{name}vaD ngeHqa'lu'be'
+	Not removed: {names}	teqlu'pu'be': {names}
+	Only https addresses are allowed	https Daq neH chaw'lu'
+	Open in Maps	pu'jInDaq yIpoSmoH
+	Open in new window	Qorwagh chu'Daq yIpoSmoH
+	Operation failed, try again	vang Qapbe', yInIDqa'
+	Operation not confirmed · Retry uses the same ID (even if you change room)	vang woqlu'be' · yInIDqa'DI' ID wa'logh lo'lu' (pa' choHDI' je)
+	Operation pending · no server confirmation	vang loSlI' · jabwI' woqghach pagh
+	Operation refused or unavailable	vang chaw'lu'be' qoj tu'lu'be'
+	Option {n}	wIv {n}
+	Orange	beqpuj
+	Organise spaces	loghmey tIlIS
+	Pack	nagh mach ghom
+	Packs not loaded	nagh mach ghommey lI'lu'be'
+	Partial results	'ay' tu'lu'bogh
+	Password changed	chaw' ngoq choHlu'pu'
+	Password not accepted by the server	jabwI' chaw' ngoq lajbe'
+	Password required; local passphrase of at least 16 characters.	chaw' ngoq poQ; naDev chaw' ngoq mu'tlhegh: ghItlh wa'maH jav poQ.
+	Password too long: at most 4096 bytes	chaw' ngoq tlhoy tIq: 4096 byte neH
+	Password too short: at least 12 characters	chaw' ngoq tlhoy wIl: ghItlh wa'maH cha' poQ
+	Passwords do not match	chaw' ngoqmey rurbe'
+	Photo or video	mIllogh qoj HaSta
+	Pin	yIvev
+	Pin to top	Dung yIvev
+	Pink	Doq wov
+	Pinned	vevlu'bogh
+	Pinned message	vevlu'bogh QIn
+	Pinned message {i} of {n}: {text}	vevlu'bogh QIn {i} {n}vo': {text}
+	Pinned message: {text}	vevlu'bogh QIn: {text}
+	Pinned messages	vevlu'bogh QInmey
+	Poll	wIvmeH
+	Poll results	wIvmeH gher'ID
+	Preview: drag to move the photo	yIlegh: mIllogh yIvIHmoH
+	Previous room	pa' ret
+	Profile already open in another instance. Close it and restart.	lo'wI' De' latlh Qorwagh poSlu'pu'. yISoQmoH 'ej yIchu'qa'.
+	Profile link	lo'wI' De' rarmeH
+	Public spaces	HochvaD loghmey
+	Purple	Doq SuD
+	QR code	QR ngoq
+	Read by {names}	{names} laDpu'
+	Recover	yItu'qa'
+	Recover encrypted history	peghmoHlu'pu'bogh qun yItu'qa'
+	Recover keys	ngaQHa'moHwI'mey tItu'qa'
+	Recover the keys on this device first	janvamDaq ngaQHa'moHwI'mey tItu'qa' wa'DIch
+	Recovery failed. Try again or continue without recovery.	cheghmoH Qapbe'. yInIDqa' qoj cheghmoH pagh yItaH.
+	Recovery key	cheghmoH ngaQHa'moHwI'
+	Recovery took too long. Try again or continue without recovery.	cheghmoH poH tlhoy law'. yInIDqa' qoj cheghmoH pagh yItaH.
+	Regenerate recovery key	cheghmoH ngaQHa'moHwI' chu' yIchenmoH
+	Regenerating…	chu' chenmoHlI'…
+	Regeneration failed: try again	chu' chenmoH Qapbe': yInIDqa'
+	Remove address	Daq yIteq
+	Remove from low priority	ngep 'eSvo' yIteq
+	Remove from my pack	nagh mach ghomwIjvo' yIteq
+	Remove option	wIv yIteq
+	Remove pack	nagh mach ghom yIteq
+	Reply in thread	QIn tlhegh yIjang
+	Reply to {name}	{name} yIjang
+	Reply/edit: write in the draft, then use the button. Enter sends normally.	jang/DI': ghItlh yIghItlh, vaj leQ yIlo'. Enter ngeH reH.
+	Report room	pa' yIja'
+	Report sent, user not ignored	ja'lu'pu', lo'wI' buSHa'lu'be'
+	Reporting is not supported by this server	jabwI' ja'meH vang chaw'be'
+	Restoring…	cheghmoHlI'…
+	Results visible right away	gher'ID DaH 'anglu'
+	Room address or link	pa' Daq qoj rarmeH
+	Room update	pa' choH
+	Room upgraded	pa' Dublu'pu'
+	Rooms not available	pa'mey tu'lu'be'
+	Rooms not unlinked: {n}	pa'mey rarHa'lu'be': {n}
+	Rooms unlinked (they stay existing): {n}	pa'mey rarHa'lu' (bIH tu'lu'taH): {n}
+	Rooms unlinked: {n}	pa'mey rarHa'lu': {n}
+	Rotate left	poS yIjIrmoH
+	Rotate right	nIH yIjIrmoH
+	Rotation	jIr
+	Same as settings	SeHmeH rur
+	Saturation	qalmuS
+	Save as sticker	nagh mach yIpol
+	Save it now: it will not be shown again	DaH yIpol: 'angqa'lu'be'
+	Schedule	poH tlhegh
+	Search public rooms	HochvaD pa'mey tInej
+	See votes ({n})	wIvmey tIlegh ({n})
+	Send as file	'a'baqa' yIngeH
+	Send current location	DaH Daq yIngeH
+	Send in a chat	QIn ghomDaq yIngeH
+	Sending location…	Daq ngeHlI'…
+	Sepia	qIj Doq
+	Server ack	jabwI' woqghach
+	Server ack · Reply	jabwI' woqghach · jang
+	Server unreachable or not answering.	jabwI' SIchlaHbe' qoj jangbe'.
+	Server unreachable. Try again later or continue without recovery.	jabwI' SIchlaHbe'. SIbI'Ha' yInIDqa' qoj cheghmoH pagh yItaH.
+	Server unreachable: the recovery was not created. Try again or continue without recovery.	jabwI' SIchlaHbe': cheghmoH chenmoHlu'pu'be'. yInIDqa' qoj cheghmoH pagh yItaH.
+	Server unreachable: try again	jabwI' SIchlaHbe': yInIDqa'
+	Share live	DaH Daq yIlIn
+	Share pack	nagh mach ghom yIlIn
+	Shared	lInlu'pu'
+	Show in folder	DeSwarDaq yI'ang
+	Show less	puS yI'ang
+	Show map	pu'jIn yI'ang
+	Sign in again	yI'elqa'
+	Sign out inactive	vangbe'bogh yIngaQmoH
+	Sign out of this account	mabvam yIngaQmoH
+	Sign-in/unlock failed. Check the credentials and try again.	'elmeH/ngaQHa'moHmeH Qapbe'. 'ellu'meH De' yI'ol, yInIDqa' je.
+	Space info	logh De'
+	Space left and forgotten	logh mejlu'pu' 'ej lIjlu'pu'
+	Space menu	logh HIDjolev
+	Space not left: members remain	logh mejlu'be': ghom jeSwI'pu' taHlu'
+	Space not left: try again	logh mejlu'be': yInIDqa'
+	Start failed	chu'meH Qapbe'
+	Status messages	Dotlh QInmey
+	Sticker	nagh mach
+	Sticker not sent	nagh mach ngeHlu'be'
+	Sticker pack	nagh mach ghom
+	Stickers	nagh machmey
+	Stickers unavailable	nagh machmey tu'lu'be'
+	Still joining…	muvtaH…
+	Stop sharing	lInmeH yImev
+	Stop sharing live location	DaH Daq lInmeH yImev
+	Switch account	mab yIchoH
+	Switch to this account	mabvam yIjaH
+	Sync interrupted	De' rapmoHmeH Qu' yev
+	System keychain is locked. Unlock it and try again.	pat ngaQ Daq ngaQlu'. yIngaQHa'moH, vaj yInIDqa'.
+	System keychain unavailable.	pat ngaQ Daq tu'lu'be'.
+	Taking longer than usual…	poH motlh law'…
+	Teal	bIQ SuD
+	The device is no longer available	jan tu'lu'be'
+	The emoji don't match	mIllogh Degh rurbe'
+	The passwords don't match	chaw' ngoqmey rurbe'
+	The profile key in the system keychain is not valid.	pat ngaQ Daq lo'wI' De' ngaQHa'moHwI' ghenbe'.
+	The profile key is not in the system keychain.	pat ngaQ Daq lo'wI' De' ngaQHa'moHwI' tu'lu'be'.
+	The server answered with an error: check the address (e.g. https://matrix.example.org).	jabwI' jangpu' Qagh: Daq yI'ol (https://matrix.example.org).
+	The server asks for a confirmation that is not supported here	jabwI' woqghach tlhob; naDev chaw'lu'be'
+	The server asks for an extra confirmation that Gnobbi does not support. Continue without recovery.	jabwI' latlh woqghach tlhob; Gnobbi chaw'be'. cheghmoH pagh yItaH.
+	The server did not answer. Remove it from this device anyway?	jabwI' jangpu'be'. janvamvo' yIteq'a'?
+	The server does not respond	jabwI' jangbe'
+	The server does not show its rooms	jabwI' pa'mey 'angbe'
+	The server name is needed, for example matrix.org	jabwI' pong poQ, matrix.org
+	The server name is needed, without user or password	jabwI' pong poQ; lo'wI' pong chaw' ngoq je pagh
+	The server offers no key backup: no recovery to create. Continue without recovery.	jabwI' ngaQHa'moHwI' chach nobbe'; cheghmoH chenmoHlaHbe'. cheghmoH pagh yItaH.
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	nagh mach peghmoHlu'be'bogh 'a'baqa' jabwI'lIjDaq pollu', Hoch nagh mach rur. yItaH'a'?
+	They don't match	rurbe'
+	They match	rur
+	This account already has a cryptographic identity this device does not hold: Gnobbi does not replace it. Continue without recovery.	peghmoH nab ghaj mabvam, 'ach peghmoH nab ghajbe' janvam: Gnobbi tambe'. cheghmoH pagh yItaH.
+	This account already has a recovery: enter the existing recovery key.	cheghmoH ghaj mabvam: cheghmoH ngaQHa'moHwI' tu'lu'bogh yIchel.
+	This account has no Matrix secret storage: no recovery key to enter.	Matrix pegh DeSwar ghajbe' mabvam: pagh cheghmoH ngaQHa'moHwI'.
+	This account has no recovery key: without one, encrypted messages are lost with the devices	cheghmoH ngaQHa'moHwI' ghajbe' mabvam: ngaQHa'moHwI' Daghajbe'chugh 'ej janmey DachIlchugh, peghmoHlu'pu'bogh QInmey DachIl
+	This account's recovery is only half set up: Gnobbi does not change it. Continue without recovery.	mabvam cheghmoH bID cherlu'pu': Gnobbi choHbe'. cheghmoH pagh yItaH.
+	This address is not a Matrix server	Daqvam Matrix jabwI' 'oHbe'
+	This cannot be undone	vangHa'lu'laHbe'
+	This device does not have the account's recovery keys: enter the key to read old encrypted messages	mab cheghmoH ngaQHa'moHwI'mey ghajbe' janvam: ngaQHa'moHwI' yIchel, vaj peghmoHlu'pu'bogh QInmey ngo' tIlaD
+	This is a user ID: the server name is needed, for example matrix.org	lo'wI' ID 'oH: jabwI' pong poQ, matrix.org
+	This room has been replaced	pa'vam tamlu'pu'
+	This server does not support sliding sync	jabwI'vam sliding sync chaw'be'
+	This server offers no password login. SSO/OIDC are not supported.	jabwI'vam chaw' ngoq 'elmeH nobbe'. SSO/OIDC chaw'lu'be'.
+	Thread unavailable	QIn tlhegh tu'lu'be'
+	Timed out	poH Dor
+	Too many attempts: try again in a moment.	nID law': tugh yInIDqa'.
+	Try creating the key again	ngaQHa'moHwI' yIchenmoH, yInIDqa'
+	Unexpected error. Details are in the log.	pIHlu'be'bogh Qagh. De' QonoSDaq.
+	Unpin	yIvevHa'
+	Unread messages not found	QInmey laDlu'pu'be'bogh tu'lu'be'
+	Until {time}	{time} Dor
+	Update available · {version}	chu'moH tu'lu' · {version}
+	Update available, version {version}	chu'moH tu'lu', mI' {version}
+	Update failed: error	chu'moH Qapbe': Qagh
+	Update failed: restored {version}	chu'moH Qapbe': {version} cheghmoHlu'pu'
+	Update failed: {cause}	chu'moH Qapbe': {cause}
+	Update postponed: message not sent	chu'moH lumlu'pu': QIn ngeHlu'be'
+	Update ready to install	chu'moH jomlu'meH tu'lu'
+	Updated to {version}	{version}Daq chu'moHlu'pu'
+	Updated {time}	{time} chu'moHlu'pu'
+	Upgrade	yIDub
+	Upgrade room version	pa' mI' yIDub
+	Use the recovery key	cheghmoH ngaQHa'moHwI' yIlo'
+	Username or Matrix ID	lo'wI' pong qoj Matrix ID
+	Verification cancelled	'olmeH qIllu'pu'
+	Verification failed	'olmeH Qapbe'
+	Verification request	'olmeH tlhob
+	Vivid	wov qalmuS
+	Voice message cannot be played	ghogh QIn Qoylu'laHbe'
+	Waiting for another of your devices	latlh janmeywIj yIloS
+	Waiting for location	Daq yIloS
+	Waiting for the other device	latlh jan yIloS
+	Waiting for {name}	{name} yIloS
+	Warm	ghun
+	Waves	bIQ'a'
+	Windows update not available	Windows chu'moH tu'lu'be'
+	Woods	Hurgh Sor
+	Write only the server name, without a path	jabwI' pong neH yIghItlh, Daq pagh
+	Wrong key. Check it and try again.	ngaQHa'moHwI' muj. yI'ol, yInIDqa' je.
+	Wrong unlock passphrase	ngaQHa'moHmeH naDev chaw' ngoq mu'tlhegh muj
+	You are offline	lInpu'be'
+	You are the last admin of the space.	loghvaD loHwI' Qav SoH.
+	You do not have permission to edit «{name}»	«{name}» DI'meH chaw'lu'be'
+	You still have rooms in this space.	loghvamDaq pa'mey DaghajtaH.
+	Your reaction	mIllogh DeghlIj
+	Your server cannot reach this server	jabwI'lIj jabwI'vam SIchlaHbe'
+	Zoom	yIjo'
+	[Message deleted]	[QIn Qaw'lu'pu']
+	another installation in progress	latlh jom vang taH
+	backup differs from the binary, kept	chach jan rurbe', pollu'pu'
+	backup to restore not found	cheghmoHmeH chach tu'lu'be'
+	binary to update not found	chu'moHmeH jan tu'lu'be'
+	channel without in-app update	chaw' chu'moH ghajbe'bogh rar
+	data folder not found	De' DeSwar tu'lu'be'
+	edited	DI'lu'pu'
+	error	Qagh
+	example.org	example.org
+	folder not writable	DeSwar ghItlhlaHbe'
+	gnobbi-keys.txt	gnobbi-keys.txt
+	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
+	helper not ready	QaHwI' Qapbe'
+	helper out of place	QaHwI' Daq Qagh
+	helper without channel	QaHwI' rarHa'
+	installer not available	jomwI' tu'lu'be'
+	invalid binary to update	chu'moHmeH jan ghenbe'
+	invalid helper parameters	QaHwI' De' ghenbe'
+	invalid staging	lanmeH DeSwar ghenbe'
+	last message at {when}	{when} QIn Qav
+	last message on {when}	{when} QIn Qav
+	last message {when}	{when} QIn Qav
+	local	naDev
+	no pending restore	cheghmoH loSlI' pagh
+	online	lInpu'
+	placement failed and restore failed	lan Qapbe' cheghmoH Qapbe' je
+	previous update pending	chu'moH ret loSlI'
+	remove {name}	{name} yIteq
+	running binary differs from the target	lo'taH jan rurbe'
+	selected	wIvlu'pu'
+	server name	jabwI' pong
+	signature differs from the installed app	ngoq rurbe' jomlu'pu'bogh De'wI' 'e'
+	staging cannot be verified	lanmeH DeSwar 'ollu'laHbe'
+	staging has a different hash	lanmeH DeSwar ngoq pIm
+	staging has a different size	lanmeH DeSwar tIn pIm
+	staging not found	lanmeH DeSwar tu'lu'be'
+	staging outside the target folder	lanmeH DeSwar ghoch DeSwar Hur
+	start failed and restore failed	chu'meH Qapbe' cheghmoH Qapbe' je
+	the program did not close	pat SoQmoHlu'be'
+	{actor} banned {subject}	{actor} {subject}vaD botpu'
+	{actor} changed the room avatar	{actor} pa' mIllogh choHpu'
+	{actor} changed the room name to «{name}»	{actor} pa' pong «{name}»Daq choHpu'
+	{actor} changed the room topic to «{topic}»	{actor} pa' qech «{topic}»Daq choHpu'
+	{actor} created this chat.	{actor} QIn ghomvam chenmoHpu'.
+	{actor} created this room.	{actor} pa'vam chenmoHpu'.
+	{actor} invited {subject}	{actor} {subject} rItpu'
+	{actor} removed the room name	{actor} pa' pong teqpu'
+	{actor} removed the room topic	{actor} pa' qech teqpu'
+	{actor} removed {subject} from the room	{actor} {subject} pa'vo' teqpu'
+	{actor} revoked the invitation for {subject}	{actor} {subject}vaD rIt qIlpu'
+	{actor} unbanned {subject}	{actor} {subject}vaD botHa'pu'
+	{label}, {n} unread	{label}, {n} laDlu'pu'be'
+	{name}, active account	{name}, mab vangtaH
+	{old} changed their name to {new}	{old} pong {new}Daq choHpu'
+	{subject} changed their avatar	{subject} mIllogh choHpu'
+	{subject} declined the invitation	{subject} rIt lajQo'pu'
+	{subject} joined the room	{subject} pa'Daq 'elpu'
+	{subject} left the room	{subject} pa'vo' mejpu'
+	{subject} removed their display name	{subject} pong 'angmeH teqpu'
+	{subject} set their name to {new}	{subject} pong {new}Daq choHpu'
+	{text} (reason: {reason})	{text} (meq: {reason})
+	{text} in {path}	{text} {path}Daq
+	±{n} m	±{n} m
+@plural	Delete {n} message	{n} QIn yIQaw'|{n} QInmey tIQaw'
+@plural	Forward to {n} chat	{n} QIn ghomvaD yIngeHqa'|{n} QIn ghommeyvaD yIngeHqa'
+@plural	Gnobbi, {n} unread	Gnobbi, {n} laDlu'pu'be'|Gnobbi, {n} laDlu'pu'be'
+@plural	Show {n} more	{n} latlh yI'ang|{n} latlh tI'ang
+@plural	{a}, {b} and {n} other are typing…	{a}, {b}, {n} latlh je ghItlhtaH…|{a}, {b}, {n} latlh je ghItlhtaH…
+@plural	{n} device to sign out	{n} janvo' mab yIngaQmoH|{n} janmeyvo' mab yIngaQmoH
+@plural	{n} device without last activity not included	{n} jan: vangghach Qav Sovlu'be'; mI'Daq chellu'be'|{n} janmey: vangghach Qav Sovlu'be'; mI'Daq chellu'be'
+@plural	{n} image	{n} vo'nIng|{n} vo'nIngmey
+@plural	{n} key exported	{n} ngaQHa'moHwI' lablu'pu'|{n} ngaQHa'moHwI'mey lablu'pu'
+@plural	{n} status message hidden	{n} Dotlh QIn So'lu'pu'|{n} Dotlh QInmey So'lu'pu'
+menu	Bring All to Front	Hoch tlhopDaq yIvIHmoH
+menu	Emoji & Symbols	mIllogh Degh Deghmey je
+menu	Minimize	yImach
+menu	Redo	yIvangqa'
+menu	Services	QaHmey
+menu	Start Dictation…	QIn ghItlhmeH jatlh yIchu'…
+menu	Undo	yIvangHa'
+menu	Zoom	yIjo'
+message	Unpin	yIvevHa'
+room_access	Public	HochvaD
+
+	1 new message	wa' QIn chu'
+	A sample message	QIn ghItlh
+	Accent	qalmuS potlh
+	Add to menu	HIDjolevDaq yIchel
+	Added to menu	HIDjolevDaq chelpu'
+	Angry face	qab QeH
+	Animals and nature	Ha'DIbaHmey Sor je
+	Animation too large: saved as a still image	HaSta tlhoy tIn: vo'nIng pollu'pu'
+	Automatic download	lI' vang
+	Automatic night	ram vang
+	Automatic updates	chu'moH vang
+	Based on {votes}	{votes}vo' ghoSbogh
+	Beaming face	qab Quch
+	Buttons and icons size	leQmey 'ej Degh machmey tInmey
+	Cannot read the chosen file.	'a'baqa' wIvlu'pu'bogh laDlu'laHbe'.
+	Chat background	QIn ghom Hur
+	Chat list	QIn ghom tetlh
+	Check mark	DoD lugh
+	Choose a valid PNG, JPEG or WebP image.	vo'nIng PNG, JPEG qoj WebP ghenbogh yIwIv.
+	Clapping hands	ghop 'ev
+	Close to tray	'echletDaq yISoQmoH
+	Connection failed: try again shortly.	rarlaHbe': tugh yInIDqa'.
+	Copy key	ngaQHa'moHwI' yInIbmoH
+	Could not add to menu	HIDjolevDaq chellaHbe'
+	Could not download the current photo.	mIllogh DaH lI'laHbe'.
+	Could not prepare the photo.	mIllogh ta'laHbe'.
+	Cross mark	DoD muj
+	Crying face	qab SaQ
+	Cup of coffee	qa'vIn Duq
+	Customize	yIlIS
+	Enter the full Matrix ID: @name:server.	Matrix ID Hoch yIghItlh: @pong:jabwI'.
+	Eyes	mIn
+	Face blowing a kiss	qab 'ep
+	Face with open mouth	qab wuS poSmoH
+	Face with tears of joy	qab SaQ Hagh je
+	Feedback address not found	QInHom Daq tu'lu'be'
+	File too large for a sticker	nagh machvaD 'a'baqa' tlhoy tIn
+	File too large for the server	jabwI'vaD 'a'baqa' tlhoy tIn
+	Fire	qul
+	Flexed biceps	Somraw
+	Folded hands	ghop tay'
+	Follow thread	QIn tlhegh yItlha'
+	Fri	buqjaj
+	Generate female gnome	be' SIqnaSwaq yIchenmoH
+	Generate gnome	SIqnaSwaq yIchenmoH
+	Grinning face	qab mon Quch
+	Grinning face with sweat	qab mon HID je
+	Handshake	ghopmey tlhej
+	Hundred points	wa'vatlh DoD
+	Icon	Degh mach
+	Image is too large	vo'nIng tlhoy tIn
+	Image replacement is not supported	vo'nIng tammeH vang chaw'lu'be'
+	Link previews	rarmeH yIlegh
+	Load maps automatically	pu'jInmey lI' vang
+	Loudly crying face	qab SaQ jach je
+	Matrix ID	Matrix ID
+	Message or pack not found	QIn qoj nagh mach ghom tu'lu'be'
+	Message preview	QIn yIlegh
+	Mobile network	rar leng
+	Mon	DaSjaj
+	New version available · Update	mI' chu' tu'lu' · yIchu'moH
+	Not found on this server	jabwI'vamDaq tu'lu'be'
+	One list for all accounts	wa' tetlh Hoch mabvaD
+	Only one attachment is supported	wa' 'a'baqa' neH chaw'lu'
+	Pack address not valid	nagh mach ghom Daq ghenbe'
+	Pack empty	nagh mach ghom chIm
+	Pack no longer shared	nagh mach ghom lInlu'be'
+	Party popper	lopno' jor
+	Push not available	vep tu'lu'be'
+	Raising hands	ghopmey SalmoH
+	Read receipts	laDlu'pu'
+	Red heart	tIq Doq
+	Remove from this device	janvamvo' yIteq
+	Restore defaults	wa'DIch yIcheghmoH
+	Rolling on the floor laughing	qab Hagh tetlh
+	Sat	lojmItjaj
+	Screaming face	qab jach
+	Send feedback	chenmoHwI'vaD QInHom yIngeH
+	Server error, stickers not saved	jabwI' Qagh: nagh machmey pollu'be'
+	Server not reachable	jabwI' SIchlaHbe'
+	Server unreachable or invalid TLS certificate.	jabwI' SIchlaHbe' qoj TLS Qoyje' ghenbe'.
+	Show rooms of all accounts	Hoch mab pa'mey tI'ang
+	Sizes	tInmey
+	Smileys	qabmey mon
+	Smiling face with heart eyes	qab mon tIq mIn je
+	Smiling face with smiling eyes	qab mon mIn Quch je
+	Smiling face with sunglasses	qab mon mIn QanwI' nguv je
+	Sparkles	ghon
+	Stickers not saved	nagh machmey pollu'be'
+	Sun	jaj wa'
+	Text size	mu'mey tIn
+	The image is too large (25 MB at most).	vo'nIng tlhoy tIn (25 MB neH).
+	The name cannot be empty.	chImlaHbe' pong.
+	The name is too long (256 characters at most).	pong tlhoy tIq (256 ghItlh neH).
+	The server rejected the change.	jabwI' choH lajQo'pu'.
+	Thinking face	qab Qub
+	This file cannot be a sticker	'a'baqa'vam nagh mach 'oHlaHbe'
+	This server does not allow editing the profile.	jabwI'vam lo'wI' De' DI'meH chaw'be'.
+	This server does not offer a newer room version	jabwI'vam pa' mI' chu' nobbe'
+	Thu	loghjaj
+	Thumbs down	SenwI' bIng
+	Thumbs up	SenwI' Dung
+	Tue	povjaj
+	Unfollow thread	QIn tlhegh yItlha'Qo'
+	Updating…	chu'moHlI'…
+	Upside-down face	qab yoy
+	User not found	lo'wI' tu'lu'be'
+	Waving hand	ghop joq
+	Wed	ghItlhjaj
+	Wi-Fi	Wi-Fi
+	Winking face	qab wang
+	last seen at {when}	{when} leghlu'pu'
+	🎵 Audio	🎵 wab ta
+@plural	{n} unread	{n} laDlu'pu'be'|{n} laDlu'pu'be'
+	Room of another account	latlh mab pa'
+	Open in OpenStreetMap	OpenStreetMapDaq yIpoSmoH
+	Verification request from {name}	{name} 'olmeH tlhob
+	Copy room state	pa' Dotlh yInIbmoH
+	Copy user	lo'wI' yInIbmoH
+	Debug mode	Qagh tu'meH lo'
+	Frame times	mIllogh poHmey
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	mIllogh {last} ms · ghIl {avg} · 'aqroS {max} · chu'moH {n}
+	Live location not stopped: {cause}	DaH Daq mevlu'be': {cause}
+	Send this location	Daq 'oHvam yIngeH
+	Current location	DaH Daq
+	Zoom {n}	yIjo' {n}
+	{n} m	{n} m
+	{n} km	{n} km
+	at {when}	{when}
+	Show in the public directory	HochvaD memDaq yI'ang
+	Keys recovered	ngaQHa'moHwI'mey tu'qa'lu'pu'
+	Not a recovery key. Check it and try again.	cheghmoH ngaQHa'moHwI' 'oHbe'. yI'ol, yInIDqa' je.
+	(you)	(SoH)
+	Copy diagnostics	Qagh tu'meH De' yInIbmoH
+	Email address	'ul QIn Daq
+	Enter a new password	chaw' ngoq chu' yIchel
+	Enter a valid email address	'ul QIn Daq ghenbogh yIchel
+	Forgot password?	chaw' ngoq DalIjpu''a'?
+	Fullscreen	mIllogh naQ
+	GIF	GIF
+	I opened the link	rarmeH vIpoSmoHpu'
+	Identity reset, recovery key not created: regenerate it in Devices	ghot choHHa'lu'pu'; cheghmoH ngaQHa'moHwI' chenmoHlu'pu'be': janmeyDaq yIchenmoHqa'
+	Layout boxes	ngaSwI'mey
+	No account uses this email address	'ul QIn Daqvam lo'bogh mab tu'lu'be'
+	Not confirmed yet: open the link in the email	woqlu'pu'be' wej: 'ul QInDaq rarmeH yIpoSmoH
+	Password changed: all devices were signed out. Sign in again.	chaw' ngoq choHlu'pu'; Hoch janmey ngaQmoHlu'pu'. yI'elqa'.
+	Previous encrypted messages will no longer be readable	vorgh peghmoHlu'pu'bogh QInmey laDlu'laHbe'
+	Reset identity	ghot yIchoHHa'
+	Reset identity of {user}?	{user} ghot choHHa'lu''a'?
+	Reset password	chaw' ngoq yIchoHHa'
+	Resetting…	choHHa'lI'…
+	Send link	rarmeH yIngeH
+	The link has not been opened yet	rarmeH poSlu'pu'be' wej
+	The server cannot send email	'ul QIn ngeHlaHbe' jabwI'
+	The server does not accept this address	Daqvam lajbe' jabwI'
+	The server does not accept this email address	'ul QIn Daqvam lajbe' jabwI'
+	This address is already in use	Daqvam lo'lu'pu'
+	This server cannot reset passwords by email	'ul QInmo' chaw' ngoq choHHa'laHbe' jabwI'vam
+	Add to my GIFs	GIF nagh beQmeywIjDaq yIchel
+	Share to…	yIngeH…
+	Caption	mIllogh QIn
+	Sent	ngeHlu'pu'
+@plural	{n} item	{n} Doch|{n} Dochmey
+	Cache	So'bogh Daq
+	Events in memory	qawHaqDaq wanI'mey
+	Events on disk	'a'baqa'Daq wanI'mey
+	First known event	wanI' wa'DIch
+	Last known event	wanI' Qav
+	Back token	nungbogh De'
+	Forward token	ghoSbogh De'
+	Start of history reached	qun tagh tu'lu'pu'
+	Indexed messages	mI' tetlhDaq chellu'pu'bogh QInmey
+	unknown	Sovbe'lu'
+	Sync status	De' rapmoHmeH Qu' Dotlh
+	Sync	De' rapmoHmeH Qu'
+	Running	vangtaH
+	Stopped	mevpu'
+	Error	Qagh
+	Last successful sync	De' rapmoHmeH Qu' Qaplu'pu'bogh Qav
+	Last error	Qagh Qav
+	Queued messages	loSlI'bogh QInmey
+	{pending} pending · {failed} failed	{pending} loSlI' · {failed} Qapbe'
+	Exit fullscreen	mIllogh naQ yImev
+	Mute	yItammoH
+	Unmute	yItamHa'moH
+	Email	'ul QIn
+	Add email	'ul QIn yIchel
+	Waiting for confirmation	woqghach loSlI'
+	I confirmed	vIwoqpu'
+	Send again	yIngeHqa'
+	Remove this address?	Daqvam teqlu''a'?
+	Notifications via email	'ul QInmo' vepmey

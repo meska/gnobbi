@@ -1,0 +1,940 @@
+# Gnobbi translation: vec Vèneto
+# Original translation, AI-assisted, not yet reviewed by a native speaker.
+# License: MIT OR Apache-2.0
+# Date: 2026-12-17
+# Reviewed by: —
+# Format: UTF-8, one row per string: context<TAB>English source<TAB>translation. Empty context = plain label; menu = menu item.
+# In source and translation: \t = tab, \n = newline, \\ = backslash. Keep placeholders such as {n} and {name} unchanged.
+# @plural rows: the context is @plural, the source is the English "one" form, the translation has the forms of vec in this order, separated by |: one|other.
+# See TRANSLATING.md.
+
+	Pinned	Fissà
+	New chat	Nova ciacola
+	Search conversations	Cata le ciacole
+	Loading conversations…	Cargo le ciacole…
+	Mark as read	Segna come leto
+	Mark as unread	Segna come no leto
+	Add to a space…	Xonta a un spassio…
+	Add to a space	Xonta a un spassio
+	Add	Xonta
+	Cancel	Anula
+	Pin to top	Fissa in alto
+	Remove from low priority	Leva dala priorità bassa
+	Muted	Silensià
+banner	Reply	Rispondi
+	Edit	Modifega
+	Send note	Manda nota
+	Write a message	Scrivi un messajo
+	Poll	Sondajo
+	Voice message	Messajo vocale
+	Send	Manda
+	Fire	Fogo
+	Eyes	Oci
+	Today	Ancùo
+	Message deleted	Messajo cavà
+	Message unavailable	Messajo no disponibile
+	Encrypted message	Messajo criptà
+	New messages	Novi messaji
+	No messages yet	Nissun messajo ancora
+@plural	{n} reply	{n} risposta|{n} risposte
+	Encrypted	Criptà
+	Show	Mostra
+	Hide	Sconde
+@plural	{n} status message hidden	{n} messajo de stato sconto|{n} messaji de stato sconti
+	Search in room	Cata nela stansa
+	Messages	Messaji
+	Retry	Prova ancora
+	Open profile	Verxi el profilo
+	Verified	Verificà
+	Not verified	No verificà
+	Message	Messajo
+	Verify	Controla
+	Disconnect	Descolega
+@plural	Delete {n} message	Cava {n} messajo|Cava {n} messaji
+	Invite	Invida
+	Save	Salva
+	New poll	Novo sondajo
+	Open	Verxi
+	Settings	Inpostasion
+	Account and security	Conto e sicuresa
+	Devices	Aparati
+	Appearance	Aspeto
+	Language	Lengua
+	Read receipts	Conferme de letura
+	Hide deleted messages	Sconde i messaji cavài
+	Show status messages	Mostra i messaji de stato
+	Notifications	Avisi
+	Add to menu	Xonta al menù
+	Day	Dì
+	Dark	Scuro
+	Night	Note
+	No	No
+	Little monster	Mostro picolo
+	Orange	Aransion
+	Purple	Viola
+	Connected	Colegà
+	Room not found	Stansa no catà
+	Saved	Salvà
+	Space not found	Spassio no catà
+	New message	Novo messajo
+menu	Settings…	Inpostasion…
+menu	Hide Gnobbi	Sconde Gnobbi
+menu	Show All	Mostra tuto
+menu	Edit	Modifega
+menu	Cut	Taja
+menu	Paste	Incola
+	Small	Picolo
+	Normal	Normale
+	Button	Boton
+	Cancel reply	Anula la risposta
+	Back	Torna
+	New	Novo
+	New space	Novo spassio
+	Add account	Xonta un conto
+	Profile photo	Foto de profilo
+	Edit photo	Modifega la foto
+	Mirror	Specio
+	Cool	Fredo
+	Server not found	Server no catà
+	Unlock	Sbloca
+	Search	Cata
+	Conversations	Ciacole
+	Delete	Cava
+	Unread	No leto
+	All chats	Tute
+	Spaces	Spassi
+	No spaces	Nissun spassio
+	Forget	Desmentega
+	Remove	Leva
+	Join	Va drento
+	Remove photo	Leva la foto
+	Done	Fato
+
+# Remaining strings (completed)
+	#room:server or !id:server	#stansa:server o !id:server
+	1 h	1 ora
+	15 min	15 minuti
+	8 h	8 ore
+	A key for this profile already exists in the system keychain. The profile was not changed.	Ghe xe xà na ciave par sto profilo nel portaciavi del sistema. El profilo no xe stà modifegà.
+	A save is already in progress	Un salvatajo xe xà in corso
+	A space cannot go inside itself	Un spassio no 'l pol stare drento a sé stesso
+	A user	Un utente
+	Accept	Aceta
+	Account	Conto
+	Account no longer connected	Conto no pì colegà
+	Account unavailable	Conto no disponibile
+	Actions for {name}	Asion par {name}
+	Actions not available for this event	Asion no disponibili par sto evento
+	Active	Ativo
+	Active account	Conto ativo
+	Add ({n})	Xonta ({n})
+	Add existing room	Xonta na stansa esistente
+	Add option	Xonta na opsion
+	Add pack	Xonta un pacheto
+	Add pack from link	Xonta un pacheto da un link
+	Add sticker	Xonta un adesivo
+	Add to favourites	Xonta ai preferìi
+	Add to my stickers	Xonta ai mi adesivi
+	Address already in use	Indirisso xà in uso
+	Addresses	Indirissi
+	Admin	Aministradòr
+	All	Tute
+	All members	Tuti i membri
+	All messages	Tuti i messaji
+	Allow installs from Gnobbi, then update again	Parmeti le instalasion da Gnobbi, dopo aiorna de novo
+	Already in	Xà drento
+	Already joined	Xà entrà
+	Already present	Xà presente
+	Also ignore this user	Ignora anca sto utente
+	Always	Senpre
+	Anonymous poll	Sondajo anonimo
+	Anyone with the link will be able to see and use all the stickers in this pack and receive the ones you add. Copies already downloaded cannot be taken back.	Chi ga el link el podarà védare e doparar tuti i adesivi de sto pacheto e ricévare queli che te xonta. Le copie xà descargae no le se pol tirar indrio.
+	Apply	Aplica
+	Ask to enter	Domanda de entrare
+	At most 10 files	Massimo 10 file
+	Attach a file	Taca un file
+	Audio playback not available	Riproduxion audio no disponibile
+	B&W	B/N
+	Ban	Bandisi
+	Banned	Bandìi
+	Banned list unavailable	Elenco dei bandìi no disponibile
+	Blue	Cèl
+	Brightness	Ciarore
+	Call	Ciamada
+	Camera	Foto-camera
+	Can't write to this location	No se pol scrìvare in sto posto
+	Cancel request	Anula la richiesta
+	Cancel the verification?	Anula la verìfica?
+	Cannot open the content	No se pol verxare el contenuto
+	Change password	Cambia la parola secreta
+	Chat unavailable	Ciacola no disponibile
+	Checking permissions…	Controlo dei parmessi…
+	Choose a file that does not exist yet	Sielsi un file che no 'l esiste xà
+	Choose photo…	Sielsi na foto…
+	Classic	Clàsico
+	Clear search	Neta la ricerca
+	Close	Sera
+	Close card	Sera la scheda
+	Close poll	Sera el sondajo
+	Close thread	Sera el thread
+	Closed	Serà
+	Comfortable	Comoda
+	Compact	Compata
+	Compare emoji	Confronta i emoji
+	Compress images	Comprimi le imàxini
+	Confirm	Conferma
+	Confirm closing	Conferma la serada
+	Confirm deletion	Conferma la cavada
+	Confirm new password	Conferma la nova parola secreta
+	Connecting…	Conesion in corso…
+	Connection failed	Conesion falìa
+	Continue without recovery	Va vanti sensa recupero
+	Contrast	Contrasto
+	Copied	Copià
+	Copy	Copia
+	Copy JSON source	Copia el sorgente JSON
+	Copy link	Copia el link
+	Copy recovery key	Copia la ciave de recupero
+	Could not open the link.	No se pol verxare el link.
+	Could not open this account.	No se pol verxare sto conto.
+	Could not open {account}. Switched to another account.	No se pol verxare {account}. Verto n'altro conto.
+	Could not save the file	No se pol salvare el file
+	Couldn't load members	No se pol cargare i membri
+	Couldn't load messages	No se pol cargare i messaji
+	Create	Crea
+	Create pack	Crea un pacheto
+	Create recovery key	Crea la ciave de recupero
+	Creating the recovery and backup…	Creasion del recupero e del backup in corso…
+	Creating the recovery failed. Try again or continue without recovery.	Creasion del recupero falìa. Prova ancora o va vanti sensa recupero.
+	Creation took too long. Try again or continue without recovery.	La creasion la ga tolto massa tempo. Prova ancora o va vanti sensa recupero.
+	Credentials not accepted. Try again.	Credensiali no acetà. Prova ancora.
+	Current password	Parola secreta atuale
+	Data folder not available	Cartela dei dati no disponibile
+	Decline	Refuda
+	Delete pack	Cava el pacheto
+	Delete space	Cava el spassio
+	Delete the selected message? This cannot be undone.	Cavare el messajo selesionà? Sta asion no la se pol anular.
+	Demo room {n}	Stansa demo {n}
+	Device name	Nome del aparato
+	Did the other device read the code?	El altro aparato el ga leto el còdese?
+	Direct chat	Ciacola direta
+	Document	Documento
+	Don't ask again for this account	No sta domandarlo pì par sto conto
+	Download	Descarga
+	Download failed	Descarga falìa
+	Edit room	Modifega la stansa
+	Edit space	Modifega el spassio
+	Emoji	Emoji
+	Encrypted history	Storia criptà
+	Encryption keys on this device not backed up are lost.	Le ciavi de cifradura de sto aparato sensa backup le se perde.
+	Ended	Fenìa
+	Enter a server name or a valid HTTPS address.	Inserisi un nome de server o un indirisso HTTPS valido.
+	Enter a valid username or Matrix ID.	Inserisi un nome utente o un ID Matrix valido.
+	Enter the Matrix password.	Inserisi la parola secreta de Matrix.
+	Enter the profile's local passphrase.	Inserisi la frase locale del profilo.
+	Explore public rooms	Esplora le stanse pùbliche
+	Export failed: try again	Esportasion falìa: prova ancora
+	Export keys	Esporta le ciavi
+	Export password	Parola secreta de l'esportasion
+	Fade	Dissolvensa
+	Failed	Falìo
+	Failed, no change guaranteed: try again	Falìo, nissuna modifega garantìa: prova ancora
+	Failed. Try again.	Falìo. Prova ancora.
+	Favorites	Preferìi
+	Favourites	Preferìi
+	File	File
+	File cannot be attached	File che no se pol tacare
+	File not sent	File no mandà
+	Files	File
+	Fill the square	Enpi el cuadrato
+	Filter: {label}	Filtro: {label}
+	Follow the system	Segui el sistema
+	Follow the text	Segui el testo
+	Forward	Manda avanti
+	Forward to…	Manda avanti a…
+	Forwarded	Mandà avanti
+	Gnobbi recovery key	Ciave de recupero de Gnobbi
+	Gnome	Gnomo
+	Gnomes	Gnomi
+	Go to bottom	Va in fondo
+	Go to the new room	Va ala nova stansa
+	Green	Verde
+	Hand over the admin role…	Passa el ruolo de aministradòr…
+	Hide password	Sconde la parola secreta
+	High contrast	Contrasto alto
+	I kept it elsewhere	La go conservà da n'altra parte
+	I saved the key: continue	Go salvà la ciave: va vanti
+	Ignore	Ignora
+	Image	Imàxine
+	Image cannot be attached	Imàxine che no se pol tacare
+	Image cannot be used	Imàxine che no se pol doparare
+	Image.png	Imàxine.png
+	Images	Imàxini
+	Incorrect password	Parola secreta sbaliada
+	Incorrect username or password	Nome utente o parola secreta sbaliài
+	Info	Informasion
+	Invalid IP address	Indirisso IP no valido
+	Invalid code	Còdese no valido
+	Invalid name	Nome no valido
+	Invalid port	Porta no valida
+	Invalid server certificate	Certificato del server no valido
+	Invalid server certificate (TLS).	Certificato del server no valido (TLS).
+	Invalid server name	Nome del server no valido
+	Join a room	Va drento in na stansa
+	Join requests ({n})	Richieste de entrada ({n})
+	Joining…	Drio ndar drento…
+	Keyboard	Tastiera
+	Keys	Ciavi
+	Kick	Buta fora
+	Large	Grando
+	Last active {when}	Ultima ativià {when}
+	Last activity {time}	Ultima ativià {time}
+	Last read	Ultima letura
+	Leave	Va fora
+	Leave space	Va fora dal spassio
+	Leave {name}?	Vuto ndar fora da {name}?
+	Link timed out	Tempo par verxare el link scadùo
+	Links	Link
+	Live	In direta
+	Live location	Posision in tempo reale
+	Live location not started	Posision in tempo reale no mandà
+	Loading	Cargamento
+	Loading messages…	Cargo i messaji…
+	Loading…	Cargo…
+	Local passphrase	Frase locale
+	Local profile unavailable.	Profilo locale no disponibile.
+	Local profile unavailable. Close and check the profile path.	Profilo locale no disponibile. Sera e controla el percorso del profilo.
+	Location	Posision
+	Location access is off: allow it in Settings	Acesso ala posision distacà: parmetilo da Inpostasion
+	Location not available	Posision no disponibile
+	Location not sent	Posision no mandà
+	Log out	Sèra la sesion
+	Low priority	Priorità bassa
+	Main	Prinsipale
+	Make admin	Fa aministradòr
+	Manage stickers	Gestisi i adesivi
+	Mark as low priority	Segna come priorità bassa
+	Matrix recovery key	Ciave de recupero Matrix
+	Media	Media
+	Media, files and links	Media, file e link
+	Member	Membro
+	Member list not read	Elenco dei membri no leto
+	Members	Membri
+	Members removed: {n}	Membri butài fora: {n}
+	Members who will be removed: {n}	Membri che vegnarà butài fora: {n}
+	Mention	Mensiona
+	Mentions only	Solo mensioni
+	Message not found or inaccessible	Messajo no catà o no acessibile
+	Message without text	Messajo sensa testo
+	Microphone access was denied. Allow it in the system settings and try again.	Acesso al microfono negà. Parmetilo nele inpostasion del sistema e prova ancora.
+	Microphone not available	Microfono no disponibile
+	Minimal mark	Segno minimo
+	Minimize	Impicolisi
+	Moderator	Moderadòr
+	More	Altro
+	More reactions	Altre reasion
+	More results	Altri risultati
+	More results not loaded	Altri risultati no cargài
+	Move down	Movi in zò
+	Move to pack	Movi nel pacheto
+	Move up	Movi in su
+	Move {name}	Movi {name}
+	Move {name} down	Movi {name} in zò
+	Move {name} up	Movi {name} in su
+	Multiple choice	Sielta multipla
+	Name	Nome
+	Name already used	Nome xà doparà
+	Never	Mai
+	New pack	Novo pacheto
+	New password	Nova parola secreta
+	New recovery key	Nova ciave de recupero
+	New sticker	Novo adesivo
+	Next	Sucessivo
+	No audio recorded	Nissun audio registrà
+	No chats	Nissuna ciacola
+	No connection	Nissuna conesion
+	No key backup on the server. Continue without recovery.	Nissun backup dele ciavi sul server. Va vanti sensa recupero.
+	No keys to export on this device	Nissuna ciave da esportare su sto aparato
+	No pinned messages	Nissun messajo fissà
+	No results	Nissun risultato
+	No rooms	Nissuna stansa
+	No sticker packs	Nissun pacheto de adesivi
+	No stickers	Nissun adesivo
+	No votes	Nissun voto
+	None	Nissun
+	Not a Matrix server	No xe un server Matrix
+	Not added: {n}	No xontài: {n}
+	Not allowed	No parmesso
+	Not allowed by the server	No parmesso dal server
+	Not available with this account	No disponibile con sto conto
+	Not forwarded to {name}	No mandà avanti a {name}
+	Not now	Mia desso
+	Not removed: {names}	No butài fora: {names}
+	Only https addresses are allowed	Se pol doparare solo indirissi https
+	Open in Maps	Verxi in Mape
+	Open in new window	Verxi in na nova fenestra
+	Open link	Verxi el link
+	Operation failed	Operasion falìa
+	Operation failed, try again	Operasion falìa, prova ancora
+	Operation not confirmed · Retry uses the same ID (even if you change room)	Operasion no confermà · Prova ancora la dopara el stesso ID (anca se te cambi stansa)
+	Operation pending · no server confirmation	Operasion in atesa · nissuna conferma del server
+	Operation refused or unavailable	Operasion refudà o no disponibile
+	Option {n}	Opsion {n}
+	Organise spaces	Organisa i spassi
+	Original	Orijinale
+	Other accounts	Altri conti
+	Other devices	Altri aparati
+	Other server…	Altro server…
+	Pack	Pacheto
+	Packs not loaded	Pacheti no cargài
+	Partial results	Risultati parsiali
+	Password	Parola secreta
+	Password changed	Parola secreta cambià
+	Password not accepted by the server	Parola secreta no acetà dal server
+	Password required; local passphrase of at least 16 characters.	Serve la parola secreta; frase locale de almanco 16 caràteri.
+	Password too long: at most 4096 bytes	Parola secreta massa longa: al massimo 4096 byte
+	Password too short: at least 12 characters	Parola secreta massa corta: almanco 12 caràteri
+	Passwords do not match	Le parole secrete no le coincide
+	Pause	Pausa
+	Paused	In pausa
+	People	Zente
+	Photo	Foto
+	Photo or video	Foto o video
+	Photo: {name}	Foto: {name}
+	Pin	Fissa
+	Pink	Rosa
+	Pinned message	Messajo fissà
+	Pinned message {i} of {n}: {text}	Messajo fissà {i} de {n}: {text}
+	Pinned message: {text}	Messajo fissà: {text}
+	Pinned messages	Messaji fissài
+	Play	Riprodusi
+	Poll results	Risultati del sondajo
+	Preview: drag to move the photo	Anteprima: strissia par movare la foto
+	Previous	Precedente
+	Previous room	Stansa precedente
+	Profile already open in another instance. Close it and restart.	Profilo xà verto in n'altra istansa. Serala e riavia.
+	Profile link	Link del profilo
+	Profile picture	Foto del profilo
+	Public	Pùblica
+	Public rooms	Stanse pùbliche
+	Public spaces	Spassi pùblici
+	QR code	Còdese QR
+	Question	Domanda
+	Quit Gnobbi	Sera Gnobbi
+	Read by {names}	Leto da {names}
+	Reason	Motivo
+	Recent	Resenti
+	Recover	Recupera
+	Recover encrypted history	Recupera la storia criptà
+	Recover keys	Recupera le ciavi
+	Recover the keys on this device first	Recupera prima le ciavi su sto aparato
+	Recovery failed. Try again or continue without recovery.	Recupero falìo. Prova ancora o va vanti sensa recupero.
+	Recovery key	Ciave de recupero
+	Recovery took too long. Try again or continue without recovery.	El recupero el ga tolto massa tempo. Prova ancora o va vanti sensa recupero.
+	Red	Rosso
+	Regenerate recovery key	Rixenera la ciave de recupero
+	Regenerating…	Rixenerasion…
+	Regeneration failed: try again	Rixenerasion falìa: prova ancora
+	Remove address	Leva l'indirisso
+	Remove attachment	Leva el alegà
+	Remove from favourites	Leva dai preferìi
+	Remove from my pack	Leva dal me pacheto
+	Remove from {name}	Leva da {name}
+	Remove option	Leva la opsion
+	Remove pack	Leva el pacheto
+	Rename	Rinòmina
+	Reply	Rispondi
+	Reply in thread	Rispondi nel thread
+	Reply to {name}	Risposta a {name}
+	Reply/edit: write in the draft, then use the button. Enter sends normally.	Risposta/modifega: scrivi nela bruta copia, dopo dòpara el boton. Enter el manda normalmente.
+	Report	Segnala
+	Report room	Segnala la stansa
+	Report sent	Segnalasion mandà
+	Report sent, user not ignored	Segnalasion mandà, utente no ignorà
+	Reporting is not supported by this server	El server no 'l suporta le segnalasion
+	Request declined	Richiesta refudà
+	Request not allowed	Richiesta no parmessa
+	Request sent	Richiesta mandà
+	Requesting…	Richiesta in corso…
+	Reset	Azera
+	Restore	Ripristina
+	Restoring…	Ripristino…
+	Results visible right away	Risultati che se vede subito
+	Room	Stansa
+	Room address or link	Indirisso de la stansa o link
+	Room photo	Foto de la stansa
+	Room update	Aiornamento de la stansa
+	Room upgraded	Stansa aiornà
+	Rooms	Stanse
+	Rooms not available	Stanse no disponibili
+	Rooms not unlinked: {n}	Stanse no descolegae: {n}
+	Rooms unlinked (they stay existing): {n}	Stanse descolegae (le resta esistenti): {n}
+	Rooms unlinked: {n}	Stanse descolegae: {n}
+	Rotate left	Gira a sinistra
+	Rotate right	Gira a destra
+	Rotation	Rotasion
+	Same as settings	Come nele inpostasion
+	Saturation	Saturasion
+	Save as	Salva come
+	Save as sticker	Salva come adesivo
+	Save it now: it will not be shown again	Salvala desso: no la vegnarà mostrà pì
+	Save to file	Salva nel file
+	Scan the code	Inquadra el còdese
+	Schedule	Orario
+	Search failed	Ricerca falìa
+	Search people	Cata persone
+	Search public rooms	Cata stanse pùbliche
+	Searching	Cato
+	See votes ({n})	Varda i voti ({n})
+	Send ({n})	Manda ({n})
+	Send as file	Manda come file
+	Send current location	Manda la posision atuale
+	Send files	Manda i file
+	Send in a chat	Manda in na ciacola
+	Sending location…	Mando la posision…
+	Sending…	Mando…
+	Sepia	Sepia
+	Server	Server
+	Server ack	Conferma del server
+	Server ack · Reply	Conferma del server · Risposta
+	Server unreachable	Server che no se riva
+	Server unreachable or not answering.	Server che no se riva o che no 'l risponde.
+	Server unreachable. Try again later or continue without recovery.	Server che no se riva. Prova ancora dopo o va vanti sensa recupero.
+	Server unreachable: the recovery was not created. Try again or continue without recovery.	Server che no se riva: el recupero no 'l xe stà creà. Prova ancora o va vanti sensa recupero.
+	Server unreachable: try again	Server che no se riva: prova ancora
+	Share	Spartisi
+	Share live	Spartisi in direta
+	Share pack	Spartisi el pacheto
+	Shared	Spartio
+	Show Gnobbi	Mostra Gnobbi
+	Show in folder	Mostra nela cartela
+	Show less	Mostra de manco
+	Show map	Mostra la mapa
+	Show password	Mostra la parola secreta
+	Show the code	Mostra el còdese
+	Show {name}	Mostra {name}
+	Sign in	Entra
+	Sign in again	Entra de novo
+	Sign out	Sèra la sesion
+	Sign out inactive	Fa ndar fora i inativi
+	Sign out of this account	Sèra la sesion de sto conto
+	Sign-in failed	Entrada falìa
+	Sign-in/unlock failed. Check the credentials and try again.	Entrada/sbloco falìo. Controla le credensiali e prova ancora.
+	Signing in…	Entrada in corso…
+	Space	Spassio
+	Space info	Info del spassio
+	Space left and forgotten	Spassio lassà e desmentegà
+	Space menu	Menù del spassio
+	Space not left: members remain	Spassio no lassà: resta dei membri
+	Space not left: try again	Spassio no lassà: prova ancora
+	Start failed	Aviamento falìo
+	Status messages	Messaji de stato
+	Sticker	Adesivo
+	Sticker not sent	Adesivo no mandà
+	Sticker pack	Pacheto de adesivi
+	Stickers	Adesivi
+	Stickers unavailable	Adesivi no disponibili
+	Still joining…	Drio entrare ancora…
+	Stop	Ferma
+	Stop sharing	Smeti de spartire
+	Stop sharing live location	Smeti de spartire la posision
+	Switch account	Cambia conto
+	Switch to this account	Passa a sto conto
+	Sync interrupted	Sincronisasion interota
+	System	Sistema
+	System keychain is locked. Unlock it and try again.	Portaciavi del sistema blocà. Sbloca e prova ancora.
+	System keychain unavailable.	Portaciavi del sistema no disponibile.
+	Taking longer than usual…	Ghe vol pì del solito…
+	Teal	Verde aqua
+	The device is no longer available	El aparato no 'l xe pì disponibile
+	The emoji don't match	I emoji no i coincide
+	The passwords don't match	Le parole secrete no le coincide
+	The profile key in the system keychain is not valid.	La ciave del profilo nel portaciavi del sistema no la xe valida.
+	The profile key is not in the system keychain.	La ciave del profilo no la xe nel portaciavi del sistema.
+	The server answered with an error: check the address (e.g. https://matrix.example.org).	El server el ga risposto con un eror: controla l'indirisso (par es. https://matrix.example.org).
+	The server asks for a confirmation that is not supported here	El server el domanda na conferma che no la xe suportà qua
+	The server asks for an extra confirmation that Gnobbi does not support. Continue without recovery.	El server el domanda na conferma in pì che Gnobbi no suporta. Va vanti sensa recupero.
+	The server did not answer. Remove it from this device anyway?	El server no 'l risponde. Vuto levarlo istesso da sto aparato?
+	The server does not respond	El server no 'l risponde
+	The server does not show its rooms	El server no 'l mostra le so stanse
+	The server name is needed, for example matrix.org	Serve el nome del server, par esenpio matrix.org
+	The server name is needed, without user or password	Serve el nome del server, sensa utente o parola secreta
+	The server offers no key backup: no recovery to create. Continue without recovery.	El server no 'l ga backup dele ciavi: nissun recupero da creare. Va vanti sensa recupero.
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	L'adesivo el vegnarà salvà come file no criptà sul to server, come tuti i adesivi. Vuto ndar vanti?
+	They don't match	No i coincide
+	They match	I coincide
+	This account already has a cryptographic identity this device does not hold: Gnobbi does not replace it. Continue without recovery.	Sto conto el ga xà na identità criptogràfica che sto aparato no 'l ga: Gnobbi no la rinpiasa. Va vanti sensa recupero.
+	This account already has a recovery: enter the existing recovery key.	Sto conto el ga xà un recupero: inserisi la ciave de recupero esistente.
+	This account has no Matrix secret storage: no recovery key to enter.	Sto conto no 'l ga un archivio secreto Matrix: nissuna ciave de recupero da inserire.
+	This account has no recovery key: without one, encrypted messages are lost with the devices	Sto conto no 'l ga na ciave de recupero: sensa, i messaji criptài i se perde coi aparati
+	This account's recovery is only half set up: Gnobbi does not change it. Continue without recovery.	El recupero de sto conto el xe configurà solo a metà: Gnobbi no 'l lo modifega. Va vanti sensa recupero.
+	This address is not a Matrix server	Sto indirisso no 'l xe un server Matrix
+	This cannot be undone	Sta asion no la se pol anular
+	This device	Sto aparato
+	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Sto aparato no 'l ga le ciavi de recupero del conto: inserisi la ciave par lèxere i messaji criptài vèci
+	This is a user ID: the server name is needed, for example matrix.org	Questo xe un ID utente: serve el nome del server, par esenpio matrix.org
+	This room has been replaced	Sta stansa la xe stà rinpiasà
+	This server does not support sliding sync	Sto server no 'l suporta el sliding sync
+	This server offers no password login. SSO/OIDC are not supported.	Sto server no 'l ofre login con parola secreta. SSO/OIDC no suportài.
+	Thread	Thread
+	Thread unavailable	Thread no disponibile
+	Timed out	Tempo scadùo
+	Too many attempts: try again in a moment.	Massa tentativi: prova ancora tra un momento.
+	Topic	Argomento
+	Try creating the key again	Prova a creare ancora la ciave
+	Unban	Cava el bando
+	Unexpected error. Details are in the log.	Eror inaspetà. I detagli i xe nel log.
+	Unlocking…	Sbloco in corso…
+	Unpin	Staca
+	Unread messages not found	Messaji no leti no catài
+	Until {time}	Fin ale {time}
+	Update available · {version}	Aiornamento disponibile · {version}
+	Update available, version {version}	Aiornamento disponibile, version {version}
+	Update failed: error	Aiornamento falìo: eror
+	Update failed: restored {version}	Aiornamento falìo: ripristinà la {version}
+	Update failed: {cause}	Aiornamento falìo: {cause}
+	Update postponed: message not sent	Aiornamento rimandà: messajo no mandà
+	Update ready to install	Aiornamento pronto da instalare
+	Updated to {version}	Aiornà a {version}
+	Updated {time}	Aiornà ale {time}
+	Upgrade	Aiorna
+	Upgrade room version	Aiorna la version de la stansa
+	Use the recovery key	Dòpara la ciave de recupero
+	Username or Matrix ID	Nome utente o ID Matrix
+	Users	Utenti
+	Verification	Verìfica
+	Verification cancelled	Verìfica anulà
+	Verification failed	Verìfica falìa
+	Verification request	Richiesta de verìfica
+	Video	Video
+	Vivid	Vivo
+	Voice message cannot be played	El messajo vocale no 'l se pol riprodusare
+	Waiting for another of your devices	Semo drio spetare n'altro to aparato
+	Waiting for location	Spetando la posision
+	Waiting for the other device	Spetando l'altro aparato
+	Waiting for {name}	Spetando {name}
+	Warm	Caldo
+	Waves	Onde
+	Windows update not available	Aiornamento Windows no disponibile
+	Woods	Bosco
+	Write only the server name, without a path	Scrivi solo el nome del server, sensa percorso
+	Wrong key. Check it and try again.	Ciave sbaliada. Controla e prova ancora.
+	Wrong unlock passphrase	Frase de sbloco sbaliada
+	Yes	Sì
+	Yesterday	Ièri
+	You are offline	Ti xe fora linea
+	You are the last admin of the space.	Ti xe l'ultimo aministradòr del spassio.
+	You do not have permission to edit «{name}»	No ti ga i parmessi par modifegare «{name}»
+	You still have rooms in this space.	Ti ga ancora stanse in sto spassio.
+	Your reaction	La to reasion
+	Your server	El to server
+	Your server cannot reach this server	El to server no 'l riva a sto server
+	Zoom	Zoom
+	[Message deleted]	[Messajo cavà]
+	another installation in progress	n'altra instalasion in corso
+	backup differs from the binary, kept	backup diverso dal binario, conservà
+	backup to restore not found	backup da ripristinare no catà
+	binary to update not found	binario da aiornare no catà
+	channel without in-app update	canale sensa aiornamento in-app
+	data folder not found	cartela dei dati no catà
+	edited	modifegà
+	error	eror
+	example.org	example.org
+	folder not writable	cartela no scrivibile
+	gnobbi-keys.txt	gnobbi-keys.txt
+	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
+	helper not ready	helper no pronto
+	helper out of place	helper fora posto
+	helper without channel	helper sensa canale
+	image	imàxine
+	installer not available	instalador no disponibile
+	invalid binary to update	binario da aiornare no valido
+	invalid helper parameters	parametri de l'helper no validi
+	invalid staging	staging no valido
+	last message at {when}	ultimo messajo ale {when}
+	last message on {when}	ultimo messajo el {when}
+	last message {when}	ultimo messajo {when}
+	local	locale
+	main	prinsipale
+	name	nome
+	no pending restore	nissun ripristino in sospeso
+	online	in linea
+	placement failed and restore failed	posisionamento falìo e ripristino falìo
+	previous update pending	aiornamento precedente in sospeso
+	remove {name}	leva {name}
+	running binary differs from the target	binario in esecusion diverso dal target
+	selected	selesionà
+	server name	nome del server
+	signature differs from the installed app	la firma la xe diversa da quela de l'app instalà
+	staging cannot be verified	staging no verificabile
+	staging has a different hash	staging con hash diverso
+	staging has a different size	staging de dimension diversa
+	staging not found	staging no catà
+	staging outside the target folder	staging fora da la cartela del target
+	start failed and restore failed	aviamento falìo e ripristino falìo
+	the program did not close	el programa no 'l se ga serà
+	video	video
+	{actor} banned {subject}	{actor} ga bandìo {subject}
+	{actor} changed the room avatar	{actor} ga cambià l'avatar de la stansa
+	{actor} changed the room name to «{name}»	{actor} ga cambià el nome de la stansa in «{name}»
+	{actor} changed the room topic to «{topic}»	{actor} ga cambià l'argomento de la stansa in «{topic}»
+	{actor} created this chat.	{actor} ga creà sta ciacola.
+	{actor} created this room.	{actor} ga creà sta stansa.
+	{actor} invited {subject}	{actor} ga invidà {subject}
+	{actor} removed the room name	{actor} ga levà el nome de la stansa
+	{actor} removed the room topic	{actor} ga levà l'argomento de la stansa
+	{actor} removed {subject} from the room	{actor} ga butà fora {subject} da la stansa
+	{actor} revoked the invitation for {subject}	{actor} ga revocà l'invito a {subject}
+	{actor} unbanned {subject}	{actor} ga cavà el bando a {subject}
+	{a} and {b} are typing…	{a} e {b} i sta scrivendo…
+	{a} is typing…	{a} el sta scrivendo…
+	{label}, {n} unread	{label}, {n} no leti
+	{name}, active account	{name}, conto ativo
+	{old} changed their name to {new}	{old} ga cambià el so nome in {new}
+	{subject} changed their avatar	{subject} ga cambià el so avatar
+	{subject} declined the invitation	{subject} ga refudà l'invito
+	{subject} joined the room	{subject} el xe entrà nela stansa
+	{subject} left the room	{subject} el xe ndà fora da la stansa
+	{subject} removed their display name	{subject} ga cavà el so nome visualisà
+	{subject} set their name to {new}	{subject} ga inpostà el nome {new}
+	{text} (reason: {reason})	{text} (motivo: {reason})
+	{text} in {path}	{text} in {path}
+	±{n} m	±{n} m
+@plural	Forward to {n} chat	Manda avanti a {n} ciacola|Manda avanti a {n} ciacole
+@plural	Gnobbi, {n} unread	Gnobbi, {n} no leto|Gnobbi, {n} no leti
+@plural	Show {n} more	Mostra {n} de pì|Mostra {n} de pì
+@plural	{a}, {b} and {n} other are typing…	{a}, {b} e {n} altro i sta scrivendo…|{a}, {b} e altri {n} i sta scrivendo…
+@plural	{n} device to sign out	{n} aparato da far ndar fora|{n} aparati da far ndar fora
+@plural	{n} device without last activity not included	{n} aparato sensa ultima ativià no incluso|{n} aparati sensa ultima ativià no inclusi
+@plural	{n} image	{n} imàxine|{n} imàxini
+@plural	{n} key exported	Esportà {n} ciave|Esportae {n} ciavi
+@plural	{n} member	{n} membro|{n} membri
+@plural	{n} vote	{n} voto|{n} voti
+menu	About Gnobbi	Informasion su Gnobbi
+menu	Bring All to Front	Porta tuto in primo piano
+menu	Copy	Copia
+menu	Emoji & Symbols	Emoji e sìmboli
+menu	Hide Others	Sconde i altri
+menu	Minimize	Impicolisi
+menu	Quit Gnobbi	Sera Gnobbi
+menu	Redo	Ripeti
+menu	Select All	Selesiona tuto
+menu	Services	Servisi
+menu	Start Dictation…	Cominsia la detadura…
+menu	Undo	Desfa
+menu	Window	Fenestra
+menu	Zoom	Zoom
+message	Unpin	Staca
+room_access	Invite only	Solo su invito
+room_access	On request	Su richiesta
+room_access	Public	Pùblica
+
+# Strings shared with the other catalogs
+	1 new message	1 messajo novo
+	A sample message	Un messajo de esenpio
+	Accent	Colore de risalto
+	Activities	Ativià
+	Added to menu	Xontà al menù
+	Angry face	Facia rabiosa
+	Animals and nature	Animai e natura
+	Animation too large: saved as a still image	Animasion massa granda: salvà come imàxine fissa
+	Audio	Audio
+	Automatic download	Descarga automàtica
+	Automatic night	Note automàtica
+	Automatic updates	Aiornamenti automàtici
+	Based on {votes}	Basà su {votes}
+	Beaming face	Facia che slusi
+	Buttons and icons size	Grandesa dei botoni e dele icone
+	Cannot read the chosen file.	No se pol lèxere el file selesionà.
+	Chat	Ciacola
+	Chat background	Sfondo dela ciacola
+	Chat list	Elenco dele ciacole
+	Check mark	Segno de spunta
+	Choose a valid PNG, JPEG or WebP image.	Sielsi na imàxine PNG, JPEG o WebP valida.
+	Clapping hands	Man che bate
+	Close to tray	Sera nela zona de notifica
+	Connection failed: try again shortly.	Conesion falìa: prova ancora tra un momento.
+	Copy key	Copia la ciave
+	Could not add to menu	No se pol xontare al menù
+	Could not download the current photo.	No se pol descargare la foto atuale.
+	Could not prepare the photo.	No se pol preparare la foto.
+	Cross mark	Segno de croxe
+	Crying face	Facia che pianxe
+	Cup of coffee	Cicara de cafè
+	Customize	Personalisa
+	Enter the full Matrix ID: @name:server.	Inserisi l'ID Matrix conpleto: @nome:server.
+	Face blowing a kiss	Facia che manda un baxo
+	Face with open mouth	Facia co la boca verta
+	Face with tears of joy	Facia co le lagrime de alegria
+	Feedback address not found	Indirisso par i comenti no catà
+	File too large for a sticker	File massa grando par un adesivo
+	File too large for the server	File massa grando par el server
+	Flags	Bandiere
+	Flexed biceps	Bicipite flesso
+	Folded hands	Man xontae
+	Follow thread	Segui el thread
+	Food	Magnar
+	Fri	Ven
+	Generate female gnome	Xenera un gnomo femena
+	Generate gnome	Xenera un gnomo
+	Grinning face	Facia che soride co i denti
+	Grinning face with sweat	Facia che soride col suor
+	Handshake	Strèta de man
+	Hundred points	Sento punti
+	Icon	Icona
+	Image is too large	L'imàxine la xe massa granda
+	Image replacement is not supported	Cambio de imàxine no suportà
+	Link previews	Anteprime dei link
+	Load maps automatically	Cargare le mape in automàtico
+	Loudly crying face	Facia che pianxe forte
+	Matrix ID	ID Matrix
+	Message not available	Messajo no disponibile
+	Message or pack not found	Messajo o pacheto no catà
+	Message preview	Anteprima del messajo
+	Mobile network	Rete mòbile
+	Mon	Lun
+	New version available · Update	Version nova disponibile · Aiorna
+	Not found on this server	No catà su sto server
+	Objects	Ogeti
+	One list for all accounts	Un solo elenco par tuti i conti
+	Only one attachment is supported	Se suporta un solo alegà
+	Pack address not valid	Indirisso del pacheto no valido
+	Pack empty	Pacheto voto
+	Pack no longer shared	Pacheto no pì spartio
+	Party popper	Festa co i coriandoli
+	Preview	Anteprima
+	Push not available	Notifica push no disponibile
+	Raising hands	Man alsae
+	Red heart	Cuor rosso
+	Remove from this device	Leva da sto aparato
+	Restore defaults	Ripristina i valori de default
+	Rolling on the floor laughing	Sbasir par tera da le ridade
+	Room address	Indirisso de la stansa
+	Sat	Sab
+	Saving failed	Salvatajo falìo
+	Screaming face	Facia che siga
+	Send feedback	Manda un comento
+	Server error, stickers not saved	Eror del server, adesivi no salvài
+	Server not reachable	Server che no se riva
+	Server unreachable or invalid TLS certificate.	Server che no se riva o certificato TLS no valido.
+	Show rooms of all accounts	Mostra le stanse de tuti i conti
+	Sizes	Grandese
+	Smileys	Facete
+	Smiling face with heart eyes	Facia che soride co i oci a cuoreta
+	Smiling face with smiling eyes	Facia che soride co i oci che soride
+	Smiling face with sunglasses	Facia che soride co i ociai da sol
+	Sparkles	Scintile
+	Stickers not saved	Adesivi no salvài
+	Sun	Dom
+	Symbols	Sìmboli
+	Text size	Grandesa del testo
+	The image is too large (25 MB at most).	L'imàxine la xe massa granda (25 MB al massimo).
+	The name cannot be empty.	El nome no 'l pol èssere voto.
+	The name is too long (256 characters at most).	El nome el xe massa longo (256 caràteri al massimo).
+	The server rejected the change.	El server el ga refudà la modifega.
+	Theme	Tema
+	Thinking face	Facia che pensa
+	This file cannot be a sticker	Sto file no 'l pol èssere un adesivo
+	This server does not allow editing the profile.	Sto server no 'l parmete de modifegare el profilo.
+	This server does not offer a newer room version	Sto server no 'l ofre na version de stansa pì nova
+	Thu	Xob
+	Thumbs down	Déo grosso in zò
+	Thumbs up	Déo grosso in su
+	Travel	Viaji
+	Tue	Mar
+	Unfollow thread	Smeti de seguire el thread
+	Update	Aiorna
+	Updating…	Aiornamento in corso…
+	Upside-down face	Facia roesciada
+	User not found	Utente no catà
+	Waving hand	Man che salùda
+	Wed	Mer
+	Wi-Fi	Wi-Fi
+	Winking face	Facia che ocia
+	last seen at {when}	visto l'ultima volta ale {when}
+	last seen {when}	visto l'ultima volta {when}
+	🎤 Voice message	🎤 Messajo vocale
+	🎥 Video	🎥 Video
+	🎵 Audio	🎵 Audio
+	📍 Location	📍 Posision
+	📎 File	📎 File
+	📷 Photo	📷 Foto
+@plural	{n} unread	{n} no leto|{n} no leti
+	Room of another account	Stansa de un altro conto
+	Open in OpenStreetMap	Verxi in OpenStreetMap
+	Verification request from {name}	Richiesta de verìfica da {name}
+	Copy room state	Copia el stato de la stansa
+	Copy user	Copia l'utente
+	Debug mode	Modo debug
+	Frame times	Tempi par frame
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ridisegni {n}
+	Live location not stopped: {cause}	Posision in tempo reale no fermà: {cause}
+	Send this location	Manda sta posision
+	Current location	Posision atuale
+	Zoom {n}	Zoom {n}
+	{n} m	{n} m
+	{n} km	{n} km
+	at {when}	ale {when}
+	Show in the public directory	Mostra nel elenco pùblico
+	Keys recovered	Ciavi recuperae
+	Not a recovery key. Check it and try again.	No la xe na ciave de recupero. Controla e prova ancora.
+	(you)	(ti)
+	Copy diagnostics	Copia la diagnostica
+	Email address	Indirisso email
+	Enter a new password	Inserisi na nova parola secreta
+	Enter a valid email address	Inserisi un indirisso email valido
+	Forgot password?	Ti ga desmentegà la parola secreta?
+	Fullscreen	Schermo intiero
+	GIF	GIF
+	I opened the link	Go verto el link
+	Identity reset, recovery key not created: regenerate it in Devices	Identità azerà, ciave de recupero no creà: rixeneràla in Aparati
+	Layout boxes	Cassele del layout
+	No account uses this email address	Nissun conto el dopara sto indirisso email
+	Not confirmed yet: open the link in the email	No ancora confermà: verxi el link nela email
+	Password changed: all devices were signed out. Sign in again.	Parola secreta cambià: tuti i aparati i xe stà fati ndar fora. Entra de novo.
+	Previous encrypted messages will no longer be readable	I messaji criptài precedenti no i se podarà pì lèxere
+	Reset identity	Azera l'identità
+	Reset identity of {user}?	Azera l'identità de {user}?
+	Reset password	Azera la parola secreta
+	Resetting…	Azero…
+	Send link	Manda el link
+	The link has not been opened yet	El link no 'l xe ancora stà verto
+	The server cannot send email	El server no 'l pol mandare email
+	The server does not accept this address	El server no 'l aceta sto indirisso
+	The server does not accept this email address	El server no 'l aceta sto indirisso email
+	This address is already in use	Sto indirisso el xe xà doparà
+	This server cannot reset passwords by email	Sto server no 'l pol azerar le parole secrete par email
+	Add to my GIFs	Zonta ai me GIF
+	Share to…	Condividi con…
+	Caption	Didascalia
+	Sent	Mandà
+@plural	{n} item	{n} elemento|{n} elementi
+	Cache	Memoria tenporanea
+	Events in memory	Eventi in memoria
+	Events on disk	Eventi sul disco
+	First known event	Primo evento conosùo
+	Last known event	Ultimo evento conosùo
+	Back token	Segnal precedente
+	Forward token	Segnal sucesivo
+	Start of history reached	Inisio dela storia ragiunto
+	Indexed messages	Messaji indixà
+	unknown	no conosùo
+	Sync status	Stato dela sincronixasion
+	Sync	Sincronixasion
+	Running	In corso
+	Stopped	Fermà
+	Error	Eror
+	Last successful sync	Ultima sincronixasion riussìa
+	Last error	Ultimo eror
+	Queued messages	Messaji in coa
+	{pending} pending · {failed} failed	{pending} in atesa · {failed} falìi
+	Exit fullscreen	Sali dal schermo intiero
+	Mute	Distaca el son
+	Unmute	Riativa el son
+	Email	Posta eletronica
+	Add email	Zonta posta eletronica
+	Waiting for confirmation	In atesa de conferma
+	I confirmed	Go confermà
+	Send again	Manda de novo
+	Remove this address?	Levare sto indirisso?
+	Notifications via email	Notifiche via posta eletronica

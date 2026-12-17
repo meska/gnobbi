@@ -101,6 +101,42 @@ fn picker_tab_labels_exist_in_every_catalog() {
     }
 }
 
+/// `tlh`, `vec` and `la` are complete: every used string is translated, and differs from the English and Italian text
+/// unless it is a name, unit or file name.
+#[test]
+fn tlh_vec_la_are_complete() {
+    // Names, units, file names and loanwords that are the same word in the language.
+    const SAME: &[&str] = &["Emoji", "File", "Media", "Moderator", "Sepia", "Server", "Thread", "Video", "video", "Audio", "error", "example.org", "gnobbi-keys.txt", "gnobbi-recovery-key.txt", "{text} in {path}", "±{n} m", "Zoom", "Matrix ID", "Wi-Fi", "🎥 Video", "🎵 Audio", "📎 File", "Info", "Original", "Menu", "Gnomes", "Invite", "local", "No", "Zoom {n}", "{n} m", "{n} km", "GIF", "Recover", "(you)"];
+    let keys = keys_used();
+    let italian = parse(LANGUAGES.iter().find(|l| l.code == "it").unwrap().source, 2).0;
+    let mut bad = Vec::new();
+    for l in LANGUAGES.iter().filter(|l| ["tlh", "vec", "la"].contains(&l.code)) {
+        let (catalog, _) = parse(l.source, l.plural_forms);
+        for (c, rows) in &italian {
+            for s in rows.keys() {
+                if !catalog.get(c).is_some_and(|m| m.contains_key(s)) {
+                    bad.push(format!("{}: missing Italian key {c:?} {s:?}", l.code));
+                }
+            }
+        }
+        for (c, s) in &keys {
+            let Some(t) = catalog.get(c).and_then(|m| m.get(s)) else {
+                bad.push(format!("{}: missing {c:?} {s:?}", l.code));
+                continue;
+            };
+            let same_as_italian = italian.get(c).and_then(|m| m.get(s)).is_some_and(|i| i == t);
+            if (t == s || same_as_italian && l.code != "vec") && !SAME.contains(&s.as_str()) && t.chars().any(char::is_alphabetic) {
+                bad.push(format!("{}: untranslated {c:?} {s:?} = {t:?}", l.code));
+            }
+        }
+    }
+    // Veneto shares many words with Italian: only a catalog that is mostly Italian is rejected.
+    let (vec, _) = parse(LANGUAGES.iter().find(|l| l.code == "vec").unwrap().source, 2);
+    let same = keys.iter().filter(|(c, s)| vec.get(c).and_then(|m| m.get(s)) == italian.get(c).and_then(|m| m.get(s))).count();
+    assert!(same * 100 < keys.len() * 15, "vec equals Italian in {same} of {} strings", keys.len());
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// `cargo i18n`
 #[test]
 #[ignore = "report; run with `cargo i18n`"]

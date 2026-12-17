@@ -1,0 +1,940 @@
+# Gnobbi translation: la Latina
+# Original translation, AI-assisted, not yet reviewed by a Latin specialist.
+# License: MIT OR Apache-2.0
+# Date: 2026-12-17
+# Reviewed by: —
+# Format: UTF-8, one row per string: context<TAB>English source<TAB>translation. Empty context = plain label; menu = menu item.
+# In source and translation: \t = tab, \n = newline, \\ = backslash. Keep placeholders such as {n} and {name} unchanged.
+# @plural rows: the context is @plural, the source is the English "one" form, the translation has the forms of la in this order, separated by |: one|other.
+# See TRANSLATING.md.
+
+	Pinned	Fixum
+	Low priority	Minor gravitas
+	New chat	Colloquium novum
+	Explore public rooms	Cubicula publica explora
+	Search conversations	Colloquia quaere
+	Loading conversations…	Colloquia onerantur…
+	Mark as read	Ut lectum nota
+	Mark as unread	Ut non lectum nota
+	Leave {name}?	Ex {name} exire?
+	Leave	Exi
+	Add	Adde
+	Cancel	Abroga
+	Unpin	Solve
+	Pin to top	In summo fige
+	Remove from {name}	Ex {name} amove
+	All messages	Omnes nuntii
+	Mentions only	Solae mentiones
+	Muted	Obmutatum
+banner	Reply	Responde
+	Edit	Emenda
+	Send note	Notam mitte
+	Write a message	Nuntium scribe
+	Poll	Rogatio
+	Attach a file	Documentum adde
+	Photo or video	Imago vel pellicula
+	Send files	Documenta mitte
+	Compress images	Imagines comprime
+	Send as file	Ut documentum mitte
+	At most 10 files	Ad summum 10 documenta
+	Voice message	Nuntius vocalis
+	Send	Mitte
+	Red heart	Cor rubrum
+	Thinking face	Vultus cogitans
+	Crying face	Vultus lacrimans
+	Angry face	Vultus iratus
+	Thumbs up	Pollex sursum
+	Thumbs down	Pollex deorsum
+	Clapping hands	Manus plaudentes
+	Folded hands	Manus iunctae
+	Waving hand	Manus salutans
+	Handshake	Manus iunctio
+	Raising hands	Manus elatae
+	Fire	Ignis
+	Sparkles	Scintillae
+	Hundred points	Centum puncta
+	Check mark	Signum approbationis
+	Cross mark	Crux rubra
+	Eyes	Oculi
+	Today	Hodie
+	Yesterday	Heri
+	Message deleted	Nuntius deletus
+	Message unavailable	Nuntius non praesto
+	Encrypted message	Nuntius cryptographicus
+	Loading…	Oneratur…
+	Go to bottom	Ad imum i
+	New messages	Nuntii novi
+	Loading messages…	Nuntii onerantur…
+	No messages yet	Nondum nuntii
+	image	imago
+	video	pellicula
+@plural	{n} reply	{n} responsum|{n} responsa
+	Encrypted	Cryptographicum
+	Status messages	Nuntii status
+	Show	Ostende
+	Hide	Cela
+@plural	{n} status message hidden	{n} nuntius status celatus|{n} nuntii status celati
+	Search in room	In cubiculo quaere
+	No results	Nihil inventum
+	Messages	Nuntii
+	Search failed	Quaestio defecit
+	Retry	Iterum conare
+	More results	Plura inventa
+	Profile picture	Imago profili
+	Open profile	Profilum aperi
+	Verified	Comprobatum
+	Not verified	Non comprobatum
+	Message	Nuntius
+	Mention	Commone
+	Verify	Comproba
+	Disconnect	Disiunge
+	Last read	Ultima lectio
+	Chat unavailable	Colloquium non praesto
+	Confirm	Confirma
+	Kick	Expelle
+	Ban	Prohibe
+	Failed	Defecit
+	Reply	Responde
+	Addresses	Inscriptiones
+	name	nomen
+@plural	{n} member	{n} socius|{n} socii
+@plural	Delete {n} message	Dele {n} nuntium|Dele {n} nuntios
+	Reply to {name}	Responde ad {name}
+	Admin	Administrator
+	Member	Socius
+	Banned	Prohibiti
+	Unban	Prohibitionem tolle
+	Reason	Causa
+	Actions for {name}	Actiones pro {name}
+	Name	Nomen
+	Topic	Argumentum
+	Choose photo…	Imaginem elige…
+	Room photo	Imago cubiculi
+	Save	Serva
+	Photo: {name}	Imago: {name}
+	New poll	Rogatio nova
+	Question	Quaestio
+	Add option	Optionem adde
+	Multiple choice	Optiones plures
+	Results visible right away	Inventa statim visibilia
+	Option {n}	Optio {n}
+	Video	Pellicula
+	Image	Imago
+	Save as	Serva ut
+	Open	Aperi
+	Recent	Recentia
+	Animals and nature	Animalia et natura
+	Food	Cibus
+	Activities	Actiones
+	Travel	Itinera
+	Objects	Res
+	Symbols	Signa
+	Flags	Vexilla
+	Favourites	Praeferita
+	Remove from favourites	Ex praeferitis amove
+	Add to favourites	Praeferitis adde
+	Name already used	Nomen iam adhibitum
+	Show {name}	Ostende {name}
+	Move up	Sursum move
+	Move down	Deorsum move
+	Room address	Inscriptio cubiculi
+	Settings	Optiones
+	Account and security	Ratio et securitas
+	Account	Ratio
+	Devices	Instrumenta
+	Appearance	Species
+	Theme	Thema
+	System	Systema
+	Accent	Color praecipuus
+	Icon	Icon
+	Automatic night	Nox automatica
+	Chat	Colloquium
+	Read receipts	Testimonia lectionis
+	Hide deleted messages	Nuntios deletos cela
+	Show status messages	Nuntios status ostende
+	Message preview	Praevisio nuntii
+	Notifications	Notificationes
+	More	Plura
+	Day	Dies
+	Dark	Obscurum
+	Night	Nox
+	No	Minime
+	Schedule	Tempus
+	Gnome	Gnomus
+	Blue	Caeruleus
+	Green	Viridis
+	Orange	Aurantia
+	Red	Ruber
+	Pink	Roseus
+	Purple	Purpureus
+	Address already in use	Inscriptio iam adhibetur
+	Connected	Coniunctum
+	Connecting…	Coniungitur…
+	Connection failed	Coniunctio defecit
+	Image is too large	Imago nimis magna
+	Invalid name	Nomen invalidum
+	Not allowed	Non licet
+	Operation failed	Operatio defecit
+	Room not found	Cubiculum non inventum
+	Saved	Servatum
+	Saving failed	Servatio defecit
+	Server unreachable	Servitor non attingitur
+	Sign-in failed	Aditus defecit
+	Show map	Tabulam ostende
+	You are offline	Reti non coniungeris
+	Space not found	Spatium non inventum
+	Quit Gnobbi	Gnobbi relinque
+	1 new message	1 nuntius novus
+	New message	Nuntius novus
+	🎤 Voice message	🎤 Nuntius vocalis
+	📎 File	📎 Documentum
+menu	Quit Gnobbi	Gnobbi relinque
+menu	About Gnobbi	De Gnobbi
+menu	Settings…	Optiones…
+menu	Services	Ministeria
+menu	Hide Gnobbi	Gnobbi cela
+menu	Hide Others	Cetera cela
+menu	Show All	Omnia ostende
+menu	Edit	Emenda
+menu	Undo	Irritum fac
+menu	Redo	Itera
+menu	Cut	Abscide
+menu	Copy	Exscribe
+menu	Paste	Insere
+menu	Select All	Omnia elige
+menu	Window	Fenestra
+	Sizes	Magnitudines
+	Text size	Magnitudo textus
+	Follow the system	Systema sequere
+	Small	Parvum
+	Normal	Usitatum
+	Large	Magnum
+	Compact	Artum
+	Preview	Praevisio
+	A sample message	Exemplum nuntii
+	Button	Globulus
+	Remove attachment	Adiunctum amove
+	Cancel reply	Responsum abroga
+	Close card	Schedam claude
+	Remove address	Inscriptionem amove
+	Copy	Exscribe
+	Copied	Exscriptum
+	Back	Retro
+	Chat list	Index colloquiorum
+	Info	Informationes
+	Copy key	Clavem exscribe
+	Remove option	Optionem amove
+	Pause	Siste
+	Play	Age
+	New	Novum
+	New space	Spatium novum
+	Close	Claude
+	Add account	Rationem adde
+	Rename	Nomen muta
+	Profile photo	Imago profili
+	Edit photo	Imaginem emenda
+	Apply	Adhibe
+	Reset	Restitue
+	Rotate left	Ad sinistram verte
+	Rotate right	Ad dextram verte
+	Rotation	Rotatio
+	Brightness	Claritas
+	Contrast	Contrastus
+	Saturation	Saturatio
+	Original	Pristinum
+	Sepia	Sepium
+	Vivid	Vividum
+	Cool	Frigidum
+	Warm	Calidum
+	Open link	Nexum aperi
+	Copy link	Nexum exscribe
+	Server	Servitor
+	Server not found	Servitor non inventus
+	No connection	Nulla coniunctio
+	Password	Signum arcanum
+	Sign in	Ingredere
+	Unlock	Resera
+	Signing in…	Ingressus…
+	Unlocking…	Reseratur…
+	Show password	Signum arcanum ostende
+	Hide password	Signum arcanum cela
+	Accept	Accipe
+	Decline	Recusa
+	Edit space	Spatium emenda
+	Edit room	Cubiculum emenda
+	Search	Quaere
+	Conversations	Colloquia
+	Users	Usores
+	Public rooms	Cubicula publica
+	Confirm closing	Clausuram confirma
+	Close poll	Rogationem claude
+	Confirm deletion	Deletionem confirma
+	Read by {names}	Lectum a {names}
+	Delete	Dele
+	Unread	Non lecta
+	All chats	Omnia
+	Spaces	Spatia
+	No spaces	Nulla spatia
+	Members	Socii
+	All members	Omnes socii
+	Leave space	E spatio exi
+	Delete space	Spatium dele
+	Forget	Obliviscere
+	This cannot be undone	Hoc revocari non potest
+	No rooms	Nulla cubicula
+	Rooms	Cubicula
+	Search public rooms	Cubicula publica quaere
+	Your server	Servitor tuus
+	Other server…	Alius servitor…
+	Join	Te adiunge
+	Remove photo	Imaginem amove
+	Active	Activum
+	Active account	Ratio activa
+	Other accounts	Rationes aliae
+	Last active {when}	Ultima actio {when}
+	This device	Hoc instrumentum
+	Keys	Claves
+	Export keys	Claves exporta
+	Recover keys	Claves recupera
+	Recovery key	Clavis recuperationis
+	Other devices	Instrumenta alia
+	Sign out	Ratione exi
+	Device name	Nomen instrumenti
+	New recovery key	Clavis recuperationis nova
+	Done	Factum
+	Direct chat	Colloquium privatum
+	Room	Cubiculum
+	Space	Spatium
+	Join a room	Cubiculo te adiunge
+	Public	Publicum
+	Search people	Homines quaere
+	Forward to…	Transmitte ad…
+	Forward	Transmitte
+@plural	Forward to {n} chat	Transmitte ad {n} colloquium|Transmitte ad {n} colloquia
+	No chats	Nulla colloquia
+	Sending…	Mittitur…
+	Forwarded	Transmissum
+	Not forwarded to {name}	Ad {name} non transmissum
+	Pinned message	Nuntius fixus
+	Pinned messages	Nuntii fixi
+	Pinned message {i} of {n}: {text}	Nuntius fixus {i} ex {n}: {text}
+	Pinned message: {text}	Nuntius fixus: {text}
+	No pinned messages	Nulli nuntii fixi
+	Pin	Fige
+message	Unpin	Solve
+	Images	Imagines
+	A user	Usor
+	{actor} created this room.	{actor} hoc cubiculum creavit.
+	{actor} created this chat.	{actor} hoc colloquium creavit.
+	{actor} invited {subject}	{actor} {subject} invitavit
+	{subject} joined the room	{subject} cubiculo se adiunxit
+	{subject} left the room	{subject} e cubiculo exiit
+	{actor} banned {subject}	{actor} {subject} prohibuit
+	{subject} declined the invitation	{subject} invitationem recusavit
+	{actor} removed the room name	{actor} nomen cubiculi amovit
+	{actor} changed the room name to «{name}»	{actor} nomen cubiculi in «{name}» mutavit
+	{actor} removed the room topic	{actor} argumentum cubiculi amovit
+	{actor} changed the room topic to «{topic}»	{actor} argumentum cubiculi in «{topic}» mutavit
+	{old} changed their name to {new}	{old} nomen in {new} mutavit
+	{text} (reason: {reason})	{text} (causa: {reason})
+	Audio	Sonus
+	File	Documentum
+	Photo	Imago
+	Log out	Ratione exi
+	Remove from this device	Ab hoc instrumento amove
+@plural	{n} device to sign out	{n} instrumentum disiungendum|{n} instrumenta disiungenda
+	Yes	Ita
+	Incorrect password	Signum arcanum falsum
+	Failed. Try again.	Defecit. Iterum conare.
+	Verification failed	Probatio defecit
+	Verification request	Petitio probationis
+	Cancel the verification?	Probationem abrogare?
+	Verification cancelled	Probatio abrogata
+	Verification	Probatio
+	Scan the code	Codicem lege
+	Show the code	Codicem ostende
+	Camera	Camera photographica
+@plural	{n} key exported	{n} clavis exportata|{n} claves exportatae
+	Restoring…	Restituitur…
+	Restore	Restitue
+	Not now	Non nunc
+	Copy recovery key	Clavem recuperationis exscribe
+	Save to file	In documento serva
+	The server does not respond	Servitor non respondet
+	Searching	Quaeritur
+	Partial results	Inventorum pars
+	Invalid server name	Nomen servitoris invalidum
+	Timed out	Tempus exiit
+	Loading	Oneratur
+	Invalid port	Portus invalidus
+	Already present	Iam adest
+	Favorites	Praeferita
+	All	Omnia
+@plural	{n} unread	{n} non lectum|{n} non lecta
+	edited	emendatum
+	[Message deleted]	[Nuntius deletus]
+	Public spaces	Spatia publica
+	People	Homines
+	Location	Locus
+	Message without text	Nuntius sine textu
+	Call	Vocatio
+	Room update	Mutatio cubiculi
+	Update failed: {cause}	Renovatio defecit: {cause}
+	Update available · {version}	Renovatio praesto · {version}
+	Update available, version {version}	Renovatio praesto, versio {version}
+	Updated to {version}	Renovatum ad {version}
+	Update failed: error	Renovatio defecit: error
+	Filter: {label}	Colum: {label}
+	Switch account	Rationem muta
+	Sign in again	Iterum ingredere
+	Your reaction	Reactio tua
+	Clear search	Quaestionem dele
+	More reactions	Plures reactiones
+	Thu	Iov
+	Sun	Sol
+	selected	selectum
+	Based on {votes}	Ex {votes}
+	Anonymous poll	Rogatio anonyma
+	Closed	Clausum
+@plural	{n} vote	{n} suffragium|{n} suffragia
+	Previous	Praecedens
+	Next	Sequens
+	File not sent	Documentum non missum
+	Share	Communica
+	Show in folder	In directorio ostende
+	Files	Documenta
+	Links	Nexus
+	Update	Renova
+	Updating…	Renovatur…
+	Automatic updates	Renovationes automaticae
+	Automatic download	Depositio automatica
+	Never	Numquam
+	Always	Semper
+	Download	Depone
+	Download failed	Depositio defecit
+	Add ({n})	Adde ({n})
+	Not added: {n}	Non addita: {n}
+	Report	Refer
+	Also ignore this user	Hunc usorem quoque ignora
+	Report sent	Relatio missa
+	Report room	Cubiculum refer
+	User not found	Usor non inventus
+	Send current location	Locum praesentem mitte
+	Share live	Locum continuo communica
+	Live location	Locus continuus
+	Until {time}	Usque ad {time}
+	Live	Continuum
+	Paused	Intermissum
+	Ended	Finitum
+	Updated {time}	Renovatum {time}
+	Waiting for location	Locus exspectatur
+	Stop	Desine
+	Document	Documentum
+	Send ({n})	Mitte ({n})
+	{a} is typing…	{a} scribit…
+	{a} and {b} are typing…	{a} et {b} scribunt…
+@plural	{a}, {b} and {n} other are typing…	{a}, {b} et {n} alius scribunt…|{a}, {b} et {n} alii scribunt…
+	last seen at {when}	ultima praesentia {when}
+	last seen {when}	ultima praesentia {when}
+	Ask to enter	Ingressum pete
+	Request sent	Petitio missa
+	Cancel request	Petitionem abroga
+	Requesting…	Petitio mittitur…
+	Request declined	Petitio recusata
+	Request not allowed	Petitio non permissa
+	Join requests ({n})	Petitiones adiungendi ({n})
+room_access	On request	Petitione
+room_access	Invite only	Solo invitatu
+
+# Remaining strings (completed)
+	#room:server or !id:server	#cubiculum:servitor vel !id:servitor
+	1 h	1 hora
+	15 min	15 minuta
+	8 h	8 horae
+	A key for this profile already exists in the system keychain. The profile was not changed.	Clavis huius profili iam in clavario systematis exstat. Profilum non mutatum est.
+	A save is already in progress	Servatio iam procedit
+	A space cannot go inside itself	Spatium in se ipsum poni non potest
+	Account no longer connected	Ratio non iam coniuncta est
+	Account unavailable	Ratio non praesto est
+	Actions not available for this event	Actiones huic eventui non praesto sunt
+	Add existing room	Cubiculum exstans adde
+	Add pack	Fasciculum adde
+	Add pack from link	Fasciculum ex nexu adde
+	Add sticker	Pittacium adde
+	Add to a space	Ad spatium adde
+	Add to a space…	Ad spatium adde…
+	Add to my stickers	Ad mea pittacia adde
+	Allow installs from Gnobbi, then update again	Permitte installationes ex Gnobbi, deinde iterum renova
+	Already in	Iam intus
+	Already joined	Iam adiunctus
+	Anyone with the link will be able to see and use all the stickers in this pack and receive the ones you add. Copies already downloaded cannot be taken back.	Quicumque nexum habet omnia pittacia in hoc fasciculo videbit et utetur et ea quae addideris accipiet. Exemplaria iam deposita retrahi non possunt.
+	Audio playback not available	Sonus reddi non potest
+	B&W	Albo-nigrum
+	Banned list unavailable	Index prohibitorum non praesto est
+	Can't write to this location	In hoc loco scribi non potest
+	Cannot open the content	Contentum aperiri non potest
+	Change password	Muta signum arcanum
+	Checking permissions…	Permissiones inspiciuntur…
+	Choose a file that does not exist yet	Elige documentum quod nondum exstat
+	Classic	Classicum
+	Close thread	Filum claude
+	Comfortable	Commodum
+	Compare emoji	Emoji compara
+	Confirm new password	Novum signum arcanum confirma
+	Continue without recovery	Sine recuperatione perge
+	Copy JSON source	Fontem JSON exscribe
+	Could not open the link.	Nexus aperiri non potuit.
+	Could not open this account.	Haec ratio aperiri non potuit.
+	Could not open {account}. Switched to another account.	{account} aperiri non potuit. Ad aliam rationem translatum est.
+	Could not save the file	Documentum servari non potuit
+	Couldn't load members	Socii onerari non potuerunt
+	Couldn't load messages	Nuntii onerari non potuerunt
+	Create	Fac
+	Create pack	Fasciculum crea
+	Create recovery key	Clavem recuperationis crea
+	Creating the recovery and backup…	Recuperatio et subsidium creantur…
+	Creating the recovery failed. Try again or continue without recovery.	Recuperatio creari non potuit. Iterum conare vel sine recuperatione perge.
+	Creation took too long. Try again or continue without recovery.	Creatio nimis diu duravit. Iterum conare vel sine recuperatione perge.
+	Credentials not accepted. Try again.	Credentialia non accepta sunt. Iterum conare.
+	Current password	Signum arcanum currens
+	Data folder not available	Directorium datorum non praesto est
+	Delete pack	Fasciculum dele
+	Delete the selected message? This cannot be undone.	Nuntiumne selectum delere? Hoc infectum fieri non potest.
+	Demo room {n}	Cubiculum demonstrativum {n}
+	Did the other device read the code?	Num alterum instrumentum codicem legit?
+	Don't ask again for this account	Noli iterum rogare pro hac ratione
+	Emoji	Emoji
+	Encrypted history	Historia cryptographica
+	Encryption keys on this device not backed up are lost.	Claves cryptographicae in hoc instrumento quae subsidio carent amittuntur.
+	Enter a server name or a valid HTTPS address.	Nomen servitoris vel inscriptionem HTTPS validam insere.
+	Enter a valid username or Matrix ID.	Nomen usoris vel Matrix ID validum insere.
+	Enter the Matrix password.	Signum arcanum Matrix insere.
+	Enter the profile's local passphrase.	Phrasem localem profili insere.
+	Export failed: try again	Exportatio defecit: iterum conare
+	Export password	Signum arcanum exportationis
+	Fade	Evanescentia
+	Failed, no change guaranteed: try again	Defecit, nulla mutatio certa: iterum conare
+	File cannot be attached	Documentum annecti non potest
+	Fill the square	Quadratum imple
+	Follow the text	Textum sequere
+	Gnobbi recovery key	Clavis recuperationis Gnobbi
+	Gnomes	Gnomi
+	Go to the new room	Ad novum cubiculum veni
+	Hand over the admin role…	Munus administratoris trade…
+	High contrast	Contrastus altus
+	I kept it elsewhere	Alibi servavi
+	I saved the key: continue	Clavem servavi: perge
+	Ignore	Neglege
+	Image cannot be attached	Imago annecti non potest
+	Image cannot be used	Imago adhiberi non potest
+	Image.png	Imago.png
+	Incorrect username or password	Nomen usoris vel signum arcanum incorrectum
+	Invalid IP address	Inscriptio IP invalida
+	Invalid code	Codex invalidus
+	Invalid server certificate	Certificatum servitoris invalidum
+	Invalid server certificate (TLS).	Certificatum servitoris invalidum (TLS).
+	Invite	Invita
+	Joining…	Adiungitur…
+	Keyboard	Tabulatum clavium
+	Last activity {time}	Ultima actio {time}
+	Link timed out	Tempus nexus exspiravit
+	Little monster	Monstrum parvum
+	Live location not started	Locus continuus non incohatus
+	Local passphrase	Phrasis localis
+	Local profile unavailable.	Profilum locale non praesto est.
+	Local profile unavailable. Close and check the profile path.	Profilum locale non praesto est. Claude et viam profili inspice.
+	Location access is off: allow it in Settings	Aditus ad locum clausus est: in Optionibus permitte
+	Location not available	Locus non praesto est
+	Location not sent	Locus non missus
+	Main	Primum
+	Make admin	Administratorem fac
+	Manage stickers	Pittacia administra
+	Mark as low priority	Ut prioritatem humilem nota
+	Matrix recovery key	Clavis recuperationis Matrix
+	Media	Media
+	Media, files and links	Media, documenta et nexus
+	Member list not read	Index sociorum non lectus
+	Members removed: {n}	Socii amoti: {n}
+	Members who will be removed: {n}	Socii qui amovebuntur: {n}
+	Message not found or inaccessible	Nuntius non inventus vel inaccessibilis
+	Microphone access was denied. Allow it in the system settings and try again.	Aditus ad microphonum negatus est. In optionibus systematis permitte et iterum conare.
+	Microphone not available	Microphonum non praesto est
+	Minimal mark	Nota minima
+	Minimize	Minue
+	Mirror	Speculum
+	Moderator	Moderator
+	More results not loaded	Plura inventa non onerata
+	Move to pack	Ad fasciculum move
+	Move {name}	{name} move
+	Move {name} down	{name} deorsum move
+	Move {name} up	{name} sursum move
+	New pack	Novus fasciculus
+	New password	Novum signum arcanum
+	New sticker	Novum pittacium
+	No audio recorded	Nullus sonus registratus
+	No key backup on the server. Continue without recovery.	Nullum subsidium clavium in servitore. Sine recuperatione perge.
+	No keys to export on this device	Nullae claves ad exportandum in hoc instrumento
+	No sticker packs	Nulli fasciculi pittaciorum
+	No stickers	Nulla pittacia
+	No votes	Nulla suffragia
+	None	Nullum
+	Not a Matrix server	Non est servitor Matrix
+	Not allowed by the server	A servitore non permissum
+	Not available with this account	Cum hac ratione non praesto
+	Not removed: {names}	Non amotum: {names}
+	Only https addresses are allowed	Solae inscriptiones https permittuntur
+	Open in Maps	In Tabulis aperi
+	Open in new window	In nova fenestra aperi
+	Operation failed, try again	Operatio defecit, iterum conare
+	Operation not confirmed · Retry uses the same ID (even if you change room)	Operatio non confirmata · Iteratio eandem ID adhibet (etiam si cubiculum mutas)
+	Operation pending · no server confirmation	Operatio pendet · nulla confirmatio servitoris
+	Operation refused or unavailable	Operatio recusata vel non praesto
+	Organise spaces	Spatia ordina
+	Pack	Fasciculus
+	Packs not loaded	Fasciculi non onerati
+	Password changed	Signum arcanum mutatum est
+	Password not accepted by the server	Signum arcanum a servitore non acceptum
+	Password required; local passphrase of at least 16 characters.	Signum arcanum necessarium; phrasis localis 16 signorum ad minimum.
+	Password too long: at most 4096 bytes	Signum arcanum nimis longum: 4096 bytes ad summum
+	Password too short: at least 12 characters	Signum arcanum nimis breve: 12 signa ad minimum
+	Passwords do not match	Signa arcana non congruunt
+	Poll results	Inventa rogationis
+	Preview: drag to move the photo	Praevisio: trahe ut imaginem moveas
+	Previous room	Cubiculum prius
+	Profile already open in another instance. Close it and restart.	Profilum iam in alia instantia apertum est. Claude eam et iterum incipe.
+	Profile link	Nexus profili
+	QR code	Codex QR
+	Recover	Recupera
+	Recover encrypted history	Historiam cryptographicam recupera
+	Recover the keys on this device first	Primum claves in hoc instrumento recupera
+	Recovery failed. Try again or continue without recovery.	Recuperatio defecit. Iterum conare vel sine recuperatione perge.
+	Recovery took too long. Try again or continue without recovery.	Recuperatio nimis diu duravit. Iterum conare vel sine recuperatione perge.
+	Regenerate recovery key	Clavem recuperationis regenera
+	Regenerating…	Regeneratur…
+	Regeneration failed: try again	Regeneratio defecit: iterum conare
+	Remove	Amove
+	Remove from low priority	Ab humili prioritate amove
+	Remove from my pack	Ex meo fasciculo amove
+	Remove pack	Fasciculum amove
+	Reply in thread	In filo responde
+	Reply/edit: write in the draft, then use the button. Enter sends normally.	Responsio/emendatio: in exemplari scribe, deinde globulum preme. Enter more solito mittit.
+	Report sent, user not ignored	Relatio missa, usor non neglectus
+	Reporting is not supported by this server	Relatio ab hoc servitore non sustinetur
+	Room address or link	Inscriptio vel nexus cubiculi
+	Room upgraded	Cubiculum renovatum
+	Rooms not available	Cubicula non praesto
+	Rooms not unlinked: {n}	Cubicula non soluta: {n}
+	Rooms unlinked (they stay existing): {n}	Cubicula soluta (manent): {n}
+	Rooms unlinked: {n}	Cubicula soluta: {n}
+	Same as settings	Ut in optionibus
+	Save as sticker	Ut pittacium serva
+	Save it now: it will not be shown again	Serva nunc: iterum non ostendetur
+	See votes ({n})	Suffragia vide ({n})
+	Send in a chat	In colloquio mitte
+	Sending location…	Locus mittitur…
+	Server ack	Confirmatio servitoris
+	Server ack · Reply	Confirmatio servitoris · Responsio
+	Server unreachable or not answering.	Servitor non attingitur vel non respondet.
+	Server unreachable. Try again later or continue without recovery.	Servitor non attingitur. Postea iterum conare vel sine recuperatione perge.
+	Server unreachable: the recovery was not created. Try again or continue without recovery.	Servitor non attingitur: recuperatio creata non est. Iterum conare vel sine recuperatione perge.
+	Server unreachable: try again	Servitor non attingitur: iterum conare
+	Share pack	Fasciculum communica
+	Shared	Communicatum
+	Show Gnobbi	Gnobbi ostende
+	Show less	Pauciora ostende
+	Sign out inactive	Inactivos disiunge
+	Sign out of this account	Ab hac ratione exi
+	Sign-in/unlock failed. Check the credentials and try again.	Ingressus/apertura defecit. Credentialia inspice et iterum conare.
+	Space info	Informatio spatii
+	Space left and forgotten	Spatium relictum et oblitum
+	Space menu	Index spatii
+	Space not left: members remain	Spatium non relictum: socii manent
+	Space not left: try again	Spatium non relictum: iterum conare
+	Start failed	Initium defecit
+	Sticker	Pittacium
+	Sticker not sent	Pittacium non missum
+	Sticker pack	Fasciculus pittaciorum
+	Stickers	Pittacia
+	Stickers unavailable	Pittacia non praesto
+	Still joining…	Adhuc adiungitur…
+	Stop sharing	Communicare desine
+	Stop sharing live location	Locum continuum communicare desine
+	Switch to this account	Ad hanc rationem muta
+	Sync interrupted	Synchronizatio interrupta
+	System keychain is locked. Unlock it and try again.	Clavarium systematis clausum est. Aperi et iterum conare.
+	System keychain unavailable.	Clavarium systematis non praesto est.
+	Taking longer than usual…	Diutius quam solet…
+	Teal	Viridicaeruleum
+	The device is no longer available	Instrumentum non iam praesto est
+	The emoji don't match	Emoji non congruunt
+	The passwords don't match	Signa arcana non congruunt
+	The profile key in the system keychain is not valid.	Clavis profili in clavario systematis non valet.
+	The profile key is not in the system keychain.	Clavis profili in clavario systematis non est.
+	The server answered with an error: check the address (e.g. https://matrix.example.org).	Servitor errore respondit: inscriptionem inspice (e.g. https://matrix.example.org).
+	The server asks for a confirmation that is not supported here	Servitor confirmationem petit quae hic non sustinetur
+	The server asks for an extra confirmation that Gnobbi does not support. Continue without recovery.	Servitor confirmationem additicam petit quam Gnobbi non sustinet. Sine recuperatione perge.
+	The server did not answer. Remove it from this device anyway?	Servitor non respondit. Eum tamen ex hoc instrumento amove?
+	The server does not show its rooms	Servitor cubicula sua non ostendit
+	The server name is needed, for example matrix.org	Nomen servitoris necessarium est, exempli gratia matrix.org
+	The server name is needed, without user or password	Nomen servitoris necessarium est, sine usore vel signo arcano
+	The server offers no key backup: no recovery to create. Continue without recovery.	Servitor nullum subsidium clavium praebet: nulla recuperatio creanda. Sine recuperatione perge.
+	The sticker will be saved as an unencrypted file on your server, like all stickers. Continue?	Pittacium ut documentum non cryptographicum in servitore tuo servabitur, sicut omnia pittacia. Perge?
+	They don't match	Non congruunt
+	They match	Congruunt
+	This account already has a cryptographic identity this device does not hold: Gnobbi does not replace it. Continue without recovery.	Haec ratio iam identitatem cryptographicam habet quam hoc instrumentum non tenet: Gnobbi eam non substituit. Sine recuperatione perge.
+	This account already has a recovery: enter the existing recovery key.	Haec ratio iam recuperationem habet: clavem recuperationis exstantem insere.
+	This account has no Matrix secret storage: no recovery key to enter.	Haec ratio nullum secretum Matrix servatum habet: nulla clavis recuperationis inserenda.
+	This account has no recovery key: without one, encrypted messages are lost with the devices	Haec ratio nullam clavem recuperationis habet: sine ea nuntii cryptographici cum instrumentis pereunt
+	This account's recovery is only half set up: Gnobbi does not change it. Continue without recovery.	Recuperatio huius rationis dimidia tantum parata est: Gnobbi eam non mutat. Sine recuperatione perge.
+	This address is not a Matrix server	Haec inscriptio non est servitor Matrix
+	This device does not have the account's recovery keys: enter the key to read old encrypted messages	Hoc instrumentum claves recuperationis rationis non habet: clavem insere ut nuntios cryptographicos veteres legas
+	This is a user ID: the server name is needed, for example matrix.org	Hoc est ID usoris: nomen servitoris necessarium est, exempli gratia matrix.org
+	This room has been replaced	Hoc cubiculum substitutum est
+	This server does not support sliding sync	Hic servitor sliding sync non sustinet
+	This server offers no password login. SSO/OIDC are not supported.	Hic servitor ingressum per signum arcanum non praebet. SSO/OIDC non sustinentur.
+	Thread	Filum
+	Thread unavailable	Filum non praesto est
+	Too many attempts: try again in a moment.	Nimis multi conatus: paulo post iterum conare.
+	Try creating the key again	Clavem iterum creare conare
+	Unexpected error. Details are in the log.	Error inopinatus. Singula in commentario sunt.
+	Unread messages not found	Nuntii non lecti non inventi
+	Update failed: restored {version}	Renovatio defecit: {version} restituta est
+	Update postponed: message not sent	Renovatio dilata: nuntius non missus
+	Update ready to install	Renovatio ad installandum parata
+	Upgrade	Renova
+	Upgrade room version	Versionem cubiculi renova
+	Use the recovery key	Clavem recuperationis adhibe
+	Username or Matrix ID	Nomen usoris vel Matrix ID
+	Voice message cannot be played	Nuntius vocalis reddi non potest
+	Waiting for another of your devices	Alterum ex instrumentis tuis exspectatur
+	Waiting for the other device	Alterum instrumentum exspectatur
+	Waiting for {name}	{name} exspectatur
+	Waves	Undae
+	Windows update not available	Renovatio Windows non praesto est
+	Woods	Silvae
+	Write only the server name, without a path	Nomen servitoris tantum scribe, sine via
+	Wrong key. Check it and try again.	Clavis falsa. Inspice et iterum conare.
+	Wrong unlock passphrase	Phrasis aperiendi falsa
+	You are the last admin of the space.	Tu es ultimus administrator spatii.
+	You do not have permission to edit «{name}»	Non habes permissionem «{name}» emendandi
+	You still have rooms in this space.	Adhuc cubicula in hoc spatio habes.
+	Your server cannot reach this server	Servitor tuus hunc servitorem attingere non potest
+	Zoom	Amplifica
+	another installation in progress	alia installatio procedit
+	backup differs from the binary, kept	subsidium a binario differt, servatum
+	backup to restore not found	subsidium restituendum non inventum
+	binary to update not found	binarium renovandum non inventum
+	channel without in-app update	canalis sine renovatione intra applicationem
+	data folder not found	directorium datorum non inventum
+	error	error
+	example.org	example.org
+	folder not writable	directorium non scribile
+	gnobbi-keys.txt	gnobbi-keys.txt
+	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
+	helper not ready	adiutor non paratus
+	helper out of place	adiutor in loco alieno
+	helper without channel	adiutor sine canali
+	installer not available	installator non praesto
+	invalid binary to update	binarium renovandum invalidum
+	invalid helper parameters	parametra adiutoris invalida
+	invalid staging	stagium invalidum
+	last message at {when}	ultimus nuntius {when}
+	last message on {when}	ultimus nuntius {when}
+	last message {when}	ultimus nuntius {when}
+	local	locale
+	main	primum
+	no pending restore	nulla restitutio pendet
+	online	in linea
+	placement failed and restore failed	positio defecit et restitutio defecit
+	previous update pending	renovatio prior pendet
+	remove {name}	{name} amove
+	running binary differs from the target	binarium currens a proposito differt
+	server name	nomen servitoris
+	signature differs from the installed app	subscriptio ab applicatione installata differt
+	staging cannot be verified	stagium verificari non potest
+	staging has a different hash	stagium alium hash habet
+	staging has a different size	stagium aliam magnitudinem habet
+	staging not found	stagium non inventum
+	staging outside the target folder	stagium extra directorium propositum
+	start failed and restore failed	initium defecit et restitutio defecit
+	the program did not close	programma non clausum est
+	{actor} changed the room avatar	{actor} imaginem cubiculi mutavit
+	{actor} removed {subject} from the room	{actor} {subject} e cubiculo amovit
+	{actor} revoked the invitation for {subject}	{actor} invitationem pro {subject} revocavit
+	{actor} unbanned {subject}	{actor} {subject} prohibitione liberavit
+	{label}, {n} unread	{label}, {n} non lecti
+	{name}, active account	{name}, ratio activa
+	{subject} changed their avatar	{subject} imaginem suam mutavit
+	{subject} removed their display name	{subject} nomen suum ostensum amovit
+	{subject} set their name to {new}	{subject} nomen suum {new} posuit
+	{text} in {path}	{text} in {path}
+	±{n} m	±{n} m
+@plural	Gnobbi, {n} unread	Gnobbi, {n} non lectum|Gnobbi, {n} non lecta
+@plural	Show {n} more	Ostende {n} amplius|Ostende {n} ampliora
+@plural	{n} device without last activity not included	{n} instrumentum sine ultima actione non inclusum|{n} instrumenta sine ultima actione non inclusa
+@plural	{n} image	{n} imago|{n} imagines
+menu	Bring All to Front	Omnia in primum locum affer
+menu	Emoji & Symbols	Emoji et Signa
+menu	Minimize	Minue
+menu	Start Dictation…	Dictationem incipe…
+menu	Zoom	Amplifica
+room_access	Public	Publicum
+
+# Strings shared with the other catalogs
+	Add to menu	Ad indicem adde
+	Added to menu	Ad indicem additum
+	Animation too large: saved as a still image	Animatio nimis magna: ut imago fixa servata
+	Beaming face	Vultus radians
+	Buttons and icons size	Magnitudo globulorum et iconum
+	Cannot read the chosen file.	Documentum electum legi non potest.
+	Chat background	Fundus colloquii
+	Choose a valid PNG, JPEG or WebP image.	Imaginem PNG, JPEG vel WebP validam elige.
+	Close to tray	Ad aream notificationum claude
+	Connection failed: try again shortly.	Coniunctio defecit: mox iterum conare.
+	Could not add to menu	Ad indicem addi non potuit
+	Could not download the current photo.	Imago currens deponi non potuit.
+	Could not prepare the photo.	Imago parari non potuit.
+	Cup of coffee	Poculum capulli
+	Customize	Accommoda
+	Enter the full Matrix ID: @name:server.	Matrix ID plenum insere: @nomen:servitor.
+	Face blowing a kiss	Vultus osculum iactans
+	Face with open mouth	Vultus ore aperto
+	Face with tears of joy	Vultus lacrimis gaudii
+	Feedback address not found	Inscriptio opinionum non inventa
+	File too large for a sticker	Documentum nimis magnum pro pittacio
+	File too large for the server	Documentum nimis magnum pro servitore
+	Flexed biceps	Bracchium flexum
+	Follow thread	Filum sequere
+	Fri	Ven
+	Generate female gnome	Gnomam feminam genera
+	Generate gnome	Gnomum genera
+	Grinning face	Vultus ridens
+	Grinning face with sweat	Vultus ridens cum sudore
+	Image replacement is not supported	Substitutio imaginis non sustinetur
+	Language	Lingua
+	Link previews	Praevisiones nexuum
+	Load maps automatically	Tabulas sponte onera
+	Loudly crying face	Vultus vehementer plorans
+	Matrix ID	Matrix ID
+	Message not available	Nuntius non praesto est
+	Message or pack not found	Nuntius vel fasciculus non inventus
+	Mobile network	Rete mobile
+	Mon	Lun
+	New version available · Update	Nova versio praesto est · Renova
+	Not found on this server	In hoc servitore non inventum
+	One list for all accounts	Unus index pro omnibus rationibus
+	Only one attachment is supported	Unum tantum adnexum sustinetur
+	Pack address not valid	Inscriptio fasciculi invalida
+	Pack empty	Fasciculus vacuus
+	Pack no longer shared	Fasciculus non iam communicatus
+	Party popper	Tormentum festivum
+	Push not available	Notificatio impulsa non praesto est
+	Restore defaults	Praeposita restitue
+	Rolling on the floor laughing	Vultus in solo prae risu volutans
+	Sat	Sab
+	Screaming face	Vultus clamans
+	Send feedback	Opiniones mitte
+	Server error, stickers not saved	Error servitoris, pittacia non servata
+	Server not reachable	Servitor non attingitur
+	Server unreachable or invalid TLS certificate.	Servitor non attingitur vel certificatum TLS invalidum.
+	Show rooms of all accounts	Cubicula omnium rationum ostende
+	Smileys	Vultus ridentes
+	Smiling face with heart eyes	Vultus ridens cum oculis cordis
+	Smiling face with smiling eyes	Vultus ridens cum oculis ridentibus
+	Smiling face with sunglasses	Vultus ridens cum perspicillis solis
+	Stickers not saved	Pittacia non servata
+	The image is too large (25 MB at most).	Imago nimis magna est (25 MB ad summum).
+	The name cannot be empty.	Nomen vacuum esse non potest.
+	The name is too long (256 characters at most).	Nomen nimis longum est (256 signa ad summum).
+	The server rejected the change.	Servitor mutationem recusavit.
+	This file cannot be a sticker	Hoc documentum pittacium esse non potest
+	This server does not allow editing the profile.	Hic servitor profilum emendari non sinit.
+	This server does not offer a newer room version	Hic servitor novam versionem cubiculi non praebet
+	Tue	Mar
+	Unfollow thread	Filum sequi desine
+	Upside-down face	Vultus inversus
+	Wed	Mer
+	Wi-Fi	Wi-Fi
+	Winking face	Vultus nictans
+	🎥 Video	🎥 Pellicula
+	🎵 Audio	🎵 Sonus
+	📍 Location	📍 Locus
+	📷 Photo	📷 Imago
+	Room of another account	Cubiculum alterius rationis
+	Open in OpenStreetMap	In OpenStreetMap aperi
+	Verification request from {name}	Petitio probationis a {name}
+	Copy room state	Statum cubiculi exscribe
+	Copy user	Usorem exscribe
+	Debug mode	Modus emendandi
+	Frame times	Tempora tabularum
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Tabula {last} ms · medium {avg} · maximum {max} · iterum picta {n}
+	Live location not stopped: {cause}	Locus continuus sisti non potuit: {cause}
+	Send this location	Hunc locum mitte
+	Current location	Locus praesens
+	Zoom {n}	Amplifica {n}
+	{n} m	{n} m
+	{n} km	{n} km
+	at {when}	ad {when}
+	Show in the public directory	In directorio publico ostende
+	Keys recovered	Claves recuperatae
+	Not a recovery key. Check it and try again.	Non est clavis recuperationis. Inspice et iterum conare.
+	(you)	(tu)
+	Copy diagnostics	Notas diagnosticas exscribe
+	Email address	Inscriptio epistulae electronicae
+	Enter a new password	Novum signum arcanum insere
+	Enter a valid email address	Inscriptionem epistulae electronicae validam insere
+	Forgot password?	Signi arcani oblitus es?
+	Fullscreen	Plena scaena
+	GIF	GIF
+	I opened the link	Nexum aperui
+	Identity reset, recovery key not created: regenerate it in Devices	Identitas restituta, clavis recuperationis non creata: in Instrumentis regenera
+	Layout boxes	Capsae dispositionis
+	No account uses this email address	Nulla ratio hac inscriptione epistulae utitur
+	Not confirmed yet: open the link in the email	Nondum confirmatum: nexum in epistula aperi
+	Password changed: all devices were signed out. Sign in again.	Signum arcanum mutatum est: omnia instrumenta disiuncta sunt. Iterum ingredere.
+	Previous encrypted messages will no longer be readable	Nuntii cryptographici priores legi non iam poterunt
+	Reset identity	Identitatem restitue
+	Reset identity of {user}?	Identitatem {user} restituere?
+	Reset password	Signum arcanum restitue
+	Resetting…	Restituitur…
+	Send link	Nexum mitte
+	The link has not been opened yet	Nexus nondum apertus est
+	The server cannot send email	Servitor epistulam electronicam mittere non potest
+	The server does not accept this address	Servitor hanc inscriptionem non accipit
+	The server does not accept this email address	Servitor hanc inscriptionem epistulae electronicae non accipit
+	This address is already in use	Haec inscriptio iam in usu est
+	This server cannot reset passwords by email	Hic servitor signa arcana per epistulam electronicam restituere non potest
+	Add to my GIFs	GIF meis adde
+	Share to…	Participa cum…
+	Caption	Subscriptio
+	Sent	Missum
+@plural	{n} item	{n} elementum|{n} elementa
+	Cache	Memoria temporaria
+	Events in memory	Eventa in memoria
+	Events on disk	Eventa in disco
+	First known event	Primum eventum cognitum
+	Last known event	Ultimum eventum cognitum
+	Back token	Indicium retro
+	Forward token	Indicium ante
+	Start of history reached	Initium historiae attactum
+	Indexed messages	Nuntii indicati
+	unknown	ignotum
+	Sync status	Status synchronisationis
+	Sync	Synchronisatio
+	Running	Currit
+	Stopped	Sistit
+	Error	Erratum
+	Last successful sync	Ultima synchronisatio prospera
+	Last error	Ultimum erratum
+	Queued messages	Nuntii in ordine
+	{pending} pending · {failed} failed	{pending} exspectant · {failed} defecerunt
+	Exit fullscreen	Ex plena imagine exi
+	Mute	Obmutesce
+	Unmute	Sonum restitue
+	Email	Epistula electronica
+	Add email	Epistulam electronicam adde
+	Waiting for confirmation	Confirmatio exspectatur
+	I confirmed	Confirmavi
+	Send again	Iterum mitte
+	Remove this address?	Hanc inscriptionem amovere?
+	Notifications via email	Notificationes per epistulam electronicam

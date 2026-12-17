@@ -89,7 +89,7 @@ impl Language {
 /// The language registry, the only list. A new language: add a row here with its CLDR plural rule and
 /// form count (https://unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html), and
 /// create `locales/<code>.tsv`. Rule functions take integers only.
-pub static LANGUAGES: [Language; 23] = [
+pub static LANGUAGES: [Language; 26] = [
     Language::new("en", "English", "", plural_one_other, 2),
     Language::new("it", "Italiano", include_str!("../locales/it.tsv"), plural_one_other, 2),
     Language::new("ar", "العربية", include_str!("../locales/ar.tsv"), plural_arabic, 6),
@@ -102,12 +102,15 @@ pub static LANGUAGES: [Language; 23] = [
     Language::new("hu", "Magyar", include_str!("../locales/hu.tsv"), plural_one_other, 2),
     Language::new("ka", "ქართული", include_str!("../locales/ka.tsv"), plural_one_other, 2),
     Language::new("ko", "한국어", include_str!("../locales/ko.tsv"), plural_other, 1),
+    Language::new("la", "Latina", include_str!("../locales/la.tsv"), plural_one_other, 2),
     Language::new("pl", "Polski", include_str!("../locales/pl.tsv"), plural_polish, 3),
     Language::new("pt-BR", "Português (Brasil)", include_str!("../locales/pt-BR.tsv"), plural_zero_or_one, 2),
     Language::new("ru", "Русский", include_str!("../locales/ru.tsv"), plural_slavic, 3),
     Language::new("sv", "Svenska", include_str!("../locales/sv.tsv"), plural_one_other, 2),
+    Language::new("tlh", "tlhIngan Hol", include_str!("../locales/tlh.tsv"), plural_one_other, 2),
     Language::new("tr", "Türkçe", include_str!("../locales/tr.tsv"), plural_one_other, 2),
     Language::new("uk", "Українська", include_str!("../locales/uk.tsv"), plural_slavic, 3),
+    Language::new("vec", "Vèneto", include_str!("../locales/vec.tsv"), plural_one_other, 2),
     // CLDR 49 gives `vi` one (0 and 1) and other.
     Language::new("vi", "Tiếng Việt", include_str!("../locales/vi.tsv"), plural_zero_or_one, 2),
     Language::new("zh", "简体中文", include_str!("../locales/zh.tsv"), plural_other, 1),
@@ -418,7 +421,7 @@ mod tests {
 
     #[test]
     fn registry_and_locale_tags() {
-        assert_eq!(LANGUAGES.len(), 23); // en + the 22 target languages
+        assert_eq!(LANGUAGES.len(), 26); // en + the 25 target languages
         for (tag, want) in [("pt_BR.UTF-8", "pt-BR"), ("pt", "pt-BR"), ("pt-PT", "pt-BR"), ("zh-Hans-CN", "zh"), ("zh_CN", "zh"), ("zh", "zh"), ("iw", "he"), ("IT-it", "it"), ("nb", ""), ("zh-TW", ""), ("zh-Hant", "")] {
             assert_eq!(locale_language(tag).unwrap_or(""), want, "{tag}");
         }
