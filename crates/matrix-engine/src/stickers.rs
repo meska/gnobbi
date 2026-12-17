@@ -58,8 +58,6 @@ pub enum PackEdit {
     AddMessage { pack: Option<String>, default_name: String, room: String, event: String },
     Remove { pack: String, shortcode: String },
     Move { pack: String, shortcode: String, to: String },
-    /// `Move` into the GIF pack, created when missing. Existing GIFs are never moved on their own.
-    MoveToGif { pack: String, shortcode: String },
     /// Gives a sticker of the pack another shortcode, keeping its picture; refused when `to` is empty, invalid or already in the pack.
     RenameSticker { pack: String, shortcode: String, to: String },
     Create { name: String },
@@ -819,13 +817,6 @@ mod sdk {
                 .await
             }
             PackEdit::Remove { pack, shortcode } => change_pack(client, &pack, |content| Ok(without_sticker(content, &pack, &shortcode).0)).await,
-            PackEdit::MoveToGif { pack, shortcode } => {
-                let to = gif_pack(client).await?;
-                if to == pack {
-                    return Ok(());
-                }
-                move_sticker(client, pack, shortcode, to).await
-            }
             PackEdit::Move { pack, shortcode, to } => move_sticker(client, pack, shortcode, to).await,
             PackEdit::RenameSticker { pack, shortcode, to } => change_pack(client, &pack, |content| renamed_sticker(content, &shortcode, &to)).await,
             PackEdit::Create { name } => create(client, &name).await.map(drop),

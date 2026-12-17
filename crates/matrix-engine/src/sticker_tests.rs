@@ -779,12 +779,11 @@ fn disposable_animated_goes_to_the_gif_pack_and_a_static_one_stays_in_the_chosen
         assert!(gifs[0].id.ends_with(&format!("/{GIF_KEY}")) && is_gif_pack(&gifs[0].id));
         assert_eq!((gifs[0].name.as_str(), gifs[0].stickers.iter().map(|s| s.shortcode.as_str()).collect::<Vec<_>>()), ("GIF", vec!["mosso"]));
         assert_eq!(stickers[0].stickers.iter().map(|s| s.shortcode.as_str()).collect::<Vec<_>>(), vec!["fermo"]);
-        // Renamed, it is still the GIF pack; "Sposta in GIF" moves a GIF out of a normal pack.
+        // Renamed, it is still the GIF pack.
         edit(&client, PackEdit::Rename { pack: gifs[0].id.clone(), name: "Animazioni".into() }).await.unwrap();
-        edit(&client, PackEdit::MoveToGif { pack: stickers[0].id.clone(), shortcode: "fermo".into() }).await.unwrap();
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let gifs = packs_of_kind(packs(&client, account, &scope).await.unwrap(), true);
-        assert_eq!((gifs.len(), gifs[0].name.as_str(), gifs[0].stickers.len()), (1, "Animazioni", 2));
+        assert_eq!((gifs.len(), gifs[0].name.as_str(), gifs[0].stickers.len()), (1, "Animazioni", 1));
     });
 }
 

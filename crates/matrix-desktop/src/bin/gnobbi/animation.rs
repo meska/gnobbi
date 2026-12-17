@@ -18,7 +18,16 @@ const VISIBLE_FOR: Duration = Duration::from_secs(2);
 #[cfg(not(test))]
 fn now() -> Instant { Instant::now() }
 #[cfg(test)]
-fn now() -> Instant { thread_local!(static T: Instant = Instant::now()); T.with(|t| *t) }
+fn now() -> Instant { thread_local!(static T: Instant = Instant::now()); T.with(|t| *t) + SKEW.with(|d| d.get()) }
+#[cfg(test)]
+thread_local!(static SKEW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
+
+/// Where the loop of `key` starts. The cells of the sticker/GIF tabs (mxc keys) all count from one instant, so equal delays
+/// end at the same instant and one repaint serves them all (12 GIFs at 80 ms: ~12 passes/s, not one per cell per frame).
+fn phase_start(key: &str) -> Instant {
+    thread_local!(static EPOCH: Instant = now());
+    if key.starts_with("mxc://") { EPOCH.with(|e| *e) } else { now() }
+}
 
 struct Player {
     frames: Frames,
@@ -50,7 +59,7 @@ pub fn insert(key: String, frames: Frames) {
         s.bytes += frames.bytes();
         // A reloaded one is about to be painted: counts as in view meanwhile, so the others do not ask for the room it takes.
         let seen = s.dropped.contains_key(&key).then(now);
-        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: now(), shown: 0, seen }) {
+        if let Some(old) = s.players.insert(key.clone(), Player { frames, started: phase_start(&key), shown: 0, seen }) {
             s.bytes -= old.frames.bytes();
         } else {
             s.order.push_back(key.clone());
@@ -121,10 +130,20 @@ pub fn want(key: &str) -> bool {
         return false;
     }
     STATE.with_borrow_mut(|s| {
-        let ask = s.wanted.is_none() && !s.players.contains_key(key) && s.asked.insert(key.to_owned());
+        // Same room rule as `step`: over the hard cap the cell stays still, asks again once there is room and the slot is free.
+        let ask = s.wanted.is_none() && !s.players.contains_key(key) && fits(s, key) && s.asked.insert(key.to_owned());
         if ask { s.wanted = Some(key.to_owned()); }
         ask
     })
+}
+
+/// Whether the dropped `key` fits under the hard cap next to the pictures in view and the reloads already asked for.
+fn fits(s: &State, key: &str) -> bool {
+    let Some(b) = s.dropped.get(key) else { return true };
+    let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| now().saturating_duration_since(t) <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
+    // The reloads already asked for take their room too (one frame may ask for several).
+    let asked: usize = s.asked.iter().filter(|k| *k != key).filter_map(|k| s.dropped.get(k)).sum();
+    seen + asked + b <= HARD_BYTES
 }
 
 /// A timeline picture dropped for memory that is on screen again: its event id, for the session to decode once more.
@@ -144,10 +163,8 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
     let next = STATE.with_borrow_mut(|s| {
         let Some(p) = s.players.get_mut(key) else {
             // Over the hard cap with the pictures in view: stay still (no reload loop) until one leaves the view.
-            let seen: usize = s.players.values().filter(|p| p.seen.is_some_and(|t| now().saturating_duration_since(t) <= VISIBLE_FOR)).map(|p| p.frames.bytes()).sum();
-            // The reloads already asked for take their room too (one frame may ask for several).
-            let asked: usize = s.asked.iter().filter(|k| *k != key).filter_map(|k| s.dropped.get(k)).sum();
-            if play && s.dropped.get(key).is_some_and(|b| seen + asked + b <= HARD_BYTES) && s.asked.insert(key.to_owned()) {
+            // An mxc (sticker/GIF cell) is asked for by `want`, never through the timeline's reload queue.
+            if play && !key.starts_with("mxc://") && s.dropped.contains_key(key) && fits(s, key) && s.asked.insert(key.to_owned()) {
                 s.reload.push(key.to_owned());
             }
             return None;
@@ -155,7 +172,7 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
         if play {
             p.seen = Some(now());
         } else {
-            p.started = now();
+            p.started = phase_start(key);
         }
         let (due, wait) = if play { frame_at(&p.frames.delays_ms, now().saturating_duration_since(p.started).as_millis() as u64) } else { (0, 0) };
         if due != p.shown {
@@ -202,6 +219,62 @@ mod tests {
 
     fn tex(ctx: &egui::Context) -> egui::TextureHandle {
         ctx.load_texture("t", egui::ColorImage::example(), Default::default())
+    }
+
+    /// Cells of the GIF tab inserted at different moments share one phase: same delays, same repaint deadline.
+    #[test]
+    fn mxc_players_share_the_phase_and_timeline_ones_do_not() {
+        clear();
+        for (i, k) in ["mxc://x/a", "mxc://x/b", "mxc://x/c", "$e1", "$e2"].into_iter().enumerate() {
+            SKEW.with(|d| d.set(Duration::from_millis(30 * i as u64)));
+            insert(k.into(), two_frames());
+        }
+        let started = |k: &str| STATE.with_borrow(|s| s.players[k].started);
+        assert_eq!(started("mxc://x/a"), started("mxc://x/b"));
+        assert_eq!(started("mxc://x/a"), started("mxc://x/c"));
+        assert_ne!(started("$e1"), started("$e2"));
+        SKEW.with(|d| d.set(Duration::ZERO));
+        clear();
+    }
+
+    /// Six 40 MB animations in view (240 MB > hard cap): the session fetches at once, yet the GIF tab does not loop.
+    #[test]
+    fn gif_tab_over_the_hard_cap_does_not_loop_downloads() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        let keys = ["mxc://x/1", "mxc://x/2", "mxc://x/3", "mxc://x/4", "mxc://x/5", "mxc://x/6"];
+        for k in keys { insert(k.into(), big()); step(&ctx, k, &t, true); }
+        let mut downloads = 0;
+        for _ in 0..20 {
+            for k in keys { want(k); step(&ctx, k, &t, true); }
+            if let Some(k) = take_wanted() { downloads += 1; insert(k, big()); }
+            assert_eq!(take_reload(), None, "an mxc never goes to the timeline's reload queue");
+        }
+        assert!(downloads <= 1, "{downloads} downloads in 20 passes");
+        clear();
+    }
+
+    /// A dropped cell painted while another took the slot is asked for again on a later pass.
+    #[test]
+    fn gif_tab_dropped_cell_with_busy_slot_is_asked_again() {
+        clear();
+        let ctx = egui::Context::default();
+        let t = tex(&ctx);
+        insert("mxc://x/a".into(), big());
+        step(&ctx, "mxc://x/a", &t, true);
+        STATE.with_borrow_mut(|s| s.players.get_mut("mxc://x/a").unwrap().seen = Some(Instant::now() - VISIBLE_FOR * 2));
+        insert("mxc://x/b".into(), big());
+        insert("mxc://x/c".into(), big());
+        assert!(is_dropped("mxc://x/a"));
+        assert!(want("mxc://x/z"), "z takes the slot");
+        assert!(!want("mxc://x/a"));
+        step(&ctx, "mxc://x/a", &t, true);
+        assert_eq!(take_reload(), None);
+        assert_eq!(take_wanted().as_deref(), Some("mxc://x/z"));
+        assert!(want("mxc://x/a"), "slot free again: a is asked");
+        assert_eq!(take_wanted().as_deref(), Some("mxc://x/a"));
+        clear();
     }
 
     /// Still playing, or at least somebody asks for its frames again (either fix is fine).

@@ -537,9 +537,6 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, mut renaming
                 if own.len() > 1 && crate::icons::button(ui, Icon::FolderSimple, false, i18n::t("Move to pack")).clicked() {
                     *moving = true;
                 }
-                if !matrix_engine::stickers::is_gif_pack(&p.id) && crate::icons::button(ui, Icon::FolderSimple, false, i18n::t("Move to GIF")).clicked() {
-                    *act = Some(Act::Edit(PackEdit::MoveToGif { pack: p.id.clone(), shortcode: s.shortcode.clone() }));
-                }
                 // push_id: the pack bar above has a «Rename» button with the same icon and label.
                 if let Some(r) = renaming.as_deref_mut() && ui.push_id("sticker-rename-button", |ui| crate::icons::button(ui, Icon::PencilSimple, false, i18n::t("Rename"))).inner.clicked() {
                     *r = Some((s.shortcode.clone(), true));
