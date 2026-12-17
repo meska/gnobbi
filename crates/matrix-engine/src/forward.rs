@@ -376,6 +376,8 @@ async fn find_item(
 }
 
 /// The event as the SDK holds it (`original_json`), pretty-printed; `None` when the item is not found or has no remote event yet.
+/// In an encrypted room `original_json` is the DECRYPTED event (the SDK replaces the `m.room.encrypted` one once the keys are there),
+/// so there the result is `encrypted_source` instead: the encrypted original, the decrypted event and the outcome.
 #[cfg(feature = "sdk")]
 pub(crate) async fn event_json(
     client: &matrix_sdk::Client,
@@ -384,9 +386,74 @@ pub(crate) async fn event_json(
     scope: &matrix_domain::RoomScope,
     target: &matrix_domain::EventId,
 ) -> Option<String> {
+    use matrix_sdk::deserialized_responses::TimelineEventKind;
+    use matrix_sdk_ui::timeline::MsgLikeKind;
     let item = find_item(client, timelines, account, scope, target).await?;
-    let value: Value = serde_json::from_str(item.original_json()?.json().get()).ok()?;
+    let original = item.original_json()?;
+    let mut value: Value = serde_json::from_str(original.json().get()).ok()?;
+    let undecrypted = matches!(item.content().as_msglike().map(|m| &m.kind), Some(MsgLikeKind::UnableToDecrypt(_)));
+    if undecrypted || item.encryption_info().is_some() {
+        let room = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| client.get_room(&id))?;
+        // The server's copy is the only place the encrypted original survives once the SDK has decrypted it; offline it stays absent.
+        let encrypted: Option<matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent>> = if undecrypted {
+            Some(original.clone().cast_unchecked())
+        } else {
+            let request = matrix_sdk::ruma::api::client::room::get_room_event::v3::Request::new(room.room_id().to_owned(), item.event_id()?.to_owned());
+            client.send(request).await.ok().map(|r| r.event.cast_unchecked())
+        };
+        let encrypted_value = encrypted.as_ref().and_then(|raw| serde_json::from_str::<Value>(raw.json().get()).ok());
+        // Decrypted again from the original: the SDK says why it cannot, with the keys it has now.
+        let redone = match &encrypted {
+            Some(raw) => room.decrypt_event(raw, None).await.ok().map(|e| e.kind),
+            None => None,
+        };
+        let (decrypted, info, failure) = match redone {
+            Some(TimelineEventKind::Decrypted(d)) => (serde_json::from_str(d.event.json().get()).ok(), Some(d.encryption_info.as_ref().clone()), None),
+            Some(TimelineEventKind::UnableToDecrypt { utd_info, .. }) => (None, None, Some(utd_info.reason)),
+            _ => ((!undecrypted).then(|| value.clone()), item.encryption_info().cloned(), None),
+        };
+        let (session, device, key) = match info.as_ref() {
+            Some(info) => (info.session_id().map(str::to_owned), info.sender_device.as_ref().map(|d| d.to_string()), match &info.algorithm_info {
+                matrix_sdk::deserialized_responses::AlgorithmInfo::MegolmV1AesSha2 { curve25519_key, .. } => Some(curve25519_key.clone()),
+                _ => None,
+            }),
+            None => (None, None, None),
+        };
+        let outcome = match failure {
+            None if decrypted.is_some() => json!({"status": "ok"}),
+            None => json!({"status": "unknown", "reason": "encrypted original not available"}),
+            Some(reason) if reason.is_missing_room_key() || matches!(reason, matrix_sdk::deserialized_responses::UnableToDecryptReason::MissingMegolmSession { .. }) => json!({"status": "missing_keys", "reason": format!("{reason:?}")}),
+            Some(reason) => json!({"status": "error", "reason": format!("{reason:?}")}),
+        };
+        value = encrypted_source(encrypted_value.as_ref(), decrypted, outcome, [session, device, key]);
+    }
     serde_json::to_string_pretty(&value).ok()
+}
+
+/// The JSON of an encrypted event: the `m.room.encrypted` original as the server has it, the decrypted event, the outcome and the public
+/// Megolm identifiers (`[session_id, sender device_id, sender_key]`, from the original's content, else from what the SDK found).
+/// Whitelist: only fields the server itself carries on the event, so no session key or other secret can get in.
+#[cfg(any(feature = "sdk", test))]
+fn encrypted_source(encrypted: Option<&Value>, decrypted: Option<Value>, outcome: Value, found: [Option<String>; 3]) -> Value {
+    const EVENT: [&str; 7] = ["type", "event_id", "room_id", "sender", "origin_server_ts", "content", "unsigned"];
+    const CONTENT: [&str; 6] = ["algorithm", "ciphertext", "session_id", "device_id", "sender_key", "m.relates_to"];
+    let pick = |from: &Value, keys: &[&str]| Value::Object(keys.iter().filter_map(|k| from.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect());
+    let original = encrypted.map(|e| {
+        let mut out = pick(e, &EVENT);
+        out["content"] = pick(&e["content"], &CONTENT);
+        out
+    });
+    let [session, device, key] = ["session_id", "device_id", "sender_key"].map(|k| encrypted.and_then(|e| e["content"][k].as_str().map(str::to_owned)));
+    let [fs, fd, fk] = found;
+    json!({
+        "encrypted": original,
+        "decrypted": decrypted,
+        "decryption": outcome,
+        "session_id": session.or(fs),
+        "device_id": device.or(fd),
+        "sender_key": key.or(fk),
+        "unsigned": encrypted.and_then(|e| e.get("unsigned")),
+    })
 }
 
 /// `forward` for the message `target` of `scope`, looked up in the room's timeline or in one of its open threads; every room fails alike when it is not found.
@@ -516,6 +583,20 @@ async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn encrypted_source_keeps_only_the_public_fields() {
+        let server = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "sender": "@a:x", "origin_server_ts": 1, "unsigned": {"age": 5}, "session_key": "SECRET",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgA", "session_id": "S", "device_id": "D", "sender_key": "K", "room_key": "SECRET"}});
+        let out = super::encrypted_source(Some(&server), Some(serde_json::json!({"type": "m.room.message"})), serde_json::json!({"status": "ok"}), [None, None, None]);
+        assert!(!out.to_string().contains("SECRET"));
+        assert_eq!((out["session_id"].as_str(), out["device_id"].as_str(), out["sender_key"].as_str()), (Some("S"), Some("D"), Some("K")));
+        assert_eq!(out["encrypted"]["content"]["ciphertext"], "AwgA");
+        assert_eq!(out["unsigned"]["age"], 5);
+        // No original (offline): the SDK's own values fill in.
+        let out = super::encrypted_source(None, None, serde_json::json!({"status": "unknown"}), [Some("S".into()), None, None]);
+        assert_eq!((out["encrypted"].is_null(), out["session_id"].as_str()), (true, Some("S")));
+    }
+
     use super::*;
 
     fn src<'a>(content: &'a Value, edit: Option<&'a Value>) -> Source<'a> {

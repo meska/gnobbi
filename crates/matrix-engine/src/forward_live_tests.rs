@@ -324,3 +324,77 @@ fn disposable_forward_edge_cases_reply_thread_edit_location_sticker() {
         assert!(failures.is_empty(), "edge findings:\n{}", failures.join("\n"));
     }).await.expect("edge test deadline (420 s): see the EDGE lines above"); });
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; run with tools/auth_smoke.py"]
+fn disposable_event_json_of_plain_and_encrypted_messages() {
+    use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
+    let config = fixture();
+    runtime().block_on(async {
+        let plain = fwd_room(&config, "json-plain", false).await;
+        let enc = fwd_room(&config, "json-enc", true).await;
+        let sync = crate::room_sync::RoomSync::new(login(&config, "alice", 75).await);
+        let (alice, timelines) = sync.live_handles_for_test();
+        let bob_session = login(&config, "bob", 76).await;
+        let bob = bob_session.client.clone().unwrap();
+        for c in [&alice, &bob] {
+            c.encryption().wait_for_e2ee_initialization_tasks().await;
+        }
+        for _ in 0..2 {
+            bob.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+            crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        }
+        let send = async |room: &str, text: &str| {
+            let room = alice.get_room(&matrix_sdk::ruma::RoomId::parse(room).unwrap()).expect("alice knows the room");
+            room.send(matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(text)).await.unwrap().response.event_id.to_string()
+        };
+        let (plain_event, enc_event) = (send(&plain, "plain words").await, send(&enc, "secret words").await);
+        // Bob's first device exists before the send, a second one is created after it: it never gets the session key.
+        let late = crate::room_sync::RoomSync::new(login(&config, "bob", 77).await);
+        let (late_client, late_timelines) = late.live_handles_for_test();
+        late_client.encryption().wait_for_e2ee_initialization_tasks().await;
+        crate::room_sync::RoomSync::sliding_catch_up(&late_client).await.unwrap();
+        let open = async |sync: &crate::room_sync::RoomSync, account: u64, room: &str| {
+            let scope = RoomScope { account_id: AccountId::new(account), room_id: RoomId::new(room) };
+            sync.open_history(crate::ViewRequests::new().start(scope).unwrap(), crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: true }).await.unwrap();
+        };
+        for client in [&alice, &late_client] {
+            crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap();
+        }
+        open(&sync, 75, &plain).await;
+        open(&sync, 75, &enc).await;
+        open(&late, 77, &enc).await;
+        let json = async |client: &matrix_sdk::Client, timelines: &crate::room_sync::Timelines, account: u64, room: &str, event: &str| {
+            let scope = RoomScope { account_id: AccountId::new(account), room_id: RoomId::new(room) };
+            for _ in 0..40 {
+                if let Some(text) = crate::forward::event_json(client, timelines, AccountId::new(account), &scope, &EventId::new(event)).await {
+                    return serde_json::from_str::<serde_json::Value>(&text).unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+            panic!("no JSON for {event} on account {account}");
+        };
+        // Plain: the event as it is, no wrapper.
+        let p = json(&alice, &timelines, 75, &plain, &plain_event).await;
+        assert_eq!((p["type"].as_str(), p["content"]["body"].as_str(), p.get("encrypted")), (Some("m.room.message"), Some("plain words"), None));
+        // Encrypted, decrypted by the SDK: both events, outcome ok, public identifiers, no key material.
+        let e = json(&alice, &timelines, 75, &enc, &enc_event).await;
+        println!("EVJSON encrypted ok: {e}");
+        assert_eq!(e["encrypted"]["type"], "m.room.encrypted");
+        assert_eq!(e["encrypted"]["content"]["algorithm"], "m.megolm.v1.aes-sha2");
+        assert!(e["encrypted"]["content"].get("body").is_none(), "the original must not carry the text");
+        assert_eq!(e["decrypted"]["content"]["body"], "secret words");
+        assert_eq!(e["decryption"]["status"], "ok");
+        assert!(e["session_id"].as_str().is_some_and(|s| !s.is_empty()) && e["device_id"].as_str().is_some_and(|s| !s.is_empty()) && e["sender_key"].as_str().is_some());
+        assert!(e["unsigned"].is_object(), "unsigned: {}", e["unsigned"]);
+        assert!(!e.to_string().contains("session_key"));
+        // Encrypted, keys missing on this device.
+        let m = json(&late_client, &late_timelines, 77, &enc, &enc_event).await;
+        println!("EVJSON missing keys: {m}");
+        assert_eq!(m["encrypted"]["type"], "m.room.encrypted");
+        assert!(m["decrypted"].is_null());
+        assert_eq!(m["decryption"]["status"], "missing_keys", "{m}");
+        assert_eq!(m["session_id"], e["session_id"]);
+    });
+}
