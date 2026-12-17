@@ -198,6 +198,7 @@ mod tests {
 
     #[test]
     fn repaint_only_while_playing_and_oldest_goes_over_the_cap() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let tex = ctx.load_texture("t", egui::ColorImage::example(), Default::default());
@@ -285,6 +286,7 @@ mod tests {
     // REGRESSION (timeline): dropped while off screen for more than 2 s, then back in view: the frames are asked for again.
     #[test]
     fn dropped_off_screen_then_back_in_view_asks_again_and_plays() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -307,6 +309,7 @@ mod tests {
     // Hard cap: visible animations never hold more than 2x the cap; the dropped ones wait for room.
     #[test]
     fn visible_animations_are_bounded_by_the_hard_cap() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -324,6 +327,7 @@ mod tests {
     // REGRESSION (endless reload): 6 and 8 visible of 40 MB are over the hard cap; the state must settle.
     #[test]
     fn visible_over_the_hard_cap_settles_without_reload_loop() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         for n in [6, 8] {
             clear();
             let ctx = egui::Context::default();
@@ -360,6 +364,7 @@ mod tests {
     // A reloaded picture is no longer «dropped»: closed afterwards, painting it again asks for nothing.
     #[test]
     fn reinserted_picture_is_not_dropped_any_more() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -377,6 +382,7 @@ mod tests {
     // REGRESSION (animations freeze): the cache drops the oldest animation even while it is on screen, and never reloads it.
     #[test]
     fn visible_animation_survives_going_over_the_cache_cap() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -391,6 +397,7 @@ mod tests {
     // Same, many cycles later: the frame shown still changes with time.
     #[test]
     fn frame_still_changes_after_many_cycles_and_eviction_pressure() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -422,6 +429,7 @@ mod tests {
     // Guard (green today, must stay so): not playing (off screen, minimized) -> no repaint request at all.
     #[test]
     fn not_playing_asks_no_repaint() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
@@ -444,6 +452,7 @@ mod tests {
     // REGRESSION (reload chain): a window of `w` 40 MB pictures scrolls one at a time over 12; each scroll costs few reloads.
     #[test]
     fn scrolling_over_the_hard_cap_costs_one_or_two_reloads_per_scroll() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         let ctx = egui::Context::default();
         let t = tex(&ctx);
         for (w, limit) in [(4usize, 1), (5, 1), (6, 2), (8, 2)] {
@@ -490,6 +499,7 @@ mod tests {
     // Guard: works without a fixed 100 ms tick (19e97ce3): the step itself asks for a repaint within the frame duration.
     #[test]
     fn playing_asks_repaint_within_the_frame_duration() {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // `step` reads the suspend flag, which the suspend test sets
         clear();
         let ctx = egui::Context::default();
         let t = tex(&ctx);
