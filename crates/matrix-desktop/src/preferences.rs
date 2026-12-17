@@ -389,6 +389,8 @@ pub struct Preferences {
     /// `None` follows the OS accent (falling back to blue).
     pub accent: Option<Accent>,
     pub debug: bool,
+    /// «Frame times» overlay; only has an effect while `debug` is on.
+    pub frame_times: bool,
     /// «Conferme di lettura»: on by default, also when the saved value is missing or not a boolean.
     pub read_receipts: bool,
     pub auto_night: AutoNight,
@@ -454,6 +456,7 @@ impl Default for Preferences {
             theme: None,
             accent: Some(Accent::Blue),
             debug: false,
+            frame_times: false,
             read_receipts: true,
             auto_night: AutoNight::Off,
             wallpaper: Wallpaper::default(),
@@ -573,6 +576,10 @@ impl Preferences {
             },
             debug: map
                 .get("debug")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+            frame_times: map
+                .get("frame_times")
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
             read_receipts: map
@@ -722,7 +729,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -988,6 +995,10 @@ mod scale_tests {
         Preferences { debug: true, ..Preferences::default() }.encode(&mut map);
         assert!(Preferences::from_map(&map).debug);
         assert!(!Preferences::from_map(&serde_json::Map::new()).debug);
+        let mut map = serde_json::Map::new();
+        Preferences { frame_times: true, ..Preferences::default() }.encode(&mut map);
+        assert!(Preferences::from_map(&map).frame_times);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).frame_times);
     }
 
     #[test]

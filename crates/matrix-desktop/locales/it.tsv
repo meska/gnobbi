@@ -884,6 +884,8 @@ message	Unpin	Sgancia
 	Report	Segnala
 	Copy JSON source	Copia sorgente JSON
 	Debug mode	Modalità debug
+	Frame times	Tempi per frame
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ripitture {n}
 	Also ignore this user	Ignora anche questo utente
 	Report sent	Segnalazione inviata
 	Report sent, user not ignored	Segnalazione inviata, utente non ignorato

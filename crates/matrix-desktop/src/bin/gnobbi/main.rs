@@ -13,6 +13,7 @@ use matrix_engine::RoomSyncStatus;
 use std::time::Duration;
 
 mod about;
+mod frame_times;
 mod password;
 mod chat_window;
 mod accounts;
@@ -203,6 +204,8 @@ struct App {
     /// The login hook submits once per account, not on every frame (an error leaves the form on its prompt).
     login_sent: bool,
     shot_sent: bool,
+    /// The «Frame times» overlay: `Some` only while debug mode and its switch are both on.
+    frame_times: Option<frame_times::FrameTimes>,
     pending_link: Option<(matrix_domain::MatrixLink, std::time::Instant)>,
     pending_web: Option<matrix_desktop::SafeWebUrl>,
     opening_web: Option<(matrix_desktop::SafeWebUrl, std::sync::mpsc::Receiver<bool>)>,
@@ -279,8 +282,9 @@ impl App {
                 }
             }
         }
+        let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
         App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
-            pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
+            pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new() }
     }
 
@@ -425,8 +429,10 @@ impl App {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let built = b.built();
         let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" };
-        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, t);
-        if out.debug_changed {
+        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, t);
+        if out.debug_changed || out.frame_times_changed {
+            // On: the buffer is created here; off: it is dropped.
+            self.frame_times = (self.prefs.debug && self.prefs.frame_times).then(frame_times::FrameTimes::new);
             settings::persist(self.dirs.as_ref(), &self.prefs);
         }
         // Same path as a link in a message: a refusal shows «Could not open the link.».
@@ -833,6 +839,7 @@ impl eframe::App for App {
             static CONFIRM: std::sync::Once = std::sync::Once::new();
             CONFIRM.call_once(|| { std::thread::spawn(matrix_desktop::update::startup::confirm_update); });
         }
+        if let Some(f) = &mut self.frame_times { f.begin(); }
         let ctx = ui.ctx().clone();
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
         self.refresh(&ctx);
@@ -1149,6 +1156,7 @@ impl eframe::App for App {
             if done || modal.should_close() { self.failed_web = None; }
         }
         secret_clip::forward_copies(&ctx);
+        if let Some(f) = &mut self.frame_times { f.end(); f.show(&ctx, &self.tokens); }
     }
 }
 

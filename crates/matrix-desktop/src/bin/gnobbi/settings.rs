@@ -285,6 +285,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.auto_download = new.auto_download;
             saved.auto_maps = new.auto_maps;
             saved.debug = new.debug;
+            saved.frame_times = new.frame_times;
         }, |_| {});
     }
 }

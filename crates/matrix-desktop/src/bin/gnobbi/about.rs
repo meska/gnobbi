@@ -27,22 +27,27 @@ pub struct Out {
     pub open_github: bool,
     /// The «Debug mode» switch was flipped in this frame.
     pub debug_changed: bool,
+    /// The «Frame times» switch was flipped in this frame.
+    pub frame_times_changed: bool,
 }
 
 /// The page as a drawer beside the rail (`panel`), with «‹» back to the settings.
-pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &Info, debug: &mut bool, t: &DesignTokens) -> Out {
-    let (mut back, mut links, mut debug_changed) = (false, [false; 2], false);
+pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &Info, debug: &mut bool, frame_times: &mut bool, t: &DesignTokens) -> Out {
+    let (mut back, mut links, mut debug_changed, mut frame_times_changed) = (false, [false; 2], false, false);
     let closed = crate::rail::drawer_back(ctx, panel, "about-drawer", i18n::t_ctx("menu", "About Gnobbi"), shown, t, Some(&mut back), |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
                     links = body(ui, info, t).map(|r| r.clicked());
                     debug_changed = crate::settings::switch(ui, i18n::t("Debug mode"), debug, t);
+                    if *debug {
+                        frame_times_changed = crate::settings::switch(ui, i18n::t("Frame times"), frame_times, t);
+                    }
                 });
             });
         });
     });
-    Out { closed, back, open_site: links[0], open_github: links[1], debug_changed }
+    Out { closed, back, open_site: links[0], open_github: links[1], debug_changed, frame_times_changed }
 }
 
 /// The content alone, centred in the width it gets; the responses are the site link's and the GitHub link's.
@@ -101,7 +106,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let content = ctx.content_rect();
     // No rail on the sign-in screen: an empty one at the window's start edge.
     let panel = crate::dir::flip(content, egui::Rect::from_min_size(content.min, Vec2::new(0., content.height())));
-    show(ctx, Some(panel), true, &sample(), &mut false, t);
+    show(ctx, Some(panel), true, &sample(), &mut false, &mut false, t);
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -176,6 +181,7 @@ mod tests {
         width: f32,
         frame: u32,
         click: Option<egui::Pos2>,
+        debug: bool,
         pub seen: Vec<(String, egui::Pos2)>,
     }
 
@@ -188,7 +194,7 @@ mod tests {
             // No rail on a phone; a 72 wide one on desktop.
             let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 1300.));
             let rail = crate::rail::State { panel: Some(panel), ..Default::default() };
-            Flow { ctx, rail, width, frame: 0, click: None, seen: vec![] }
+            Flow { ctx, rail, width, frame: 0, click: None, debug: false, seen: vec![] }
         }
 
         fn step(&mut self, info: &Info) {
@@ -199,11 +205,11 @@ mod tests {
             events.extend(button(false));
             self.frame += 1;
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 1300.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
-            let (rail, mut back) = (&mut self.rail, false);
+            let (rail, mut back, mut debug) = (&mut self.rail, false, self.debug);
             let mut out = self.ctx.run_ui(input, |ui| {
                 let ctx = ui.ctx().clone();
                 crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, None, &matrix_desktop::DARK);
-                let o = super::show(&ctx, rail.panel, rail.about, info, &mut false, &matrix_desktop::DARK);
+                let o = super::show(&ctx, rail.panel, rail.about, info, &mut debug, &mut false, &matrix_desktop::DARK);
                 back = o.back;
                 if o.back { rail.set_settings(true); } else if o.closed { rail.about = false; }
             });
@@ -250,6 +256,7 @@ mod tests {
         assert!(f.has(matrix_desktop::build_info::COPYRIGHT));
         assert!(f.has(debug), "About has no «{debug}» switch: {:?}", f.seen);
         assert!(f.at(debug).y > f.at("GitHub").y, "the switch is the last row");
+        assert!(!f.has("Frame times") && !f.has("Tempi per frame"), "the frame times switch shows with debug mode off: {:?}", f.seen);
         let build = [info.sha, info.date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         assert!(build.is_empty() || f.has(&build), "build line {build:?} missing: {:?}", f.seen);
         // «‹»: 30 pt in from the page's start edge, in the 56 pt title band.
@@ -275,6 +282,23 @@ mod tests {
         flow(1280., false, "en", "About Gnobbi", "Debug mode");
         flow(436., true, "it", "Informazioni su Gnobbi", "Modalità debug");
         flow(1280., false, "it", "Informazioni su Gnobbi", "Modalità debug");
+    }
+
+    /// The «Frame times» switch is the row after «Debug mode», and only with debug mode on.
+    #[test]
+    fn frame_times_switch_follows_debug_mode() {
+        let _en = English;
+        let info = from_build();
+        for debug in [false, true] {
+            let mut f = Flow::new(436., true, "en");
+            f.debug = debug;
+            f.rail.about = true;
+            f.settle(&info);
+            assert!(f.has("Debug mode"), "{:?}", f.seen);
+            assert_eq!(f.has("Frame times"), debug, "debug {debug}: {:?}", f.seen);
+            if debug { assert!(f.at("Frame times").y > f.at("Debug mode").y); }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
