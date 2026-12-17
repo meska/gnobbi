@@ -205,6 +205,8 @@ mod tests {
         click: Option<egui::Pos2>,
         debug: bool,
         pub seen: Vec<(String, egui::Pos2)>,
+        /// What the page put on the clipboard so far.
+        copied: Vec<String>,
     }
 
     impl Flow {
@@ -216,7 +218,7 @@ mod tests {
             // No rail on a phone; a 72 wide one on desktop.
             let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 1400.));
             let rail = crate::rail::State { panel: Some(panel), ..Default::default() };
-            Flow { ctx, rail, width, frame: 0, click: None, debug: false, seen: vec![] }
+            Flow { ctx, rail, width, frame: 0, click: None, debug: false, seen: vec![], copied: vec![] }
         }
 
         fn step(&mut self, info: &Info) {
@@ -237,6 +239,7 @@ mod tests {
             });
             let _ = back;
             out.textures_delta.clear();
+            self.copied.extend(out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }));
             self.seen = texts(&out.shapes);
         }
 
@@ -337,6 +340,46 @@ mod tests {
             f.settle(&info);
             assert_eq!(f.has("Sync status"), debug, "debug {debug}: {:?}", f.seen);
             assert_eq!(f.has("7"), debug, "debug {debug}: {:?}", f.seen);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The rows come from the engine's own events; «Copy» puts on the clipboard exactly the rows on screen, and only with debug mode on.
+    #[test]
+    fn sync_status_rows_come_from_the_engine_state_and_copy_gives_the_same_text() {
+        use matrix_engine::{RoomSyncStatus, sending::{SendEvent, SendNotice}};
+        let _en = English;
+        let mut state = crate::sync_state::SyncState::default();
+        state.status(RoomSyncStatus::Ready);
+        state.status(RoomSyncStatus::SyncFailed);
+        let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:x.invalid") };
+        state.send(&SendEvent::Notice { scope, transaction_id: matrix_domain::TransactionId::new("t"), notice: SendNotice::Queued });
+        let rows = state.rows(Some(RoomSyncStatus::SyncFailed), "@me:x.invalid", 42);
+        let info = Info { sync: &rows, ..from_build() };
+        for debug in [true, false] {
+            let mut f = Flow::new(436., true, "en");
+            f.debug = debug;
+            f.rail.about = true;
+            f.settle(&info);
+            if !debug {
+                assert!(!f.has("Sync status") && !f.has("Sync interrupted") && !f.has("@me:x.invalid"), "sync rows with debug off: {:?}", f.seen);
+            } else {
+                for want in ["Sync status", "Error", "Sync interrupted", "1 pending · 0 failed", "@me:x.invalid", "42"] {
+                    assert!(f.has(want), "{want:?} not shown: {:?}", f.seen);
+                }
+                assert_eq!(rows.iter().map(|r| r.1.as_str()).collect::<Vec<_>>()[0], "Error");
+            }
+            // The button is the row under «Rooms»; a strip of clicks under that row finds it.
+            let rooms = f.seen.iter().find(|(t, _)| t == "Rooms").map(|(_, p)| *p).unwrap_or(egui::pos2(20., 700.));
+            for dy in (0..100).step_by(6) {
+                f.click = Some(rooms + egui::vec2(14., dy as f32));
+                f.step(&info);
+                f.step(&info);
+            }
+            // Every click on the button copies the same text; with debug off there is no button to hit.
+            f.copied.dedup();
+            let want: Vec<String> = if debug { vec![crate::sync_state::text(&rows)] } else { vec![] };
+            assert_eq!(f.copied, want, "debug {debug}");
         }
         crate::mobile::FORCE_TOUCH.set(false);
     }

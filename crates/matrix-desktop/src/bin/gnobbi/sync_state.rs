@@ -109,4 +109,47 @@ mod tests {
         assert_ne!(s.rows(Some(RoomSyncStatus::Ready), "@a:x.invalid", 3)[1].1, "—");
         assert!(text(&rows).contains("Rooms: 3\n"));
     }
+
+    /// Expected text in the current app language (the language is process-wide; the values come from the same table the rows use).
+    fn queue_text(pending: usize, failed: usize) -> String {
+        i18n::t("{pending} pending · {failed} failed").replace("{pending}", &pending.to_string()).replace("{failed}", &failed.to_string())
+    }
+
+    #[test]
+    fn a_fresh_session_has_no_sync_no_error_an_empty_queue_and_may_have_no_account() {
+        let s = SyncState::default();
+        let rows = s.rows(None, "", 0);
+        let values: Vec<&str> = rows.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(values, [i18n::t("Stopped"), "—", "—", queue_text(0, 0).as_str(), "", "0"]);
+        assert!(text(&rows).contains(&format!("{}: \n", i18n::t("Account"))), "{rows:?}");
+    }
+
+    #[test]
+    fn connecting_is_neither_a_success_nor_an_error_and_an_auth_failure_is_named() {
+        let mut s = SyncState::default();
+        s.status(RoomSyncStatus::Connecting);
+        assert_eq!((s.rows(Some(RoomSyncStatus::Connecting), "@a:x.invalid", 0)[1].1.as_str(), s.rows(None, "", 0)[2].1.as_str()), ("—", "—"));
+        s.status(RoomSyncStatus::AuthenticationFailed);
+        let rows = s.rows(Some(RoomSyncStatus::AuthenticationFailed), "@a:x.invalid", 0);
+        assert_eq!((rows[0].1.as_str(), rows[2].1.as_str()), (i18n::t("Error"), i18n::t("Sign-in failed")));
+        // Back to ready: the state is running again, the last error stays until the next one replaces it.
+        s.status(RoomSyncStatus::Ready);
+        let rows = s.rows(Some(RoomSyncStatus::Ready), "@a:x.invalid", 5);
+        assert_eq!((rows[0].1.as_str(), rows[2].1.as_str(), rows[4].1.as_str(), rows[5].1.as_str()), (i18n::t("Running"), i18n::t("Sign-in failed"), "@a:x.invalid", "5"));
+        assert_ne!(rows[1].1, "—");
+    }
+
+    #[test]
+    fn the_queue_row_counts_pending_and_failed_from_the_send_events() {
+        let mut s = SyncState::default();
+        s.send(&notice("a", SendNotice::Queued));
+        s.send(&notice("b", SendNotice::Restored { body: String::new(), failed: true }));
+        s.send(&notice("c", SendNotice::Retrying));
+        assert_eq!(s.rows(None, "", 0)[3].1, queue_text(2, 1));
+        // A message the engine sent, one the user cancelled and a failed one that was cancelled all leave the queue.
+        s.send(&SendEvent::Result(matrix_engine::sending::SendResult { scope: scope(), transaction_id: TransactionId::new("a"), result: Ok(matrix_domain::EventId::new("$e:x.invalid")) }));
+        s.send(&notice("c", SendNotice::Cancelled));
+        s.send(&notice("b", SendNotice::Cancelled));
+        assert_eq!(s.rows(None, "", 0)[3].1, queue_text(0, 0));
+    }
 }
