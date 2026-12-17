@@ -6,16 +6,18 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 src="$root/packaging/linux"
 APP_ID=net.meskatech.gnobbi
-NAME=Gnobbi-x86_64.AppImage
+arch=$(uname -m)
+case "$arch" in x86_64|aarch64) ;; *) echo "unsupported architecture: $arch" >&2; exit 1 ;; esac
+NAME=Gnobbi-$arch.AppImage
 out=${1:-$root/artifacts/appimage}
 bin="${CARGO_TARGET_DIR:-$root/target}/dist/gnobbi"
 [ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features linux-vault --profile dist" >&2; exit 1; }
 command -v mksquashfs >/dev/null || { echo "mksquashfs (squashfs-tools) is required" >&2; exit 1; }
-tooldir=${APPIMAGETOOL_DIR:-$HOME/.local/share/appimagetool}; tool="$tooldir/appimagetool"
+tooldir=${APPIMAGETOOL_DIR:-$HOME/.local/share/appimagetool}; tool="$tooldir/appimagetool-$arch"
 if [ ! -x "$tool" ]; then
   mkdir -p "$tooldir"
-  curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-  chmod 755 "$tool"; sha256sum "$tool" > "$tooldir/appimagetool.sha256"
+  curl -fsSL -o "$tool" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage"
+  chmod 755 "$tool"; sha256sum "$tool" > "$tooldir/appimagetool-$arch.sha256"
 fi
 mkdir -p "$out"; d="$out/AppDir"; rm -rf "$d"
 mkdir -p "$d/usr/bin" "$d/usr/share/metainfo" "$d/usr/share/applications"
@@ -36,6 +38,6 @@ exec "$HERE/usr/bin/gnobbi" "$@"
 L
 chmod 755 "$d/AppRun"
 rm -f "$out/$NAME"
-ARCH=x86_64 "$tool" --appimage-extract-and-run --no-appstream "$d" "$out/$NAME" > "$out/package.log" 2>&1 || { tail -5 "$out/package.log"; exit 1; }
+ARCH="$arch" "$tool" --appimage-extract-and-run --no-appstream "$d" "$out/$NAME" > "$out/package.log" 2>&1 || { tail -5 "$out/package.log"; exit 1; }
 ldd "$bin" > "$out/ldd.txt"; grep -c 'not found' "$out/ldd.txt" || true
 ls -l "$out/$NAME"

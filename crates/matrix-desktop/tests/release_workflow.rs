@@ -36,6 +36,10 @@ fn msix_is_a_workflow_artifact_but_not_a_release_asset() {
     let remove = release.find("rm -f assets/*.wack.txt assets/*.msix").unwrap();
     assert!(remove < release.find("sha256sum ./*").unwrap());
     assert!(remove < release.find("gh release create nightly ./*").unwrap());
-    assert!(gate.contains("| length) == 7)"));
+    // Every asset must be present exactly once, not just ten names.
+    for suffix in ["SHA256SUMS", "latest.json", "-linux-x86_64.AppImage", "-linux-aarch64.tar.gz", "-windows-x86_64.zip", "-windows-aarch64.zip", "-macos-universal.dmg", "-android-arm64.apk"] {
+        assert!(gate.contains(&format!("\"{suffix}\"")), "gate does not require {suffix}");
+    }
+    assert!(gate.contains("| length) == 1))"));
     assert!(!gate.contains("-windows-x64.msix"));
 }

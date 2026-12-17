@@ -9,7 +9,8 @@
 
 param(
     [string]$Exe = "target\release\gnobbi.exe",
-    [string]$Commit = ""
+    [string]$Commit = "",
+    [ValidateSet('x64', 'aarch64')][string]$Arch = 'x64'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,7 @@ try {
     if (-not $Commit) { $Commit = (git rev-parse HEAD).Trim() }
     $sha7 = $Commit.Substring(0, 7)
     $date = [DateTime]::UtcNow.ToString('yyyyMMdd')
-    $name = "gnobbi-windows-x64-$sha7-$date"
+    $name = "gnobbi-windows-$Arch-$sha7-$date"
 
     if (-not (Test-Path $Exe)) {
         throw "exe non trovato: $Exe (prima: cargo build --locked --release -p matrix-desktop --features windows-vault)"
