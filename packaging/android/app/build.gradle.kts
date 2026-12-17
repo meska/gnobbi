@@ -59,6 +59,11 @@ dependencies {
     implementation("androidx.core:core:1.13.1") // FileProvider for «Share»
     // UnifiedPush (distributors such as ntfy) only in the GitHub APK: the Play build keeps FCM alone.
     "directImplementation"("org.unifiedpush.android:connector:3.3.6")
+    // play-services-basement 18.8.0 (via firebase) still pulls fragment 1.1.0 / activity 1.0.0: force safe versions.
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.9") { because("play-services-basement declares 1.1.0") }
+        implementation("androidx.activity:activity:1.10.1") { because("fragment 1.1.0 brought 1.0.0") }
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test:core:1.6.1")
