@@ -884,6 +884,7 @@ message	Unpin	Sgancia
 	Report	Segnala
 	Copy JSON source	Copia sorgente JSON
 	Copy room state	Copia stato stanza
+	Copy user	Copia utente
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
 	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ripitture {n}

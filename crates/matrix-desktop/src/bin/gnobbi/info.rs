@@ -414,7 +414,7 @@ pub enum ProfileAction { Message, Mention, Verify, ReadReceipt, Picture }
 const PICTURE: f32 = 104.;
 
 /// A member's card; returns the new ignore state when flipped.
-pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operations::UserProfile>, rights: Option<&matrix_engine::operations::MemberRights>, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, t: &DesignTokens) -> Option<bool> {
+pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operations::UserProfile>, rights: Option<&matrix_engine::operations::MemberRights>, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
     let mut flip = None;
     ui.add_space(16.);
     ui.horizontal(|ui| {
@@ -452,6 +452,12 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
                 ui.label(i18n::t("Profile link"));
                 copy_button(ui, "link", &format!("https://matrix.to/#/{id}"));
             });
+            if let Some(json) = copy_json {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(i18n::t("Copy user"));
+                    copy_button_with(ui, "user-json", i18n::t("Copy user"), |ctx| ctx.copy_text(json.to_owned()));
+                });
+            }
             match p.verified {
                 Some(true) => ui.label(i18n::t("Verified")),
                 Some(false) => ui.label(RichText::new(i18n::t("Not verified")).color(rgb(t.error))),
@@ -519,6 +525,22 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
         });
     });
     flip
+}
+
+/// Developer mode: what «Copy user» puts on the clipboard, from what the card already holds (no request, no keys or messages).
+/// shortcut: `power_level` is the role's level (0/50/100), a custom level shows as its role; `null` for the room creator.
+pub fn user_json(id: &str, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, presence: Option<matrix_engine::presence::Presence>) -> String {
+    use matrix_engine::presence::Presence;
+    let presence = presence.map(|x| match x {
+        Presence::Online => serde_json::json!({ "state": "online" }),
+        Presence::Unavailable(at) => serde_json::json!({ "state": "unavailable", "last_active_ms": at }),
+        Presence::LastSeen(at) => serde_json::json!({ "state": "offline", "last_active_ms": at }),
+    });
+    let power_level = rights.filter(|r| !r.creator).map(|r| r.role.power_level());
+    serde_json::to_string_pretty(&serde_json::json!({
+        "user_id": id, "display_name": p.name, "avatar": p.avatar, "power_level": power_level,
+        "presence": presence, "verified": p.verified, "ignored": p.ignored,
+    })).unwrap_or_default()
 }
 
 /// What the thread drawer asks of the session this frame.
@@ -939,10 +961,22 @@ mod copy_button_tests {
     /// - main.rs: the text button «Copy link» of a modal that closes (0 + 1);
     /// - stickers.rs: the text button «Copy link» of a shared sticker pack, a labelled button with no icon swap (0 + 1).
     #[test]
+    fn user_json_has_the_card_fields_and_nothing_secret() {
+        let p = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: Some("mxc://t/x".into()), verified: Some(true), ignored: false };
+        let r = matrix_engine::operations::MemberRights { role: matrix_domain::role::MemberRole::Moderator, ..Default::default() };
+        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, Some(&r), Some(matrix_engine::presence::Presence::Online))).unwrap();
+        assert_eq!((v["user_id"].as_str(), v["display_name"].as_str(), v["avatar"].as_str()), (Some("@a:t"), Some("Ann"), Some("mxc://t/x")));
+        assert_eq!((v["power_level"].as_i64(), v["presence"]["state"].as_str()), (Some(50), Some("online")));
+        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, None, None)).unwrap();
+        assert!(v["power_level"].is_null() && v["presence"].is_null());
+        assert_eq!(v.as_object().unwrap().len(), 7);
+    }
+
+    #[test]
     fn no_copy_button_bypasses_the_helper() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/gnobbi");
         // file -> (Icon::Copy, .copy_text() occurrences)
-        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 1)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (2, 1)), ("main.rs", (0, 1)), ("stickers.rs", (0, 1))]);
+        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 2)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (2, 1)), ("main.rs", (0, 1)), ("stickers.rs", (0, 1))]);
         let mut stack = vec![dir.clone()];
         let mut seen = 0;
         let mut offenders = Vec::new();
