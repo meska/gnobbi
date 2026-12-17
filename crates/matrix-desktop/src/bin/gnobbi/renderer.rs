@@ -4,11 +4,11 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend { Glow, Wgpu }
 
-/// `forced` is the value of `GNOBBI_RENDERER`; a forced backend has no fallback, an unknown value is ignored.
+/// `forced` is the value of `GNOBBI_RENDERER`: it goes first but may still fall back to the other one; an unknown value is ignored.
 pub fn order(forced: Option<&str>, has_glow: bool) -> Vec<Backend> {
     match forced.map(str::trim) {
-        Some(v) if v.eq_ignore_ascii_case("wgpu") => return vec![Backend::Wgpu],
-        Some(v) if v.eq_ignore_ascii_case("glow") && has_glow => return vec![Backend::Glow],
+        Some(v) if v.eq_ignore_ascii_case("wgpu") => return if has_glow { vec![Backend::Wgpu, Backend::Glow] } else { vec![Backend::Wgpu] },
+        Some(v) if v.eq_ignore_ascii_case("glow") && has_glow => return vec![Backend::Glow, Backend::Wgpu],
         Some("") | None => (),
         Some(v) => matrix_domain::qeprintln!("GNOBBI_RENDERER={v:?} ignored"),
     }
@@ -19,6 +19,7 @@ pub fn order(forced: Option<&str>, has_glow: bool) -> Vec<Backend> {
 pub fn first_ok<T, E>(order: &[Backend], mut start: impl FnMut(Backend) -> Result<T, E>) -> Result<T, E> {
     let mut last = None;
     for &b in order {
+        matrix_domain::qeprintln!("renderer: trying {b:?}");
         match start(b) {
             Ok(v) => return Ok(v),
             Err(e) => { matrix_domain::qeprintln!("renderer {b:?} did not start, trying the next"); last = Some(e); }
@@ -44,9 +45,10 @@ mod tests {
     }
 
     #[test]
-    fn env_forces_without_fallback_and_ignores_unknown() {
-        assert_eq!(order(Some("wgpu"), true), [Backend::Wgpu]);
-        assert_eq!(order(Some(" GLOW "), true), [Backend::Glow]);
+    fn env_picks_first_and_ignores_unknown() {
+        assert_eq!(order(Some("wgpu"), true), [Backend::Wgpu, Backend::Glow]);
+        assert_eq!(order(Some(" GLOW "), true), [Backend::Glow, Backend::Wgpu]);
+        assert_eq!(order(Some("wgpu"), false), [Backend::Wgpu]);
         assert_eq!(order(Some("vulkan"), true), [Backend::Glow, Backend::Wgpu]);
     }
 
@@ -59,8 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn forced_glow_failure_is_final_and_all_failing_returns_last_error() {
-        assert_eq!(first_ok::<(), _>(&order(Some("glow"), true), |_| Err("no gl")), Err("no gl"));
+    fn all_failing_returns_last_error() {
         assert_eq!(first_ok::<(), _>(&order(None, true), |b| Err(format!("{b:?}"))), Err("Wgpu".to_string()));
     }
 }
