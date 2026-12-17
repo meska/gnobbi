@@ -419,15 +419,22 @@ pub(crate) async fn event_json(
             }),
             None => (None, None, None),
         };
-        let outcome = match failure {
-            None if decrypted.is_some() => json!({"status": "ok"}),
-            None => json!({"status": "unknown", "reason": "encrypted original not available"}),
-            Some(reason) if reason.is_missing_room_key() || matches!(reason, matrix_sdk::deserialized_responses::UnableToDecryptReason::MissingMegolmSession { .. }) => json!({"status": "missing_keys", "reason": format!("{reason:?}")}),
-            Some(reason) => json!({"status": "error", "reason": format!("{reason:?}")}),
-        };
+        let outcome = decryption_outcome(decrypted.is_some(), failure);
         value = encrypted_source(encrypted_value.as_ref(), decrypted, outcome, [session, device, key]);
     }
     serde_json::to_string_pretty(&value).ok()
+}
+
+/// `ok` when decrypted, `missing_keys` when the session is missing or withheld, else `error` with the SDK's reason.
+#[cfg(any(feature = "sdk", test))]
+fn decryption_outcome(decrypted: bool, failure: Option<matrix_sdk::deserialized_responses::UnableToDecryptReason>) -> Value {
+    use matrix_sdk::deserialized_responses::UnableToDecryptReason as Why;
+    match failure {
+        None if decrypted => json!({"status": "ok"}),
+        None => json!({"status": "unknown", "reason": "encrypted original not available"}),
+        Some(reason) if reason.is_missing_room_key() || matches!(reason, Why::MissingMegolmSession { .. }) => json!({"status": "missing_keys", "reason": format!("{reason:?}")}),
+        Some(reason) => json!({"status": "error", "reason": format!("{reason:?}")}),
+    }
 }
 
 /// The JSON of an encrypted event: the `m.room.encrypted` original as the server has it, the decrypted event, the outcome and the public
@@ -583,6 +590,54 @@ async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decryption_outcome_tells_ok_missing_keys_and_a_readable_error() {
+        use matrix_sdk::deserialized_responses::UnableToDecryptReason as Why;
+        let o = |decrypted, f| super::decryption_outcome(decrypted, f);
+        assert_eq!(o(true, None), serde_json::json!({"status": "ok"}));
+        assert_eq!(o(false, None)["status"], "unknown");
+        for f in [Why::MissingMegolmSession { withheld_code: None }, Why::MissingMegolmSession { withheld_code: Some(matrix_sdk::deserialized_responses::WithheldCode::Unverified) }, Why::UnknownMegolmMessageIndex] {
+            let out = o(false, Some(f));
+            assert_eq!(out["status"], "missing_keys", "{out}");
+        }
+        for f in [Why::MegolmDecryptionFailure, Why::MalformedEncryptedEvent, Why::PayloadDeserializationFailure, Why::MismatchedIdentityKeys] {
+            let out = o(false, Some(f));
+            assert_eq!(out["status"], "error");
+            assert!(out["reason"].as_str().is_some_and(|r| !r.is_empty()), "{out}");
+        }
+    }
+
+    #[test]
+    fn encrypted_source_edge_cases_and_key_material_never_travels() {
+        let content = |extra: serde_json::Value| { let mut c = serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgA", "session_id": "S", "device_id": "D", "sender_key": "K"}); c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone()); c };
+        let ok = serde_json::json!({"status": "ok"});
+        // Reply/edit: the relation survives, nothing else is added; no unsigned: null, not a crash.
+        let rel = serde_json::json!({"m.in_reply_to": {"event_id": "$p"}, "rel_type": "m.replace", "event_id": "$o"});
+        let e = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "content": content(serde_json::json!({"m.relates_to": rel}))});
+        let out = super::encrypted_source(Some(&e), Some(serde_json::json!({"type": "m.room.message"})), ok.clone(), [None, None, None]);
+        assert_eq!(out["encrypted"]["content"]["m.relates_to"], rel);
+        assert!(out["unsigned"].is_null() && out["encrypted"].get("unsigned").is_none());
+        // Redacted original: empty content, no session: identifiers null, no panic.
+        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "content": {}, "unsigned": {"redacted_because": {"type": "m.room.redaction"}}})), None, serde_json::json!({"status": "unknown"}), [None, None, None]);
+        assert!(out["session_id"].is_null() && out["device_id"].is_null() && out["sender_key"].is_null() && out["decrypted"].is_null());
+        assert_eq!(out["encrypted"]["content"], serde_json::json!({}));
+        // Session id absent from the original: the SDK's value fills in; a non-object content is tolerated.
+        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "content": "oops"})), None, serde_json::json!({"status": "error"}), [Some("S2".into()), None, None]);
+        assert_eq!(out["session_id"], "S2");
+        // Key material in every place the server event or the content could carry it, by name and by value: none gets out.
+        let secrets = ["MEGOLM-SESSION-KEY-VALUE", "ROOM-KEY-VALUE", "PRIVATE-KEY-VALUE", "RECOVERY-SECRET-VALUE", "BACKUP-KEY-VALUE"];
+        let names = ["session_key", "room_key", "private_key", "recovery_key", "backup_key", "secret", "m.megolm_backup.v1", "master_key"];
+        let mut loaded = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "unsigned": {"age": 1}, "content": content(serde_json::json!({}))});
+        for (i, n) in names.iter().enumerate() {
+            loaded[n] = secrets[i % 5].into();
+            loaded["content"][n] = secrets[i % 5].into();
+        }
+        let out = super::encrypted_source(Some(&loaded), Some(serde_json::json!({"type": "m.room.message", "content": {"body": "hi"}})), ok, [None, None, None]).to_string();
+        for bad in secrets.iter().chain(names.iter()) {
+            assert!(!out.contains(bad), "{bad} leaked: {out}");
+        }
+    }
+
     #[test]
     fn encrypted_source_keeps_only_the_public_fields() {
         let server = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "sender": "@a:x", "origin_server_ts": 1, "unsigned": {"age": 5}, "session_key": "SECRET",

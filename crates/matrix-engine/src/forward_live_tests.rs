@@ -396,5 +396,46 @@ fn disposable_event_json_of_plain_and_encrypted_messages() {
         assert!(m["decrypted"].is_null());
         assert_eq!(m["decryption"]["status"], "missing_keys", "{m}");
         assert_eq!(m["session_id"], e["session_id"]);
+        // Plain regression: the output is exactly the event the server stores, nothing added or removed.
+        let on_server = fwd_server_newest(&config, &plain).await;
+        assert_eq!(p["event_id"], on_server["event_id"]);
+        assert_eq!(p["content"], on_server["content"]);
+        // Security: no key this client holds (every Megolm session of both devices, as the key export would write it) appears in any output, nor a key-like field name.
+        let mut secrets = Vec::new();
+        for c in [&alice, &late_client] {
+            let file = std::env::temp_dir().join(format!("evjson-keys-{}", secrets.len()));
+            c.encryption().export_room_keys(file.clone(), "pass-for-test", |_| true).await.unwrap();
+            let bytes = std::fs::read(&file).unwrap();
+            std::fs::remove_file(&file).ok();
+            for key in matrix_sdk_crypto::decrypt_room_key_export(std::io::Cursor::new(bytes), "pass-for-test").unwrap() {
+                secrets.push(serde_json::to_value(&key).unwrap()["session_key"].as_str().unwrap().to_owned());
+            }
+        }
+        assert!(!secrets.is_empty() && secrets.iter().all(|k| k.len() > 40), "no session key to look for");
+        for (name, out) in [("ok", &e), ("missing keys", &m)] {
+            let text = out.to_string();
+            for k in &secrets {
+                assert!(!text.contains(k.as_str()), "{name}: a Megolm session key is in the output");
+            }
+            for field in ["session_key", "room_key", "private_key", "recovery_key", "backup", "secret", "master_key"] {
+                assert!(!text.contains(&format!("\"{field}\"")), "{name}: key-like field {field} in the output: {text}");
+            }
+        }
+        // Redacted: nothing of the text, no crash, and still no key.
+        let gone = send(&enc, "redact me").await;
+        let room = alice.get_room(&matrix_sdk::ruma::RoomId::parse(&enc).unwrap()).unwrap();
+        room.redact(&matrix_sdk::ruma::EventId::parse(&gone).unwrap(), None, None).await.unwrap();
+        // The SDK keeps no original for a redacted item, so the copy is simply absent (as before the change); it must never show the text.
+        let scope = RoomScope { account_id: AccountId::new(75), room_id: RoomId::new(&enc) };
+        let mut r = None;
+        for _ in 0..40 {
+            r = crate::forward::event_json(&alice, &timelines, AccountId::new(75), &scope, &EventId::new(&gone)).await;
+            if r.as_deref().is_none_or(|t| !t.contains("redact me")) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        println!("EVJSON redacted: {r:?}");
+        let r = r.unwrap_or_default();
+        assert!(!r.contains("redact me"), "a redacted message still shows its text: {r}");
+        for k in &secrets { assert!(!r.contains(k.as_str())); }
     });
 }
