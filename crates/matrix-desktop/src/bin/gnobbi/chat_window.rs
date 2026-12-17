@@ -217,7 +217,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 let Some(messages) = &w.messages else { return };
                 w.heights.fetch = w.fetch();
                 w.heights.request = w.history.requests();
-                let mut acts = timeline::Acts { auto: Some(s.auto_view()), previews: s.previews_view(), ..Default::default() };
+                let mut acts = timeline::Acts { auto: Some(s.auto_view()), previews: s.previews_view(), developer: s.developer, ..Default::default() };
                 let (first, near_top, ..) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
                 (w.first_visible, w.near_top) = (first, near_top);
                 if std::mem::take(&mut w.heights.retry) && w.pending.is_none() {

@@ -99,6 +99,8 @@ pub struct Acts {
     pub auto: Option<AutoView>,
     /// A download button was pressed: the event and what it is.
     pub fetch: Option<(matrix_domain::EventId, matrix_desktop::auto_download::Kind)>,
+    /// Set by the app before drawing: debug mode is on, so every element of a bubble carries a small origin label.
+    pub developer: bool,
 }
 
 /// What the rows need to know to show a download button where the app does not fetch by itself.
@@ -145,6 +147,17 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
 }
 
 const SAVE_DISC: f32 = 28.;
+
+/// Debug mode: a small origin label over the top right of the element drawn since `top`; painted only, it takes no room.
+fn dev_tag(ui: &egui::Ui, on: bool, top: f32, what: &str, t: &DesignTokens) {
+    if !on { return; }
+    let g = ui.painter().layout_no_wrap(what.to_owned(), egui::FontId::monospace(8.), rgb(t.secondary));
+    let r = ui.max_rect();
+    let x = if crate::dir::rtl() { r.left() } else { r.right() - g.size().x };
+    let at = egui::pos2(x, top);
+    ui.painter().rect_filled(egui::Rect::from_min_size(at, g.size()).expand(1.), 2., rgb(t.surface).gamma_multiply(0.8));
+    ui.painter().galley(at, g, rgb(t.secondary));
+}
 
 fn save_disc(ui: &mut egui::Ui, hit: egui::Rect, key: &str) -> bool {
     let c = hit.center();
@@ -332,6 +345,34 @@ mod tests {
             save |= super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens).1;
         });
         (acts, save, tip)
+    }
+
+    /// Debug mode: each element of a bubble gets its origin label, and nothing moves; off, no label.
+    #[test]
+    fn debug_mode_labels_the_elements_of_a_bubble_without_moving_them() {
+        let draw = |developer: bool, file: bool| {
+            let ctx = crate::icons::test_context();
+            let mut e = super::test_media("$id1:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(10));
+            if file { e.attachment_name = Some("a.pdf".into()); } else { (e.media, e.text) = (None, "hello".into()); }
+            e.time = "12:34".into();
+            let mut acts = super::Acts { developer, ..Default::default() };
+            let tokens = matrix_desktop::Theme::Dark.tokens();
+            let mut rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| {
+                super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &tokens);
+                rect = ui.min_rect();
+            });
+            out.textures_delta.clear();
+            let text = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|");
+            (rect, text)
+        };
+        for file in [false, true] {
+            let (off, off_text) = draw(false, file);
+            let (on, on_text) = draw(true, file);
+            assert_eq!(off, on, "the labels moved the layout");
+            assert!(!off_text.contains(" · "), "{off_text}");
+            assert!(on_text.contains(if file { "file_card · attachment_name" } else { "body · body" }) && on_text.contains("stamp · "), "{on_text}");
+        }
     }
 
     /// The text drawn for one row of a text message.
@@ -1217,6 +1258,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, 320.).x),
                 _ => None,
             };
+            let dev = acts.developer;
             ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner.min(320.)) } else if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
@@ -1225,6 +1267,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     // The display name alone; the user id is the tooltip, and stands beside the name (small, grey) only when the engine added it to tell two members apart.
                     let id = e.sender.as_ref().map_or("", |s| s.id.as_str());
                     let (name, twin) = split_id(name, id);
+                    let y = ui.cursor().top();
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
                         let sender = egui::Label::new(RichText::new(name).size(12.).strong().color(rgb(t.accent)))
@@ -1244,12 +1287,16 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         };
                         sender_link(hit, id, label, acts).on_hover_text(id);
                     });
+                    dev_tag(ui, dev, y, "sender · sender.name", t);
                 }
                 if e.forwarded {
+                    let y = ui.cursor().top();
                     ui.add(egui::Label::new(RichText::new(i18n::t("Forwarded")).size(12.).color(rgb(t.secondary))).truncate().selectable(false));
+                    dev_tag(ui, dev, y, "forwarded · forwarded", t);
                 }
                 if let (Some((author, preview)), Some(r)) = (&quote, &e.reply_to) {
                     // Telegram-style quote: accent bar, original author, one line of its text; a click scrolls to the original.
+                    let y = ui.cursor().top();
                     let q = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.;
                         let (bar, _) = ui.allocate_exact_size(Vec2::new(3., 32.), egui::Sense::hover());
@@ -1263,6 +1310,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         });
                     });
                     let hit = crate::metrics::clickable(ui.interact(q.response.rect, ui.id().with(("quote", &e.id.id)), egui::Sense::click()));
+                    dev_tag(ui, dev, y, "reply_quote · reply_to", t);
                     if hit.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
                     if hit.clicked() { acts.reply_jump = Some(r.event_id.clone()); }
                     ui.add_space(4.);
@@ -1293,6 +1341,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     };
                     let mut save_below = false;
                     let mut disc_hit = None;
+                    let y = ui.cursor().top();
                     if !album.is_empty() {
                         crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Media, |ui| crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t));
                     } else if media.kind == MediaKind::File {
@@ -1367,7 +1416,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             }
                         }
                     }
+                    dev_tag(ui, dev, y, if !album.is_empty() { "album · attachment mxc" } else if media.kind == MediaKind::File { "file · attachment mxc" } else if sticker { "sticker · attachment mxc" } else { "media · attachment mxc" }, t);
                     if over && !shown.is_empty() {
+                        let y = ui.cursor().top();
+                        dev_tag(ui, dev, y, "reactions · reactions", t);
                         crate::reactions::show(ui, e, &shown, group, true, egui::Rect::NOTHING, acts.press, &mut acts.react, t);
                     }
                     // Interacted after the pills: on a tiny picture their hit areas reach the disc, and the later widget is the one on top.
@@ -1389,6 +1441,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     // The sender's waveform; else the one of the decode that is playing; else low flat bars.
                     let wave = if !audio.waveform.is_empty() { &audio.waveform } else { now.map_or(&[][..], |n| &n.3) };
                     // One widget id per note: the icon buttons derive theirs from the scope.
+                    let y = ui.cursor().top();
+                    dev_tag(ui, dev, y, "voice · audio", t);
                     ui.push_id(("voice", id), |ui| ui.horizontal(|ui| {
                         if crate::icons::button(ui, if playing { crate::icons::Icon::Pause } else { crate::icons::Icon::Play }, true, if playing { i18n::t("Pause") } else { i18n::t("Play") }).clicked() {
                             acts.play = Some(id.clone());
@@ -1423,7 +1477,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let transfer = acts.transfer.as_ref().filter(|(t, ..)| t == id).map(|(_, got, total)| (*got, total.or(e.attachment_size)));
                     let held = acts.auto.as_ref().and_then(|a| a.button(e));
                     // One widget id per card: the icon buttons derive theirs from the scope.
+                    let y = ui.cursor().top();
                     let card = crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Media, |ui| ui.push_id(("file", id), |ui| crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t)).inner);
+                    dev_tag(ui, dev, y, "file_card · attachment_name", t);
                     if card.fetch { acts.fetch = Some((id.clone(), matrix_desktop::auto_download::Kind::File)); }
                     if card.open { acts.open_file = Some((id.clone(), name.clone())); }
                     if card.share { acts.share_file = Some((id.clone(), name.clone())); }
@@ -1442,10 +1498,12 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(fix), matrix_domain::TimelineId::Server(id)) = (&e.location, &e.id.id)
                     && !e.redacted
                 {
+                    dev_tag(ui, dev, ui.cursor().top(), "place · location", t);
                     crate::place::show(ui, id.as_str(), fix, &e.text, inner, &mut acts.open_link, t);
                 } else if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
                     && !e.redacted
                 {
+                    dev_tag(ui, dev, ui.cursor().top(), "poll · poll", t);
                     match crate::poll::bubble(ui, poll, t) {
                         Some(crate::poll::Click::Vote(ix)) => acts.vote = Some((id.clone(), ix)),
                         Some(crate::poll::Click::Votes) => acts.votes = Some(id.clone()),
@@ -1454,6 +1512,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 } else if e.redacted {
                     ui.label(RichText::new(i18n::t("Message deleted")).italics().color(rgb(t.secondary)));
                 } else if !e.text.is_empty() {
+                    dev_tag(ui, dev, ui.cursor().top(), "body · body", t);
                     let mut pills: Vec<_> = matrix_desktop::mention_gaps::fitting(&e.text, &e.mentions)
                         .filter_map(|m| match &m.kind { matrix_engine::rich_text::MentionKind::User { sender, .. } => Some((m.range.clone(), sender)), _ => None })
                         .collect();
@@ -1500,6 +1559,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 }
                 if let Some((url, p)) = &preview {
                     ui.add_space(4.);
+                    dev_tag(ui, dev, ui.cursor().top(), "link_preview · link_preview", t);
                     let image = p.image.as_deref().and_then(|m| match avatars.get(m) { Some(crate::avatar::Avatar::Ready(tex)) => Some(tex), _ => None });
                     let card = crate::link_card::show(ui, &crate::link_card::Preview { title: p.title.as_deref().unwrap_or(""), description: p.description.as_deref().unwrap_or(""), image }, t);
                     if card.clicked() && let Some(url) = matrix_desktop::SafeWebUrl::parse(url) {
@@ -1507,6 +1567,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     }
                 }
                 if let Some(th) = &e.thread {
+                    dev_tag(ui, dev, ui.cursor().top(), "thread_summary · thread", t);
                     ui.horizontal(|ui| {
                         if let Some(s) = &th.latest_sender {
                             let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
@@ -1548,9 +1609,11 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 };
                 // Where the time goes when it shares the last line of pills.
                 let mut shared = None;
+                dev_tag(ui, dev, ui.cursor().top(), "stamp · time/status", t);
                 if inside {
                     inline = !own_row;
                     let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+                    dev_tag(ui, dev, ui.cursor().top(), "reactions · reactions", t);
                     if own_row {
                         ui.add_space(2.);
                         let rows = crate::reactions::own_rows(ui, &shown, right - left, foot_w);
@@ -1584,6 +1647,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         crate::layout_boxes::mark(ui, bubble, crate::layout_boxes::Kind::Bubble);
     });
     if !over && !inside {
+        if acts.developer && !shown.is_empty() {
+            dev_tag(ui, true, bubble.bottom() - 10., "reactions · reactions", t);
+        }
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);
     }
     (opened, save, thread)
