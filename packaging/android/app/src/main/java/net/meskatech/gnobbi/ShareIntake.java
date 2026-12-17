@@ -3,6 +3,7 @@ package net.meskatech.gnobbi;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -37,7 +38,7 @@ final class ShareIntake {
         final String shortcut = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID);
         final CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         final String type = intent.getType();
-        final ArrayList<Uri> uris = streams(intent);
+        final ArrayList<Uri> uris = streams(ctx, intent);
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             purgeOld(root(app));
@@ -61,9 +62,9 @@ final class ShareIntake {
         }, "gnobbi-share").start();
     }
 
-    /** Only content:// URIs the sender granted us: a file:// one would name our own private files (the activity is exported). */
+    /** Only content:// URIs the sender granted us: a file:// one would name our own private files (the activity is exported), and so would one of our own providers (the app reads them without a grant). */
     @SuppressWarnings("deprecation")
-    static ArrayList<Uri> streams(Intent intent) {
+    static ArrayList<Uri> streams(Context ctx, Intent intent) {
         LinkedHashSet<Uri> found = new LinkedHashSet<>();
         try {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -85,8 +86,16 @@ final class ShareIntake {
             for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) found.add(clip.getItemAt(i).getUri());
         }
         ArrayList<Uri> out = new ArrayList<>();
-        for (Uri u : found) if (u != null && "content".equals(u.getScheme())) out.add(u);
+        for (Uri u : found) if (u != null && "content".equals(u.getScheme()) && !ours(ctx, u)) out.add(u);
         return out;
+    }
+
+    /** No authority, or an authority of a provider of this package. */
+    private static boolean ours(Context ctx, Uri u) {
+        String authority = u.getAuthority();
+        if (authority == null || authority.isEmpty()) return true;
+        ProviderInfo p = ctx.getPackageManager().resolveContentProvider(authority, 0);
+        return p != null && ctx.getPackageName().equals(p.packageName);
     }
 
     /** The name the sender gives the file, as a plain file name. */
