@@ -693,6 +693,56 @@ mod tests {
         assert!(named && radius == 0., "name written: {named}, disc radius {radius}");
     }
 
+    /// Rows drawn with a caption: the file name is not written, the row is not taller with a reaction, the pill is inside it under the media.
+    #[test]
+    fn a_captioned_picture_or_video_writes_no_file_name_and_keeps_its_pill_in_the_bubble() {
+        use egui::Shape;
+        use matrix_engine::history::MediaKind::{Image, Video};
+        let draw = |kind, reacted: bool| {
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let mut e = super::test_media("$p", kind, "Image", None);
+            e.attachment_name = Some("clip.bin".into());
+            e.text = "caption".into();
+            e.media.as_mut().unwrap().dims = Some((400, 300));
+            if reacted {
+                e.reactions.push(matrix_engine::history::Reaction { key: "👍".into(), count: 1, mine: false, pending: false, senders: Vec::new() });
+            }
+            let mut pictures = super::Pictures::new();
+            pictures.insert(matrix_domain::EventId::new("$p"), ctx.load_texture("p", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+            let (mut media, mut bubble, mut pill, mut named) = (egui::Rect::NOTHING, egui::Rect::NOTHING, None, false);
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    super::row(ui, &e, &pictures, &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT);
+                    bubble = ui.min_rect(); // the row's rect: it ends where the bubble does, give or take the foot's spacing
+                });
+                (pill, named) = (None, false);
+                for s in &out.shapes {
+                    match &s.shape {
+                        Shape::Rect(r) if r.rect.width() >= 30. && r.rect.height() >= 30. && r.corner_radius == egui::CornerRadius::same(8) => media = r.rect,
+                        Shape::Rect(r) if (r.rect.height() - crate::reactions::pill_h()).abs() < 0.5 && r.rect.width() < 200. => pill = Some(r.rect),
+                        Shape::Text(t) => named |= t.galley.text().contains("clip.bin"),
+                        _ => {}
+                    }
+                }
+                out.textures_delta.clear();
+            }
+            (media, bubble, pill, named)
+        };
+        for kind in [Image, Video] {
+            let (media, plain, _, named) = draw(kind, false);
+            let (media_r, bubble, pill, named_r) = draw(kind, true);
+            let what = format!("{kind:?}: media {media_r:?}, bubble {bubble:?}, plain {plain:?}, pill {pill:?}");
+            assert!(!named && !named_r, "the file name is not written; {what}");
+            assert!(media.is_positive() && plain.bottom() > media.bottom(), "{what}");
+            assert!(bubble.height() <= plain.height(), "a pill on the last line does not grow the bubble; {what}");
+            assert!(plain.bottom() - media.bottom() < 40., "one line of caption under the media, no button row; {what}");
+            let pill = pill.expect(&what);
+            assert!(pill.top() > media_r.bottom() && pill.bottom() <= bubble.bottom(), "pill under the media, inside the bubble; {what}");
+        }
+    }
+
     #[test]
     fn a_click_on_a_sender_opens_that_member_with_the_hand() {
         let (ctx, at, mut acts) = (egui::Context::default(), egui::pos2(10., 10.), super::Acts::default());
@@ -1303,7 +1353,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     && !e.redacted
                     && e.media.as_ref().is_none_or(|m| m.kind != matrix_engine::history::MediaKind::Image) // a picture is saved from its viewer or the message menu
                     && album.is_empty() // an album is saved from the viewer, picture by picture
-                    && !pills_over_media(e) // pictures and videos draw their own Save control
+                    && !media_tile(e) // pictures and videos draw their own Save control
                     && ui.button(crate::icons::with_label(crate::icons::Icon::DownloadSimple, name)).clicked()
                 {
                     save = true;
@@ -1496,10 +1546,15 @@ fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::
     now - if tail + FOOT_GAP + foot <= inner { s } else { 2. + FOOT_H + s }
 }
 
-/// A picture, sticker or video without a caption (not a file or audio): its reactions straddle the media's bottom edge. With a caption they sit under the text, as in a text bubble.
-fn pills_over_media(e: &DemoEvent) -> bool {
+/// A picture, sticker or video of the server (not a file or audio): it draws its own Save control.
+fn media_tile(e: &DemoEvent) -> bool {
     use matrix_engine::history::MediaKind::{Image, Video};
-    matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && e.text.is_empty() && e.media.as_ref().is_some_and(|m| matches!(m.kind, Image | Video))
+    matches!(e.id.id, matrix_domain::TimelineId::Server(_)) && e.media.as_ref().is_some_and(|m| matches!(m.kind, Image | Video))
+}
+
+/// A `media_tile` without a caption: its reactions straddle the media's bottom edge. With a caption they sit under the text, as in a text bubble.
+fn pills_over_media(e: &DemoEvent) -> bool {
+    media_tile(e) && e.text.is_empty()
 }
 
 /// The widest a bubble gets in a column `avail` wide (`avatar`: a group's incoming one leaves room for the avatar).
