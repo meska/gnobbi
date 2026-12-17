@@ -338,7 +338,7 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
             let ready = !busy && !f.key.trim().is_empty();
             // Not while restoring: «Annulla»/«Non ora» would hide the progress and the outcome.
             let (go, no) = if enter { (i18n::t("Recover"), i18n::t("Cancel")) } else { (i18n::t("Create recovery key"), i18n::t("Not now")) };
-            let (yes, cancel) = action_pair(ui, enter.then_some(ready).unwrap_or(true), !busy, go, no, t);
+            let (yes, cancel) = action_pair(ui, !enter || ready, !busy, go, no, t);
             if enter && (yes || submit) && ready {
                 answer = Some(Offer::Recover(zeroize::Zeroizing::new(std::mem::take(&mut f.key))));
             } else if !enter && yes {
@@ -381,16 +381,21 @@ fn mxid_line(ui: &mut egui::Ui, mxid: Option<&str>) {
     }
 }
 
-/// The two actions of a dialog on one row, equal width and button height: primary left, secondary right (like `list::confirm_modal`).
+/// The two actions of a dialog on one row, equal width and button height: primary left, secondary right; stacked full width (primary on top) when a label does not fit half the width.
 fn action_pair(ui: &mut egui::Ui, yes_on: bool, no_on: bool, yes: &str, no: &str, t: &DesignTokens) -> (bool, bool) {
     let gap = ui.spacing().item_spacing.x;
-    let size = egui::vec2(((ui.available_width() - gap) / 2.).floor(), crate::metrics::button());
-    ui.horizontal(|ui| {
+    let half = ((ui.available_width() - gap) / 2.).floor();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let wide = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x + 2. * ui.spacing().button_padding.x > half;
+    let stacked = wide(yes) || wide(no);
+    let size = egui::vec2(if stacked { ui.available_width() } else { half }, crate::metrics::button());
+    let draw = |ui: &mut egui::Ui| {
         let a = egui::Button::new(egui::RichText::new(yes).color(rgb(t.on_accent))).fill(rgb(t.accent));
         let a = ui.add_enabled_ui(yes_on, |ui| ui.add_sized(size, a)).inner.clicked();
         let b = ui.add_enabled_ui(no_on, |ui| ui.add_sized(size, egui::Button::new(no))).inner.clicked();
         (a, b)
-    }).inner
+    };
+    if stacked { ui.vertical(draw).inner } else { ui.horizontal(draw).inner }
 }
 
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str, t: &DesignTokens) -> bool {
@@ -421,7 +426,7 @@ pub fn key_view(ui: &mut egui::Ui, key: &str, kept: &mut bool) {
     });
     ui.label(i18n::t("Save it now: it will not be shown again"));
     let failed = save_failed_id(ui, key);
-    if ui.button(i18n::t("Save to file")).clicked() {
+    if ui.add_sized([ui.available_width(), crate::metrics::button()], egui::Button::new(i18n::t("Save to file"))).clicked() {
         ui.data_mut(|d| d.remove::<bool>(failed));
         crate::pick::save_start(ui.ctx(), i18n::t("Save to file"), i18n::t("gnobbi-recovery-key.txt"));
     }
@@ -552,22 +557,61 @@ mod tests {
         assert!(v.keys.is_none());
     }
 
-    #[test]
-    fn dialog_actions_share_one_row_equal_and_at_button_height() {
-        for width in [436., 1280.] {
-            let ctx = crate::icons::test_context();
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.));
-            let mut rect = None;
-            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let avail = ui.available_width();
-                    rect = Some((avail, ui.scope(|ui| action_pair(ui, true, true, "Recupera", "Annulla", &matrix_desktop::DARK)).response.rect));
-                });
-            });
+    /// Window and button rectangles (accesskit) after the layout settled, at `width` points wide.
+    fn rects(width: f32, touch: bool, mut run: impl FnMut(&egui::Context)) -> Vec<(String, String, egui::Rect)> {
+        use egui::{Rect, pos2};
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut found = Vec::new();
+        for _ in 0..8 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| run(ui.ctx()));
             out.textures_delta.clear();
-            let (avail, used) = rect.unwrap();
-            assert_eq!(used.height().round(), crate::metrics::button().round(), "{width}: one row at button height");
-            assert!((used.width() - avail).abs() <= 1., "{width}: the pair fills the dialog {used:?}");
+            found = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| Some((format!("{:?}", n.role()), n.label().or(n.value()).unwrap_or("").to_owned(), n.bounds().map(|b| Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32)))?))).collect();
         }
+        crate::mobile::FORCE_TOUCH.set(false);
+        found
+    }
+
+    /// The two buttons: equal width (±1), on one row or stacked, inside the window, the window inside the screen.
+    fn assert_pair(found: &[(String, String, egui::Rect)], first: &str, second: &str, width: f32, what: &str) {
+        let find = |role: &str, label: &str| found.iter().find(|(r, l, _)| r == role && l == label).unwrap_or_else(|| panic!("{what}: no {role} «{label}»")).2;
+        let (a, b) = (find("Button", first), find("Button", second));
+        let win = found.iter().find(|(r, _, _)| r == "Window").unwrap_or_else(|| panic!("{what}: no window")).2;
+        let inside = |r: egui::Rect, o: egui::Rect| r.left() >= o.left() - 1. && r.right() <= o.right() + 1. && r.top() >= o.top() - 1. && r.bottom() <= o.bottom() + 1.;
+        assert!((a.width() - b.width()).abs() <= 1., "{what}: widths {} vs {}", a.width(), b.width());
+        assert!((a.top() - b.top()).abs() <= 1. || b.top() >= a.bottom() - 1., "{what}: neither one row nor stacked {a:?} {b:?}");
+        assert!(inside(a, win) && inside(b, win), "{what}: buttons outside the window {win:?} {a:?} {b:?}");
+        assert!(inside(win, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))), "{what}: window outside the screen {win:?}");
+    }
+
+    #[test]
+    fn dialog_buttons_are_equal_and_inside_the_screen_in_every_catalog() {
+        let mut langs: Vec<&'static str> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/locales")).unwrap().filter_map(|e| e.ok()?.path().file_stem()?.to_str().map(|l| &*l.to_owned().leak())).collect();
+        langs.push("en");
+        assert!(langs.len() >= 23, "catalogs found: {langs:?}");
+        for &lang in &langs {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for (width, touch) in [(291., true), (436., true), (1280., false)] {
+                for enter in [true, false] {
+                    let mut f = Fields::default();
+                    let found = rects(width, touch, |ctx| { offer_window(ctx, enter, Some("@demo:example.org"), None, None, false, &mut f, &matrix_desktop::DARK); });
+                    let (go, no) = if enter { (i18n::t("Recover"), i18n::t("Cancel")) } else { (i18n::t("Create recovery key"), i18n::t("Not now")) };
+                    assert_pair(&found, go, no, width, &format!("{lang} {width} enter={enter}"));
+                }
+                use matrix_desktop::key_export::{KeysKind, KeysPage};
+                let mut v = DeviceVerification::new(matrix_domain::AccountId::new(7));
+                let mut page = KeysPage::new(KeysKind::Reset);
+                page.secret = Some(matrix_engine::recovery::RecoverySecret::fixture("EsTx abcd efgh ijkl mnop qrst uvwx yzAB CDEF GHJK LMNP QRST"));
+                v.keys = Some(page);
+                let found = rects(width, touch, |ctx| new_key(ctx, &mut v));
+                assert_pair(&found, i18n::t("Save to file"), i18n::t("Done"), width, &format!("{lang} {width} new key"));
+                let (save, done) = (i18n::t("Save to file"), i18n::t("Done"));
+                let h = |l: &str| found.iter().find(|(r, x, _)| r == "Button" && x == l).unwrap().2.height();
+                assert!((h(save) - h(done)).abs() <= 1., "{lang} {width}: «Save to file» {} high, «Done» {}", h(save), h(done));
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
     }
 }
