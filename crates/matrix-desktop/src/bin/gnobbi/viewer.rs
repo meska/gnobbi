@@ -340,9 +340,6 @@ impl Viewer {
                         self.share = false;
                         action = Action::Open;
                     }
-                    if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
-                        ui.label(format!("{} / {}", at + 1, items.len()));
-                    }
                 }); }
                 if self.opening && let Some((got, total)) = transfer {
                     ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
@@ -375,6 +372,18 @@ impl Viewer {
                     }
                 }
                 self.controls(ui, area, &resp, floating);
+                if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
+                    // Bottom left, on the line of the download icon at the bottom right, on the same dark disc.
+                    let side = crate::metrics::button();
+                    let text = format!("{} / {}", at + 1, items.len());
+                    let width = (ui.painter().layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE).size().x + side).max(side);
+                    let rect = egui::Rect::from_min_size(screen.left_bottom() + egui::vec2(8., -(8. + side)), egui::vec2(width, side));
+                    ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(150));
+                    ui.scope(|ui| {
+                        ui.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
+                        ui.put(rect, egui::Label::new(text).selectable(false));
+                    });
+                }
                 if floating {
                     let (close, save) = overlay(ui, screen, saves);
                     if close { action = Action::Close; }

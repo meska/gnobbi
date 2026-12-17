@@ -13,7 +13,7 @@ fn items() -> Vec<Item> {
     (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect()
 }
 
-/// The viewer on item `at` of five, settled over two frames at `size`; `touch` picks phone or desktop, `transfer` the progress of an opening video.
+/// The viewer on item `at` of five, settled (the fade-in over) at `size`; `touch` picks phone or desktop, `transfer` the progress of an opening video.
 /// Returns the accessibility nodes and the painted shapes (flattened) of the last frame.
 fn draw(touch: bool, size: (f32, f32), at: usize, opening: bool) -> (Vec<Node>, Vec<Shape>) {
     crate::mobile::FORCE_TOUCH.set(touch);
@@ -24,8 +24,8 @@ fn draw(touch: bool, size: (f32, f32), at: usize, opening: bool) -> (Vec<Node>, 
     let mut v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
     v.opening = opening;
     let mut last = None;
-    for k in 0..3 {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.05), ..Default::default() };
+    for k in 0..6 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.2), ..Default::default() };
         let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &items, opening.then_some((50, Some(100)))); });
         out.textures_delta.clear();
         last = Some(out);
