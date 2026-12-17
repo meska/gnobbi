@@ -563,6 +563,7 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
             crate::mobile::nav_cover(ui, 1. - open, rect.left() - content.left(), rgb(t.surface));
         }
         p.rect_filled(rect, 0., rgb(t.surface));
+        crate::layout_boxes::mark(ui, rect, crate::layout_boxes::Kind::Panel);
         let head = egui::Rect::from_min_size(rect.min, Vec2::new(width, 56.));
         let flip = |r| crate::dir::flip(head, r);
         let mut title_x = 20.;

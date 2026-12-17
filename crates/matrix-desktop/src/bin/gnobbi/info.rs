@@ -560,6 +560,7 @@ pub struct ThreadOut {
 /// The bars keep the panel's colour, the messages lie on the chat background. `recording` = seconds of the note being recorded here.
 pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, stickers: &mut crate::stickers::Panel, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens) -> ThreadOut {
     let mut out = ThreadOut::default();
+    crate::layout_boxes::mark(ui, ui.max_rect(), crate::layout_boxes::Kind::Panel);
     egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add_space(8.);

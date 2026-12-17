@@ -14,6 +14,7 @@ use std::time::Duration;
 
 mod about;
 mod frame_times;
+mod layout_boxes;
 mod password;
 mod chat_window;
 mod accounts;
@@ -429,8 +430,8 @@ impl App {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let built = b.built();
         let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" };
-        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, t);
-        if out.debug_changed || out.frame_times_changed {
+        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, t);
+        if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed {
             // On: the buffer is created here; off: it is dropped.
             self.frame_times = (self.prefs.debug && self.prefs.frame_times).then(frame_times::FrameTimes::new);
             settings::persist(self.dirs.as_ref(), &self.prefs);
@@ -841,6 +842,7 @@ impl eframe::App for App {
         }
         if let Some(f) = &mut self.frame_times { f.begin(); }
         let ctx = ui.ctx().clone();
+        layout_boxes::set(&ctx, self.prefs.debug && self.prefs.layout_boxes);
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
         self.refresh(&ctx);
         ctx.request_repaint_after(Duration::from_secs(60));
@@ -2329,6 +2331,7 @@ impl App {
     fn timeline_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, covered: bool) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(chat_background(t))).show(ui, |ui| dir::scope(ui, |ui| {
             wallpaper::paint(ui, ui.max_rect(), t, self.prefs.wallpaper);
+            layout_boxes::mark(ui, ui.max_rect(), layout_boxes::Kind::Panel);
             // The click that changes room lands before `drive_history` swaps the messages: drawing the old room under the new room's scroll state moved it to the bottom and saved that as its reading position.
             // A side panel has taken the whole width: nothing is laid out in the sliver left.
             if covered {

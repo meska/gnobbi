@@ -391,6 +391,8 @@ pub struct Preferences {
     pub debug: bool,
     /// «Frame times» overlay; only has an effect while `debug` is on.
     pub frame_times: bool,
+    /// «Layout boxes» overlay; only has an effect while `debug` is on.
+    pub layout_boxes: bool,
     /// «Conferme di lettura»: on by default, also when the saved value is missing or not a boolean.
     pub read_receipts: bool,
     pub auto_night: AutoNight,
@@ -457,6 +459,7 @@ impl Default for Preferences {
             accent: Some(Accent::Blue),
             debug: false,
             frame_times: false,
+            layout_boxes: false,
             read_receipts: true,
             auto_night: AutoNight::Off,
             wallpaper: Wallpaper::default(),
@@ -580,6 +583,10 @@ impl Preferences {
                 .unwrap_or_default(),
             frame_times: map
                 .get("frame_times")
+                .and_then(Value::as_bool)
+                .unwrap_or_default(),
+            layout_boxes: map
+                .get("layout_boxes")
                 .and_then(Value::as_bool)
                 .unwrap_or_default(),
             read_receipts: map
@@ -729,7 +736,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -999,6 +1006,10 @@ mod scale_tests {
         Preferences { frame_times: true, ..Preferences::default() }.encode(&mut map);
         assert!(Preferences::from_map(&map).frame_times);
         assert!(!Preferences::from_map(&serde_json::Map::new()).frame_times);
+        let mut map = serde_json::Map::new();
+        Preferences { layout_boxes: true, ..Preferences::default() }.encode(&mut map);
+        assert!(Preferences::from_map(&map).layout_boxes);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).layout_boxes);
     }
 
     #[test]

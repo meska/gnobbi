@@ -1072,7 +1072,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let mut save_below = false;
                     let mut disc_hit = None;
                     if !album.is_empty() {
-                        crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t);
+                        crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Media, |ui| crate::media_cards::album(ui, album, pictures, ui.available_width(), acts, t));
                     } else if media.kind == MediaKind::File {
                         // The card below draws it.
                     } else {
@@ -1122,6 +1122,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 None
                             }
                         };
+                        if let Some(rect) = media_rect { crate::layout_boxes::mark(ui, rect, crate::layout_boxes::Kind::Media); }
                         if let Some(rect) = media_rect.filter(|_| can_save && !pill_on) {
                             let inset = 8. + SAVE_DISC / 2.;
                             let c = rect.right_bottom() - Vec2::new(inset, inset + lift);
@@ -1195,7 +1196,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let transfer = acts.transfer.as_ref().filter(|(t, ..)| t == id).map(|(_, got, total)| (*got, total.or(e.attachment_size)));
                     let held = acts.auto.as_ref().and_then(|a| a.button(e));
                     // One widget id per card: the icon buttons derive theirs from the scope.
-                    let card = ui.push_id(("file", id), |ui| crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t)).inner;
+                    let card = crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Media, |ui| ui.push_id(("file", id), |ui| crate::media_cards::file_card(ui, e.attachment_size, name, transfer, held, acts.saved.contains(id), t)).inner);
                     if card.fetch { acts.fetch = Some((id.clone(), matrix_desktop::auto_download::Kind::File)); }
                     if card.open { acts.open_file = Some((id.clone(), name.clone())); }
                     if card.share { acts.share_file = Some((id.clone(), name.clone())); }
@@ -1353,6 +1354,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         }
         opened = menu_at(ui, frame.response.rect, e, acts);
         bubble = frame.response.rect;
+        crate::layout_boxes::mark(ui, bubble, crate::layout_boxes::Kind::Bubble);
     });
     if !over && !inside {
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);

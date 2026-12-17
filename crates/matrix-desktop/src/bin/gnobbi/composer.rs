@@ -39,7 +39,11 @@ const FOCUS_ASK: &str = "composer-focus-ask";
 pub fn ask_focus(ctx: &egui::Context, scope: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), scope.to_owned())); }
 
 /// `scope` is `""` for the room composer and `THREAD` for the drawer: the same bar without the wide Emoji and Sticker buttons (their rows are in the attach menu) and without Poll and Location in the attach menu.
-pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
+pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
+    crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Composer, |ui| show_bar(ui, scope, draft, mode, attachment, cancel, attach_acts, poll, picked, pasted, recording, voice, members, mentions, stickers, t))
+}
+
+fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String>{
     let avatars = stickers.as_ref().map(|(_, a)| *a);
     // The suggestions take Up/Down/Enter/Tab/Esc first, so Enter picks instead of sending.
     crate::mention_popup::keys(ui, egui::Id::new(format!("composer-text{scope}")), draft, members, mentions);

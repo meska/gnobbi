@@ -887,6 +887,7 @@ message	Unpin	Sgancia
 	Copy user	Copia utente
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
+	Layout boxes	Riquadri di layout
 	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ripitture {n}
 	Also ignore this user	Ignora anche questo utente
 	Report sent	Segnalazione inviata

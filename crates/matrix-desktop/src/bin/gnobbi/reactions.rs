@@ -215,6 +215,7 @@ pub fn show(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], group: bool, over
     let block = block.translate(vec2(0., -sp));
     forget_suppress(ui);
     let column = Rect::from_min_size(block.min, vec2(width, h));
+    if !rs.is_empty() { crate::layout_boxes::mark(ui, column, crate::layout_boxes::Kind::Reactions); }
     #[cfg(debug_assertions)]
     let log = matrix_desktop::hooks::var_os("GNOBBI_DEBUG_REACTIONS_FIXTURE").is_some();
     #[cfg(not(debug_assertions))]
@@ -298,6 +299,7 @@ pub fn own_rows(ui: &egui::Ui, rs: &[Reaction], room: f32, meta: f32) -> OwnRows
 pub fn show_in(ui: &mut egui::Ui, e: &DemoEvent, rs: &[Reaction], area: Rect, rtl: bool, wrap: bool, press: Option<egui::Pos2>, out: &mut Acts, t: &DesignTokens) {
     let target = target(e);
     forget_suppress(ui);
+    if !rs.is_empty() { crate::layout_boxes::mark(ui, area, crate::layout_boxes::Kind::Reactions); }
     let h = pill_h();
     // The bubble's own colour would swallow the pill: the chat background shows on an incoming bubble, the incoming bubble's colour on ours.
     let rest = if e.outgoing { t.surface } else { t.timeline };
