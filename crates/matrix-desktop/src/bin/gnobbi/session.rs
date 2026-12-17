@@ -7,7 +7,7 @@ use matrix_desktop::{AppDirs, DemoHistory, FormStatus, HistorySession, LiveMedia
 use matrix_domain::{EventId, TimelineId};
 use matrix_engine::history::MediaKind;
 use matrix_engine::media::{MediaCommand, MediaEvent};
-use matrix_engine::operations::{MoreHits, Operation, OperationCommand, OperationResult, SharedTab};
+use matrix_engine::operations::{SharedState, MoreHits, Operation, OperationCommand, OperationResult, SharedTab};
 use matrix_engine::{
     Receiver, RoomListEvent, RoomSyncStatus,
     room_sync::RoomListWorker,
@@ -310,6 +310,8 @@ pub struct Session {
     pub info_open: bool,
     /// «Media, files and links» open inside the Info panel.
     pub shared: Option<crate::shared::State>,
+    /// Last list the engine gave for each (room, tab), shown at once on reopening; the engine's refresh replaces it. Memory only, dies with the session.
+    shared_cache: std::collections::HashMap<(matrix_domain::RoomScope, SharedTab), matrix_engine::operations::SharedState>,
     /// The open viewer steps through the shared media list, not through the chat.
     viewer_shared: bool,
     /// The voice note being played; dropping the output stops the sound.
@@ -635,6 +637,7 @@ impl Session {
             upload_limit: None,
             info_open: false,
             shared: None,
+            shared_cache: Default::default(),
             viewer_shared: false,
             audio: None,
             audio_seek: None,
@@ -2600,6 +2603,7 @@ impl Session {
             if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab == tab) {
                 shared.set(state);
                 shared.drop_gone(|id| self.media.gone(id));
+                self.shared_cache.insert((scope, tab), SharedState { items: shared.items.clone(), more: shared.more });
                 changed = true;
             }
             return changed;
@@ -3334,7 +3338,12 @@ impl Session {
     pub fn open_shared(&mut self, tab: SharedTab) {
         let Some(scope) = self.draft_scope.clone() else { return };
         self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(tab) });
-        self.shared = Some(crate::shared::State::new(scope, tab));
+        let mut shared = crate::shared::State::new(scope.clone(), tab);
+        if let Some(cached) = self.shared_cache.get(&(scope, tab)) {
+            shared.set(cached.clone());
+            shared.drop_gone(|id| self.media.gone(id));
+        }
+        self.shared = Some(shared);
     }
 
     /// One more pass over older history for the open tab.
