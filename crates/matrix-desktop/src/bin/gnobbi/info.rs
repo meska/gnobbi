@@ -530,6 +530,7 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
 /// Developer mode: what «Copy user» puts on the clipboard, from what the card already holds (no request, no keys or messages).
 /// shortcut: `power_level` is the role's level (0/50/100), a custom level shows as its role; `null` for the room creator.
 pub fn user_json(id: &str, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, presence: Option<matrix_engine::presence::Presence>) -> String {
+    use eframe::egui;
     use matrix_engine::presence::Presence;
     let presence = presence.map(|x| match x {
         Presence::Online => serde_json::json!({ "state": "online" }),
@@ -1146,5 +1147,75 @@ mod tests {
     fn room_search_result_opens_when_its_text_is_clicked() {
         assert_eq!(click_text("testo di $two").as_deref(), Some("$two"), "preview text");
         assert_eq!(click_text("Anna").as_deref(), Some("$one"), "sender name");
+    }
+}
+
+/// Developer mode: «Copy room state» and «Copy user» exist only with the switch on, and what «Copy user» copies.
+#[cfg(test)]
+mod developer_tests {
+    use matrix_engine::operations::{MemberRights, UserProfile};
+    use eframe::egui;
+    use matrix_engine::presence::Presence;
+
+    /// Every text the real room panel (`show`) and member card (`card`) paint with the switch `on`.
+    fn painted(on: bool) -> String {
+        let room = matrix_desktop::SidebarRoom { scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!a:x") }, name: "a".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
+        let profile = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let ctx = crate::icons::test_context();
+        let json = on.then(|| super::user_json("@a:t", &profile, None, None));
+        let mut texts = Vec::new();
+        for (panel, tall) in [(true, 900.), (false, 900.)] {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., tall))), ..Default::default() }, |ui| {
+                if panel {
+                    let (mut status, mut input) = (Default::default(), String::new());
+                    let mut view = super::AliasView { data: None, error: None, input: &mut input, action: None };
+                    super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on, &Default::default(), &tokens);
+                } else {
+                    let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
+                    super::card(ui, "@a:t", Some(&profile), None, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
+                }
+            });
+            out.textures_delta.clear();
+            texts.extend(out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }));
+        }
+        texts.join("|")
+    }
+
+    #[test]
+    fn copy_room_state_and_copy_user_appear_only_with_the_switch_on() {
+        let (on, off) = (painted(true), painted(false));
+        for label in ["Copy room state", "Copy user"] {
+            assert!(on.contains(label), "{label} missing with the switch on: {on}");
+            assert!(!off.contains(label), "{label} shown with the switch off: {off}");
+        }
+    }
+
+    #[test]
+    fn user_json_with_nothing_known_keeps_every_field_and_leaks_nothing() {
+        let p = UserProfile { user_id: "@b:t".into(), name: "@b:t".into(), avatar: None, verified: None, ignored: true };
+        let text = super::user_json("@b:t", &p, None, None);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["avatar", "display_name", "ignored", "power_level", "presence", "user_id", "verified"]);
+        assert!(v["avatar"].is_null() && v["presence"].is_null() && v["power_level"].is_null() && v["verified"].is_null());
+        assert_eq!(v["ignored"], true);
+        assert!(["token", "key", "body", "device"].iter().all(|w| !text.contains(w)), "{text}");
+    }
+
+    #[test]
+    fn user_json_presence_and_creator_power_level() {
+        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: Some(false), ignored: false };
+        let json = |r: Option<&MemberRights>, pr| serde_json::from_str::<serde_json::Value>(&super::user_json("@a:t", &p, r, pr)).unwrap();
+        let v = json(None, Some(Presence::Unavailable(Some(5))));
+        assert_eq!((v["presence"]["state"].as_str(), v["presence"]["last_active_ms"].as_u64()), (Some("unavailable"), Some(5)));
+        let v = json(None, Some(Presence::LastSeen(7)));
+        assert_eq!((v["presence"]["state"].as_str(), v["presence"]["last_active_ms"].as_u64()), (Some("offline"), Some(7)));
+        let admin = MemberRights { role: matrix_domain::role::MemberRole::Admin, ..Default::default() };
+        assert_eq!(json(Some(&admin), None)["power_level"].as_i64(), Some(100));
+        let creator = MemberRights { creator: true, ..admin };
+        assert!(json(Some(&creator), None)["power_level"].is_null());
+        assert_eq!(v["verified"], false);
     }
 }

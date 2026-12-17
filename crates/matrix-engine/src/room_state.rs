@@ -84,3 +84,36 @@ mod tests {
         assert_eq!((v["members"]["total"].as_u64(), v["type"].as_str(), v["topic"].is_null()), (Some(5), Some("room"), true));
     }
 }
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    fn bare() -> RoomState {
+        RoomState { room_id: "!a:x".into(), name: None, aliases: vec![], version: None, encrypted: None, space: true, joined: 0, invited: 0, join_rule: None, power_levels: Value::Null, topic: None }
+    }
+
+    /// Alias, name, version, encryption, join rule, power levels and topic unknown: every key stays, as null or empty.
+    #[test]
+    fn unknown_fields_stay_as_null_and_the_counts_add_up() {
+        let v: Value = serde_json::from_str(&bare().json()).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 10);
+        assert_eq!(v["aliases"], json!([]));
+        assert_eq!(v["type"], "space");
+        for k in ["name", "room_version", "encrypted", "join_rule", "power_levels", "topic"] {
+            assert!(v[k].is_null(), "{k}");
+        }
+        assert_eq!(v["members"], json!({ "joined": 0, "invited": 0, "total": 0 }));
+    }
+
+    /// The copy carries the values given, unencrypted is `false` (not null), and no key or token field exists.
+    #[test]
+    fn known_values_are_copied_and_nothing_secret_exists() {
+        let s = RoomState { name: Some("N".into()), aliases: vec!["#a:x".into(), "#b:x".into()], version: Some("12".into()), encrypted: Some(false), space: false, joined: 4, invited: 1, join_rule: Some("public".into()), power_levels: json!({"users": {"@a:x": 100}}), topic: Some("T".into()), ..bare() };
+        let text = s.json();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((v["name"].as_str(), v["room_version"].as_str(), v["encrypted"].as_bool(), v["type"].as_str(), v["join_rule"].as_str(), v["topic"].as_str()), (Some("N"), Some("12"), Some(false), Some("room"), Some("public"), Some("T")));
+        assert_eq!((v["aliases"].as_array().map(Vec::len), v["members"]["total"].as_u64(), v["power_levels"]["users"]["@a:x"].as_i64()), (Some(2), Some(5), Some(100)));
+        assert!(["token", "key", "body", "session"].iter().all(|w| !text.contains(w)), "{text}");
+    }
+}
