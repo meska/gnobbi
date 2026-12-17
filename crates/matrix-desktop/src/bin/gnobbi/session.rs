@@ -1453,8 +1453,7 @@ impl Session {
                     Ok(file) => {
                         let path = file.path().to_owned();
                         self.media.hold_playing(file);
-                        self.sheet_on_video = cfg!(target_os = "ios");
-                        viewer.open_player(path);
+                        self.sheet_on_video = cfg!(target_os = "ios") && !viewer.open_player(path);
                     }
                     Err(_) => { viewer.failed = true; viewer.opening = false; },
                 }

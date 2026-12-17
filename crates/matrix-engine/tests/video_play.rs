@@ -1,0 +1,56 @@
+//! Apple: the system plays the synthetic fade (black → lit) and its frames arrive as lit RGBA; a file that is no video fails.
+//! No libtest harness: AVFoundation answers on the main thread, which has to turn its run loop here.
+
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+fn main() {
+    use matrix_engine::video_play::VideoPlayer;
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" {
+        static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+        fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source_handled: u8) -> i32;
+    }
+    let turn = || unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.016, 0) };
+
+    let fade = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fade.mp4");
+    let player = VideoPlayer::open(&fade).expect("opens");
+    player.mute(true);
+    player.play();
+    let (mut frames, mut lit) = (0, 0);
+    let start = Instant::now();
+    while start.elapsed().as_secs() < 8 && !player.failed() && lit < 3 {
+        turn();
+        if let Some(f) = player.frame() {
+            frames += 1;
+            assert_eq!(f.rgba.len(), f.width * f.height * 4);
+            let mean = f.rgba.chunks_exact(4).map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])).sum::<u64>() / (f.width * f.height) as u64 / 3;
+            println!("frame {frames}: {}x{} mean {mean} at {:.2}s", f.width, f.height, player.position());
+            if mean > 32 { lit += 1; }
+        }
+    }
+    assert!(!player.failed(), "the system could not decode the fixture");
+    assert!(player.duration() > 0., "no length");
+    assert!(frames > 0 && lit >= 3, "frames {frames}, lit {lit}");
+    // Pause and the start-over toggle take effect.
+    player.pause();
+    assert!(!player.playing());
+    player.seek(0.);
+    player.toggle();
+    assert!(player.playing());
+    drop(player);
+
+    let path = std::env::temp_dir().join(format!("not-video-{}.mp4", std::process::id()));
+    std::fs::write(&path, b"nope").unwrap();
+    let broken = VideoPlayer::open(&path).expect("opens, fails a moment later");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) && !broken.failed() { turn(); }
+    let failed = broken.failed();
+    let _ = std::fs::remove_file(&path);
+    assert!(failed, "a file that is no video must report failure for the fallback");
+    println!("video_play: ok ({frames} frames, {lit} lit)");
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+fn main() {
+    assert!(matrix_engine::video_play::VideoPlayer::open(std::path::Path::new("none.mp4")).is_none());
+}

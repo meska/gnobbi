@@ -108,6 +108,14 @@ fn around<'a>(items: &'a [Item], id: &EventId) -> (Option<&'a Item>, Option<&'a 
     }
 }
 
+/// The system's decoder at work on the downloaded file, and the last frame it handed over as a texture.
+struct InApp {
+    player: matrix_engine::video_play::VideoPlayer,
+    path: PathBuf,
+    name: String,
+    frame: Option<egui::TextureHandle>,
+}
+
 pub struct Viewer {
     pub id: EventId,
     video: bool,
@@ -118,6 +126,8 @@ pub struct Viewer {
     pub failed: bool,
     pub opening: bool,
     player: Option<std::sync::mpsc::Receiver<bool>>,
+    /// The video playing inside the viewer (Apple); `None` elsewhere or when the system could not decode it.
+    inapp: Option<InApp>,
     /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
     share: bool,
     /// 1 = the picture fits the screen.
@@ -132,7 +142,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, inapp: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -165,10 +175,83 @@ impl Viewer {
         }
     }
 
-    pub fn open_player(&mut self, path: PathBuf) {
+    /// A tapped video plays in the app where the system decodes it; the answer is whether it does (then nothing else must open it).
+    /// If not, the system's own opener takes it, as it always did.
+    pub fn open_player(&mut self, path: PathBuf) -> bool {
         let name = crate::pick::safe_name(&self.name);
+        if !self.share && let Some(player) = matrix_engine::video_play::VideoPlayer::open(&path) {
+            #[cfg(target_os = "ios")]
+            set_playback_session();
+            player.play();
+            self.opening = false;
+            self.inapp = Some(InApp { player, path, name, frame: None });
+            return true;
+        }
         // Only the Share icon shares; a tap on a video plays it (iOS QuickLook, Android viewer), never the share sheet.
         self.player = Some(if self.share { open_external(path, &name) } else { open_document(path, &name) });
+        false
+    }
+
+    /// Takes the new picture of the video (if any); a video the system cannot decode goes to the system's opener.
+    fn pull_frame(&mut self, ctx: &egui::Context) {
+        let Some(inapp) = &mut self.inapp else { return };
+        if inapp.player.failed() {
+            eprintln!("gnobbi video: the system could not decode the file, opening it outside");
+            let InApp { path, name, .. } = self.inapp.take().expect("checked above");
+            self.opening = true;
+            self.player = Some(open_document(path, &name));
+            return;
+        }
+        if let Some(f) = inapp.player.frame() {
+            let image = egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba);
+            match &mut inapp.frame {
+                Some(t) => t.set(image, Default::default()),
+                None => inapp.frame = Some(ctx.load_texture("video-frame", image, Default::default())),
+            }
+        }
+        if inapp.player.playing() { ctx.request_repaint(); } else { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+    }
+
+    /// The play disc over the picture of a video not yet playing; a tap on it asks for the file.
+    fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) {
+        if !self.video || self.opening || self.failed || self.inapp.is_some() { return; }
+        let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
+        ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
+        crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
+        if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
+            self.opening = true;
+            self.share = false;
+            *action = Action::Open;
+        }
+    }
+
+    /// Play/pause and the position bar along the bottom of the picture; a tap on the picture itself pauses and resumes too.
+    fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool) {
+        let Some(inapp) = &self.inapp else { return };
+        let player = &inapp.player;
+        let side = crate::mobile::target(44.);
+        // On desktop the download disc sits in the bottom right corner.
+        let right = area.right() - 8. - if floating { crate::metrics::button() + 16. } else { 0. };
+        let button = egui::Rect::from_min_size(egui::pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side));
+        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2(right.max(button.right() + 48.), button.center().y + side / 2.));
+        let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
+        if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
+            player.seek(seek_to(at.x, bar.x_range(), player.duration()));
+        }
+        ui.painter().rect_filled(button, side / 2., egui::Color32::from_black_alpha(150));
+        let (icon, label) = if player.playing() { (crate::icons::Icon::Pause, i18n::t("Pause")) } else { (crate::icons::Icon::Play, i18n::t("Play")) };
+        let pressed = ui.scope(|ui| {
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+            crate::icons::button_ink(ui, button, ui.id().with("video-toggle"), icon, true, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).clicked()
+        }).inner;
+        let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), 6.));
+        ui.painter().rect_filled(track, 3., egui::Color32::from_black_alpha(150));
+        let done = player.duration().max(f64::EPSILON);
+        let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (player.position() / done).clamp(0., 1.) as f32, track.bottom()));
+        ui.painter().rect_filled(filled, 3., egui::Color32::WHITE);
+        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p))) {
+            player.toggle();
+        }
     }
 
     /// `items`: the pictures and videos of the chat in order, to step through; `transfer`: how far the video being opened has got.
@@ -180,6 +263,7 @@ impl Viewer {
             self.failed = true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { return Action::Close; }
+        self.pull_frame(ctx);
         let (previous, next) = if self.avatar { (None, None) } else { around(items, &self.id) };
         let mut action = Action::None;
         let key = |k| ctx.input(|i| i.key_pressed(k));
@@ -229,18 +313,14 @@ impl Viewer {
                 if self.failed { ui.label(i18n::t("Cannot open the content")); }
                 let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
-                if let Some(tex) = self.original.clone().or_else(|| thumbnail.cloned()) {
+                let playing_frame = self.inapp.as_ref().and_then(|p| p.frame.clone());
+                if let Some(tex) = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned()) {
                     self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
+                    // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
+                    self.play_disc(ui, area, &resp, &mut action);
                 } else if self.video && !self.opening && !self.failed {
-                    // No picture to wait for: the play disc, and a tap on it opens the video like the «Open» button.
-                    let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
-                    ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
-                    crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
-                    if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
-                        self.opening = true;
-                        self.share = false;
-                        action = Action::Open;
-                    }
+                    // No picture to wait for: the play disc alone.
+                    self.play_disc(ui, area, &resp, &mut action);
                 } else if !self.failed {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
@@ -254,6 +334,7 @@ impl Viewer {
                         }
                     }
                 }
+                self.controls(ui, area, &resp, floating);
                 if floating {
                     let (close, save) = overlay(ui, screen, saves);
                     if close { action = Action::Close; }
@@ -321,6 +402,24 @@ impl Viewer {
         let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
+    }
+}
+
+/// Where on the bar (`x` within `span`) a press lands, as seconds of a video `length` long.
+fn seek_to(x: f32, span: egui::Rangef, length: f64) -> f64 {
+    f64::from(((x - span.min) / (span.max - span.min).max(1.)).clamp(0., 1.)) * length
+}
+
+/// Sound on a video even with the silent switch on, like any video player.
+#[cfg(target_os = "ios")]
+fn set_playback_session() {
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
+    // SAFETY: plain AVAudioSession calls on the shared session.
+    unsafe {
+        let session = AVAudioSession::sharedInstance();
+        if let Some(category) = AVAudioSessionCategoryPlayback && session.setCategory_error(category).is_ok() {
+            let _ = session.setActive_error(true);
+        }
     }
 }
 
@@ -784,3 +883,6 @@ mod tests {
 #[cfg(test)]
 #[path = "viewer_swipe_tests.rs"]
 mod swipe_tests;
+#[cfg(test)]
+#[path = "viewer_play_tests.rs"]
+mod play_tests;
