@@ -375,6 +375,69 @@ mod tests {
         }
     }
 
+    /// The real row of `e`, drawn with the debug switch `developer`: its bounds and the text it paints.
+    fn origin_row(e: &super::DemoEvent, developer: bool) -> (egui::Rect, String) {
+        let ctx = crate::icons::test_context();
+        let mut acts = super::Acts { developer, ..Default::default() };
+        acts.previews = std::sync::Arc::new([("https://fixture.invalid/".to_owned(), matrix_engine::link_preview::LinkPreview { title: Some("T".into()), description: Some("D".into()), image: None })].into());
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let mut rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() }, |ui| {
+            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut acts, Some("Anna"), (false, false), false, None, &[], &[], &tokens);
+            rect = ui.min_rect();
+        });
+        out.textures_delta.clear();
+        let text = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|");
+        (rect, text)
+    }
+
+    /// Each element of a bubble, one by one: its origin label is painted with the switch on, never with it off, and the layout is the same.
+    #[test]
+    fn every_element_of_a_bubble_has_its_origin_label_only_with_the_switch_on() {
+        use matrix_engine::history::MediaKind::{File, Image};
+        let text = || { let mut e = super::test_media("$t:fixture.invalid", File, "File", None); (e.media, e.text) = (None, "see https://fixture.invalid/ now".into()); e.time = "12:34".into(); e };
+        let sender = |e: &mut super::DemoEvent| e.sender = Some(matrix_engine::history::HistorySender::new("@a:fixture.invalid", Some("Anna")));
+        let cases: Vec<(&str, super::DemoEvent)> = vec![
+            ("body · body", text()),
+            ("link_preview · link_preview", text()),
+            ("stamp · time/status", text()),
+            ("sender · sender.name", { let mut e = text(); sender(&mut e); e }),
+            ("forwarded · forwarded", { let mut e = text(); e.forwarded = true; e }),
+            ("reply_quote · reply_to", { let mut e = text(); e.reply_to = Some(matrix_engine::history::ReplyRef { event_id: matrix_domain::EventId::new("$o:fixture.invalid"), author: Some("Bea".into()), preview: Some("orig".into()), placeholder: false, state: matrix_engine::history::ReplyState::Resolved }); e }),
+            ("reactions · reactions", { let mut e = text(); e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }]; e }),
+            ("thread_summary · thread", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e }),
+            ("file_card · attachment_name", { let mut e = super::test_media("$f:fixture.invalid", File, "File", Some(10)); e.attachment_name = Some("a.pdf".into()); e }),
+            ("media · attachment mxc", super::test_media("$i:fixture.invalid", Image, "Image", Some(10))),
+            ("voice · audio", { let mut e = text(); e.audio = Some(matrix_engine::history::AudioInfo { duration_ms: Some(1000), size: None, voice: true, waveform: vec![] }); e }),
+            ("place · location", { let mut e = text(); e.location = matrix_domain::Fix::new(45., 9., None); e }),
+            ("poll · poll", { let mut e = text(); e.poll = Some(matrix_domain::Poll { question: "Q".into(), answers: vec![matrix_domain::PollAnswer { id: "a".into(), text: "A".into(), votes: 0, own: false }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 0, can_end: false }); e }),
+        ];
+        for (label, e) in &cases {
+            let (off, off_text) = origin_row(e, false);
+            let (on, on_text) = origin_row(e, true);
+            assert!(on_text.contains(label), "{label} missing with the switch on: {on_text}");
+            assert!(!off_text.contains(label) && !off_text.contains(" · "), "{label} painted with the switch off: {off_text}");
+            assert_eq!(off, on, "{label}: the labels moved the layout");
+        }
+    }
+
+    /// A bubble with several elements carries all their labels; an element that is missing has none (no attachment, no label).
+    #[test]
+    fn a_bubble_labels_what_it_holds_and_nothing_else() {
+        use matrix_engine::history::MediaKind::File;
+        let mut e = super::test_media("$m:fixture.invalid", File, "File", None);
+        (e.media, e.text) = (None, "see https://fixture.invalid/ now".into());
+        e.forwarded = true;
+        e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 1, latest_sender: None, unread: 0, mentions: 0 });
+        let (_, on) = origin_row(&e, true);
+        for l in ["forwarded · forwarded", "body · body", "link_preview · link_preview", "thread_summary · thread", "stamp · time/status"] {
+            assert!(on.contains(l), "{l}: {on}");
+        }
+        for l in ["attachment", "reply_quote", "reactions", "poll", "place", "voice"] {
+            assert!(!on.contains(l), "{l} labelled but absent: {on}");
+        }
+    }
+
     /// The text drawn for one row of a text message.
     fn row_text() -> String {
         let ctx = crate::icons::test_context();
