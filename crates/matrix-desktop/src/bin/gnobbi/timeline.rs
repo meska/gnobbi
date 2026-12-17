@@ -331,6 +331,52 @@ mod tests {
         out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|")
     }
 
+    /// What the real row draws and takes for `e` at `width`: the shapes, the space used and the widgets' rects; `on` is the «Layout boxes» overlay (`None`: never told, as before the switch existed).
+    fn row_layout(e: &super::DemoEvent, width: f32, on: Option<bool>) -> (Vec<egui::epaint::ClippedShape>, egui::Rect, Vec<egui::Rect>) {
+        let ctx = crate::icons::test_context();
+        let (mut used, mut widgets) = (egui::Rect::NOTHING, vec![]);
+        let tokens = matrix_desktop::Theme::Dark.tokens();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() }, |ui| {
+            if let Some(on) = on { crate::layout_boxes::set(&ui.ctx().clone(), on); }
+            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &tokens);
+            used = ui.min_rect();
+            widgets = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+        });
+        out.textures_delta.clear();
+        (out.shapes, used, widgets)
+    }
+
+    #[test]
+    fn the_layout_boxes_overlay_changes_no_size_and_off_draws_what_it_drew_before() {
+        use matrix_engine::history::{MediaKind, Reaction};
+        let mut rows = vec![];
+        for outgoing in [false, true] {
+            let mut text = super::test_media("$t", MediaKind::File, "File", None);
+            (text.media, text.text, text.time, text.outgoing) = (None, "hello, a message long enough to wrap on a narrow phone screen and still be one bubble".into(), "12:34".into(), outgoing);
+            let mut reacted = text.clone();
+            reacted.reactions.push(Reaction { key: "👍".into(), count: 2, mine: true, pending: false, senders: Vec::new() });
+            let mut file = super::test_media("$f", MediaKind::File, "File", Some(1 << 20));
+            (file.attachment_name, file.outgoing) = (Some("a.pdf".into()), outgoing);
+            let mut image = super::test_media("$i", MediaKind::Image, "Image", None);
+            image.media.as_mut().unwrap().dims = Some((400, 300));
+            image.outgoing = outgoing;
+            rows.extend([("text", text), ("text with a reaction", reacted), ("file card", file), ("picture", image)]);
+        }
+        for (what, e) in &rows {
+            for width in [436., 1280.] {
+                let (before, used_before, widgets_before) = row_layout(e, width, None);
+                let (off, used_off, widgets_off) = row_layout(e, width, Some(false));
+                let (on, used_on, widgets_on) = row_layout(e, width, Some(true));
+                let at = format!("{what} (outgoing={}), {width} pt", e.outgoing);
+                // Off: the same shapes, space and widgets as when nothing set the flag.
+                assert_eq!((&before, used_before, &widgets_before), (&off, used_off, &widgets_off), "{at}: off differs from before");
+                // On: the same space and widgets; the shapes are the same ones with the outlines painted after them.
+                assert_eq!((used_off, &widgets_off), (used_on, &widgets_on), "{at}: the overlay moved something");
+                assert!(on.len() > off.len() && on[..off.len()] == off[..], "{at}: the overlay must only add shapes on top ({} vs {})", on.len(), off.len());
+            }
+        }
+    }
+
     #[test]
     fn the_event_id_never_shows_in_a_bubble() {
         let t = row_text();

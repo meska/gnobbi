@@ -1013,6 +1013,25 @@ mod scale_tests {
     }
 
     #[test]
+    fn layout_boxes_is_off_by_default_and_survives_a_save_and_a_load() {
+        let _no_spawn = no_spawn();
+        let dir = std::env::temp_dir().join(format!("prefs-layout-boxes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        assert!(!Preferences::default().layout_boxes && !Preferences::load(&dirs).layout_boxes, "no file: off");
+        Preferences::update(&dirs, |p| p.layout_boxes = true).unwrap();
+        let p = Preferences::load_checked(&dirs).unwrap();
+        assert!(p.layout_boxes && !p.debug && !p.frame_times, "only its own switch moved");
+        Preferences::update(&dirs, |p| p.layout_boxes = false).unwrap();
+        assert!(!Preferences::load(&dirs).layout_boxes);
+        // A value that is not a boolean reads as off.
+        let mut map = serde_json::Map::new();
+        map.insert("layout_boxes".into(), json!("yes"));
+        assert!(!Preferences::from_map(&map).layout_boxes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn auto_maps_round_trips_and_an_older_file_keeps_it_off() {
         let mut map = serde_json::Map::new();
         Preferences { auto_maps: true, ..Preferences::default() }.encode(&mut map);
