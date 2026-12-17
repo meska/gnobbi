@@ -68,4 +68,43 @@ mod tests {
         assert_eq!(rows.len(), 8);
         assert_eq!((rows[2].1.as_str(), rows[6].1.as_str(), rows[7].1.as_str()), ("None", "unknown", "0"));
     }
+
+    /// The reference room: 120 events on disk, 40 in memory, older history still to fetch.
+    #[test]
+    fn the_reference_room_shows_and_copies_its_numbers() {
+        let ms = |s: u64| s * 1000;
+        let mut c = RoomCache {
+            in_memory: 40,
+            on_disk: 120,
+            first: Some(KnownEvent { event_id: "$first".into(), ts: Some(ms(86_400)) }),
+            last: Some(KnownEvent { event_id: "$last".into(), ts: Some(ms(172_800)) }),
+            back_token: true,
+            forward_token: false,
+            start_reached: Some(false),
+            indexed: Some(118),
+        };
+        let p = matrix_desktop::time_fmt::Patterns::fallback();
+        let want = |c: &RoomCache| summary(&rows(c, &chrono::Utc, &p));
+        let text = want(&c);
+        for line in [
+            "Events in memory: 40",
+            "Events on disk: 120",
+            "First known event: $first · 02/01/70 00:00",
+            "Last known event: $last · 03/01/70 00:00",
+            "Back token: Yes",
+            "Forward token: No",
+            "Start of history reached: No",
+            "Indexed messages: 118",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line} missing: {text}");
+        }
+        // History finished: no back token, start reached.
+        c.back_token = false;
+        c.start_reached = Some(true);
+        let done = want(&c);
+        assert!(done.contains("Back token: No") && done.contains("Start of history reached: Yes"), "{done}");
+        // No index: «0», never a blank, and the rest is untouched.
+        c.indexed = None;
+        assert!(want(&c).contains("Indexed messages: 0"));
+    }
 }

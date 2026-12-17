@@ -1595,3 +1595,116 @@ fn big_room_reopens_from_the_cache_before_any_network_answer() {
         assert!(ms < 1000, "first page took {ms} ms with the server hung");
     });
 }
+
+/// Debug mode, «Cache»: the numbers read from the real SDK stores match rooms whose history is known:
+/// 120 messages fully saved and indexed, 120 messages of which only the newest page arrived (a back token
+/// is left), an empty room, and a room that is not this account's.
+#[test]
+#[ignore = "requires the cached_history_probe script"]
+fn room_cache_numbers_match_rooms_with_a_known_history() {
+    use crate::room_cache::room_cache;
+    const TOTAL: usize = 120;
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(env("FIXTURE_AUTH_CONFIG")).unwrap()).unwrap();
+    let ca = std::fs::read(config["ca"].as_str().unwrap()).unwrap();
+    let url = config["url"].as_str().unwrap().to_owned();
+    let root = std::path::PathBuf::from(env("CACHE_PROBE_ROOT"));
+    let http = || crate::auth::secure_http_builder().add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap()).build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let bob = matrix_sdk::Client::builder().homeserver_url(&url).add_root_certificates(vec![reqwest::Certificate::from_pem(&ca).unwrap()]).build().await.unwrap();
+        bob.matrix_auth().login_username("@bob:matrix-desktop.test", config["bob_password"].as_str().unwrap()).send().await.unwrap();
+        let mut rooms = Vec::new();
+        for messages in [TOTAL, TOTAL, 0] {
+            let mut request = CreateRoom::new();
+            request.invite = vec!["@alice:matrix-desktop.test".try_into().unwrap()];
+            let room_id = bob.create_room(request).await.unwrap().room_id().to_owned();
+            let bob_room = bob.get_room(&room_id).unwrap();
+            let mut sent = Vec::new();
+            for n in 0..messages {
+                sent.push(bob_room.send(RoomMessageEventContent::text_plain(format!("m{n}"))).await.unwrap().response.event_id);
+            }
+            rooms.push((room_id, sent));
+        }
+        let store = AccountStore::create(&root, AccountId::new(293)).unwrap();
+        let session = store
+            .password_login_with_http(HomeserverUrl::parse(&url).unwrap(), "@alice:matrix-desktop.test", config["alice_password"].as_str().unwrap(), PASSPHRASE, http())
+            .await
+            .unwrap();
+        let alice = session.client.clone().unwrap();
+        for (room_id, _) in &rooms {
+            eventually("invite", || async {
+                RoomSync::sliding_catch_up(&alice).await.ok()?;
+                alice.get_room(room_id)
+            })
+            .await
+            .join()
+            .await
+            .unwrap();
+        }
+        RoomSync::sliding_catch_up(&alice).await.unwrap();
+        let account = AccountId::new(293);
+        let scope = |id: &matrix_sdk::ruma::RoomId| RoomScope { account_id: account, room_id: RoomId::new(id.as_str()) };
+
+        // Room 0: the whole history saved and indexed.
+        let (id, sent) = (&rooms[0].0, &rooms[0].1);
+        let (events, _keep) = alice.event_cache().unwrap().room(id).await.unwrap();
+        eventually("whole history", || async {
+            let outcome = events.pagination().run_backwards_until(50).await.ok()?;
+            outcome.reached_start.then_some(())
+        })
+        .await;
+        let (saved, _hole, older) = crate::room_sync::stored_events(&alice, id).await.unwrap();
+        assert!(older.is_none());
+        assert!(crate::search_index::index_events(&alice, id, saved.clone()).await);
+        let full = room_cache(&alice, account, &scope(id)).await.expect("a room of this account");
+        let messages = saved.iter().filter(|e| e.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.message")).count();
+        assert_eq!(messages, TOTAL, "the room's known history is on disk");
+        assert_eq!(full.on_disk, saved.len());
+        assert_eq!(full.in_memory, events.events().await.unwrap().len());
+        // Alice's own join comes after the last message, so the last known event is that join.
+        let ids: Vec<String> = saved.iter().filter_map(|e| e.event_id().map(|i| i.to_string())).collect();
+        assert_eq!(full.last.as_ref().map(|e| e.event_id.as_str()), ids.last().map(String::as_str));
+        assert!(ids.contains(&sent[0].to_string()) && ids.contains(&sent[TOTAL - 1].to_string()), "first and last message sent are on disk");
+        assert_eq!(full.first.as_ref().map(|e| e.event_id.clone()), saved[0].event_id().map(|e| e.to_string()));
+        let (first_ts, last_ts) = (full.first.as_ref().unwrap().ts.unwrap(), full.last.as_ref().unwrap().ts.unwrap());
+        assert!(first_ts <= last_ts && last_ts.abs_diff(first_ts) < 600_000, "dates are the server's: {first_ts} {last_ts}");
+        assert!(!full.back_token, "nothing older is left to fetch");
+        assert_eq!(full.start_reached, Some(true));
+        assert_eq!(full.indexed, Some(TOTAL as u64), "one indexed message per message sent");
+        println!("FULL {full:?}");
+
+        // Room 1: same history, only what the sync delivered: a back token is left and the start is not reached.
+        let (id, sent) = (&rooms[1].0, &rooms[1].1);
+        let partial = room_cache(&alice, account, &scope(id)).await.unwrap();
+        println!("PARTIAL {partial:?}");
+        assert!(partial.on_disk < saved.len(), "only the newest page is saved: {}", partial.on_disk);
+        assert!(partial.back_token, "older history is still to be fetched");
+        assert_ne!(partial.start_reached, Some(true));
+        let (part_saved, ..) = crate::room_sync::stored_events(&alice, id).await.unwrap();
+        let part_ids: Vec<String> = part_saved.iter().filter_map(|e| e.event_id().map(|i| i.to_string())).collect();
+        assert_eq!(partial.on_disk, part_saved.len());
+        assert_eq!(partial.last.as_ref().map(|e| e.event_id.as_str()), part_ids.last().map(String::as_str));
+        // The sync delivers only the newest event (the join) of a room: none of the 120 messages is saved yet.
+        assert!(!part_ids.contains(&sent[0].to_string()));
+        assert!(partial.indexed.is_none_or(|n| n < TOTAL as u64));
+
+        // Room 2: nothing sent but the room's own state, no message indexed; and a scope that is not ours.
+        let empty = room_cache(&alice, account, &scope(&rooms[2].0)).await.unwrap();
+        println!("EMPTY {empty:?}");
+        assert!(empty.on_disk < 15 && empty.indexed.unwrap_or(0) == 0);
+        assert!(room_cache(&alice, AccountId::new(1), &scope(&rooms[0].0)).await.is_none(), "another account's scope");
+        assert!(room_cache(&alice, account, &scope(matrix_sdk::ruma::room_id!("!nope:matrix-desktop.test"))).await.is_none(), "unknown room");
+
+        // After a restart, offline: the disk keeps all of it, the memory only what the cache loads again.
+        drop((events, _keep, alice, session));
+        let store = AccountStore::open(&root, account).unwrap();
+        let sdk_session: matrix_sdk::authentication::matrix::MatrixSession = serde_json::from_value(store.unseal(PASSPHRASE).unwrap()["session"].clone()).unwrap();
+        let offline = store.client(&HomeserverUrl::parse("https://localhost:1/").unwrap(), PASSPHRASE, http()).await.unwrap();
+        offline.restore_session(sdk_session).await.unwrap();
+        let again = room_cache(&offline, account, &scope(&rooms[0].0)).await.unwrap();
+        println!("RESTARTED {again:?}");
+        assert_eq!(again.on_disk, full.on_disk);
+        assert!(again.in_memory > 0 && again.in_memory < again.on_disk, "memory holds a page, disk the history");
+        assert_eq!((again.first, again.last), (full.first, full.last));
+    });
+}
