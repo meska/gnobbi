@@ -22,6 +22,13 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Debug mode: optional frame-time and layout-box overlays; copy the room state or a member's details as JSON.
+- Detached chat window: room header with search and info, and the full composer (emoji and stickers, polls, attachments, voice).
+- Linux (Wayland): close to tray works again.
+- Video bubbles show the first frame as a poster when the server sends no thumbnail (iOS, macOS); on phones a tap plays the video.
+- Global search refreshes faster and shows index hits at once; room search opens the message when its text is clicked.
+- Android: documents with spaces or accents in the name open on tap.
+- Thumbnails are read from the stored media after a restart.
 - Location: pick a point on an interactive map; a globe under a position opens it on OpenStreetMap; the phone hands the point to its maps app.
 - Explore rooms: a star saves a server as a favourite, and «Add to servers» saves the one you browsed; the phone dialog fills the screen.
 - Message search also asks the server for unencrypted rooms; a result in room search opens the highlighted message on one column.
@@ -92,4 +99,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-14
+Last updated: 2026-12-17
