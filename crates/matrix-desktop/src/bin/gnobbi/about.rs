@@ -16,6 +16,8 @@ pub struct Info<'a> {
     /// The GitHub link's address; it is written on screen as «GitHub».
     pub github: &'a str,
     pub license: &'a str,
+    /// The diagnostic block, built when «Copy diagnostics» is clicked.
+    pub diagnostics: &'a dyn Fn() -> String,
 }
 
 /// What the user did on the page in this frame.
@@ -45,6 +47,10 @@ pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &
                     if *debug {
                         frame_times_changed = crate::settings::switch(ui, i18n::t("Frame times"), frame_times, t);
                         layout_boxes_changed = crate::settings::switch(ui, i18n::t("Layout boxes"), layout_boxes, t);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(i18n::t("Copy diagnostics")).color(rgb(t.text)));
+                            crate::info::copy_button_lazy(ui, "diagnostics", i18n::t("Copy diagnostics"), info.diagnostics);
+                        });
                     }
                 });
             });
@@ -114,7 +120,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 
 #[cfg(any(debug_assertions, test))]
 fn sample() -> Info<'static> {
-    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" }
+    Info { icon: IconChoice::default(), version: "0.31.0", sha: "abc1234", date: "01/02/2026 03:04", copyright: "© 2026 Meskatech", site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new }
 }
 
 #[cfg(test)]
@@ -236,7 +242,7 @@ mod tests {
     fn from_build() -> Info<'static> {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let date: &'static str = Box::leak(b.built().into_boxed_str()); // a test: the leak is a few bytes
-        Info { icon: IconChoice::default(), version: b.version, sha: b.shown_sha(), date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" }
+        Info { icon: IconChoice::default(), version: b.version, sha: b.shown_sha(), date, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &String::new }
     }
 
     /// Settings has the row, a click opens the page with the build version and gnobbi.chat, «‹» returns to the Settings.

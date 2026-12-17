@@ -16,6 +16,7 @@ pub fn no_console_window(cmd: &mut std::process::Command) -> &mut std::process::
     }
     cmd
 }
+pub mod diagnostics;
 pub mod feedback;
 pub mod hooks;
 pub mod a11y_dump;

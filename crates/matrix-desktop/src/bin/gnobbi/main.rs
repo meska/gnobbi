@@ -436,7 +436,8 @@ impl App {
     fn about_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         let b = &matrix_desktop::build_info::BUILD_INFO;
         let built = b.built();
-        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0" };
+        let (self_dirs, self_root, theme, prefs) = (&self.dirs, &self.root, self.theme, self.prefs.clone());
+        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs) };
         let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, t);
         if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed {
             // On: the buffer is created here; off: it is dropped.
@@ -3377,6 +3378,17 @@ pub fn android_main(app: android_activity::AndroidApp) {
     if let Err(e) = main() {
         log::error!("gnobbi exited: {e}");
     }
+}
+
+/// «Copy diagnostics»: the block for a bug report; the account comes from the catalog, the SDK version from the build.
+fn diagnostics(ctx: &egui::Context, dirs: &Option<matrix_desktop::AppDirs>, root: &std::path::Path, theme: matrix_desktop::Theme, p: &Preferences) -> String {
+    let catalog = dirs.as_ref().map(matrix_desktop::AccountCatalog::load);
+    let entry = dirs.as_ref().zip(catalog.as_ref()).and_then(|(d, c)| c.id_for_root(d, root).and_then(|id| c.get(id)));
+    let size = ctx.content_rect().size();
+    let settings = [("link_previews", p.link_previews.to_string()), ("auto_maps", p.auto_maps.to_string()), ("language", p.language.code().to_owned()), ("text_size", format!("{:?}", p.text_size)), ("density", format!("{:?}", p.density))];
+    let facts = matrix_desktop::diagnostics::Facts { system: &matrix_desktop::build_info::system_version(), screen: (size.x, size.y), scale: ctx.pixels_per_point(), theme: &format!("{theme:?}"), user_id: entry.and_then(|e| e.user_id.as_deref()), homeserver: entry.and_then(|e| e.homeserver.as_deref()), accounts: catalog.as_ref().map_or(0, |c| c.accounts().len()), settings: &settings };
+    let log = dirs.as_ref().and_then(|d| std::fs::read_to_string(d.data.join("room-open.log")).ok()).unwrap_or_default();
+    matrix_desktop::diagnostics::report(&matrix_desktop::build_info::BUILD_INFO, &facts, &matrix_desktop::diagnostics::log_tail(&log, 100, std::env::var_os("RUST_LOG").is_some()))
 }
 
 /// The SDK's message index logs every indexed event (the text) at debug level: never, whatever `RUST_LOG` says.

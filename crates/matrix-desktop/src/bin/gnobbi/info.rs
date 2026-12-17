@@ -696,7 +696,12 @@ pub fn copy_button_with(ui: &mut egui::Ui, id: &str, label: &str, copy: impl FnO
 
 /// A copy button that puts `text` on the clipboard.
 pub fn copy_button(ui: &mut egui::Ui, id: &str, text: &str) {
-    copy_button_with(ui, id, i18n::t("Copy"), |ctx| ctx.copy_text(text.to_owned()));
+    copy_button_lazy(ui, id, i18n::t("Copy"), || text.to_owned());
+}
+
+/// `copy_button` with its own screen-reader `label`, whose text is built only when the button is clicked.
+pub fn copy_button_lazy(ui: &mut egui::Ui, id: &str, label: &str, text: impl FnOnce() -> String) {
+    copy_button_with(ui, id, label, |ctx| ctx.copy_text(text()));
 }
 
 /// What the panel needs for the room's addresses and what the user did with them this frame.

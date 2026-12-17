@@ -888,6 +888,7 @@ message	Unpin	Sgancia
 	Add ({n})	Aggiungi ({n})
 	Not added: {n}	Non aggiunte: {n}
 	Report	Segnala
+	Copy diagnostics	Copia diagnostica
 	Copy JSON source	Copia sorgente JSON
 	Copy room state	Copia stato stanza
 	Copy user	Copia utente
