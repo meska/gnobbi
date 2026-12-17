@@ -21,8 +21,20 @@ struct Rig {
     under_taps: usize,
     back: Vec<String>,
     origin: Pos2,
-    /// Largest vertical offset the picture was drawn with on a phone.
+    /// Largest vertical offset the picture was drawn with on a phone, read from the painted mesh.
     drawn_dy: f32,
+    /// Centre of the painted picture at rest, and its offset from there in the last frame.
+    base: Pos2,
+    drawn: egui::Vec2,
+    painted: Option<Pos2>,
+}
+
+/// Centre of the `swipe-fixture` picture in the shapes of a frame (the mesh `picture()` paints), if it is there.
+fn painted_centre(shapes: &[egui::epaint::ClippedShape], tex: egui::TextureId) -> Option<Pos2> {
+    shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Mesh(m) if m.texture_id == tex => Some(m.calc_bounds().center()),
+        _ => None,
+    })
 }
 
 impl Rig {
@@ -33,9 +45,11 @@ impl Rig {
         let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
         let tex = ctx.load_texture("swipe-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
         let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
-        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO, drawn_dy: 0. };
+        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO, drawn_dy: 0., base: Pos2::ZERO, drawn: egui::Vec2::ZERO, painted: None };
         r.frame(vec![], "idle", Pos2::ZERO); // the Area is laid out invisibly on its first frame
         r.frame(vec![], "idle", Pos2::ZERO);
+        r.base = r.painted.expect("the picture is painted at rest");
+        r.drawn_dy = 0.;
         r
     }
 
@@ -67,7 +81,11 @@ impl Rig {
             Action::Close => self.closed = true,
             _ => {}
         }
-        self.drawn_dy = self.drawn_dy.max(self.v.offset(true).y.abs());
+        self.painted = painted_centre(&out.shapes, self.tex.id());
+        if let Some(c) = self.painted.filter(|_| self.base != Pos2::ZERO) {
+            self.drawn = c - self.base;
+            self.drawn_dy = self.drawn_dy.max(self.drawn.y.abs());
+        }
         self.under_taps += taps;
         self.under_scroll = offset;
         if let Some(b) = &back { self.back.push(format!("{b:?}")); }
@@ -321,10 +339,13 @@ fn zoomed_the_pan_is_free_inside_the_borders_and_normal_size_resets_both_axes() 
     let (a, b) = r.from_middle(-60., 80.);
     r.swipe(a, b, 10, 0.03);
     assert!(r.v.pan.x < -1. && r.v.pan.y > 1., "pan on both axes: {:?}", r.v.pan);
+    assert!((r.drawn - r.v.pan).length() < 0.5, "the picture is painted at the pan: drawn {:?}, pan {:?}", r.drawn, r.v.pan);
     r.swipe(pos2(300., 100.), pos2(-3000., 3000.), 10, 0.03);
     let shown = fit(r.tex.size_vec2(), vec2(W, H)) * r.v.zoom;
     let room = ((shown - vec2(W, H - 60.)) / 2.).max(egui::Vec2::ZERO);
     assert!(r.v.pan.x.abs() <= room.x + 0.5 && r.v.pan.y.abs() <= room.y + 0.5, "pan {:?} within {room:?}", r.v.pan);
+    assert!((r.drawn - r.v.pan).length() < 0.5, "the clamped pan is what is painted: drawn {:?}, pan {:?}", r.drawn, r.v.pan);
     r.frame(vec![Event::PointerMoved(c), Event::Zoom(0.1)], "zoom", c);
     assert_eq!((r.v.zoom, r.v.pan), (1., egui::Vec2::ZERO));
+    assert!(r.drawn.length() < 0.5, "back at normal size the picture is painted in the middle: {:?}", r.drawn);
 }
