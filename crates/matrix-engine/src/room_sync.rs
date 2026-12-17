@@ -1025,6 +1025,10 @@ impl RoomListWorker {
                                     let json = crate::forward::event_json(&operation_client, &operation_timelines, account, &scope, &target).await;
                                     OperationResult::EventJson { target, json }
                                 }
+                                OperationCommand::RoomStateJson { scope } => {
+                                    let json = crate::room_state::room_state_json(&operation_client, account, &scope).await;
+                                    OperationResult::EventJson { target: matrix_domain::EventId::new(""), json }
+                                }
                                 OperationCommand::SendLink { link, rooms } => {
                                     let client = operation_client.clone();
                                     joins.spawn(async move {

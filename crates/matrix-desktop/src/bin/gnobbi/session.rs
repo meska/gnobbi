@@ -3586,6 +3586,11 @@ impl Session {
         self.op_queue.push(OperationCommand::EventJson { scope, target });
     }
 
+    /// Debug mode: asks the engine for the SDK's state of the room; the answer is copied like the JSON source.
+    pub fn request_room_state(&mut self, scope: matrix_domain::RoomScope) {
+        self.op_queue.push(OperationCommand::RoomStateJson { scope });
+    }
+
     /// A sticker pack's link, as a plain message, into each of `rooms`.
     pub fn link_send(&mut self, link: String, rooms: Vec<String>) {
         self.op_queue.push(OperationCommand::SendLink { link, rooms });

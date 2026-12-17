@@ -883,6 +883,7 @@ message	Unpin	Sgancia
 	Not added: {n}	Non aggiunte: {n}
 	Report	Segnala
 	Copy JSON source	Copia sorgente JSON
+	Copy room state	Copia stato stanza
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
 	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · media {avg} · max {max} · ripitture {n}

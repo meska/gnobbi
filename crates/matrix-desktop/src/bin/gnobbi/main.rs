@@ -2018,7 +2018,7 @@ impl App {
                     let p = members::page(ui, list, &mut s.member_query, None, admin, &s.user, &s.avatars, t);
                     (out.member, page_back) = (p.act, p.back);
                 } else {
-                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, &s.avatars, t);
+                    out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer, &s.avatars, t);
                 }
             }));
             alias_action = view.action.take();
@@ -2044,6 +2044,9 @@ impl App {
             }
             if out.edit && let Some(s) = &mut self.session {
                 s.open_edit();
+            }
+            if out.copy_state && let Some(s) = &mut self.session {
+                s.request_room_state(room_scope.clone());
             }
             if out.report && let Some(s) = &mut self.session {
                 s.report = Some(report::Dialog::new(room_scope.clone(), None, String::new()));

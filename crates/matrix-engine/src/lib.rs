@@ -270,6 +270,8 @@ pub mod anim;
 pub mod sticker_anim;
 #[cfg(feature = "sdk")]
 pub mod forward;
+#[cfg(feature = "sdk")]
+pub mod room_state;
 pub mod media;
 #[cfg(feature = "sdk")]
 pub mod matrix_link;

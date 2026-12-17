@@ -437,6 +437,9 @@ pub enum OperationCommand {
     /// Debug mode, «Copy JSON source»: the SDK's raw event `target` of `scope`; answered with `OperationResult::EventJson`.
     #[cfg(feature = "sdk")]
     EventJson { scope: RoomScope, target: EventId },
+    /// Debug mode, «Copy room state»: the SDK's view of `scope`; answered with `OperationResult::EventJson` (empty `target`).
+    #[cfg(feature = "sdk")]
+    RoomStateJson { scope: RoomScope },
     /// «Condividi pack» → «Invia in una chat»: `link` as a plain message into each room of `rooms`; answered with `OperationResult::LinkSent`.
     SendLink {
         link: String,
