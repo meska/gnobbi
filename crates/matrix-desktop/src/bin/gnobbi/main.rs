@@ -75,6 +75,8 @@ mod rail;
 mod focus_tests;
 #[cfg(test)]
 mod nav_opacity_tests;
+#[cfg(test)]
+mod menu_place_tests;
 mod reactions;
 mod rows;
 mod roomedit;
@@ -2857,15 +2859,15 @@ fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let mut pick = None;
     let own = |key: &str| s.reacted(key);
     let frame = egui::Frame::menu(&ctx.global_style()).fill(rgb(t.surface));
-    // Where it opens, once the engine has answered (its size is known then): the bubble and the window as they were.
+    // Where it opens, once the engine has answered (its size is known then): the timeline and the window as they were.
     let size = entries.as_ref().map(|(p, items)| touch_menu::desktop_size(ctx, &frame, p.react, items, readers.len()));
     let at = match (&size, ctx.data(|d| d.get_temp::<egui::Pos2>(touch_menu::origin_id()))) {
         (_, Some(at)) => at,
         (Some((_, size)), None) => {
             let window = ctx.content_rect().shrink(8.);
-            let (bubble, view) = s.lift.as_ref().map_or((egui::Rect::from_center_size(pos, egui::Vec2::ZERO), window), |l| (l.rect, l.view));
+            let view = s.lift.as_ref().map_or(window, |l| l.view);
             let view = egui::Rect::from_x_y_ranges(view.x_range(), window.y_range()).shrink2(egui::vec2(8., 0.));
-            let at = touch_menu::desktop_block(window, view, bubble, pos, size.x, size.y);
+            let at = touch_menu::desktop_block(window, view, pos, size.x, size.y);
             ctx.data_mut(|d| d.insert_temp(touch_menu::origin_id(), at));
             at
         }
