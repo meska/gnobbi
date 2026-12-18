@@ -25,9 +25,11 @@ fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() }
 }
 
-/// Right-clicks `at` in a window of `size`; the engine answers; returns (bubble, menu card, pointer) once settled, `None` if no menu opened there.
-fn open(size: egui::Vec2, at: egui::Pos2) -> Option<(egui::Rect, egui::Rect)> {
+/// Right-clicks `at` (in points of the window) in a window of `size` points at text zoom `zoom`; the engine answers; returns (bubble, menu card)
+/// in the points the app draws in, once settled, `None` if no menu opened there.
+fn open(size: egui::Vec2, at: egui::Pos2, zoom: f32) -> Option<(egui::Rect, egui::Rect)> {
     let ctx = crate::icons::test_context();
+    ctx.set_zoom_factor(zoom);
     let mut app = app();
     for _ in 0..6 { frame(&ctx, &mut app, size, vec![]); }
     frame(&ctx, &mut app, size, vec![egui::Event::PointerMoved(at)]);
@@ -43,26 +45,34 @@ fn open(size: egui::Vec2, at: egui::Pos2) -> Option<(egui::Rect, egui::Rect)> {
     Some((bubble, card))
 }
 
+/// Over the bubble the block is placed for the reserved height (the emoji grid open), so the closed card sits up to that much higher.
+const GRID_SLACK: f32 = 100.;
+
+/// Zoom 1.0, 1.2, 1.5 and the smallest and largest the preferences allow (`SCALE_RANGE`): the window is `size / zoom` points.
 #[test]
-fn the_right_click_menu_opens_beside_the_bubble_and_the_pointer() {
+fn the_right_click_menu_opens_under_or_over_the_bubble_and_across_at_the_pointer() {
     let mut seen = 0;
     let mut bad = Vec::new();
-    for size in [egui::vec2(1280., 800.), egui::vec2(900., 500.)] {
-        for fy in [0.12, 0.3, 0.5, 0.7, 0.9] {
-            for fx in [0.2, 0.4, 0.6, 0.8, 0.95] {
-                let at = egui::pos2(size.x * fx, size.y * fy);
-                let Some((bubble, card)) = open(size, at) else { continue };
-                seen += 1;
-                let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-                // A gap of GAP beside the bubble is the design; «near» is: within 24 pt of the bubble (above or below it, or beside it), or of the pointer.
-                let near_bubble = card.expand(24.).intersects(bubble);
-                let near_pointer = card.expand(24.).contains(at);
-                if !(window.contains_rect(card) && near_bubble && near_pointer) {
-                    bad.push(format!("{size:?} click {at:?}: bubble {bubble:?} card {card:?} (near bubble {near_bubble}, near pointer {near_pointer})"));
+    for zoom in [1., 1.2, 1.5, 0.8, 3.2] {
+        for native in [egui::vec2(1280., 800.), egui::vec2(900., 500.)] {
+            let size = native / zoom;
+            for fy in [0.12, 0.3, 0.5, 0.7, 0.9] {
+                for fx in [0.2, 0.4, 0.6, 0.8, 0.95] {
+                    let at = egui::pos2(size.x * fx, size.y * fy);
+                    let Some((bubble, card)) = open(size, at, zoom) else { continue };
+                    seen += 1;
+                    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                    let across = card.x_range().expand(24.).contains(at.x);
+                    // Room under or over the bubble for the card: the card does not touch the bubble and is within 24 pt of its edge.
+                    let room = window.bottom() - bubble.bottom() >= card.height() + 16. || bubble.top() - window.top() >= card.height() + 16.;
+                    let beside = !room || (!card.intersects(bubble) && (card.top() - bubble.bottom()).abs().min((bubble.top() - card.bottom()).abs() - GRID_SLACK) <= 24.);
+                    if !(window.contains_rect(card) && across && beside) {
+                        bad.push(format!("zoom {zoom} {size:?} click {at:?}: bubble {bubble:?} card {card:?} (across {across}, beside {beside})"));
+                    }
                 }
             }
         }
     }
-    assert!(seen >= 10, "only {seen} clicks hit a bubble");
+    assert!(seen >= 40, "only {seen} clicks hit a bubble");
     assert!(bad.is_empty(), "{} of {seen} menus open away from the bubble or the pointer:\n{}", bad.len(), bad.join("\n"));
 }

@@ -2841,7 +2841,7 @@ fn quick_hits(index: &matrix_desktop::quick_search::Index, term: &str) -> Vec<ma
 }
 
 /// Right-click menu: only what the engine says the user may do with the message (a long press shows the same entries in `touch_menu`).
-/// One card: the reactions as its first row, then the entries or the emoji grid. It opens at the height of the click, next to the bubble
+/// One card: the reactions as its first row, then the entries or the emoji grid. It opens across at the click, under the bubble (over it with no room below)
 /// (`touch_menu::desktop_block`), and keeps that place whatever it shows.
 fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     if s.lift.as_ref().is_some_and(|l| !l.desktop) { return; }
@@ -2867,7 +2867,8 @@ fn message_menu(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
             let window = ctx.content_rect().shrink(8.);
             let view = s.lift.as_ref().map_or(window, |l| l.view);
             let view = egui::Rect::from_x_y_ranges(view.x_range(), window.y_range()).shrink2(egui::vec2(8., 0.));
-            let at = touch_menu::desktop_block(window, view, pos, size.x, size.y);
+            let bubble = s.lift.as_ref().map_or(egui::Rect::from_min_max(pos, pos), |l| l.rect);
+            let at = touch_menu::desktop_block(window, view, pos, bubble, size.x, size.y);
             ctx.data_mut(|d| d.insert_temp(touch_menu::origin_id(), at));
             at
         }

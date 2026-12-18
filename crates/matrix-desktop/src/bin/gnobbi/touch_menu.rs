@@ -1,5 +1,6 @@
 //! The message menu: one block (a row of quick reactions, a line, then the entries or the emoji grid) next to the message's bubble, which
-//! is lifted over a dimmed chat. A long press puts the block under the bubble (`phone_block`), a right click under or over it (`desktop_block`).
+//! is lifted over a dimmed chat. A long press puts the block under the bubble (`phone_block`), a right click puts it under the bubble, or over it when there is no room
+//! below, across at the click (`desktop_block`).
 //! The entries are the same list on both (`actions`).
 //!
 //! Who gets the finger (one rule, in `LongPress` and `long_press`):
@@ -514,11 +515,21 @@ fn phone_layout(view: Rect, safe: Rect, bubble: Rect, h_ris: f32, h_min: f32) ->
     Some((block, dy, area))
 }
 
-/// Where the right-click block opens (its top left), for a block `w` wide and `h_ris` tall (reserved, as above): `GAP` under the click and
-/// across at it, kept inside the timeline `v` and the window `f`. Near the bottom it slides up over the click so the grid still fits.
-/// The click is on the bubble, so the block is next to both.
-pub fn desktop_block(f: Rect, v: Rect, click: Pos2, w: f32, h_ris: f32) -> Pos2 {
-    pos2(click.x.min(v.right() - w).max(v.left()), (click.y + GAP).min(f.bottom() - h_ris).max(f.top()))
+/// Where the right-click block opens (its top left), for a block `w` wide and `h_ris` tall (reserved, as above): across at the click, kept
+/// inside the timeline `v`; `GAP` under the `bubble` if that fits in the window `f`, else `GAP` over it, else on the side of the bubble with
+/// more room, clamped in `f` (a bubble too tall for both: only then the block covers it).
+pub fn desktop_block(f: Rect, v: Rect, click: Pos2, bubble: Rect, w: f32, h_ris: f32) -> Pos2 {
+    let (below, above) = (bubble.bottom() + GAP, bubble.top() - GAP - h_ris);
+    let y = if below + h_ris <= f.bottom() {
+        below
+    } else if above >= f.top() {
+        above
+    } else if f.bottom() - bubble.bottom() >= bubble.top() - f.top() {
+        below
+    } else {
+        above
+    };
+    pos2(click.x.min(v.right() - w).max(v.left()), y.min(f.bottom() - h_ris).max(f.top()))
 }
 
 /// Heights of the block in its two states, `(entries, grid)`, with `margin` around it, `cell` tall emoji, `row` tall entries and a `picker`
@@ -1030,15 +1041,20 @@ mod tests {
     }
 
     #[test]
-    fn desktop_block_opens_under_the_click_and_slides_up_at_the_bottom() {
+    fn desktop_block_goes_under_the_bubble_else_over_it_else_on_the_roomier_side() {
         let f = bubble(8., 8., 700., 600.);
         let v = bubble(100., 8., 700., 600.);
-        assert_eq!(desktop_block(f, v, pos2(300., 320.), 292., 250.), pos2(300., 328.));
-        // Not enough room under the click for the reserved height: up against the bottom of the window.
-        assert_eq!(desktop_block(f, v, pos2(300., 500.), 292., 250.), pos2(300., 350.));
+        let click = pos2(300., 0.);
+        // Room below: GAP under the bubble, across at the click.
+        assert_eq!(desktop_block(f, v, click, bubble(200., 100., 400., 140.), 292., 250.), pos2(300., 148.));
+        // No room below, room above: GAP over the bubble.
+        assert_eq!(desktop_block(f, v, click, bubble(200., 400., 400., 440.), 292., 250.), pos2(300., 142.));
+        // Neither (tall bubble): the roomier side, clamped inside the window.
+        assert_eq!(desktop_block(f, v, click, bubble(200., 100., 400., 500.), 292., 250.), pos2(300., 350.));
+        assert_eq!(desktop_block(f, v, click, bubble(200., 120., 400., 520.), 292., 250.), pos2(300., 8.));
         // The click near the right or left edge: pushed inside the timeline.
-        assert_eq!(desktop_block(f, v, pos2(698., 320.), 292., 250.).x, 408.);
-        assert_eq!(desktop_block(f, v, pos2(20., 320.), 292., 250.).x, 100.);
+        assert_eq!(desktop_block(f, v, pos2(698., 0.), bubble(200., 100., 400., 140.), 292., 250.).x, 408.);
+        assert_eq!(desktop_block(f, v, pos2(20., 0.), bubble(200., 100., 400., 140.), 292., 250.).x, 100.);
     }
 
     #[test]
@@ -1046,8 +1062,10 @@ mod tests {
         let f = bubble(8., 8., 1272., 792.);
         let v = bubble(438., 8., 1272., 792.);
         for click in [pos2(450., 8.), pos2(450., 792.), pos2(1272., 8.), pos2(1272., 792.), pos2(600., 400.), pos2(1272., 400.)] {
-            let block = Rect::from_min_size(desktop_block(f, v, click, 292., 259.), vec2(292., 259.));
-            assert!(f.contains_rect(block) && v.contains_rect(block), "{click:?}: {block:?}");
+            for b in [Rect::from_center_size(click, vec2(60., 30.)), bubble(440., 8., 1270., 790.)] {
+                let block = Rect::from_min_size(desktop_block(f, v, click, b, 292., 259.), vec2(292., 259.));
+                assert!(f.contains_rect(block) && v.contains_rect(block), "{click:?}: {block:?}");
+            }
         }
     }
 
@@ -1376,7 +1394,7 @@ mod tests {
             let frame = egui::Frame::menu(&ctx.global_style()).fill(rgb(t.surface));
             let (inner, reserved) = desktop_size(&ctx, &frame, true, &ITEMS, 0);
             let window = ctx.content_rect().shrink(8.);
-            let at = desktop_block(window, window, click, reserved.x, reserved.y);
+            let at = desktop_block(window, window, click, Rect::from_center_size(click, vec2(60., 30.)), reserved.x, reserved.y);
             let (cards, _, outside) = desktop_menu(&ctx, at, |ui, cards| {
                 cards.push(frame.show(ui, |ui| {
                     ui.set_width(inner);
