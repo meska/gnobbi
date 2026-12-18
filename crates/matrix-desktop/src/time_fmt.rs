@@ -152,6 +152,14 @@ pub fn date_time_in<Tz: TimeZone>(ms: u64, tz: &Tz, p: &Patterns) -> String {
     local(ms, tz).map_or_else(String::new, |t| format!("{} {}", render(&p.date, &t, p), render(&p.time, &t, p)))
 }
 
+/// Read-receipt time: the time today, short date and time on another day.
+pub fn receipt_time_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -> String {
+    match (local(ms, tz), local(now_ms, tz)) {
+        (Some(t), Some(now)) if days_ago(&t, &now) > 0 => date_time_in(ms, tz, p),
+        _ => clock_time_in(ms, tz, p),
+    }
+}
+
 /// Day separator: «Today», «Yesterday», abbreviated weekday (2..=6 days back) or short date; empty when out of range.
 pub fn day_label_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz, p: &Patterns) -> String {
     let (Some(t), Some(now)) = (local(ms, tz), local(now_ms, tz)) else {
@@ -266,6 +274,9 @@ pub fn starts_day(prev_ms: Option<u64>, ms: u64) -> bool {
 }
 pub fn day_label(ms: u64) -> String {
     day_label_in(ms, now_ms(), &Local, active())
+}
+pub fn receipt_time(ms: u64) -> String {
+    receipt_time_in(ms, now_ms(), &Local, active())
 }
 pub fn day_or_time(ms: u64) -> String {
     day_or_time_in(ms, now_ms(), &Local, active())
@@ -486,6 +497,14 @@ mod tests {
         assert_eq!(list_stamp_in(day, now, &z, active()), "Wed");
         apply(Preference::Fixed("it"), None);
         assert_eq!(list_stamp_in(day, now, &z, active()), "Mer");
+    }
+
+    #[test]
+    fn receipt_time_is_clock_today_and_date_with_clock_otherwise() {
+        let (p, z, now) = (Patterns::fallback(), utc(), ms(2026, 11, 4, 12, 0));
+        assert_eq!(receipt_time_in(ms(2026, 11, 4, 9, 5), now, &z, &p), "09:05");
+        assert_eq!(receipt_time_in(ms(2026, 11, 3, 23, 59), now, &z, &p), date_time_in(ms(2026, 11, 3, 23, 59), &z, &p));
+        assert!(receipt_time_in(ms(2026, 11, 3, 23, 59), now, &z, &p).ends_with(" 23:59"));
     }
 
     #[test]

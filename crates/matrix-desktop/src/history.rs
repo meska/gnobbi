@@ -712,34 +712,22 @@ impl DemoHistory {
     pub fn readers_by_row(
         &self,
         receipts: &[matrix_engine::receipts::PublicReadReceipt],
-    ) -> std::collections::HashMap<usize, Vec<matrix_engine::history::HistorySender>> {
+    ) -> std::collections::HashMap<usize, Vec<(matrix_engine::history::HistorySender, Option<u64>)>> {
         // One entry per user id: the same user can sit on several events (public + private, thread + main, stale marker), keep the newest row.
-        let mut last = std::collections::HashMap::<&str, (usize, &matrix_engine::history::HistorySender)>::new();
+        let mut last = std::collections::HashMap::<&str, (usize, &matrix_engine::history::HistorySender, Option<u64>)>::new();
         for r in receipts {
             let Some(at) = self.events.iter().position(|e| matches!(&e.id.id, TimelineId::Server(id) if *id == r.event_id)) else { continue };
             let Some(row) = self.events[..=at].iter().rposition(|e| e.outgoing && matches!(e.id.id, TimelineId::Server(_))) else { continue };
-            for u in &r.users {
-                let e = last.entry(u.id.as_str()).or_insert((row, u));
-                if row > e.0 { *e = (row, u); }
+            for (i, u) in r.users.iter().enumerate() {
+                let ts = r.times.get(i).copied().flatten();
+                let e = last.entry(u.id.as_str()).or_insert((row, u, ts));
+                if row > e.0 { *e = (row, u, ts); }
             }
         }
         let mut rows = std::collections::HashMap::<usize, Vec<_>>::new();
-        for (row, u) in last.into_values() { rows.entry(row).or_default().push(u.clone()); }
-        for v in rows.values_mut() { v.sort_by(|a, b| a.id.cmp(&b.id)); }
-        rows
-    }
-
-    /// Who read the own message `id`: every peer whose marker sits on it or on a later row, oldest read first, once each.
-    pub fn readers_of(&self, id: &ScopedTimelineId, receipts: &[matrix_engine::receipts::PublicReadReceipt]) -> Vec<matrix_engine::history::HistorySender> {
-        let Some(row) = self.events.iter().position(|e| e.id == *id && e.outgoing && matches!(e.id.id, TimelineId::Server(_))) else { return Vec::new() };
-        let mut out = Vec::<matrix_engine::history::HistorySender>::new();
-        for r in receipts {
-            if !self.events[row..].iter().any(|e| matches!(&e.id.id, TimelineId::Server(id) if *id == r.event_id)) { continue }
-            for u in &r.users {
-                if !out.iter().any(|o| o.id == u.id) { out.push(u.clone()); }
-            }
-        }
-        out
+        for (row, u, ts) in last.into_values() { rows.entry(row).or_default().push((u.clone(), ts)); }
+        for v in rows.values_mut() { v.sort_by(|a, b| a.0.id.cmp(&b.0.id)); }
+        rows.into_iter().map(|(k, v)| (k, matrix_engine::receipts::newest_first(v))).collect()
     }
 
     /// `readers_of` with the receipt time, newest first (no time last); a user on several markers keeps the newest time.
@@ -1005,16 +993,16 @@ mod reader_circle_tests {
 
         // Same user on two events (and twice on one): one circle, on the newest own row.
         let rows = h.readers_by_row(&[at("$a", &["@x:t", "@y:t", "@y:t"]), at("$c", &["@x:t"])]);
-        assert_eq!(rows.get(&2).map(|v| v.iter().map(|s| s.id.as_str()).collect::<Vec<_>>()), Some(vec!["@x:t"]));
-        assert_eq!(rows.get(&0).map(|v| v.iter().map(|s| s.id.as_str()).collect::<Vec<_>>()), Some(vec!["@y:t"]));
+        assert_eq!(rows.get(&2).map(|v| v.iter().map(|s| s.0.id.as_str()).collect::<Vec<_>>()), Some(vec!["@x:t"]));
+        assert_eq!(rows.get(&0).map(|v| v.iter().map(|s| s.0.id.as_str()).collect::<Vec<_>>()), Some(vec!["@y:t"]));
 
         // The message menu: everyone at or past the own message, once; nothing for a foreign message or one nobody reached.
         let receipts = [at("$a", &["@x:t"]), at("$b", &["@y:t", "@x:t"]), at("$c", &["@z:t"])];
-        let ids = |i: usize| h.readers_of(&h.events[i].id, &receipts).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let ids = |i: usize| h.readers_at(&h.events[i].id, &receipts).iter().map(|s| s.0.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(0), ["@x:t", "@y:t", "@z:t"]);
         assert_eq!(ids(1), [""; 0], "someone else's message");
         assert_eq!(ids(2), ["@z:t"]);
-        assert!(h.readers_of(&h.events[0].id, &[at("$zz", &["@w:t"])]).is_empty());
+        assert!(h.readers_at(&h.events[0].id, &[at("$zz", &["@w:t"])]).is_empty());
 
         // With times: newest first, no time last, the newest marker of a user wins.
         let mut timed = [at("$a", &["@x:t", "@y:t"]), at("$c", &["@z:t", "@x:t"])];

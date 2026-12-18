@@ -1010,22 +1010,23 @@ fn readers_width(n: usize) -> f32 {
     if n == 0 { 0. } else { 6. + shown as f32 * (READER_SIZE + READER_GAP) + if n > READER_MAX { 16. } else { 0. } }
 }
 
-/// Small round avatars of the people whose newest read message is this one; the name shows on hover.
-fn read_circles(ui: &mut egui::Ui, readers: &[matrix_engine::history::HistorySender], avatars: &Avatars, t: &DesignTokens) {
+/// Small round avatars of the people whose newest read message is this one; the pointer over them lists who and when.
+fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatars: &Avatars, t: &DesignTokens) {
     if readers.is_empty() { return; }
+    let list = |ui: &mut egui::Ui| { ui.set_width(220.); crate::touch_menu::read_rows(ui, 28., readers, avatars, t) };
     ui.add_space(4.);
-    for r in readers.iter().take(READER_MAX) {
+    for (r, _) in readers.iter().take(READER_MAX) {
         let name = r.name.as_deref().unwrap_or(&r.id);
         let initials: String = name.trim_start_matches('@').chars().take(1).collect::<String>().to_uppercase();
         let pic = crate::avatar::lookup(avatars, r.avatar.as_deref());
-        avatar(ui, READER_SIZE, &pic, &initials, 9., t).on_hover_text(name);
+        avatar(ui, READER_SIZE, &pic, &initials, 9., t).on_hover_ui(list);
     }
     if readers.len() > READER_MAX {
-        ui.label(RichText::new(format!("+{}", readers.len() - READER_MAX)).size(10.).color(rgb(t.secondary)));
+        ui.label(RichText::new(format!("+{}", readers.len() - READER_MAX)).size(10.).color(rgb(t.secondary))).on_hover_ui(list);
     }
 }
 
-fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, day: Option<&str>, album: &[DemoEvent], readers: &[matrix_engine::history::HistorySender], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
+fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, day: Option<&str>, album: &[DemoEvent], readers: &[crate::touch_menu::Reader], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
     if let Some(day) = day {
         ui.add_space(8.);
         ui.vertical_centered(|ui| ui.label(RichText::new(day).size(11.).color(rgb(t.secondary))));
@@ -1670,7 +1671,7 @@ fn shift_for_prepend<T: PartialEq + Clone>(rows: &mut Vec<f32>, first: &mut Opti
 
 /// Draws the rows in view; returns the index of the first one in view, for paging back.
 /// `head` is `None` for a room; in a thread it is the number of rows pinned on top (its root) and the rows gather at the bottom, beside the composer.
-pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matrix_desktop::DemoHistory, heights: &mut Heights, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, members: u64, readers: &std::collections::HashMap<usize, Vec<matrix_engine::history::HistorySender>>, t: &DesignTokens, jump: Option<usize>, head: Option<usize>) -> (usize, bool, Option<(matrix_domain::ScopedTimelineId, egui::Pos2)>, Option<(matrix_domain::EventId, String)>, Option<matrix_domain::EventId>) {
+pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matrix_desktop::DemoHistory, heights: &mut Heights, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, members: u64, readers: &std::collections::HashMap<usize, Vec<crate::touch_menu::Reader>>, t: &DesignTokens, jump: Option<usize>, head: Option<usize>) -> (usize, bool, Option<(matrix_domain::ScopedTimelineId, egui::Pos2)>, Option<(matrix_domain::EventId, String)>, Option<matrix_domain::EventId>) {
     // Touch: the 44 pt minimum is for buttons and fields, not for every row of the history.
     if crate::mobile::touch() {
         ui.spacing_mut().interact_size.y = egui::style::Spacing::default().interact_size.y;

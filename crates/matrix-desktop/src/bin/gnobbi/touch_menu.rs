@@ -267,14 +267,17 @@ fn with_state(list: Vec<Action>, confirm_delete: bool, confirm_end_poll: bool) -
 }
 
 /// Who read the selected message (an own one), from the read markers the room already has.
-pub fn readers(s: &Session) -> Vec<matrix_engine::history::HistorySender> {
+/// A reader and the time of their read marker.
+pub type Reader = (matrix_engine::history::HistorySender, Option<u64>);
+
+pub fn readers(s: &Session) -> Vec<Reader> {
     #[cfg(debug_assertions)]
     if let Some(n) = matrix_desktop::hooks::var("GNOBBI_DEBUG_READERS_FIXTURE").ok().and_then(|v| v.parse::<usize>().ok()) && selected(s).is_some_and(|e| e.outgoing) {
         // Test hook: made-up readers, no server.
-        return ["Bruno Ferri", "Carla", "Dario", "Elena", "Fabio"].iter().take(n).map(|name| matrix_engine::history::HistorySender::new(&format!("@{}:example.org", name.to_lowercase()), Some(*name))).collect();
+        return ["Bruno Ferri", "Carla", "Dario", "Elena", "Fabio"].iter().take(n).enumerate().map(|(i, name)| (matrix_engine::history::HistorySender::new(&format!("@{}:example.org", name.to_lowercase()), Some(*name)), (i != 3).then(|| matrix_desktop::time_fmt::now_ms() - i as u64 * 3_600_000 * 7))).collect();
     }
     match (s.ops.selection(), s.messages.as_ref(), s.sidebar.selected()) {
-        (Some(id), Some(m), Some(room)) => m.readers_of(id, &room.info.public_read_receipts),
+        (Some(id), Some(m), Some(room)) => m.readers_at(id, &room.info.public_read_receipts),
         _ => Vec::new(),
     }
 }
@@ -304,8 +307,7 @@ fn fit(ctx: &egui::Context, wanted: f32) -> f32 {
 
 /// The thin line and the air around it.
 const DIVIDER: f32 = 9.;
-/// Avatars of the «read by» row.
-const READ_MAX: usize = 3;
+/// Avatar of a reader row.
 const READ_SIZE: f32 = 20.;
 
 fn line(ui: &mut egui::Ui, t: &DesignTokens) {
@@ -317,12 +319,12 @@ fn line(ui: &mut egui::Ui, t: &DesignTokens) {
 /// Height `body` takes for these entries.
 fn body_height(items: &[(Action, bool)], readers: usize, row: f32) -> f32 {
     let split = items.len() > 1 && items.iter().any(|(a, _)| *a == Action::Delete);
-    items.len() as f32 * row + if split { DIVIDER } else { 0. } + if readers == 0 { 0. } else { row + if items.is_empty() { 0. } else { DIVIDER } }
+    items.len() as f32 * row + if split { DIVIDER } else { 0. } + if readers == 0 { 0. } else { read_lines(readers) as f32 * row + if items.is_empty() { 0. } else { DIVIDER } }
 }
 
 /// The body of the message menu, right click and long press alike: full-width rows `row` tall (icon in the secondary colour, label),
 /// Delete in red after a thin line, and at the end who read the message. Returns the entry chosen.
-pub fn body(ui: &mut egui::Ui, items: &[(Action, bool)], readers: &[matrix_engine::history::HistorySender], avatars: &crate::avatar::Avatars, row: f32, t: &DesignTokens) -> Option<Action> {
+pub fn body(ui: &mut egui::Ui, items: &[(Action, bool)], readers: &[Reader], avatars: &crate::avatar::Avatars, row: f32, t: &DesignTokens) -> Option<Action> {
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let mut pick = None;
     for (i, (action, confirm)) in items.iter().enumerate() {
@@ -331,7 +333,7 @@ pub fn body(ui: &mut egui::Ui, items: &[(Action, bool)], readers: &[matrix_engin
     }
     if !readers.is_empty() {
         if !items.is_empty() { line(ui, t); }
-        read_row(ui, row, readers, avatars, t);
+        read_rows(ui, row, readers, avatars, t);
     }
     pick
 }
@@ -357,29 +359,42 @@ fn entry(ui: &mut egui::Ui, h: f32, action: Action, confirm: bool, t: &DesignTok
     resp.clicked()
 }
 
-/// Who read the message: the name of a single reader or how many they are, their small avatars at the far end. Not an entry: nothing to tap.
-fn read_row(ui: &mut egui::Ui, h: f32, readers: &[matrix_engine::history::HistorySender], avatars: &crate::avatar::Avatars, t: &DesignTokens) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-    let name = |r: &matrix_engine::history::HistorySender| r.name.clone().unwrap_or_else(|| r.id.clone());
-    let names = readers.iter().map(name).collect::<Vec<_>>().join(", ");
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, i18n::t("Read by {names}").replace("{names}", &names)));
+/// Rows the readers take: the first `READERS_SHOWN`, and one for the «+N» of the rest.
+fn read_lines(readers: usize) -> usize {
+    readers.min(matrix_engine::receipts::READERS_SHOWN) + usize::from(readers > matrix_engine::receipts::READERS_SHOWN)
+}
+
+/// Who read the message, newest first: avatar, name and time of each (just the name without a time), «+N» for those past the eighth. Not entries: nothing to tap.
+pub fn read_rows(ui: &mut egui::Ui, h: f32, readers: &[Reader], avatars: &crate::avatar::Avatars, t: &DesignTokens) {
+    let (shown, rest) = matrix_engine::receipts::shown_and_rest(readers);
     let (m, big, (icon_x, text_x)) = (crate::metrics::get(), h >= CELL, columns(h));
-    crate::icons::paint(ui.painter(), crate::dir::flip_pos(rect, pos2(rect.left() + icon_x, rect.center().y)), Icon::Eye, false, m.icon + if big { 2. } else { 0. }, rgb(t.secondary));
-    let shown = readers.len().min(READ_MAX);
-    let step = READ_SIZE * 0.7;
-    let faces = READ_SIZE + (shown - 1) as f32 * step;
-    for (i, r) in readers.iter().take(READ_MAX).enumerate() {
-        let c = crate::dir::flip_pos(rect, pos2(rect.right() - 10. - READ_SIZE / 2. - (shown - 1 - i) as f32 * step, rect.center().y));
-        let initials: String = name(r).trim_start_matches('@').chars().take(1).collect::<String>().to_uppercase();
-        ui.painter().circle_filled(c, READ_SIZE / 2. + 1.5, rgb(t.surface)); // a ring of the menu's colour parts the overlapping faces
+    let font = egui::FontId::proportional(m.body + if big { 1. } else { 0. });
+    let name = |r: &matrix_engine::history::HistorySender| r.name.clone().unwrap_or_else(|| r.id.clone());
+    for (r, ts) in shown {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let (who, when) = (name(r), ts.map(matrix_desktop::time_fmt::receipt_time));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, when.as_ref().map_or(who.clone(), |w| format!("{who} {w}"))));
+        let c = crate::dir::flip_pos(rect, pos2(rect.left() + icon_x, rect.center().y));
+        let initials: String = who.trim_start_matches('@').chars().take(1).collect::<String>().to_uppercase();
         crate::avatar::paint(ui, c, READ_SIZE, rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(avatars, r.avatar.as_deref()), &initials, 10., rgb(t.avatar_text));
+        let time = when.map(|w| ui.painter().layout_no_wrap(w, font.clone(), rgb(t.secondary)));
+        let time_w = time.as_ref().map_or(0., |g| g.size().x + 10.);
+        if let Some(g) = time {
+            let at = crate::dir::place(rect, pos2(rect.right() - 10. - g.size().x, rect.center().y - g.size().y / 2.), g.size().x);
+            ui.painter().galley(at, g, rgb(t.secondary));
+        }
+        let mut job = egui::text::LayoutJob::simple_singleline(who, font.clone(), rgb(t.text));
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - text_x - time_w - 10.).max(0.));
+        let galley = ui.painter().layout_job(job);
+        let at = crate::dir::place(rect, pos2(rect.left() + text_x, rect.center().y - galley.size().y / 2.), galley.size().x);
+        ui.painter().galley(at, galley, rgb(t.text));
     }
-    let text = if readers.len() == 1 { names } else { readers.len().to_string() };
-    let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(m.body + if big { 1. } else { 0. }), rgb(t.text));
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - text_x - faces - 20.).max(0.));
-    let galley = ui.painter().layout_job(job);
-    let at = crate::dir::place(rect, pos2(rect.left() + text_x, rect.center().y - galley.size().y / 2.), galley.size().x);
-    ui.painter().galley(at, galley, rgb(t.text));
+    if rest > 0 {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let galley = ui.painter().layout_no_wrap(format!("+{rest}"), font, rgb(t.secondary));
+        let at = crate::dir::place(rect, pos2(rect.left() + text_x, rect.center().y - galley.size().y / 2.), galley.size().x);
+        ui.painter().galley(at, galley, rgb(t.secondary));
+    }
 }
 
 /// Runs a chosen entry. Delete and «close poll» act on the second tap.
@@ -575,7 +590,7 @@ pub struct Lift {
     react: bool,
     mine: Vec<String>,
     items: Vec<(Action, bool)>,
-    readers: Vec<matrix_engine::history::HistorySender>,
+    readers: Vec<Reader>,
 }
 
 impl Lift {
@@ -711,7 +726,7 @@ pub struct Content<'a> {
     /// Tells which emoji the user already reacted with.
     pub own: &'a dyn Fn(&str) -> bool,
     pub items: &'a [(Action, bool)],
-    pub readers: &'a [matrix_engine::history::HistorySender],
+    pub readers: &'a [Reader],
     pub avatars: &'a crate::avatar::Avatars,
     /// The part under the line scrolls (the phone card has the height it has; the desktop one is as tall as its content).
     pub scroll: bool,
@@ -1366,12 +1381,14 @@ mod tests {
         assert_eq!(body_height(&rows(3, false), 0, 36.), 108.);
         assert_eq!(body_height(&rows(3, true), 0, 36.), 108. + DIVIDER, "a line before Delete");
         assert_eq!(body_height(&rows(1, true), 0, 36.), 36., "Delete alone: no line");
-        assert_eq!(body_height(&rows(3, true), 2, 48.), 4. * 48. + 2. * DIVIDER, "readers: a line and a row");
+        assert_eq!(body_height(&rows(3, true), 2, 48.), 5. * 48. + 2. * DIVIDER, "readers: a line and a row each");
+        assert_eq!(body_height(&[], 11, 48.), 9. * 48., "eight and the «+N»");
         assert_eq!(body_height(&[], 1, 48.), 48.);
         // What is drawn takes exactly that (the long-press card is sized from it).
         let ctx = crate::icons::test_context();
-        let readers = [matrix_engine::history::HistorySender::new("@b:t", Some("Bruno"))];
-        for (items, readers) in [(rows(3, true), &readers[..]), (rows(2, false), &[][..]), (rows(1, true), &readers[..])] {
+        let readers = [(matrix_engine::history::HistorySender::new("@b:t", Some("Bruno")), Some(1_000u64))];
+        let many: Vec<_> = (0..11).map(|i| (matrix_engine::history::HistorySender::new(&format!("@u{i}:t"), Some("A very long reader name that cannot fit a narrow phone menu")), (i % 2 == 0).then_some(1_000u64 + i))).collect();
+        for (items, readers) in [(rows(3, true), &readers[..]), (rows(2, false), &[][..]), (rows(1, true), &readers[..]), (rows(2, true), &many[..])] {
             let mut h = 0.;
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 600.))), ..Default::default() }, |ui| {
                 let top = ui.cursor().top();
