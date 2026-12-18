@@ -242,6 +242,18 @@ pub(crate) async fn video_poster(
     Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail })
 }
 
+/// The sender's own thumbnail (plain `thumbnail_url` or encrypted `thumbnail_file`) of an image/file message, if any.
+fn image_thumbnail_source<T>(
+    raw: &matrix_sdk::ruma::serde::Raw<T>,
+) -> Option<matrix_sdk::ruma::events::room::MediaSource> {
+    use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent};
+    match raw.get_field::<RoomMessageEventContent>("content").ok()??.msgtype {
+        MessageType::Image(image) => image.info?.thumbnail_source,
+        MessageType::File(file) => file.info?.thumbnail_source,
+        _ => None,
+    }
+}
+
 /// Mime and source of an `m.image` message or an `m.sticker` (spec v1.19: plain `url`; an
 /// encrypted `file` is only what the SDK reads back from other clients).
 fn image_source<T>(
@@ -334,6 +346,27 @@ pub(crate) async fn download_png(
                     preview,
                     variant: MediaVariant::Thumbnail,
                 });
+            }
+        }
+        // Encrypted room: the sender's own (encrypted) thumbnail first, in memory; any miss falls back to the original.
+        if !original
+            && encrypted_file.is_some()
+            && !animated
+            && let Some(source) = image_thumbnail_source(event.raw())
+        {
+            let request = matrix_sdk::media::MediaRequestParameters {
+                source,
+                format: matrix_sdk::media::MediaFormat::File,
+            };
+            let config = client
+                .request_config()
+                .timeout(Some(Duration::MAX))
+                .max_response_size(Some(THUMBNAIL_MAX_BYTES));
+            if let Ok(bytes) = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES).await
+                && let Some(thumb_mime) = mime_of(&bytes)
+                && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
+            {
+                return Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail });
             }
         }
         // The SDK fetches the original (File format) and decrypts encrypted media in memory.
@@ -544,7 +577,7 @@ async fn decode_inner(
 
 #[cfg(test)]
 mod image_source_tests {
-    use super::image_source;
+    use super::{image_source, image_thumbnail_source};
     use matrix_sdk::ruma::{events::room::MediaSource, serde::Raw};
 
     fn raw(json: &str) -> Raw<serde_json::Value> {
@@ -559,6 +592,16 @@ mod image_source_tests {
         .unwrap();
         assert_eq!(mime, "image/webp");
         assert!(matches!(source, MediaSource::Plain(u) if u == "mxc://x/abc"));
+    }
+
+    #[test]
+    fn sender_thumbnail_source_plain_or_encrypted_or_absent() {
+        let plain = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"a","info":{"mimetype":"image/png","thumbnail_url":"mxc://x/t"},"url":"mxc://x/a"}}"#;
+        assert!(matches!(image_thumbnail_source(&raw(plain)), Some(MediaSource::Plain(u)) if u == "mxc://x/t"));
+        let enc = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"a","info":{"mimetype":"image/png","thumbnail_file":{"url":"mxc://x/t","key":{"kty":"oct","key_ops":["encrypt","decrypt"],"alg":"A256CTR","k":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ext":true},"iv":"AAAAAAAAAAAAAAAAAAAAAA","hashes":{"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"v":"v2"}},"file":{"url":"mxc://x/a","key":{"kty":"oct","key_ops":["encrypt","decrypt"],"alg":"A256CTR","k":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ext":true},"iv":"AAAAAAAAAAAAAAAAAAAAAA","hashes":{"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},"v":"v2"}}}"#;
+        assert!(matches!(image_thumbnail_source(&raw(enc)), Some(MediaSource::Encrypted(_))));
+        let none = r#"{"type":"m.room.message","content":{"msgtype":"m.image","body":"a","info":{"mimetype":"image/png"},"url":"mxc://x/a"}}"#;
+        assert!(image_thumbnail_source(&raw(none)).is_none());
     }
 
     #[test]
