@@ -464,6 +464,8 @@ pub struct ThreadPage {
     /// The thread timeline says its start was reached. Servers get this wrong when the thread is
     /// bigger than the sync window: compare `replies.len()` with `ThreadSummary::num_replies`.
     pub at_start: bool,
+    /// The thread's own unsent replies (the send queue's local echoes), oldest first: «in invio» or failed until the server's copy comes in `replies`.
+    pub local: Vec<LocalEcho>,
 }
 
 /// How many people reacted to a message with one emoji.

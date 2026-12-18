@@ -483,6 +483,7 @@ impl RoomListWorker {
                         let mut joins = tokio::task::JoinSet::<OperationResult>::new();
                         let mut joining = std::collections::HashSet::<String>::new();
                         let mut sticker_edits = crate::stickers::EditQueue::default();
+                        let mut typing_notices = crate::stickers::EditQueue::default();
                         // Live location: the shares of the open room, and the user's own running shares by room.
                         let mut live_seen: Option<(RoomScope, crate::live_location::Shares)> = None;
                         let mut live_own = std::collections::HashMap::<String, crate::live_location::LiveShare>::new();
@@ -866,8 +867,13 @@ impl RoomListWorker {
                                     OperationResult::ReadMarkers { scope, markers }
                                 }
                                 OperationCommand::Typing { scope, typing } => {
-                                    let result = crate::typing::notice(&operation_client, account, &scope, typing).await;
-                                    OperationResult::Typed { scope, result }
+                                    // Aside and in order: a slow server holds the notice, not the commands behind it (a reply sent right after).
+                                    let client = operation_client.clone();
+                                    joins.spawn(typing_notices.push(async move {
+                                        let result = crate::typing::notice(&client, account, &scope, typing).await;
+                                        OperationResult::Typed { scope, result }
+                                    }));
+                                    continue;
                                 }
                                 OperationCommand::ReadPresence { user } => {
                                     let presence = crate::presence::read(&operation_client, &user).await;
@@ -1200,8 +1206,14 @@ impl RoomListWorker {
                                     continue;
                                 }
                                 OperationCommand::ThreadSend { scope, root, reply_to, body, attachment } => {
-                                    let result = crate::threads::send_scoped(&operation_client, &operation_timelines, account, &scope, &root, reply_to.as_ref(), &body, attachment.as_ref()).await;
-                                    OperationResult::ThreadSent { scope, root, result }
+                                    // Queued here, in order (the echo is in the thread's Timeline at once); the server's answer is
+                                    // awaited aside, so a slow server does not hold the page read behind it.
+                                    let queued = crate::threads::send_scoped(&operation_client, &operation_timelines, account, &scope, &root, reply_to.as_ref(), &body, attachment.as_ref()).await;
+                                    joins.spawn(async move {
+                                        let result = match queued { Ok(sent) => sent.await, Err(e) => Err(e) };
+                                        OperationResult::ThreadSent { scope, root, result }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::ThreadFollow { scope, root, set } => {
                                     let following = crate::threads::follow(&operation_client, account, &scope, &root, set).await;
@@ -1640,7 +1652,7 @@ impl RoomSync {
         attachment: Option<&crate::sending::Attachment>,
     ) -> Result<matrix_domain::EventId, crate::operations::OperationError> {
         let client = self.session.client.as_ref().ok_or(crate::operations::OperationError::Unavailable)?;
-        crate::threads::send_scoped(client, &self.timelines, self.session.account_id(), scope, root, reply_to, body, attachment).await
+        crate::threads::send_scoped(client, &self.timelines, self.session.account_id(), scope, root, reply_to, body, attachment).await?.await
     }
 
     /// A sticker into a thread; waits for the server.

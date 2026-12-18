@@ -211,6 +211,221 @@ fn disposable_thread_composer_sends_into_the_thread() {
     });
 }
 
+/// An own reply in a thread reaches the window through the operation worker (the route the app uses) while the server is
+/// frozen: the page read right after the send holds it as a local echo (not as a server row), and after the server answers
+/// there is one row, the server's. The server is frozen (SIGSTOP) while the reply is sent. Run:
+/// `python3 the auth_smoke script --filter disposable_thread_reply_echo [--server tuwunel]`
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_thread_reply_echo_shows_while_the_server_is_slow_then_once() {
+    use crate::{ViewRequests, operations::{OperationCommand, OperationResult}};
+    let config = fixture();
+    let (mut worker, _rooms, room) = ready_worker(&config);
+    let put = |txn: &'static str, content: serde_json::Value| {
+        let (config, room) = (config.clone(), room.clone());
+        async move { room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/{txn}"), content).await["event_id"].as_str().unwrap().to_owned() }
+    };
+    let root = runtime().block_on(put("echo-root", serde_json::json!({"msgtype":"m.text","body":"root"})));
+    runtime().block_on(put("echo-r1", serde_json::json!({"msgtype":"m.text","body":"one","m.relates_to":{"rel_type":"m.thread","event_id":root,"is_falling_back":true,"m.in_reply_to":{"event_id":root}}})));
+    let scope = RoomScope { account_id: AccountId::new(22), room_id: RoomId::new(room.clone()) };
+    let root = matrix_domain::EventId::new(root);
+    let (mut commands, mut results) = worker.take_operation_route().unwrap();
+    runtime().block_on(async {
+        let mut views = ViewRequests::new();
+        let mut sent = None;
+        // The thread is open and warm.
+        let mut warm = false;
+        for _ in 0..10 {
+            let page = read_thread(&mut views, &scope, &root, &mut commands, &mut results, 8, &mut sent).await;
+            if page.is_some_and(|p| !p.replies.is_empty()) { warm = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        assert!(warm, "the thread is open");
+        let start = std::time::Instant::now();
+        let during = {
+            let _paused = PausedServer::new(&config);
+            assert!(commands.send(OperationCommand::ThreadSend { scope: scope.clone(), root: root.clone(), reply_to: None, body: "slow reply".into(), attachment: None }).await.is_ok());
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            // The page the window asks for at the send: the worker must answer it before the server does.
+            let page = read_thread(&mut views, &scope, &root, &mut commands, &mut results, 2, &mut sent).await.expect("a page while the server is frozen");
+            let echoes: Vec<_> = page.local.iter().filter(|l| l.event.body == "slow reply").collect();
+            assert_eq!(echoes.len(), 1, "the reply is a local echo of the page while the server is frozen");
+            assert!(!echoes[0].failed, "an echo in flight is not failed");
+            assert!(page.replies.iter().all(|r| r.body != "slow reply"), "the echo is not a server row");
+            assert!(sent.is_none(), "the server has not answered yet");
+            start.elapsed()
+        };
+        assert!(during < std::time::Duration::from_millis(2000), "the page came before the server was back: {during:?}");
+        println!("T_THREAD_ECHO {}", serde_json::json!({"server": config["server"], "page_ms": during.as_millis()}));
+        // The server answers: the send ends, and the page holds one row, the server's, and no echo.
+        let mut settled = false;
+        for _ in 0..24 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let page = read_thread(&mut views, &scope, &root, &mut commands, &mut results, 8, &mut sent).await.unwrap();
+            let copies: Vec<_> = page.replies.iter().filter(|r| r.body == "slow reply").map(|r| r.event_id.clone()).collect();
+            if let Some(Ok(id)) = &sent && copies == [id.clone()] && page.local.is_empty() { settled = true; break; }
+        }
+        assert!(settled, "one row, the server's, and no echo left (send answered: {sent:?})");
+    });
+    worker.shutdown().unwrap();
+}
+
+/// A thread page through the worker; a `ThreadSent` met on the way is kept in `sent`. None when no page came in `secs`.
+async fn read_thread(
+    views: &mut crate::ViewRequests,
+    scope: &RoomScope,
+    root: &matrix_domain::EventId,
+    commands: &mut crate::Sender<crate::operations::OperationCommand>,
+    results: &mut crate::Receiver<crate::operations::OperationResult>,
+    secs: u64,
+    sent: &mut Option<Result<matrix_domain::EventId, crate::operations::OperationError>>,
+) -> Option<Box<crate::history::ThreadPage>> {
+    use crate::operations::{OperationCommand, OperationResult};
+    let tag = views.start(scope.clone()).unwrap();
+    assert!(commands.send(OperationCommand::Thread { tag, root: root.clone(), want: 25 }).await.is_ok());
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        match tokio::time::timeout_at(end, results.recv()).await {
+            Ok(Some(OperationResult::Thread { result, .. })) => return result.ok(),
+            Ok(Some(OperationResult::ThreadSent { result, .. })) => *sent = Some(result),
+            Ok(Some(_)) => {}
+            _ => return None,
+        }
+    }
+}
+
+/// A reply in the main chat (`Operation::Reply` through the worker) with the server frozen: the room's own read holds it as a
+/// local echo, and after the server answers it is one row. (The window reads when the send route says «queued»: see the
+/// next tests.) Run: `python3 the auth_smoke script --filter disposable_main_reply_echo [--server tuwunel]`
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_main_reply_echo_shows_while_the_server_is_slow_then_once() {
+    use crate::{ViewRequests, history::HistoryRequest, operations::{Operation, OperationCommand, OperationRequest, OperationResult}};
+    let config = fixture();
+    let (mut worker, _rooms, room) = ready_worker(&config);
+    let target = runtime().block_on(async {
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/zq-target"), serde_json::json!({"msgtype":"m.text","body":"target"})).await["event_id"].as_str().unwrap().to_owned()
+    });
+    let scope = RoomScope { account_id: AccountId::new(22), room_id: RoomId::new(room.clone()) };
+    let (mut ops, mut op_results) = worker.take_operation_route().unwrap();
+    let (mut hist, mut pages) = worker.take_history_route().unwrap();
+    runtime().block_on(async {
+        let mut views = ViewRequests::new();
+        let mut read = async || {
+            let tag = views.start(scope.clone()).unwrap();
+            assert!(hist.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            tokio::time::timeout(std::time::Duration::from_secs(10), pages.recv()).await.ok().flatten().and_then(|r| r.page.ok())
+        };
+        let mut seen = false;
+        for _ in 0..15 {
+            if read().await.is_some_and(|p| p.events.iter().any(|e| e.event_id.as_str() == target)) { seen = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        assert!(seen, "the target is in the room view");
+        let start = std::time::Instant::now();
+        let during = {
+            let _paused = PausedServer::new(&config);
+            let request = OperationRequest { scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new("zq-reply"), target: matrix_domain::EventId::new(target.clone()), operation: Operation::Reply { body: "slow main reply".into() } };
+            assert!(ops.send(OperationCommand::Apply(request)).await.is_ok());
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let page = read().await.expect("a page while the server is frozen");
+            let echoes = page.local.iter().filter(|l| l.event.body == "slow main reply").count();
+            assert_eq!(echoes, 1, "the reply is a local echo of the room while the server is frozen");
+            assert!(page.events.iter().all(|e| e.body != "slow main reply"));
+            start.elapsed()
+        };
+        println!("T_MAIN_REPLY_ECHO {}", serde_json::json!({"server": config["server"], "page_ms": during.as_millis()}));
+        let applied = tokio::time::timeout(std::time::Duration::from_secs(12), async { loop {
+            if let Some(OperationResult::Applied { result, .. }) = op_results.recv().await { break result; }
+        } }).await.expect("the reply ends once the server is back");
+        let sent = applied.expect("the reply is confirmed");
+        let mut settled = false;
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let page = read().await.unwrap();
+            let copies: Vec<_> = page.events.iter().filter(|e| e.body == "slow main reply").map(|e| e.event_id.clone()).collect();
+            if copies == [sent.clone()] && page.local.is_empty() { settled = true; break; }
+        }
+        assert!(settled, "one row, the server's, and no echo left");
+    });
+    worker.shutdown().unwrap();
+}
+
+/// The composer's order for a reply with the server frozen for 3 s: a typing notice sent earlier (and still unanswered), then
+/// `Typing{false}` and the reply. The window reads the room when the send route says the echo is queued: that page must hold the
+/// echo within 500 ms of the send, and after the server answers there is one row, the server's.
+fn reply_echo_reaches_the_window(typing: bool) {
+    use crate::{ViewRequests, history::HistoryRequest, operations::{Operation, OperationCommand, OperationRequest, OperationResult}};
+    let config = fixture();
+    let (mut worker, _rooms, room) = ready_worker(&config);
+    let target = runtime().block_on(async {
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/zr-target"), serde_json::json!({"msgtype":"m.text","body":"target"})).await["event_id"].as_str().unwrap().to_owned()
+    });
+    let scope = RoomScope { account_id: AccountId::new(22), room_id: RoomId::new(room.clone()) };
+    let (mut ops, mut op_results) = worker.take_operation_route().unwrap();
+    let (mut hist, mut pages) = worker.take_history_route().unwrap();
+    let (_sends, mut send_events) = worker.take_send_route().unwrap();
+    runtime().block_on(async {
+        let mut views = ViewRequests::new();
+        let mut read = async || {
+            let tag = views.start(scope.clone()).unwrap();
+            assert!(hist.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            tokio::time::timeout(std::time::Duration::from_secs(10), pages.recv()).await.ok().flatten().and_then(|r| r.page.ok())
+        };
+        let mut seen = false;
+        for _ in 0..15 {
+            if read().await.is_some_and(|p| p.events.iter().any(|e| e.event_id.as_str() == target)) { seen = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        assert!(seen, "the target is in the room view");
+        if typing {
+            assert!(ops.send(OperationCommand::Typing { scope: scope.clone(), typing: true }).await.is_ok());
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        while send_events.try_recv().is_ok() {}
+        let paused = PausedServer::new(&config);
+        let start = std::time::Instant::now();
+        if typing { assert!(ops.send(OperationCommand::Typing { scope: scope.clone(), typing: false }).await.is_ok()); }
+        let request = OperationRequest { scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new("zr-reply"), target: matrix_domain::EventId::new(target.clone()), operation: Operation::Reply { body: "typed reply".into() } };
+        assert!(ops.send(OperationCommand::Apply(request)).await.is_ok());
+        let told = tokio::time::timeout(std::time::Duration::from_millis(500), send_events.recv()).await;
+        assert!(told.is_ok(), "the send route says the echo is queued within 500 ms (typing={typing})");
+        let page = read().await.expect("a page while the server is frozen");
+        let at = start.elapsed();
+        assert_eq!(page.local.iter().filter(|l| l.event.body == "typed reply").count(), 1, "the echo is in the page (typing={typing}, {at:?})");
+        assert!(at < std::time::Duration::from_millis(500), "typing={typing}: {at:?}");
+        println!("T_REPLY_ECHO {}", serde_json::json!({"server": config["server"], "typing": typing, "page_ms": at.as_millis()}));
+        tokio::time::sleep(std::time::Duration::from_millis(2500).saturating_sub(start.elapsed())).await;
+        drop(paused);
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(15), async { loop {
+            if let Some(OperationResult::Applied { result, .. }) = op_results.recv().await { break result; }
+        } }).await.expect("the reply ends once the server is back").expect("the reply is confirmed");
+        let mut settled = false;
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let page = read().await.unwrap();
+            let copies: Vec<_> = page.events.iter().filter(|e| e.body == "typed reply").map(|e| e.event_id.clone()).collect();
+            if copies == [sent.clone()] && page.local.is_empty() { settled = true; break; }
+        }
+        assert!(settled, "one row, the server's, and no echo left");
+    });
+    worker.shutdown().unwrap();
+}
+
+/// Run: `python3 the auth_smoke script --filter disposable_main_reply_echo_after_typing [--server tuwunel]`
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_main_reply_echo_after_typing_notice() { reply_echo_reaches_the_window(true); }
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_main_reply_echo_without_typing_notice() { reply_echo_reaches_the_window(false); }
+
 /// Sticker from the thread vs from the main chat, through the SDK (no hand-made relation): the thread one is an
 /// `m.sticker` with `m.thread` on the root, it is among the thread's replies and counts in the root's summary, and the
 /// main timeline shows it only as that count; the main-chat one has no `m.relates_to`. Run:

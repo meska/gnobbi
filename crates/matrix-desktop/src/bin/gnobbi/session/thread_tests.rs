@@ -151,7 +151,7 @@ fn replies(n: usize) -> Vec<HistoryEvent> {
 }
 
 fn page(root: Option<HistoryEvent>, replies: Vec<HistoryEvent>, at_start: bool) -> ThreadPage {
-    ThreadPage { root, replies, reactions: Vec::new(), at_start }
+    ThreadPage { root, replies, reactions: Vec::new(), at_start, local: Vec::new() }
 }
 
 /// A read goes out asking for `want` (what `queue_thread_requests` records).
@@ -261,4 +261,74 @@ fn activity_in_another_room_leaves_the_thread_read_alone() {
     assert_eq!(th.next_read, later);
     th.activity(&scope(), Some(&scope()));
     assert!(th.next_read < later);
+}
+
+/// An unsent reply of the page is a pending row «in invio» (or failed), never a server row: no menu on an ID that does not
+/// exist, and the read receipt points at the last row the server has.
+#[test]
+fn an_unsent_thread_reply_is_a_pending_row_and_the_receipt_skips_it() {
+    use matrix_desktop::DemoSendState;
+    use matrix_engine::history::LocalEcho;
+    for (failed, state) in [(false, DemoSendState::Pending), (true, DemoSendState::Failed)] {
+        let mut th = state_of_page();
+        let echo = LocalEcho { transaction_id: matrix_domain::TransactionId::new("txn1"), failed, event: event("$txn1", "unsent", None) };
+        sent(&mut th, 50);
+        th.page(&scope(), Ok(Box::new(ThreadPage { local: vec![echo], ..page(Some(root_event(Some(2))), replies(2), true) })));
+        let rows = th.history.as_ref().unwrap().events();
+        let last = rows.last().unwrap();
+        assert_eq!((last.text.as_str(), last.send_state), ("unsent", Some(state)));
+        assert!(matches!(&last.id.id, TimelineId::Pending(t) if t.as_str() == "txn1"), "not a server row");
+        assert!(rows[..rows.len() - 1].iter().all(|r| matches!(r.id.id, TimelineId::Server(_))));
+        // The server's copy comes with the next page and the echo is gone: one row.
+        sent(&mut th, 50);
+        let mut after = replies(2);
+        after.push(event("$real:fixture.invalid", "unsent", None));
+        th.page(&scope(), Ok(Box::new(page(Some(root_event(Some(3))), after, true))));
+        let rows = th.history.as_ref().unwrap().events();
+        assert_eq!(rows.iter().filter(|r| r.text == "unsent").count(), 1);
+        assert!(matches!(rows.last().unwrap().id.id, TimelineId::Server(_)));
+    }
+}
+
+fn state_of_page() -> ThreadState { state(seeded()) }
+
+fn thread_session() -> Session {
+    let dir = std::env::temp_dir().join(format!("gnobbi-thread-echo-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+    let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+    s.draft_scope = Some(scope());
+    s.thread = Some(state_of_page());
+    s
+}
+
+/// A reply sent from the thread composer is queued, then the page is asked for: its echo is in the thread's Timeline at once.
+#[test]
+fn sending_into_the_thread_asks_for_the_page_right_after() {
+    use matrix_engine::operations::OperationCommand::{Thread, ThreadSend};
+    let mut s = thread_session();
+    let th = s.thread.as_mut().unwrap();
+    th.next_read = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    s.send_thread("answer".into());
+    s.queue_thread_requests();
+    let kinds: Vec<_> = s.op_queue.iter().filter_map(|c| match c { ThreadSend { .. } => Some("send"), Thread { .. } => Some("page"), _ => None }).collect();
+    assert_eq!(kinds, ["send", "page"], "the page is asked for now, behind the send, not in 5 s");
+}
+
+/// With an unsent reply last on the page, the read receipt points at the last row the server has.
+#[test]
+fn the_thread_receipt_skips_an_unsent_reply_at_the_end() {
+    use matrix_engine::history::LocalEcho;
+    use matrix_engine::operations::OperationCommand::ThreadRead;
+    let mut s = thread_session();
+    s.reading = (true, false, true);
+    let th = s.thread.as_mut().unwrap();
+    th.tail_visible = true;
+    let echo = LocalEcho { transaction_id: matrix_domain::TransactionId::new("txn1"), failed: false, event: event("$txn1", "unsent", None) };
+    sent(th, 50);
+    th.page(&scope(), Ok(Box::new(ThreadPage { local: vec![echo], ..page(Some(root_event(Some(2))), replies(2), true) })));
+    let last_server = replies(2).last().unwrap().event_id.clone();
+    s.queue_thread_requests();
+    let target = s.op_queue.iter().find_map(|c| match c { ThreadRead { target, .. } => Some(target.clone()), _ => None });
+    assert_eq!(target, Some(last_server));
 }

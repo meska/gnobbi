@@ -116,7 +116,7 @@ fn disposable_thread_panel_opened_empty_then_a_sync_gap_shows_every_reply() {
         room.reply(0..60).await;
         for _ in 0..3 { let _ = room.alice.sliding_round().await; }
         let mut seen = Vec::new();
-        let mut page = crate::threads::ThreadPage { root: None, replies: Vec::new(), reactions: Default::default(), at_start: false };
+        let mut page = crate::threads::ThreadPage { root: None, replies: Vec::new(), reactions: Default::default(), at_start: false, local: Vec::new() };
         for want in [50, 100, 150] {
             page = room.open(want).await.0;
             seen.push((want, page.replies.len()));

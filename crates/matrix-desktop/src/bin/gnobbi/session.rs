@@ -121,6 +121,8 @@ impl ThreadState {
             // Rebuilt from the page: older replies land between the root and the ones held, which an append could not do.
             let mut rows = matrix_desktop::DemoHistory::new(scope.clone(), 0);
             rows.append_server(page.root.into_iter().chain(page.replies).collect());
+            // The unsent ones come as pending rows («in invio», or failed), keyed by the queue's transaction ID.
+            rows.project_local(page.local);
             self.history = Some(rows);
             self.at_start = page.at_start;
         }
@@ -1941,7 +1943,7 @@ impl Session {
                 th.read_pending = false;
                 th.read_at = None;
                 th.read_public = None;
-            } else if let Some(target) = th.history.as_ref().and_then(|h| h.events().last()).and_then(|e| match &e.id.id { TimelineId::Server(id) => Some(id.clone()), _ => None })
+            } else if let Some(target) = th.history.as_ref().and_then(|h| h.events().iter().rev().find_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id.clone()), _ => None }))
                 && th.read_target.as_ref() != Some(&target)
                 && !th.read_pending
                 && th.read_at.is_none_or(|at| at.elapsed() >= THREAD_READ_GAP)
@@ -2941,6 +2943,8 @@ impl Session {
             let body = if i == last { std::mem::take(&mut body) } else { String::new() };
             self.op_queue.push(OperationCommand::ThreadSend { scope: scope.clone(), root: th.root.clone(), reply_to: reply_to.clone(), body, attachment });
         }
+        // The echo is in the thread's Timeline once queued: read the page now, not when the server answers.
+        th.next_read = std::time::Instant::now();
     }
 
     /// Opens «Poll results» for the poll started by `target`; the screen appears when the engine answers.

@@ -184,6 +184,25 @@ impl Outbox {
         out
     }
 
+    /// A local echo this outbox did not queue (a reply or edit from the operation worker): said as `Queued` once the
+    /// room's view holds it, so the window reads the room now and not when the server answers.
+    pub(crate) async fn foreign_echo(&self, timelines: &crate::room_sync::Timelines, update: &SendQueueUpdate) -> Option<SendEvent> {
+        let RoomSendQueueUpdate::NewLocalEvent(echo) = &update.update else { return None };
+        if self.entries.lock().unwrap().contains_key(&echo.transaction_id) {
+            return None;
+        }
+        let room = self.client.get_room(&update.room_id)?;
+        let timeline = timelines.get(&room).await.ok()?;
+        // shortcut: 100 ms; a thread's echo is not in the room's view, so this is the wait before the window reads anyway.
+        for _ in 0..20 {
+            if timeline.items().await.iter().any(|i| i.as_event().and_then(|e| e.transaction_id()).is_some_and(|t| *t == echo.transaction_id)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Some(notice(self.scope(&update.room_id), TransactionId::new(echo.transaction_id.as_str()), SendNotice::Queued))
+    }
+
     /// One update of any room's queue; only texts this outbox follows produce an event.
     pub(crate) fn update(&self, update: SendQueueUpdate) -> Option<SendEvent> {
         use RoomSendQueueUpdate as U;
@@ -348,7 +367,10 @@ pub(crate) async fn run(
                 }
             },
             update = updates.recv() => match update {
-                Ok(update) => outbox.update(update).into_iter().collect(),
+                Ok(update) => match outbox.foreign_echo(timelines, &update).await {
+                    Some(queued) => vec![queued],
+                    None => outbox.update(update).into_iter().collect(),
+                },
                 Err(RecvError::Lagged(_)) => Vec::new(),
                 Err(RecvError::Closed) => return clean,
             },

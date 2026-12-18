@@ -115,7 +115,8 @@ pub(crate) async fn open(
         let own = now.rows.remove(i);
         root_row = root_row.or(Some(own));
     }
-    Ok(ThreadPage { root: root_row, replies: now.rows, reactions: now.reactions, at_start: now.at_start })
+    // `now.local`: the thread Timeline's own unsent replies, shown «in invio» until the server's copy replaces them.
+    Ok(ThreadPage { root: root_row, replies: now.rows, reactions: now.reactions, at_start: now.at_start, local: now.local })
 }
 
 /// The thread panel's request: same as `open`, from the account client and a scope. Page only:
@@ -199,7 +200,8 @@ pub(crate) async fn mark_read_target(
 }
 
 /// A text into the thread's own `Timeline`: the SDK adds `m.thread` (and the fallback) itself, and
-/// `send_reply` points at the event answered. Returns once the server has the event.
+/// `send_reply` points at the event answered. Returns once the reply is queued (its local echo is in the thread's `Timeline`);
+/// the future it returns ends when the server has the event, so the caller's loop is not held while the server is slow.
 #[allow(clippy::too_many_arguments)] // two call sites pass the already-validated scope pieces; a params struct would only move them
 pub(crate) async fn send_scoped(
     client: &matrix_sdk::Client,
@@ -210,7 +212,7 @@ pub(crate) async fn send_scoped(
     reply_to: Option<&EventId>,
     body: &str,
     attachment: Option<&crate::sending::Attachment>,
-) -> Result<EventId, crate::operations::OperationError> {
+) -> Result<SentInThread, crate::operations::OperationError> {
     use crate::operations::OperationError as E;
     use matrix_sdk::ruma::{EventId as Ruma, RoomId};
     if scope.account_id != account {
@@ -231,12 +233,13 @@ pub(crate) async fn send_scoped(
         // Same path as the room's attachments: the thread-focused `Timeline` adds `m.thread` (and the fallback) to media too.
         // shortcut: an attachment is a plain thread message, `reply_to` is not carried; pass `in_reply_to` in the config if replies with files are wanted.
         let request = crate::sending::SendRequest { scope: scope.clone(), transaction_id: crate::sending::fresh_transaction_id(), body: body.to_owned(), attachment: None, poll: None, mentions: Vec::new() };
-        return crate::sending::send_attachment(client, &room, &timeline, &request, file, None).await.map_err(|e| match e {
+        let sent = crate::sending::send_attachment(client, &room, &timeline, &request, file, None).await.map_err(|e| match e {
             crate::sending::SendError::WrongScope => E::WrongScope,
             crate::sending::SendError::InvalidInput | crate::sending::SendError::TooLarge => E::InvalidInput,
             crate::sending::SendError::Unavailable | crate::sending::SendError::Encryption => E::Unavailable,
             crate::sending::SendError::Transport | crate::sending::SendError::Cancelled => E::Transport,
         });
+        return Ok(Box::pin(std::future::ready(sent)));
     }
     let content = crate::sending::markdown_content(body, &[]);
     let mut updates = client.send_queue().subscribe();
@@ -246,14 +249,19 @@ pub(crate) async fn send_scoped(
     }
     // The target must be in the thread's timeline: a hole (Tuwunel) makes the SDK refuse.
     .map_err(|_| if reply.is_some() { E::Unavailable } else { E::Transport })?;
-    crate::operations::sent_event(&mut updates, &room, |e| {
-        let r = &e["content"]["m.relates_to"];
-        r["rel_type"] == "m.thread"
-            && r["event_id"].as_str() == Some(root_id.as_str())
-            && reply.as_ref().is_none_or(|t| r["m.in_reply_to"]["event_id"].as_str() == Some(t.as_str()))
-    })
-    .await
+    Ok(Box::pin(async move {
+        crate::operations::sent_event(&mut updates, &room, |e| {
+            let r = &e["content"]["m.relates_to"];
+            r["rel_type"] == "m.thread"
+                && r["event_id"].as_str() == Some(root_id.as_str())
+                && reply.as_ref().is_none_or(|t| r["m.in_reply_to"]["event_id"].as_str() == Some(t.as_str()))
+        })
+        .await
+    }))
 }
+
+/// The server's answer to a thread send, still to come.
+pub(crate) type SentInThread = std::pin::Pin<Box<dyn std::future::Future<Output = Result<EventId, crate::operations::OperationError>> + Send>>;
 
 /// A sticker into the thread's own `Timeline`: the SDK adds `m.thread` to `m.sticker` itself (as it does for text).
 pub(crate) async fn send_sticker(
