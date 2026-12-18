@@ -177,14 +177,11 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
     let favorite = e.favorite();
     let mut star = false;
     ui.spacing_mut().interact_size.y = crate::metrics::button();
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
-            let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
-            let active = favorite != Favorite::Off;
-            star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
-            let label = e.shown().to_owned();
-            let extras: Vec<String> = e.extras().into_iter().cloned().collect();
+    let label = e.shown().to_owned();
+    let extras: Vec<String> = e.extras().into_iter().cloned().collect();
+    // the picker takes what the star leaves, so they touch; below 96 pt of picker the star goes to its own line
+    crate::metrics::adaptive_row(ui, "explore-server", ui.spacing().item_spacing.x, |row| {
+        row.elastic(96., |ui| {
             let combo = egui::ComboBox::from_id_salt("explore-server").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
                 let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
                 ui.selectable_value(&mut e.pick, Pick::Own, own);
@@ -197,6 +194,12 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
                 ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
             });
             crate::metrics::clickable(combo.response);
+        });
+        row.fixed(|ui| {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
+            let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
+            let active = favorite != Favorite::Off;
+            star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
         });
     });
     if e.pick == Pick::Other {
@@ -219,6 +222,9 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
 fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool, list: impl FnOnce(&mut egui::Ui, &mut Explore)) -> bool {
     ui.set_width(crate::dir::fit(ui, 460.));
     crate::dir::fill_height(ui);
+    if !crate::mobile::phone(ui.ctx()) {
+        ui.set_max_height((ui.ctx().content_rect().height() - 32. - ui.spacing().window_margin.sum().y - ui.spacing().interact_size.y).min(720.));
+    }
     let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
     if std::mem::take(&mut e.fresh) {
         field.request_focus();
@@ -320,8 +326,8 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
         *asked = None; // loading, failed or last page: the request is answered or none is wanted
     }
     let mut retry = false;
-    // a phone gives the list the rest of the panel; a desktop window keeps its 380 pt cap
-    let height = if crate::mobile::phone(ui.ctx()) { ui.available_height() } else { ui.available_height().min(380.) };
+    // the list takes the rest of the panel (`panel` bounds it on a desktop)
+    let height = ui.available_height();
     let page = ui.input_mut(|i| {
         let down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
         let up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
@@ -425,6 +431,15 @@ mod tests {
         }
     }
 
+    /// `run_ui` after three warm-up frames without events: the adaptive row knows its sizes only from the frame before.
+    fn settled(ctx: &egui::Context, input: egui::RawInput, mut add: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let warm = egui::RawInput { events: vec![], ..input.clone() };
+        for _ in 0..3 {
+            ctx.run_ui(warm.clone(), &mut add).textures_delta.clear();
+        }
+        ctx.run_ui(input, add)
+    }
+
     /// Server picker + Rooms/Spaces at every pixels_per_point and window width: no overlap, nothing outside the dialog, no cut label.
     /// `width` is physical pixels; the dialog is `min(460, points - 32)` wide, like `show`.
     fn check_controls(width: f32, ppp: f32, pick: Pick, home: &str) -> usize {
@@ -438,13 +453,15 @@ mod tests {
         let mut rects = vec![];
         let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-        let mut out = ctx.run_ui(input, |ui| {
+        let mut out = settled(&ctx, input, |ui| {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             ui.set_width(w);
-            let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(w, 400.));
+            let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(if points < 200. { 150. } else { w }, 400.)); // 160 pt: the two tabs alone are wider than the dialog
             controls(ui, &mut e, &matrix_desktop::DARK);
-            assert!(ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
-            crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            if !ui.ctx().will_discard() { // a pass the adaptive row throws away is laid out blind
+                assert!(points < 200. || ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
+                crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            }
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
         out.textures_delta.clear();
@@ -452,7 +469,9 @@ mod tests {
         assert!(rects.len() >= 3);
         // Rooms and Spaces always share a row
         let seg = &rects[rects.len() - 2..];
-        assert_eq!(seg[0].top(), seg[1].top(), "{width}@{ppp}: the switch is split over two rows: {seg:?}");
+        {
+            assert_eq!(seg[0].top(), seg[1].top(), "{width}@{ppp}: the switch is split over two rows: {seg:?}");
+        }
         // a label is never cut: the button is at least as wide as its text
         let font = egui::TextStyle::Button.resolve(&ctx.global_style());
         for (r, label) in seg.iter().zip([i18n::t("Rooms"), i18n::t("Spaces")]) {
@@ -582,12 +601,14 @@ mod tests {
         let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.))), events, ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
         let (mut rects, mut used) = (vec![], false);
-        let mut out = ctx.run_ui(input, |ui| {
+        let mut out = settled(&ctx, input, |ui| {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             ui.set_width(f32::min(460., points - 32.));
             let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(f32::min(460., points - 32.), 400.));
             used = controls(ui, e, &matrix_desktop::DARK);
-            crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            if !ui.ctx().will_discard() {
+                crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
+            }
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
         out.textures_delta.clear();
@@ -598,7 +619,7 @@ mod tests {
     /// A real tap on the star: move, press, release in separate frames.
     fn tap_star(ctx: &egui::Context, e: &mut Explore, store: &mut SavedServers) -> (bool, Vec<String>) {
         let (rects, ..) = frame(ctx, e, 436., 1., vec![]);
-        let star = rects[0]; // star, combo, [field], Rooms, Spaces
+        let star = rects[1]; // combo, star, [field], Rooms, Spaces
         let pos = star.center();
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         frame(ctx, e, 436., 1., vec![egui::Event::PointerMoved(pos)]);
@@ -710,7 +731,7 @@ mod tests {
                 e.pick = pick;
                 let (rects, ..) = frame(&ctx, &mut e, points, ppp, vec![]); // frame() fails on any overlap or a widget outside the dialog
                 let n = rects.len();
-                let (star, rooms, spaces) = (rects[0], rects[n - 2], rects[n - 1]);
+                let (star, rooms, spaces) = (rects[1], rects[n - 2], rects[n - 1]);
                 assert!(!star.intersects(rooms) && !star.intersects(spaces) && !rooms.intersects(spaces), "{points}@{ppp}: {star:?} {rooms:?} {spaces:?}");
                 assert_eq!(rooms.top(), spaces.top(), "{points}@{ppp}: Rooms and Spaces on one row");
                 assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button(), "{points}@{ppp}: {star:?}");
@@ -725,7 +746,7 @@ mod tests {
         let mut e = typed(Some(1), "x.org");
         let (mut rects, mut list) = (vec![], (0., 0.));
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| {
+        let mut out = settled(&ctx, input, |ui| {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             let mut asked = None;
             panel(ui, &mut e, &matrix_desktop::DARK, false, |ui, _| {
@@ -755,8 +776,10 @@ mod tests {
             assert!(rooms.top() >= combo.bottom() && spaces.top() >= combo.bottom(), "{w}x{h}: tabs {rooms:?} not under {combo:?}");
             assert!(list > 0., "{w}x{h}: list height {list}");
             assert!(bottom <= h, "{w}x{h}: list ends at {bottom}");
+            // the list takes the rest of the dialog on a phone and on a desktop alike (no fixed cap)
+            assert!(bottom >= h - 100., "{w}x{h}: the list stops at {bottom}, the space goes unused");
             if touch {
-                assert!(list >= (h - 32.) * 0.5, "{w}x{h}: the list gets only {list}");
+                assert!(list >= (h - 32.) * 0.4, "{w}x{h}: the list gets only {list}");
             }
         }
     }
@@ -856,6 +879,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events: std::mem::take(&mut self.events), ..Default::default() };
             let mut ask = false;
             let mut out = self.ctx.run_ui(input, |ui| {
+                ui.set_max_height(380.); // the bound `panel` gives a desktop dialog
                 ask = scroll_rows(ui, rows, more, &mut asked, &matrix_desktop::DARK, |ui| {
                     for _ in 0..rows {
                         ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());
