@@ -93,6 +93,7 @@ mod update_button;
 mod verify;
 mod touch_list;
 mod touch_menu;
+mod video_ui;
 mod viewer;
 mod wallpaper;
 use session::Session;
@@ -2370,7 +2371,7 @@ impl App {
                 s.flash.clear_if_over(now, still);
                 if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }
                 let flash = s.flash.lit(now, still).cloned();
-                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), ..Default::default() };
+                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), ..Default::default() };
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);
@@ -2387,6 +2388,7 @@ impl App {
                 });
                 let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
                 if let (true, Some(id)) = (acts.open_previous, &previous) { s.open_chain_room(id); }
+                s.video_seen = acts.video_seen.iter().map(|id| id.as_str().to_owned()).collect();
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }

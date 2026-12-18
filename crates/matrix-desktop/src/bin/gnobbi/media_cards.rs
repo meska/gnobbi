@@ -215,6 +215,26 @@ pub fn single_size(dims: Option<(u32, u32)>, loaded: Option<Vec2>, avail: f32, s
     }
 }
 
+/// The fullscreen icon in the top right corner of a video's picture, drawn with plain strokes; true when it was pressed.
+pub fn fullscreen_icon(ui: &mut egui::Ui, rect: Rect, key: &str) -> bool {
+    const DISC: f32 = 28.;
+    let c = rect.right_top() + vec2(-8. - DISC / 2., 8. + DISC / 2.);
+    let resp = crate::metrics::clickable(ui.interact(Rect::from_center_size(c, Vec2::splat(crate::mobile::target(DISC))), ui.id().with(("fullscreen", key)), egui::Sense::click()));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Fullscreen")));
+    let p = ui.painter();
+    p.circle_filled(c, DISC / 2., Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 190 } else { 140 }));
+    if resp.has_focus() {
+        p.circle_stroke(c, DISC / 2., ui.visuals().selection.stroke);
+    }
+    let stroke = egui::Stroke::new(1.6, Color32::WHITE);
+    for (sx, sy) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+        let corner = c + vec2(sx * 5.5, sy * 5.5);
+        p.line_segment([corner, corner - vec2(sx * 4., 0.)], stroke);
+        p.line_segment([corner, corner - vec2(0., sy * 4.)], stroke);
+    }
+    resp.clicked()
+}
+
 /// Play disc of a single video over its picture.
 pub fn video_badge(ui: &egui::Ui, rect: Rect, e: &DemoEvent) {
     play_badge(ui, rect, e.video.as_ref().and_then(|v| v.duration.as_deref()));

@@ -1,0 +1,229 @@
+//! The video player of the chat wired to egui: the logic (`video_player`) and the backend (`video_backend`) run once per frame on the
+//! videos the bubbles drew, and every picture the backend hands over becomes a texture. The bytes of a video live in memory only,
+//! for as long as it is on screen or in the viewer; the engine's auto cache holds the rest.
+use eframe::egui;
+use matrix_desktop::video_backend::{apple_open, Backend, Open};
+use matrix_desktop::video_player::{Action, FullscreenView, Players, Surface, Tap, Visible};
+use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
+
+/// The decrypted videos the players may open, by event id.
+pub type Bytes = Rc<RefCell<HashMap<String, Arc<[u8]>>>>;
+
+pub struct VideoUi {
+    logic: Players,
+    backend: Backend,
+    bytes: Bytes,
+    textures: BTreeMap<(Surface, String), egui::TextureHandle>,
+    /// The system can play from memory here (Apple); elsewhere nothing is asked for and the bubbles keep their thumbnail.
+    supported: bool,
+}
+
+impl VideoUi {
+    pub fn with(supported: bool, open: impl FnOnce(Bytes) -> Open) -> Self {
+        let bytes = Bytes::default();
+        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported }
+    }
+
+    pub fn system() -> Self {
+        Self::with(cfg!(any(target_os = "ios", target_os = "macos")), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
+    }
+
+    pub fn supported(&self) -> bool {
+        self.supported
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.bytes.borrow().contains_key(key)
+    }
+
+    pub fn put(&mut self, key: &str, bytes: Arc<[u8]>) {
+        self.bytes.borrow_mut().insert(key.to_owned(), bytes);
+    }
+
+    /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
+    pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) {
+        if !self.supported {
+            return;
+        }
+        self.logic.set_reduce_motion(crate::mobile::reduce_motion());
+        let visible: Vec<Visible> = seen.iter().map(|key| Visible { key: key.clone(), downloaded: self.has(key) }).collect();
+        let cmds = self.logic.sync(&visible);
+        self.backend.run(&mut self.logic, cmds);
+        let polled = self.backend.poll(&mut self.logic);
+        for (surface, key, frame) in polled.frames {
+            let image = egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
+            match self.textures.get_mut(&(surface, key.clone())) {
+                Some(texture) => texture.set(image, Default::default()),
+                None => {
+                    let texture = ctx.load_texture(format!("video-{key}"), image, Default::default());
+                    self.textures.insert((surface, key), texture);
+                }
+            }
+        }
+        if let Some(after) = polled.repaint_after {
+            ctx.request_repaint_after(after);
+        }
+        // Memory and textures follow what is shown.
+        let full = self.logic.fullscreen_key().map(str::to_owned);
+        self.bytes.borrow_mut().retain(|key, _| seen.contains(key) || full.as_deref() == Some(key));
+        self.textures.retain(|(surface, key), _| match surface {
+            Surface::Inline => seen.contains(key),
+            Surface::Fullscreen => full.as_deref() == Some(key),
+        });
+    }
+
+    /// The picture of a bubble's video once it plays; until then the thumbnail stays.
+    pub fn inline(&self, key: &str) -> Option<&egui::TextureHandle> {
+        self.textures.get(&(Surface::Inline, key.to_owned())).filter(|_| !self.logic.thumbnail_visible(key))
+    }
+
+    /// Every playing bubble's picture, by event.
+    pub fn inline_frames(&self) -> HashMap<matrix_domain::EventId, egui::TextureHandle> {
+        self.textures.iter()
+            .filter(|((surface, key), _)| *surface == Surface::Inline && !self.logic.thumbnail_visible(key))
+            .map(|((_, key), texture)| (matrix_domain::EventId::new(key), texture.clone()))
+            .collect()
+    }
+
+    /// What a tap on a video bubble or on its fullscreen icon does: it opens the viewer, never the share sheet.
+    pub fn tap(&self, tap: Tap, key: &str) -> Option<Action> {
+        self.logic.tap(tap, key)
+    }
+
+    pub fn open_fullscreen(&mut self, key: &str) {
+        let cmds = self.logic.open_fullscreen(key);
+        self.backend.run(&mut self.logic, cmds);
+    }
+
+    pub fn close_fullscreen(&mut self) {
+        let cmds = self.logic.close_fullscreen();
+        self.backend.run(&mut self.logic, cmds);
+    }
+
+    pub fn fullscreen(&self) -> Option<(&str, FullscreenView)> {
+        Some((self.logic.fullscreen_key()?, self.logic.fullscreen_view()?))
+    }
+
+    pub fn fullscreen_texture(&self) -> Option<&egui::TextureHandle> {
+        self.textures.get(&(Surface::Fullscreen, self.logic.fullscreen_key()?.to_owned()))
+    }
+
+    pub fn toggle_play(&mut self) {
+        let cmds = self.logic.fullscreen_toggle_play();
+        self.backend.run(&mut self.logic, cmds);
+    }
+
+    pub fn toggle_mute(&mut self) {
+        let cmds = self.logic.fullscreen_toggle_mute();
+        self.backend.run(&mut self.logic, cmds);
+    }
+
+    pub fn seek(&mut self, secs: f32) {
+        let cmds = self.logic.fullscreen_seek(secs);
+        self.backend.run(&mut self.logic, cmds);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_desktop::video_backend::{Frame, Playback};
+    use matrix_desktop::video_player::PlayerState;
+
+    #[derive(Default)]
+    struct State {
+        log: Vec<String>,
+        dropped: bool,
+    }
+
+    struct Fake(Rc<RefCell<State>>);
+
+    impl Playback for Fake {
+        fn play(&self) { self.0.borrow_mut().log.push("play".into()) }
+        fn pause(&self) { self.0.borrow_mut().log.push("pause".into()) }
+        fn mute(&self, m: bool) { self.0.borrow_mut().log.push(format!("mute {m}")) }
+        fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
+        fn seek(&self, t: f64) { self.0.borrow_mut().log.push(format!("seek {t}")) }
+        fn position(&self) -> f64 { 1. }
+        fn duration(&self) -> f64 { 5. }
+        fn playing(&self) -> bool { true }
+        fn failed(&self) -> bool { false }
+        fn ended(&self) -> bool { false }
+        fn frame(&self) -> Option<Frame> { Some(Frame { width: 2, height: 2, rgba: vec![200; 16] }) }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) { self.0.borrow_mut().dropped = true }
+    }
+
+    /// A player over the bytes in memory, like the real opener: no bytes, no player.
+    fn rig() -> (VideoUi, Rc<RefCell<State>>) {
+        let state = Rc::new(RefCell::new(State::default()));
+        let shared = state.clone();
+        let ui = VideoUi::with(true, move |bytes| Box::new(move |key| bytes.borrow().contains_key(key).then(|| Box::new(Fake(shared.clone())) as Box<dyn Playback>)));
+        (ui, state)
+    }
+
+    fn frames(ui: &mut VideoUi, ctx: &egui::Context, seen: &[&str], n: usize) {
+        let seen: Vec<String> = seen.iter().map(|s| (*s).to_owned()).collect();
+        for _ in 0..n {
+            ui.frame(ctx, &seen);
+        }
+    }
+
+    #[test]
+    fn a_downloaded_video_on_screen_plays_muted_in_a_loop_and_stops_when_it_leaves() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        frames(&mut ui, &ctx, &["a"], 2);
+        assert!(state.borrow().log.is_empty() && ui.inline("a").is_none(), "no bytes yet: the thumbnail stays and no player starts");
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert_eq!(state.borrow().log, ["mute true", "loop true", "play"]);
+        assert!(ui.inline("a").is_some(), "the playing picture replaces the thumbnail");
+        frames(&mut ui, &ctx, &[], 1);
+        assert!(state.borrow().dropped, "off screen the player is released");
+        assert!(ui.inline("a").is_none() && !ui.has("a"), "and its picture and bytes are dropped");
+    }
+
+    #[test]
+    fn a_video_not_supported_here_keeps_its_thumbnail() {
+        let ctx = crate::icons::test_context();
+        let mut ui = VideoUi::with(false, |_| Box::new(|_| panic!("no player is ever opened")));
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert!(ui.inline("a").is_none());
+    }
+
+    #[test]
+    fn the_viewer_plays_with_sound_and_closing_it_releases_the_player() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 3);
+        state.borrow_mut().log.clear();
+        ui.open_fullscreen("a");
+        assert!(state.borrow().dropped, "the bubble's player makes way for the viewer's");
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert_eq!(state.borrow().log, ["mute false", "loop false", "play"]);
+        assert!(ui.fullscreen_texture().is_some());
+        let (key, view) = ui.fullscreen().unwrap();
+        assert_eq!((key, view.state, view.muted), ("a", PlayerState::Playing, false));
+        state.borrow_mut().log.clear();
+        ui.toggle_mute();
+        ui.seek(3.);
+        ui.toggle_play();
+        assert_eq!(state.borrow().log, ["mute true", "seek 3", "pause"]);
+        state.borrow_mut().dropped = false;
+        ui.close_fullscreen();
+        assert!(state.borrow().dropped && ui.fullscreen().is_none());
+    }
+
+    #[test]
+    fn a_tap_opens_the_viewer_and_never_the_share_sheet() {
+        let (ui, _) = rig();
+        for tap in [Tap::Bubble, Tap::FullscreenIcon] {
+            assert_eq!(ui.tap(tap, "a"), Some(Action::OpenFullscreen("a".into())));
+        }
+    }
+}

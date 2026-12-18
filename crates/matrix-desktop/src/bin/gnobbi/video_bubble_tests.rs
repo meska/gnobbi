@@ -16,13 +16,17 @@ struct Case {
     fetched: bool,
     /// Bytes received so far of a running download.
     running: Option<u64>,
+    /// The in-app player already hands over pictures for it.
+    playing: bool,
 }
 
-const BARE: Case = Case { size: None, dims: None, thumb: false, fetched: false, running: None };
+const BARE: Case = Case { size: None, dims: None, thumb: false, fetched: false, running: None, playing: false };
 
 struct Frame {
     texts: Vec<(String, Pos2)>,
     tiles: Vec<Rect>,
+    /// Centres of the 14 pt discs: the fullscreen icon.
+    discs: Vec<Pos2>,
     /// Image shapes (a thumbnail painted from a texture).
     pictures: usize,
     acts: Acts,
@@ -52,6 +56,7 @@ fn run(case: Case, width: f32, click: Option<Pos2>) -> Frame {
         pictures.insert(id.clone(), ctx.load_texture("thumb", ColorImage::filled([480, 270], Color32::GRAY), Default::default()));
     }
     let mut last = None;
+    let playing = case.playing.then(|| ctx.load_texture("playing", ColorImage::filled([480, 270], Color32::RED), Default::default()));
     for frame in 0..6 {
         let events = match (click, frame) {
             (Some(pos), 4) => vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }],
@@ -63,19 +68,21 @@ fn run(case: Case, width: f32, click: Option<Pos2>) -> Frame {
         let mut auto = AutoView { policy, net: Network::Wifi, ..Default::default() };
         if case.fetched { auto.fetched.insert(id.clone()); }
         let mut acts = Acts { auto: Some(auto), ..Default::default() };
+        if let Some(texture) = &playing { acts.video_frames.insert(id.clone(), texture.clone()); }
         acts.transfer = case.running.map(|got| (id.clone(), got, case.size.or(Some(VIDEO_BYTES))));
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.))), events, ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
             row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT);
         });
         out.textures_delta.clear();
-        let mut f = Frame { texts: Vec::new(), tiles: Vec::new(), pictures: 0, acts };
+        let mut f = Frame { texts: Vec::new(), tiles: Vec::new(), discs: Vec::new(), pictures: 0, acts };
         for s in &out.shapes {
             match &s.shape {
                 Shape::Text(t) => f.texts.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
                 Shape::Rect(r) if r.fill_texture_id() != egui::TextureId::default() => f.pictures += 1,
                 Shape::Rect(r) if r.corner_radius == CornerRadius::same(8) && r.rect.height() > 60. => f.tiles.push(r.rect),
                 Shape::Mesh(_) => f.pictures += 1,
+                Shape::Circle(c) if c.radius == 14. => f.discs.push(c.center),
                 _ => {}
             }
         }
@@ -159,5 +166,47 @@ fn download_shows_progress_and_then_the_video_can_be_opened() {
         let f = run(done, width, Some(play));
         let (_, video, _) = f.acts.picture.expect("the tap opens the video");
         assert!(video, "opened as a video at {width}");
+    }
+}
+
+const DOWNLOADED: Case = Case { size: Some(VIDEO_BYTES), dims: Some((480, 270)), thumb: true, fetched: true, ..BARE };
+
+#[test]
+fn a_downloaded_video_on_screen_asks_to_play_and_one_held_back_does_not() {
+    for width in [1280., 436.] {
+        let id = matrix_domain::EventId::new("$video:fixture.invalid");
+        assert_eq!(run(DOWNLOADED, width, None).acts.video_seen, [id], "downloaded at {width}");
+        for (name, case) in [("held back", Case { fetched: false, ..DOWNLOADED }), ("running", Case { fetched: false, running: Some(1 << 20), ..DOWNLOADED })] {
+            assert!(run(case, width, None).acts.video_seen.is_empty(), "{name} at {width}");
+        }
+    }
+}
+
+#[test]
+fn a_playing_video_shows_its_picture_without_the_play_badge_and_keeps_the_fullscreen_icon() {
+    for width in [1280., 436.] {
+        let still = run(DOWNLOADED, width, None);
+        let moving = run(Case { playing: true, ..DOWNLOADED }, width, None);
+        assert_eq!(still.glyphs(Icon::Play).len(), 1, "the thumbnail has its badge at {width}");
+        assert!(moving.glyphs(Icon::Play).is_empty() && moving.pictures > 0, "the playing picture has none at {width}");
+        // The fullscreen icon (first) and the Save disc.
+        assert_eq!(moving.discs.len(), 2, "fullscreen icon and save disc at {width}: {:?}", moving.discs);
+        assert!(run(Case { fetched: false, ..DOWNLOADED }, width, None).discs.is_empty(), "no icons on a video not downloaded at {width}");
+    }
+}
+
+#[test]
+fn the_fullscreen_icon_and_a_tap_on_the_bubble_open_the_viewer_and_never_the_share_sheet() {
+    for width in [1280., 436.] {
+        let probe = run(Case { playing: true, ..DOWNLOADED }, width, None);
+        let icon = probe.discs[0];
+        // Inside the picture, away from the icon (top right) and the save disc (bottom right).
+        let centre = Pos2::new(icon.x - 100., icon.y + 80.);
+        for (what, at) in [("fullscreen icon", icon), ("bubble", centre)] {
+            let f = run(Case { playing: true, ..DOWNLOADED }, width, Some(at));
+            let (id, video, _) = f.acts.picture.clone().unwrap_or_else(|| panic!("{what} at {width} opens the viewer"));
+            assert!(video && id.as_str() == "$video:fixture.invalid", "{what} at {width}");
+            assert!(f.acts.share_file.is_none() && f.acts.open_file.is_none(), "{what} at {width} never shares");
+        }
     }
 }

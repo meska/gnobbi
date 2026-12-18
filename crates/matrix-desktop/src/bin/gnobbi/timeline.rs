@@ -45,6 +45,10 @@ pub struct Acts {
     pub now_playing: Option<(matrix_domain::EventId, bool, f32, Vec<f32>)>,
     pub open_link: Option<matrix_desktop::SafeWebUrl>,
     pub picture: Option<(matrix_domain::EventId, bool, String)>,
+    /// Set by the app before drawing: the picture of each inline video that is playing, drawn in place of its thumbnail.
+    pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
+    /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
+    pub video_seen: Vec<matrix_domain::EventId>,
     /// The name or picture of a sender (or a mention) was clicked: the member to show.
     pub profile: Option<String>,
     /// The quote of a reply was clicked: the original to scroll to.
@@ -1247,13 +1251,18 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         let media_rect = match pictures.get(id) {
                             Some(tex) => {
                                 let size = crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side);
-                                let picture = ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
+                                let playing = acts.video_frames.get(id).cloned();
+                                let picture = ui.add(egui::Image::new(playing.as_ref().unwrap_or(tex)).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
                                 crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(picture.rect));
-                                if video { crate::media_cards::video_badge(ui, picture.rect, e); }
+                                if video && playing.is_none() { crate::media_cards::video_badge(ui, picture.rect, e); }
                                 let rect = picture.rect;
+                                // A downloaded video asks to play while its picture is on screen.
+                                let held = video && !pill_on && acts.auto.as_ref().is_some_and(|a| a.fetched.contains(id));
+                                if held && ui.is_rect_visible(rect) { acts.video_seen.push(id.clone()); }
                                 if crate::metrics::clickable(picture).clicked() && matches!(media.kind, MediaKind::Image | MediaKind::Video) {
                                     open(acts);
                                 }
+                                if held && crate::media_cards::fullscreen_icon(ui, rect, id.as_str()) { open(acts); }
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
                                 Some(rect)
                             }

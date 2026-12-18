@@ -2,6 +2,7 @@ use eframe::egui;
 use matrix_desktop::i18n;
 use matrix_domain::EventId;
 use matrix_engine::media::{MediaError, Preview};
+use matrix_desktop::video_player::PlayerState;
 use std::path::PathBuf;
 
 /// A picture or video of the chat the viewer can step to.
@@ -108,12 +109,15 @@ fn around<'a>(items: &'a [Item], id: &EventId) -> (Option<&'a Item>, Option<&'a 
     }
 }
 
-/// The system's decoder at work on the downloaded file, and the last frame it handed over as a texture.
-struct InApp {
-    player: matrix_engine::video_play::VideoPlayer,
-    path: PathBuf,
-    name: String,
-    frame: Option<egui::TextureHandle>,
+/// The app's player for the video of the viewer, as the session reports it before each `show`: its latest picture and where it stands.
+type Playing = (Option<egui::TextureHandle>, matrix_desktop::video_player::FullscreenView);
+
+/// What the controls over a playing video ask of it; the session carries them out after `show`.
+#[derive(Debug, PartialEq)]
+pub enum Control {
+    TogglePlay,
+    ToggleMute,
+    Seek(f32),
 }
 
 pub struct Viewer {
@@ -126,8 +130,9 @@ pub struct Viewer {
     pub failed: bool,
     pub opening: bool,
     player: Option<std::sync::mpsc::Receiver<bool>>,
-    /// The video playing inside the viewer (Apple); `None` elsewhere or when the system could not decode it.
-    inapp: Option<InApp>,
+    /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
+    playing: Option<Playing>,
+    controls: Vec<Control>,
     /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
     share: bool,
     /// 1 = the picture fits the screen.
@@ -142,7 +147,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, inapp: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -175,46 +180,32 @@ impl Viewer {
         }
     }
 
-    /// A tapped video plays in the app where the system decodes it; the answer is whether it does (then nothing else must open it).
-    /// If not, the system's own opener takes it, as it always did.
-    pub fn open_player(&mut self, path: PathBuf) -> bool {
+    /// The downloaded file goes to the system: its viewer, or the share sheet when the Share icon asked.
+    /// (Where the app plays a video itself, it plays it from memory and never gets here unless the system could not decode it.)
+    pub fn open_file(&mut self, path: PathBuf) {
         let name = crate::pick::safe_name(&self.name);
-        if !self.share && let Some(player) = matrix_engine::video_play::VideoPlayer::open(&path) {
-            #[cfg(target_os = "ios")]
-            set_playback_session();
-            player.play();
-            self.opening = false;
-            self.inapp = Some(InApp { player, path, name, frame: None });
-            return true;
-        }
         // Only the Share icon shares; a tap on a video plays it (iOS QuickLook, Android viewer), never the share sheet.
         self.player = Some(if self.share { open_external(path, &name) } else { open_document(path, &name) });
-        false
     }
 
-    /// Takes the new picture of the video (if any); a video the system cannot decode goes to the system's opener.
-    fn pull_frame(&mut self, ctx: &egui::Context) {
-        let Some(inapp) = &mut self.inapp else { return };
-        if inapp.player.failed() {
-            eprintln!("gnobbi video: the system could not decode the file, opening it outside");
-            let InApp { path, name, .. } = self.inapp.take().expect("checked above");
-            self.opening = true;
-            self.player = Some(open_document(path, &name));
-            return;
-        }
-        if let Some(f) = inapp.player.frame() {
-            let image = egui::ColorImage::from_rgba_unmultiplied([f.width, f.height], &f.rgba);
-            match &mut inapp.frame {
-                Some(t) => t.set(image, Default::default()),
-                None => inapp.frame = Some(ctx.load_texture("video-frame", image, Default::default())),
-            }
-        }
-        if inapp.player.playing() { ctx.request_repaint(); } else { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+    /// The app's player for this video (picture and state), or `None`; set by the session before `show`.
+    pub fn set_video(&mut self, playing: Option<Playing>) {
+        self.playing = playing;
+    }
+
+    /// What the controls asked since the last call.
+    pub fn take_controls(&mut self) -> Vec<Control> {
+        std::mem::take(&mut self.controls)
+    }
+
+    /// The app's player works on this video (or is about to).
+    fn plays(&self) -> bool {
+        self.playing.as_ref().is_some_and(|(_, view)| view.state != PlayerState::Error)
     }
 
     /// The play disc over the picture of a video not yet playing; a tap on it asks for the file.
     fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) {
-        if !self.video || self.opening || self.failed || self.inapp.is_some() { return; }
+        if !self.video || self.opening || self.failed || self.plays() { return; }
         let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
         ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
         crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
@@ -225,32 +216,37 @@ impl Viewer {
         }
     }
 
-    /// Play/pause and the position bar along the bottom of the picture; a tap on the picture itself pauses and resumes too.
+    /// Play/pause, the position bar and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too.
     fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool) {
-        let Some(inapp) = &self.inapp else { return };
-        let player = &inapp.player;
+        let Some((_, view)) = self.playing.as_ref().filter(|(_, v)| matches!(v.state, PlayerState::Playing | PlayerState::Paused)) else { return };
+        let view = *view;
         let side = crate::mobile::target(44.);
         // On desktop the download disc sits in the bottom right corner.
         let right = area.right() - 8. - if floating { crate::metrics::button() + 16. } else { 0. };
         let button = egui::Rect::from_min_size(egui::pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side));
-        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2(right.max(button.right() + 48.), button.center().y + side / 2.));
+        let mute = egui::Rect::from_min_size(egui::pos2((right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
+        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2((mute.left() - 8.).max(button.right() + 48.), button.center().y + side / 2.));
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
-            player.seek(seek_to(at.x, bar.x_range(), player.duration()));
+            self.controls.push(Control::Seek(seek_to(at.x, bar.x_range(), f64::from(view.duration)) as f32));
         }
         ui.painter().rect_filled(button, side / 2., egui::Color32::from_black_alpha(150));
-        let (icon, label) = if player.playing() { (crate::icons::Icon::Pause, i18n::t("Pause")) } else { (crate::icons::Icon::Play, i18n::t("Play")) };
+        let playing = view.state == PlayerState::Playing;
+        let (icon, label) = if playing { (crate::icons::Icon::Pause, i18n::t("Pause")) } else { (crate::icons::Icon::Play, i18n::t("Play")) };
         let pressed = ui.scope(|ui| {
             ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
             crate::icons::button_ink(ui, button, ui.id().with("video-toggle"), icon, true, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).clicked()
         }).inner;
         let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), 6.));
         ui.painter().rect_filled(track, 3., egui::Color32::from_black_alpha(150));
-        let done = player.duration().max(f64::EPSILON);
-        let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (player.position() / done).clamp(0., 1.) as f32, track.bottom()));
+        let done = view.duration.max(f32::EPSILON);
+        let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (view.position / done).clamp(0., 1.), track.bottom()));
         ui.painter().rect_filled(filled, 3., egui::Color32::WHITE);
-        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p))) {
-            player.toggle();
+        if mute_button(ui, mute, view.muted) {
+            self.controls.push(Control::ToggleMute);
+        }
+        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p))) {
+            self.controls.push(Control::TogglePlay);
         }
     }
 
@@ -263,7 +259,6 @@ impl Viewer {
             self.failed = true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { return Action::Close; }
-        self.pull_frame(ctx);
         let (previous, next) = if self.avatar { (None, None) } else { around(items, &self.id) };
         let mut action = Action::None;
         let key = |k| ctx.input(|i| i.key_pressed(k));
@@ -313,7 +308,7 @@ impl Viewer {
                 if self.failed { ui.label(i18n::t("Cannot open the content")); }
                 let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
-                let playing_frame = self.inapp.as_ref().and_then(|p| p.frame.clone());
+                let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
                 if let Some(tex) = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned()) {
                     self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
                     // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
@@ -322,6 +317,9 @@ impl Viewer {
                     // No picture to wait for: the play disc alone.
                     self.play_disc(ui, area, &resp, &mut action);
                 } else if !self.failed {
+                    ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
+                }
+                if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
                 // Stepping buttons over the picture's sides (the swipe does the same on a phone).
@@ -405,6 +403,32 @@ impl Viewer {
     }
 }
 
+/// The speaker on its disc, drawn with plain shapes: waves when the sound is on, a cross when it is off. True when pressed.
+fn mute_button(ui: &mut egui::Ui, rect: egui::Rect, muted: bool) -> bool {
+    let label = i18n::t(if muted { "Unmute" } else { "Mute" });
+    let resp = ui.interact(rect, ui.id().with("video-mute"), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let (c, white) = (rect.center(), egui::Color32::WHITE);
+    let p = ui.painter();
+    p.circle_filled(c, rect.width() / 2., egui::Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 215 } else { 150 }));
+    let at = |x: f32, y: f32| c + egui::vec2(x, y);
+    let none = egui::Stroke::NONE;
+    p.add(egui::Shape::convex_polygon(vec![at(-9., -3.), at(-4., -3.), at(-4., 3.), at(-9., 3.)], white, none));
+    p.add(egui::Shape::convex_polygon(vec![at(-4., -3.), at(2., -8.), at(2., 8.), at(-4., 3.)], white, none));
+    let stroke = egui::Stroke::new(1.6, white);
+    if muted {
+        p.line_segment([at(5., -4.), at(11., 4.)], stroke);
+        p.line_segment([at(5., 4.), at(11., -4.)], stroke);
+    } else {
+        p.add(egui::Shape::line(vec![at(5., -4.), at(8., 0.), at(5., 4.)], stroke));
+        p.add(egui::Shape::line(vec![at(7., -8.), at(12., 0.), at(7., 8.)], stroke));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
 /// Where on the bar (`x` within `span`) a press lands, as seconds of a video `length` long.
 fn seek_to(x: f32, span: egui::Rangef, length: f64) -> f64 {
     f64::from(((x - span.min) / (span.max - span.min).max(1.)).clamp(0., 1.)) * length
@@ -412,7 +436,7 @@ fn seek_to(x: f32, span: egui::Rangef, length: f64) -> f64 {
 
 /// Sound on a video even with the silent switch on, like any video player.
 #[cfg(target_os = "ios")]
-fn set_playback_session() {
+pub(crate) fn set_playback_session() {
     use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
     // SAFETY: plain AVAudioSession calls on the shared session.
     unsafe {

@@ -398,6 +398,14 @@ pub struct Session {
     sharing: bool,
     /// iOS: the share sheet shows the held video file; it is dropped (and deleted) when the sheet closes.
     sheet_on_video: bool,
+    /// The video players of the chat and of the viewer (Apple: from memory), and what they are asked for.
+    video: crate::video_ui::VideoUi,
+    /// The downloaded video bubbles drawn on screen last frame.
+    pub video_seen: Vec<String>,
+    /// The video the viewer waits for the bytes of, to play it with sound.
+    video_wanted: Option<EventId>,
+    /// Videos whose bytes could not be had: not asked again.
+    video_failed: std::collections::HashSet<String>,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
     mic_pending: Option<Target>,
     pub new_open: bool,
@@ -695,6 +703,10 @@ impl Session {
             saved_files: Default::default(),
             sharing: false,
             sheet_on_video: false,
+            video: crate::video_ui::VideoUi::system(),
+            video_seen: Vec::new(),
+            video_wanted: None,
+            video_failed: Default::default(),
             mic_pending: None,
             new_open: false,
             new_term: String::new(),
@@ -1266,6 +1278,7 @@ impl Session {
 
     /// One thumbnail at a time, newest first; a picture that failed stays a text row.
     fn drive_media(&mut self, ctx: &egui::Context) -> bool {
+        self.drive_video(ctx);
         let mut changed = false;
         // An animation dropped from memory that is painted again: the bytes are in the SDK's media cache, decode them once more, with the scope of the room (main or a window) that shows it.
         let mut reload = None;
@@ -1465,7 +1478,8 @@ impl Session {
                     Ok(file) => {
                         let path = file.path().to_owned();
                         self.media.hold_playing(file);
-                        self.sheet_on_video = cfg!(target_os = "ios") && !viewer.open_player(path);
+                        viewer.open_file(path);
+                        self.sheet_on_video = cfg!(target_os = "ios");
                     }
                     Err(_) => { viewer.failed = true; viewer.opening = false; },
                 }
@@ -3283,7 +3297,63 @@ impl Session {
         self.media.cancel_original();
         self.viewer_pages = 0;
         if !video { self.media.request_original(scope, id.clone()); }
-        self.viewer = Some(crate::viewer::Viewer::new(id, video, name));
+        self.viewer = Some(crate::viewer::Viewer::new(id.clone(), video, name));
+        if video { self.viewer_video_start(&id); }
+    }
+
+    /// A video of the viewer plays in the app where the system can (from memory, with sound); until its bytes are here the viewer waits.
+    fn viewer_video_start(&mut self, id: &EventId) {
+        self.video.close_fullscreen();
+        self.video_wanted = None;
+        if !self.video.supported() || self.video_failed.contains(id.as_str()) { return; }
+        if self.video.has(id.as_str()) {
+            self.viewer_video_play(id);
+        } else {
+            self.video_wanted = Some(id.clone());
+            if let Some(viewer) = &mut self.viewer { viewer.opening = true; }
+        }
+    }
+
+    fn viewer_video_play(&mut self, id: &EventId) {
+        #[cfg(target_os = "ios")]
+        crate::viewer::set_playback_session();
+        self.video.open_fullscreen(id.as_str());
+        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
+    }
+
+    /// The picture of each inline video that plays, for the bubbles to draw.
+    pub fn video_frames(&self) -> std::collections::HashMap<EventId, egui::TextureHandle> {
+        self.video.inline_frames()
+    }
+
+    /// The video players, once per frame: the bytes that arrived, the one asked next, and what plays now.
+    fn drive_video(&mut self, ctx: &egui::Context) {
+        if !self.video.supported() { return; }
+        if let Some((id, result)) = self.media.take_video_bytes() {
+            let waiting = self.video_wanted.as_ref() == Some(&id);
+            match result {
+                Ok(bytes) => {
+                    self.video.put(id.as_str(), bytes);
+                    if waiting { self.video_wanted = None; self.viewer_video_play(&id); }
+                }
+                Err(_) => {
+                    self.video_failed.insert(id.as_str().to_owned());
+                    if waiting {
+                        self.video_wanted = None;
+                        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == id) { viewer.opening = false; }
+                    }
+                }
+            }
+        }
+        if let Some(scope) = self.draft_scope.clone()
+            && let Some(key) = self.video_wanted.iter().map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
+                .find(|key| !self.video.has(key) && !self.video_failed.contains(key))
+        {
+            self.media.request_video_bytes(scope, EventId::new(&key));
+        }
+        // Nothing plays in the bubbles while the app sleeps or the viewer covers them.
+        let seen = std::mem::take(&mut self.video_seen);
+        self.video.frame(ctx, if crate::suspend::is_suspended() || self.viewer.is_some() { &[] } else { &seen });
     }
 
     /// The pictures and videos of the loaded chat, oldest first: what the viewer steps through.
@@ -3322,6 +3392,9 @@ impl Session {
         self.media.cancel_original();
         self.viewer_pages = 0;
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
+        self.video.close_fullscreen();
+        self.video_wanted = None;
+        if item.video { self.viewer_video_start(&item.id); }
         if !item.video && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, item.id.clone()); }
         self.shared_more_for_viewer();
     }
@@ -3332,6 +3405,8 @@ impl Session {
         self.media.cancel_original();
         self.avatar_full = None;
         self.viewer = None;
+        self.video.close_fullscreen();
+        self.video_wanted = None;
         true
     }
 
@@ -3340,7 +3415,15 @@ impl Session {
         let items = self.viewer_items();
         let transfer = self.media.transfer().filter(|t| self.viewer.as_ref().is_some_and(|v| v.id == t.0)).map(|(_, got, total)| (*got, *total));
         let Some(viewer) = &mut self.viewer else { return };
+        viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
+        for control in viewer.take_controls() {
+            match control {
+                crate::viewer::Control::TogglePlay => self.video.toggle_play(),
+                crate::viewer::Control::ToggleMute => self.video.toggle_mute(),
+                crate::viewer::Control::Seek(secs) => self.video.seek(secs),
+            }
+        }
         match action {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
             crate::viewer::Action::Close => { self.close_viewer(); }
