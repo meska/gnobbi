@@ -742,6 +742,23 @@ impl DemoHistory {
         out
     }
 
+    /// `readers_of` with the receipt time, newest first (no time last); a user on several markers keeps the newest time.
+    pub fn readers_at(&self, id: &ScopedTimelineId, receipts: &[matrix_engine::receipts::PublicReadReceipt]) -> Vec<(matrix_engine::history::HistorySender, Option<u64>)> {
+        let Some(row) = self.events.iter().position(|e| e.id == *id && e.outgoing && matches!(e.id.id, TimelineId::Server(_))) else { return Vec::new() };
+        let mut out = Vec::<(matrix_engine::history::HistorySender, Option<u64>)>::new();
+        for r in receipts {
+            if !self.events[row..].iter().any(|e| matches!(&e.id.id, TimelineId::Server(id) if *id == r.event_id)) { continue }
+            for (i, u) in r.users.iter().enumerate() {
+                let ts = r.times.get(i).copied().flatten();
+                match out.iter_mut().find(|o| o.0.id == u.id) {
+                    Some(o) => o.1 = o.1.max(ts),
+                    None => out.push((u.clone(), ts)),
+                }
+            }
+        }
+        matrix_engine::receipts::newest_first(out)
+    }
+
     pub fn events(&self) -> &[DemoEvent] {
         &self.events
     }
@@ -978,6 +995,7 @@ mod reader_circle_tests {
             event_id: matrix_domain::EventId::new(id),
             readers: who.len() as u64,
             users: who.iter().map(|w| HistorySender::new(w, None)).collect(),
+            times: who.iter().map(|_| None).collect(),
         };
         // $b is foreign: its reader maps back to own $a; unknown ids are ignored.
         let rows = h.readers_by_row(&[at("$a", &["@x:t"]), at("$b", &["@y:t"]), at("$c", &["@z:t"]), at("$zz", &["@w:t"])]);
@@ -997,5 +1015,12 @@ mod reader_circle_tests {
         assert_eq!(ids(1), [""; 0], "someone else's message");
         assert_eq!(ids(2), ["@z:t"]);
         assert!(h.readers_of(&h.events[0].id, &[at("$zz", &["@w:t"])]).is_empty());
+
+        // With times: newest first, no time last, the newest marker of a user wins.
+        let mut timed = [at("$a", &["@x:t", "@y:t"]), at("$c", &["@z:t", "@x:t"])];
+        timed[0].times = vec![Some(50), None];
+        timed[1].times = vec![Some(70), Some(90)];
+        let got: Vec<_> = h.readers_at(&h.events[0].id, &timed).into_iter().map(|(s, t)| (s.id, t)).collect();
+        assert_eq!(got, [("@x:t".to_string(), Some(90)), ("@z:t".to_string(), Some(70)), ("@y:t".to_string(), None)]);
     }
 }

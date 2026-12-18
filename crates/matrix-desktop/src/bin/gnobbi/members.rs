@@ -956,7 +956,7 @@ mod tests {
 
     fn receipt(event: &str, users: &[&str]) -> matrix_engine::receipts::PublicReadReceipt {
         let users = users.iter().map(|u| matrix_engine::history::HistorySender { id: (*u).into(), name: None, avatar: None }).collect::<Vec<_>>();
-        matrix_engine::receipts::PublicReadReceipt { event_id: matrix_domain::EventId::new(event), readers: users.len() as u64, users }
+        matrix_engine::receipts::PublicReadReceipt { event_id: matrix_domain::EventId::new(event), readers: users.len() as u64, times: vec![None; users.len()], users }
     }
 
     #[test]

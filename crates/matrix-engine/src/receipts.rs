@@ -10,6 +10,34 @@ pub struct PublicReadReceipt {
     pub readers: u64,
     /// Who the markers on this event belong to, oldest read first (own user excluded).
     pub users: Vec<crate::history::HistorySender>,
+    /// `ts` of each marker (ms since epoch), same order as `users`; the server may omit it.
+    pub times: Vec<Option<u64>>,
+}
+
+/// How many readers a list shows before the «+N» of the rest.
+pub const READERS_SHOWN: usize = 8;
+
+/// Readers (user, ts), newest first; the ones without ts go last, in their given order.
+pub fn newest_first<T>(mut readers: Vec<(T, Option<u64>)>) -> Vec<(T, Option<u64>)> {
+    readers.sort_by(|a, b| b.1.is_some().cmp(&a.1.is_some()).then(b.1.cmp(&a.1)));
+    readers
+}
+
+/// The first `READERS_SHOWN` readers and how many are left out (the «+N»).
+pub fn shown_and_rest<T>(readers: &[T]) -> (&[T], usize) {
+    let n = readers.len().min(READERS_SHOWN);
+    (&readers[..n], readers.len() - n)
+}
+
+/// Peers of an SDK item's receipts (`m.read` and `m.read.private`), oldest first, as (user, ts).
+#[cfg(feature = "sdk")]
+pub(crate) fn peer_readers<'a>(
+    receipts: impl IntoIterator<Item = (&'a matrix_sdk::ruma::OwnedUserId, &'a matrix_sdk::ruma::events::receipt::Receipt)>,
+    own_user: &str,
+) -> Vec<(&'a matrix_sdk::ruma::OwnedUserId, Option<u64>)> {
+    let mut out: Vec<_> = receipts.into_iter().filter(|(u, _)| u.as_str() != own_user).map(|(u, r)| (u, r.ts.map(|t| u64::from(t.0)))).collect();
+    out.sort_by_key(|(_, ts)| *ts);
+    out
 }
 
 /// Other people's public read markers from the SDK Timeline items (the SDK folds threads into
@@ -28,16 +56,16 @@ pub(crate) async fn peer_receipts(
             continue;
         };
         // The peer's marker may sit on their own newer event (reply, or reading up to it): it still covers earlier rows.
-        let mut readers: Vec<_> = event.read_receipts().iter().filter(|(u, _)| u.as_str() != own_user).collect();
+        let readers = peer_readers(event.read_receipts(), own_user);
         if readers.is_empty() {
             continue;
         }
-        readers.sort_by_key(|(_, r)| r.ts);
         let mut users = Vec::new();
         for (user, _) in &readers {
             users.push(crate::room_sync::history_sender(timeline.room(), user).await);
         }
-        out.push(PublicReadReceipt { event_id: EventId::new(id.to_string()), readers: users.len() as u64, users });
+        let times = readers.iter().map(|(_, ts)| *ts).collect();
+        out.push(PublicReadReceipt { event_id: EventId::new(id.to_string()), readers: users.len() as u64, users, times });
     }
     out
 }
@@ -65,6 +93,34 @@ impl ReadVisibility {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readers_are_newest_first_without_ts_last_and_cut_to_eight_plus_rest() {
+        let list = newest_first(vec![("a", None), ("b", Some(10)), ("c", Some(30)), ("d", None), ("e", Some(20))]);
+        assert_eq!(list, [("c", Some(30)), ("e", Some(20)), ("b", Some(10)), ("a", None), ("d", None)]);
+        assert_eq!(shown_and_rest(&list), (&list[..], 0));
+        let many: Vec<_> = (0..11).collect();
+        let (shown, rest) = shown_and_rest(&many);
+        assert_eq!((shown.len(), rest), (8, 3));
+        assert_eq!(shown_and_rest::<u8>(&[]), (&[][..], 0));
+    }
+
+    #[cfg(feature = "sdk")]
+    #[test]
+    fn sdk_receipts_give_peer_with_ts_and_a_missing_ts_stays() {
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch as Ms, OwnedUserId, UInt, events::receipt::Receipt, user_id};
+        let at = |t: Option<u32>| { let mut r = Receipt::default(); r.ts = t.map(|t| Ms(UInt::from(t))); r };
+        let map: std::collections::BTreeMap<OwnedUserId, Receipt> = [
+            (user_id!("@me:t").to_owned(), at(Some(5))),
+            (user_id!("@bob:t").to_owned(), at(Some(200))),
+            (user_id!("@amy:t").to_owned(), at(None)),
+            (user_id!("@cy:t").to_owned(), at(Some(100))),
+        ].into();
+        let got: Vec<_> = peer_readers(&map, "@me:t").into_iter().map(|(u, t)| (u.as_str(), t)).collect();
+        assert_eq!(got, [("@amy:t", None), ("@cy:t", Some(100)), ("@bob:t", Some(200))]);
+        let newest: Vec<_> = newest_first(got).into_iter().map(|(u, _)| u).collect();
+        assert_eq!(newest, ["@bob:t", "@cy:t", "@amy:t"]);
+    }
 
     #[test]
     fn last_message_is_seen_only_with_focus_foreground_room_and_timeline_near_bottom() {

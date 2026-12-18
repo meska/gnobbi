@@ -128,6 +128,7 @@ fn public_peer_marker_survives_scoped_client_route_without_becoming_unread_count
         event_id: EventId::new("$exact"),
         readers: 1,
         users: vec![],
+        times: vec![],
     }];
     assert!(sidebar.apply_diff(RoomListDiff::Upsert(summary.clone())));
     let room = sidebar.selected().unwrap();
