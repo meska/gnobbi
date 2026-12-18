@@ -561,6 +561,26 @@ mod tests {
     }
 
     #[test]
+    fn a_right_click_or_a_long_press_on_an_undecryptable_bubble_asks_for_the_menu() {
+        let mut e = super::test_media("$utd", matrix_engine::history::MediaKind::File, "", None);
+        (e.media, e.utd, e.text) = (None, true, "Cifrato · chiavi non disponibili".into());
+        let at = egui::pos2(60., 24.);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        for press in [false, true] {
+            let ctx = crate::icons::test_context();
+            let mut opened = None;
+            for events in [vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360., 300.))), events: if press { vec![] } else { events }, ..Default::default() };
+                let mut acts = super::Acts::default();
+                acts.press = press.then_some(at);
+                let mut out = ctx.run_ui(input, |ui| { opened = opened.or(super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::DARK).0); });
+                out.textures_delta.clear();
+            }
+            assert!(opened.is_some(), "long press: {press}");
+        }
+    }
+
+    #[test]
     fn a_right_click_through_a_popup_does_not_open_the_message_menu() {
         let at = egui::pos2(60., 60.);
         let bubble = egui::Rect::from_min_size(egui::pos2(10., 10.), egui::vec2(150., 100.));

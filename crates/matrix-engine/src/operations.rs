@@ -1129,7 +1129,10 @@ pub(crate) async fn details(
         let (room, _, item) = locate(client, timelines, account, scope, &target, true).await?;
         let item = item.ok_or(OperationError::Unavailable)?;
         // A poll start is acted on like a message (EndPoll needs its redact right).
+        // An undecryptable message has no text and nothing to reply to, edit, forward or react to: only delete (and report) work on its event id.
+        let utd = item.content().as_unable_to_decrypt().is_some();
         let body = match (item.content().as_message(), item.content().as_poll(), item.content().as_sticker()) {
+            _ if utd => String::new(),
             (Some(message), ..) => crate::room_sync::own_content(&item)
                 .and_then(|own| crate::room_sync::shown_text(&own, crate::room_sync::edit_content(&item).as_ref(), message.is_edited()))
                 .unwrap_or_else(|| message.body().to_owned()),
@@ -1145,20 +1148,23 @@ pub(crate) async fn details(
             .await
             .map_err(|_| OperationError::Unavailable)?;
         let send = levels.user_can_send_message(user, MessageLikeEventType::RoomMessage);
-        Ok(MessageDetails {
-            body,
-            permissions: MessagePermissions {
+        let redact = if item.is_own() {
+            levels.user_can_redact_own_event(user)
+        } else {
+            levels.user_can_redact_event_of_other(user)
+        };
+        let permissions = if utd {
+            MessagePermissions { redact, ..Default::default() }
+        } else {
+            MessagePermissions {
                 reply: send && item.can_be_replied_to(),
                 edit: send && item.is_editable(),
-                redact: if item.is_own() {
-                    levels.user_can_redact_own_event(user)
-                } else {
-                    levels.user_can_redact_event_of_other(user)
-                },
+                redact,
                 react: levels.user_can_send_message(user, MessageLikeEventType::Reaction),
                 forward: crate::forward::can_forward_item(&item),
-            },
-        })
+            }
+        };
+        Ok(MessageDetails { body, permissions })
     })
     .await
     .map_err(|_| OperationError::Transport)?

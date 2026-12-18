@@ -450,3 +450,32 @@ fn disposable_recovery_utd_rows_decrypt_in_open_timelines_many_rooms() {
     let rooms = if std::env::var("PROBE_SERVER").is_ok_and(|s| s == "tuwunel") { 30 } else { 10 };
     runtime().block_on(recovery_utd_scenario(rooms, true));
 }
+
+/// A message this device cannot decrypt still has a menu: the engine answers its inspection, with only the right to delete.
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_undecryptable_message_has_details_with_only_redact() {
+    use crate::room_sync::RoomSync;
+    let config = fixture();
+    runtime().block_on(async {
+        let a = login(&config, "alice", 25).await;
+        let client_a = a.client.as_ref().unwrap().clone();
+        client_a.encryption().wait_for_e2ee_initialization_tasks().await;
+        let room = room_request(&config, "alice", reqwest::Method::POST, "createRoom",
+            serde_json::json!({"name":"utd menu", "visibility":"private", "initial_state":[
+                {"type":"m.room.encryption", "state_key":"", "content":{"algorithm":"m.megolm.v1.aes-sha2"}}
+            ]})).await["room_id"].as_str().unwrap().to_owned();
+        client_a.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+        let event = client_a.get_room(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).unwrap()
+            .send(matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain("secret"))
+            .await.unwrap().response.event_id;
+        // A second device with no keys: the same message is undecryptable there.
+        let mut sync = RoomSync::new(login(&config, "alice", 26).await);
+        sync.sliding_round().await.unwrap();
+        let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(&room) };
+        let details = sync.message_details(&scope, &matrix_domain::EventId::new(event.as_str())).await.expect("details of an undecryptable message");
+        let p = details.permissions;
+        assert!(p.redact && !p.reply && !p.edit && !p.react && !p.forward, "only redact");
+        assert!(details.body.is_empty());
+    });
+}

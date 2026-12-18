@@ -218,8 +218,10 @@ pub fn reportable(s: &Session) -> Option<(matrix_domain::RoomScope, String, Stri
 pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)> {
     let p = s.ops.details()?.permissions;
     let e = selected(s);
-    let text = e.is_some_and(|e| !e.redacted && e.poll.is_none() && !e.text.trim().is_empty());
-    let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s));
+    // An undecryptable row's text is the placeholder, not a message: nothing to copy or pin.
+    let utd = e.is_some_and(|e| e.utd);
+    let text = e.is_some_and(|e| !e.redacted && !e.utd && e.poll.is_none() && !e.text.trim().is_empty());
+    let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s).filter(|_| !utd));
     if let Some((_, name)) = file(e) {
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
         let touch = crate::mobile::touch();
@@ -1227,6 +1229,37 @@ mod tests {
                 assert_eq!(cancel.is_some(), poll && on(6));
                 assert!(cancel.is_none_or(|i| rows[i - 1] == (Action::EndPoll, true)));
             }
+        }
+    }
+
+    #[test]
+    fn an_undecryptable_message_offers_only_report_json_and_delete() {
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        let dir = std::env::temp_dir().join(format!("gnobbi-utd-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        s.pins_may = true;
+        s.developer = true;
+        for (outgoing, redact, expected) in [
+            (false, true, vec!["Report", "Copy JSON source", "Delete"]),
+            (false, false, vec!["Report", "Copy JSON source"]),
+            (true, true, vec!["Copy JSON source", "Delete"]),
+        ] {
+            let mut e = crate::timeline::test_media("$utd", matrix_engine::history::MediaKind::File, "", None);
+            (e.media, e.utd, e.outgoing, e.text) = (None, true, outgoing, "Cifrato · chiavi non disponibili".into());
+            e.sender = Some(matrix_engine::history::HistorySender::new("@bob:example.org", Some("Bob")));
+            let matrix_domain::TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            let id = e.id.clone();
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            // What the engine answers for a UTD item: no text, only the right to delete.
+            let permissions = MessagePermissions { redact, ..Default::default() };
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions }) }));
+            let (_, rows) = entries(&s).unwrap();
+            assert_eq!(rows.iter().map(|(a, confirm)| a.label(*confirm)).collect::<Vec<_>>(), expected, "outgoing {outgoing}, redact {redact}");
+            s.close_menu();
         }
     }
 
