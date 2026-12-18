@@ -49,9 +49,11 @@ mod driver {
     use std::ops::ControlFlow::{Break, Continue};
     use tokio::{sync::broadcast, time::Instant};
 
-    fn refusal(error: &matrix_sdk::Error, from_directory: bool) -> Option<OperationError> {
+    /// A Matrix-formed 5xx (Synapse 502 «Several servers failed») is the homeserver's own final word that the
+    /// room's server did not answer: waiting for the 150 s window only delays the same error.
+    fn refusal(error: &matrix_sdk::Error) -> Option<OperationError> {
         let status = error.as_client_api_error()?.status_code;
-        if from_directory && status.is_server_error() && error.client_api_error_kind().is_some() {
+        if status.is_server_error() && error.client_api_error_kind().is_some() {
             return Some(OperationError::Transport);
         }
         refusal_for_status(status.as_u16())
@@ -145,7 +147,8 @@ mod driver {
         // Subscribed BEFORE the request: the sync can deliver the room while the request is still open.
         let updates = client.subscribe_to_room_updates(&id);
         let config = client.request_config();
-        let config = if from_directory { config.disable_retry() } else { config };
+        // The SDK would retry a 5xx inside the call until the timeout; this loop owns the retries.
+        let config = config.disable_retry();
         let attempt = async |servers: &[OwnedServerName]| {
             let wait = if from_directory {
                 JOIN_CALL_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()))
@@ -160,7 +163,7 @@ mod driver {
                     if from_directory && e.as_client_api_error().is_some_and(|a| a.status_code.as_u16() == 429) {
                         return Break(JoinPhase::Refused(OperationError::Transport));
                     }
-                    match refusal(&e, from_directory) {
+                    match refusal(&e) {
                         Some(reason) if !from_directory => Break(JoinPhase::Refused(reason)),
                         reason => Continue(reason),
                     }
@@ -238,9 +241,8 @@ mod driver {
             };
             let matrix = response(ErrorBody::Standard(StandardErrorBody::new(ErrorKind::Unknown, "Several servers failed".into())));
             let proxy = response(ErrorBody::Json(serde_json::json!({"message": "Bad gateway"})));
-            assert_eq!(refusal(&matrix, true), Some(OperationError::Transport));
-            assert_eq!(refusal(&proxy, true), None);
-            assert_eq!(refusal(&matrix, false), None);
+            assert_eq!(refusal(&matrix), Some(OperationError::Transport));
+            assert_eq!(refusal(&proxy), None);
         }
 
         #[tokio::test(start_paused = true)]
