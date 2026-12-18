@@ -7,7 +7,7 @@ use matrix_desktop::{AppDirs, DemoHistory, FormStatus, HistorySession, LiveMedia
 use matrix_domain::{EventId, TimelineId};
 use matrix_engine::history::MediaKind;
 use matrix_engine::media::{MediaCommand, MediaEvent};
-use matrix_engine::operations::{SharedState, MoreHits, Operation, OperationCommand, OperationResult, SharedTab};
+use matrix_engine::operations::{MoreHits, Operation, OperationCommand, OperationResult, SharedState, SharedTab};
 use matrix_engine::{
     Receiver, RoomListEvent, RoomSyncStatus,
     room_sync::RoomListWorker,
@@ -311,7 +311,7 @@ pub struct Session {
     /// «Media, files and links» open inside the Info panel.
     pub shared: Option<crate::shared::State>,
     /// Last list the engine gave for each (room, tab), shown at once on reopening; the engine's refresh replaces it. Memory only, dies with the session.
-    shared_cache: std::collections::HashMap<(matrix_domain::RoomScope, SharedTab), matrix_engine::operations::SharedState>,
+    shared_cache: std::collections::HashMap<(matrix_domain::RoomScope, SharedTab), SharedState>,
     /// The open viewer steps through the shared media list, not through the chat.
     viewer_shared: bool,
     /// The voice note being played; dropping the output stops the sound.
@@ -1422,6 +1422,7 @@ impl Session {
             if let Some(shared) = self.shared.as_mut() {
                 changed |= shared.drop_gone(|id| self.media.gone(id));
             }
+            self.forget_redacted();
             if let Some(wait) = self.media.retry_in() { ctx.request_repaint_after(wait); }
         }
         if let Some((id, result)) = self.media.take_original() {
@@ -2047,7 +2048,7 @@ impl Session {
         match result {
             OperationResult::TagsEdited { result } => { self.sidebar.tag_done(result.clone()); self.room_error = self.sidebar.tag_error().map(str::to_owned); return Some(true); }
             OperationResult::NotificationModeSet { result, .. } => { self.sidebar.mode_done(result.clone()); self.room_error = self.sidebar.mode_error().map(str::to_owned); return Some(true); }
-            OperationResult::RoomLeft { scope, result } => { self.left_open |= self.sidebar.room_left(scope, result.clone()); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
+            OperationResult::RoomLeft { scope, result } => { if result.is_ok() { self.shared_cache.retain(|(sc, _), _| sc != scope); } self.left_open |= self.sidebar.room_left(scope, result.clone()); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
             OperationResult::SpaceLeft { scope, result, .. } => { self.sidebar.space_left(scope, result.clone().map(drop)); self.room_error = self.sidebar.leave_error(scope).map(str::to_owned); return Some(true); }
             OperationResult::SpaceDeleted { scope, result } => {
                 let name = self.sidebar.spaces().find(|r| &r.scope == scope).map_or_else(String::new, |r| r.name.clone());
@@ -2601,9 +2602,11 @@ impl Session {
         }
         if let OperationResult::SharedMedia { scope, tab, state } = result {
             if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab == tab) {
-                shared.set(state);
+                shared.refresh(state);
                 shared.drop_gone(|id| self.media.gone(id));
-                self.shared_cache.insert((scope, tab), SharedState { items: shared.items.clone(), more: shared.more });
+                // A failed refresh is not kept: the next opening starts from the list, not from «Retry».
+                let more = if shared.more == MoreHits::Failed { MoreHits::Available } else { shared.more };
+                self.shared_cache.insert((scope, tab), SharedState { items: shared.items.clone(), more });
                 changed = true;
             }
             return changed;
@@ -3338,12 +3341,24 @@ impl Session {
     pub fn open_shared(&mut self, tab: SharedTab) {
         let Some(scope) = self.draft_scope.clone() else { return };
         self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(tab) });
+        self.forget_redacted();
         let mut shared = crate::shared::State::new(scope.clone(), tab);
         if let Some(cached) = self.shared_cache.get(&(scope, tab)) {
             shared.set(cached.clone());
             shared.drop_gone(|id| self.media.gone(id));
         }
         self.shared = Some(shared);
+    }
+
+    /// A row the open room's timeline shows as redacted leaves the held lists and the open tab (a redaction seen in a room never opened
+    /// is not covered: the engine's refresh tells it).
+    fn forget_redacted(&mut self) {
+        let Some(messages) = self.messages.as_ref() else { return };
+        let gone: Vec<String> = messages.events().iter().filter(|e| e.redacted).filter_map(|e| match &e.id.id { TimelineId::Server(i) => Some(i.as_str().to_owned()), _ => None }).collect();
+        if gone.is_empty() { return; }
+        let scope = messages.scope().clone();
+        for (_, cached) in self.shared_cache.iter_mut().filter(|(k, _)| k.0 == scope) { cached.items.retain(|i| !gone.contains(&i.event_id)); }
+        if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope) { shared.drop_gone(|id| gone.iter().any(|g| g == id)); }
     }
 
     /// One more pass over older history for the open tab.

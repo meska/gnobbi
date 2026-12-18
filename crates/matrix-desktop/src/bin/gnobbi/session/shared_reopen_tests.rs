@@ -24,7 +24,7 @@ fn session(room: &str) -> Session {
     let _ = std::fs::remove_dir_all(&dir);
     let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
     let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
-    let _ = std::fs::remove_dir_all(&dir);
+    // The folder stays: removed under the opening profile it fails with «profile open failed (Storage)»; the temp dir is pruned.
     s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
     s.draft_scope = Some(scope(room));
     s
@@ -104,4 +104,75 @@ fn another_room_never_shows_the_cache_of_this_one() {
     s.draft_scope = Some(scope(ENCRYPTED));
     s.open_shared(SharedTab::Media);
     assert!(ids(&s).is_empty());
+}
+
+fn numbered(prefix: &str, n: usize) -> Vec<String> { (0..n).map(|i| format!("{prefix}{i:03}")).collect() }
+
+fn state_of(ids: &[String], more: MoreHits) -> SharedState {
+    SharedState { items: ids.iter().enumerate().map(|(i, id)| SharedItem { ts: 1000 - i as u64, ..item(id, SharedKind::Image) }).collect(), more }
+}
+
+fn feed(s: &mut Session, room: &str, st: SharedState) {
+    s.handle_result(OperationResult::SharedMedia { scope: scope(room), tab: SharedTab::Media, state: st });
+}
+
+#[test]
+fn a_failed_refresh_after_reopening_keeps_the_list_and_the_cache() {
+    each_room(|room| {
+        let mut s = session(room);
+        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$b", "$a"]);
+        s.close_shared(scope(room));
+        s.open_shared(SharedTab::Media);
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+        assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the list was emptied");
+        assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: no Retry");
+        s.close_shared(scope(room));
+        s.open_shared(SharedTab::Media);
+        assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the cache was lost");
+        assert_ne!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: the cache keeps a failure");
+    });
+}
+
+#[test]
+fn a_refresh_of_the_first_window_keeps_the_deep_list_and_more_adds_no_duplicates() {
+    let room = PLAIN;
+    let mut s = session(room);
+    let deep = numbered("$e", 90);
+    s.open_shared(SharedTab::Media);
+    feed(&mut s, room, state_of(&deep, MoreHits::Available));
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    // The refresh: the newest 30, one new in front, e010 redacted inside the window.
+    let mut window: Vec<String> = deep[..30].iter().filter(|i| *i != "$e010").cloned().collect();
+    window.insert(0, "$new".into());
+    feed(&mut s, room, state_of(&window, MoreHits::Available));
+    let mut want = window.clone();
+    want.extend(deep[30..].iter().cloned());
+    assert_eq!(ids(&s), want, "90 + 1 - 1 in order");
+    // «More» from the restarted engine rereads pages already held.
+    let mut reread = window.clone();
+    reread.extend(deep[30..60].iter().cloned());
+    feed(&mut s, room, state_of(&reread, MoreHits::Available));
+    assert_eq!(ids(&s), want, "duplicates or lost order after «more»");
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    assert_eq!(ids(&s), want, "the cache holds the same list");
+}
+
+#[test]
+fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
+    each_room(|room| {
+        let mut s = session(room);
+        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$gone", "$a"]);
+        s.close_shared(scope(room));
+        let mut row = crate::timeline::test_media("$gone", matrix_engine::history::MediaKind::Image, "Image", None);
+        row.redacted = true;
+        s.messages = Some(DemoHistory::seeded(scope(room), row));
+        s.open_shared(SharedTab::Media);
+        assert_eq!(ids(&s), ["$c", "$a"], "{room}: the redacted media is shown until the engine answers");
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed }); // offline
+        s.close_shared(scope(room));
+        s.open_shared(SharedTab::Media);
+        assert_eq!(ids(&s), ["$c", "$a"], "{room}: it came back from the cache");
+    });
 }

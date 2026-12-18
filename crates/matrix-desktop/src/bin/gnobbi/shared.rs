@@ -38,6 +38,26 @@ impl State {
         (self.items, self.more) = (state.items, state.more);
     }
 
+    /// The engine's answer over what is held. A refresh reads only the newest window, so it never shortens the list: the held items older
+    /// than the window stay, the ones inside it follow the answer (new in front, redacted out). A failed refresh with nothing read changes
+    /// `more` only. Items are told apart by event id, so a later «more» that rereads held pages adds no duplicate.
+    pub fn refresh(&mut self, state: SharedState) {
+        if state.items.is_empty() && state.more == MoreHits::Failed {
+            self.more = MoreHits::Failed;
+            return;
+        }
+        // Held items after the last one the answer also holds; with no overlap, the ones older than the answer's oldest.
+        let overlap = self.items.iter().rposition(|h| state.items.iter().any(|n| n.event_id == h.event_id));
+        let oldest = state.items.last().map_or(0, |n| n.ts);
+        let tail: Vec<SharedItem> = match overlap {
+            Some(i) => self.items.split_off(i + 1),
+            None => self.items.iter().filter(|h| h.ts < oldest).cloned().collect(),
+        };
+        self.items = state.items;
+        self.items.extend(tail);
+        self.more = state.more;
+    }
+
     /// Drop the items whose media is gone for good; the rest keep their order. True when one left.
     pub fn drop_gone(&mut self, gone: impl Fn(&str) -> bool) -> bool {
         let before = self.items.len();
