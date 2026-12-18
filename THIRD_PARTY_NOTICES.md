@@ -190,6 +190,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - egui_extras 0.37.0 — MIT OR Apache-2.0 — https://github.com/emilk/egui
 - egui_glow 0.37.0 — MIT OR Apache-2.0 — https://github.com/emilk/egui/tree/main/crates/egui_glow
 - egui_system_font_provider 0.37.0 — MIT OR Apache-2.0 — https://github.com/emilk/egui/tree/main/crates/egui_system_font_provider
+- egui_taffy 0.16.0 — MIT — https://github.com/PPakalns/egui_taffy/
 - either 1.19.0 — MIT OR Apache-2.0 — https://github.com/rayon-rs/either
 - emath 0.37.0 — MIT OR Apache-2.0 — https://github.com/emilk/egui/tree/main/crates/emath
 - embed-resource 3.0.12 — MIT — https://github.com/nabijaczleweli/rust-embed-resource
@@ -493,6 +494,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - parking_lot 0.12.5 — MIT OR Apache-2.0 — https://github.com/Amanieu/parking_lot
 - parking_lot_core 0.9.12 — MIT OR Apache-2.0 — https://github.com/Amanieu/parking_lot
 - parlance 0.1.1 — Apache-2.0 OR MIT — https://github.com/linebender/parley
+- paste 1.0.15 — MIT OR Apache-2.0 — https://github.com/dtolnay/paste
 - pastey 0.2.3 — MIT OR Apache-2.0 — https://github.com/as1100k/pastey
 - pbkdf2 0.13.0 — MIT OR Apache-2.0 — https://github.com/RustCrypto/password-hashes
 - peniko 0.6.1 — Apache-2.0 OR MIT — https://github.com/linebender/peniko
@@ -671,6 +673,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - spki 0.8.1 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
 - ssri 9.2.0 — Apache-2.0 — https://github.com/zkat/ssri-rs
 - stable_deref_trait 1.2.1 — MIT OR Apache-2.0 — https://github.com/storyyeller/stable_deref_trait
+- stackbox 0.2.2 — Zlib OR MIT OR Apache-2.0 — https://github.com/danielhenrymantilla/stackbox.rs
 - static_assertions 1.1.0 — MIT OR Apache-2.0 — https://github.com/nvzqz/static-assertions-rs
 - strict-num 0.1.1 — MIT — https://github.com/RazrFalcon/strict-num
 - string_cache 0.9.0 — MIT OR Apache-2.0 — https://github.com/servo/string-cache
@@ -686,6 +689,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - sys-locale 0.3.2 — MIT OR Apache-2.0 — https://github.com/1Password/sys-locale
 - system-configuration 0.7.0 — MIT OR Apache-2.0 — https://github.com/mullvad/system-configuration-rs
 - system-configuration-sys 0.6.0 — MIT OR Apache-2.0 — https://github.com/mullvad/system-configuration-rs
+- taffy 0.15.1 — MIT — https://github.com/DioxusLabs/taffy
 - tantivy 0.27.0 — MIT — https://github.com/quickwit-oss/tantivy
 - tantivy-bitpacker 0.27.0 — MIT — https://github.com/quickwit-oss/tantivy
 - tantivy-columnar 0.27.0 — MIT — https://github.com/quickwit-oss/tantivy

@@ -32,6 +32,8 @@ emojis = "=0.9.1"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 egui_system_font_provider = "=0.37.0"
+# Flexbox/grid layout for egui (MIT); resolves on the vendored egui through the workspace patch.
+egui_taffy = "=0.16.0"
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "system_fonts", "wgpu"] }
 
 # AccessKit cannot be combined with android-native-activity (eframe compile_error); see docs on the Android spike.
