@@ -110,6 +110,8 @@ pub struct Row {
     pub busy: bool,
     /// 0 = the shown account; n = parked account n-1 (the spaces of every account are listed with «Lista unica»).
     pub account: usize,
+    /// Catalog id of that account: with the room id it names the row (the same space can be on two accounts).
+    pub key: u64,
 }
 
 impl Row {
@@ -145,7 +147,7 @@ impl Walk<'_> {
             // Folded parent: its badge also counts what sits in the subspaces, each room once.
             let unread = if children.is_empty() || open { entry.unread } else { self.deep_unread(&id) };
             let (editable, busy) = (self.editable.contains(&id), self.busy == Some(id.as_str()));
-            self.rows.push(Row { scope, name: entry.name, avatar: entry.avatar, selected: entry.selected, unread, depth, parent: parent.map(str::to_owned), has_children: !children.is_empty(), open, hidden, editable, busy, account: 0 });
+            self.rows.push(Row { scope, name: entry.name, avatar: entry.avatar, selected: entry.selected, unread, depth, parent: parent.map(str::to_owned), has_children: !children.is_empty(), open, hidden, editable, busy, account: 0, key: 0 });
         }
         for child in children {
             self.push(child, depth + 1, Some(&id), show && open);
@@ -211,17 +213,33 @@ pub struct Other<'a> {
     pub layout: RailLayout,
     pub mark: (crate::avatar::Avatar, String),
     pub parked: usize,
+    /// Catalog id of the account; none until its login is recorded.
+    pub key: Option<u64>,
 }
 
-/// The rail's rows: the shown account's spaces, then (`merged`: both «Lista unica» and «Mostra le stanze di tutti gli account») those
-/// of `others` in the given order, each by its own layout; a space already listed by an earlier account is not listed again.
-pub fn rows_for(shown: (&Sidebar, &RailLayout), others: &[Other], merged: bool, open: &HashSet<String>, all: bool, moving: Option<&Move>) -> Vec<Row> {
+/// The spaces of the shown account (`shown`: sidebar, layout, catalog id) and, `merged` (both «Lista unica» and «Mostra le stanze di
+/// tutti gli account»), of `others`. Merged, the top-level spaces (each with what is under it) follow `order`, the user's one order
+/// over every account, whichever account is shown; spaces not in it come last. `dedup` (the rail) lists a space once, from the first
+/// account that shows it; «Organizza spazi» keeps one row per account.
+pub fn rows_for(shown: (&Sidebar, &RailLayout, u64), others: &[Other], merged: bool, order: &[(u64, String)], open: &HashSet<String>, all: bool, dedup: bool, moving: Option<&Move>) -> Vec<Row> {
     let others = if merged { others } else { &[] };
+    let accounts = std::iter::once((shown.0, shown.1, shown.2)).chain(others.iter().map(|o| (o.sidebar, &o.layout, o.key.unwrap_or(u64::MAX))));
+    let mut blocks: Vec<Vec<Row>> = Vec::new();
+    for (account, (s, layout, key)) in accounts.enumerate() {
+        for row in tree(s, layout, open, all, moving.filter(|_| account == 0)) {
+            let row = Row { account, key, ..row };
+            match blocks.last_mut().filter(|_| row.depth > 0) {
+                Some(block) => block.push(row),
+                None => blocks.push(vec![row]),
+            }
+        }
+    }
+    if merged {
+        // shortcut: spaces not in the saved order keep the order of the accounts (shown first); the first move saves them.
+        blocks.sort_by_key(|b| order.iter().position(|(k, id)| *k == b[0].key && id == b[0].scope.room_id.as_str()).unwrap_or(order.len()));
+    }
     let mut seen = HashSet::new();
-    std::iter::once((shown.0, shown.1)).chain(others.iter().map(|o| (o.sidebar, &o.layout))).enumerate()
-        .flat_map(|(account, (s, layout))| tree(s, layout, open, all, moving.filter(|_| account == 0)).into_iter().map(move |r| Row { account, ..r }))
-        .filter(|r| seen.insert(r.scope.room_id.clone()))
-        .collect()
+    blocks.into_iter().flatten().filter(|r| !dedup || seen.insert(r.scope.room_id.clone())).collect()
 }
 
 /// The row and every row under it.
@@ -232,7 +250,7 @@ fn subtree(rows: &[Row], at: usize) -> std::ops::Range<usize> {
 /// Why the space at `at` cannot go under `parent` (`None` = the top level); `None` when it can. A space never goes inside itself
 /// or one of its subspaces, and both ends are written on the server: the new parent gets the child, the old one loses it.
 pub fn refusal(rows: &[Row], at: usize, parent: Option<&str>) -> Option<String> {
-    let find = |id: &str| rows.iter().position(|r| r.id() == id);
+    let find = |id: &str| rows.iter().position(|r| r.id() == id && r.key == rows[at].key);
     if parent.and_then(find).is_some_and(|p| subtree(rows, at).contains(&p)) {
         return Some(i18n::t("A space cannot go inside itself").into());
     }
@@ -262,7 +280,7 @@ pub struct Target {
 pub fn drop_target(rows: &[Row], at: usize, over: usize, frac: f32, depth: usize) -> Option<Target> {
     let own = subtree(rows, at);
     if (0.25..0.75).contains(&frac) {
-        return (!own.contains(&over)).then(|| Target { parent: Some(rows[over].id().to_owned()), before: None, mark: Mark::Into(over) });
+        return (!own.contains(&over) && rows[at].account == 0 && rows[over].key == rows[at].key).then(|| Target { parent: Some(rows[over].id().to_owned()), before: None, mark: Mark::Into(over) });
     }
     let gap = if frac < 0.5 { over } else { over + 1 };
     if gap > own.start && gap < own.end {
@@ -272,7 +290,12 @@ pub fn drop_target(rows: &[Row], at: usize, over: usize, frac: f32, depth: usize
     let above = rows[..gap].iter().enumerate().rfind(|(i, _)| !own.contains(i)).map(|(i, _)| i);
     let below = rows.iter().enumerate().skip(gap).find(|(i, _)| !own.contains(i)).map(|(_, r)| r);
     let depth = depth.clamp(below.map_or(0, |r| r.depth), above.map_or(0, |i| rows[i].depth + 1));
-    let parent = above.filter(|_| depth > 0).and_then(|a| rows[..=a].iter().enumerate().rfind(|(i, r)| !own.contains(i) && r.depth == depth - 1)).map(|(_, r)| r.id().to_owned());
+    let parent = above.filter(|_| depth > 0).and_then(|a| rows[..=a].iter().enumerate().rfind(|(i, r)| !own.contains(i) && r.depth == depth - 1)).map(|(_, r)| r);
+    // Only the shown account's spaces go in and out of a space (that is written on its server); never into another account's.
+    if (parent.is_some() || rows[at].parent.is_some()) && (rows[at].account != 0 || parent.is_some_and(|p| p.key != rows[at].key)) {
+        return None;
+    }
+    let parent = parent.map(|r| r.id().to_owned());
     Some(Target { parent, before: below.filter(|r| r.depth == depth).map(|r| r.id().to_owned()), mark: Mark::Line(gap, depth) })
 }
 
@@ -307,6 +330,13 @@ enum Icon<'a> {
     Space(&'a Row, Option<&'a (crate::avatar::Avatar, String)>),
 }
 
+/// The account's ring and mini avatar, as the merged list's rows have, at the bottom right of the picture at `c`.
+fn account_mark(ui: &egui::Ui, c: egui::Pos2, size: f32, (pic, initial): &(crate::avatar::Avatar, String), t: &DesignTokens) {
+    let o = c + Vec2::new(if crate::dir::rtl() { -1. } else { 1. }, 1.) * size * 0.4;
+    ui.painter().circle_filled(o, 10., crate::chat_background(t));
+    crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), pic, initial, 9., rgb(t.on_accent));
+}
+
 /// One rail entry: icon, name below, unread badge. The whole cell is the target.
 fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens, icon: Icon, label: &str, n: u64, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDTH, ITEM), Sense::click());
@@ -333,11 +363,8 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
             let size = if row.depth > 0 { 28. } else { 34. };
             let initial: String = row.name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
             crate::avatar::paint(ui, c, size, rgb(crate::AVATAR), &crate::avatar::lookup(avatars, row.avatar.as_deref()), &initial, size * 0.45, rgb(t.on_accent));
-            if let Some((pic, initial)) = mark {
-                // Same ring and mini avatar as the merged list's rows, at the bottom right of the picture.
-                let o = c + Vec2::new(if crate::dir::rtl() { -1. } else { 1. }, 1.) * size * 0.4;
-                ui.painter().circle_filled(o, 10., crate::chat_background(t));
-                crate::avatar::paint(ui, o, 17., rgb(crate::AVATAR), pic, initial, 9., rgb(t.on_accent));
+            if let Some(mark) = mark {
+                account_mark(ui, c, size, mark, t);
             }
             if row.depth > 0 {
                 let x = crate::dir::flip_pos(rect, egui::pos2(rect.left() + 11., 0.)).x;
@@ -370,7 +397,7 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     let layout = state.layouts.get(account);
     settle(state, sidebar, &layout, placed);
     state.panel = Some(ui.max_rect());
-    let rows = rows_for((sidebar, &layout), others, !others.is_empty(), &state.open, view == "rail-open", state.moving.as_ref());
+    let rows = rows_for((sidebar, &layout, account), others, !others.is_empty(), &state.layouts.unified(), &state.open, view == "rail-open", true, state.moving.as_ref());
     let (unread_rooms, all) = totals;
     let (unread_view, in_space) = (sidebar.unread_view(), sidebar.active_space().is_some());
     ui.spacing_mut().item_spacing.y = 0.;
@@ -449,14 +476,15 @@ fn face(ui: &egui::Ui, avatars: &crate::timeline::Avatars, row: &Row, c: egui::P
     crate::avatar::paint(ui, c, size, rgb(crate::AVATAR), &crate::avatar::lookup(avatars, row.avatar.as_deref()), &initial, size * 0.45, rgb(t.on_accent));
 }
 
-/// The row being dragged (egui drag-and-drop payload): its room id.
-struct Dragged(String);
+/// The row being dragged (egui drag-and-drop payload): its account and room id.
+struct Dragged(u64, String);
 
 /// What the drawer asks for.
 enum Edit {
-    /// Put the row at this index under `parent`, before `before`.
-    Place(usize, Option<String>, Option<String>),
-    Toggle(RoomScope),
+    /// Put the row at this index under the row `parent`, before the row `before` (row indices).
+    Place(usize, Option<usize>, Option<usize>),
+    /// The row at this index: shown or hidden.
+    Toggle(usize),
     Close,
 }
 
@@ -614,12 +642,16 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
 /// «Organizza spazi»: a drawer beside the rail. Rows are dragged (or moved with the arrow keys and buttons) into order and into
 /// each other: inside a space that is `m.space.child` on the server, at the top level a local order. The switch hides a
 /// space from the rail, locally.
-pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, form: &mut crate::newchat::Form, state: &mut State, account: u64, dirs: Option<&AppDirs>, t: &DesignTokens) {
+/// With `others` (the rail's «Lista unica» gate) it lists the spaces of every account in the user's one order, each row marked with
+/// its account; the order and the switch of an account's space are saved under that account.
+pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, form: &mut crate::newchat::Form, state: &mut State, account: u64, others: &[Other], dirs: Option<&AppDirs>, t: &DesignTokens) {
     if slide(ctx, "rail-drawer", state.edit) == 0. {
         return;
     }
-    let mut layout = state.layouts.get(account);
-    let rows = tree(&session.sidebar, &layout, &state.open, true, state.moving.as_ref());
+    let merged = !others.is_empty();
+    let layout = state.layouts.get(account);
+    let rows = rows_for((&session.sidebar, &layout, account), others, merged, &state.layouts.unified(), &state.open, true, false, state.moving.as_ref());
+    let other_of = |row: &Row| row.account.checked_sub(1).and_then(|i| others.get(i));
     let frozen = state.moving.is_some();
     let mut act = None;
     let closed = drawer(ctx, state.panel, "rail-drawer", i18n::t("Organise spaces"), state.edit, t, |ui, rect| {
@@ -652,7 +684,7 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                 let (held, pos, from) = match view.as_str() {
                     "rail-drag" | "rail-line" => (Some(rows.len() - 1), Some(egui::pos2(left + 150., top + if view == "rail-drag" { ROW / 2. } else { ROW })), None),
                     _ => (
-                        egui::DragAndDrop::payload::<Dragged>(ctx).and_then(|d| rows.iter().position(|r| r.id() == d.0)),
+                        egui::DragAndDrop::payload::<Dragged>(ctx).and_then(|d| rows.iter().position(|r| r.key == d.0 && r.id() == d.1)),
                         ctx.pointer_interact_pos(),
                         ctx.input(|i| i.pointer.press_origin()),
                     ),
@@ -665,41 +697,43 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                 });
                 let refused = held.zip(target.as_ref()).and_then(|(at, tg)| refusal(&rows, at, tg.parent.as_deref()));
                 let ink = rgb(if refused.is_some() { t.error } else { t.accent });
+                // The row the space sits under: the one of its own account with that room id.
+                let parent_of = |i: usize| rows[i].parent.as_deref().and_then(|p| rows.iter().position(|r| r.key == rows[i].key && r.id() == p));
                 let siblings = |i: usize| {
                     let (prev, next) = (rows[..i].iter().rposition(|r| r.depth <= rows[i].depth), subtree(&rows, i).end);
                     (prev.filter(|&j| rows[j].depth == rows[i].depth), (next < rows.len() && rows[next].depth == rows[i].depth).then_some(next))
                 };
-                let id = |i: usize| rows[i].id().to_owned();
-                for (i, row) in rows.iter().enumerate() {
+                                for (i, row) in rows.iter().enumerate() {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
                     // LTR maths; `flip` puts each piece on its side of the row.
                     let flip = |p: egui::Pos2| crate::dir::flip_pos(r, p);
                     let right = egui::Rect::from_min_max(egui::pos2(r.right() - 132., r.top()), egui::pos2(r.right() - 20., r.bottom()));
                     let grab = egui::Rect::from_min_max(r.min, egui::pos2(right.left(), r.bottom())).shrink2(Vec2::new(6., 2.));
-                    let resp = ui.interact(crate::dir::flip(r, grab), egui::Id::new(("rail-row", row.id())), if frozen { Sense::hover() } else { Sense::click_and_drag() });
+                    let resp = ui.interact(crate::dir::flip(r, grab), egui::Id::new(("rail-row", row.key, row.id())), if frozen { Sense::hover() } else { Sense::click_and_drag() });
                     if target.as_ref().is_some_and(|tg| tg.mark == Mark::Into(i)) {
                         ui.painter().rect(r.shrink2(Vec2::new(6., 2.)), 10., ink.gamma_multiply(0.18), Stroke::new(2., ink), egui::StrokeKind::Inside);
                     } else if held.is_none() {
                         lit(ui, &resp, crate::dir::flip(r, grab), 10., t);
                     }
                     if resp.drag_started() {
-                        resp.dnd_set_drag_payload(Dragged(row.id().to_owned()));
+                        resp.dnd_set_drag_payload(Dragged(row.key, row.id().to_owned()));
                     }
                     let (prev, next) = siblings(i);
-                    let allowed = !frozen && refusal(&rows, i, row.parent.as_deref()).is_none();
+                    // Under a space the order is the server's: only the shown account's can be written.
+                    let allowed = !frozen && refusal(&rows, i, row.parent.as_deref()).is_none() && (row.account == 0 || row.parent.is_none());
                     if resp.has_focus() && !frozen {
                         // Arrow keys move the row instead of the focus: up/down among its siblings, right into the one above, left out of its parent.
                         ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
                         let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
                         let (inward, outward) = if crate::dir::rtl() { (egui::Key::ArrowLeft, egui::Key::ArrowRight) } else { (egui::Key::ArrowRight, egui::Key::ArrowLeft) };
                         if let Some(b) = prev.filter(|_| key(egui::Key::ArrowUp)) {
-                            act = Some(Edit::Place(i, row.parent.clone(), Some(id(b))));
+                            act = Some(Edit::Place(i, parent_of(i), Some(b)));
                         } else if let Some(n) = next.filter(|_| key(egui::Key::ArrowDown)) {
-                            act = Some(Edit::Place(i, row.parent.clone(), siblings(n).1.map(id)));
+                            act = Some(Edit::Place(i, parent_of(i), siblings(n).1));
                         } else if let Some(b) = prev.filter(|_| key(inward)) {
-                            act = Some(Edit::Place(i, Some(id(b)), None));
-                        } else if let Some(p) = row.parent.as_ref().filter(|_| key(outward)).and_then(|p| rows.iter().position(|r| r.id() == p)) {
-                            act = Some(Edit::Place(i, rows[p].parent.clone(), siblings(p).1.map(id)));
+                            act = Some(Edit::Place(i, Some(b), None));
+                        } else if let Some(p) = parent_of(i).filter(|_| key(outward)) {
+                            act = Some(Edit::Place(i, parent_of(p), siblings(p).1));
                         }
                     }
                     let mut p = ui.painter().clone();
@@ -713,7 +747,11 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                         icons::paint(&p, flip(egui::pos2(x, cy)), icons::Icon::DotsSixVertical, false, crate::metrics::get().icon, rgb(if frozen { t.disabled } else { t.placeholder }));
                     }
                     x += 18. + row.depth as f32 * INDENT;
-                    face(ui, &session.avatars, row, flip(egui::pos2(x + 14., cy)), 28., t);
+                    let face_at = flip(egui::pos2(x + 14., cy));
+                    face(ui, other_of(row).map_or(&session.avatars, |o| o.avatars), row, face_at, 28., t);
+                    if let Some(o) = other_of(row).filter(|_| matrix_desktop::shows_account_mark(row.account)) {
+                        account_mark(ui, face_at, 28., &o.mark, t);
+                    }
                     let name = one_line(ui, &row.name, 15., rgb(if row.hidden { t.placeholder } else { t.text }), grab.right() - x - 44.);
                     p.galley(crate::dir::place(r, egui::pos2(x + 38., cy - name.size().y / 2.), name.size().x), name, rgb(t.text));
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !frozen, i18n::t("Move {name}").replace("{name}", &row.name)));
@@ -724,14 +762,14 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                         ui.spacing_mut().item_spacing.x = 0.;
                         let mut shown = !row.hidden;
                         if crate::settings::toggle(ui, &row.name, &mut shown, t) {
-                            act = Some(Edit::Toggle(row.scope.clone()));
+                            act = Some(Edit::Toggle(i));
                         }
                         ui.add_space(14.);
                         if arrow(ui, t, false, allowed && next.is_some(), &i18n::t("Move {name} down").replace("{name}", &row.name)) && let Some(n) = next {
-                            act = Some(Edit::Place(i, row.parent.clone(), siblings(n).1.map(id)));
+                            act = Some(Edit::Place(i, parent_of(i), siblings(n).1));
                         }
                         if arrow(ui, t, true, allowed && prev.is_some(), &i18n::t("Move {name} up").replace("{name}", &row.name)) && let Some(b) = prev {
-                            act = Some(Edit::Place(i, row.parent.clone(), Some(id(b))));
+                            act = Some(Edit::Place(i, parent_of(i), Some(b)));
                         }
                     });
                 }
@@ -747,7 +785,11 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                 let card = egui::Rect::from_min_size(pos + Vec2::new(14., -20.), Vec2::new(220., 40.));
                 g.rect_filled(card.translate(Vec2::new(0., 3.)), 10., egui::Color32::from_black_alpha(48));
                 g.rect(card, 10., rgb(t.input), Stroke::new(1., rgb(t.border)), egui::StrokeKind::Inside);
-                face(ui, &session.avatars, &rows[at], card.left_center() + Vec2::new(24., 0.), 26., t);
+                let face_at = card.left_center() + Vec2::new(24., 0.);
+                face(ui, other_of(&rows[at]).map_or(&session.avatars, |o| o.avatars), &rows[at], face_at, 26., t);
+                if let Some(o) = other_of(&rows[at]).filter(|_| matrix_desktop::shows_account_mark(rows[at].account)) {
+                    account_mark(ui, face_at, 26., &o.mark, t);
+                }
                 let name = one_line(ui, &rows[at].name, 15., rgb(t.text), 160.);
                 g.galley(egui::pos2(card.left() + 46., card.center().y - name.size().y / 2.), name, rgb(t.text));
                 if let Some(why) = &refused {
@@ -766,7 +808,15 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                 if ctx.input(|i| i.pointer.any_released()) {
                     egui::DragAndDrop::clear_payload(ctx);
                     if let Some(tg) = target {
-                        act = Some(Edit::Place(at, tg.parent, tg.before));
+                        let (parent, before) = match tg.mark {
+                            Mark::Into(over) => (Some(over), None),
+                            Mark::Line(gap, _) => (
+                                tg.parent.as_deref().and_then(|p| rows.iter().position(|r| r.key == rows[at].key && r.id() == p)),
+                                // The row the line sits above, as if the dragged ones were lifted out.
+                                tg.before.as_ref().and_then(|_| (gap..rows.len()).find(|i| !subtree(&rows, at).contains(i))),
+                            ),
+                        };
+                        act = Some(Edit::Place(at, parent, before));
                     }
                 }
             });
@@ -778,37 +828,60 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
             state.edit = false;
             return;
         }
-        Some(Edit::Toggle(scope)) => {
-            layout.toggle_hidden(scope.room_id.as_str());
+        Some(Edit::Toggle(at)) => {
+            let row = &rows[at];
+            let mut own = state.layouts.get(row.key);
+            own.toggle_hidden(row.id());
+            state.layouts.set(row.key, own);
             // A space taken off the rail cannot stay the shown one.
-            if session.sidebar.active_space() == Some(&scope) {
+            if row.account == 0 && session.sidebar.active_space() == Some(&row.scope) {
                 session.sidebar.set_space(None);
             }
         }
         Some(Edit::Place(at, parent, before)) => {
             let row = &rows[at];
-            state.error = refusal(&rows, at, parent.as_deref());
-            let next = rows.get(subtree(&rows, at).end).filter(|r| r.depth == row.depth).map(Row::id);
-            if state.error.is_some() || (parent == row.parent && before.as_deref() == next) {
+            let parent_row = parent.map(|p| &rows[p]);
+            let (parent_id, before_id) = (parent_row.map(Row::id), before.map(|b| rows[b].id()));
+            state.error = refusal(&rows, at, parent_id);
+            let next = (subtree(&rows, at).end < rows.len() && rows[subtree(&rows, at).end].depth == row.depth).then(|| subtree(&rows, at).end);
+            let nests = parent.is_some() || row.parent.is_some();
+            // Under a space only the shown account's spaces can be written; and never under another account's.
+            if state.error.is_some() || (parent_id == row.parent.as_deref() && before == next) || (nests && (row.account != 0 || parent_row.is_some_and(|p| p.key != row.key))) {
                 return;
             }
-            let scope = |id: &Option<String>| rows.iter().find(|r| Some(r.id()) == id.as_deref()).map(|r| r.scope.clone());
-            if parent.is_some() || row.parent.is_some() {
-                session.place_space(row.scope.clone(), scope(&row.parent), scope(&parent), scope(&before));
-                state.moving = Some(Move { id: row.id().to_owned(), parent: parent.clone(), before: before.clone(), sent: Instant::now(), done: None });
+            if nests {
+                let from = rows.iter().find(|r| r.key == row.key && Some(r.id()) == row.parent.as_deref()).map(|r| r.scope.clone());
+                session.place_space(row.scope.clone(), from, parent_row.map(|p| p.scope.clone()), before.map(|b| rows[b].scope.clone()));
+                state.moving = Some(Move { id: row.id().to_owned(), parent: parent_id.map(str::to_owned), before: before_id.map(str::to_owned), sent: Instant::now(), done: None });
             }
             if parent.is_none() {
                 // The top level has no order on the server: it is the user's own, kept here.
-                let current: Vec<String> = layout.arrange(session.sidebar.navigation_entries()).into_iter().filter_map(|(e, _)| Some(e.scope?.room_id.as_str().to_owned())).collect();
-                let spot = |id: &str| current.iter().position(|c| c == id);
-                if let Some(from) = spot(row.id()) {
-                    let to = before.as_deref().and_then(spot).map_or(current.len() - 1, |b| if from < b { b - 1 } else { b });
-                    layout.move_to(&current, row.id(), to);
+                if merged {
+                    // One order over every account: the saved one, the spaces not in it yet last, accounts not running where they are.
+                    let mut current = state.layouts.unified();
+                    for r in rows.iter().filter(|r| r.depth == 0) {
+                        if !current.iter().any(|(k, id)| *k == r.key && id == r.id()) {
+                            current.push((r.key, r.id().to_owned()));
+                        }
+                    }
+                    let spot = |r: &Row| current.iter().position(|(k, id)| *k == r.key && id == r.id());
+                    if let Some(from) = spot(row) {
+                        let to = before.and_then(|b| spot(&rows[b])).map_or(current.len() - 1, |b| if from < b { b - 1 } else { b });
+                        state.layouts.move_unified(&current, &(row.key, row.id().to_owned()), to);
+                    }
+                } else {
+                    let mut own = state.layouts.get(account);
+                    let current: Vec<String> = own.arrange(session.sidebar.navigation_entries()).into_iter().filter_map(|(e, _)| Some(e.scope?.room_id.as_str().to_owned())).collect();
+                    let spot = |id: &str| current.iter().position(|c| c == id);
+                    if let Some(from) = spot(row.id()) {
+                        let to = before_id.and_then(spot).map_or(current.len() - 1, |b| if from < b { b - 1 } else { b });
+                        own.move_to(&current, row.id(), to);
+                    }
+                    state.layouts.set(account, own);
                 }
             }
         }
     }
-    state.layouts.set(account, layout);
     if let Some(dirs) = dirs {
         let _ = state.layouts.save(dirs);
     }
@@ -1057,7 +1130,7 @@ mod tests {
     }
 
     fn others<'a>(sidebars: &'a [(Sidebar, RailLayout)], avatars: &'a crate::avatar::Avatars) -> Vec<Other<'a>> {
-        sidebars.iter().enumerate().map(|(i, (s, layout))| Other { sidebar: s, avatars, layout: layout.clone(), mark: (crate::avatar::lookup(avatars, None), "A".into()), parked: i }).collect()
+        sidebars.iter().enumerate().map(|(i, (s, layout))| Other { sidebar: s, avatars, layout: layout.clone(), mark: (crate::avatar::lookup(avatars, None), "A".into()), parked: i, key: Some(i as u64 + 2) }).collect()
     }
 
     fn arranged(ids: &[&str]) -> RailLayout {
@@ -1069,31 +1142,88 @@ mod tests {
         layout
     }
 
-    /// Three accounts with spaces in common: «Lista unica» and «Mostra le stanze di tutti gli account» both on, the rail lists the shown
-    /// account's spaces, then each other account's by its own layout; a repeated space once, from the first account that has it.
-    /// Any other combination of the switches (touch or desktop alike) leaves the shown account's spaces only.
-    #[test]
-    fn the_rail_of_three_accounts_follows_both_switches_dedups_and_orders_by_account_touch_and_desktop() {
-        let shown = sidebar_of(1, &[("work", 0, Some(&[])), ("shared", 0, Some(&[]))]);
-        let b = sidebar_of(2, &[("b1", 0, Some(&[])), ("shared", 0, Some(&[])), ("b2", 0, Some(&[]))]);
-        let c = sidebar_of(3, &[("c1", 0, Some(&[])), ("b2", 0, Some(&[])), ("c2", 0, Some(&[]))]);
-        let parked = [(b, arranged(&["b2", "shared", "b1"])), (c, RailLayout::default())];
+    fn unified_order(keys: &[(u64, &str)]) -> Vec<(u64, String)> {
+        keys.iter().map(|(k, id)| (*k, format!("!{id}:x"))).collect()
+    }
+
+    /// Rows as (name, account key), from the shown account `shown` (key `1`) and the parked ones, in the user's unified order.
+    fn unified_rows(shown: &Sidebar, parked: &[(Sidebar, RailLayout)], layout: &RailLayout, order: &[(u64, String)], merged: bool, all: bool, dedup: bool) -> Vec<Row> {
         let avatars = Default::default();
+        rows_for((shown, layout, 1), &others(parked, &avatars), merged, order, &HashSet::new(), all, dedup, None)
+    }
+
+    fn keyed(rows: &[Row]) -> Vec<(&str, u64)> {
+        rows.iter().map(|r| (r.name.as_str(), r.key)).collect()
+    }
+
+    /// «Lista unica» + «Mostra le stanze di tutti gli account»: «Organizza spazi» (no dedup) lists the spaces of both accounts, each row
+    /// with the catalog key of its account; with a switch off only the shown account's spaces are left. Two accounts, B parked.
+    #[test]
+    fn the_unified_list_holds_the_spaces_of_both_accounts_each_with_its_own_account() {
+        let shown = sidebar_of(10, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);
+        let parked = [(sidebar_of(20, &[("b1", 0, Some(&[]))]), RailLayout::default())];
         let layout = RailLayout::default();
-        let rows = |merged| rows_for((&shown, &layout), &others(&parked, &avatars), merged, &HashSet::new(), false, None);
-        let names = |merged| rows(merged).iter().map(|r| (r.name.clone(), r.account)).collect::<Vec<_>>();
-        let every = vec![("work".to_owned(), 0), ("shared".to_owned(), 0), ("b2".to_owned(), 1), ("b1".to_owned(), 1), ("c1".to_owned(), 2), ("c2".to_owned(), 2)];
-        for touch in [true, false] {
-            crate::mobile::FORCE_TOUCH.set(touch);
-            for (list, all) in [(false, false), (true, false), (false, true), (true, true)] {
-                let merged = matrix_desktop::rail_unified(list, all, 2);
-                assert_eq!(merged, list && all);
-                let want = if merged { every.clone() } else { vec![("work".to_owned(), 0), ("shared".to_owned(), 0)] };
-                assert_eq!(names(merged), want, "touch={touch} list={list} all={all}");
-            }
-            assert!(!matrix_desktop::rail_unified(true, true, 0), "a single account has nothing to merge");
+        let rows = unified_rows(&shown, &parked, &layout, &[], true, true, false);
+        assert_eq!(keyed(&rows), [("a1", 1), ("a2", 1), ("b1", 2)]);
+        assert_eq!(rows.iter().map(|r| r.account).collect::<Vec<_>>(), [0, 0, 1]);
+        for merged in [false] {
+            assert_eq!(keyed(&unified_rows(&shown, &parked, &layout, &[], merged, true, false)), [("a1", 1), ("a2", 1)]);
         }
-        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// A parked or disconnected account has no store, so no `Other`: its spaces are not listed, nothing fails, and its key in the saved
+    /// order stays out of the rows.
+    #[test]
+    fn an_account_without_a_store_adds_no_rows_and_no_error() {
+        let shown = sidebar_of(10, &[("a1", 0, Some(&[]))]);
+        let order = unified_order(&[(3, "c1"), (1, "a1")]);
+        let rows = unified_rows(&shown, &[], &RailLayout::default(), &order, true, true, false);
+        assert_eq!(keyed(&rows), [("a1", 1)]);
+    }
+
+    /// The user's order is one: A1, B1, A2, B2 whichever account is shown, in the rail and in «Organizza spazi» alike. A new space goes last.
+    #[test]
+    fn the_unified_order_does_not_depend_on_the_account_shown_nor_on_the_view() {
+        let a = || sidebar_of(10, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);
+        let b = || sidebar_of(20, &[("b1", 0, Some(&[])), ("b2", 0, Some(&[]))]);
+        let order = unified_order(&[(1, "a1"), (2, "b1"), (1, "a2"), (2, "b2")]);
+        let want = [("a1", 1), ("b1", 2), ("a2", 1), ("b2", 2)];
+        let layout = RailLayout::default();
+        for dedup in [false, true] {
+            // A shown, B parked.
+            assert_eq!(keyed(&unified_rows(&a(), &[(b(), RailLayout::default())], &layout, &order, true, true, dedup)), want, "A shown, dedup={dedup}");
+            // B shown (key 2), A parked (key 2 + 0: `others` numbers parked accounts from 2, so A is told apart by its sidebar).
+            let avatars = Default::default();
+            let parked = [(a(), RailLayout::default())];
+            let mut list = others(&parked, &avatars);
+            list[0].key = Some(1);
+            let rows = rows_for((&b(), &layout, 2), &list, true, &order, &HashSet::new(), true, dedup, None);
+            assert_eq!(keyed(&rows), want, "B shown, dedup={dedup}");
+        }
+        // A space not in the saved order (a3) comes after the arranged ones and moves none of them.
+        let a3 = sidebar_of(10, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[])), ("a3", 0, Some(&[]))]);
+        let rows = unified_rows(&a3, &[(b(), RailLayout::default())], &layout, &order, true, true, false);
+        assert_eq!(keyed(&rows), [("a1", 1), ("b1", 2), ("a2", 1), ("b2", 2), ("a3", 1)]);
+    }
+
+    /// The same space (same room id) on A and B is two independent rows in «Organizza spazi» (hiding B's leaves A's), and one in the
+    /// rail: the first one that is not hidden, in the user's order.
+    #[test]
+    fn the_same_space_on_two_accounts_is_two_rows_on_screen_and_one_in_the_rail() {
+        let a = sidebar_of(10, &[("shared", 0, Some(&[]))]);
+        let b = || sidebar_of(20, &[("shared", 0, Some(&[]))]);
+        let mut hidden_b = RailLayout::default();
+        hidden_b.toggle_hidden("!shared:x");
+        let order = unified_order(&[(1, "shared"), (2, "shared")]);
+        let layout = RailLayout::default();
+        let screen = unified_rows(&a, &[(b(), hidden_b.clone())], &layout, &order, true, true, false);
+        assert_eq!(screen.iter().map(|r| (r.key, r.hidden)).collect::<Vec<_>>(), [(1, false), (2, true)]);
+        // Rail: A's copy is visible and first.
+        assert_eq!(keyed(&unified_rows(&a, &[(b(), hidden_b.clone())], &layout, &order, true, false, true)), [("shared", 1)]);
+        // A hides its own: the rail falls to B's, which is visible.
+        let mut hidden_a = RailLayout::default();
+        hidden_a.toggle_hidden("!shared:x");
+        assert_eq!(keyed(&unified_rows(&a, &[(b(), RailLayout::default())], &hidden_a, &order, true, false, true)), [("shared", 2)]);
     }
 
     /// A tap on a space of another account hands that account (its index among the parked) and that space to the shell; the shown
@@ -1107,7 +1237,7 @@ mod tests {
         let mut list = others(&parked, &avatars);
         list.reverse();
         let layout = RailLayout::default();
-        let rows = rows_for((&shown, &layout), &list, true, &HashSet::new(), false, None);
+        let rows = rows_for((&shown, &layout, 1), &list, true, &[], &HashSet::new(), false, true, None);
         assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["work", "c1", "b1"]);
         let mut state = State::default();
         for touch in [true, false] {

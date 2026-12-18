@@ -1985,14 +1985,14 @@ impl App {
                 session.send_feedback();
                 (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false);
             }
-            rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, self.dirs.as_ref(), t);
+            // «Lista unica»: the rail and «Organizza spazi» hold the spaces of every account, also while a space is open (the list then narrows, they do not).
+            let every = matrix_desktop::rail_unified(self.prefs.unified_list, self.prefs.unified_all, self.parked.len());
+            let spaces = if every { rail_others(self.dirs.as_ref(), &self.parked, &self.rail.layouts) } else { Vec::new() };
+            rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, &spaces, self.dirs.as_ref(), t);
             let mut under = (both || list_dx != 0.).then(|| mobile::nav_layer(ui, list_dx));
             let ui: &mut egui::Ui = match &mut under { Some(layer) => layer, None => &mut *ui };
             if !single || show_list {
                 if single { mobile::rail_background(ui, chat_background(t), list_dx); }
-                // «Lista unica»: the rail holds the spaces of every account, also while a space is open (the list then narrows, the rail does not).
-                let every = matrix_desktop::rail_unified(self.prefs.unified_list, self.prefs.unified_all, self.parked.len());
-                let spaces = if every { rail_others(self.dirs.as_ref(), &self.parked, &self.rail.layouts) } else { Vec::new() };
                 pick_account = rail_panel(ui, session, &mut self.rail, account, totals, &spaces, &others, (&active_label, &active_id), t);
             }
             // More than one running account and no account or space picked in the rail: the list holds the rooms of all of them.
@@ -3781,7 +3781,7 @@ fn rail_others<'a>(dirs: Option<&AppDirs>, parked: &'a [Parked], layouts: &matri
         let initial = who.trim_start_matches('@').chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned());
         let key = id(&p.root);
         let at = catalog.as_ref().zip(key).and_then(|(c, k)| c.accounts().iter().position(|e| e.id.as_u64() == k));
-        (at, rail::Other { sidebar: &p.session.sidebar, avatars: &p.session.avatars, layout: key.map(|k| layouts.get(k)).unwrap_or_default(), mark: (p.session.own_avatar(), initial), parked })
+        (at, rail::Other { sidebar: &p.session.sidebar, avatars: &p.session.avatars, layout: key.map(|k| layouts.get(k)).unwrap_or_default(), mark: (p.session.own_avatar(), initial), parked, key })
     }).collect();
     // Order of the account list; one not in it yet goes last.
     others.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));

@@ -197,3 +197,80 @@ fn move_to_invalid_indices_change_nothing() {
     assert!(!l.move_to(&[], "a", 0));
     assert_eq!(l, before);
 }
+
+// «Organizza spazi» in the unified view: one order for the spaces of every account (`"unified"` in the file), `hidden` per account.
+// API under test: `RailLayouts::unified() -> Vec<(u64, String)>` and
+// `RailLayouts::move_unified(&mut self, current: &[(u64, String)], key: &(u64, String), to: usize) -> bool`
+// (`current` = the saved list plus new spaces at the end, absent accounts included).
+fn key(account: u64, id: &str) -> (u64, String) {
+    (account, id.to_owned())
+}
+
+fn file(d: &AppDirs) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(d.config.join("rail-layout.json")).unwrap()).unwrap()
+}
+
+fn mixed() -> Vec<(u64, String)> {
+    vec![key(1, "a1"), key(2, "b1"), key(1, "a2"), key(2, "b2")]
+}
+
+#[test]
+fn the_unified_order_survives_a_restart_and_a_bad_value_resets_only_itself() {
+    let d = dirs("unified-restart");
+    let mut layouts = RailLayouts::default();
+    assert!(layouts.move_unified(&mixed(), &key(2, "b2"), 0));
+    layouts.save(&d).unwrap();
+    assert_eq!(RailLayouts::load(&d).unified(), [key(2, "b2"), key(1, "a1"), key(2, "b1"), key(1, "a2")]);
+    let bad = load_raw("unified-bad", br#"{"1":{"order":["a1"],"hidden":[],"unread":false},"unified":"x"}"#);
+    assert!(bad.unified().is_empty());
+    assert_eq!(current(&bad.get(1)), ["a", "b", "c"], "order is read from entries() of account 1: unknown id a1 leaves server order");
+}
+
+#[test]
+fn moving_a_space_of_b_changes_only_b_and_the_projection_matches_each_order() {
+    let d = dirs("unified-b");
+    let mut layouts = RailLayouts::default();
+    layouts.move_unified(&mixed(), &key(1, "a1"), 3);
+    layouts.save(&d).unwrap();
+    let before = file(&d);
+    let mut layouts = RailLayouts::load(&d);
+    let now = layouts.unified();
+    assert!(layouts.move_unified(&now, &key(2, "b2"), 0));
+    layouts.save(&d).unwrap();
+    let after = file(&d);
+    // A moved only relative to B, so its own order is the same; B's order follows the unified list.
+    assert_eq!(after["1"], before["1"]);
+    assert_eq!(after["2"]["order"], serde_json::json!(["b2", "b1"]));
+    // Invariant: the projection of "unified" on each account is its "order".
+    for (acct, want) in [("1", vec!["a2", "a1"]), ("2", vec!["b2", "b1"])] {
+        let proj: Vec<&str> = after["unified"].as_array().unwrap().iter().filter(|k| k[0].to_string() == acct).map(|k| k[1].as_str().unwrap()).collect();
+        assert_eq!(proj, want);
+        assert_eq!(after[acct]["order"], serde_json::json!(want));
+    }
+}
+
+#[test]
+fn hiding_a_space_of_b_leaves_a_and_the_unified_order_byte_identical() {
+    let d = dirs("unified-hide");
+    let mut layouts = RailLayouts::default();
+    layouts.move_unified(&mixed(), &key(1, "a1"), 3);
+    layouts.save(&d).unwrap();
+    let before = file(&d);
+    let mut layouts = RailLayouts::load(&d);
+    let mut b = layouts.get(2);
+    b.toggle_hidden("b1");
+    layouts.set(2, b);
+    layouts.save(&d).unwrap();
+    let after = file(&d);
+    assert_eq!(after["1"], before["1"]);
+    assert_eq!(after["unified"], before["unified"]);
+    assert_eq!(after["2"]["hidden"], serde_json::json!(["b1"]));
+}
+
+#[test]
+fn the_key_of_an_account_that_is_not_running_keeps_its_place_after_a_move() {
+    let mut layouts = RailLayouts::default();
+    let saved = vec![key(1, "a1"), key(3, "c1"), key(2, "b1")];
+    assert!(layouts.move_unified(&saved, &key(1, "a1"), 2));
+    assert_eq!(layouts.unified(), [key(3, "c1"), key(2, "b1"), key(1, "a1")]);
+}

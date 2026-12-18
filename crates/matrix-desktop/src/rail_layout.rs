@@ -87,9 +87,32 @@ impl RailLayout {
 
 /// Layouts of all accounts, keyed by catalog account id.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RailLayouts(BTreeMap<u64, RailLayout>);
+pub struct RailLayouts(BTreeMap<u64, RailLayout>, Vec<(u64, String)>);
 
 impl RailLayouts {
+    /// The order of the top-level spaces of every account together (account, space) in «Lista unica». Each account's own `order` is
+    /// always its projection, so the single-account view and this one never disagree.
+    pub fn unified(&self) -> Vec<(u64, String)> {
+        self.1.clone()
+    }
+
+    /// Moves `key` to position `to` among `current` (the saved list plus the spaces not in it yet, accounts not running included,
+    /// so their keys keep their place) and rewrites the `order` of every account in it. False, nothing changes, when the move is none.
+    pub fn move_unified(&mut self, current: &[(u64, String)], key: &(u64, String), to: usize) -> bool {
+        let Some(from) = current.iter().position(|c| c == key) else { return false };
+        if to >= current.len() || to == from {
+            return false;
+        }
+        let mut list = current.to_vec();
+        let moved = list.remove(from);
+        list.insert(to, moved);
+        for account in list.iter().map(|k| k.0).collect::<HashSet<_>>() {
+            self.0.entry(account).or_default().order = list.iter().filter(|k| k.0 == account).map(|k| k.1.clone()).collect();
+        }
+        self.1 = list;
+        true
+    }
+
     /// Missing or corrupt file: every account in default order. A bad field resets only that
     /// field of that account.
     pub fn load(dirs: &AppDirs) -> Self {
@@ -99,6 +122,16 @@ impl RailLayouts {
         let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&bytes) else {
             return Self::default();
         };
+        let unified = map
+            .get("unified")
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .map(|k| Some((k.get(0)?.as_u64()?, k.get(1)?.as_str()?.to_owned())))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .filter(|list| list.iter().collect::<HashSet<_>>().len() == list.len())
+            .unwrap_or_default();
         Self(
             map.iter()
                 .filter_map(|(key, value)| {
@@ -113,6 +146,7 @@ impl RailLayouts {
                     Some((key.parse().ok()?, layout))
                 })
                 .collect(),
+            unified,
         )
     }
 
@@ -125,6 +159,14 @@ impl RailLayouts {
     }
 
     pub fn set(&mut self, account: u64, layout: RailLayout) {
+        // Keeps the projection of the unified order on this account equal to its `order`.
+        let rank = |id: &String| layout.order.iter().position(|o| o == id).unwrap_or(layout.order.len());
+        let mut mine: Vec<String> = self.1.iter().filter(|k| k.0 == account).map(|k| k.1.clone()).collect();
+        mine.sort_by_key(rank); // stable
+        let mut mine = mine.into_iter();
+        for k in self.1.iter_mut().filter(|k| k.0 == account) {
+            k.1 = mine.next().unwrap_or_default();
+        }
         self.0.insert(account, layout);
     }
 
@@ -134,7 +176,7 @@ impl RailLayouts {
         crate::create_private_dir(&dirs.config)?;
         #[cfg(not(unix))]
         std::fs::create_dir_all(&dirs.config)?;
-        let body: Map<String, Value> = self
+        let mut body: Map<String, Value> = self
             .0
             .iter()
             .map(|(id, l)| {
@@ -146,6 +188,7 @@ impl RailLayouts {
                 )
             })
             .collect();
+        body.insert("unified".to_owned(), json!(self.1));
         let tmp = dirs.config.join(format!("{FILE}.tmp"));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
