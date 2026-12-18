@@ -246,6 +246,18 @@ mod tests {
     fn of(json: serde_json::Value) -> PreviewContent {
         content_of(&matrix_sdk::ruma::serde::Raw::new(&json).unwrap().cast_unchecked())
     }
+    // RED until the HTML limits exist: a refused (empty) HTML must fall back to the plain body, like an event without formatted_body.
+    #[test]
+    fn hostile_html_preview_falls_back_to_the_plain_body() {
+        let of_html = |f: String| of(serde_json::json!({"type": "m.room.message", "content": {"msgtype": "m.text", "body": "✼", "format": "org.matrix.custom.html", "formatted_body": f}}));
+        let tree = (0..7).fold("<table><tr><td>✼</td><td>✼</td></tr></table>".to_owned(), |sub, _| {
+            format!("<table><tr><td><details><summary>✼</summary>{sub}</details></td><td>{sub}</td></tr></table>")
+        });
+        assert!(matches!(of_html(tree), PreviewContent::Text(t) if t == "✼"));
+        let chain = format!("{}✼{}", "<details><summary>✼</summary>".repeat(1000), "</details>".repeat(1000));
+        assert!(matches!(of_html(chain), PreviewContent::Text(t) if t == "✼"));
+    }
+
     #[test]
     fn the_content_comes_from_the_event_type() {
         let msg = |c: serde_json::Value| serde_json::json!({"type": "m.room.message", "content": c});
