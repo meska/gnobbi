@@ -375,6 +375,31 @@ pub(crate) mod tests {
         assert!(super::gif_thumbnail(b"GIF89a nothing").is_none());
     }
 
+    fn png_of(w: u32, h: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255])))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn a_large_picture_gets_a_png_thumbnail_and_a_small_one_none() {
+        let thumb = super::image_thumbnail(&png_of(640, 480)).unwrap();
+        assert_eq!((thumb.width, thumb.height, thumb.content_type.as_ref()), (320u32.into(), 240u32.into(), "image/png"));
+        assert_eq!(thumb.size, u32::try_from(thumb.data.len()).unwrap().into());
+        assert!(super::image_thumbnail(&png_of(32, 24)).is_none(), "already thumbnail-sized");
+        assert!(super::image_thumbnail(b"not a picture").is_none());
+    }
+
+    #[test]
+    fn a_video_thumbnail_is_its_first_frame_and_a_missing_decoder_is_none() {
+        let thumb = super::video_thumbnail_with(b"mp4", |_| Some(png_of(640, 360))).unwrap();
+        assert_eq!((thumb.width, thumb.height, thumb.content_type.as_ref()), (320u32.into(), 180u32.into(), "image/png"));
+        assert!(super::video_thumbnail_with(b"mp4", |_| None).is_none());
+        assert!(super::video_thumbnail_with(b"mp4", |_| Some(b"garbage".to_vec())).is_none());
+    }
+
     use super::{Mention, markdown_content};
     use matrix_sdk::ruma::events::room::message::MessageType;
 
@@ -544,15 +569,10 @@ pub fn fresh_transaction_id() -> TransactionId {
     TransactionId::new(matrix_sdk::ruma::TransactionId::new().as_str())
 }
 
-/// A static PNG of a GIF's first frame (at most 320x240), the thumbnail that goes with the animated original.
+/// PNG of at most 320x240, the thumbnail the SDK attaches (and seals in an encrypted room) next to the original.
 #[cfg(feature = "sdk")]
-fn gif_thumbnail(data: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
+fn png_thumbnail(picture: image::DynamicImage) -> Option<matrix_sdk::attachment::Thumbnail> {
     use image::ImageEncoder as _;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Gif);
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(128 << 20);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?; // the GIF decoder yields the first frame only
     let picture = if picture.width() > 320 || picture.height() > 240 { picture.thumbnail(320, 240) } else { picture }.to_rgba8();
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png).write_image(picture.as_raw(), picture.width(), picture.height(), image::ExtendedColorType::Rgba8).ok()?;
@@ -563,6 +583,38 @@ fn gif_thumbnail(data: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
         width: picture.width().into(),
         height: picture.height().into(),
     })
+}
+
+#[cfg(feature = "sdk")]
+fn decode_limited(data: &[u8], format: Option<image::ImageFormat>) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
+    match format {
+        Some(format) => reader.set_format(format),
+        None => reader = reader.with_guessed_format().ok()?,
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 << 20);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// A static PNG of a GIF's first frame (at most 320x240), the thumbnail that goes with the animated original.
+#[cfg(feature = "sdk")]
+fn gif_thumbnail(data: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
+    png_thumbnail(decode_limited(data, Some(image::ImageFormat::Gif))?) // the GIF decoder yields the first frame only
+}
+
+/// A PNG thumbnail of a picture bigger than 320x240; a smaller one is its own thumbnail, so none.
+#[cfg(feature = "sdk")]
+fn image_thumbnail(data: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
+    let picture = decode_limited(data, None)?;
+    (picture.width() > 320 || picture.height() > 240).then(|| png_thumbnail(picture)).flatten()
+}
+
+/// The first frame of a video as a PNG thumbnail; `frame` is the platform decoder (None where there is none: the video goes without).
+#[cfg(feature = "sdk")]
+fn video_thumbnail_with(data: &[u8], frame: fn(&[u8]) -> Option<Vec<u8>>) -> Option<matrix_sdk::attachment::Thumbnail> {
+    png_thumbnail(decode_limited(&frame(data)?, Some(image::ImageFormat::Png))?)
 }
 
 /// Pixel size read from the header only, without decoding the image.
@@ -793,7 +845,7 @@ async fn prepare_and_queue(
     };
     use matrix_sdk_ui::timeline::AttachmentConfig;
     let transaction: matrix_sdk::ruma::OwnedTransactionId = request.transaction_id.as_str().into();
-    // shortcut: no total-upload progress, add when the timeline shows uploads; only a GIF gets a client thumbnail
+    // shortcut: no total-upload progress, add when the timeline shows uploads; pictures and videos get a client thumbnail
     let mut mime = mime_guess::from_path(&file.filename).first_or_octet_stream();
     let mut data = std::borrow::Cow::Borrowed(file.data.as_slice());
     if file.delivery == Delivery::Compressed
@@ -837,8 +889,19 @@ async fn prepare_and_queue(
             AttachmentInfo::File(BaseFileInfo { size })
         });
     }
-    if mime == mime_guess::mime::IMAGE_GIF {
-        config.thumbnail = gif_thumbnail(&data);
+    // Decoding is blocking (AVFoundation, resize); a failure or panic only means no thumbnail, never a failed send.
+    let kind = mime.type_().as_str().to_owned();
+    let is_gif = mime == mime_guess::mime::IMAGE_GIF;
+    if matches!(kind.as_str(), "image" | "video") {
+        let bytes = data.clone().into_owned();
+        config.thumbnail = tokio::task::spawn_blocking(move || match kind.as_str() {
+            _ if is_gif => gif_thumbnail(&bytes),
+            "image" => image_thumbnail(&bytes),
+            _ => video_thumbnail_with(&bytes, crate::video_frame::first_frame),
+        })
+        .await
+        .ok()
+        .flatten();
     }
     if !request.body.trim().is_empty() {
         // The caption is the composer text: markdown and mentions like a text message.

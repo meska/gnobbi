@@ -285,6 +285,31 @@ fn app_sends_image_file_and_voice_note_plain_and_encrypted() {
             let video = wait_message(&events, alice.as_str(), "m.video").await["content"].clone();
             assert_eq!(video["info"]["size"], clip.len(), "declared size of the video: {video}");
             assert_eq!(video.get("file").is_some(), encrypted);
+            // A video the platform cannot decode (no first frame on the CT) still goes out, with no thumbnail fields at all.
+            assert!(video["info"].get("thumbnail_url").is_none() && video["info"].get("thumbnail_file").is_none(), "{video}");
+            // A picture bigger than 320x240 carries a PNG thumbnail: sealed (thumbnail_file) in an encrypted room, thumbnail_url in the clear.
+            let mut big = Vec::new();
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(640, 480, image::Rgba([30, 200, 30, 255])))
+                .write_to(&mut std::io::Cursor::new(&mut big), image::ImageFormat::Png)
+                .unwrap();
+            send(&a, &room_a, "con miniatura", "grande.png", &big, None).await;
+            let start = Instant::now();
+            let info = loop {
+                let found = events.events().await.unwrap().iter().find_map(|e| {
+                    let v: serde_json::Value = serde_json::from_str(e.raw().json().get()).ok()?;
+                    (v["content"]["body"] == "con miniatura").then(|| v["content"]["info"].clone())
+                });
+                if let Some(info) = found {
+                    break info;
+                }
+                assert!(start.elapsed() < Duration::from_secs(90), "timeout: the big picture");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            };
+            assert_eq!(info.get("thumbnail_file").is_some(), encrypted, "{info}");
+            assert_eq!(info.get("thumbnail_url").is_some(), !encrypted, "{info}");
+            assert_eq!(info["thumbnail_info"]["mimetype"], "image/png", "{info}");
+            assert_eq!((&info["thumbnail_info"]["w"], &info["thumbnail_info"]["h"]), (&320.into(), &240.into()), "{info}");
+            assert!(info["thumbnail_info"]["size"].as_u64().unwrap_or(0) > 0, "{info}");
             println!("[send] encrypted={encrypted}: B received image+caption, file and voice note");
         }
         service_a.stop().await;
