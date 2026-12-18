@@ -39,12 +39,17 @@ impl State {
     }
 
     /// The engine's answer over what is held. A refresh reads only the newest window, so it never shortens the list: the held items older
-    /// than the window stay, the ones inside it follow the answer (new in front, redacted out). A failed refresh with nothing read changes
-    /// `more` only. Items are told apart by event id, so a later «more» that rereads held pages adds no duplicate.
+    /// than the window stay, the ones inside it follow the answer (new in front, redacted out). A refresh with nothing read changes
+    /// `more` only; a complete one (`None`) replaces the list. Items are told apart by event id, so a later «more» that rereads held pages adds no duplicate.
     pub fn refresh(&mut self, state: SharedState) {
-        if state.items.is_empty() && state.more == MoreHits::Failed {
-            self.more = MoreHits::Failed;
+        // Nothing read (failed, loading, a first pass that found none): keep the list, take the state.
+        if state.items.is_empty() && state.more != MoreHits::None {
+            self.more = state.more;
             return;
+        }
+        // Read to the room's start: the answer is the whole list, so nothing held may outlive it (a redacted item leaves).
+        if state.more == MoreHits::None {
+            return self.set(state);
         }
         // Held items after the last one the answer also holds; with no overlap, the ones older than the answer's oldest.
         let overlap = self.items.iter().rposition(|h| state.items.iter().any(|n| n.event_id == h.event_id));

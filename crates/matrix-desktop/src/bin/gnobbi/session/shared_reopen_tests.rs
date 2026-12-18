@@ -176,3 +176,52 @@ fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: it came back from the cache");
     });
 }
+
+fn st_ts(ids: &[(&str, u64)], more: MoreHits) -> SharedState {
+    SharedState { items: ids.iter().map(|(id, ts)| SharedItem { ts: *ts, ..item(id, SharedKind::Image) }).collect(), more }
+}
+fn more_of(s: &Session) -> MoreHits { s.shared.as_ref().unwrap().more }
+fn reopened(room: &str, held: SharedState) -> Session {
+    let mut s = session(room);
+    s.open_shared(SharedTab::Media);
+    feed(&mut s, room, held);
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    s
+}
+
+#[test]
+fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
+    let room = PLAIN;
+    let mut s = reopened(room, st_ts(&[("$c", 30), ("$b", 20), ("$a", 10)], MoreHits::Available));
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+    s.more_shared();
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Loading });
+    assert_eq!((ids(&s), more_of(&s)), (vec!["$c".into(), "$b".into(), "$a".into()], MoreHits::Loading));
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    assert_eq!(ids(&s), ["$c", "$b", "$a"], "the cache survived");
+}
+
+#[test]
+fn an_empty_first_pass_does_not_empty_a_list_found_by_a_later_pass() {
+    let room = PLAIN;
+    let mut s = reopened(room, st_ts(&[("$b", 20), ("$a", 10)], MoreHits::Available));
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Available });
+    assert_eq!((ids(&s), more_of(&s)), (vec!["$b".into(), "$a".into()], MoreHits::Available));
+}
+
+#[test]
+fn a_complete_answer_replaces_the_list_so_a_redacted_item_leaves() {
+    let room = PLAIN;
+    let mut s = reopened(room, st_ts(&[("$c", 30), ("$b", 20), ("$gone", 10)], MoreHits::None));
+    feed(&mut s, room, st_ts(&[("$c", 30), ("$b", 20)], MoreHits::None));
+    assert_eq!(ids(&s), ["$c", "$b"]);
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    assert_eq!(ids(&s), ["$c", "$b"], "not back from the cache");
+    let mut s = reopened(room, st_ts(&[("$gone2", 20), ("$gone1", 10)], MoreHits::None));
+    feed(&mut s, room, st_ts(&[("$new", 40)], MoreHits::None));
+    assert_eq!(ids(&s), ["$new"]);
+}
