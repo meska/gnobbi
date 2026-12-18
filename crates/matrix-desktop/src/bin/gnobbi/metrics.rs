@@ -1,6 +1,7 @@
 //! The size scale in use (buttons, icons, spacing, fonts) and its application to egui. The levels live in the library
 //! (`Density::metrics`, `TextSize::zoom`); every control reads `get()` instead of carrying its own numbers.
 use eframe::egui;
+use egui_taffy::{taffy, tui, TuiBuilderLogic};
 use matrix_desktop::{Density, Metrics, Preferences};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -140,6 +141,47 @@ pub fn emoji_cell(ui: &mut egui::Ui, size: egui::Vec2, glyph: f32, name: &str, e
     resp
 }
 
+/// The adaptive row: items sit on one line while they fit and wrap onto the next when they do not; the elastic item takes the space left on its line.
+/// Built on egui_taffy (flexbox, wrap), no layout code of our own. `id` must be unique in the parent; `gap` is the space between items, in both directions.
+/// ```ignore
+/// metrics::adaptive_row(ui, "name-row", gap, |row| {
+///     row.fixed(|ui| { ui.label("Name"); });
+///     row.elastic(160., |ui| { ui.add_sized([ui.available_width(), h], egui::TextEdit::singleline(&mut text)); });
+///     row.fixed(|ui| { ui.button("Save"); });
+/// });
+/// ```
+#[allow(dead_code)] // first user: the dialogs that adopt it
+pub struct Row<'a> {
+    tui: &'a mut egui_taffy::Tui,
+}
+
+#[allow(dead_code)]
+impl Row<'_> {
+    /// An item that keeps its own width; it wraps onto the next line when it does not fit.
+    pub fn fixed(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        let style = taffy::Style { flex_grow: 0., flex_shrink: 0., ..Default::default() };
+        self.tui.style(style).ui(add);
+    }
+
+    /// The item that grows to the space left on its line, never below `min_width` (it wraps instead). Fill the width with `ui.available_width()`.
+    pub fn elastic(&mut self, min_width: f32, add: impl FnOnce(&mut egui::Ui)) {
+        let style = taffy::Style { flex_grow: 1., flex_basis: taffy::style_helpers::length(min_width), ..Default::default() };
+        self.tui.style(style).ui(add);
+    }
+}
+
+#[allow(dead_code)] // first user: the dialogs that adopt it
+pub fn adaptive_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, gap: f32, add: impl FnOnce(&mut Row)) {
+    let style = taffy::Style {
+        flex_wrap: taffy::FlexWrap::Wrap,
+        gap: taffy::style_helpers::length(gap),
+        align_items: taffy::AlignItems::START,
+        size: taffy::Size { width: taffy::style_helpers::percent(1.), height: taffy::style_helpers::auto() },
+        ..Default::default()
+    };
+    tui(ui, ui.scope_id().with(id)).reserve_available_width().style(style).show(|tui| add(&mut Row { tui }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +299,66 @@ mod tests {
         // no text: no button, a click there leaves the (empty) text alone and changes nothing
         let (_, changed) = run(&mut text, vec![click(true)]);
         assert!(!changed && text.is_empty());
+    }
+    /// The rects of the items of a row [fixed 200, elastic min 200, fixed 120, gap 8] in a `width` wide parent, after a few frames, plus the row's width.
+    fn row_rects(width: f32) -> (Vec<egui::Rect>, f32) {
+        let ctx = egui::Context::default();
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
+        let (mut rects, mut total) = (vec![], 0.);
+        for _ in 0..4 {
+            rects.clear();
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                total = ui.available_width();
+                let rects = std::cell::RefCell::new(&mut rects);
+                // a 20 high box of `w` (None: the whole width the item was given), recorded
+                let put = |ui: &mut egui::Ui, w: Option<f32>| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(w.unwrap_or(ui.available_width()), 20.), egui::Sense::hover());
+                    rects.borrow_mut().push(rect);
+                };
+                adaptive_row(ui, "row", 8., |row| {
+                    row.fixed(|ui| put(ui, Some(200.)));
+                    row.elastic(200., |ui| put(ui, None));
+                    row.fixed(|ui| put(ui, Some(120.)));
+                });
+            });
+            out.textures_delta.clear();
+        }
+        (rects, total)
+    }
+
+    #[test]
+    fn adaptive_row_stays_on_one_line_and_the_elastic_item_takes_the_rest() {
+        for width in [1280., 700.] {
+            let (r, total) = row_rects(width);
+            assert_eq!(r.len(), 3);
+            assert!(r[0].top() == r[1].top() && r[1].top() == r[2].top(), "{width}: one line {r:?}");
+            assert!((r[1].left() - r[0].right() - 8.).abs() < 0.5 && (r[2].left() - r[1].right() - 8.).abs() < 0.5, "{width}: gap {r:?}");
+            assert!((r[1].width() - (total - 200. - 120. - 16.)).abs() < 0.5, "{width}: elastic fills {r:?}");
+            assert!((r[2].right() - r[0].left() - total).abs() < 0.5, "{width}: spans the row {r:?}");
+        }
+    }
+
+    #[test]
+    fn adaptive_row_wraps_when_there_is_no_room() {
+        let (r, total) = row_rects(436.);
+        assert!(r[0].top() == r[1].top() && r[2].top() > r[1].bottom(), "436: last item on the next line {r:?}");
+        assert!((r[1].width() - (total - 200. - 8.)).abs() < 0.5 && r[2].left() == r[0].left(), "436: elastic fills line one {r:?}");
+        let (r, total) = row_rects(300.);
+        assert!(r[1].top() > r[0].bottom() && r[2].top() > r[1].bottom(), "300: one item per line {r:?}");
+        assert!((r[1].width() - total).abs() < 0.5, "300: elastic takes the whole line {r:?}");
+    }
+
+    #[test]
+    fn adaptive_row_never_overlaps() {
+        for width in [200., 250., 300., 330., 400., 436., 500., 536., 600., 1280.] {
+            let (r, _) = row_rects(width);
+            for (i, a) in r.iter().enumerate() {
+                for b in &r[i + 1..] {
+                    assert!(!a.shrink(0.1).intersects(b.shrink(0.1)), "{width}: {a:?} overlaps {b:?}");
+                }
+                assert!(a.left() >= -0.1 && a.right() <= width + 0.1, "{width}: {a:?} outside the row");
+            }
+        }
     }
 }
