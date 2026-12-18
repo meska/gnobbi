@@ -2472,7 +2472,7 @@ impl Session {
                     *join = crate::join::JoinState::Idle;
                 }
                 if !knock {
-                    self.start_join(target.clone(), None);
+                    self.start_join(target.clone(), Vec::new(), false);
                 }
                 return Some(true);
             }
@@ -2727,7 +2727,7 @@ impl Session {
 
     /// A public directory hit has no `via` of its own; its room ID and alias identify candidates.
     pub fn join_public(&mut self, room: &matrix_engine::operations::DirectoryRoom) {
-        self.start_join(room.room_id.clone(), Some(room.join_via(&[])));
+        self.start_join(room.room_id.clone(), room.join_via(&[]), true);
     }
 
     pub fn open_explore(&mut self) {
@@ -2751,7 +2751,7 @@ impl Session {
         let target = target.trim().to_owned();
         match self.knock_rooms.get(&target) {
             Some(true) => self.start_knock(target, Vec::new(), reason),
-            Some(false) => self.start_join(target, None),
+            Some(false) => self.start_join(target, Vec::new(), false),
             None => {
                 if self.joins.entry(target.clone()).or_default().start() {
                     self.op_queue.push(OperationCommand::PreviewRoom { target, via: Vec::new() });
@@ -2781,17 +2781,17 @@ impl Session {
             Some(room) => self.pending_select = Some(room.scope.clone()),
             None => {
                 self.follow_join = Some(id.to_owned());
-                self.start_join(id.to_owned(), None);
+                let known: matrix_desktop::room_chain::Known = self.sidebar.rooms().iter().map(|r| (r.scope.room_id.as_str(), &r.info)).collect();
+                let via = matrix_desktop::room_chain::join_via(&known, id);
+                self.start_join(id.to_owned(), via, false);
             }
         }
     }
 
     /// Nothing is sent while a join of the same target is running.
-    fn start_join(&mut self, target: String, directory_via: Option<Vec<String>>) {
+    fn start_join(&mut self, target: String, via: Vec<String>, from_directory: bool) {
         self.new_failed = false;
         if self.joins.entry(target.clone()).or_default().start() {
-            let from_directory = directory_via.is_some();
-            let via = directory_via.unwrap_or_default();
             self.op_queue.push(OperationCommand::JoinRoom { target, via, from_directory });
         }
     }
@@ -5096,6 +5096,14 @@ mod leave_tests {
         s.open_chain_room("!old:t.invalid");
         assert!(s.follow_pending_open() && s.pending_select.is_none() && s.opened);
         assert_eq!(s.sidebar.selected().map(|r| r.name.as_str()), Some("Old"));
+    }
+
+    #[test]
+    fn the_new_room_of_another_server_is_joined_with_the_servers_the_chain_knows() {
+        let mut s = session();
+        put(&mut s, "!old:a.org", "Old", RoomInfo { tombstoned: true, successor: Some("!new".into()), successor_via: vec!["b.org".into()], ..Default::default() });
+        s.open_chain_room("!new");
+        assert!(matches!(s.op_queue.last(), Some(OperationCommand::JoinRoom { via, from_directory: false, .. }) if via == &["b.org", "a.org"]));
     }
 
     #[test]

@@ -204,6 +204,8 @@ pub struct RoomInfo {
     pub successor: Option<String>,
     /// Room this one replaces (SDK `predecessor_room`, from `m.room.create`).
     pub predecessor: Option<String>,
+    /// Server of whoever sent the tombstone: it knows the room that replaces this one (a v12 room ID names no server).
+    pub successor_via: Vec<String>,
 }
 impl RoomInfo {
     /// An invitation or a request: a row the user is not inside of.

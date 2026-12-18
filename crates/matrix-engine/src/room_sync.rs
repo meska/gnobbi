@@ -1863,6 +1863,18 @@ impl RoomSync {
             .into_iter()
             .filter(|room| matches!(room.state(), RoomState::Joined | RoomState::Invited | RoomState::Knocked))
         {
+            let successor_via = match room.is_tombstoned() {
+                true => room
+                    .get_state_event_static::<matrix_sdk::ruma::events::room::tombstone::RoomTombstoneEventContent>()
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|e| e.deserialize().ok())
+                    .map(|e| e.sender().server_name().to_string())
+                    .into_iter()
+                    .collect(),
+                false => Vec::new(),
+            };
             // A joined room the SDK has only seen as a room_id (not yet synced) is a bare placeholder (not yet known as a
             // space, no children): it is published with the next batch instead of flashing an empty space. Not keyed on
             // `create_content()`: it stays `None` for a create the SDK cannot read (e.g. `m.federate: "no"`).
@@ -1965,6 +1977,7 @@ impl RoomSync {
                         tombstoned: room.is_tombstoned(),
                         successor: room.successor_room().map(|s| s.room_id.to_string()),
                         predecessor: room.predecessor_room().map(|p| p.room_id.to_string()),
+                        successor_via,
                     },
                 },
             );
