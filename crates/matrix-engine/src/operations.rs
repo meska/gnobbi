@@ -95,9 +95,10 @@ pub struct MessageHit {
     pub thread_root: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MoreHits {
     None,
+    #[default]
     Available,
     Loading,
     Failed,
@@ -150,10 +151,21 @@ pub struct SharedItem {
 }
 
 /// What a tab shows: the items found so far, newest first, and whether older ones can be asked for.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct SharedState {
     pub items: Vec<SharedItem>,
     pub more: MoreHits,
+    /// Token of the next older page: a reopened tab asks for history from here, not from the newest page.
+    pub next: Option<String>,
+}
+
+/// What the sync told about a room that matters to its shared-media lists: new items, redacted event ids, and whether the room's
+/// timeline had a gap (then nothing held for the room can be trusted).
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct SharedLive {
+    pub added: Vec<(SharedTab, SharedItem)>,
+    pub redacted: Vec<String>,
+    pub stale: bool,
 }
 
 /// Avatar of a new space: the image bytes and their MIME type, already read by the caller.
@@ -307,9 +319,11 @@ pub enum OperationCommand {
     },
     /// Opens the shared media of one room on a tab (a tab change restarts it); `None` closes it. Answered with
     /// `OperationResult::SharedMedia` as it progresses.
+    /// `resume`: the list the session already holds and live: the tab then goes on from its `next` token without a new pass.
     SharedMedia {
         scope: RoomScope,
         tab: Option<SharedTab>,
+        resume: Option<SharedState>,
     },
     /// One more pass over the room's older history for the open tab.
     MoreSharedMedia,
@@ -622,6 +636,11 @@ pub enum OperationResult {
         scope: RoomScope,
         tab: SharedTab,
         state: SharedState,
+    },
+    /// The sync's news for a room whose shared-media lists were opened.
+    SharedMediaLive {
+        scope: RoomScope,
+        live: SharedLive,
     },
     MessageSearch {
         scope: RoomScope,

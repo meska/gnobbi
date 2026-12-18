@@ -302,7 +302,7 @@ mod tests {
         let mut st = State::new(scope(), SharedTab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("a.pdf".into(), Some(1 << 20));
-        st.set(SharedState { items: vec![file], more: MoreHits::None });
+        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });
         let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
         let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 700.), Some(label), |ui| {
             let o = show(ui, &mut st, &pictures, running.clone(), &Default::default(), 3, &matrix_desktop::LIGHT);
@@ -331,7 +331,7 @@ mod tests {
         let mut st = State::new(scope(), SharedTab::Media);
         let mut clip = picture("$clip", SharedKind::Video);
         clip.duration_ms = Some(65_000);
-        st.set(SharedState { items: vec![picture("$a", SharedKind::Image), clip, picture("$b", SharedKind::Image)], more: MoreHits::None });
+        st.set(SharedState { items: vec![picture("$a", SharedKind::Image), clip, picture("$b", SharedKind::Image)], more: MoreHits::None, next: None });
         let opened: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.picture).collect();
         assert_eq!(opened.iter().map(|(id, video, _)| (id.as_str(), *video)).collect::<std::collections::BTreeSet<_>>(), [("$a", false), ("$clip", true), ("$b", false)].into());
         // Three pictures on screen: their thumbnails are the first to be asked for.
@@ -340,7 +340,7 @@ mod tests {
         let mut st = State::new(scope(), SharedTab::Links);
         let mut link = picture("$l", SharedKind::Link);
         (link.name, link.url) = ("guarda https://example.org/x".into(), Some("https://example.org/x".into()));
-        st.set(SharedState { items: vec![link], more: MoreHits::None });
+        st.set(SharedState { items: vec![link], more: MoreHits::None, next: None });
         let urls: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.link).collect();
         assert!(!urls.is_empty() && urls.iter().all(|u| u.as_str() == "https://example.org/x"));
     }
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_cell_whose_media_is_gone_leaves_the_grid_and_the_others_keep_their_order() {
         let mut st = State::new(scope(), SharedTab::Media);
-        st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None });
+        st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None, next: None });
         let drawn = |st: &mut State| {
             crate::media_cards::probe::press(egui::vec2(360., 700.), None, |ui| { show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
             st.visible.iter().map(|e| e.as_str().to_owned()).collect::<Vec<_>>()
@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn the_viewer_steps_through_pictures_and_videos_in_grid_order_and_skips_the_rest() {
         let mut st = State::new(scope(), SharedTab::Media);
-        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$doc", SharedKind::File), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image)], more: MoreHits::None });
+        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$doc", SharedKind::File), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image)], more: MoreHits::None, next: None });
         let items = st.viewer_items();
         assert_eq!(items.iter().map(|i| (i.id.as_str(), i.video)).collect::<Vec<_>>(), [("$new", false), ("$clip", true), ("$old", false)]);
         assert_eq!(items[0].name, i18n::t("image"));
@@ -385,7 +385,7 @@ mod tests {
         let mut st = State::new(scope(), SharedTab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("relazione.pdf".into(), Some(1 << 20));
-        st.set(SharedState { items: vec![file], more: MoreHits::None });
+        st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });
         let (pictures, mut out) = (crate::timeline::Pictures::default(), Out::default());
         let tapped = crate::media_cards::probe::tap_export(egui::vec2(360., 700.), |ui| {
             let o = show(ui, &mut st, &pictures, None, &Default::default(), 3, &matrix_desktop::LIGHT);

@@ -16,7 +16,7 @@ fn item(id: &str, kind: SharedKind) -> SharedItem {
 }
 
 fn state(ids: &[&str], kind: SharedKind, more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().map(|i| item(i, kind)).collect(), more }
+    SharedState { items: ids.iter().map(|i| item(i, kind)).collect(), more, next: None }
 }
 
 fn session(room: &str) -> Session {
@@ -109,7 +109,7 @@ fn another_room_never_shows_the_cache_of_this_one() {
 fn numbered(prefix: &str, n: usize) -> Vec<String> { (0..n).map(|i| format!("{prefix}{i:03}")).collect() }
 
 fn state_of(ids: &[String], more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().enumerate().map(|(i, id)| SharedItem { ts: 1000 - i as u64, ..item(id, SharedKind::Image) }).collect(), more }
+    SharedState { items: ids.iter().enumerate().map(|(i, id)| SharedItem { ts: 1000 - i as u64, ..item(id, SharedKind::Image) }).collect(), more, next: None }
 }
 
 fn feed(s: &mut Session, room: &str, st: SharedState) {
@@ -123,7 +123,7 @@ fn a_failed_refresh_after_reopening_keeps_the_list_and_the_cache() {
         read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$b", "$a"]);
         s.close_shared(scope(room));
         s.open_shared(SharedTab::Media);
-        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
         assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the list was emptied");
         assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: no Retry");
         s.close_shared(scope(room));
@@ -170,7 +170,7 @@ fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
         s.messages = Some(DemoHistory::seeded(scope(room), row));
         s.open_shared(SharedTab::Media);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: the redacted media is shown until the engine answers");
-        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed }); // offline
+        feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None }); // offline
         s.close_shared(scope(room));
         s.open_shared(SharedTab::Media);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: it came back from the cache");
@@ -178,7 +178,7 @@ fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
 }
 
 fn st_ts(ids: &[(&str, u64)], more: MoreHits) -> SharedState {
-    SharedState { items: ids.iter().map(|(id, ts)| SharedItem { ts: *ts, ..item(id, SharedKind::Image) }).collect(), more }
+    SharedState { items: ids.iter().map(|(id, ts)| SharedItem { ts: *ts, ..item(id, SharedKind::Image) }).collect(), more, next: None }
 }
 fn more_of(s: &Session) -> MoreHits { s.shared.as_ref().unwrap().more }
 fn reopened(room: &str, held: SharedState) -> Session {
@@ -194,11 +194,11 @@ fn reopened(room: &str, held: SharedState) -> Session {
 fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
     let room = PLAIN;
     let mut s = reopened(room, st_ts(&[("$c", 30), ("$b", 20), ("$a", 10)], MoreHits::Available));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
     s.more_shared();
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Loading });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Loading, next: None });
     assert_eq!((ids(&s), more_of(&s)), (vec!["$c".into(), "$b".into(), "$a".into()], MoreHits::Loading));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
     s.close_shared(scope(room));
     s.open_shared(SharedTab::Media);
     assert_eq!(ids(&s), ["$c", "$b", "$a"], "the cache survived");
@@ -208,7 +208,7 @@ fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
 fn an_empty_first_pass_does_not_empty_a_list_found_by_a_later_pass() {
     let room = PLAIN;
     let mut s = reopened(room, st_ts(&[("$b", 20), ("$a", 10)], MoreHits::Available));
-    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Available });
+    feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Available, next: None });
     assert_eq!((ids(&s), more_of(&s)), (vec!["$b".into(), "$a".into()], MoreHits::Available));
 }
 
@@ -224,4 +224,105 @@ fn a_complete_answer_replaces_the_list_so_a_redacted_item_leaves() {
     let mut s = reopened(room, st_ts(&[("$gone2", 20), ("$gone1", 10)], MoreHits::None));
     feed(&mut s, room, st_ts(&[("$new", 40)], MoreHits::None));
     assert_eq!(ids(&s), ["$new"]);
+}
+
+// The sync keeps the held lists: news reach them with no list query of the engine.
+use matrix_engine::operations::SharedLive;
+
+fn token(mut st: SharedState) -> SharedState { st.next = Some("t_older".into()); st }
+
+/// Commands that make the engine read history: a pass from the newest page, or one more pass.
+fn list_queries(s: &Session) -> usize {
+    s.op_queue.iter().filter(|c| matches!(c, OperationCommand::SharedMedia { tab: Some(_), resume: None, .. } | OperationCommand::MoreSharedMedia)).count()
+}
+
+fn news(s: &mut Session, room: &str, live: SharedLive) { assert!(s.handle_result(OperationResult::SharedMediaLive { scope: scope(room), live })); }
+
+fn added(id: &str, ts: u64) -> SharedLive {
+    SharedLive { added: vec![(SharedTab::Media, SharedItem { ts, ..item(id, SharedKind::Image) })], ..Default::default() }
+}
+
+fn gone(id: &str) -> SharedLive { SharedLive { redacted: vec![id.into()], ..Default::default() } }
+
+fn held_list(room: &str) -> Session {
+    let mut s = session(room);
+    s.open_shared(SharedTab::Media);
+    feed(&mut s, room, token(st_ts(&[("$c", 30), ("$b", 20), ("$a", 10)], MoreHits::Available)));
+    s
+}
+
+#[test]
+fn reopening_after_news_from_the_sync_asks_the_engine_for_no_list() {
+    each_room(|room| {
+        let mut s = held_list(room);
+        s.close_shared(scope(room));
+        news(&mut s, room, added("$new", 40));
+        news(&mut s, room, gone("$b"));
+        s.op_queue.clear();
+        s.open_shared(SharedTab::Media);
+        assert_eq!(ids(&s), ["$new", "$c", "$a"], "{room}");
+        assert_eq!(list_queries(&s), 0, "{room}: the list was read again");
+        assert!(matches!(&s.op_queue[..], [OperationCommand::SharedMedia { resume: Some(held), .. }] if held.next.as_deref() == Some("t_older")), "{room}: older history must go on from the saved token");
+        assert_eq!(more_of(&s), MoreHits::Available);
+    });
+}
+
+#[test]
+fn news_reach_the_open_panel_and_a_redaction_far_back_leaves_it() {
+    let room = PLAIN;
+    let mut s = session(room);
+    let deep = numbered("$e", 90);
+    s.open_shared(SharedTab::Media);
+    feed(&mut s, room, token(state_of(&deep, MoreHits::Available)));
+    news(&mut s, room, SharedLive { redacted: vec!["$e085".into()], ..added("$new", 5000) });
+    assert_eq!(ids(&s).len(), 90);
+    assert_eq!((ids(&s)[0].as_str(), ids(&s).contains(&"$e085".to_owned())), ("$new", false));
+    // Another tab's items and another room's news change nothing.
+    news(&mut s, room, SharedLive { added: vec![(SharedTab::Files, item("$doc", SharedKind::File))], ..Default::default() });
+    news(&mut s, ENCRYPTED, added("$other", 6000));
+    assert_eq!(ids(&s).len(), 90);
+    assert_eq!(list_queries(&s), 1, "only the first pass");
+    s.close_shared(scope(room));
+    s.open_shared(SharedTab::Media);
+    assert_eq!((ids(&s)[0].as_str(), ids(&s).len()), ("$new", 90));
+}
+
+#[test]
+fn a_gap_in_the_sync_makes_the_next_opening_read_again_and_shows_nothing_held() {
+    each_room(|room| {
+        let mut s = held_list(room);
+        s.close_shared(scope(room));
+        news(&mut s, room, SharedLive { stale: true, ..Default::default() });
+        s.op_queue.clear();
+        s.open_shared(SharedTab::Media);
+        assert!(ids(&s).is_empty(), "{room}: a list from before the gap is shown");
+        assert_eq!(list_queries(&s), 1, "{room}: no new read after the gap");
+        // With the panel open the gap clears the list and reads again.
+        let mut s = held_list(room);
+        s.op_queue.clear();
+        news(&mut s, room, SharedLive { stale: true, ..Default::default() });
+        assert!(ids(&s).is_empty());
+        assert_eq!(list_queries(&s), 1);
+    });
+}
+
+#[test]
+fn a_list_that_was_never_read_to_a_token_is_read_again_on_reopening() {
+    let room = PLAIN;
+    let mut s = reopened(room, st_ts(&[("$b", 20), ("$a", 10)], MoreHits::Available)); // no `next`: nothing to resume from
+    s.op_queue.retain(|c| matches!(c, OperationCommand::SharedMedia { .. }));
+    assert_eq!(list_queries(&s), 2, "first opening and the reopening both read");
+    assert_eq!(ids(&s), ["$b", "$a"], "still shown at once");
+}
+
+#[test]
+fn a_new_engine_trusts_no_held_list() {
+    let room = PLAIN;
+    let mut s = held_list(room);
+    s.close_shared(scope(room));
+    s.forget_shared_lists();
+    s.op_queue.clear();
+    s.open_shared(SharedTab::Media);
+    assert!(ids(&s).is_empty());
+    assert_eq!(list_queries(&s), 1, "the list was not read again");
 }

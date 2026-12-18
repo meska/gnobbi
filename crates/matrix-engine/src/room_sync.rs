@@ -453,6 +453,9 @@ impl RoomListWorker {
                         // Shared media of the open room: one instance, replaced when the room or the tab changes.
                         let mut shared: Option<(RoomScope, crate::operations::SharedTab, crate::shared_media::SharedMedia)> = None;
                         let mut shared_rx: Option<tokio::sync::watch::Receiver<crate::operations::SharedState>> = None;
+                        // Rooms whose shared-media lists the session holds: the sync's news for them is passed on (items, redactions, gaps).
+                        let mut shared_watched = std::collections::HashSet::<matrix_sdk::ruma::OwnedRoomId>::new();
+                        let mut room_updates = operation_client.subscribe_to_all_room_updates();
                         // Message search of all rooms (room list): one instance for the account's life.
                         let mut everywhere = crate::message_search::MessageSearch::everywhere(operation_client.clone());
                         let mut everywhere_rx = everywhere.subscribe();
@@ -541,6 +544,25 @@ impl RoomListWorker {
                                             operation_results.send(OperationResult::SharedMedia { scope: scope.clone(), tab: *tab, state }),
                                         )
                                         .await;
+                                        clean &= matches!(sent, Some(Ok(())) | None);
+                                    }
+                                    continue;
+                                }
+                                update = room_updates.recv() => {
+                                    let updates = match update {
+                                        Ok(u) => Some(u),
+                                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                            room_updates = operation_client.subscribe_to_all_room_updates();
+                                            None
+                                        }
+                                    };
+                                    for (id, live) in crate::shared_media::live_updates(&operation_client, updates.as_ref(), &shared_watched).await {
+                                        if let Some((_, _, m)) = shared.as_ref().filter(|(s, ..)| s.room_id.as_str() == id.as_str()) {
+                                            m.apply_live(&live);
+                                        }
+                                        let scope = RoomScope { account_id: account, room_id: RoomId::new(id.as_str()) };
+                                        let sent = until_stopped(&operation_stop, operation_results.send(OperationResult::SharedMediaLive { scope, live })).await;
                                         clean &= matches!(sent, Some(Ok(())) | None);
                                     }
                                     continue;
@@ -642,12 +664,19 @@ impl RoomListWorker {
                                     }
                                     continue;
                                 }
-                                OperationCommand::SharedMedia { scope, tab } => {
+                                OperationCommand::SharedMedia { scope, tab, resume } => {
                                     // A scope of another account or an unparsable room closes it, as does no tab.
                                     shared = tab
                                         .filter(|_| scope.account_id == account)
                                         .zip(matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok())
-                                        .map(|(tab, id)| (scope.clone(), tab, crate::shared_media::SharedMedia::open(operation_client.clone(), id, tab)));
+                                        .map(|(tab, id)| {
+                                            shared_watched.insert(id.clone());
+                                            let m = match resume {
+                                                Some(held) => crate::shared_media::SharedMedia::resume(operation_client.clone(), id, tab, held),
+                                                None => crate::shared_media::SharedMedia::open(operation_client.clone(), id, tab),
+                                            };
+                                            (scope.clone(), tab, m)
+                                        });
                                     shared_rx = shared.as_ref().map(|(_, _, m)| m.subscribe());
                                     continue;
                                 }

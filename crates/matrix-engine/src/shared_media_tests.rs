@@ -121,3 +121,30 @@ fn link_text_is_cut_on_a_char_boundary() {
     assert!(body.starts_with(&item.name));
     assert_eq!(item.url.as_deref(), Some("https://example.org/x"));
 }
+
+#[test]
+fn the_sync_news_of_a_room_are_items_redactions_and_gaps() {
+    let events = [
+        msg("$img", json!({"msgtype":"m.image","body":"a.png"})),
+        msg("$link", json!({"msgtype":"m.text","body":"https://example.org/x"})),
+        msg("$text", json!({"msgtype":"m.text","body":"niente"})),
+        json!({"type":"m.room.redaction","event_id":"$r1","redacts":"$old","content":{}}),
+        json!({"type":"m.room.redaction","event_id":"$r2","content":{"redacts":"$older"}}),
+    ];
+    let live = live_of(false, &events);
+    assert_eq!(live.added.iter().map(|(t, i)| (*t, i.event_id.as_str())).collect::<Vec<_>>(), [(SharedTab::Media, "$img"), (SharedTab::Links, "$link")]);
+    assert_eq!(live.redacted, ["$old", "$older"]);
+    assert!(!live.stale);
+    assert!(live_of(true, &[]).stale, "a limited timeline");
+    assert!(live_of(false, &[json!({"type":"m.room.encrypted","event_id":"$u","content":{}})]).stale, "an event not decrypted may be a media");
+}
+
+#[test]
+fn live_items_go_in_by_time_without_duplicates_and_redacted_ones_leave() {
+    let item = |id: &str, ts| SharedItem { ts, ..classify(SharedTab::Media, &msg(id, json!({"msgtype":"m.image","body":"a"}))).unwrap() };
+    let mut items = vec![item("$c", 30), item("$b", 20), item("$a", 10)];
+    let live = SharedLive { added: vec![(SharedTab::Media, item("$new", 40)), (SharedTab::Media, item("$b", 20)), (SharedTab::Files, item("$doc", 50))], redacted: vec!["$a".into()], stale: false };
+    assert!(apply_live(&mut items, SharedTab::Media, &live));
+    assert_eq!(names(&items), ["$new", "$c", "$b"]);
+    assert!(!apply_live(&mut items, SharedTab::Media, &live), "the same news twice changes nothing");
+}

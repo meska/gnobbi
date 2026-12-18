@@ -2,7 +2,7 @@
 //! An unencrypted room lets the server drop what is not a message with a URL (`contains_url`); an encrypted room has the URL
 //! inside the ciphertext, so its decrypted pages are filtered here. The Links tab always reads the body. One pass reads at most
 //! `PASS_PAGES` pages and then stops until the next ask, so nothing loops until the room ends.
-use crate::operations::{MoreHits, SharedItem, SharedKind, SharedState, SharedTab};
+use crate::operations::{MoreHits, SharedItem, SharedKind, SharedLive, SharedState, SharedTab};
 use matrix_sdk::{Client, ruma::{OwnedRoomId, api::client::filter::{RoomEventFilter, UrlFilter}}};
 use serde_json::Value;
 use std::{
@@ -124,16 +124,80 @@ pub struct SharedMedia {
 }
 
 fn state(p: &Paging, more: MoreHits) -> SharedState {
-    SharedState { items: p.items.clone(), more: if p.done { MoreHits::None } else { more } }
+    SharedState { items: p.items.clone(), more: if p.done { MoreHits::None } else { more }, next: p.next.clone() }
+}
+
+const TABS: [SharedTab; 3] = [SharedTab::Media, SharedTab::Files, SharedTab::Links];
+
+/// What the sync's `events` of one room mean for its lists. An event that could not be decrypted may be a media: the lists go stale.
+pub fn live_of(limited: bool, events: &[Value]) -> SharedLive {
+    let mut live = SharedLive { stale: limited, ..Default::default() };
+    for e in events {
+        match e["type"].as_str() {
+            Some("m.room.redaction") => live.redacted.extend(e["redacts"].as_str().or(e["content"]["redacts"].as_str()).map(str::to_owned)),
+            Some("m.room.encrypted") => live.stale = true,
+            _ => live.added.extend(TABS.into_iter().filter_map(|t| classify(t, e).map(|i| (t, i)))),
+        }
+    }
+    live
+}
+
+/// `live` over the held list of `tab`: redacted items leave, new ones go in by time (the newest in front). True when the list changed.
+pub fn apply_live(items: &mut Vec<SharedItem>, tab: SharedTab, live: &SharedLive) -> bool {
+    let before = items.len();
+    items.retain(|i| !live.redacted.contains(&i.event_id));
+    let mut changed = items.len() != before;
+    for (_, new) in live.added.iter().filter(|(t, _)| *t == tab) {
+        if items.iter().any(|i| i.event_id == new.event_id) {
+            continue;
+        }
+        items.insert(items.iter().position(|i| i.ts <= new.ts).unwrap_or(items.len()), new.clone());
+        changed = true;
+    }
+    changed
+}
+
+/// The news of one sync for the rooms in `watched`; a lagging receiver (`updates` = None) or a left room makes them all stale.
+pub async fn live_updates(client: &Client, updates: Option<&matrix_sdk::sync::RoomUpdates>, watched: &std::collections::HashSet<OwnedRoomId>) -> Vec<(OwnedRoomId, SharedLive)> {
+    let Some(updates) = updates else { return watched.iter().map(|r| (r.clone(), SharedLive { stale: true, ..Default::default() })).collect() };
+    let mut found: Vec<_> = updates.left.keys().filter(|r| watched.contains(*r)).map(|r| (r.clone(), SharedLive { stale: true, ..Default::default() })).collect();
+    for (id, update) in updates.joined.iter().filter(|(id, _)| watched.contains(*id)) {
+        let events: Vec<Value> = update.timeline.events.iter().filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
+        let mut live = live_of(update.timeline.limited, &events);
+        if live.added.is_empty() && live.redacted.is_empty() && !live.stale {
+            continue;
+        }
+        if let Some(room) = client.get_room(id) {
+            let mut items: Vec<_> = live.added.iter().map(|(_, i)| i.clone()).collect();
+            name_senders(&room, &mut items).await;
+            for ((_, slot), named) in live.added.iter_mut().zip(items) {
+                *slot = named;
+            }
+        }
+        found.push((id.clone(), live));
+    }
+    found
 }
 
 impl SharedMedia {
     /// Starts reading at once: the first pass runs in the background.
     pub fn open(client: Client, room_id: OwnedRoomId, tab: SharedTab) -> Self {
-        let tx = Arc::new(watch::channel(SharedState { items: Vec::new(), more: MoreHits::Loading }).0);
+        let tx = Arc::new(watch::channel(SharedState { items: Vec::new(), more: MoreHits::Loading, next: None }).0);
         let mut this = Self { client, room_id, tab, paging: Arc::default(), tx, task: None };
         this.more();
         this
+    }
+
+    /// A tab the session holds a live list of: goes on from its `next` token, reads nothing until asked.
+    pub fn resume(client: Client, room_id: OwnedRoomId, tab: SharedTab, held: SharedState) -> Self {
+        let paging = Paging { items: held.items.clone(), next: held.next.clone(), done: held.more == MoreHits::None };
+        let tx = Arc::new(watch::channel(held).0);
+        Self { client, room_id, tab, paging: Arc::new(Mutex::new(paging)), tx, task: None }
+    }
+
+    /// The sync's news for this room, so that the next pass answers a list that has them.
+    pub fn apply_live(&self, live: &SharedLive) {
+        apply_live(&mut self.paging.lock().unwrap().items, self.tab, live);
     }
 
     pub fn subscribe(&self) -> watch::Receiver<SharedState> {

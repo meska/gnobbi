@@ -179,3 +179,144 @@ fn shared_media_scenarios() {
     });
     assert!(failed.is_empty(), "failed scenarios: {failed:?}");
 }
+
+async fn link(room: &matrix_engine::sdk::Room, body: String) -> matrix_engine::sdk::ruma::OwnedEventId {
+    for _ in 0..5 {
+        if let Ok(r) = room.send(RoomMessageEventContent::text_plain(body.clone())).await {
+            return r.response.event_id;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    panic!("link send failed");
+}
+
+/// The sync's news for `room_id` (what the engine passes to the session), until both the new link and the redaction were seen.
+async fn live_until(rx: &mut tokio::sync::broadcast::Receiver<matrix_engine::sdk::sync::RoomUpdates>, client: &Client, room_id: &OwnedRoomId, added: &str, redacted: &str) -> matrix_engine::operations::SharedLive {
+    let watched = std::collections::HashSet::from([room_id.clone()]);
+    let mut all = matrix_engine::operations::SharedLive::default();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let updates = rx.recv().await.expect("room updates");
+            for (id, live) in matrix_engine::shared_media::live_updates(client, Some(&updates), &watched).await {
+                assert_eq!(&id, room_id);
+                all.added.extend(live.added);
+                all.redacted.extend(live.redacted);
+                all.stale |= live.stale;
+            }
+            if all.added.iter().any(|(_, i)| i.name.contains(added)) && all.redacted.iter().any(|r| r == redacted) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the sync never told the new link and the redaction");
+    all
+}
+
+/// A link tab read once, the panel closed, news from the sync applied to the held list, the tab resumed: no new read of the history,
+/// older pages go on from the saved token, the redacted old link never shows. `mark=reopen` splits the server's request log.
+#[test]
+#[ignore = "requires the timeline_probe script"]
+fn shared_media_live_scenarios() {
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("FIXTURE_AUTH_CONFIG").unwrap()).unwrap()).unwrap();
+    let store = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("stores/alice-shared-live");
+    std::fs::create_dir_all(&store).unwrap();
+    let mut failed = Vec::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let ca = Certificate::from_pem(&std::fs::read(config["ca"].as_str().unwrap()).unwrap()).unwrap();
+        let url = config["url"].as_str().unwrap().to_owned();
+        let a = Client::builder()
+            .homeserver_url(&url)
+            .add_root_certificates(vec![ca.clone()])
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable)
+            .sqlite_store(&store, Some(PASS))
+            .build()
+            .await
+            .unwrap();
+        a.matrix_auth().login_username(config["alice_mxid"].as_str().unwrap(), config["alice_password"].as_str().unwrap()).send().await.unwrap();
+        let mut ids = Vec::new();
+        for encrypted in [false, true] {
+            let mut creation = CreationContent::new();
+            creation.federate = false;
+            let mut req = assign!(CreateRoomRequest::new(), {
+                preset: Some(RoomPreset::PrivateChat),
+                creation_content: Some(Raw::new(&creation).unwrap()),
+            });
+            if encrypted {
+                req.initial_state = vec![InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any()];
+            }
+            ids.push(a.create_room(req).await.unwrap().room_id().to_owned());
+        }
+        let sa = SyncService::builder(a.clone()).build().await.unwrap();
+        sa.start().await;
+        let mark = |name: &'static str| {
+            let (client, url) = (reqwest_client(&ca), url.clone());
+            async move { let _ = client.get(format!("{url}_matrix/client/versions?mark={name}")).send().await; }
+        };
+        for (encrypted, id) in [false, true].into_iter().zip(ids) {
+            let kind = if encrypted { "e2ee" } else { "plain" };
+            let room = until("room", 40, async || a.get_room(&id)).await;
+            // Oldest first: 5 old links, 60 texts, an album and 32 links: the newest page of 50 holds 32 links, the older ones wait behind the token.
+            let mut old = Vec::new();
+            for i in 0..5 {
+                old.push(link(&room, format!("vecchio {i} https://example.org/old{i}")).await);
+            }
+            for i in 0..60 {
+                text(&room, format!("solo testo {i}")).await;
+            }
+            for i in 0..32 {
+                link(&room, format!("recente {i} https://example.org/new{i}")).await;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            mark("read").await;
+            let mut shared = SharedMedia::open(a.clone(), id.clone(), SharedTab::Links);
+            let mut rx = shared.subscribe();
+            let held = tokio::time::timeout(Duration::from_secs(60), async {
+                loop {
+                    let s = rx.borrow_and_update().clone();
+                    if s.more != MoreHits::Loading { return s; }
+                    rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("first pass");
+            report(&mut failed, &format!("{kind}.first-pass-leaves-a-token"), held.more == MoreHits::Available && held.next.is_some() && held.items.len() >= 30, format!("n={} next={}", held.items.len(), held.next.is_some()));
+            drop(shared); // the panel is closed
+            // News while it is closed: a new link and the redaction of an old one, far behind the first page.
+            let mut updates = a.subscribe_to_all_room_updates();
+            let fresh = link(&room, "arrivato https://example.org/fresh".into()).await;
+            room.redact(&old[2], None, None).await.expect("redact");
+            let live = live_until(&mut updates, &a, &id, "arrivato", old[2].as_str()).await;
+            let mut items = held.items.clone();
+            matrix_engine::shared_media::apply_live(&mut items, SharedTab::Links, &live);
+            report(&mut failed, &format!("{kind}.sync-news-reach-the-held-list"), items.first().is_some_and(|i| i.event_id == fresh.as_str()) && items.len() == held.items.len() + 1 && !live.stale, format!("n={}", items.len()));
+            // Reopened: resumed from the held list, nothing is read until older history is asked for.
+            mark("reopen").await;
+            let mut shared = SharedMedia::resume(a.clone(), id.clone(), SharedTab::Links, matrix_engine::operations::SharedState { items: items.clone(), ..held.clone() });
+            let mut rx = shared.subscribe();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            report(&mut failed, &format!("{kind}.reopen-shows-the-held-list-at-once"), rx.borrow().items == items && rx.borrow().more == MoreHits::Available, String::new());
+            mark("more").await;
+            shared.more();
+            let after = tokio::time::timeout(Duration::from_secs(60), async {
+                loop {
+                    let s = rx.borrow_and_update().clone();
+                    if s.more != MoreHits::Loading && s.items.len() > items.len() { return s; }
+                    rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("the older pass");
+            let names: Vec<_> = after.items.iter().map(|i| i.name.as_str()).collect();
+            let unique = after.items.iter().map(|i| &i.event_id).collect::<std::collections::HashSet<_>>().len() == after.items.len();
+            report(&mut failed, &format!("{kind}.older-pass-goes-on-from-the-token"), after.items.len() == items.len() + 4 && unique && !names.iter().any(|n| n.contains("vecchio 2")) && names.iter().any(|n| n.contains("vecchio 4")) && names[0].contains("arrivato"), format!("n={}", after.items.len()));
+        }
+        let _ = sa.stop().await;
+    });
+    assert!(failed.is_empty(), "failed scenarios: {failed:?}");
+}
+
+fn reqwest_client(ca: &Certificate) -> matrix_engine::sdk::reqwest::Client {
+    matrix_engine::sdk::reqwest::Client::builder().add_root_certificate(ca.clone()).build().unwrap()
+}

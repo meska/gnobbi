@@ -368,6 +368,7 @@ impl LiveOperations {
             | OperationResult::PinSet { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }
+            | OperationResult::SharedMediaLive { .. }
             | OperationResult::MessageSearch { .. }
             | OperationResult::AllMessageSearch { .. }
             | OperationResult::UserSearch { .. } => false,
