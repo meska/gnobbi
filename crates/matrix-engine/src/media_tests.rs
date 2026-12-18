@@ -219,6 +219,70 @@ fn a_video_poster_is_the_server_thumbnail_then_the_first_frame_and_never_the_mp4
     });
 }
 
+const RED_MP4: &[u8] = include_bytes!("../tests/fixtures/red.mp4");
+const FADE_MP4: &[u8] = include_bytes!("../tests/fixtures/fade.mp4");
+
+/// The registry must outlive the tag, or the tag reads as cancelled.
+fn poster_tag() -> (crate::ViewRequests, crate::RequestTag) {
+    let mut requests = crate::ViewRequests::new();
+    let tag = requests.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new("!poster:test") }).unwrap();
+    (requests, tag)
+}
+
+// The choice itself is `video_poster` (shared by every platform); the real decoder `first_frame` is what each platform supplies.
+#[test]
+fn the_real_decoder_gives_a_lit_first_frame_of_an_mp4_on_every_platform() {
+    runtime().block_on(async {
+        let (_requests, tag) = poster_tag();
+        for (name, clip) in [("red", RED_MP4), ("fade", FADE_MP4)] {
+            let got = crate::media_sdk::video_poster(None, Some(clip.to_vec()), crate::video_frame::first_frame, &tag).await
+                .unwrap_or_else(|e| panic!("{name}.mp4: no server thumbnail, so the first frame must be decoded, got {e:?}"));
+            assert_eq!((got.preview.width, got.preview.height), (64, 48), "{name}");
+            let px = &got.preview.rgba[(24 * 64 + 32) * 4..][..4];
+            assert!(px[0] > 200 && px[1] < 60 && px[2] < 60, "{name}: lit red frame, got {px:?}");
+        }
+    });
+}
+
+#[test]
+fn a_decoder_that_fails_panics_or_hands_back_the_mp4_leaves_the_tile_without_an_error_surface() {
+    runtime().block_on(async {
+        let (_requests, tag) = poster_tag();
+        let mp4 = RED_MP4.to_vec();
+        fn boom(_: &[u8]) -> Option<Vec<u8>> { panic!("decoder blew up") }
+        fn echo(file: &[u8]) -> Option<Vec<u8>> { Some(file.to_vec()) }
+        fn junk(_: &[u8]) -> Option<Vec<u8>> { Some(b"not a png".to_vec()) }
+        for (name, frame) in [("panic", boom as fn(&[u8]) -> Option<Vec<u8>>), ("returns the mp4", echo), ("returns junk", junk)] {
+            let got = crate::media_sdk::video_poster(None, Some(mp4.clone()), frame, &tag).await;
+            assert!(got.is_err(), "{name}: the MP4 or junk is never a picture, the tile stays");
+        }
+        // The server thumbnail still wins when the decoder is broken.
+        let server = crate::media::DownloadedPng { variant: crate::media::MediaVariant::Thumbnail, bytes: vec![7], preview: crate::media_sdk::decode_png(MEDIA_PNG.to_vec(), "image/png", &tag).await.unwrap() };
+        assert_eq!(crate::media_sdk::video_poster(Some(server), Some(mp4), boom, &tag).await.unwrap().bytes, vec![7]);
+    });
+}
+
+#[test]
+fn an_undecodable_input_gives_none_without_panicking_or_leaving_files() {
+    let list = || { let mut v: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().map(|e| e.unwrap().file_name()).collect(); v.sort(); v };
+    let before = list();
+    for junk in [&b""[..], b"not a video at all", &RED_MP4[..40], b"\0\0\0\x18ftypmp42"] {
+        assert!(crate::video_frame::first_frame(junk).is_none());
+    }
+    let _ = crate::video_frame::first_frame(RED_MP4);
+    assert_eq!(before.iter().filter(|n| n.to_string_lossy().contains("poster")).count(), list().iter().filter(|n| n.to_string_lossy().contains("poster")).count());
+}
+
+// No media in the clear on disk (memory or encrypted cache only): the decoder source must not touch the filesystem.
+#[test]
+fn the_first_frame_decoder_never_writes_the_video_to_disk() {
+    let src = include_str!("video_frame.rs");
+    let production = src.split("#[cfg(all(test").next().unwrap();
+    for banned in ["temp_dir", "File::create", "fs::write", "tempfile", "OpenOptions", "NSURL::fileURLWithPath", "create_new"] {
+        assert!(!production.contains(banned), "video_frame.rs must decode from memory, found `{banned}`");
+    }
+}
+
 #[test]
 fn media_preview_rejects_unsupported_types_before_decode() {
     runtime().block_on(async {
