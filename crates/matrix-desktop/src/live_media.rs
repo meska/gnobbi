@@ -46,6 +46,11 @@ pub struct LiveMedia {
     audio: Option<EventId>,
     audio_command: Option<MediaCommand>,
     audio_done: Option<(EventId, Result<OpenedAudio, MediaError>)>,
+    /// The in-app video player's bytes (memory only): its own lane, one video at a time.
+    bytes_views: ViewRequests,
+    bytes: Option<EventId>,
+    bytes_command: Option<MediaCommand>,
+    bytes_done: Option<(EventId, Result<std::sync::Arc<[u8]>, MediaError>)>,
     /// The auto download and the download button: one fetch into the engine's memory at a time, on its own lane.
     fetch_views: ViewRequests,
     fetching: Option<(EventId, bool)>,
@@ -76,6 +81,8 @@ impl LiveMedia {
         self.cancel_original();
         self.cancel_save();
         self.cancel_audio();
+        self.bytes_views.cancel();
+        (self.bytes, self.bytes_command, self.bytes_done) = (None, None, None);
         self.stop_fetch(false);
     }
     /// Fetch the original of `event` into memory (`max_bytes` at most). One at a time: a fetch the user asked for replaces
@@ -143,6 +150,22 @@ impl LiveMedia {
         self.audio = Some(event.clone());
         self.audio_done = None;
         self.audio_command = Some(MediaCommand::OpenAudio { tag, event });
+    }
+    /// Ask for the bytes of the video `event` for the in-app player; false while another video's bytes are on their way.
+    pub fn request_video_bytes(&mut self, scope: RoomScope, event: EventId) -> bool {
+        if self.bytes.is_some() {
+            return false;
+        }
+        let Ok(tag) = self.bytes_views.start(scope) else {
+            return false;
+        };
+        self.bytes = Some(event.clone());
+        self.bytes_command = Some(MediaCommand::VideoBytes { tag, event });
+        true
+    }
+    /// The bytes of a video asked with `request_video_bytes` (or the error), once.
+    pub fn take_video_bytes(&mut self) -> Option<(EventId, Result<std::sync::Arc<[u8]>, MediaError>)> {
+        self.bytes_done.take()
     }
     /// Stop a read that is still running: its answer, if it comes, is dropped.
     pub fn cancel_audio(&mut self) {
@@ -338,6 +361,17 @@ impl LiveMedia {
                 Err(matrix_engine::TrySendError::Closed(_)) => self.stop_fetch(true),
             }
         }
+        if let Some(command) = self.bytes_command.take() {
+            match sender.try_send(command) {
+                Ok(()) => (),
+                Err(
+                    matrix_engine::TrySendError::Full(c) | matrix_engine::TrySendError::Busy(c),
+                ) => self.bytes_command = Some(c),
+                Err(matrix_engine::TrySendError::Closed(_)) => {
+                    self.bytes_done = self.bytes.take().map(|e| (e, Err(MediaError::Failed)));
+                }
+            }
+        }
         if let Some(command) = self.audio_command.take() {
             match sender.try_send(command) {
                 Ok(()) => (),
@@ -410,6 +444,14 @@ impl LiveMedia {
                     self.transfer = Some((event, received, total));
                 }
                 return ours;
+            }
+            MediaEvent::VideoBytes { tag, event, result } => {
+                if self.bytes.as_ref() != Some(&event) || !self.bytes_views.accepts(&tag) {
+                    return false;
+                }
+                self.bytes = None;
+                self.bytes_done = Some((event, result));
+                return true;
             }
             MediaEvent::AudioOpened { tag, event, result } => {
                 if self.audio.as_ref() != Some(&event) || !self.audio_views.accepts(&tag) {
@@ -691,6 +733,22 @@ mod tests {
             result: Err(MediaError::Cancelled),
         }));
         assert!(media.take_audio().is_none());
+    }
+
+    #[test]
+    fn the_bytes_of_a_video_come_once_and_one_video_at_a_time() {
+        let mut media = LiveMedia::default();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let (a, b) = (EventId::new("$a:fixture.invalid"), EventId::new("$b:fixture.invalid"));
+        assert!(media.request_video_bytes(scope.clone(), a.clone()));
+        assert!(!media.request_video_bytes(scope.clone(), b.clone()), "one at a time");
+        let Some(MediaCommand::VideoBytes { tag, .. }) = media.bytes_command.take() else { panic!("asks the engine for the bytes") };
+        // Another event's answer, or one of a cancelled lane, is not ours.
+        assert!(!media.apply(MediaEvent::VideoBytes { tag: tag.clone(), event: b.clone(), result: Ok(vec![1u8].into()) }));
+        assert!(media.apply(MediaEvent::VideoBytes { tag, event: a.clone(), result: Ok(vec![1u8, 2].into()) }));
+        assert!(media.take_video_bytes().is_some_and(|(e, r)| e == a && r.is_ok_and(|bytes| bytes.len() == 2)));
+        assert!(media.take_video_bytes().is_none());
+        assert!(media.request_video_bytes(scope, b), "the lane is free again");
     }
 
     #[test]

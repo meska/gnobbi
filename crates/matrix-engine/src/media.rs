@@ -19,6 +19,11 @@ pub enum MediaCommand {
         tag: crate::RequestTag,
         event: EventId,
     },
+    /// The original video as bytes in memory (the auto cache first, else fetched), for the in-app player: never a file.
+    VideoBytes {
+        tag: crate::RequestTag,
+        event: EventId,
+    },
     /// Download an `m.audio` event through the SDK and decode it once for the in-app player:
     /// the answer carries both the samples and the waveform of those same samples.
     OpenAudio {
@@ -60,6 +65,12 @@ pub enum MediaEvent {
         tag: crate::RequestTag,
         event: EventId,
         result: Result<VideoFile, MediaError>,
+    },
+    /// The answer of a `VideoBytes`.
+    VideoBytes {
+        tag: crate::RequestTag,
+        event: EventId,
+        result: Result<std::sync::Arc<[u8]>, MediaError>,
     },
     /// The decoded audio of an `m.audio` event, ready to play and to draw as a waveform.
     AudioOpened {

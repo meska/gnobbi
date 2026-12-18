@@ -283,6 +283,26 @@ pub async fn download_video(
     }
 }
 
+/// The original of an exact scoped `m.video` in memory only: what the app already fetched by itself, else received now
+/// (capped while received). Over `max_bytes` is `TooLarge`.
+pub async fn video_bytes(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    tag: &RequestTag,
+    event: &EventId,
+    max_bytes: usize,
+) -> Result<std::sync::Arc<[u8]>, MediaError> {
+    let (source, size, ..) = attachment(client, account, tag, event, false).await?;
+    if size.is_some_and(|size| size > max_bytes as u64) {
+        return Err(MediaError::TooLarge);
+    }
+    let bytes = match crate::media::auto_get(tag.scope(), event) {
+        Some(bytes) => bytes,
+        None => fetch_bytes(client, source, max_bytes, tag, |_| ()).await?,
+    };
+    if bytes.is_empty() { Err(MediaError::Failed) } else { Ok(bytes.into()) }
+}
+
 /// Download the original of an exact scoped `m.audio` event through the SDK (auth and E2EE
 /// decryption included) and decode it once: the answer carries both the samples the player
 /// uses and the waveform of those same samples. Over `max_bytes` (declared or received) is

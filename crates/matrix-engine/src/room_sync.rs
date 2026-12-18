@@ -352,6 +352,25 @@ impl RoomListWorker {
                                     };
                                     MediaEvent::VideoDownloaded { tag, event, result }
                                 }
+                                MediaCommand::VideoBytes { tag, event } => {
+                                    if tag.is_cancelled()
+                                        || media_stop.load(std::sync::atomic::Ordering::Acquire)
+                                    {
+                                        continue;
+                                    }
+                                    let read = crate::video_file::video_bytes(
+                                        &media_client,
+                                        account,
+                                        &tag,
+                                        &event,
+                                        crate::video_file::MAX_VIDEO_BYTES,
+                                    );
+                                    let Some(result) = until_stopped(&media_stop, read).await
+                                    else {
+                                        continue;
+                                    };
+                                    MediaEvent::VideoBytes { tag, event, result }
+                                }
                                 MediaCommand::OpenAudio { tag, event } => {
                                     if tag.is_cancelled()
                                         || media_stop.load(std::sync::atomic::Ordering::Acquire)
