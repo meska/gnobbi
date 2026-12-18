@@ -51,16 +51,17 @@ const GRID_SLACK: f32 = 100.;
 /// Zoom 1.0, 1.2, 1.5 and the smallest and largest the preferences allow (`SCALE_RANGE`): the window is `size / zoom` points.
 #[test]
 fn the_right_click_menu_opens_under_or_over_the_bubble_and_across_at_the_pointer() {
-    let mut seen = 0;
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
     let mut bad = Vec::new();
     for zoom in [1., 1.2, 1.5, 0.8, 3.2] {
-        for native in [egui::vec2(1280., 800.), egui::vec2(900., 500.)] {
+        // 3840x2160 is 1200x675 pt at zoom 3.2: the narrower windows have no timeline there.
+        for native in [egui::vec2(1280., 800.), egui::vec2(900., 500.), egui::vec2(3840., 2160.)] {
             let size = native / zoom;
             for fy in [0.12, 0.3, 0.5, 0.7, 0.9] {
                 for fx in [0.2, 0.4, 0.6, 0.8, 0.95] {
                     let at = egui::pos2(size.x * fx, size.y * fy);
                     let Some((bubble, card)) = open(size, at, zoom) else { continue };
-                    seen += 1;
+                    *seen.entry(zoom.to_string()).or_default() += 1;
                     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
                     let across = card.x_range().expand(24.).contains(at.x);
                     // Room under or over the bubble for the card: the card does not touch the bubble and is within 24 pt of its edge.
@@ -73,6 +74,10 @@ fn the_right_click_menu_opens_under_or_over_the_bubble_and_across_at_the_pointer
             }
         }
     }
-    assert!(seen >= 40, "only {seen} clicks hit a bubble");
-    assert!(bad.is_empty(), "{} of {seen} menus open away from the bubble or the pointer:\n{}", bad.len(), bad.join("\n"));
+    let total: usize = seen.values().sum();
+    assert!(total >= 40, "only {total} clicks hit a bubble");
+    for zoom in [1., 1.2, 1.5, 0.8, 3.2] {
+        assert!(seen.get(&zoom.to_string()).copied().unwrap_or(0) > 0, "no click opened a menu at zoom {zoom}: {seen:?}");
+    }
+    assert!(bad.is_empty(), "{} of {total} menus open away from the bubble or the pointer:\n{}", bad.len(), bad.join("\n"));
 }
