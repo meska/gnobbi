@@ -135,6 +135,8 @@ impl FontProvider for SystemFontProvider {
             // Punctuation, symbols, emoji, etc. belong to no script, so there is no fallback for them.
             // Try the generic families instead.
             let mut query = collection.query(source_cache);
+            // fontique's CoreText generics (iOS, macOS) hold no font with Dingbats such as ✼ ✓ ✦:
+            // name the Apple fonts that have them (absent elsewhere, so ignored).
             query.set_families(
                 [
                     generic,
@@ -144,7 +146,9 @@ impl FontProvider for SystemFontProvider {
                     GenericFamily::Serif,
                     GenericFamily::Monospace,
                 ]
-                .map(QueryFamily::Generic),
+                .map(QueryFamily::Generic)
+                .into_iter()
+                .chain(["Zapf Dingbats", "Apple Symbols"].map(QueryFamily::from)),
             );
             find_font(&mut query, base_char)
         }?;

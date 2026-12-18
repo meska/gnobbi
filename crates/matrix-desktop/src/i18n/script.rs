@@ -108,4 +108,15 @@ mod tests {
         assert!(system_has_font(Script::Latin));
         assert_eq!(usable("it"), "it");
     }
+
+    /// Symbols without a script (Dingbats) must find a system font: on iOS fontique's generic families lack one.
+    #[test]
+    fn dingbats_have_a_system_font() {
+        use eframe::egui::{FallbackRequest, FontFamily, FontProvider};
+        let provider = egui_system_font_provider::SystemFontProvider::new();
+        for c in ["\u{273C}", "\u{2713}", "\u{2714}", "\u{2726}", "\u{2764}"] {
+            let request = FallbackRequest { cluster: c, family: &FontFamily::Proportional };
+            assert!(provider.font_for(&request).is_some(), "no system font for {c:?}");
+        }
+    }
 }
