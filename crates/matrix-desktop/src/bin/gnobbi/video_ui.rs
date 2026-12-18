@@ -25,6 +25,9 @@ impl VideoUi {
     }
 
     pub fn system() -> Self {
+        if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_VIDEO").is_some() {
+            return Self::with(true, |_| Box::new(|_| Some(Box::new(qa::Pattern::new()) as Box<dyn matrix_desktop::video_backend::Playback>)));
+        }
         Self::with(cfg!(any(target_os = "ios", target_os = "macos")), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
     }
 
@@ -224,6 +227,57 @@ mod tests {
         let (ui, _) = rig();
         for tap in [Tap::Bubble, Tap::FullscreenIcon] {
             assert_eq!(ui.tap(tap, "a"), Some(Action::OpenFullscreen("a".into())));
+        }
+    }
+}
+
+/// Test hook GNOBBI_EGUI_FAKE_VIDEO (debug and `test-hooks` builds only): a synthetic player, so screenshots on Linux show a
+/// playing bubble and the viewer. It decodes nothing and plays no sound.
+mod qa {
+    use matrix_desktop::video_backend::{Frame, Playback};
+    use std::{cell::Cell, time::Instant};
+
+    pub struct Pattern { at: Cell<Instant>, base: Cell<f64>, playing: Cell<bool>, sent: Cell<i64> }
+
+    const LEN: f64 = 6.0;
+
+    impl Pattern {
+        pub fn new() -> Self {
+            Self { at: Cell::new(Instant::now()), base: Cell::new(0.0), playing: Cell::new(false), sent: Cell::new(-1) }
+        }
+        fn set(&self, base: f64, playing: bool) {
+            self.base.set(base);
+            self.at.set(Instant::now());
+            self.playing.set(playing);
+        }
+    }
+
+    impl Playback for Pattern {
+        fn play(&self) { self.set(self.position(), true) }
+        fn pause(&self) { self.set(self.position(), false) }
+        fn mute(&self, _: bool) {}
+        fn set_looping(&self, _: bool) {}
+        fn seek(&self, seconds: f64) { self.set(seconds.clamp(0.0, LEN), self.playing.get()); self.sent.set(-1) }
+        fn position(&self) -> f64 {
+            let moved = if self.playing.get() { self.at.get().elapsed().as_secs_f64() } else { 0.0 };
+            (self.base.get() + moved) % LEN
+        }
+        fn duration(&self) -> f64 { LEN }
+        fn playing(&self) -> bool { self.playing.get() }
+        fn failed(&self) -> bool { false }
+        fn ended(&self) -> bool { false }
+        fn frame(&self) -> Option<Frame> {
+            let tenth = (self.position() * 10.0) as i64;
+            if self.sent.replace(tenth) == tenth { return None }
+            let (width, height) = (320usize, 200usize);
+            let mut rgba = Vec::with_capacity(width * height * 4);
+            for y in 0..height {
+                for x in 0..width {
+                    let band = ((x + y) / 40 + tenth as usize) % 6;
+                    rgba.extend_from_slice(&[40 + band as u8 * 35, 200 - band as u8 * 25, 120 + (x * 100 / width) as u8, 255]);
+                }
+            }
+            Some(Frame { width, height, rgba })
         }
     }
 }

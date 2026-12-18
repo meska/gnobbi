@@ -210,3 +210,16 @@ fn the_fullscreen_icon_and_a_tap_on_the_bubble_open_the_viewer_and_never_the_sha
         }
     }
 }
+
+#[test]
+fn the_fullscreen_icon_stays_inside_the_window_and_apart_from_the_save_disc_when_the_window_turns_or_narrows() {
+    // 800 is a phone turned on its side, 320 the narrowest window.
+    for width in [1280., 800., 436., 320.] {
+        let f = run(Case { playing: true, ..DOWNLOADED }, width, None);
+        assert_eq!(f.discs.len(), 2, "fullscreen icon and save disc at {width}");
+        for d in &f.discs {
+            assert!(d.x - 14. >= 0. && d.x + 14. <= width && d.y - 14. >= 0., "a disc is cut by the window at {width}: {:?}", f.discs);
+        }
+        assert!(f.discs[0].distance(f.discs[1]) > 28., "the two discs do not overlap at {width}: {:?}", f.discs);
+    }
+}

@@ -108,6 +108,8 @@ fn roundtrip_keeps_values() {
             a.set(matrix_desktop::auto_download::Kind::Video, matrix_desktop::auto_download::Network::Mobile, matrix_desktop::auto_download::Limit::Mb5);
             a
         },
+        frame_times: false,
+        layout_boxes: false,
     };
     p.save(&d).unwrap();
     assert_eq!(Preferences::load(&d), p);
