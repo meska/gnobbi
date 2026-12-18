@@ -271,7 +271,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
                         for room in hits {
                             let mine = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id);
                             let act = action(mine.is_some_and(|r| !r.info.pending()), mine.is_some_and(|r| r.info.knocked), room.knock(), s.joins.get(&room.room_id));
-                            if row(ui, s, room, &act, t) {
+                            if row(ui, &s.avatars, room, &act, t) {
                                 click = Some((room.clone(), act));
                             }
                         }
@@ -355,14 +355,20 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
 }
 
 /// One directory row, painted like a list row: picture, name, «alias · N membri», topic, and the button. True when the button was used.
-fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &DesignTokens) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_size_before_wrap().x, ROW), Sense::hover());
+fn row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, room: &DirectoryRoom, act: &Action, t: &DesignTokens) -> bool {
+    let outer = ui.available_size_before_wrap().x;
+    // The text column is what the picture and the button leave; a count that does not fit in «alias · N members» there goes on a line of its own under the button, on the full width.
+    let column = (outer - 58. - 8. - 96.).max(20.);
+    let painter = ui.painter().clone();
+    let natural = |text: &str| painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.), egui::Color32::WHITE).size().x;
+    let wrapped = natural(&room.detail()) > column;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(outer, if wrapped { ROW + 18. } else { ROW }), Sense::hover());
     if resp.hovered() {
         ui.painter().rect_filled(rect, 10., rgb(t.input));
     }
-    let c = crate::dir::flip_pos(rect, egui::pos2(rect.left() + 28., rect.center().y));
-    crate::avatar::paint(ui, c, 40., rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(&s.avatars, room.avatar_url.as_deref()), &room.name.chars().take(2).collect::<String>(), 15., rgb(t.avatar_text));
-    let btn = egui::Rect::from_min_size(egui::pos2(rect.right() - 96., rect.center().y - crate::metrics::button() / 2.), Vec2::new(88., crate::metrics::button()));
+    let c = crate::dir::flip_pos(rect, egui::pos2(rect.left() + 28., rect.top() + ROW / 2.));
+    crate::avatar::paint(ui, c, 40., rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(avatars, room.avatar_url.as_deref()), &room.name.chars().take(2).collect::<String>(), 15., rgb(t.avatar_text));
+    let btn = egui::Rect::from_min_size(egui::pos2(rect.right() - 96., rect.top() + ROW / 2. - crate::metrics::button() / 2.), Vec2::new(88., crate::metrics::button()));
     let left = rect.left() + 58.;
     let width = (btn.left() - 8. - left).max(20.);
     let topic = room.topic.as_deref().unwrap_or("");
@@ -372,10 +378,17 @@ fn row(ui: &mut egui::Ui, s: &Session, room: &DirectoryRoom, act: &Action, t: &D
         Action::Requested => (i18n::t("Request sent"), t.accent),
         _ => (topic, t.secondary),
     };
-    for (text, size, color, y) in [(room.name.as_str(), 15., t.text, 10.), (&*room.detail(), 12., t.secondary, 30.), (third, 12., third_color, 48.)] {
+    let (alias, count) = (room.alias.as_deref().unwrap_or(""), matrix_desktop::directory_rooms::members(room.members));
+    let detail = room.detail();
+    let (second, tail) = if wrapped { (alias, Some(count.as_str())) } else { (detail.as_str(), None) };
+    // Under the picture (free from y 58) when the text column is too narrow even for the count alone.
+    let tail_left = if natural(&count) <= (rect.right() - 8. - left) { left } else { rect.left() + 8. };
+    let full = (rect.right() - 8. - tail_left).max(20.);
+    for (text, size, color, y, width) in [(room.name.as_str(), 15., t.text, 10., width), (second, 12., t.secondary, 30., width), (third, 12., third_color, 48., width), (tail.unwrap_or(""), 12., t.secondary, ROW - 4., full)] {
         if !text.is_empty() {
             let g = one_line(ui, text, size, rgb(color), width);
-            ui.painter().galley(crate::dir::place(rect, egui::pos2(left, rect.top() + y), g.size().x), g, rgb(color));
+            let x = if y == ROW - 4. { tail_left } else { left };
+            ui.painter().galley(crate::dir::place(rect, egui::pos2(x, rect.top() + y), g.size().x), g, rgb(color));
         }
     }
     let label = match act {
@@ -428,6 +441,62 @@ mod tests {
             }
             assert!(contrast(rgb(t.secondary), rgb(t.input)) >= 4.5);
             assert!(contrast(rgb(t.input), button_color(&t, 22)) >= 1.25);
+        }
+    }
+
+    fn texts(shapes: &[egui::epaint::ClippedShape], out: &mut Vec<(egui::Rect, String, bool)>) {
+        fn walk(s: &egui::Shape, out: &mut Vec<(egui::Rect, String, bool)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => out.push((t.galley.rect.translate(t.pos.to_vec2()), t.galley.text().to_owned(), t.galley.elided)),
+                _ => {}
+            }
+        }
+        shapes.iter().for_each(|c| walk(&c.shape, out));
+    }
+
+    /// The member count of a row with a long name, a long alias and a long topic is whole, inside the row and clear of the button.
+    #[test]
+    fn the_member_count_stays_whole_and_clear_of_the_button_at_every_width_and_zoom() {
+        let room = DirectoryRoom {
+            room_id: "!r:a.org".into(),
+            alias: Some("#a-very-long-room-alias-name-for-everyone:matrix.example.org".into()),
+            name: "A room with a name that is much longer than any phone is wide".into(),
+            topic: Some("A long topic that goes on and on and on and on".into()),
+            members: 15190,
+            avatar_url: None,
+            world_readable: false,
+            guest_can_join: false,
+            join_rule: "public".into(),
+            origin: "a.org".into(),
+        };
+        let count = i18n::plural(room.members, "{n} member", "{n} members");
+        for width in [360., 436.] {
+            for zoom in [1., 1.25, 1.5, 2., 3.2] {
+                if width / zoom < 130. { continue; } // a window under 130 pt is no phone: even the bare count no longer fits beside the margins
+                for act in [Action::Join, Action::Knock, Action::Requested] {
+                    let ctx = crate::icons::test_context();
+                    let points = width / zoom;
+                    let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.))), ..Default::default() };
+                    input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(zoom);
+                    let (mut area, mut buttons) = (egui::Rect::NOTHING, vec![]);
+                    let mut out = settled(&ctx, input, |ui| {
+                        crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                        ui.set_width(points - 32.);
+                        row(ui, &Default::default(), &room, &act, &matrix_desktop::DARK);
+                        area = ui.min_rect();
+                        buttons = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+                    });
+                    let mut found = vec![];
+                    texts(&out.shapes, &mut found);
+                    out.textures_delta.clear();
+                    let at = format!("{width}@{zoom} {act:?}");
+                    let (rect, text, elided) = found.iter().find(|(_, t, _)| t.contains("15190")).unwrap_or_else(|| panic!("{at}: no member count painted: {found:?}")).clone();
+                    assert!(!elided && text.ends_with(&count), "{at}: count cut: «{text}»");
+                    assert!(area.expand(0.5).contains_rect(rect), "{at}: count {rect:?} outside the row {area:?}");
+                    assert!(buttons.iter().all(|b| !b.intersects(rect)), "{at}: count {rect:?} on a button {buttons:?}");
+                }
+            }
         }
     }
 

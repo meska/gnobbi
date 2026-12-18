@@ -2,7 +2,7 @@
 use crate::search_list::Hit;
 use matrix_engine::operations::DirectoryRoom;
 
-fn members(n: u64) -> String {
+pub fn members(n: u64) -> String {
     crate::i18n::plural(n, "{n} member", "{n} members")
 }
 
