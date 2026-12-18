@@ -1,0 +1,265 @@
+//! Platform-free logic of the video player: which videos play, with what sound, and what a tap does.
+//! The backend (AVPlayer on Apple) only executes the returned [`Cmd`]s and reports back
+//! `loaded` / `failed` / `ended` / `progress`; the UI calls `sync` every frame with the visible videos.
+//! Nothing here touches the disk: the backend plays from memory.
+use std::collections::BTreeMap;
+
+/// Players running (loading or playing) at the same time in the chat.
+pub const MAX_ACTIVE: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerState {
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Inline,
+    Fullscreen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Op {
+    Prepare { muted: bool, looping: bool },
+    Play,
+    Pause,
+    SetMuted(bool),
+    Seek(f32),
+    /// Stop and free the player.
+    Release,
+}
+
+/// One instruction for the backend.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cmd {
+    pub surface: Surface,
+    pub key: String,
+    pub op: Op,
+}
+
+/// A video bubble on screen. `downloaded`: the bytes are available (no autoplay before that).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Visible {
+    pub key: String,
+    pub downloaded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Bubble,
+    FullscreenIcon,
+    ShareIcon,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    OpenFullscreen(String),
+    OpenShare(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FullscreenView {
+    pub state: PlayerState,
+    pub muted: bool,
+    pub position: f32,
+    pub duration: f32,
+}
+
+struct Fullscreen {
+    key: String,
+    view: FullscreenView,
+    at_end: bool,
+}
+
+#[derive(Default)]
+pub struct Players {
+    inline: BTreeMap<String, PlayerState>,
+    fullscreen: Option<Fullscreen>,
+    reduce_motion: bool,
+}
+
+fn cmd(surface: Surface, key: &str, op: Op) -> Cmd {
+    Cmd { surface, key: key.into(), op }
+}
+
+fn active(s: PlayerState) -> bool {
+    matches!(s, PlayerState::Loading | PlayerState::Playing)
+}
+
+impl Players {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The system «reduce motion» preference: no autoplay, the thumbnail stays.
+    pub fn set_reduce_motion(&mut self, on: bool) {
+        self.reduce_motion = on;
+    }
+
+    pub fn state(&self, key: &str) -> PlayerState {
+        self.inline.get(key).copied().unwrap_or(PlayerState::Idle)
+    }
+
+    /// The thumbnail covers the bubble until the video really plays.
+    pub fn thumbnail_visible(&self, key: &str) -> bool {
+        self.state(key) != PlayerState::Playing
+    }
+
+    /// Bring the inline players in line with the videos on screen, most important first.
+    pub fn sync(&mut self, visible: &[Visible]) -> Vec<Cmd> {
+        let allowed = !self.reduce_motion && self.fullscreen.is_none();
+        let wanted: Vec<&str> = visible
+            .iter()
+            .filter(|v| allowed && v.downloaded && self.state(&v.key) != PlayerState::Error)
+            .take(MAX_ACTIVE)
+            .map(|v| v.key.as_str())
+            .collect();
+        let mut out = vec![];
+        let on_screen = |k: &str| visible.iter().any(|v| v.key == k);
+        // Stop what is no longer wanted; forget errors of videos that left, so they retry on return.
+        self.inline.retain(|k, s| {
+            if active(*s) && !wanted.contains(&k.as_str()) {
+                out.push(cmd(Surface::Inline, k, Op::Release));
+                return false;
+            }
+            on_screen(k)
+        });
+        for k in wanted {
+            if self.state(k) == PlayerState::Idle {
+                self.inline.insert(k.into(), PlayerState::Loading);
+                out.push(cmd(Surface::Inline, k, Op::Prepare { muted: true, looping: true }));
+            }
+        }
+        out
+    }
+
+    pub fn loaded(&mut self, surface: Surface, key: &str) -> Vec<Cmd> {
+        let state = match surface {
+            Surface::Inline => self.inline.get_mut(key),
+            Surface::Fullscreen => self.fullscreen.as_mut().filter(|f| f.key == key).map(|f| &mut f.view.state),
+        };
+        match state {
+            Some(s) if *s == PlayerState::Loading => {
+                *s = PlayerState::Playing;
+                vec![cmd(surface, key, Op::Play)]
+            }
+            _ => vec![],
+        }
+    }
+
+    pub fn failed(&mut self, surface: Surface, key: &str) -> Vec<Cmd> {
+        let state = match surface {
+            Surface::Inline => self.inline.get_mut(key),
+            Surface::Fullscreen => self.fullscreen.as_mut().filter(|f| f.key == key).map(|f| &mut f.view.state),
+        };
+        match state {
+            Some(s) if active(*s) => {
+                *s = PlayerState::Error;
+                vec![cmd(surface, key, Op::Release)]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The video reached its end: inline loops, fullscreen stops on the last frame.
+    pub fn ended(&mut self, surface: Surface, key: &str) -> Vec<Cmd> {
+        match surface {
+            Surface::Inline if self.state(key) == PlayerState::Playing => {
+                vec![cmd(surface, key, Op::Seek(0.0)), cmd(surface, key, Op::Play)]
+            }
+            Surface::Fullscreen => {
+                if let Some(f) = self.fullscreen.as_mut().filter(|f| f.key == key && f.view.state == PlayerState::Playing) {
+                    f.view.state = PlayerState::Paused;
+                    f.at_end = true;
+                }
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Playhead report from the backend for the fullscreen video.
+    pub fn progress(&mut self, key: &str, position: f32, duration: f32) {
+        if let Some(f) = self.fullscreen.as_mut().filter(|f| f.key == key) {
+            f.view.duration = duration.max(0.0);
+            f.view.position = position.clamp(0.0, f.view.duration);
+        }
+    }
+
+    /// What a tap means. The share sheet only comes from its own icon.
+    pub fn tap(&self, tap: Tap, key: &str) -> Option<Action> {
+        match tap {
+            Tap::ShareIcon => Some(Action::OpenShare(key.into())),
+            _ if self.fullscreen.is_some() => None,
+            _ => Some(Action::OpenFullscreen(key.into())),
+        }
+    }
+
+    pub fn fullscreen_key(&self) -> Option<&str> {
+        self.fullscreen.as_ref().map(|f| f.key.as_str())
+    }
+
+    pub fn fullscreen_view(&self) -> Option<FullscreenView> {
+        self.fullscreen.as_ref().map(|f| f.view)
+    }
+
+    /// Open the fullscreen with sound; every inline player is released meanwhile.
+    pub fn open_fullscreen(&mut self, key: &str) -> Vec<Cmd> {
+        let mut out = self.close_fullscreen();
+        for (k, s) in std::mem::take(&mut self.inline) {
+            if active(s) {
+                out.push(cmd(Surface::Inline, &k, Op::Release));
+            }
+        }
+        self.fullscreen = Some(Fullscreen {
+            key: key.into(),
+            view: FullscreenView { state: PlayerState::Loading, muted: false, position: 0.0, duration: 0.0 },
+            at_end: false,
+        });
+        out.push(cmd(Surface::Fullscreen, key, Op::Prepare { muted: false, looping: false }));
+        out
+    }
+
+    pub fn close_fullscreen(&mut self) -> Vec<Cmd> {
+        self.fullscreen.take().map(|f| vec![cmd(Surface::Fullscreen, &f.key, Op::Release)]).unwrap_or_default()
+    }
+
+    pub fn fullscreen_toggle_play(&mut self) -> Vec<Cmd> {
+        let Some(f) = self.fullscreen.as_mut() else { return vec![] };
+        match f.view.state {
+            PlayerState::Playing => {
+                f.view.state = PlayerState::Paused;
+                vec![cmd(Surface::Fullscreen, &f.key, Op::Pause)]
+            }
+            PlayerState::Paused => {
+                f.view.state = PlayerState::Playing;
+                let mut out = vec![];
+                if std::mem::take(&mut f.at_end) {
+                    f.view.position = 0.0;
+                    out.push(cmd(Surface::Fullscreen, &f.key, Op::Seek(0.0)));
+                }
+                out.push(cmd(Surface::Fullscreen, &f.key, Op::Play));
+                out
+            }
+            _ => vec![],
+        }
+    }
+
+    pub fn fullscreen_toggle_mute(&mut self) -> Vec<Cmd> {
+        let Some(f) = self.fullscreen.as_mut() else { return vec![] };
+        f.view.muted = !f.view.muted;
+        vec![cmd(Surface::Fullscreen, &f.key, Op::SetMuted(f.view.muted))]
+    }
+
+    /// Move the playhead to `secs`, kept inside the video.
+    pub fn fullscreen_seek(&mut self, secs: f32) -> Vec<Cmd> {
+        let Some(f) = self.fullscreen.as_mut() else { return vec![] };
+        f.view.position = secs.clamp(0.0, f.view.duration);
+        f.at_end = false;
+        vec![cmd(Surface::Fullscreen, &f.key, Op::Seek(f.view.position))]
+    }
+}

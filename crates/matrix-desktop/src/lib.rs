@@ -115,6 +115,7 @@ pub use links::{
 };
 mod voice;
 pub mod audio_player;
+pub mod video_player;
 pub mod voice_recorder;
 pub mod system_theme;
 pub use voice::{max_note_samples, voice_attachment};
