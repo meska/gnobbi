@@ -145,9 +145,12 @@ fn content_of(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::Any
             let content = event.get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();
             // The sender's HTML (markdown arrives as HTML) goes through the room-row renderer, which drops
             // the reply fallback; no formatted body: the plain body.
-            let body = || match content["formatted_body"].as_str().filter(|_| content["format"] == "org.matrix.custom.html") {
-                Some(html) => crate::rich_text::from_html(html).0,
-                None => content["body"].as_str().map(strip_reply_fallback).unwrap_or_default(),
+            let body = || {
+                // refused HTML (rich_text limits) comes back empty: the plain body, as without formatted_body
+                let html = content["formatted_body"].as_str().filter(|_| content["format"] == "org.matrix.custom.html");
+                html.map(|h| crate::rich_text::from_html(h).0)
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| content["body"].as_str().map(strip_reply_fallback).unwrap_or_default())
             };
             match content["msgtype"].as_str() {
                 Some("m.text" | "m.notice" | "m.emote") => PreviewContent::Text(body()),

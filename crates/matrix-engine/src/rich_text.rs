@@ -398,6 +398,37 @@ pub fn from_html_mentions(html: &str, ctx: &MentionCtx) -> (String, Vec<StyleSpa
     (rich.text, rich.spans, rich.mentions)
 }
 
+/// Limits of the single decision «draw this HTML or show the plain body»: past any of them `flatten` refuses the HTML.
+#[cfg(feature = "sdk")]
+const MAX_CONTAINER_NESTING: usize = 4; // `<table>`/`<details>` inside each other
+#[cfg(feature = "sdk")]
+const MAX_CELLS: usize = 200; // `<td>`/`<th>`
+#[cfg(feature = "sdk")]
+const MAX_OUTPUT_LINES: usize = 200;
+
+/// True when the parsed tree is within the nesting and cell limits. Iterative, and it stops at the first excess,
+/// so a hostile tree is never walked deeper than the limit says.
+#[cfg(feature = "sdk")]
+fn within_limits(html: &matrix_sdk::ruma::html::Html) -> bool {
+    let (mut stack, mut cells) = (vec![(html.children(), 0usize)], 0usize);
+    while let Some((children, level)) = stack.last_mut() {
+        let level = *level;
+        let Some(node) = children.next() else {
+            stack.pop();
+            continue;
+        };
+        let Some(element) = node.as_element() else { continue };
+        let name: &str = &element.name.local;
+        let level = level + usize::from(matches!(name, "table" | "details"));
+        cells += usize::from(matches!(name, "td" | "th"));
+        if level > MAX_CONTAINER_NESTING || cells > MAX_CELLS {
+            return false;
+        }
+        stack.push((node.children(), level));
+    }
+    true
+}
+
 #[cfg(feature = "sdk")]
 fn flatten(html: &str, ctx: &MentionCtx, topic: bool) -> Rich {
     use matrix_sdk::ruma::html::{Html, SanitizerConfig};
@@ -407,13 +438,20 @@ fn flatten(html: &str, ctx: &MentionCtx, topic: bool) -> Rich {
     // The whole life of the `Html` (parse, sanitize, render, drop) stays on this thread.
     let work = || {
         let html = Html::parse(html);
+        if !within_limits(&html) {
+            return Rich::default();
+        }
         html.sanitize_with(
             &SanitizerConfig::compat()
                 .remove_reply_fallback()
                 .remove_elements(["script", "style"])
                 .max_depth(24),
         );
-        render(html.children(), false, ctx, topic).trimmed()
+        let rich = render(html.children(), false, ctx, topic).trimmed();
+        if rich.text.lines().count() > MAX_OUTPUT_LINES {
+            return Rich::default();
+        }
+        rich
     };
     std::thread::scope(|s| {
         match std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, work).map(|h| h.join()) {
