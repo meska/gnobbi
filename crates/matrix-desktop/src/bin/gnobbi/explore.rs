@@ -174,6 +174,65 @@ impl Explore {
 /// the Rooms/Spaces switch. No width is computed: egui hands each widget the rest of its row.
 /// True when the favorites star (icon only; disabled when `Explore::favorite` is `Off`) was used.
 fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
+    if crate::mobile::phone(ui.ctx()) { controls_phone(ui, e, t) } else { controls_desktop(ui, e, t) }
+}
+
+/// Desktop: the picker as wide as its text, [«Other server» field], the star and the switch share a wrapping row.
+fn controls_desktop(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
+    let mut star = false;
+    let favorite = e.favorite();
+    ui.horizontal_wrapped(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        // every control as tall as the star, so a row's items line up
+        ui.spacing_mut().interact_size.y = crate::metrics::button();
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text_w = |ui: &egui::Ui, s: &str| ui.ctx().fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
+        let sp = ui.spacing().clone();
+        let label = e.shown().to_owned();
+        // the picker is as wide as its text, never wider than the row; a longer name ends in an ellipsis
+        let natural = text_w(ui, &label) + 2. * sp.button_padding.x + sp.icon_spacing + sp.icon_width;
+        let extras: Vec<String> = e.extras().into_iter().cloned().collect();
+        let combo = egui::ComboBox::from_id_salt("explore-server").width(natural.min(ui.available_size_before_wrap().x)).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
+            let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
+            ui.selectable_value(&mut e.pick, Pick::Own, own);
+            if !e.home_is_matrix_org() {
+                ui.selectable_value(&mut e.pick, Pick::MatrixOrg, "matrix.org");
+            }
+            for (i, name) in extras.iter().enumerate() {
+                ui.selectable_value(&mut e.pick, Pick::Saved(i), name);
+            }
+            ui.selectable_value(&mut e.pick, Pick::Other, i18n::t("Other server…"));
+        });
+        crate::metrics::clickable(combo.response);
+        let star_w = crate::metrics::button() + sp.item_spacing.x;
+        if e.pick == Pick::Other {
+            const FIELD: f32 = 150.;
+            if ui.available_size_before_wrap().x < FIELD + sp.item_spacing.x + star_w {
+                ui.end_row();
+            }
+            let width = (ui.available_size_before_wrap().x - star_w).clamp(20., FIELD);
+            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+        }
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
+        let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
+        let active = favorite != Favorite::Off;
+        star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
+        let button_w = |ui: &egui::Ui, s: &str| (text_w(ui, s) + 2. * sp.button_padding.x).max(sp.interact_size.x);
+        if ui.available_size_before_wrap().x < button_w(ui, i18n::t("Rooms")) + button_w(ui, i18n::t("Spaces")) + sp.item_spacing.x {
+            ui.end_row();
+        }
+        ui.visuals_mut().selection.bg_fill = rgb(t.selection);
+        ui.visuals_mut().selection.stroke = egui::Stroke::new(1., rgb(t.text));
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        ui.selectable_value(&mut e.spaces, false, i18n::t("Rooms"));
+        ui.selectable_value(&mut e.spaces, true, i18n::t("Spaces"));
+    });
+    star
+}
+
+/// Phone: the picker takes what the star leaves, so they touch; the switch and the «Other server» field go below.
+fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
     let favorite = e.favorite();
     let mut star = false;
     ui.spacing_mut().interact_size.y = crate::metrics::button();
@@ -222,9 +281,6 @@ fn controls(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool {
 fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool, list: impl FnOnce(&mut egui::Ui, &mut Explore)) -> bool {
     ui.set_width(crate::dir::fit(ui, 460.));
     crate::dir::fill_height(ui);
-    if !crate::mobile::phone(ui.ctx()) {
-        ui.set_max_height((ui.ctx().content_rect().height() - 32. - ui.spacing().window_margin.sum().y - ui.spacing().interact_size.y).min(720.));
-    }
     let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
     if std::mem::take(&mut e.fresh) {
         field.request_focus();
@@ -326,8 +382,8 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
         *asked = None; // loading, failed or last page: the request is answered or none is wanted
     }
     let mut retry = false;
-    // the list takes the rest of the panel (`panel` bounds it on a desktop)
-    let height = ui.available_height();
+    // a phone gives the list the rest of the panel; a desktop window keeps its 380 pt cap
+    let height = if crate::mobile::phone(ui.ctx()) { ui.available_height() } else { 380. };
     let page = ui.input_mut(|i| {
         let down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
         let up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
@@ -584,6 +640,7 @@ mod tests {
     /// Server picker + Rooms/Spaces at every pixels_per_point and window width: no overlap, nothing outside the dialog, no cut label.
     /// `width` is physical pixels; the dialog is `min(460, points - 32)` wide, like `show`.
     fn check_controls(width: f32, ppp: f32, pick: Pick, home: &str) -> usize {
+        crate::mobile::FORCE_TOUCH.set(width <= 600.); // a narrow touch window is the phone layout, 1280 the desktop row
         let ctx = crate::icons::test_context();
         let points = width / ppp;
         let w = f32::min(460., points - 32.);
@@ -619,6 +676,7 @@ mod tests {
             let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE).size().x);
             assert!(text <= r.width(), "{width}@{ppp}: «{label}» {text} > {}", r.width());
         }
+        crate::mobile::FORCE_TOUCH.set(false);
         let top = rects.iter().map(|r| r.center().y.round() as i32).collect::<std::collections::BTreeSet<_>>();
         top.len() // rows used
     }
@@ -665,7 +723,7 @@ mod tests {
     fn the_largest_zoom_at_the_narrowest_width_goes_to_a_second_row() {
         // 320 / 2 = 160 points: dialog 128 wide, the field and the switch cannot share a row
         assert!(check_controls(320., 2., Pick::Other, "gnobbi.chat") >= 2);
-        assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 2, "wide: the picker row and the switch");
+        assert_eq!(check_controls(1280., 1., Pick::Own, "gnobbi.chat"), 1, "wide: one row");
     }
 
     fn typed(account: Option<u64>, other: &str) -> Explore {
@@ -760,7 +818,7 @@ mod tests {
     /// A real tap on the star: move, press, release in separate frames.
     fn tap_star(ctx: &egui::Context, e: &mut Explore, store: &mut SavedServers) -> (bool, Vec<String>) {
         let (rects, ..) = frame(ctx, e, 436., 1., vec![]);
-        let star = rects[1]; // combo, star, [field], Rooms, Spaces
+        let star = rects[rects.len() - 3]; // combo, [field], star, Rooms, Spaces (the desktop row)
         let pos = star.center();
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         frame(ctx, e, 436., 1., vec![egui::Event::PointerMoved(pos)]);
@@ -872,7 +930,7 @@ mod tests {
                 e.pick = pick;
                 let (rects, ..) = frame(&ctx, &mut e, points, ppp, vec![]); // frame() fails on any overlap or a widget outside the dialog
                 let n = rects.len();
-                let (star, rooms, spaces) = (rects[1], rects[n - 2], rects[n - 1]);
+                let (star, rooms, spaces) = (rects[n - 3], rects[n - 2], rects[n - 1]);
                 assert!(!star.intersects(rooms) && !star.intersects(spaces) && !rooms.intersects(spaces), "{points}@{ppp}: {star:?} {rooms:?} {spaces:?}");
                 assert_eq!(rooms.top(), spaces.top(), "{points}@{ppp}: Rooms and Spaces on one row");
                 assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button(), "{points}@{ppp}: {star:?}");
@@ -881,47 +939,75 @@ mod tests {
     }
 
     /// The whole panel at `w`×`h` points: (star, server picker, Rooms, Spaces, visible list height, list bottom).
-    fn panel_geometry(w: f32, h: f32, touch: bool) -> (egui::Rect, egui::Rect, egui::Rect, egui::Rect, f32, f32) {
+    fn panel_geometry(w: f32, h: f32, touch: bool, rows: usize) -> (egui::Rect, egui::Rect, egui::Rect, egui::Rect, f32, f32, f32) {
         crate::mobile::FORCE_TOUCH.set(touch);
         let ctx = crate::icons::test_context();
         let mut e = typed(Some(1), "x.org");
-        let (mut rects, mut list) = (vec![], (0., 0.));
+        if !touch {
+            (e.saved, e.pick) = (vec!["x.org".into()], Pick::Saved(0)); // no field: the desktop row is picker, star, tabs
+        }
+        let (mut rects, mut list, mut panel_bottom) = (vec![], (0., 0.), 0.);
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))), ..Default::default() };
         let mut out = settled(&ctx, input, |ui| {
             crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
             let mut asked = None;
             panel(ui, &mut e, &matrix_desktop::DARK, false, |ui, _| {
-                scroll_rows(ui, 30, More::None, &mut asked, &matrix_desktop::DARK, |ui| {
+                scroll_rows(ui, rows, More::None, &mut asked, &matrix_desktop::DARK, |ui| {
                     list = (ui.clip_rect().height(), ui.clip_rect().bottom());
-                    for _ in 0..30 {
+                    for _ in 0..rows {
                         ui.allocate_exact_size(egui::vec2(100., ROW), Sense::hover());
                     }
                 });
             });
+            panel_bottom = ui.min_rect().bottom();
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
         out.textures_delta.clear();
         let btn = crate::metrics::button();
         crate::mobile::FORCE_TOUCH.set(false);
         let star = *rects.iter().find(|r| (r.width() - btn).abs() < 0.5 && (r.height() - btn).abs() < 0.5 && r.top() > btn).expect("star");
-        let n = rects.len();
         let combo = *rects.iter().find(|r| r.top() > btn && r.top() < star.bottom() && r.width() > btn + 0.5 && **r != star).expect("picker");
-        (star, combo, rects[n - 2], rects[n - 1], list.0, list.1)
+        // the two last button-high rects: the list scroll bar is not one of them
+        let tabs: Vec<_> = rects.iter().filter(|r| (r.height() - btn).abs() < 0.5).collect();
+        (star, combo, *tabs[tabs.len() - 2], *tabs[tabs.len() - 1], list.0, list.1, panel_bottom)
     }
 
     #[test]
-    fn the_panel_puts_the_star_by_the_picker_tabs_below_and_the_list_in_the_rest() {
+    fn the_panel_puts_the_star_by_the_picker_tabs_below_on_a_phone_and_on_the_same_row_on_a_desktop() {
         for (w, h, touch) in [(436., 900., true), (436., 560., true), (1280., 800., false)] {
-            let (star, combo, rooms, spaces, list, bottom) = panel_geometry(w, h, touch);
-            assert!((star.left() - combo.right()).abs() <= 8. && (star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not next to {combo:?}");
-            assert!(rooms.top() >= combo.bottom() && spaces.top() >= combo.bottom(), "{w}x{h}: tabs {rooms:?} not under {combo:?}");
-            assert!(list > 0., "{w}x{h}: list height {list}");
-            assert!(bottom <= h, "{w}x{h}: list ends at {bottom}");
-            // the list takes the rest of the dialog on a phone and on a desktop alike (no fixed cap)
-            assert!(bottom >= h - 100., "{w}x{h}: the list stops at {bottom}, the space goes unused");
+            let (star, combo, rooms, spaces, list, bottom, _) = panel_geometry(w, h, touch, 30);
+            assert!((star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not on the picker's row {combo:?}");
             if touch {
-                assert!(list >= (h - 32.) * 0.4, "{w}x{h}: the list gets only {list}");
+                assert!((star.left() - combo.right()).abs() <= 8., "{w}x{h}: star {star:?} not next to {combo:?}");
+                assert!(rooms.top() >= combo.bottom() && spaces.top() >= combo.bottom(), "{w}x{h}: tabs {rooms:?} not under {combo:?}");
+                // the list takes the rest of the dialog
+                assert!(bottom >= h - 100. && list >= (h - 32.) * 0.4, "{w}x{h}: the list stops at {bottom} with {list}");
+            } else {
+                assert!((rooms.center().y - combo.center().y).abs() < 1. && (spaces.center().y - combo.center().y).abs() < 1., "{w}x{h}: tabs {rooms:?} {spaces:?} not on the picker's row {combo:?}");
+                assert!((list - 380.).abs() < 1., "{w}x{h}: a desktop list keeps its 380 pt, got {list}");
             }
+            assert!(list > 0. && bottom <= h, "{w}x{h}: list height {list}, ends at {bottom}");
+        }
+    }
+
+    #[test]
+    fn few_results_keep_the_panel_tall_and_many_keep_every_control_in_view_even_with_the_keyboard_up() {
+        // 436x900 phone, 436x560 small phone, 436x360 keyboard up, 320x480 tiny screen; 0, 1 and 40 rows
+        for (w, h) in [(436., 900.), (436., 560.), (436., 360.), (320., 480.)] {
+            let mut tall = vec![];
+            for rows in [0, 1, 40] {
+                let (star, combo, rooms, spaces, list, bottom, panel_bottom) = panel_geometry(w, h, true, rows);
+                for r in [star, combo, rooms, spaces] {
+                    assert!(r.top() >= 0. && r.bottom() <= h && r.right() <= w, "{w}x{h} rows={rows}: control {r:?} outside the screen");
+                }
+                assert!(bottom <= h && panel_bottom <= h, "{w}x{h} rows={rows}: list ends at {bottom}, panel at {panel_bottom}");
+                assert!(bottom >= spaces.bottom(), "{w}x{h} rows={rows}: the list starts above the tabs");
+                tall.push((list, panel_bottom));
+            }
+            // the panel does not shrink with the number of rows, and the empty list still has the room the tabs leave
+            // (an empty list is up to 20 pt shorter at 436x360: every control is still in view)
+            assert!((tall[1].1 - tall[2].1).abs() < 1. && tall[0].1 <= tall[2].1 + 1., "{w}x{h}: panel height moves with the rows {tall:?}");
+            assert!((tall[0].0 - tall[2].0).abs() < 1. || tall[0].0 > 0., "{w}x{h}: {tall:?}");
         }
     }
 
