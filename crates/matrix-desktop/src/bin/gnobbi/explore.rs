@@ -362,7 +362,9 @@ fn row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, room: &DirectoryRoom
     let painter = ui.painter().clone();
     let natural = |text: &str| painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.), egui::Color32::WHITE).size().x;
     let wrapped = natural(&room.detail()) > column;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(outer, if wrapped { ROW + 18. } else { ROW }), Sense::hover());
+    let beside = natural(&matrix_desktop::directory_rooms::members(room.members)) <= column;
+    let third_shown = match act { Action::Retry(_) | Action::Open | Action::Requested => true, _ => room.topic.as_deref().is_some_and(|t| !t.is_empty()) };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(outer, if !wrapped { ROW } else { ROW + 18. * f32::from(u8::from(third_shown || !beside)) + 14. * f32::from(u8::from(third_shown && !beside)) }), Sense::hover());
     if resp.hovered() {
         ui.painter().rect_filled(rect, 10., rgb(t.input));
     }
@@ -380,14 +382,15 @@ fn row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, room: &DirectoryRoom
     };
     let (alias, count) = (room.alias.as_deref().unwrap_or(""), matrix_desktop::directory_rooms::members(room.members));
     let detail = room.detail();
-    let (second, tail) = if wrapped { (alias, Some(count.as_str())) } else { (detail.as_str(), None) };
-    // Under the picture (free from y 58) when the text column is too narrow even for the count alone.
-    let tail_left = if natural(&count) <= (rect.right() - 8. - left) { left } else { rect.left() + 8. };
-    let full = (rect.right() - 8. - tail_left).max(20.);
-    for (text, size, color, y, width) in [(room.name.as_str(), 15., t.text, 10., width), (second, 12., t.secondary, 30., width), (third, 12., third_color, 48., width), (tail.unwrap_or(""), 12., t.secondary, ROW - 4., full)] {
+    let (second, tail) = if wrapped { (alias, count.as_str()) } else { (detail.as_str(), "") };
+    // The count goes right under the alias, in the text column; when even it alone is wider, on the full width, below the button (the button grows with its label, so the line is clear of it at every zoom).
+    let (tail_x, tail_y) = if beside { (left, 48.) } else { (rect.left() + 8., ROW - 4.) };
+    let full = |x: f32| (rect.right() - 8. - x).max(20.);
+    // Wrapped, the third line (topic or state) takes a fourth row on the full width under the button.
+    let (third_y, third_x, third_w) = if wrapped { (if beside { ROW - 4. } else { ROW + 14. }, rect.left() + 8., full(rect.left() + 8.)) } else { (48., left, width) };
+    for (text, size, color, y, x, width) in [(room.name.as_str(), 15., t.text, 10., left, width), (second, 12., t.secondary, 30., left, width), (tail, 12., t.secondary, tail_y, tail_x, if beside { width } else { full(tail_x) }), (third, 12., third_color, third_y, third_x, third_w)] {
         if !text.is_empty() {
             let g = one_line(ui, text, size, rgb(color), width);
-            let x = if y == ROW - 4. { tail_left } else { left };
             ui.painter().galley(crate::dir::place(rect, egui::pos2(x, rect.top() + y), g.size().x), g, rgb(color));
         }
     }
@@ -498,6 +501,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The real `row` in a `width` wide window at `zoom`: the row's area, the buttons and every painted text.
+    fn paint_row(room: &DirectoryRoom, act: &Action, width: f32, zoom: f32) -> (egui::Rect, Vec<egui::Rect>, Vec<(egui::Rect, String, bool)>) {
+        let ctx = crate::icons::test_context();
+        let points = width / zoom;
+        let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(points, 400.))), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(zoom);
+        let (mut area, mut buttons) = (egui::Rect::NOTHING, vec![]);
+        let out = settled(&ctx, input, |ui| {
+            crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+            ui.set_width(points - 32.);
+            row(ui, &Default::default(), room, act, &matrix_desktop::DARK);
+            area = ui.min_rect();
+            buttons = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+        });
+        let mut found = vec![];
+        texts(&out.shapes, &mut found);
+        (area, buttons, found)
+    }
+
+    fn room_with(alias: &str, topic: Option<&str>, members: u64) -> DirectoryRoom {
+        DirectoryRoom {
+            room_id: "!r:a.org".into(),
+            alias: Some(alias.into()),
+            name: "Room".into(),
+            topic: topic.map(Into::into),
+            members,
+            avatar_url: None,
+            world_readable: false,
+            guest_can_join: false,
+            join_rule: "public".into(),
+            origin: "a.org".into(),
+        }
+    }
+
+    /// Without a topic the count is the line right under the alias and the row keeps its height; with a topic the topic takes a fourth line.
+    #[test]
+    fn a_wrapped_count_sits_right_under_the_alias_and_an_empty_line_adds_no_height() {
+        for zoom in [1., 1.25] {
+            let room = room_with("#synapse-admins:matrix.org", None, 15190);
+            let (area, _, found) = paint_row(&room, &Action::Join, 436., zoom);
+            let at = |s: &str| found.iter().find(|(_, t, _)| t.contains(s)).unwrap_or_else(|| panic!("{zoom}: no «{s}»: {found:?}")).0;
+            let (alias, count) = (at("#synapse"), at("15190"));
+            assert!(count.top() - alias.bottom() < 8., "{zoom}: gap between alias {alias:?} and count {count:?}");
+            assert_eq!(area.height(), ROW, "{zoom}: empty fourth line made the row taller");
+            let (area, _, found) = paint_row(&room_with("#synapse-admins:matrix.org", Some("About"), 15190), &Action::Join, 436., zoom);
+            let (count, topic) = (found.iter().find(|(_, t, _)| t.contains("15190")).unwrap().0, found.iter().find(|(_, t, _)| t == "About").unwrap().0);
+            assert!(topic.top() >= count.bottom() && area.height() == ROW + 18., "{zoom}: topic {topic:?} count {count:?} row {area:?}");
+        }
+    }
+
+    /// On a desktop the whole «alias · N members» is one line that fits.
+    #[test]
+    fn a_desktop_row_keeps_alias_and_count_on_one_line() {
+        let (area, _, found) = paint_row(&room_with("#general:gwdg.de", None, 15428), &Action::Join, 460., 1.);
+        let (_, text, elided) = found.iter().find(|(_, t, _)| t.contains("15428")).expect("count painted");
+        assert!(!elided && text == &format!("#general:gwdg.de · {}", i18n::plural(15428, "{n} member", "{n} members")), "«{text}»");
+        assert_eq!(area.height(), ROW);
+    }
+
+    /// Arabic (RTL) on a phone at zoom 1.25: the count is whole, inside the row, off the button.
+    #[test]
+    fn an_rtl_count_is_whole_and_clear_of_the_button() {
+        i18n::apply(i18n::Preference::Fixed("ar"), None);
+        let (area, buttons, found) = paint_row(&room_with("#synapse-admins:matrix.org", None, 15190), &Action::Join, 436., 1.25);
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        let (rect, _, elided) = found.iter().find(|(_, t, _)| t.contains("15190")).expect("count painted").clone();
+        assert!(!elided && area.expand(0.5).contains_rect(rect) && buttons.iter().all(|b| !b.intersects(rect)), "{rect:?} {area:?} {buttons:?}");
     }
 
     /// `run_ui` after three warm-up frames without events: the adaptive row knows its sizes only from the frame before.
