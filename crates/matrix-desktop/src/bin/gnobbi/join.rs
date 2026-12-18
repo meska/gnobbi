@@ -119,6 +119,7 @@ fn refusal_cause(e: &OperationError, online: bool) -> Cause {
     match e {
         OperationError::Unavailable => Cause::RoomMissing,
         OperationError::Transport => unreachable_cause(online),
+        OperationError::Forbidden => Cause::NotAllowed,
         _ => Cause::Generic,
     }
 }
@@ -166,7 +167,7 @@ mod tests {
         let mut ko = started();
         ko.apply(JoinPhase::Slow, true);
         ko.apply(JoinPhase::Refused(OperationError::Forbidden), true);
-        assert_eq!(ko, JoinState::Failed(Cause::Generic));
+        assert_eq!(ko, JoinState::Failed(Cause::NotAllowed));
     }
 
     #[test]

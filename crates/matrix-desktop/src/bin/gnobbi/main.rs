@@ -1522,7 +1522,7 @@ impl App {
                     "missing" => join.apply(JoinPhase::Refused(OperationError::Unavailable), true),
                     "offline" => join.apply(JoinPhase::Unconfirmed, false),
                     "unreachable" => join.apply(JoinPhase::Unconfirmed, true),
-                    "generic" => join.apply(JoinPhase::Refused(OperationError::Forbidden), true),
+                    "generic" => join.apply(JoinPhase::Refused(OperationError::InvalidInput), true),
                     _ => {}
                 }
                 s.joins.insert(demo.to_owned(), join);

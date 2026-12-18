@@ -8,7 +8,7 @@
 use matrix_desktop::{Sidebar, room_chain};
 use matrix_domain::AccountId;
 use matrix_engine::{
-    RoomListDiff, RoomListEvent, bounded,
+    RoomListEvent, bounded,
     join::{JoinPhase, join_tracked},
     operations::OperationError,
     room_sync::RoomSync,
@@ -56,7 +56,6 @@ fn the_new_room_of_a_replaced_room_opens_on_real_servers() {
         let waiting = async {
             while let Some(ev) = rx.recv().await {
                 if let RoomListEvent::Diff(d) = ev {
-                    let _: &RoomListDiff = &d;
                     sidebar.apply_diff(d);
                     if ready(&sidebar) {
                         return;
@@ -77,8 +76,7 @@ fn the_new_room_of_a_replaced_room_opens_on_real_servers() {
             let (label, mode, new) = (case["label"].as_str().unwrap(), case["mode"].as_str().unwrap(), case["new"].as_str().unwrap());
             let old = case["old"].as_str().unwrap();
             let mut infos: Vec<(String, matrix_engine::RoomInfo)> = sidebar.rooms().iter().map(|r| (r.scope.room_id.as_str().to_owned(), r.info.clone())).collect();
-            for (id, info) in infos.iter_mut().filter(|(id, _)| id == old) {
-                let _ = id;
+            for (_, info) in infos.iter_mut().filter(|(id, _)| id == old) {
                 match mode {
                     "after-nosender" => info.successor_via.clear(),
                     "after-dirty" => {
@@ -97,7 +95,7 @@ fn the_new_room_of_a_replaced_room_opens_on_real_servers() {
             };
             let got = phase_name(&phase);
             println!("CHECK {label} {mode}: {got} via={via:?} after {:.1}s new={new}", t0.elapsed().as_secs_f32());
-            let want = case[format!("expect")].as_str().unwrap_or("report");
+            let want = case["expect"].as_str().unwrap_or("report");
             if want != "report" && !want.split('|').any(|w| w == got) {
                 failures.push(format!("{label} {mode}: expected {want}, got {got}"));
             }
