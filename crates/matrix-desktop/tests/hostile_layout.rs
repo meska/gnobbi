@@ -20,6 +20,7 @@ fn layout(ctx: &egui::Context, text: &str, width: f32) -> (f64, f64, egui::Vec2,
 }
 
 #[test]
+#[ignore = "measurement only, no assert"]
 fn probe() {
     let ctx = egui::Context::default();
     ctx.begin_pass(egui::RawInput::default());

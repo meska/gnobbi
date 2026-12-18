@@ -5,7 +5,7 @@
 #![cfg(feature = "sdk")]
 #![allow(dead_code)]
 
-/// Marco's event: a binary tree of `<table><tr><td>`; the left cell holds `<details><summary>✼</summary>` with the
+/// A hostile event: a binary tree of `<table><tr><td>`; the left cell holds `<details><summary>✼</summary>` with the
 /// next level, the right cell the next level directly. Leaves: `<table><tr><td>✼</td><td>✼</td></tr></table>`.
 /// `depth` 0 = a leaf; leaves = 2^depth.
 pub fn hostile_tree(depth: u32) -> String {

@@ -406,11 +406,12 @@ const MAX_CELLS: usize = 200; // `<td>`/`<th>`
 #[cfg(feature = "sdk")]
 const MAX_OUTPUT_LINES: usize = 200;
 
-/// True when the parsed tree is within the nesting and cell limits. Iterative, and it stops at the first excess,
+/// `None` when the parsed tree is past the nesting or cell limits; else `Some(has_container)`, whether it holds a
+/// `<table>`/`<details>` (the line limit applies only then). Iterative, and it stops at the first excess,
 /// so a hostile tree is never walked deeper than the limit says.
 #[cfg(feature = "sdk")]
-fn within_limits(html: &matrix_sdk::ruma::html::Html) -> bool {
-    let (mut stack, mut cells) = (vec![(html.children(), 0usize)], 0usize);
+fn within_limits(html: &matrix_sdk::ruma::html::Html) -> Option<bool> {
+    let (mut stack, mut cells, mut container) = (vec![(html.children(), 0usize)], 0usize, false);
     while let Some((children, level)) = stack.last_mut() {
         let level = *level;
         let Some(node) = children.next() else {
@@ -419,14 +420,16 @@ fn within_limits(html: &matrix_sdk::ruma::html::Html) -> bool {
         };
         let Some(element) = node.as_element() else { continue };
         let name: &str = &element.name.local;
-        let level = level + usize::from(matches!(name, "table" | "details"));
+        let is_container = matches!(name, "table" | "details");
+        container |= is_container;
+        let level = level + usize::from(is_container);
         cells += usize::from(matches!(name, "td" | "th"));
         if level > MAX_CONTAINER_NESTING || cells > MAX_CELLS {
-            return false;
+            return None;
         }
         stack.push((node.children(), level));
     }
-    true
+    Some(container)
 }
 
 #[cfg(feature = "sdk")]
@@ -438,9 +441,7 @@ fn flatten(html: &str, ctx: &MentionCtx, topic: bool) -> Rich {
     // The whole life of the `Html` (parse, sanitize, render, drop) stays on this thread.
     let work = || {
         let html = Html::parse(html);
-        if !within_limits(&html) {
-            return Rich::default();
-        }
+        let Some(has_container) = within_limits(&html) else { return Rich::default() };
         html.sanitize_with(
             &SanitizerConfig::compat()
                 .remove_reply_fallback()
@@ -448,7 +449,7 @@ fn flatten(html: &str, ctx: &MentionCtx, topic: bool) -> Rich {
                 .max_depth(24),
         );
         let rich = render(html.children(), false, ctx, topic).trimmed();
-        if rich.text.lines().count() > MAX_OUTPUT_LINES {
+        if has_container && rich.text.lines().count() > MAX_OUTPUT_LINES {
             return Rich::default();
         }
         rich
@@ -792,5 +793,79 @@ mod tests {
     #[test]
     fn topic_unrenderable_plain_falls_back_to_itself() {
         assert_eq!(topic_of("<>").text, "<>");
+    }
+
+    // Limits of `flatten`: HTML past them is REFUSED (empty text, no spans, no mentions), so every caller shows the plain body.
+    fn refused(html: &str) -> bool {
+        let users = Default::default();
+        let (text, spans, mentions) = from_html_mentions(html, &MentionCtx { users: &users, me: "", at_room: false });
+        text.trim().is_empty() && spans.is_empty() && mentions.is_empty()
+    }
+
+    fn chain(depth: usize, open: &str, close: &str) -> String {
+        format!("{}✼{}", open.repeat(depth), close.repeat(depth))
+    }
+
+    fn tree(depth: u32) -> String {
+        if depth == 0 {
+            return "<table><tr><td>✼</td><td>✼</td></tr></table>".into();
+        }
+        let sub = tree(depth - 1);
+        format!("<table><tr><td><details><summary>✼</summary>{sub}</details></td><td>{sub}</td></tr></table>")
+    }
+
+    #[test]
+    fn hostile_tree_and_extreme_depth_are_refused() {
+        assert!(refused(&tree(7)));
+        assert_eq!(super::topic("✼", Some(&tree(7))).text, "✼");
+        for html in [
+            chain(1500, "<details><summary>✼</summary>", "</details>"),
+            chain(1500, "<table><tr><td>", "</td></tr></table>"),
+            tree(9),
+        ] {
+            assert!(refused(&html));
+        }
+    }
+
+    #[test]
+    fn small_table_and_details_render_as_before() {
+        assert_eq!(from_html("<table><tr><td>a</td><td>b</td></tr></table>").0, "a b");
+        assert_eq!(from_html("<details><summary>s</summary>t</details>").0, "s\nt");
+        assert_eq!(from_html("<table><tr><td><details><summary>s</summary>t</details></td></tr></table>").0, "s\nt");
+    }
+
+    #[test]
+    fn nesting_at_the_limit_is_kept_and_one_above_is_refused() {
+        for (open, close) in [("<details><summary>✼</summary>", "</details>"), ("<table><tr><td>", "</td></tr></table>")] {
+            assert!(from_html(&chain(4, open, close)).0.contains('✼'));
+            assert!(refused(&chain(5, open, close)));
+        }
+    }
+
+    #[test]
+    fn cells_at_the_limit_are_kept_and_one_above_is_refused() {
+        let wide = |n: usize, tag: &str| format!("<table><tr>{}</tr></table>", format!("<{tag}>✼</{tag}>").repeat(n));
+        assert_eq!(from_html(&wide(200, "td")).0.matches('✼').count(), 200);
+        assert!(refused(&wide(201, "td")));
+        assert!(refused(&wide(201, "th")));
+        assert!(refused(&format!("<table>{}</table>", "<tr><td>✼</td></tr>".repeat(201))));
+    }
+
+    #[test]
+    fn line_limit_applies_only_with_a_table_or_details() {
+        let in_table = |n: usize| format!("<table><tr><td>{}</td></tr></table>", "✼<br>".repeat(n));
+        assert!(refused(&in_table(5000)));
+        assert!(from_html(&in_table(200)).0.contains('✼'));
+        assert!(refused(&in_table(201)));
+        // no table/details: unchanged, however many lines
+        let pre = format!("<pre><code>{}</code></pre>", (0..250).map(|i| format!("l{i}\n")).collect::<String>());
+        let (text, spans) = from_html(&pre);
+        assert_eq!(text, (0..250).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(styled(&text, &spans, Style::Code), [text.as_str(); 2]); // `<pre>` and `<code>` each add a Code span, as before
+        let ps = from_html(&"<p>✼</p>".repeat(150));
+        assert_eq!(ps.0, vec!["✼"; 150].join("\n\n"));
+        assert!(ps.1.is_empty());
+        assert_eq!(from_html(&"<li>✼</li>".repeat(201)).0.matches('✼').count(), 201);
+        assert_eq!(from_html(&"✼<br>".repeat(201)).0.matches('✼').count(), 201);
     }
 }
