@@ -1,13 +1,24 @@
 //! In-app video playback. Apple: AVPlayer decodes (system codecs only) and an AVPlayerItemVideoOutput hands the frames over as RGBA.
 //! Elsewhere `open` answers `None` and the caller keeps the system opener.
 
-use std::path::Path;
+use std::{ops::Range, path::Path, sync::Arc};
 
 /// One decoded picture, tightly packed RGBA8.
 pub struct Frame {
     pub width: usize,
     pub height: usize,
     pub rgba: Vec<u8>,
+}
+
+/// Container of a video file by its brand (AVFoundation picks the demuxer from the name and type): (extension, UTI).
+pub fn container(file: &[u8]) -> (&'static str, &'static str) {
+    if file.get(8..12) == Some(b"qt  ") { ("mov", "com.apple.quicktime-movie") } else { ("mp4", "public.mpeg-4") }
+}
+
+/// The bytes of `data` a loader request for `want` bytes from `offset` gets (a negative or oversized request is cut to the file).
+pub fn byte_range(len: usize, offset: i64, want: i64) -> Range<usize> {
+    let start = usize::try_from(offset).unwrap_or(0).min(len);
+    start..start.saturating_add(usize::try_from(want).unwrap_or(0)).min(len)
 }
 
 pub struct VideoPlayer {
@@ -21,6 +32,12 @@ impl VideoPlayer {
     pub fn open(path: &Path) -> Option<Self> {
         av::Av::open(path).map(|av| Self { av })
     }
+    /// Plays from memory: nothing is written to disk (the bytes may be a decrypted attachment). Same rules as `open`.
+    pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
+        av::Av::open_memory(bytes).map(|av| Self { av })
+    }
+    /// A looping player starts over at the end and never pauses there; a non-looping one pauses on the last frame.
+    pub fn set_looping(&self, on: bool) { self.av.set_looping(on) }
     pub fn play(&self) { self.av.play() }
     pub fn pause(&self) { self.av.pause() }
     pub fn playing(&self) -> bool { self.av.playing() }
@@ -38,6 +55,8 @@ impl VideoPlayer {
 #[cfg(not(any(target_os = "ios", target_os = "macos")))]
 impl VideoPlayer {
     pub fn open(_path: &Path) -> Option<Self> { None }
+    pub fn open_memory(_bytes: Arc<[u8]>) -> Option<Self> { None }
+    pub fn set_looping(&self, _on: bool) {}
     pub fn play(&self) {}
     pub fn pause(&self) {}
     pub fn playing(&self) -> bool { false }
@@ -50,6 +69,11 @@ impl VideoPlayer {
 }
 
 impl VideoPlayer {
+    /// A non-looping video has played to its last frame.
+    pub fn ended(&self) -> bool {
+        let length = self.duration();
+        length > 0. && self.position() >= length - 0.05 && !self.playing()
+    }
     /// Play/pause; from the end it starts over.
     pub fn toggle(&self) {
         if self.playing() {
@@ -64,21 +88,65 @@ impl VideoPlayer {
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod av {
-    use super::Frame;
-    use objc2::{rc::Retained, runtime::AnyObject, AnyThread, MainThreadMarker};
-    use objc2_av_foundation::{AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput};
+    use super::{byte_range, container, Frame};
+    use dispatch2::DispatchQueue;
+    use objc2::{define_class, msg_send, rc::Retained, runtime::{AnyObject, NSObject, ProtocolObject}, AnyThread, DefinedClass, MainThreadMarker};
+    use objc2_av_foundation::{AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset};
     use objc2_core_media::CMTime;
     use objc2_core_video::{CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress};
-    use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
-    use std::path::Path;
+    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSObjectProtocol, NSString, NSURL};
+    use std::{cell::Cell, path::Path, sync::Arc};
 
     /// kCVPixelFormatType_32BGRA.
     const BGRA: i32 = 0x4247_5241;
+
+    /// Longest slice handed to AVFoundation per call: a whole video is never copied twice at once.
+    const CHUNK: usize = 1 << 20;
+
+    define_class!(
+        /// Answers AVFoundation's byte requests from memory, so the file never exists on disk.
+        #[unsafe(super(NSObject))]
+        #[ivars = Arc<[u8]>]
+        struct Loader;
+
+        unsafe impl NSObjectProtocol for Loader {}
+
+        unsafe impl AVAssetResourceLoaderDelegate for Loader {
+            #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
+            fn should_wait(&self, _loader: &AVAssetResourceLoader, request: &AVAssetResourceLoadingRequest) -> bool {
+                let data = self.ivars();
+                unsafe {
+                    if let Some(info) = request.contentInformationRequest() {
+                        info.setContentType(Some(&NSString::from_str(container(data).1)));
+                        info.setContentLength(data.len() as i64);
+                        info.setByteRangeAccessSupported(true);
+                    }
+                    if let Some(req) = request.dataRequest() {
+                        let range = byte_range(data.len(), req.requestedOffset(), req.requestedLength() as i64);
+                        for chunk in data[range].chunks(CHUNK) {
+                            req.respondWithData(&NSData::with_bytes(chunk));
+                        }
+                    }
+                    request.finishLoading();
+                }
+                true
+            }
+        }
+    );
+
+    impl Loader {
+        fn new(bytes: Arc<[u8]>) -> Retained<Self> {
+            unsafe { msg_send![super(Self::alloc().set_ivars(bytes)), init] }
+        }
+    }
 
     pub struct Av {
         player: Retained<AVPlayer>,
         item: Retained<AVPlayerItem>,
         output: Retained<AVPlayerItemVideoOutput>,
+        looping: Cell<bool>,
+        /// The resource loader holds its delegate weakly.
+        _loader: Option<Retained<Loader>>,
     }
 
     fn seconds(t: CMTime) -> f64 {
@@ -89,17 +157,41 @@ mod av {
     impl Av {
         pub fn open(path: &Path) -> Option<Self> {
             let mtm = MainThreadMarker::new()?;
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, mtm))
+        }
+
+        pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
+            let mtm = MainThreadMarker::new()?;
             unsafe {
-                let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
-                let item = AVPlayerItem::playerItemWithURL(&url, mtm);
+                let ext = container(&bytes).0;
+                let url = NSURL::URLWithString(&NSString::from_str(&format!("gnobbi-memory://video/clip.{ext}")))?;
+                let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+                let loader: Retained<Loader> = Loader::new(bytes);
+                asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(DispatchQueue::main()));
+                Some(Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), mtm))
+            }
+        }
+
+        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, mtm: MainThreadMarker) -> Self {
+            unsafe {
                 let format: Retained<AnyObject> = Retained::into_super(Retained::into_super(NSNumber::new_i32(BGRA))).into_super();
                 let key = NSString::from_str("PixelFormatType"); // kCVPixelBufferPixelFormatTypeKey
                 let attributes = NSDictionary::from_retained_objects(&[&*key], &[format]);
                 let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes));
                 item.addOutput(&output);
                 let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
-                Some(Self { player, item, output })
+                if loader.is_some() {
+                    player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
+                }
+                Self { player, item, output, looping: Cell::new(false), _loader: loader }
             }
+        }
+        pub fn set_looping(&self, on: bool) {
+            self.looping.set(on);
+            // None keeps the clock running through the end, so the restart below is one seek, not pause + play.
+            let action = if on { AVPlayerActionAtItemEnd::None } else { AVPlayerActionAtItemEnd::Pause };
+            unsafe { self.player.setActionAtItemEnd(action) }
         }
         pub fn play(&self) { unsafe { self.player.play() } }
         pub fn pause(&self) { unsafe { self.player.pause() } }
@@ -110,6 +202,9 @@ mod av {
         pub fn seek(&self, to: f64) { unsafe { self.player.seekToTime(CMTime::new((to.max(0.) * 1000.) as i64, 1000)) } }
         pub fn mute(&self, muted: bool) { unsafe { self.player.setMuted(muted) } }
         pub fn frame(&self) -> Option<Frame> {
+            // The poster of the last frame stays up until the first frame of the next lap arrives: no flash.
+            let length = self.duration();
+            if self.looping.get() && length > 0. && self.position() >= length - 0.05 { self.seek(0.); }
             unsafe {
                 let now = self.item.currentTime();
                 if !self.output.hasNewPixelBufferForItemTime(now) { return None; }
@@ -134,7 +229,35 @@ mod av {
 
     impl Drop for Av {
         fn drop(&mut self) {
-            unsafe { self.player.pause() }
+            unsafe {
+                self.player.pause();
+                self.item.removeOutput(&self.output);
+                self.player.replaceCurrentItemWithPlayerItem(None);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_by_brand() {
+        let mut mov = vec![0u8; 12];
+        mov[8..12].copy_from_slice(b"qt  ");
+        assert_eq!(container(&mov), ("mov", "com.apple.quicktime-movie"));
+        assert_eq!(container(b"\0\0\0\x18ftypmp42"), ("mp4", "public.mpeg-4"));
+        assert_eq!(container(b""), ("mp4", "public.mpeg-4"));
+    }
+
+    #[test]
+    fn requests_are_cut_to_the_file() {
+        assert_eq!(byte_range(100, 0, 100), 0..100);
+        assert_eq!(byte_range(100, 10, 20), 10..30);
+        assert_eq!(byte_range(100, 90, 1 << 40), 90..100);
+        assert_eq!(byte_range(100, 500, 10), 100..100);
+        assert_eq!(byte_range(100, -5, -1), 0..0);
+        assert_eq!(byte_range(100, 10, i64::MAX), 10..100);
     }
 }
