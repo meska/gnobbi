@@ -383,3 +383,82 @@ fn disposable_progressive_read_moves_marker_and_counter() {
         assert_eq!(end, Some(0), "reaching the newest message leaves nothing unread");
     });
 }
+
+/// Each reader's marker carries the server's own ts: readers of one message put their `m.read` at different times (out of
+/// alphabetical order); the engine's (user, ts) pairs must equal an independent `/sync` readback and fall inside the wall
+/// clock window of the POST. Newest first and the 8 + «+N» cut then hold on the real values.
+/// Needs readers beyond bob and carol: `FIXTURE_EXTRA="u1 u2 ..."` (names), the sender is alice.
+/// Run: `FIXTURE_EXTRA="u1 u2 u3 u4 u5 u6 u7 u8 u9" python3 the auth_smoke script --filter disposable_receipt_times [--server tuwunel]`
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_receipt_times_of_each_reader_match_the_server() {
+    use crate::{RoomListDiff, room_sync::RoomSync};
+    let config = fixture();
+    // Reading order is not alphabetical, so «newest first» cannot pass by luck.
+    let mut readers: Vec<String> = ["carol", "bob"].iter().map(|s| s.to_string()).chain((1..=9).map(|i| format!("u{i}"))
+        .filter(|n| config.get(format!("{n}_token")).is_some())).collect();
+    readers.swap(1, 0);
+    readers.rotate_left(1);
+    let want = readers.len();
+    runtime().block_on(async {
+        let created = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({})).await;
+        let room = created["room_id"].as_str().unwrap().to_owned();
+        // One by one: Synapse refuses more than 10 invites in a createRoom.
+        for n in &readers { room_request(&config, "alice", reqwest::Method::POST, &format!("rooms/{room}/invite"), serde_json::json!({"user_id": format!("@{n}:matrix-desktop.test")})).await; }
+        for n in &readers { room_request(&config, n, reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await; }
+        let mut sync = RoomSync::new(login(&config, "alice", 61).await);
+        sync.sliding_round().await.unwrap();
+        let sent = room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/rcpt-ts"),
+            serde_json::json!({"msgtype":"m.text","body":"letto da molti"})).await;
+        let event = sent["event_id"].as_str().unwrap().to_owned();
+        let now_ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let mut window = std::collections::HashMap::<String, (u64, u64)>::new();
+        let mut batch = sync.sliding_round_after(async {
+            for n in &readers {
+                tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+                let t0 = now_ms();
+                room_request(&config, n, reqwest::Method::POST, &format!("rooms/{room}/receipt/m.read/{event}"), serde_json::json!({})).await;
+                window.insert(format!("@{n}:matrix-desktop.test"), (t0, now_ms()));
+            }
+        }).await.unwrap();
+        // What the engine hands to the window for this event, once every reader is in.
+        let mut got = None;
+        for _ in 0..12 {
+            for change in batch {
+                if let RoomListDiff::Upsert(s) = change && s.scope.room_id.as_str() == room {
+                    if let Some(r) = s.info.public_read_receipts.iter().find(|r| r.event_id.as_str() == event && r.users.len() == want) { got = Some(r.clone()); }
+                }
+            }
+            if got.is_some() { break; }
+            batch = sync.sliding_round().await.unwrap();
+        }
+        let got = got.expect("every reader's marker reaches the engine");
+        // Independent readback: alice's own plain /sync, ephemeral m.receipt.
+        let independent: serde_json::Value = serde_json::from_str(&http(&config)
+            .get(format!("{}_matrix/client/v3/sync", config["url"].as_str().unwrap())).bearer_auth(config["alice_token"].as_str().unwrap())
+            .send().await.unwrap().error_for_status().unwrap().text().await.unwrap()).unwrap();
+        let theirs: std::collections::HashMap<String, u64> = independent["rooms"]["join"][&room]["ephemeral"]["events"].as_array().unwrap().iter()
+            .filter(|e| e["type"] == "m.receipt")
+            .flat_map(|e| e["content"][&event]["m.read"].as_object().unwrap().iter().map(|(u, v)| (u.clone(), v["ts"].as_u64().expect("server sent a ts"))).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(theirs.len(), want, "independent readback sees every reader");
+        let mut pairs = Vec::new();
+        for (u, t) in got.users.iter().zip(&got.times) {
+            let t = t.expect("the engine carries the server's ts");
+            assert_eq!(theirs.get(&u.id), Some(&t), "{}: engine ts equals the server's", u.id);
+            let (lo, hi) = window[&u.id];
+            assert!(t + 2000 >= lo && t <= hi + 2000, "{}: ts {t} outside the POST window {lo}..{hi}", u.id);
+            pairs.push((u.id.clone(), Some(t)));
+        }
+        let distinct: std::collections::HashSet<_> = pairs.iter().map(|p| p.1).collect();
+        assert_eq!(distinct.len(), want, "readers at different times have different ts");
+        let sorted = crate::receipts::newest_first(pairs);
+        let order: Vec<_> = sorted.iter().map(|p| p.0.trim_start_matches('@').split(':').next().unwrap().to_owned()).collect();
+        let mut expected = readers.clone(); expected.reverse();
+        assert_eq!(order, expected, "newest reader first = the last one who read");
+        let (shown, rest) = crate::receipts::shown_and_rest(&sorted);
+        assert_eq!((shown.len(), rest), (want.min(8), want.saturating_sub(8)));
+        println!("RECEIPT_TIMES {}", serde_json::json!({"readers": want, "newest_first": order, "shown": shown.len(), "rest": rest,
+            "ts": sorted.iter().map(|p| p.1).collect::<Vec<_>>()}));
+    });
+}
