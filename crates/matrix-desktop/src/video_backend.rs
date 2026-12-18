@@ -1,0 +1,150 @@
+//! Runs the [`Cmd`]s of `video_player` on real players and reports what they do back to the logic.
+//! The players come from an [`Open`] closure (AVPlayer over memory on Apple, see `matrix_engine::video_play`);
+//! everything here is platform-free and tested with a fake player. Call `poll` once per frame, on the main thread.
+use crate::video_player::{Cmd, Op, Players, Surface};
+pub use matrix_engine::video_play::Frame;
+use matrix_engine::video_play::VideoPlayer;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+/// What the backend needs from a player; `VideoPlayer` is the Apple one.
+pub trait Playback {
+    fn play(&self);
+    fn pause(&self);
+    fn mute(&self, muted: bool);
+    fn set_looping(&self, on: bool);
+    fn seek(&self, seconds: f64);
+    fn position(&self) -> f64;
+    /// 0 until the system knows the length, which is also when the video can start.
+    fn duration(&self) -> f64;
+    fn playing(&self) -> bool;
+    fn failed(&self) -> bool;
+    fn ended(&self) -> bool;
+    /// A picture newer than the last one returned.
+    fn frame(&self) -> Option<Frame>;
+}
+
+impl Playback for VideoPlayer {
+    fn play(&self) { VideoPlayer::play(self) }
+    fn pause(&self) { VideoPlayer::pause(self) }
+    fn mute(&self, muted: bool) { VideoPlayer::mute(self, muted) }
+    fn set_looping(&self, on: bool) { VideoPlayer::set_looping(self, on) }
+    fn seek(&self, seconds: f64) { VideoPlayer::seek(self, seconds) }
+    fn position(&self) -> f64 { VideoPlayer::position(self) }
+    fn duration(&self) -> f64 { VideoPlayer::duration(self) }
+    fn playing(&self) -> bool { VideoPlayer::playing(self) }
+    fn failed(&self) -> bool { VideoPlayer::failed(self) }
+    fn ended(&self) -> bool { VideoPlayer::ended(self) }
+    fn frame(&self) -> Option<Frame> { VideoPlayer::frame(self) }
+}
+
+/// Player over the (already decrypted, in-memory) bytes of the video `key`; `None` when the system cannot play here.
+pub type Open = Box<dyn FnMut(&str) -> Option<Box<dyn Playback>>>;
+
+/// The real opener: `bytes` finds the video in memory, nothing touches the disk.
+pub fn apple_open(mut bytes: impl FnMut(&str) -> Option<Arc<[u8]>> + 'static) -> Open {
+    Box::new(move |key| VideoPlayer::open_memory(bytes(key)?).map(|p| Box::new(p) as Box<dyn Playback>))
+}
+
+/// Pause between two polls while something plays or loads: one video frame at 60 Hz. Idle means no repaint at all.
+pub const TICK: Duration = Duration::from_millis(16);
+/// Polls to wait for the picture of a seek or of the first load while paused (about a second), then give up ticking.
+const WAIT: u8 = 60;
+
+#[derive(Default)]
+pub struct Polled {
+    /// New pictures to upload to the texture of (surface, key).
+    pub frames: Vec<(Surface, String, Frame)>,
+    /// Ask for the next repaint after this long; `None` when no player is alive.
+    pub repaint_after: Option<Duration>,
+}
+
+struct Entry {
+    player: Box<dyn Playback>,
+    loaded: bool,
+    /// Polls left to wait for a picture although nothing plays.
+    wait: u8,
+}
+
+pub struct Backend {
+    open: Open,
+    live: BTreeMap<(Surface, String), Entry>,
+}
+
+impl Backend {
+    pub fn new(open: Open) -> Self {
+        Self { open, live: BTreeMap::new() }
+    }
+
+    pub fn alive(&self) -> usize {
+        self.live.len()
+    }
+
+    /// Execute the commands; what the logic answers (an unplayable video fails at once) is executed too.
+    pub fn run(&mut self, logic: &mut Players, cmds: Vec<Cmd>) {
+        let mut todo = std::collections::VecDeque::from(cmds);
+        while let Some(Cmd { surface, key, op }) = todo.pop_front() {
+            let id = (surface, key);
+            match op {
+                Op::Prepare { muted, looping } => match (self.open)(&id.1) {
+                    Some(player) => {
+                        player.mute(muted);
+                        player.set_looping(looping);
+                        self.live.insert(id, Entry { player, loaded: false, wait: WAIT });
+                    }
+                    None => todo.extend(logic.failed(id.0, &id.1)),
+                },
+                // Dropping the player pauses it, detaches its output and frees the decoder.
+                Op::Release => drop(self.live.remove(&id)),
+                op => {
+                    let Some(e) = self.live.get_mut(&id) else { continue };
+                    match op {
+                        Op::Play => e.player.play(),
+                        Op::Pause => e.player.pause(),
+                        Op::SetMuted(m) => e.player.mute(m),
+                        Op::Seek(s) => {
+                            e.player.seek(f64::from(s));
+                            e.wait = WAIT;
+                        }
+                        Op::Prepare { .. } | Op::Release => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Look at every player: report loaded / failed / ended / position to the logic, collect new pictures.
+    pub fn poll(&mut self, logic: &mut Players) -> Polled {
+        let mut out = Polled::default();
+        let mut cmds = vec![];
+        for ((surface, key), e) in &mut self.live {
+            if e.player.failed() {
+                cmds.extend(logic.failed(*surface, key));
+                continue;
+            }
+            if !e.loaded && e.player.duration() > 0. {
+                e.loaded = true;
+                cmds.extend(logic.loaded(*surface, key));
+            }
+            if e.loaded {
+                if let Some(frame) = e.player.frame() {
+                    e.wait = 0;
+                    out.frames.push((*surface, key.clone(), frame));
+                }
+                if *surface == Surface::Fullscreen {
+                    logic.progress(key, e.player.position() as f32, e.player.duration() as f32);
+                }
+                if e.player.ended() {
+                    cmds.extend(logic.ended(*surface, key));
+                }
+            }
+        }
+        self.run(logic, cmds);
+        // Repaint only while something moves: a load, a playing video, a seek still waiting for its picture.
+        let moving = self.live.values_mut().any(|e| {
+            e.wait = e.wait.saturating_sub(1);
+            !e.loaded || e.player.playing() || e.wait > 0
+        });
+        out.repaint_after = moving.then_some(TICK);
+        out
+    }
+}

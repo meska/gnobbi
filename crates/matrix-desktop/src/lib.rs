@@ -115,6 +115,7 @@ pub use links::{
 };
 mod voice;
 pub mod audio_player;
+pub mod video_backend;
 pub mod video_player;
 pub mod voice_recorder;
 pub mod system_theme;
