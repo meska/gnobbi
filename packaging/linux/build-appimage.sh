@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Gnobbi-x86_64.AppImage from the dist binary (cargo build --profile dist -p matrix-desktop --features linux-vault).
+# Builds Gnobbi-<architecture>.AppImage from the dist binary (cargo build --profile dist -p matrix-desktop --features linux-vault).
 # Only the binary is bundled: its direct libraries are base-system ones; GPU/Wayland/Vulkan libs are dlopen'd from the host.
 # Usage: packaging/linux/build-appimage.sh [output-dir]   (needs mksquashfs; appimagetool is fetched once into $APPIMAGETOOL_DIR)
 set -eu

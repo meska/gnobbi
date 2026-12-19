@@ -366,7 +366,7 @@ jobs:
             --argjson app "$(asset "$app")" --argjson tar "$(asset "$tar")" --argjson win "$(asset "$win")" --argjson mac "$(asset "$mac")" \
             --argjson app_arm "$(asset "$app_arm")" --argjson tar_arm "$(asset "$tar_arm")" --argjson win_arm "$(asset "$win_arm")" \
             --argjson apk "$(asset "$apk" | jq --arg s "$SIGNER_SHA256" '. + {signer_sha256:$s}')" \
-            '{schema:1,channel:"nightly",version:$version,build:$build,commit:$commit,commit_short:$commit[0:7],date:$date,released:$released,run:$run,artifacts:{"linux-x86_64-appimage":$app,"linux-x86_64-tar":$tar,"linux-aarch64-appimage":$app_arm,"linux-aarch64-tar":$tar_arm,"windows-x86_64-zip":$win,"windows-x64-zip":$win,"windows-aarch64-zip":$win_arm,"macos-universal-dmg":$mac,"android-arm64-apk":$apk}}' > latest.json
+            '{schema:1,channel:"nightly",version:$version,build:$build,commit:$commit,commit_short:$commit[0:7],date:$date,released:$released,run:$run,artifacts:{"linux-x86_64-appimage":$app,"linux-x86_64-tar":$tar,"linux-aarch64-appimage":$app_arm,"linux-aarch64-tar":$tar_arm,"windows-x86_64-zip":$win,"windows-x64-zip":$win,"windows-aarch64-zip":$win_arm,"macos-universal-dmg":$mac,"macos-arm64-dmg":$mac,"android-arm64-apk":$apk}}' > latest.json
           printf 'commit: %s\nbuild: %s\nrun: %s\ndate: %s\ncommit_short: %s\n' "$GITHUB_SHA" "$BUILD" "$GITHUB_RUN_NUMBER" "$DATE" "${GITHUB_SHA:0:7}" > ../notes-nightly.md
           existing="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '.[][] | select(.tag_name == "nightly") | .id')"
           for id in $existing; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done

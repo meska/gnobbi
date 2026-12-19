@@ -14,5 +14,6 @@ cp "$root/packaging/macos/Gnobbi.icns" "$A/Contents/Resources/"
 # Ad-hoc signature only (arm64 needs one to run); no Developer ID, no notarization.
 codesign --force --deep -s - "$A"
 ln -s /Applications "$stage/Applications"
+# The release workflow renames this legacy output when packaging a universal binary.
 hdiutil create -volname Gnobbi -srcfolder "$stage" -ov -format UDZO "$out/Gnobbi-$ver-macos-arm64.dmg"
 rm -rf "$stage"

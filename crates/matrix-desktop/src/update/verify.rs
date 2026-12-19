@@ -37,7 +37,7 @@ pub const LINUX_APPIMAGE_AARCH64: &str = "linux-aarch64-appimage";
 /// Historical key of the x86_64 zip (kept: published manifests use it).
 pub const WINDOWS_ZIP: &str = "windows-x64-zip";
 pub const WINDOWS_ZIP_AARCH64: &str = "windows-aarch64-zip";
-pub const MACOS_DMG: &str = "macos-arm64-dmg";
+pub const MACOS_DMG: &str = "macos-universal-dmg";
 pub const ANDROID_APK: &str = "android-arm64-apk";
 
 /// Trusted public keys: 1 or 2, in file order. The first signs releases, the second is the
