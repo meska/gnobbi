@@ -58,6 +58,46 @@ fn egui_view(w: objc2::rc::Retained<objc2_ui_kit::UIWindow>) -> objc2::rc::Retai
     w.rootViewController().and_then(|c| c.view()).unwrap_or_else(|| objc2::rc::Retained::into_super(w))
 }
 
+#[cfg(target_os = "ios")]
+fn ios_window() -> Option<objc2::rc::Retained<objc2_ui_kit::UIWindow>> {
+    app_window(objc2::MainThreadMarker::new()?)
+}
+
+#[cfg(target_os = "ios")]
+pub fn system_dark() -> bool {
+    use objc2::{msg_send, runtime::AnyObject};
+    let Some(window) = ios_window() else { return false };
+    unsafe {
+        let traits: *mut AnyObject = msg_send![&*window, traitCollection];
+        if traits.is_null() { return false; }
+        let style: isize = msg_send![traits, userInterfaceStyle];
+        style == 2
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn set_keyboard_theme(appearance: Option<bool>, system_dark: bool) {
+    use objc2::msg_send;
+    use objc2_ui_kit::UIView;
+    thread_local! { static LAST: std::cell::Cell<Option<(usize, Option<bool>, bool)>> = const { std::cell::Cell::new(None) }; }
+    fn reload_focused(view: &UIView) {
+        let focused: bool = unsafe { msg_send![view, isFirstResponder] };
+        if focused {
+            let _: () = unsafe { msg_send![view, reloadInputViews] };
+        } else {
+            for subview in view.subviews().iter() { reload_focused(&subview); }
+        }
+    }
+    let Some(window) = ios_window() else { return };
+    let Some(view) = window.rootViewController().and_then(|c| c.view()) else { return };
+    let key = (objc2::rc::Retained::as_ptr(&view) as usize, appearance, system_dark);
+    if LAST.with(|last| last.get() == Some(key)) { return; }
+    let style: isize = match appearance { None => 0, Some(false) => 1, Some(true) => 2 };
+    let _: () = unsafe { msg_send![&*view, setOverrideUserInterfaceStyle: style] };
+    reload_focused(&view);
+    LAST.with(|last| last.set(Some(key)));
+}
+
 /// UIEdgeInsets, without the UIGeometry feature.
 #[cfg(target_os = "ios")]
 #[repr(C)]

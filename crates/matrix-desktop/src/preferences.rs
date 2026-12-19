@@ -365,7 +365,43 @@ pub fn local_hour() -> u32 {
     chrono::Timelike::hour(&chrono::Local::now())
 }
 
+#[cfg(test)]
+#[test]
+fn keyboard_appearance_follows_theme_and_automatic_night() {
+    let mut p = Preferences::default();
+    p.auto_night = AutoNight::Off;
+    p.theme = None;
+    assert_eq!(p.keyboard_appearance(false, 12), None);
+    assert_eq!(p.keyboard_appearance(true, 12), None);
+    for t in [Theme::Classic, Theme::Day] {
+        p.theme = Some(t);
+        assert_eq!(p.keyboard_appearance(true, 12), Some(false));
+    }
+    for t in [Theme::Dark, Theme::Night] {
+        p.theme = Some(t);
+        assert_eq!(p.keyboard_appearance(false, 12), Some(true));
+    }
+    p.theme = None;
+    p.auto_night = AutoNight::Schedule;
+    assert_eq!(p.keyboard_appearance(false, 23), Some(true));
+    assert_eq!(p.keyboard_appearance(false, 12), None);
+    p.theme = Some(Theme::Day);
+    p.auto_night = AutoNight::System;
+    assert_eq!(p.keyboard_appearance(true, 12), Some(true));
+    assert_eq!(p.keyboard_appearance(false, 12), Some(false));
+}
+
 impl Preferences {
+    /// None leaves UIKit following the system unless automatic night is active.
+    pub fn keyboard_appearance(&self, system_dark: bool, hour: u32) -> Option<bool> {
+        let effective = self.effective_theme(system_dark, hour);
+        if self.theme.is_none() && !(effective.is_dark() && !system_dark) {
+            None
+        } else {
+            Some(effective.is_dark())
+        }
+    }
+
     /// The theme to paint now: the saved one (or the OS appearance), Night when «notte automatica» applies.
     pub fn effective_theme(&self, system_dark: bool, hour: u32) -> Theme {
         let night = match self.auto_night {

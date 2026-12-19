@@ -717,13 +717,19 @@ impl App {
 
     /// Theme and accent for now (OS appearance, saved choice, automatic night); re-read every minute.
     fn refresh(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "ios")]
+        let system_dark = mobile::system_dark();
+        #[cfg(not(target_os = "ios"))]
         let system_dark = ctx.system_theme().is_some_and(|t| t == egui::Theme::Dark) || (cfg!(target_os = "android") && matrix_desktop::system_theme::android_dark());
+        let hour = matrix_desktop::local_hour();
+        #[cfg(target_os = "ios")]
+        mobile::set_keyboard_theme(self.prefs.keyboard_appearance(system_dark, hour), system_dark);
         let focused = ctx.input(|i| i.focused);
         if cfg!(target_os = "ios") || (focused && !self.was_focused) {
             self.system_scale = metrics::system_scale();
         }
         self.was_focused = focused;
-        self.theme = self.prefs.effective_theme(system_dark, matrix_desktop::local_hour());
+        self.theme = self.prefs.effective_theme(system_dark, hour);
         self.tokens = self.theme.tokens_with(self.prefs.effective_accent());
         let key = (self.theme, self.tokens.accent, self.prefs.text_size, self.prefs.density, self.system_scale.to_bits(), (ctx.content_rect().width() * ctx.zoom_factor()).round() as u32); // the width: a rotation changes the zoom the screen allows
         if self.applied != Some(key) {
@@ -925,7 +931,7 @@ impl eframe::App for App {
         layout_boxes::set(&ctx, self.prefs.debug && self.prefs.layout_boxes);
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
         self.refresh(&ctx);
-        ctx.request_repaint_after(Duration::from_secs(60));
+        ctx.request_repaint_after(Duration::from_secs(if cfg!(target_os = "ios") { 1 } else { 60 }));
         if let Some((path, frame)) = &mut self.shot {
             let secs: u64 = matrix_desktop::hooks::var("GNOBBI_EGUI_SHOT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
             if frame.elapsed().as_secs() >= secs && !self.shot_sent {
