@@ -380,7 +380,7 @@ pub fn read_rows(ui: &mut egui::Ui, h: f32, readers: &[Reader], avatars: &crate:
     for (r, ts) in shown {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let (who, when) = (name(r), ts.map(matrix_desktop::time_fmt::receipt_time));
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, when.as_ref().map_or(who.clone(), |w| format!("{who} {w}"))));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, i18n::t("Read by {names}").replace("{names}", &when.as_ref().map_or(who.clone(), |w| format!("{who} {w}")))));
         let c = crate::dir::flip_pos(rect, pos2(rect.left() + icon_x, rect.center().y));
         let initials: String = who.trim_start_matches('@').chars().take(1).collect::<String>().to_uppercase();
         crate::avatar::paint(ui, c, READ_SIZE, rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(avatars, r.avatar.as_deref()), &initials, 10., rgb(t.avatar_text));
@@ -927,6 +927,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn reader_rows_have_context_in_accessibility_labels() {
+        let readers = [
+            (matrix_engine::history::HistorySender::new("@bruno:t", Some("Bruno")), Some(1_000)),
+            (matrix_engine::history::HistorySender::new("@carla:t", Some("Carla")), None),
+        ];
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut out = ctx.run_ui(Default::default(), |ui| read_rows(ui, ROW, &readers, &Default::default(), &matrix_desktop::DARK));
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.expect("accessibility tree").nodes;
+        for names in [format!("Bruno {}", matrix_desktop::time_fmt::receipt_time(1_000)), "Carla".to_owned()] {
+            let expected = i18n::t("Read by {names}").replace("{names}", &names);
+            assert!(nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Label && n.value() == Some(expected.as_str())), "missing {expected:?}");
+        }
+    }
 
     const P: Pos2 = pos2(100., 300.);
 
