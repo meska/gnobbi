@@ -1541,8 +1541,9 @@ impl Session {
             self.read_dirty = true;
             self.read_after = None;
             self.messages = Some(DemoHistory::new(request.tag.scope().clone(), 0));
+            self.close_viewer();
+            self.video_seen.clear();
             self.media.clear();
-            self.viewer = None;
             self.close_shared(request.tag.scope().clone());
             self.audio = None;
             self.audio_seek = None;
@@ -1566,6 +1567,9 @@ impl Session {
             self.pending = Some(request);
             changed = true;
         } else if scope.is_none() && self.messages.take().is_some() {
+            self.close_viewer();
+            self.video_seen.clear();
+            self.media.clear();
             changed = true;
         }
         // The draft follows the room: stored when leaving, restored when coming back.
@@ -3335,6 +3339,8 @@ impl Session {
 
     pub fn open_viewer(&mut self, id: EventId, video: bool, name: String) {
         let Some(scope) = self.draft_scope.clone() else { return };
+        self.close_viewer();
+        self.media.cancel_video_bytes();
         self.viewer_shared = false;
         self.media.cancel_original();
         self.viewer_pages = 0;
@@ -3372,7 +3378,7 @@ impl Session {
     fn drive_video(&mut self, ctx: &egui::Context) {
         if !self.video.supported() { return; }
         if let Some((id, result)) = self.media.take_video_bytes() {
-            let waiting = self.video_wanted.as_ref() == Some(&id);
+            let waiting = self.video_wanted.as_ref() == Some(&id) && self.viewer.as_ref().is_some_and(|viewer| viewer.id == id);
             match result {
                 Ok(bytes) => {
                     self.video.put(id.as_str(), bytes);
@@ -3432,6 +3438,7 @@ impl Session {
 
     fn viewer_go(&mut self, item: &crate::viewer::Item) {
         self.media.cancel_original();
+        self.media.cancel_video_bytes();
         self.viewer_pages = 0;
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
         self.video.close_fullscreen();
@@ -3445,6 +3452,7 @@ impl Session {
     pub fn close_viewer(&mut self) -> bool {
         if self.viewer.is_none() { return false; }
         self.media.cancel_original();
+        self.media.cancel_video_bytes();
         self.avatar_full = None;
         self.viewer = None;
         self.video.close_fullscreen();
@@ -4758,6 +4766,75 @@ mod leave_tests {
             s.drive_video(&ctx);
             assert_eq!(&*log.borrow(), &["mute false", "play"], "cached={cached}");
             assert!(!s.viewer.as_ref().unwrap().opening);
+        }
+    }
+
+    #[test]
+    fn closing_slow_video_allows_next_video_and_rejects_late_answer() {
+        let mut s = session();
+        s.draft_scope = Some(scope("a"));
+        s.video = crate::video_ui::VideoUi::with(true, |_| Box::new(|_| None));
+        let ctx = crate::icons::test_context();
+        let a = EventId::new("$a");
+        let b = EventId::new("$b");
+        s.open_viewer(a.clone(), true, "a.mp4".into());
+        s.drive_video(&ctx);
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+        s.media.flush(&mut tx);
+        let matrix_engine::media::MediaCommand::VideoBytes { tag, event } = rx.try_recv().unwrap() else { panic!("expected A") };
+        assert_eq!(event, a);
+        assert!(s.close_viewer());
+        s.open_viewer(b.clone(), true, "b.mp4".into());
+        s.drive_video(&ctx);
+        s.media.flush(&mut tx);
+        assert!(matches!(rx.try_recv(), Ok(matrix_engine::media::MediaCommand::VideoBytes { event, .. }) if event == b), "B must not wait for A");
+        assert!(tag.is_cancelled());
+        assert!(!s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag, event: a, result: Ok(vec![1u8].into()) }));
+    }
+
+    #[test]
+    fn changing_room_releases_video_and_cancels_pending_video() {
+        use matrix_desktop::video_backend::{Frame, Playback};
+        use std::{cell::RefCell, rc::Rc};
+        struct Player(Rc<RefCell<usize>>);
+        impl Drop for Player { fn drop(&mut self) { *self.0.borrow_mut() += 1; } }
+        impl Playback for Player {
+            fn play(&self) {} fn pause(&self) {} fn mute(&self, _: bool) {} fn set_looping(&self, _: bool) {}
+            fn seek(&self, _: f64) {} fn position(&self) -> f64 { 0. } fn duration(&self) -> f64 { 5. }
+            fn playing(&self) -> bool { true } fn failed(&self) -> bool { false } fn ended(&self) -> bool { false }
+            fn frame(&self) -> Option<Frame> { None }
+        }
+        for cached in [true, false] {
+            let mut s = session();
+            s.sidebar.select_outside_view(&bots());
+            s.drive_history();
+            let released = Rc::new(RefCell::new(0));
+            let track = released.clone();
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+                bytes.borrow().contains_key(key).then(|| Box::new(Player(track.clone())) as Box<dyn Playback>)
+            }));
+            let id = EventId::new("$old");
+            if cached { s.video.put(id.as_str(), vec![1u8].into()); }
+            s.open_viewer(id.clone(), true, "old.mp4".into());
+            let ctx = crate::icons::test_context();
+            s.drive_video(&ctx);
+            let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+            s.media.flush(&mut tx);
+            let pending = if cached { None } else {
+                let matrix_engine::media::MediaCommand::VideoBytes { tag, event } = rx.try_recv().unwrap() else { panic!("expected video") };
+                Some((tag, event))
+            };
+            s.sidebar.select_outside_view(&other());
+            s.drive_history();
+            assert!(s.viewer.is_none() && s.video_wanted.is_none());
+            assert!(s.video.fullscreen().is_none());
+            if cached { assert_eq!(*released.borrow(), 1); }
+            if let Some((tag, event)) = pending {
+                assert!(tag.is_cancelled());
+                assert!(!s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag, event, result: Ok(vec![1u8].into()) }));
+            }
+            s.drive_video(&ctx);
+            assert!(s.video.fullscreen().is_none());
         }
     }
 

@@ -82,9 +82,7 @@ impl LiveMedia {
         self.cancel_original();
         self.cancel_save();
         self.cancel_audio();
-        self.bytes_views.cancel();
-        (self.bytes, self.bytes_command, self.bytes_done) = (None, None, None);
-        self.bytes_transfer = None;
+        self.cancel_video_bytes();
         self.stop_fetch(false);
     }
     /// Fetch the original of `event` into memory (`max_bytes` at most). One at a time: a fetch the user asked for replaces
@@ -172,6 +170,11 @@ impl LiveMedia {
     /// The bytes of a video asked with `request_video_bytes` (or the error), once.
     pub fn take_video_bytes(&mut self) -> Option<(EventId, Result<std::sync::Arc<[u8]>, MediaError>)> {
         self.bytes_done.take()
+    }
+    pub fn cancel_video_bytes(&mut self) {
+        self.bytes_views.cancel();
+        (self.bytes, self.bytes_command, self.bytes_done) = (None, None, None);
+        self.bytes_transfer = None;
     }
     /// Stop a read that is still running: its answer, if it comes, is dropped.
     pub fn cancel_audio(&mut self) {
