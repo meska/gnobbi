@@ -54,8 +54,8 @@ pub enum PackEdit {
     Add { pack: Option<String>, default_name: String, shortcode: String, png: Vec<u8>, side: u32 },
     /// Uploads an animated file as it is (`sticker_anim::prepare`): its own mimetype and size, no re-encoding; always into the GIF pack (created when missing), `pack` is ignored.
     AddAnimated { pack: Option<String>, default_name: String, shortcode: String, bytes: Vec<u8>, mimetype: String, width: u32, height: u32 },
-    /// Adds a picture or sticker message of `room` as it is (its own mxc and mimetype, so a GIF stays animated); a pack as in `Add`.
-    AddMessage { pack: Option<String>, default_name: String, room: String, event: String },
+    /// Adds a picture or sticker message of `room` as it is (its own mxc and mimetype, so a GIF stays animated); a pack as in `Add`; with `gif` always the GIF pack (created when missing), `pack` is then ignored.
+    AddMessage { pack: Option<String>, default_name: String, room: String, event: String, gif: bool },
     Remove { pack: String, shortcode: String },
     Move { pack: String, shortcode: String, to: String },
     /// Gives a sticker of the pack another shortcode, keeping its picture; refused when `to` is empty, invalid or already in the pack.
@@ -800,7 +800,7 @@ mod sdk {
                 let gif = gif_pack(client).await?;
                 upload(client, Some(gif), &default_name, shortcode, bytes, mimetype, width, height).await
             }
-            PackEdit::AddMessage { pack, default_name, room, event } => {
+            PackEdit::AddMessage { pack, default_name, room, event, gif } => {
                 let room = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| client.get_room(&id)).ok_or(OperationError::InvalidInput)?;
                 let event_id = matrix_sdk::ruma::OwnedEventId::try_from(event.as_str()).map_err(|_| OperationError::InvalidInput)?;
                 let raw = timed(room.event(&event_id, None)).await?;
@@ -836,6 +836,7 @@ mod sdk {
                         sticker.url = timed(async { client.media().upload(&mime, up.bytes, None).await }).await?.content_uri.to_string();
                     }
                 }
+                let pack = if gif { Some(gif_pack(client).await?) } else { pack };
                 let pack = own_pack(client, pack, &default_name).await?;
                 change_pack(client, &pack, |content| {
                     sticker.shortcode = free_shortcode(&content, &sticker.shortcode);

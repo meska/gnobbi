@@ -1103,6 +1103,8 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         stickers::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        list::sticker_sheet_demo(&ctx);
+        #[cfg(debug_assertions)]
         mention_popup::demo(&ctx, &t);
         #[cfg(any(debug_assertions, feature = "test-hooks"))]
         gallery::demo(&ctx, &t);
@@ -2247,6 +2249,7 @@ impl App {
             if let Some(sticker) = s.stickers.chosen.take() { s.send_sticker_thread(sticker); }
             if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
+            if let Some((id, sticker, animated)) = acts.sticker.take() { s.open_sticker_sheet(id, sticker, animated); }
             if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
             if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
             if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
@@ -2439,6 +2442,7 @@ impl App {
                             (menu, save, thread)
                         } else {
                             (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
+                            acts.sticker = None;
                             acts.open_file = None;
                             acts.share_file = None;
                             acts.fetch = None;
@@ -2471,6 +2475,7 @@ impl App {
                     s.open_thread(root);
                 }
                 if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
+            if let Some((id, sticker, animated)) = acts.sticker.take() { s.open_sticker_sheet(id, sticker, animated); }
                 if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
                 if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
                 if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
@@ -2527,6 +2532,7 @@ impl App {
             space::exit_window(ui.ctx(), s, t);
             list::leave_modal(ui.ctx(), s);
             list::sticker_ask_modal(ui.ctx(), s);
+            list::sticker_sheet(ui.ctx(), s);
             space::delete_window(ui.ctx(), s, t);
             members::windows(ui.ctx(), s, t);
             report::window(ui.ctx(), s, t);

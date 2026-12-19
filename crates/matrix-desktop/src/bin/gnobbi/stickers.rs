@@ -430,6 +430,11 @@ impl Panel {
     }
 }
 
+/// Whether one of the own packs already holds the sticker with this mxc (nothing known yet: no).
+pub fn in_packs(packs: &Option<Result<Vec<StickerPack>, ()>>, url: &str) -> bool {
+    matches!(packs, Some(Ok(p)) if p.iter().any(|p| p.stickers.iter().any(|s| s.url == url)))
+}
+
 /// Every picture the tab and the window show (fetched like avatars).
 pub fn urls(panel: &Panel) -> impl Iterator<Item = &str> {
     let room = panel.room_packs.values().filter_map(|r| if let RoomPacks::Ready(l) = r { Some(l) } else { None }).flatten();
@@ -1609,6 +1614,16 @@ mod tests {
             assert!((slots[0].top() - empty_slots[0].top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5, "{window}: {slots:?} {empty_slots:?}");
             assert!(slots[0].top() >= cells[0].bottom() && slots[0].bottom() <= a.bottom() + 0.5, "{window}: {a:?} {:?} {:?}", cells[0], slots[0]);
         }
+    }
+
+    #[test]
+    fn a_sticker_already_in_a_pack_is_known_by_its_mxc() {
+        let mut mine = pack("!a:t.invalid/x");
+        mine.stickers = vec![sticker(1)];
+        let url = mine.stickers[0].url.clone();
+        assert!(in_packs(&Some(Ok(vec![mine.clone()])), &url));
+        assert!(!in_packs(&Some(Ok(vec![mine])), "mxc://t/other"));
+        assert!(!in_packs(&None, &url) && !in_packs(&Some(Err(())), &url), "nothing known yet: offered");
     }
 
     #[test]

@@ -276,6 +276,54 @@ pub fn sticker_ask_modal(ctx: &egui::Context, session: &mut crate::session::Sess
     }
 }
 
+/// The sheet a tap on a sticker opens: the sticker large, and «favourite» and «save» unless it is already in one of the own packs.
+/// «Save» is «Add to my GIFs» for a moving one. Shown over the chat like the other modals; Esc or a click outside closes it.
+pub fn sticker_sheet(ctx: &egui::Context, session: &mut crate::session::Session) {
+    let Some((id, sticker, gif)) = session.sticker_sheet.clone() else { return };
+    let mine = crate::stickers::in_packs(&session.stickers.packs, &sticker.url);
+    let favourite = session.stickers.local.is_favourite(&sticker, gif);
+    let (mut star, mut save) = (false, false);
+    let pictures = &session.pictures;
+    let modal = egui::Modal::new(egui::Id::new("sticker-sheet")).show(ctx, |ui| (star, save) = sheet_body(ui, &id, pictures.get(&id), gif, mine, favourite));
+    if star { session.stickers.local.toggle_favourite(&sticker, gif); }
+    if save { session.sticker_from_message(id, gif, false); }
+    if save || modal.should_close() { session.sticker_sheet = None; }
+}
+
+/// What the sheet holds; true for «favourite» and for «save» when pressed.
+fn sheet_body(ui: &mut egui::Ui, id: &matrix_domain::EventId, tex: Option<&egui::TextureHandle>, gif: bool, mine: bool, favourite: bool) -> (bool, bool) {
+    let (mut star, mut save) = (false, false);
+    crate::dir::scope(ui, |ui| {
+        ui.set_max_width(crate::dir::fit(ui, 280.));
+        ui.vertical_centered(|ui| {
+            match tex {
+                Some(tex) => {
+                    let size = tex.size_vec2();
+                    let shown = ui.add(egui::Image::new(tex).fit_to_exact_size(size * (256. / size.x.max(size.y).max(1.))));
+                    crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(shown.rect));
+                }
+                None => { ui.spinner(); }
+            }
+            if !mine {
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 2. * crate::metrics::button() - ui.spacing().item_spacing.x).max(0.) / 2.);
+                    star = crate::icons::button(ui, crate::icons::Icon::Star, favourite, if favourite { i18n::t("Remove from favourites") } else { i18n::t("Add to favourites") }).clicked();
+                    save = crate::icons::button(ui, crate::icons::Icon::Sticker, false, i18n::t(if gif { "Add to my GIFs" } else { "Add to my stickers" })).clicked();
+                });
+            }
+        });
+    });
+    (star, save)
+}
+
+/// Debug builds, GNOBBI_EGUI_VIEW=sticker-sheet: the sheet alone on a painted 400x300 picture, for screenshots without an account.
+#[cfg(debug_assertions)]
+pub fn sticker_sheet_demo(ctx: &egui::Context) {
+    if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() != Ok("sticker-sheet") { return; }
+    let tex = ctx.load_texture("sticker-sheet-demo", egui::ColorImage::new([400, 300], (0..400 * 300).map(|i| Color32::from_rgb((i % 400 * 255 / 400) as u8, (i / 400 * 255 / 300) as u8, 160)).collect()), Default::default());
+    egui::Modal::new(egui::Id::new("sticker-sheet-demo")).show(ctx, |ui| { sheet_body(ui, &matrix_domain::EventId::new("$demo"), Some(&tex), true, false, false); });
+}
+
 /// The question of the confirmation for a room or space: «Uscire da <nome>?».
 pub fn leave_question(name: &str) -> String {
     i18n::t("Leave {name}?").replace("{name}", &clean_single_line(name))

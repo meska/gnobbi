@@ -107,6 +107,8 @@ pub enum Action {
     Copy,
     Edit,
     Sticker,
+    /// «Add to my stickers» of a moving picture: the same slot and icon, saved in the GIF pack.
+    Gif,
     Share,
     Save,
     EndPoll,
@@ -128,7 +130,7 @@ impl Action {
             Action::Unpin => Icon::PushPinSlash,
             Action::Copy => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
-            Action::Sticker => Icon::Sticker,
+            Action::Sticker | Action::Gif => Icon::Sticker,
             Action::Share => Icon::Export,
             Action::Save => Icon::DownloadSimple,
             Action::EndPoll => Icon::ChartBarHorizontal,
@@ -150,6 +152,7 @@ impl Action {
             (Action::Copy, _) => i18n::t("Copy"),
             (Action::Edit, _) => i18n::t("Edit"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
+            (Action::Gif, _) => i18n::t("Add to my GIFs"),
             (Action::Share, _) => i18n::t("Share"),
             (Action::Save, _) => i18n::t("Save"),
             (Action::EndPoll, false) => i18n::t("Close poll"),
@@ -227,6 +230,9 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
         let touch = crate::mobile::touch();
         list.splice(at..at, file_actions(name).filter(|a| *a == Action::Save || touch));
+    }
+    if let (Some(e), true) = (e, list.contains(&Action::Sticker)) && e.media.as_ref().zip(picture(s)).is_some_and(|(m, id)| s.moving(m, &id)) {
+        list.iter_mut().for_each(|a| if *a == Action::Sticker { *a = Action::Gif });
     }
     if reportable(s).is_some() {
         list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), Action::Report); // Delete stays last
@@ -437,10 +443,10 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
                 s.request_json(scope, target); // the answer (`Session::json_copy`) goes out through `copy_message` on the next poll
             }
         }
-        Action::Sticker => {
+        Action::Sticker | Action::Gif => {
             let id = picture(s);
             let media = selected(s).and_then(|e| e.media.as_ref());
-            let (animated, encrypted) = media.map_or((false, false), |m| (m.animated, m.encrypted));
+            let (animated, encrypted) = media.map_or((false, false), |m| (action == Action::Gif, m.encrypted));
             s.close_menu();
             if let Some(id) = id {
                 s.sticker_from_message(id, animated, encrypted);
@@ -1271,6 +1277,42 @@ mod tests {
         });
         assert_eq!(names, ["Share", "Save"]);
         crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// «Add to my GIFs» for a moving picture, «Add to my stickers» for a still one or a one-frame GIF; never both; the GIF goes to the GIF pack.
+    #[test]
+    fn a_moving_picture_offers_gifs_and_a_still_one_stickers() {
+        use matrix_domain::TimelineId;
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        use matrix_engine::history::MediaKind;
+        let dir = std::env::temp_dir().join(format!("gnobbi-gif-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        // (mimetype says it moves, the decoder found one frame, expected entry)
+        for (animated, one_frame, expected) in [(true, false, "Add to my GIFs"), (false, false, "Add to my stickers"), (true, true, "Add to my stickers")] {
+            let mut e = crate::timeline::test_media("$g", MediaKind::Image, "Image", Some(1024));
+            e.media.as_mut().unwrap().animated = animated;
+            let TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            let id = e.id.clone();
+            s.draft_scope = Some(id.scope.clone());
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            Session::note_frames(&mut s.still, &target, !one_frame);
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            let permissions = MessagePermissions { reply: true, ..Default::default() };
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions }) }));
+            let (_, rows) = entries(&s).unwrap();
+            let labels: Vec<_> = rows.iter().map(|(a, confirm)| a.label(*confirm)).filter(|l| l.starts_with("Add to my")).collect();
+            assert_eq!(labels, [expected], "animated {animated}, one frame {one_frame}: one entry only");
+            if expected == "Add to my GIFs" {
+                apply(&ctx, &mut s, Action::Gif);
+                assert!(matches!(s.stickers.edits.last(), Some(matrix_engine::stickers::PackEdit::AddMessage { gif: true, .. })), "saved in the GIF pack");
+            } else {
+                s.close_menu();
+            }
+        }
     }
 
     #[test]

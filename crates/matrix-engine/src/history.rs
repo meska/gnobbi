@@ -65,6 +65,8 @@ pub struct Media {
     pub album: Option<crate::sending::Album>,
     /// Memory-cache key of the thumbnail the app asks for (`media_sdk::thumb_key`); None for what is not cached.
     pub thumb: Option<String>,
+    /// An `m.sticker`: what the sheet opened by a tap needs (its mxc, to tell whether it is already in a pack, and to favour it).
+    pub sticker: Option<crate::stickers::Sticker>,
 }
 
 /// Formats that can be animated; a WebP may still be a still one, the original is kept either way.
@@ -380,11 +382,11 @@ mod quote_tests {
         assert_eq!(quote_preview("\n  ciao\naltro", None, 10), "ciao");
         assert_eq!(quote_preview("abcdefghij", None, 5), "abcde…");
         assert_eq!(quote_preview("àèìòùàèìòù", None, 3), "àèì…");
-        let m = |kind| Media { kind, label: "x".into(), animated: false, encrypted: false, dims: None, album: None, thumb: None };
+        let m = |kind| Media { kind, label: "x".into(), animated: false, encrypted: false, dims: None, album: None, thumb: None, sticker: None };
         assert_eq!(quote_preview("", Some(&m(MediaKind::Image)), 40), "Photo");
         assert_eq!(quote_preview("didascalia", Some(&m(MediaKind::Image)), 40), "didascalia");
         assert_eq!(quote_preview("", None, 40), "");
-        let a = |label: &str| Media { kind: MediaKind::Audio, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None };
+        let a = |label: &str| Media { kind: MediaKind::Audio, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None, sticker: None };
         assert_eq!(quote_preview("", Some(&a("Voice message · 0:04")), 40), "Voice message");
         assert_eq!(quote_preview("", Some(&a("Audio · 0:04")), 40), "Audio");
     }

@@ -2678,8 +2678,18 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             }
             // Shown as an inline image; the alt text stays in the accessible label, never as caption.
             MsgLikeKind::Sticker(sticker) => {
-                let animated = crate::history::can_animate(sticker.content().info.mimetype.as_deref());
-                media = Some(crate::history::Media { kind: crate::history::MediaKind::Image, label: "Sticker".into(), animated, encrypted: false, dims: None, album: None, thumb: None });
+                use matrix_sdk::ruma::events::sticker::StickerMediaSource;
+                let content = sticker.content();
+                let animated = crate::history::can_animate(content.info.mimetype.as_deref());
+                let url = match &content.source {
+                    StickerMediaSource::Plain(uri) => Some(uri.to_string()),
+                    StickerMediaSource::Encrypted(file) => Some(file.url.to_string()),
+                    _ => None,
+                };
+                let number = |n: Option<matrix_sdk::ruma::UInt>| n.and_then(|n| u32::try_from(u64::from(n)).ok());
+                let shortcode = crate::stickers::shortcode_from(&content.body);
+                let own = url.map(|url| crate::stickers::Sticker { body: shortcode.clone(), shortcode, url, mimetype: content.info.mimetype.clone(), width: number(content.info.width), height: number(content.info.height), size: number(content.info.size) });
+                media = Some(crate::history::Media { kind: crate::history::MediaKind::Image, label: "Sticker".into(), animated, encrypted: false, dims: None, album: None, thumb: None, sticker: own });
                 String::new()
             }
             MsgLikeKind::Poll(state) => {
@@ -3497,7 +3507,7 @@ fn media_of(msgtype: &MessageType) -> Option<crate::history::Media> {
     };
     // A file sent as a picture is labelled like one: its name is never shown.
     let label = if kind == MediaKind::Image { "Image".into() } else { message_label(msgtype) };
-    Some(Media { kind, label, animated, encrypted: match msgtype { MessageType::Image(i) => matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), MessageType::File(f) => kind == MediaKind::Image && matches!(f.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), _ => false }, dims, album: None, thumb })
+    Some(Media { kind, label, animated, encrypted: match msgtype { MessageType::Image(i) => matches!(i.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), MessageType::File(f) => kind == MediaKind::Image && matches!(f.source, matrix_sdk::ruma::events::room::MediaSource::Encrypted(_)), _ => false }, dims, album: None, thumb, sticker: None })
 }
 
 fn thumb_key_of(source: &matrix_sdk::ruma::events::room::MediaSource) -> String {

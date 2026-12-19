@@ -200,10 +200,11 @@ fn disposable_gif_goes_out_animated_and_joins_the_stickers_with_its_mxc() {
         let stored = client.media().get_media_content(&matrix_sdk::media::MediaRequestParameters { source: matrix_sdk::ruma::events::room::MediaSource::Plain(url.as_str().into()), format: matrix_sdk::media::MediaFormat::File }, false).await.unwrap();
         assert_eq!(stored, gif);
         // «Add to my stickers»: same mxc and mimetype, no new upload; then sent as a sticker.
-        edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: sent.as_str().to_owned() }).await.expect("gif added");
+        edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: sent.as_str().to_owned(), gif: true }).await.expect("gif added");
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let listed = packs(&client, account, &scope).await.unwrap();
         let sticker = listed.iter().flat_map(|p| &p.stickers).find(|s| s.shortcode == "gatto_felice").expect("sticker in the pack").clone();
+        assert!(listed.iter().any(|p| crate::stickers::is_gif_pack(&p.id) && p.stickers.iter().any(|s| s.url == sticker.url)), "an animated message goes to the GIF pack");
         assert_eq!((sticker.url.as_str(), sticker.mimetype.as_deref(), sticker.width, sticker.size), (url.as_str(), Some("image/gif"), Some(400), Some(gif.len() as u32)));
         let as_sticker = send(&client, account, &scope, &sticker).await.expect("sticker sent");
         let raw = event(as_sticker.as_str().to_owned()).await;
@@ -258,7 +259,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
                 async move { send_text(&client, account, &request).await.expect("sent") }
             };
             let sent = send_file(&format!("grande {kind}.gif"), gif.clone()).await;
-            edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: sent.as_str().to_owned() }).await.unwrap_or_else(|e| panic!("{kind}: big gif not added: {e:?}"));
+            edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: sent.as_str().to_owned(), gif: false }).await.unwrap_or_else(|e| panic!("{kind}: big gif not added: {e:?}"));
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let listed = packs(&client, account, &scope).await.unwrap();
             let added = listed.iter().flat_map(|p| &p.stickers).find(|s| s.shortcode == format!("grande_{kind}")).unwrap_or_else(|| panic!("{kind}: sticker not in the pack")).clone();
@@ -267,7 +268,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
             assert!(added.url.starts_with("mxc://") && added.size.is_some_and(|n| n as usize <= crate::stickers::MAX_BYTES), "{added:?}");
             // Not a picture: a specific error, not the generic one.
             let text = send_text(&client, account, &SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: "ciao".into(), attachment: None, poll: None, mentions: Vec::new() }).await.expect("text sent");
-            assert_eq!(edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: text.as_str().to_owned() }).await, Err(OperationError::Unsupported));
+            assert_eq!(edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: text.as_str().to_owned(), gif: false }).await, Err(OperationError::Unsupported));
         }
     });
 }
@@ -315,7 +316,7 @@ fn disposable_two_pack_edits_queued_together_keep_one_pack_room_and_both_sticker
         for (i, event) in events.into_iter().enumerate() {
             if i > 0 { tokio::time::sleep(gap).await; }
             let (client, room) = (client.clone(), room.clone());
-            let job = queue.push(async move { edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room, event }).await });
+            let job = queue.push(async move { edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room, event, gif: false }).await });
             jobs.push(tokio::spawn(job));
         }
         for job in jobs { job.await.unwrap().expect("edit ok"); }

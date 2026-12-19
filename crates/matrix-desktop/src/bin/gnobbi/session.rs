@@ -262,6 +262,10 @@ pub struct Session {
     pub stickers: crate::stickers::Panel,
     /// The message whose picture is being fetched for the sticker editor.
     pub sticker_from: Option<EventId>,
+    /// Animated-looking pictures (by mimetype) that decoded to one frame: still, so «Add to my stickers».
+    pub(crate) still: std::collections::HashSet<EventId>,
+    /// The sheet a tap on a sticker opens: message, sticker, moving.
+    pub sticker_sheet: Option<(EventId, matrix_engine::stickers::Sticker, bool)>,
     /// An encrypted picture waits for the «saved unencrypted» confirmation: (message, animated).
     pub sticker_ask: Option<(EventId, bool)>,
     /// Spaces for the room whose menu was opened last; `None` inside until the engine answers.
@@ -821,6 +825,8 @@ impl Session {
             receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),
             sticker_from: None,
+            still: Default::default(),
+            sticker_sheet: None,
             sticker_ask: None,
             space_choices: None,
             space_pick: None,
@@ -1075,6 +1081,23 @@ impl Session {
         false
     }
 
+    /// The decoder's verdict on a picture of the chat, as `media_route` records it: no moving frames means a still one (a one-frame GIF), whatever its mimetype says.
+    pub fn note_frames(still: &mut std::collections::HashSet<EventId>, id: &EventId, moving: bool) {
+        if moving { still.remove(id); } else { still.insert(id.clone()); }
+    }
+
+    /// Whether a picture or sticker moves: what the decoder said when it has (the bytes are already in the cache), else its mimetype; unknown is «sticker».
+    pub fn moving(&self, media: &matrix_engine::history::Media, id: &EventId) -> bool {
+        media.animated && !self.still.contains(id)
+    }
+
+    /// A tap on a sticker: the sheet with its actions, not the viewer.
+    pub fn open_sticker_sheet(&mut self, id: EventId, sticker: matrix_engine::stickers::Sticker, animated: bool) {
+        let moving = animated && !self.still.contains(&id);
+        self.stickers.open = true; // asks for the packs once, to know whether it is already in one
+        self.sticker_sheet = Some((id, sticker, moving));
+    }
+
     /// «Add to my stickers» on a picture or sticker message: its original, then the editor.
     /// An `animated` one (GIF, WebP) is saved as it is, with its own mxc, never through the editor's PNG.
     /// An `encrypted` one first asks: the sticker goes up as an unencrypted file, and nothing is read or sent before the answer.
@@ -1089,7 +1112,7 @@ impl Session {
     pub fn sticker_save(&mut self, id: EventId, animated: bool) {
         let Some(scope) = self.draft_scope.clone() else { return };
         if animated {
-            self.stickers.edit(matrix_engine::stickers::PackEdit::AddMessage { pack: None, default_name: i18n::t("Stickers").to_owned(), room: scope.room_id.as_str().to_owned(), event: id.as_str().to_owned() });
+            self.stickers.edit(matrix_engine::stickers::PackEdit::AddMessage { pack: None, default_name: i18n::t("Stickers").to_owned(), room: scope.room_id.as_str().to_owned(), event: id.as_str().to_owned(), gif: true });
             return;
         }
         self.media.cancel_original();
@@ -1439,6 +1462,7 @@ impl Session {
                             self.thumbs.insert(key, tex.clone(), matrix_desktop::thumb_cache::rgba_bytes(p.width as usize, p.height as usize));
                         }
                         self.pictures.insert(id.clone(), tex);
+                        Self::note_frames(&mut self.still, &id, p.anim.is_some());
                         if let Some(frames) = p.anim { crate::animation::insert(id.as_str().to_owned(), frames); }
                     }
                 }

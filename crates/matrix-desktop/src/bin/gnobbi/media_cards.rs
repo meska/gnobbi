@@ -683,6 +683,7 @@ mod tests {
                 label: "Image".into(),
                 animated: false, encrypted: false,
                 thumb: None,
+                sticker: None,
                 dims: Some((400, 300)),
                 album: album.map(|id| matrix_engine::sending::Album { id: id.into(), index, count: 3 }),
             }),

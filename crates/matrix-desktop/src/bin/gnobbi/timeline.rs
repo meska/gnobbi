@@ -45,6 +45,8 @@ pub struct Acts {
     pub now_playing: Option<(matrix_domain::EventId, bool, f32, Vec<f32>)>,
     pub open_link: Option<matrix_desktop::SafeWebUrl>,
     pub picture: Option<(matrix_domain::EventId, bool, String)>,
+    /// A tap on an `m.sticker`: its sheet opens (message, sticker, moving by mimetype), never the viewer.
+    pub sticker: Option<(matrix_domain::EventId, matrix_engine::stickers::Sticker, bool)>,
     /// Set by the app before drawing: the picture of each inline video that is playing, drawn in place of its thumbnail.
     pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
     /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
@@ -138,7 +140,7 @@ pub fn test_media(id: &str, kind: matrix_engine::history::MediaKind, label: &str
         text: String::new(), outgoing: false, send_state: None, timestamp_ms: 0, styles: Vec::new(), mentions: Vec::new(),
         highlighted: false, thread: None, thread_root: None, reply_to: None, status: false, status_row: None, utd: false,
         video: None, audio: None, poll: None, attachment_name: None, attachment_size: size, sender: None, time: String::new(),
-        media: Some(matrix_engine::history::Media { kind, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None }),
+        media: Some(matrix_engine::history::Media { kind, label: label.into(), animated: false, encrypted: false, dims: None, album: None, thumb: None, sticker: None }),
     }
 }
 
@@ -658,6 +660,48 @@ mod tests {
         }
         crate::mobile::FORCE_TOUCH.set(false);
         (media, disc, radius, named, saved, viewer)
+    }
+
+    /// A click on the middle of the picture of `e` (400x300, loaded): whether the sticker sheet and the viewer were asked.
+    fn tap_middle(e: &matrix_desktop::DemoEvent) -> (bool, bool) {
+        use egui::{Event, PointerButton::Primary, Shape};
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut pictures = super::Pictures::new();
+        let id = match &e.id.id { matrix_domain::TimelineId::Server(id) => id.clone(), _ => unreachable!() };
+        pictures.insert(id, ctx.load_texture("p", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+        let (mut media, mut sheet, mut viewer) = (egui::Rect::NOTHING, false, false);
+        for step in 0..4 {
+            let pos = media.center();
+            let events = match step {
+                2 => vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: Primary, pressed: true, modifiers: Default::default() }],
+                3 => vec![Event::PointerButton { pos, button: Primary, pressed: false, modifiers: Default::default() }],
+                _ => vec![],
+            };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
+            let mut acts = super::Acts::default();
+            let mut out = ctx.run_ui(input, |ui| { super::row(ui, e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT); });
+            (sheet, viewer) = (sheet | acts.sticker.is_some(), viewer | acts.picture.is_some());
+            for s in &out.shapes {
+                if let Shape::Rect(r) = &s.shape && r.rect.width() >= 30. && r.rect.height() >= 30. && r.corner_radius == egui::CornerRadius::same(8) { media = r.rect; }
+            }
+            out.textures_delta.clear();
+        }
+        (sheet, viewer)
+    }
+
+    #[test]
+    fn a_tap_on_a_sticker_opens_its_sheet_and_on_a_picture_the_viewer() {
+        use matrix_engine::history::MediaKind;
+        let mut sticker = super::test_media("$s", MediaKind::Image, "Sticker", None);
+        sticker.media.as_mut().unwrap().dims = Some((400, 300));
+        sticker.media.as_mut().unwrap().sticker = Some(matrix_engine::stickers::Sticker { shortcode: "gatto".into(), body: "gatto".into(), url: "mxc://t/gatto".into(), mimetype: Some("image/gif".into()), width: Some(400), height: Some(300), size: None });
+        sticker.media.as_mut().unwrap().animated = true;
+        assert_eq!(tap_middle(&sticker), (true, false), "a sticker opens the sheet, not the viewer");
+        let mut picture = super::test_media("$p", MediaKind::Image, "Image", None);
+        picture.media.as_mut().unwrap().dims = Some((400, 300));
+        picture.media.as_mut().unwrap().animated = true; // a GIF sent as a picture
+        assert_eq!(tap_middle(&picture), (false, true), "a picture opens the viewer, as before");
     }
 
     #[test]
@@ -1234,7 +1278,9 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let running = acts.transfer.as_ref().is_some_and(|(t, ..)| t == id);
                     let pill_on = video && (running || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some()));
                     let open = |acts: &mut Acts| {
-                        if !pill_on {
+                        if let (true, Some(s)) = (sticker, &media.sticker) {
+                            acts.sticker = Some((id.clone(), s.clone(), media.animated));
+                        } else if !pill_on {
                             acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
                         } else if !running {
                             acts.fetch = matrix_desktop::auto_download::Kind::of(media.kind).map(|k| (id.clone(), k));
