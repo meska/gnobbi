@@ -1,6 +1,15 @@
 [build]
 jobs = 4
 
+[env]
+# GGML_NATIVE=OFF alone still enables AVX2 on native x86 builds.
+GGML_NATIVE = { value = "OFF", force = true }
+GGML_AVX = { value = "OFF", force = true }
+GGML_AVX2 = { value = "OFF", force = true }
+GGML_BMI2 = { value = "OFF", force = true }
+GGML_FMA = { value = "OFF", force = true }
+GGML_F16C = { value = "OFF", force = true }
+
 [alias]
 # Missing translations per language: `cargo i18n`.
 i18n = "test -p matrix-desktop --test i18n_coverage -- --ignored --nocapture"
