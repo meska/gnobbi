@@ -79,7 +79,33 @@ fn absolute_windows(env: &impl Fn(&str) -> Option<String>, key: &str) -> Option<
     env(key).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+#[cfg(all(test, feature = "stt-whisper"))]
+mod models_tests {
+    use super::*;
+
+    #[test]
+    fn speech_models_live_in_private_data() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs { config: root.path().join("config"), data: root.path().join("data"), cache: root.path().join("cache") };
+        assert_eq!(dirs.models().unwrap(), dirs.data.join("models/speech"));
+    }
+}
+
 impl AppDirs {
+    /// Private speech-model directory, created on demand.
+    #[cfg(feature = "stt-whisper")]
+    pub fn models(&self) -> std::io::Result<PathBuf> {
+        #[cfg(target_os = "android")]
+        let base = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| self.data.clone());
+        #[cfg(target_os = "ios")]
+        let base = self.config.clone();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let base = self.data.clone();
+        let dir = base.join("models/speech");
+        crate::create_private_dir(&dir)?;
+        Ok(dir)
+    }
+
     /// Create all three directories, owner-only where the platform supports it.
     pub fn ensure(&self) -> std::io::Result<()> {
         for dir in [&self.config, &self.data, &self.cache] {

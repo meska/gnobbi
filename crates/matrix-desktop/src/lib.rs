@@ -25,6 +25,17 @@ pub mod feedback;
 pub mod hooks;
 pub mod a11y_dump;
 pub mod http;
+pub mod verified_download;
+#[cfg(feature = "stt-whisper")]
+pub mod models;
+#[cfg(all(test, feature = "stt-whisper"))]
+mod models_tests;
+#[cfg(all(test, feature = "stt-whisper"))]
+mod models_tests_extra;
+#[cfg(all(test, feature = "stt-whisper"))]
+mod models_tests_extra_cases;
+#[cfg(test)]
+mod verified_download_tests;
 pub mod crash_log;
 pub mod composer_image;
 pub mod paste_files;

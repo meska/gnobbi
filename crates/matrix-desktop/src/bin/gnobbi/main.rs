@@ -3641,6 +3641,10 @@ fn main() -> eframe::Result {
             let _ = matrix_desktop::AccountCatalog::update(dirs, |c| c.migrate_legacy(dirs));
         }
     }
+    #[cfg(feature = "stt-whisper")]
+    if let Some(d) = &dirs {
+        if let Err(e) = matrix_desktop::models::cleanup(d) { matrix_domain::qeprintln!("model cleanup: {e}"); }
+    }
     let first = Theme::Classic.tokens();
     let icon_pref = dirs.as_ref().map(Preferences::load).unwrap_or_default().icon;
     let make_options = |backend: renderer::Backend| {

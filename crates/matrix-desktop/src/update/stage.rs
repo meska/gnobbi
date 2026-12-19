@@ -123,20 +123,15 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 /// Steps 7-8: receive at most `size + 1` bytes (the cap applies while receiving), then length and hash,
 /// before any chmod or exec. A failure leaves nothing behind; an existing `path` is never touched.
 fn download(path: &Path, c: &Candidate, body: impl Read) -> Result<(), StageError> {
-    let mut out = std::fs::OpenOptions::new();
-    out.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut out, 0o600);
-    let out = out.open(path).map_err(StageError::Io)?;
-    let mut guard = Guard(path, false);
-    {
-        let mut out = out;
-        std::io::copy(&mut body.take(c.size.saturating_add(1)), &mut out).map_err(StageError::Io)?;
-        out.flush().map_err(StageError::Io)?;
-    } // close before guard cleanup on errors, including Windows
-    verify::verify_file(path, c).map_err(StageError::Verify)?;
-    guard.1 = true;
-    Ok(())
+    use crate::verified_download::{fetch_verified, FetchError};
+    use std::sync::atomic::AtomicBool;
+    fetch_verified(path, body, c.size, &c.sha256, &AtomicBool::new(false), &mut |_| {}).map_err(|e| match e {
+        FetchError::Io(e) => StageError::Io(e),
+        FetchError::VerifyIo(e) => StageError::Verify(UpdateError::Io(e.kind())),
+        FetchError::Size { expected, actual } => StageError::Verify(UpdateError::SizeMismatch { expected, actual }),
+        FetchError::Hash => StageError::Verify(UpdateError::Sha256Mismatch),
+        FetchError::Cancelled => StageError::Io(std::io::ErrorKind::Interrupted.into()),
+    })
 }
 
 /// `gnobbi.exe` of the (already verified) zip into `dest`, never more than [`MAX_ARTIFACT_BYTES`]
