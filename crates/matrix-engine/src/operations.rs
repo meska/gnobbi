@@ -640,6 +640,9 @@ pub enum OperationResult {
         tab: SharedTab,
         state: SharedState,
     },
+    /// A sync gap or redaction invalidates private in-memory derivatives.
+    #[cfg(feature = "stt-whisper")]
+    TranscriptInvalidated { scope: Option<RoomScope>, events: Vec<String> },
     /// The sync's news for a room whose shared-media lists were opened.
     SharedMediaLive {
         scope: RoomScope,

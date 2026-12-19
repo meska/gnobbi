@@ -552,6 +552,29 @@ impl RoomListWorker {
                                             None
                                         }
                                     };
+                                    #[cfg(feature = "stt-whisper")]
+                                    {
+                                        let mut invalidations = Vec::new();
+                                        if let Some(updates) = updates.as_ref() {
+                                            for id in updates.left.keys() {
+                                                invalidations.push((Some(RoomScope { account_id: account, room_id: RoomId::new(id.as_str()) }), Vec::new()));
+                                            }
+                                            for (id, update) in &updates.joined {
+                                                let events: Vec<serde_json::Value> = update.timeline.events.iter().filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
+                                                let live = crate::shared_media::live_of(update.timeline.limited, &events);
+                                                if live.stale || !live.redacted.is_empty() {
+                                                    let scope = RoomScope { account_id: account, room_id: RoomId::new(id.as_str()) };
+                                                    invalidations.push((Some(scope), if live.stale { Vec::new() } else { live.redacted }));
+                                                }
+                                            }
+                                        } else {
+                                            invalidations.push((None, Vec::new()));
+                                        }
+                                        for (scope, events) in invalidations {
+                                            let sent = until_stopped(&operation_stop, operation_results.send(OperationResult::TranscriptInvalidated { scope, events })).await;
+                                            clean &= matches!(sent, Some(Ok(())) | None);
+                                        }
+                                    }
                                     for (id, live) in crate::shared_media::live_updates(&operation_client, updates.as_ref(), &shared_watched).await {
                                         if let Some((_, _, m)) = shared.as_ref().filter(|(s, ..)| s.room_id.as_str() == id.as_str()) {
                                             m.apply_live(&live);

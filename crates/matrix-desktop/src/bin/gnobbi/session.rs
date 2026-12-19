@@ -523,6 +523,8 @@ pub struct Session {
     pub pictures: std::collections::HashMap<EventId, egui::TextureHandle>,
     /// Decoded thumbnails of chats seen before, by MXC + size + method: coming back needs no network and no decoding. Emptied at logout.
     pub thumbs: matrix_desktop::thumb_cache::ThumbCache<egui::TextureHandle>,
+    #[cfg(feature = "stt-whisper")]
+    pub transcripts: matrix_desktop::transcript_cache::TranscriptCache,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -801,6 +803,8 @@ impl Session {
             media_route,
             pictures: Default::default(),
             thumbs: matrix_desktop::thumb_cache::ThumbCache::new(matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch())),
+            #[cfg(feature = "stt-whisper")]
+            transcripts: matrix_desktop::transcript_cache::TranscriptCache::new(128, 2 * 1024 * 1024),
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
@@ -895,6 +899,8 @@ impl Session {
         self.history = HistorySession::new();
         self.pending = self.history.select(self.sidebar.selected().map(|r| r.scope.clone()));
         self.forget_shared_lists();
+        #[cfg(feature = "stt-whisper")]
+        self.transcripts.clear();
         self.reconnecting = true;
         Ok(())
     }
@@ -2738,6 +2744,15 @@ impl Session {
                 changed = true;
             }
             return changed;
+        }
+        #[cfg(feature = "stt-whisper")]
+        if let OperationResult::TranscriptInvalidated { ref scope, ref events } = result {
+            match scope {
+                None => self.transcripts.clear(),
+                Some(scope) if events.is_empty() => self.transcripts.invalidate_room(scope.account_id.as_u64(), scope.room_id.as_str()),
+                Some(scope) => for event in events { self.transcripts.invalidate(scope.account_id.as_u64(), scope.room_id.as_str(), event); },
+            }
+            return true;
         }
         if let OperationResult::SharedMediaLive { scope, live } = result {
             self.shared_live(&scope, &live);
@@ -6394,6 +6409,43 @@ mod restore_tests {
 
     fn saved(d: &std::path::Path) -> String { std::fs::read_to_string(d.join("root/last_room")).unwrap_or_default() }
     fn open(s: &Session) -> Option<String> { s.sidebar.selected().map(|r| r.scope.room_id.as_str().to_owned()) }
+
+    #[cfg(feature = "stt-whisper")]
+    fn cached(s: &mut Session, room: &str, event: &str) -> matrix_desktop::transcript_cache::Key {
+        use matrix_engine::transcribe::{EngineId, Lang, Transcript};
+        let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto };
+        s.transcripts.put_if_current(s.transcripts.generation(), key.clone(), Transcript { text: zeroize::Zeroizing::new("synthetic".into()), lang: None, engine: EngineId::Apple });
+        key
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn sync_redaction_and_gap_remove_cached_transcripts() {
+        let d = dir("transcript-redaction");
+        let mut s = session(&d);
+        let a = cached(&mut s, A, "$one");
+        let b = cached(&mut s, B, "$two");
+        s.handle_result(OperationResult::TranscriptInvalidated { scope: Some(scope(A)), events: vec!["$one".into()] });
+        assert!(s.transcripts.get(&a).is_none());
+        assert!(s.transcripts.get(&b).is_some());
+        s.handle_result(OperationResult::TranscriptInvalidated { scope: None, events: Vec::new() });
+        assert!(s.transcripts.get(&b).is_none());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn account_switch_discards_both_sessions_transcripts() {
+        let (mut app, dirs) = two_accounts_one_in_a_space("transcript-switch", true);
+        let a = cached(app.session.as_mut().unwrap(), A, "$one");
+        let b = cached(&mut app.parked[0].session, B, "$two");
+        app.switch_to(0);
+        assert!(app.session.as_mut().unwrap().transcripts.get(&b).is_none());
+        assert!(app.parked[0].session.transcripts.get(&a).is_none());
+        drop(app);
+        for d in dirs { let _ = std::fs::remove_dir_all(&d); }
+    }
 
     #[test]
     fn repeated_clicks_start_one_direct_chat() {

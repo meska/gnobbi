@@ -143,6 +143,8 @@ pub mod system_theme;
 pub use voice::{max_note_samples, voice_attachment};
 pub mod auto_download;
 pub mod thumb_cache;
+#[cfg(feature = "stt-whisper")]
+pub mod transcript_cache;
 mod live_media;
 pub use live_media::{LiveMedia, RETRY_AFTER};
 mod live_operations;

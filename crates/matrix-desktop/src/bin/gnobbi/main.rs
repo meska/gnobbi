@@ -332,6 +332,11 @@ impl App {
     /// Brings parked account `i` on screen; the shown one takes its place in the list.
     fn switch_to(&mut self, i: usize) {
         if i >= self.parked.len() { return; }
+        #[cfg(feature = "stt-whisper")]
+        {
+            if let Some(session) = self.session.as_mut() { session.transcripts.clear(); }
+            self.parked[i].session.transcripts.clear();
+        }
         let target = self.dirs.as_ref().and_then(|d| matrix_desktop::AccountCatalog::load(d).id_for_root(d, &self.parked[i].root)).map(|id| id.as_u64());
         matrix_domain::qeprintln!("Gnobbi: switch request catalog={target:?}");
         self.wake = None;
@@ -600,6 +605,8 @@ impl App {
                 if let Some(session) = session {
                     let control = session.control();
                     control.logout_and_stop();
+                    #[cfg(feature = "stt-whisper")]
+                    if dir == self.root { if let Some(s) = self.session.as_mut() { s.transcripts.clear(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.transcripts.clear(); }
                     // The pictures of this account must not outlive its session.
                     if dir == self.root { if let Some(s) = self.session.as_mut() { s.thumbs.clear(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.thumbs.clear(); }
                     so.wait_for(control);
@@ -698,6 +705,8 @@ impl App {
                 self.switch_to(last);
             }
             Err(error) => {
+                #[cfg(feature = "stt-whisper")]
+                if let Some(session) = self.session.as_mut() { session.transcripts.clear(); }
                 if let Some(mut session) = self.session.take() {
                     session.cancel_json_copy();
                     self.parked.push(Parked { root: self.root.clone(), session, recorded: self.recorded });

@@ -4,6 +4,7 @@ use zeroize::Zeroizing;
 pub const LIMITE_DURATA: u32 = 600;
 
 pub struct Pcm16k(pub Zeroizing<Vec<f32>>);
+#[derive(Clone, PartialEq, Eq)]
 pub enum Lang { Auto, Tag(String) }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability { Ready, NeedsModel { id: &'static str, bytes: u64 }, NeedsSystemAsset, Unsupported }

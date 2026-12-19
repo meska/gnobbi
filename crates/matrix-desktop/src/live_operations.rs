@@ -307,6 +307,8 @@ impl LiveOperations {
     }
     pub fn apply(&mut self, result: OperationResult) -> bool {
         match result {
+            #[cfg(feature = "stt-whisper")]
+            OperationResult::TranscriptInvalidated { .. } => false,
             // Room markers are fire and forget: the next sync projects the outcome.
             OperationResult::RoomMarked { .. }
             | OperationResult::ReadMarkers { .. }
