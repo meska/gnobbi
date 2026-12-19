@@ -19,6 +19,129 @@ pub enum SttError { Unsupported, NoModel, ModelInvalid, TooLong, Decode, NoSpeec
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend { Whisper, Apple, Unsupported }
 
+/// A single in-memory transcription job. The caller owns `id` and cancellation;
+/// set `cancel` to true to cancel either a queued or running job.
+#[cfg(feature = "stt-whisper")]
+pub struct TranscribeCommand {
+    pub id: u64,
+    pub pcm: Pcm16k,
+    pub lang: Lang,
+    pub model: std::path::PathBuf,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Worker output; match `id` to the submitted command and discard stale jobs.
+#[cfg(feature = "stt-whisper")]
+pub enum TranscribeEvent {
+    /// Best-effort inference progress between 0 and 1; updates may be coalesced.
+    Progress { id: u64, fraction: f32 },
+    /// Completed transcript; text stays in zeroizing memory and must not be logged.
+    Done { id: u64, transcript: Transcript },
+    /// Terminal failure, including cooperative cancellation.
+    Failed { id: u64, error: SttError },
+}
+
+/// Start one serial worker on the current Tokio runtime. The command queue holds
+/// at most four pending jobs; `try_send` avoids blocking a UI thread.
+#[cfg(feature = "stt-whisper")]
+pub fn start_whisper_worker() -> (tokio::sync::mpsc::Sender<TranscribeCommand>, tokio::sync::mpsc::Receiver<TranscribeEvent>) {
+    let (commands, mut queue) = tokio::sync::mpsc::channel::<TranscribeCommand>(4);
+    let (output, events) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(async move {
+        while let Some(command) = queue.recv().await {
+            let id = command.id;
+            let progress = output.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                transcribe_whisper(command.pcm, &command.lang, &command.model, &command.cancel, |fraction| {
+                    let _ = progress.try_send(TranscribeEvent::Progress { id, fraction });
+                })
+            }).await.unwrap_or(Err(SttError::Engine));
+            let event = match result {
+                Ok(transcript) => TranscribeEvent::Done { id, transcript },
+                Err(error) => TranscribeEvent::Failed { id, error },
+            };
+            if output.send(event).await.is_err() { break; }
+        }
+    });
+    (commands, events)
+}
+
+#[cfg(feature = "stt-whisper")]
+fn transcribe_whisper(
+    pcm: Pcm16k,
+    lang: &Lang,
+    model: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: impl FnMut(f32),
+) -> Result<Transcript, SttError> {
+    use std::sync::atomic::Ordering;
+    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+    if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
+    if pcm.0.len() > LIMITE_DURATA as usize * 16_000 { return Err(SttError::TooLong); }
+    whisper_rs::install_logging_hooks();
+    let language = match lang {
+        Lang::Auto => None,
+        Lang::Tag(tag) if !tag.contains('\0') && whisper_rs::get_lang_id(tag).is_some() => Some(tag.as_str()),
+        Lang::Tag(_) => return Err(SttError::Unsupported),
+    };
+    if !model.is_file() { return Err(SttError::NoModel); }
+    let context = WhisperContext::new_with_params(model, WhisperContextParameters::default())
+        .map_err(|_| SttError::ModelInvalid)?;
+    if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
+    if pcm.0.is_empty() || pcm.0.iter().all(|sample| *sample == 0.0) { return Err(SttError::NoSpeech); }
+    let mut state = context.create_state().map_err(|_| SttError::Engine)?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_print_realtime(false);
+    params.set_print_progress(false);
+    params.set_print_special(false);
+    params.set_print_timestamps(false);
+    params.set_debug_mode(false);
+    params.set_language(language);
+
+    unsafe extern "C" fn abort(data: *mut std::ffi::c_void) -> bool {
+        // SAFETY: data points to the live AtomicBool until full() returns.
+        unsafe { &*data.cast::<std::sync::atomic::AtomicBool>() }.load(Ordering::Acquire)
+    }
+    unsafe extern "C" fn report<F: FnMut(f32)>(
+        _: *mut whisper_rs::WhisperSysContext,
+        _: *mut whisper_rs::WhisperSysState,
+        percent: i32,
+        data: *mut std::ffi::c_void,
+    ) {
+        // SAFETY: data points to the live callback until full() returns.
+        let callback = unsafe { &mut *data.cast::<F>() };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(percent.clamp(0, 100) as f32 / 100.0)));
+    }
+    fn configure_progress<F: FnMut(f32)>(params: &mut FullParams<'_, '_>, callback: &mut F) {
+        // SAFETY: full() runs synchronously, with callback alive and not accessed elsewhere.
+        unsafe {
+            params.set_progress_callback(Some(report::<F>));
+            params.set_progress_callback_user_data((callback as *mut F).cast());
+        }
+    }
+    // SAFETY: the referenced flag remains alive for the synchronous inference.
+    unsafe {
+        params.set_abort_callback(Some(abort));
+        params.set_abort_callback_user_data((cancel as *const _ as *mut std::sync::atomic::AtomicBool).cast());
+    }
+    configure_progress(&mut params, &mut progress);
+    let result = state.full(params, &pcm.0);
+    if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
+    result.map_err(|_| SttError::Engine)?;
+    let mut text = Zeroizing::new(String::new());
+    for index in 0..state.full_n_segments() {
+        let segment = state.get_segment(index).ok_or(SttError::Engine)?;
+        text.push_str(segment.to_str().map_err(|_| SttError::Engine)?);
+    }
+    if text.trim().is_empty() { return Err(SttError::NoSpeech); }
+    Ok(Transcript {
+        text,
+        lang: whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned),
+        engine: EngineId::Whisper("base-q5_1".into()),
+    })
+}
+
 pub fn select_backend(os: &str, major: u32) -> Backend {
     match os {
         "linux" | "windows" | "android" => Backend::Whisper,
@@ -56,7 +179,12 @@ pub async fn fetch_audio(
 ) -> Result<Pcm16k, SttError> {
     let bytes = crate::video_file::fetch_bytes(client, source, crate::media::MAX_MEDIA_BYTES, tag, progress)
         .await.map_err(|e| if e == crate::media::MediaError::Cancelled { SttError::Cancelled } else { SttError::Engine })?;
-    decode_bytes(bytes)
+    let mut bytes = Zeroizing::new(bytes);
+    if tag.is_cancelled() { return Err(SttError::Cancelled); }
+    let result = tokio::task::spawn_blocking(move || decode_bytes(std::mem::take(&mut *bytes)))
+        .await.map_err(|_| SttError::Engine)?;
+    if tag.is_cancelled() { return Err(SttError::Cancelled); }
+    result
 }
 
 #[cfg(feature = "stt-whisper")]
@@ -115,6 +243,116 @@ fn resample(input: &[f32], rate: u32) -> Result<Pcm16k, SttError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    #[ignore = "requires STT_TEST_MODEL and espeak-ng"]
+    fn whisper_transcribes_synthetic_italian_and_english_and_rejects_silence() {
+        use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+        let model = PathBuf::from(std::env::var_os("STT_TEST_MODEL").expect("STT_TEST_MODEL"));
+        let cancel = AtomicBool::new(false);
+        for (voice, words, expected) in [
+            ("it", "Ciao mondo, questo è un messaggio vocale.", "mondo"),
+            ("en", "Hello world, this is a voice message.", "hello"),
+        ] {
+            let output = Command::new("espeak-ng").args(["-v", voice, "--stdout", words]).output().unwrap();
+            assert!(output.status.success());
+            let pcm = decode_bytes(output.stdout).expect("synthetic audio");
+            let mut updates = Vec::new();
+            let result = transcribe_whisper(pcm, &Lang::Tag(voice.into()), &model, &cancel, |p| updates.push(p));
+            let transcript = result.expect("inference");
+            assert!(transcript.text.to_lowercase().contains(expected));
+            assert_eq!(transcript.lang.as_deref(), Some(voice));
+            assert!(!updates.is_empty());
+            assert!(updates.windows(2).all(|pair| pair[0] <= pair[1]));
+        }
+        let output = Command::new("espeak-ng").args(["-v", "en", "--stdout", "Hello world, this is a voice message."]).output().unwrap();
+        assert!(output.status.success());
+        let pcm = decode_bytes(output.stdout).expect("synthetic audio");
+        let cancelled = transcribe_whisper(pcm, &Lang::Tag("en".into()), &model, &cancel, |_| {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        });
+        assert!(matches!(cancelled, Err(SttError::Cancelled)));
+        cancel.store(false, std::sync::atomic::Ordering::Release);
+        let silence = Pcm16k(Zeroizing::new(vec![0.0; 160_000]));
+        assert!(matches!(transcribe_whisper(silence, &Lang::Tag("it".into()), &model, &cancel, |_| {}), Err(SttError::NoSpeech)));
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[tokio::test]
+    async fn worker_queue_is_bounded() {
+        use std::sync::{Arc, atomic::AtomicBool};
+        let (worker, _events) = start_whisper_worker();
+        for id in 0..5 {
+            let result = worker.try_send(TranscribeCommand {
+                id,
+                pcm: Pcm16k(Zeroizing::new(Vec::new())),
+                lang: Lang::Auto,
+                model: "missing-model".into(),
+                cancel: Arc::new(AtomicBool::new(false)),
+            });
+            assert_eq!(result.is_ok(), id < 4);
+        }
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[tokio::test]
+    async fn worker_reports_cancelled_and_continues_in_order() {
+        use std::sync::{Arc, atomic::AtomicBool};
+        let (worker, mut events) = start_whisper_worker();
+        for id in 0..2 {
+            assert!(worker.send(TranscribeCommand {
+                id,
+                pcm: Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
+                lang: Lang::Tag("it".into()),
+                model: "missing-model".into(),
+                cancel: Arc::new(AtomicBool::new(id == 0)),
+            }).await.is_ok());
+        }
+        assert!(matches!(events.recv().await, Some(TranscribeEvent::Failed { id: 0, error: SttError::Cancelled })));
+        assert!(matches!(events.recv().await, Some(TranscribeEvent::Failed { id: 1, error: SttError::NoModel })));
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn worker_rejects_audio_above_duration_limit_before_opening_model() {
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        assert!(matches!(transcribe_whisper(
+            Pcm16k(Zeroizing::new(vec![0.0; LIMITE_DURATA as usize * 16_000 + 1])),
+            &Lang::Auto,
+            std::path::Path::new("missing-model"),
+            &cancelled,
+            |_| {},
+        ), Err(SttError::TooLong)));
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn invalid_language_never_panics() {
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        for language in ["xx-invalid", "en\0it"] {
+            assert!(matches!(transcribe_whisper(
+                Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
+                &Lang::Tag(language.into()),
+                std::path::Path::new("missing-model"),
+                &cancelled,
+                |_| {},
+            ), Err(SttError::Unsupported)));
+        }
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn cancelled_job_does_not_open_a_missing_model() {
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        assert!(matches!(transcribe_whisper(
+            Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
+            &Lang::Tag("it".into()),
+            std::path::Path::new("missing-model"),
+            &cancelled,
+            |_| {},
+        ), Err(SttError::Cancelled)));
+    }
 
     #[test]
     fn selects_backend_for_each_platform_and_version() {

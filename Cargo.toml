@@ -14,9 +14,16 @@ license = "MIT OR Apache-2.0"
 opt-level = 0
 debug = 0
 
+# whisper-rs-sys otherwise enables WHISPER_DEBUG in its build script.
+[profile.dev.package.whisper-rs-sys]
+debug-assertions = false
+
 [profile.test]
 opt-level = 0
 debug = 0
+
+[profile.test.package.whisper-rs-sys]
+debug-assertions = false
 
 # Delivery build only (`--profile dist`); dev/test keep the fast profiles above.
 [profile.dist]
