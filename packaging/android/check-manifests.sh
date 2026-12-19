@@ -14,4 +14,6 @@ grep -q "$perm" "$direct" || { echo "FAIL: $perm missing from the direct manifes
 svc=UnifiedPushService
 if grep -q "$svc" "$play"; then echo "FAIL: $svc in the play manifest ($play)" >&2; exit 1; fi
 grep -q "$svc" "$direct" || { echo "FAIL: $svc missing from the direct manifest ($direct)" >&2; exit 1; }
+# Photos and videos come from the system pickers and a content:// grant: no media storage permission in either manifest (Play policy).
+for m in "$play" "$direct"; do if grep -qE 'READ_MEDIA_|READ_EXTERNAL_STORAGE' "$m"; then echo "FAIL: a storage permission in $m" >&2; exit 1; fi; done
 echo "ok: play without $perm and $svc, direct with both"

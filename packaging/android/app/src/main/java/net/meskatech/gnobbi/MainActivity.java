@@ -402,6 +402,7 @@ public class MainActivity extends NativeActivity {
             File dir = file.getParentFile();
             if (dir == null || !"video-tmp".equals(dir.getName())) return false;
             String mime = mimeOf(name);
+            if (mime == null) mime = mimeOf(file.getName()); // the name may be «Video» or a caption; the engine chose the file's extension from the event's type
             if (mime == null) return false;
             Uri uri = FileProvider.getUriForFile(context, "net.meskatech.gnobbi.files", file, name);
             context.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)

@@ -1,19 +1,19 @@
 //! First frame of a video as a PNG, for the bubble's poster when the server sent no thumbnail.
-//! Apple: AVFoundation decodes, Windows: Media Foundation (the app ships no decoder). Elsewhere there is no frame and the tile stays.
+//! Apple: AVFoundation decodes, Windows: Media Foundation, Android: MediaMetadataRetriever (the app ships no decoder). Elsewhere there is no frame and the tile stays.
 
-#[cfg(any(target_os = "ios", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
 use crate::video_play::Frame;
 
 /// Longest side of the poster: the bubble draws at most 320 points.
-#[cfg(any(target_os = "ios", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
 const SIDE: usize = 640;
 /// Mean 8-bit brightness under which a frame counts as black (a fade-in).
-#[cfg(any(target_os = "ios", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
 const MIN_LIGHT: u64 = 32;
 
 /// The first candidate that is not a fade-in black, else the brightest, as a PNG; pictures over `SIDE` are skipped.
 /// Candidates are taken one at a time, so the ones after a good picture are never decoded.
-#[cfg(any(target_os = "ios", target_os = "macos", windows, test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
 fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
     let mut best: Option<(u64, Frame)> = None;
     for frame in frames {
@@ -37,7 +37,7 @@ fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
 }
 
 /// The picture scaled down to `SIDE` on its longest side (never up).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android"))]
 fn fit(frame: Frame) -> Frame {
     let longest = frame.width.max(frame.height);
     if longest <= SIDE {
@@ -56,9 +56,50 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
     poster(crate::video_child::pictures(file, &[0.1, 1., 2., 4.]).map(fit))
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", windows, target_os = "android")))]
 pub(crate) fn first_frame(_file: &[u8]) -> Option<Vec<u8>> {
     None
+}
+
+/// `MediaMetadataRetriever` reads the bytes from memory (`VideoFrames.java`): no file, no storage permission, and the system's media
+/// processes parse the clip, so a malformed one is a Java exception caught there, a null here.
+// shortcut: the clip is copied into a byte[]; use NewDirectByteBuffer over the Rust bytes if a big clip runs out of memory.
+#[cfg(target_os = "android")]
+pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
+    use jni::{errors::Error, jni_sig, jni_str, objects::{JObject, JValue}, JavaVM};
+
+    let ctx = std::panic::catch_unwind(ndk_context::android_context).ok()?;
+    // SAFETY: the VM pointer comes from android-activity; from_raw is idempotent.
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
+    vm.attach_current_thread(|env| -> Result<Option<Vec<u8>>, Error> {
+        // SAFETY: the context is a global ref owned by android-activity; JObject has no Drop and is not kept.
+        let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+        // The app's classes are not visible to FindClass on a native thread: the context's class loader finds them.
+        let loader = env.call_method(&context, jni_str!("getClassLoader"), jni_sig!("()Ljava/lang/ClassLoader;"), &[])?.l()?;
+        let name = env.new_string("net.meskatech.gnobbi.VideoFrames")?;
+        let class = env.call_method(&loader, jni_str!("loadClass"), jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"), &[JValue::from(&name)])?.l()?;
+        let class = env.cast_local::<jni::objects::JClass>(class)?;
+        let bytes = env.byte_array_from_slice(file)?;
+        let frames = env.call_static_method(&class, jni_str!("open"), jni_sig!("([B)Lnet/meskatech/gnobbi/VideoFrames;"), &[JValue::from(&bytes)])?.l()?;
+        if frames.is_null() {
+            return Ok(None);
+        }
+        let png = poster([100_000i64, 1_000_000, 2_000_000, 4_000_000].into_iter().filter_map(|us| {
+            let rgba = env.call_method(&frames, jni_str!("at"), jni_sig!("(J)[B"), &[JValue::from(us)]).ok()?.l().ok()?;
+            if rgba.is_null() {
+                return None;
+            }
+            let rgba = env.cast_local::<jni::objects::JByteArray>(rgba).ok()?;
+            let rgba: Vec<u8> = env.convert_byte_array(&rgba).ok()?;
+            let width = env.call_method(&frames, jni_str!("width"), jni_sig!("()I"), &[]).ok()?.i().ok()? as usize;
+            let height = env.call_method(&frames, jni_str!("height"), jni_sig!("()I"), &[]).ok()?.i().ok()? as usize;
+            Some(fit(Frame { width, height, rgba }))
+        }));
+        let _ = env.call_method(&frames, jni_str!("close"), jni_sig!("()V"), &[]);
+        Ok(png)
+    })
+    .ok()
+    .flatten()
 }
 
 /// AVAssetImageGenerator reads a file URL, not memory: the bytes go to a private temp file that is removed before this returns.

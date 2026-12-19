@@ -27,9 +27,13 @@ public class ViewFileTest {
     }
 
     private File file(String folder) throws Exception {
+        return file(folder, "4321-0.pdf");
+    }
+
+    private File file(String folder, String leaf) throws Exception {
         File dir = new File(ctx.getFilesDir(), ".local/share/gnobbi/acct/" + folder);
         assertTrue(dir.mkdirs() || dir.isDirectory());
-        File f = new File(dir, "4321-0.pdf");
+        File f = new File(dir, leaf);
         Files.write(f.toPath(), new byte[] {1, 2, 3});
         return f;
     }
@@ -63,8 +67,15 @@ public class ViewFileTest {
 
     @Test public void aTypeWithoutMimeIsRefusedWithNoChooser() throws Exception {
         for (String name : new String[] {"senza-estensione", "a.zzzunknown", "finisce.", "con spazio"}) {
-            assertFalse(name, MainActivity.view(ctx, file("video-tmp").getPath(), name));
+            assertFalse(name, MainActivity.view(ctx, file("video-tmp", "4321-0.zzzunknown").getPath(), name));
         }
         assertNull(started());
+    }
+
+    @Test public void aNameWithoutExtensionOpensWithTheFilesType() throws Exception {
+        for (String name : new String[] {"video", "Video", "una didascalia"}) {
+            assertTrue(name, MainActivity.view(ctx, file("video-tmp", "4321-0.mp4").getPath(), name));
+            assertEquals(name, "video/mp4", started().getType());
+        }
     }
 }
