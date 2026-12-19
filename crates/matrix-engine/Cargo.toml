@@ -14,6 +14,7 @@ ios-vault = ["sdk", "dep:security-framework", "dep:getrandom"]
 android-vault = ["sdk", "dep:jni", "dep:ndk-context", "dep:getrandom"]
 windows-vault = ["sdk", "dep:windows", "dep:getrandom"]
 sdk = ["dep:windows", "dep:jni", "dep:ndk-context", "dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:rqrr", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse", "dep:getrandom"]
+stt-whisper = ["sdk"]
 
 [dependencies]
 # Push content: the notification extension's reader (iOS NSE, Android FCM service) and the contract test on AccountStore::seal (persistence_tests.rs).
@@ -58,7 +59,7 @@ getrandom = { version = "=0.4.4", optional = true }
 # File protection of the message index (src/search_index.rs, iOS) and the first frame of a video (src/video_frame.rs, AVFoundation does the decoding); same versions as matrix-desktop.
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["alloc", "NSObject", "NSArray", "NSString", "NSDictionary", "NSFileManager", "NSError", "NSURL", "NSValue", "NSData"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["alloc", "NSObject", "NSArray", "NSString", "NSDictionary", "NSFileManager", "NSError", "NSURL", "NSValue", "NSData", "NSProcessInfo"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "AVAssetTrack", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVAssetResourceLoader", "dispatch2", "objc2-core-foundation", "objc2-core-media", "objc2-core-graphics", "objc2-core-video"] }
 dispatch2 = "=0.3.1"
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes"] }

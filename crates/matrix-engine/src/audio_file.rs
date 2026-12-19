@@ -4,6 +4,10 @@
 //! [`DecodedAudio`] and take the waveform from [`waveform`], never a second pass.
 use crate::media::MediaError;
 use opus_pure::{MAX_PACKET_SAMPLES, OggOpusReader, Trim};
+use zeroize::Zeroizing;
+
+#[cfg(test)]
+thread_local! { static LIMIT_REJECT_CAPACITY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// Opus decodes to 8/12/16/24/48 kHz only; 48 kHz needs no resampling for playback.
 pub const DECODE_RATE: u32 = 48_000;
@@ -19,15 +23,35 @@ pub struct DecodedAudio {
 
 /// Ogg/Opus or PCM WAV bytes to mono samples (our own notes are WAV, see `voice.rs` in matrix-desktop).
 pub fn decode_audio(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
+    decode_audio_inner(bytes, None).map_err(|error| match error {
+        LimitedDecodeError::Decode(error) => error,
+        LimitedDecodeError::TooLong => MediaError::TooLarge,
+    })
+}
+
+#[derive(Debug)]
+pub enum LimitedDecodeError {
+    TooLong,
+    Decode(MediaError),
+}
+impl From<MediaError> for LimitedDecodeError {
+    fn from(error: MediaError) -> Self { Self::Decode(error) }
+}
+
+pub fn decode_audio_limited(bytes: &[u8], max_secs: u32) -> Result<DecodedAudio, LimitedDecodeError> {
+    decode_audio_inner(bytes, Some(max_secs))
+}
+
+fn decode_audio_inner(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
     if bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
-        decode_wav(bytes)
+        decode_wav(bytes, max_secs)
     } else {
-        decode_ogg_opus(bytes)
+        decode_ogg_opus_inner(bytes, max_secs)
     }
 }
 
 /// 16-bit PCM WAV, any channel count mixed down. Anything else is `UnsupportedType`, never a panic.
-fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
+fn decode_wav(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
     let (mut channels, mut rate, mut bits, mut data) = (0usize, 0u32, 0u16, None);
     let mut at = 12;
     while let Some(head) = bytes.get(at..at + 8) {
@@ -36,7 +60,7 @@ fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
         match &head[..4] {
             b"fmt " if body.len() >= 16 => {
                 if u16::from_le_bytes([body[0], body[1]]) != 1 {
-                    return Err(MediaError::UnsupportedType);
+                    return Err(MediaError::UnsupportedType.into());
                 }
                 channels = usize::from(u16::from_le_bytes([body[2], body[3]]));
                 rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
@@ -48,14 +72,17 @@ fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
         at = (at + 8).saturating_add(size).saturating_add(size & 1);
     }
     let (Some(data), true) = (data, channels > 0 && rate > 0 && bits == 16) else {
-        return Err(MediaError::UnsupportedType);
+        return Err(MediaError::UnsupportedType.into());
     };
+    if max_secs.is_some_and(|s| (data.len() / (2 * channels)) as u64 > u64::from(rate) * u64::from(s)) {
+        return Err(LimitedDecodeError::TooLong);
+    }
     let samples: Vec<f32> = data
         .chunks_exact(2 * channels)
         .map(|frame| frame.as_chunks::<2>().0.iter().map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.0).sum::<f32>() / channels as f32)
         .collect();
     if samples.is_empty() {
-        return Err(MediaError::Failed);
+        return Err(MediaError::Failed.into());
     }
     Ok(DecodedAudio { samples, sample_rate: rate })
 }
@@ -63,27 +90,48 @@ fn decode_wav(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
 /// Ogg/Opus bytes to mono samples. Empty, truncated, non-Ogg or undecodable input is
 /// a failure, never a panic.
 pub fn decode_ogg_opus(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
+    decode_ogg_opus_inner(bytes, None).map_err(|error| match error {
+        LimitedDecodeError::Decode(error) => error,
+        LimitedDecodeError::TooLong => MediaError::TooLarge,
+    })
+}
+
+fn decode_ogg_opus_inner(bytes: &[u8], max_secs: Option<u32>) -> Result<DecodedAudio, LimitedDecodeError> {
     if bytes.is_empty() {
-        return Err(MediaError::UnsupportedType);
+        return Err(MediaError::UnsupportedType.into());
     }
     let mut reader =
         OggOpusReader::new(std::io::Cursor::new(bytes)).map_err(|_| MediaError::UnsupportedType)?;
     let head = reader.head().clone();
     let channels = usize::from(head.channel_count);
     if channels == 0 {
-        return Err(MediaError::UnsupportedType);
+        return Err(MediaError::UnsupportedType.into());
     }
     let rate = DECODE_RATE as i32;
     let mut decoder = head.decoder(rate).map_err(|_| MediaError::Failed)?;
     let mut trim = Trim::new(&head, rate, channels).map_err(|_| MediaError::Failed)?;
-    let mut block = vec![0.0f32; MAX_PACKET_SAMPLES * channels];
-    let mut samples: Vec<f32> = Vec::new();
+    let mut block = Zeroizing::new(vec![0.0f32; MAX_PACKET_SAMPLES * channels]);
+    let mut samples = Zeroizing::new(Vec::<f32>::new());
     for packet in reader.packets() {
         let packet = packet.map_err(|_| MediaError::Failed)?;
         let n = decoder
             .decode(&packet.data, MAX_PACKET_SAMPLES, &mut block)
             .map_err(|_| MediaError::Failed)?;
         let kept = trim.keep(&packet, &block[..n * channels]);
+        if max_secs.is_some_and(|s| samples.len().saturating_add(kept.len().div_ceil(channels)) as u64 > u64::from(DECODE_RATE) * u64::from(s)) {
+            #[cfg(test)]
+            LIMIT_REJECT_CAPACITY.with(|v| v.set(samples.capacity()));
+            return Err(LimitedDecodeError::TooLong);
+        }
+        if let Some(seconds) = max_secs {
+            let needed = samples.len() + kept.len().div_ceil(channels);
+            if needed > samples.capacity() {
+                let cap = (u64::from(DECODE_RATE) * u64::from(seconds)).min(usize::MAX as u64) as usize;
+                let next = needed.max(samples.capacity().saturating_mul(2)).min(cap);
+                let additional = next - samples.len();
+                samples.reserve_exact(additional);
+            }
+        }
         if channels == 1 {
             samples.extend_from_slice(kept);
         } else {
@@ -94,10 +142,10 @@ pub fn decode_ogg_opus(bytes: &[u8]) -> Result<DecodedAudio, MediaError> {
         }
     }
     if samples.is_empty() {
-        return Err(MediaError::Failed);
+        return Err(MediaError::Failed.into());
     }
     Ok(DecodedAudio {
-        samples,
+        samples: std::mem::take(&mut *samples),
         sample_rate: DECODE_RATE,
     })
 }
@@ -170,6 +218,16 @@ mod tests {
             writer.write_packet(&packet[..n]).unwrap();
         }
         writer.finish().unwrap()
+    }
+
+    #[test]
+    fn limited_decode_rejects_long_ogg_and_accepts_short_ogg() {
+        let short = sample_ogg(48_000, 0.5, 0.4);
+        let long = sample_ogg(48_000, 1.5, 0.4);
+        assert!(super::decode_audio_limited(&short, 1).is_ok());
+        super::LIMIT_REJECT_CAPACITY.with(|v| v.set(0));
+        assert!(matches!(super::decode_audio_limited(&long, 1), Err(super::LimitedDecodeError::TooLong)));
+        super::LIMIT_REJECT_CAPACITY.with(|v| assert!((1..=DECODE_RATE as usize).contains(&v.get())));
     }
 
     #[test]

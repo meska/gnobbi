@@ -268,6 +268,7 @@ pub enum RoomSyncStatus {
 pub mod discovery;
 mod generation;
 pub mod audio_file;
+pub mod transcribe;
 pub mod history;
 pub mod status_line;
 #[cfg(any(
