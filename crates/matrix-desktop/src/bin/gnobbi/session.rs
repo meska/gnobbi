@@ -926,6 +926,7 @@ impl Session {
                     self.sync = Some(s);
                 }
                 RoomListEvent::Diff(diff) => {
+                    self.sync_state.synced();
                     self.sidebar.apply_diff(diff);
                 }
                 // A new event in a room (an upload that finished, a reply from someone else): read the open room again.

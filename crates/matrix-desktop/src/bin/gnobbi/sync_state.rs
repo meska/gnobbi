@@ -16,17 +16,23 @@ pub struct SyncState {
 impl SyncState {
     pub fn status(&mut self, s: RoomSyncStatus) {
         match s {
-            // shortcut: «Ready» is reported once per recovery, not per sync round; upgrade if the engine reports every round.
-            RoomSyncStatus::Ready => self.last_ok = Some(SystemTime::now()),
+            RoomSyncStatus::Ready => self.synced(),
             RoomSyncStatus::AuthenticationFailed | RoomSyncStatus::SyncFailed => self.last_error = Some(s),
             RoomSyncStatus::Connecting => {}
         }
     }
 
+    /// A room-list update arrived, so the sync is alive.
+    // shortcut: a sync round with nothing new reports nothing and leaves no trace here; upgrade if the engine reports every round.
+    pub fn synced(&mut self) { self.last_ok = Some(SystemTime::now()); }
+
     pub fn send(&mut self, e: &SendEvent) {
         match e {
             SendEvent::Result(r) => match &r.result {
-                Err(err) if *err != matrix_engine::sending::SendError::Cancelled => { self.queue.insert(r.transaction_id.clone(), true); }
+                // Only a transaction that entered the queue can fail in it; an upload or a refusal before the queue is not counted.
+                Err(err) if *err != matrix_engine::sending::SendError::Cancelled => {
+                    if let Some(f) = self.queue.get_mut(&r.transaction_id) { *f = true; }
+                }
                 _ => { self.queue.remove(&r.transaction_id); }
             },
             SendEvent::Notice { transaction_id, notice, .. } => match notice {
@@ -96,6 +102,23 @@ mod tests {
         assert_eq!((s.queue.len(), s.queue.values().filter(|f| **f).count()), (2, 2));
         s.send(&notice("a", SendNotice::Retrying));
         assert_eq!(s.queue.values().filter(|f| **f).count(), 1);
+    }
+
+    #[test]
+    fn an_error_for_a_transaction_never_queued_is_not_counted() {
+        let mut s = SyncState::default();
+        for id in ["x", "y", "z"] {
+            s.send(&SendEvent::Result(matrix_engine::sending::SendResult { scope: scope(), transaction_id: TransactionId::new(id), result: Err(SendError::TooLarge) }));
+        }
+        assert_eq!(s.rows(None, "", 0)[3].1, queue_text(0, 0));
+    }
+
+    #[test]
+    fn a_room_list_update_sets_the_last_sync_time() {
+        let mut s = SyncState::default();
+        assert_eq!(s.rows(None, "", 0)[1].1, "—");
+        s.synced();
+        assert_ne!(s.rows(None, "", 0)[1].1, "—");
     }
 
     #[test]
