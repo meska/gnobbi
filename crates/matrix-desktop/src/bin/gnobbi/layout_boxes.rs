@@ -40,7 +40,10 @@ pub fn mark(ui: &egui::Ui, rect: Rect, kind: Kind) {
     let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, flag())).with_clip_rect(ui.clip_rect());
     p.rect_stroke(rect, 0., egui::Stroke::new(1., kind.color()), egui::StrokeKind::Inside);
     if matches!(kind, Kind::Bubble) {
-        p.text(rect.left_top() + egui::vec2(2., 1.), egui::Align2::LEFT_TOP, format!("{:.0}×{:.0}", rect.width(), rect.height()), egui::FontId::monospace(9.), kind.color());
+        let galley = p.layout_no_wrap(format!("{:.0}×{:.0} pt", rect.width(), rect.height()), egui::FontId::monospace(9.), Color32::WHITE);
+        let at = rect.left_top() + egui::vec2(2., 1.);
+        p.rect_filled(Rect::from_min_size(at, galley.size()), 0., Color32::from_black_alpha(200));
+        p.galley(at, galley, Color32::WHITE);
     }
 }
 
@@ -76,5 +79,17 @@ mod tests {
         let (on, used_on) = shapes(true);
         assert!(on > off, "on {on} off {off}");
         assert_eq!(used_off, used_on);
+    }
+
+    #[test]
+    fn the_bubble_label_carries_the_unit() {
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 200.))), ..Default::default() }, |ui| {
+            set(&ui.ctx().clone(), true);
+            mark(ui, Rect::from_min_size(egui::pos2(10., 10.), egui::vec2(100., 50.)), Kind::Bubble);
+        });
+        out.textures_delta.clear();
+        let found = out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "100×50 pt"));
+        assert!(found);
     }
 }

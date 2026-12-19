@@ -340,4 +340,14 @@ mod tests {
             assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Change password")), "{width}: no «Change password» row in the settings");
         }
     }
+
+    /// The drawer's save path writes «Layout boxes» to disk (it is copied field by field, so a missing line loses the switch).
+    #[test]
+    fn persist_saves_the_layout_boxes_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = matrix_desktop::AppDirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+        super::persist(Some(&dirs), &matrix_desktop::Preferences { layout_boxes: true, ..Default::default() });
+        matrix_desktop::flush_writes();
+        assert!(matrix_desktop::Preferences::load(&dirs).layout_boxes);
+    }
 }
