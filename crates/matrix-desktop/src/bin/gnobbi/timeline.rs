@@ -150,10 +150,15 @@ const SAVE_DISC: f32 = 28.;
 
 /// Debug mode: a small origin label over the top right of the element drawn since `top`; painted only, it takes no room.
 fn dev_tag(ui: &egui::Ui, on: bool, top: f32, what: &str, t: &DesignTokens) {
+    let r = ui.max_rect();
+    dev_tag_in(ui, on, top, what, t, (r.left(), r.right()), false);
+}
+
+/// Same, between the `span` edges (left, right), at the trailing edge or, with `leading`, the leading one.
+fn dev_tag_in(ui: &egui::Ui, on: bool, top: f32, what: &str, t: &DesignTokens, span: (f32, f32), leading: bool) {
     if !on { return; }
     let g = ui.painter().layout_no_wrap(what.to_owned(), egui::FontId::monospace(8.), rgb(t.secondary));
-    let r = ui.max_rect();
-    let x = if crate::dir::rtl() { r.left() } else { r.right() - g.size().x };
+    let x = if crate::dir::rtl() != leading { span.0 } else { span.1 - g.size().x };
     let at = egui::pos2(x, top);
     ui.painter().rect_filled(egui::Rect::from_min_size(at, g.size()).expand(1.), 2., rgb(t.surface).gamma_multiply(0.8));
     ui.painter().galley(at, g, rgb(t.secondary));
@@ -377,18 +382,25 @@ mod tests {
 
     /// The real row of `e`, drawn with the debug switch `developer`: its bounds and the text it paints.
     fn origin_row(e: &super::DemoEvent, developer: bool) -> (egui::Rect, String) {
+        let (rect, text, _) = origin_labels(e, &[], developer);
+        (rect, text)
+    }
+
+    /// Same, for an album run `album`, plus the rectangle of every origin label painted.
+    fn origin_labels(e: &super::DemoEvent, album: &[super::DemoEvent], developer: bool) -> (egui::Rect, String, Vec<egui::Rect>) {
         let ctx = crate::icons::test_context();
         let mut acts = super::Acts { developer, ..Default::default() };
         acts.previews = std::sync::Arc::new([("https://fixture.invalid/".to_owned(), matrix_engine::link_preview::LinkPreview { title: Some("T".into()), description: Some("D".into()), image: None })].into());
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let mut rect = egui::Rect::NOTHING;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() }, |ui| {
-            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut acts, Some("Anna"), (false, false), false, None, &[], &[], &tokens);
+            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut acts, Some("Anna"), (false, false), false, None, album, &[], &tokens);
             rect = ui.min_rect();
         });
         out.textures_delta.clear();
-        let text = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|");
-        (rect, text)
+        let texts = || out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t) } else { None });
+        let labels = texts().filter(|t| t.galley.text().contains(" · ")).map(|t| t.galley.rect.translate(t.pos.to_vec2())).collect();
+        (rect, texts().map(|t| t.galley.text().to_owned()).collect::<Vec<_>>().join("|"), labels)
     }
 
     /// Each element of a bubble, one by one: its origin label is painted with the switch on, never with it off, and the layout is the same.
@@ -397,6 +409,7 @@ mod tests {
         use matrix_engine::history::MediaKind::{File, Image};
         let text = || { let mut e = super::test_media("$t:fixture.invalid", File, "File", None); (e.media, e.text) = (None, "see https://fixture.invalid/ now".into()); e.time = "12:34".into(); e };
         let sender = |e: &mut super::DemoEvent| e.sender = Some(matrix_engine::history::HistorySender::new("@a:fixture.invalid", Some("Anna")));
+        let like = || vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }];
         let cases: Vec<(&str, super::DemoEvent)> = vec![
             ("body · body", text()),
             ("link_preview · link_preview", text()),
@@ -405,6 +418,10 @@ mod tests {
             ("forwarded · forwarded", { let mut e = text(); e.forwarded = true; e }),
             ("reply_quote · reply_to", { let mut e = text(); e.reply_to = Some(matrix_engine::history::ReplyRef { event_id: matrix_domain::EventId::new("$o:fixture.invalid"), author: Some("Bea".into()), preview: Some("orig".into()), placeholder: false, state: matrix_engine::history::ReplyState::Resolved }); e }),
             ("reactions · reactions", { let mut e = text(); e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }]; e }),
+            ("sticker · attachment mxc", super::test_media("$s:fixture.invalid", Image, "Sticker", Some(10))),
+            ("file · attachment mxc", super::test_media("$g:fixture.invalid", File, "File", Some(10))),
+            ("reactions · reactions", { let mut e = super::test_media("$o:fixture.invalid", Image, "Image", Some(10)); e.reactions = like(); e }),
+            ("reactions · reactions", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e.reactions = like(); e }),
             ("thread_summary · thread", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e }),
             ("file_card · attachment_name", { let mut e = super::test_media("$f:fixture.invalid", File, "File", Some(10)); e.attachment_name = Some("a.pdf".into()); e }),
             ("media · attachment mxc", super::test_media("$i:fixture.invalid", Image, "Image", Some(10))),
@@ -418,6 +435,31 @@ mod tests {
             assert!(on_text.contains(label), "{label} missing with the switch on: {on_text}");
             assert!(!off_text.contains(label) && !off_text.contains(" · "), "{label} painted with the switch off: {off_text}");
             assert_eq!(off, on, "{label}: the labels moved the layout");
+        }
+        // An album is a run of pictures drawn by its last row.
+        let album: Vec<_> = ["$a1:fixture.invalid", "$a2:fixture.invalid"].map(|id| super::test_media(id, Image, "Image", Some(10))).into();
+        let (off, off_text, _) = origin_labels(&album[1], &album, false);
+        let (on, on_text, _) = origin_labels(&album[1], &album, true);
+        assert!(on_text.contains("album · attachment mxc") && !off_text.contains(" · "), "{on_text}");
+        assert_eq!(off, on, "album: the labels moved the layout");
+    }
+
+    /// Labels of one bubble never cover each other: text with reactions inside the bubble, and the other bubbles that carry several.
+    #[test]
+    fn the_origin_labels_of_a_bubble_do_not_overlap() {
+        let mut e = super::test_media("$t:fixture.invalid", matrix_engine::history::MediaKind::File, "File", None);
+        (e.media, e.text, e.time) = (None, "see https://fixture.invalid/ now, with a few more words to make a wide bubble".into(), "12:34".into());
+        e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }];
+        let mut thread = e.clone();
+        thread.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 });
+        for e in [e, thread] {
+            let (_, text, labels) = origin_labels(&e, &[], true);
+            assert!(text.contains("reactions · reactions") && text.contains("stamp · time/status"), "{text}");
+            for (i, a) in labels.iter().enumerate() {
+                for b in &labels[i + 1..] {
+                    assert!(!a.intersects(*b), "labels overlap: {a:?} {b:?} in {text}");
+                }
+            }
         }
     }
 
@@ -1482,8 +1524,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     dev_tag(ui, dev, y, if !album.is_empty() { "album · attachment mxc" } else if media.kind == MediaKind::File { "file · attachment mxc" } else if sticker { "sticker · attachment mxc" } else { "media · attachment mxc" }, t);
                     if over && !shown.is_empty() {
                         let y = ui.cursor().top();
-                        dev_tag(ui, dev, y, "reactions · reactions", t);
                         crate::reactions::show(ui, e, &shown, group, true, egui::Rect::NOTHING, acts.press, &mut acts.react, t);
+                        dev_tag(ui, dev, y, "reactions · reactions", t);
                     }
                     // Interacted after the pills: on a tiny picture their hit areas reach the disc, and the later widget is the one on top.
                     if let Some(hit) = disc_hit {
@@ -1505,7 +1547,6 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let wave = if !audio.waveform.is_empty() { &audio.waveform } else { now.map_or(&[][..], |n| &n.3) };
                     // One widget id per note: the icon buttons derive theirs from the scope.
                     let y = ui.cursor().top();
-                    dev_tag(ui, dev, y, "voice · audio", t);
                     ui.push_id(("voice", id), |ui| ui.horizontal(|ui| {
                         if crate::icons::button(ui, if playing { crate::icons::Icon::Pause } else { crate::icons::Icon::Play }, true, if playing { i18n::t("Pause") } else { i18n::t("Play") }).clicked() {
                             acts.play = Some(id.clone());
@@ -1533,6 +1574,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             save = true;
                         }
                     }));
+                    dev_tag(ui, dev, y, "voice · audio", t);
                 } else if let (Some(name), Some(media), matrix_domain::TimelineId::Server(id)) = (&e.attachment_name, &e.media, &e.id.id)
                     && media.kind == matrix_engine::history::MediaKind::File
                     && !e.redacted
@@ -1561,21 +1603,23 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(fix), matrix_domain::TimelineId::Server(id)) = (&e.location, &e.id.id)
                     && !e.redacted
                 {
-                    dev_tag(ui, dev, ui.cursor().top(), "place · location", t);
+                    let y = ui.cursor().top();
                     crate::place::show(ui, id.as_str(), fix, &e.text, inner, &mut acts.open_link, t);
+                    dev_tag(ui, dev, y, "place · location", t);
                 } else if let (Some(poll), matrix_domain::TimelineId::Server(id)) = (&e.poll, &e.id.id)
                     && !e.redacted
                 {
-                    dev_tag(ui, dev, ui.cursor().top(), "poll · poll", t);
+                    let y = ui.cursor().top();
                     match crate::poll::bubble(ui, poll, t) {
                         Some(crate::poll::Click::Vote(ix)) => acts.vote = Some((id.clone(), ix)),
                         Some(crate::poll::Click::Votes) => acts.votes = Some(id.clone()),
                         None => {}
                     }
+                    dev_tag(ui, dev, y, "poll · poll", t);
                 } else if e.redacted {
                     ui.label(RichText::new(i18n::t("Message deleted")).italics().color(rgb(t.secondary)));
                 } else if !e.text.is_empty() {
-                    dev_tag(ui, dev, ui.cursor().top(), "body · body", t);
+                    let y = ui.cursor().top();
                     let mut pills: Vec<_> = matrix_desktop::mention_gaps::fitting(&e.text, &e.mentions)
                         .filter_map(|m| match &m.kind { matrix_engine::rich_text::MentionKind::User { sender, .. } => Some((m.range.clone(), sender)), _ => None })
                         .collect();
@@ -1619,18 +1663,20 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     } else if let Some(body) = body {
                         ui.label(body);
                     }
+                    dev_tag(ui, dev, y, "body · body", t);
                 }
                 if let Some((url, p)) = &preview {
                     ui.add_space(4.);
-                    dev_tag(ui, dev, ui.cursor().top(), "link_preview · link_preview", t);
+                    let y = ui.cursor().top();
                     let image = p.image.as_deref().and_then(|m| match avatars.get(m) { Some(crate::avatar::Avatar::Ready(tex)) => Some(tex), _ => None });
                     let card = crate::link_card::show(ui, &crate::link_card::Preview { title: p.title.as_deref().unwrap_or(""), description: p.description.as_deref().unwrap_or(""), image }, t);
                     if card.clicked() && let Some(url) = matrix_desktop::SafeWebUrl::parse(url) {
                         acts.open_link = Some(url);
                     }
+                    dev_tag(ui, dev, y, "link_preview · link_preview", t);
                 }
                 if let Some(th) = &e.thread {
-                    dev_tag(ui, dev, ui.cursor().top(), "thread_summary · thread", t);
+                    let y = ui.cursor().top();
                     ui.horizontal(|ui| {
                         if let Some(s) = &th.latest_sender {
                             let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
@@ -1648,6 +1694,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             }
                         }
                     });
+                    dev_tag(ui, dev, y, "thread_summary · thread", t);
                 }
                 // The real last line decides again (links and mentions are laid out here): pills after it, or a row of their own.
                 let own_row = inside && crate::reactions::in_bubble(last, 0., pills_w, foot_w, ui.available_width() + 2. * PAD_X, PAD_X).mode == crate::reactions::InBubble::OwnRow;
@@ -1672,11 +1719,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 };
                 // Where the time goes when it shares the last line of pills.
                 let mut shared = None;
-                dev_tag(ui, dev, ui.cursor().top(), "stamp · time/status", t);
+                let y = ui.cursor().top();
                 if inside {
                     inline = !own_row;
                     let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
-                    dev_tag(ui, dev, ui.cursor().top(), "reactions · reactions", t);
                     if own_row {
                         ui.add_space(2.);
                         let rows = crate::reactions::own_rows(ui, &shown, right - left, foot_w);
@@ -1689,6 +1735,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         let area = if inner_rtl { egui::Rect::from_min_size(egui::pos2(left, top), Vec2::new(right - last - gap - left, pill_h)) } else { egui::Rect::from_min_size(egui::pos2(left + last + gap, top), Vec2::new(right - left - last - gap, pill_h)) };
                         crate::reactions::show_in(ui, e, &shown, area, inner_rtl, false, acts.press, &mut acts.react, t);
                     }
+                    // Reactions at the trailing edge, the time and status at the leading one: two labels never share a spot.
+                    dev_tag(ui, dev, y, "reactions · reactions", t);
                 }
                 if let Some(rect) = shared {
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(crate::dir::row_of(!inner_rtl, Align::Center)), foot);
@@ -1696,6 +1744,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     ui.add_space(if inline { -FOOT_H } else if bare { 0. } else { 2. });
                     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), FOOT_H), crate::dir::row_of(!inner_rtl, Align::Max), foot);
                 }
+                let r = ui.max_rect();
+                dev_tag_in(ui, dev, y, "stamp · time/status", t, (r.left(), r.right()), true);
             });
         });
         if let (Some(column), false, Some(s)) = (column, below, &e.sender) {
@@ -1710,10 +1760,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         crate::layout_boxes::mark(ui, bubble, crate::layout_boxes::Kind::Bubble);
     });
     if !over && !inside {
-        if acts.developer && !shown.is_empty() {
-            dev_tag(ui, true, bubble.bottom() - 10., "reactions · reactions", t);
-        }
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);
+        if acts.developer && !shown.is_empty() {
+            dev_tag_in(ui, true, bubble.bottom() - 10., "reactions · reactions", t, (bubble.left(), bubble.right()), false);
+        }
     }
     (opened, save, thread)
 }
