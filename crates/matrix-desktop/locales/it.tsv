@@ -582,8 +582,6 @@ message	Unpin	Sgancia
 # share_sheet
 	Share to…	Condividi in…
 	Caption	Didascalia
-	No chats	Nessuna chat
-	Sending…	Invio…
 	Sent	Inviato
 @plural	{n} item	{n} elemento|{n} elementi
 # pick
