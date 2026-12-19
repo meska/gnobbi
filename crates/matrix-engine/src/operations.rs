@@ -3154,8 +3154,11 @@ mod tests {
         let id = |s| matrix_sdk::ruma::UserId::parse(s).unwrap();
         let pl = levels(&[("@mod:x", 50), ("@mod2:x", 50), ("@admin:x", 100)]);
         let rights = |me, who, joined| member_rights(&pl, &id(me), &id(who), joined);
-        // a plain user may do nothing, and deletes nothing
-        assert_eq!(rights("@u:x", "@v:x", true), (MemberRights::default(), false));
+        // a plain user may do nothing, and deletes nothing (but still reports its real level, 0)
+        assert_eq!(
+            rights("@u:x", "@v:x", true),
+            (MemberRights { level: Some(0), ..MemberRights::default() }, false)
+        );
         // the moderator: kick/ban a plain member, offers Moderatore and no Utente (already 0), nothing above self
         let (r, redact) = rights("@mod:x", "@v:x", true);
         assert!(r.kick && r.ban && redact);
@@ -3166,7 +3169,7 @@ mod tests {
             assert!(!r.kick && !r.ban, "{who}");
             assert!(r.levels.is_empty() || who == "@mod:x", "{who}");
         }
-        assert_eq!(rights("@mod:x", "@v:x", false).0, MemberRights::default());
+        assert_eq!(rights("@mod:x", "@v:x", false).0, MemberRights { level: Some(0), ..MemberRights::default() });
         // the admin may give every level the member does not have yet
         assert_eq!(rights("@admin:x", "@mod:x", true).0.levels, vec![0, 100]);
         // role and can_change_role for the UI: custom levels map to the nearest role below, peers/superiors are locked
