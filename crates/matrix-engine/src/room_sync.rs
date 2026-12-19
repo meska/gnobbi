@@ -1087,8 +1087,13 @@ impl RoomListWorker {
                                     continue;
                                 }
                                 OperationCommand::EventJson { scope, target } => {
-                                    let json = crate::forward::event_json(&operation_client, &operation_timelines, account, &scope, &target).await;
-                                    OperationResult::EventJson { target, json }
+                                    // Not awaited here: the encrypted original is a GET, up to 10 s offline.
+                                    let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
+                                    joins.spawn(async move {
+                                        let json = crate::forward::event_json(&client, &timelines, account, &scope, &target).await;
+                                        OperationResult::EventJson { target, json }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::RoomStateJson { scope } => {
                                     let json = crate::room_state::room_state_json(&operation_client, account, &scope).await;

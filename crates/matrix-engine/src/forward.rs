@@ -407,11 +407,12 @@ pub(crate) async fn event_json(
             Some(raw) => room.decrypt_event(raw, None).await.ok().map(|e| e.kind),
             None => None,
         };
-        let (decrypted, info, failure) = match redone {
+        let (mut decrypted, info, failure) = match redone {
             Some(TimelineEventKind::Decrypted(d)) => (serde_json::from_str(d.event.json().get()).ok(), Some(d.encryption_info.as_ref().clone()), None),
             Some(TimelineEventKind::UnableToDecrypt { utd_info, .. }) => (None, None, Some(utd_info.reason)),
             _ => ((!undecrypted).then(|| value.clone()), item.encryption_info().cloned(), None),
         };
+        decrypted.as_mut().map(mask_file_keys);
         let (session, device, key) = match info.as_ref() {
             Some(info) => (info.session_id().map(str::to_owned), info.sender_device.as_ref().map(|d| d.to_string()), match &info.algorithm_info {
                 matrix_sdk::deserialized_responses::AlgorithmInfo::MegolmV1AesSha2 { curve25519_key, .. } => Some(curve25519_key.clone()),
@@ -423,6 +424,18 @@ pub(crate) async fn event_json(
         value = encrypted_source(encrypted_value.as_ref(), decrypted, outcome, [session, device, key]);
     }
     serde_json::to_string_pretty(&value).ok()
+}
+
+/// The AES key of an encrypted attachment (`file`, `info.thumbnail_file`, also inside `m.new_content`) must not reach the copy; url, iv and hashes stay.
+#[cfg(any(feature = "sdk", test))]
+fn mask_file_keys(event: &mut Value) {
+    for base in ["/content", "/content/m.new_content"] {
+        for file in ["file", "info/thumbnail_file"] {
+            if let Some(k) = event.pointer_mut(&format!("{base}/{file}/key/k")) {
+                *k = json!("<redacted>");
+            }
+        }
+    }
 }
 
 /// `ok` when decrypted, `missing_keys` when the session is missing or withheld, else `error` with the SDK's reason.
@@ -590,6 +603,30 @@ async fn send_to(client: &matrix_sdk::Client, room_id: &str, source: &Source<'_>
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_keys_are_masked_in_all_four_places_and_nothing_else_changes() {
+        let file = |u: &str| json!({"url": u, "iv": "IV", "hashes": {"sha256": "H"}, "v": "v2", "key": {"alg": "A256CTR", "k": "SECRETK", "kty": "oct"}});
+        let body = || json!({"msgtype": "m.file", "body": "a.txt", "file": file("mxc://a"), "info": {"size": 3, "thumbnail_file": file("mxc://t")}});
+        let mut content = body();
+        content["m.new_content"] = body();
+        let mut event = json!({"type": "m.room.message", "content": content});
+        mask_file_keys(&mut event);
+        assert!(!event.to_string().contains("SECRETK"));
+        let c = &event["content"];
+        for f in [&c["file"], &c["info"]["thumbnail_file"], &c["m.new_content"]["file"], &c["m.new_content"]["info"]["thumbnail_file"]] {
+            assert_eq!((f["key"]["k"].as_str(), f["iv"].as_str(), f["key"]["alg"].as_str()), (Some("<redacted>"), Some("IV"), Some("A256CTR")));
+        }
+        assert_eq!((c["file"]["url"].as_str(), c["body"].as_str(), c["info"]["size"].as_i64()), (Some("mxc://a"), Some("a.txt"), Some(3)));
+        // Plain text and odd shapes pass through untouched.
+        for v in [json!({"content": {"body": "hi"}}), json!({"content": "text"}), json!({"content": {"file": 3, "info": 1}}), json!(null), json!([1])] {
+            let mut w = v.clone();
+            mask_file_keys(&mut w);
+            assert_eq!(w, v);
+        }
+    }
+
     #[test]
     fn decryption_outcome_tells_ok_missing_keys_and_a_readable_error() {
         use matrix_sdk::deserialized_responses::UnableToDecryptReason as Why;
@@ -651,8 +688,6 @@ mod tests {
         let out = super::encrypted_source(None, None, serde_json::json!({"status": "unknown"}), [Some("S".into()), None, None]);
         assert_eq!((out["encrypted"].is_null(), out["session_id"].as_str()), (true, Some("S")));
     }
-
-    use super::*;
 
     fn src<'a>(content: &'a Value, edit: Option<&'a Value>) -> Source<'a> {
         Source { room_id: "!src:hs.org", event_id: "$ev", sender: "@alice:hs.org", origin_server_ts: 7, event_type: MESSAGE, content, edit }

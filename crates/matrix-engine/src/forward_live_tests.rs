@@ -421,21 +421,43 @@ fn disposable_event_json_of_plain_and_encrypted_messages() {
                 assert!(!text.contains(&format!("\"{field}\"")), "{name}: key-like field {field} in the output: {text}");
             }
         }
-        // Redacted: nothing of the text, no crash, and still no key.
+        // Encrypted attachment: the AES key of the file never reaches the copy; url and iv stay.
+        let room_enc = alice.get_room(&matrix_sdk::ruma::RoomId::parse(&enc).unwrap()).unwrap();
+        let att = room_enc.send_attachment("a.txt", &"text/plain".parse().unwrap(), b"attachment bytes".to_vec(), matrix_sdk::attachment::AttachmentConfig::new()).await.unwrap().event_id.to_string();
+        crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        let raw = room_request(&config, "bob", reqwest::Method::GET, &format!("rooms/{enc}/event/{att}"), serde_json::json!({})).await;
+        let raw: matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent> = serde_json::from_value(raw).unwrap();
+        let real = match room_enc.decrypt_event(&raw, None).await.unwrap().kind {
+            matrix_sdk::deserialized_responses::TimelineEventKind::Decrypted(d) => serde_json::from_str::<serde_json::Value>(d.event.json().get()).unwrap(),
+            other => panic!("attachment not decrypted: {other:?}"),
+        };
+        let real_k = real["content"]["file"]["key"]["k"].as_str().expect("the SDK event carries the key").to_owned();
+        assert!(real_k.len() >= 40);
+        let a = json(&alice, &timelines, 75, &enc, &att).await;
+        println!("EVJSON attachment: {a}");
+        assert_eq!(a["decryption"]["status"], "ok");
+        assert!(a["decrypted"]["content"]["file"]["url"].as_str().is_some_and(|u| u.starts_with("mxc://")), "{a}");
+        assert_eq!(a["decrypted"]["content"]["file"]["key"]["k"], "<redacted>");
+        assert!(!a.to_string().contains(&real_k), "the attachment key is in the output");
+        // Redacted: nothing of the text, no key; the server's redacted event comes back (the encrypted shell, empty content).
         let gone = send(&enc, "redact me").await;
-        let room = alice.get_room(&matrix_sdk::ruma::RoomId::parse(&enc).unwrap()).unwrap();
-        room.redact(&matrix_sdk::ruma::EventId::parse(&gone).unwrap(), None, None).await.unwrap();
-        // The SDK keeps no original for a redacted item, so the copy is simply absent (as before the change); it must never show the text.
+        crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        room_enc.redact(&matrix_sdk::ruma::EventId::parse(&gone).unwrap(), None, None).await.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
         let scope = RoomScope { account_id: AccountId::new(75), room_id: RoomId::new(&enc) };
         let mut r = None;
         for _ in 0..40 {
+            crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
             r = crate::forward::event_json(&alice, &timelines, AccountId::new(75), &scope, &EventId::new(&gone)).await;
-            if r.as_deref().is_none_or(|t| !t.contains("redact me")) { break; }
+            if r.as_deref().is_some_and(|t| !t.contains("redact me") && t.contains("redacted_because")) { break; }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
         println!("EVJSON redacted: {r:?}");
-        let r = r.unwrap_or_default();
+        let r = r.expect("the redacted event must be found, not just absent");
         assert!(!r.contains("redact me"), "a redacted message still shows its text: {r}");
-        for k in &secrets { assert!(!r.contains(k.as_str())); }
+        for k in secrets.iter().chain([&real_k]) { assert!(!r.contains(k.as_str())); }
+        let r: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!((r["encrypted"]["type"].as_str(), &r["encrypted"]["content"]), (Some("m.room.encrypted"), &serde_json::json!({})), "{r}");
+        assert!(r["encrypted"]["unsigned"]["redacted_because"].is_object(), "{r}");
     });
 }
