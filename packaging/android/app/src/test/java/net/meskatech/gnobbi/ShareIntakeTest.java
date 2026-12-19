@@ -48,6 +48,20 @@ public class ShareIntakeTest {
     }
 
     @Test
+    public void ownProviderWithPrimaryUserIsNotAShareSource() {
+        Context ctx = ApplicationProvider.getApplicationContext();
+        Intent own = new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://0@net.meskatech.gnobbi.files/received/secret"));
+        assertTrue(ShareIntake.streams(ctx, own).isEmpty());
+    }
+
+    @Test
+    public void ownProviderWithWorkProfileIsNotAShareSource() {
+        Context ctx = ApplicationProvider.getApplicationContext();
+        Intent own = new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://10@net.meskatech.gnobbi.files/received/secret"));
+        assertTrue(ShareIntake.streams(ctx, own).isEmpty());
+    }
+
+    @Test
     public void aSendersNameIsOnlyAFileName() {
         assertEquals("a.png", ShareIntake.clean("../../a.png"));
         assertEquals("a.png", ShareIntake.clean("dir\\a.png"));
