@@ -120,6 +120,16 @@ pub enum Control {
     Seek(f32),
 }
 
+#[cfg(target_os = "macos")]
+struct FullscreenRestore(egui::Context, bool);
+
+#[cfg(target_os = "macos")]
+impl Drop for FullscreenRestore {
+    fn drop(&mut self) {
+        self.0.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.1));
+    }
+}
+
 pub struct Viewer {
     pub id: EventId,
     video: bool,
@@ -133,6 +143,9 @@ pub struct Viewer {
     /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
     playing: Option<Playing>,
     controls: Vec<Control>,
+    fullscreen: bool,
+    #[cfg(target_os = "macos")]
+    fullscreen_restore: Option<FullscreenRestore>,
     /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
     share: bool,
     /// 1 = the picture fits the screen.
@@ -147,7 +160,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -190,6 +203,11 @@ impl Viewer {
 
     /// The app's player for this video (picture and state), or `None`; set by the session before `show`.
     pub fn set_video(&mut self, playing: Option<Playing>) {
+        if playing.as_ref().is_none_or(|(_, view)| view.state == PlayerState::Error) {
+            self.fullscreen = false;
+            #[cfg(target_os = "macos")]
+            { self.fullscreen_restore = None; }
+        }
         self.playing = playing;
     }
 
@@ -203,13 +221,15 @@ impl Viewer {
         self.playing.as_ref().is_some_and(|(_, view)| view.state != PlayerState::Error)
     }
 
-    /// The play disc over the picture of a video not yet playing; a tap on it asks for the file.
+    /// The paused video shows Play; without an in-app player the same disc offers the system fallback.
     fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) {
-        if !self.video || self.opening || self.failed || self.plays() { return; }
+        if !self.video || self.opening || self.failed { return; }
+        let paused = self.playing.as_ref().is_some_and(|(_, view)| view.state == PlayerState::Paused);
+        if self.plays() && !paused { return; }
         let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
         ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
         crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
-        if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
+        if !paused && resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
             self.opening = true;
             self.share = false;
             *action = Action::Open;
@@ -224,7 +244,8 @@ impl Viewer {
         // On desktop the download disc sits in the bottom right corner.
         let right = area.right() - 8. - if floating { crate::metrics::button() + 16. } else { 0. };
         let button = egui::Rect::from_min_size(egui::pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side));
-        let mute = egui::Rect::from_min_size(egui::pos2((right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
+        let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
+        let mute = egui::Rect::from_min_size(egui::pos2((expand.left() - 8. - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
         let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2((mute.left() - 8.).max(button.right() + 48.), button.center().y + side / 2.));
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
@@ -245,7 +266,18 @@ impl Viewer {
         if mute_button(ui, mute, view.muted) {
             self.controls.push(Control::ToggleMute);
         }
-        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p))) {
+        if fullscreen_button(ui, expand, self.fullscreen) {
+            self.fullscreen = !self.fullscreen;
+            #[cfg(target_os = "macos")]
+            if self.fullscreen {
+                let prior = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                self.fullscreen_restore = Some(FullscreenRestore(ui.ctx().clone(), prior));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            } else {
+                self.fullscreen_restore = None;
+            }
+        }
+        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && !expand.contains(p))) {
             self.controls.push(Control::TogglePlay);
         }
     }
@@ -266,7 +298,7 @@ impl Viewer {
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
         // The left-edge back swipe of the chat below does not start under an open viewer: there it steps back.
         crate::mobile::cancel_back_drag(ctx);
-        let screen = frame(ctx.content_rect(), cfg!(target_os = "macos"));
+        let screen = frame(ctx.content_rect(), cfg!(target_os = "macos") && !self.fullscreen);
         let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
         let floating = !crate::mobile::touch();
@@ -279,7 +311,7 @@ impl Viewer {
                 egui::Frame::NONE.fill(fill).show(ui, |ui| {
                 ui.set_min_size(screen.size());
                 ui.set_max_size(screen.size());
-                ui.horizontal(|ui| {
+                if !self.fullscreen { ui.horizontal(|ui| {
                     if floating { ui.add_space(8.); }
                     if !floating {
                         if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
@@ -301,7 +333,7 @@ impl Viewer {
                     if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
                         ui.label(format!("{} / {}", at + 1, items.len()));
                     }
-                });
+                }); }
                 if self.opening && let Some((got, total)) = transfer {
                     ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
                 }
@@ -401,6 +433,24 @@ impl Viewer {
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
     }
+}
+
+fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, fullscreen: bool) -> bool {
+    let label = i18n::t(if fullscreen { "Exit fullscreen" } else { "Fullscreen" });
+    let resp = crate::metrics::clickable(ui.interact(rect, ui.id().with("video-fullscreen"), egui::Sense::click()));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let p = ui.painter();
+    let c = rect.center();
+    p.circle_filled(c, rect.width() / 2., egui::Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 215 } else { 150 }));
+    if resp.has_focus() { p.circle_stroke(c, rect.width() / 2. - 1., ui.visuals().selection.stroke); }
+    let stroke = egui::Stroke::new(1.6, egui::Color32::WHITE);
+    for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+        let corner = c + egui::vec2(x * if fullscreen { 3. } else { 8. }, y * if fullscreen { 3. } else { 8. });
+        let direction = if fullscreen { 1. } else { -1. };
+        p.line_segment([corner, corner + egui::vec2(x * 5. * direction, 0.)], stroke);
+        p.line_segment([corner, corner + egui::vec2(0., y * 5. * direction)], stroke);
+    }
+    resp.clicked()
 }
 
 /// The speaker on its disc, drawn with plain shapes: waves when the sound is on, a cross when it is off. True when pressed.

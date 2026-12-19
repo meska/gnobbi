@@ -80,6 +80,85 @@ fn pressed(v: &mut Viewer, size: (f32, f32), label: &str) -> Vec<Control> {
 }
 
 #[test]
+fn fullscreen_button_toggles_without_reopening_the_player() {
+    for size in [(1280., 800.), (436., 900.)] {
+        let mut v = viewer_playing(PlayerState::Playing, false);
+        assert!(pressed(&mut v, size, i18n::t("Fullscreen")).is_empty());
+        let found = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &[], None); });
+        assert!(found.iter().any(|b| b.0 && b.1 == i18n::t("Exit fullscreen")), "{size:?}: {found:?}");
+        assert_eq!(v.playing.as_ref().unwrap().1.position, 2.);
+        assert!(pressed(&mut v, size, i18n::t("Exit fullscreen")).is_empty());
+        let found = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &[], None); });
+        assert!(found.iter().any(|b| b.0 && b.1 == i18n::t("Fullscreen")), "{size:?}: {found:?}");
+    }
+}
+
+#[test]
+fn fullscreen_respects_safe_area_and_zoom_in_both_orientations() {
+    for (width, height, touch) in [(436., 900., true), (900., 436., true), (1280., 800., false)] {
+        for zoom in [1., 1.2, 1.25, 1.5] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            ctx.set_zoom_factor(zoom);
+            let screen = egui::Rect::from_min_size(pos2(0., 0.), vec2(width, height) / zoom);
+            let safe = egui::SafeAreaInsets(egui::epaint::MarginF32 { left: 18. / zoom, right: 18. / zoom, top: 24. / zoom, bottom: 20. / zoom });
+            let mut v = viewer_playing(PlayerState::Playing, false);
+            for want_full in [true, false] {
+                let mut at = None;
+                for step in 0..7 {
+                    let pos = at.unwrap_or_default();
+                    let events = match step {
+                        4 => vec![Event::PointerMoved(pos)],
+                        5 | 6 => vec![Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: step == 5, modifiers: Default::default() }],
+                        _ => vec![],
+                    };
+                    let raw = egui::RawInput { screen_rect: Some(screen), safe_area_insets: Some(safe), time: Some((step as f64 + if want_full { 0. } else { 10. }) * 0.1), events, ..Default::default() };
+                    let mut content = screen;
+                    let mut out = ctx.run_ui(raw, |ui| { content = ui.ctx().content_rect(); assert!(matches!(v.show(ui.ctx(), None, &[], None), Action::None)); });
+                    out.textures_delta.clear();
+                    if step == 3 {
+                        let label = i18n::t(if want_full { "Fullscreen" } else { "Exit fullscreen" });
+                        let nodes: Vec<_> = out.platform_output.accesskit_update.unwrap().nodes;
+                        let node = nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(label)).expect("fullscreen accessible button");
+                        let b = node.bounds().unwrap();
+                        let rect = egui::Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32));
+                        assert!(content.contains_rect(rect), "{width}x{height} zoom {zoom}: {rect:?}, safe {content:?}");
+                        for other in ["Pause", "Mute"] {
+                            let b = nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(other))).expect(other).bounds().unwrap();
+                            let other_rect = egui::Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32));
+                            assert!(content.contains_rect(other_rect) && !rect.intersects(other_rect), "{other}: {other_rect:?}");
+                        }
+                        assert!(rect.width() >= crate::mobile::target(44.) && rect.height() >= crate::mobile::target(44.));
+                        at = Some(rect.center());
+                    }
+                }
+                assert_eq!(v.fullscreen, want_full, "{width}x{height} zoom {zoom}");
+                assert_eq!(v.playing.as_ref().unwrap().1.position, 2.);
+                assert!(v.take_controls().is_empty());
+            }
+        }
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
+fn play_disc_appears_only_when_paused_while_player_exists() {
+    for (state, expected) in [(PlayerState::Loading, false), (PlayerState::Playing, false), (PlayerState::Paused, true)] {
+        let ctx = crate::icons::test_context();
+        let mut v = viewer_playing(state, false);
+        let area = egui::Rect::from_min_size(pos2(0., 0.), vec2(436., 800.));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
+            let response = ui.interact(area, ui.id().with("area"), egui::Sense::click());
+            v.play_disc(ui, area, &response, &mut Action::None);
+        });
+        out.textures_delta.clear();
+        let disc = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius >= 27. && c.center == area.center()));
+        assert_eq!(disc, expected, "{state:?}");
+    }
+}
+
+#[test]
 fn a_playing_video_has_pause_and_mute_that_ask_the_player() {
     for size in [(1280., 800.), (436., 900.)] {
         for (label, expect) in [("Pause", Control::TogglePlay), ("Mute", Control::ToggleMute)] {
