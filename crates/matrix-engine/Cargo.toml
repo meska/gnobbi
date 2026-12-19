@@ -13,7 +13,7 @@ mac-vault = ["sdk", "dep:security-framework", "dep:getrandom"]
 ios-vault = ["sdk", "dep:security-framework", "dep:getrandom"]
 android-vault = ["sdk", "dep:jni", "dep:ndk-context", "dep:getrandom"]
 windows-vault = ["sdk", "dep:windows", "dep:getrandom"]
-sdk = ["dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:rqrr", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse", "dep:getrandom"]
+sdk = ["dep:windows", "dep:tracing", "dep:matrix-sdk", "dep:matrix-sdk-base", "dep:tokio", "dep:url", "dep:reqwest", "dep:serde_json", "dep:matrix-sdk-store-encryption", "dep:image", "dep:rqrr", "dep:mime_guess", "dep:matrix-sdk-crypto", "dep:matrix-sdk-ui", "dep:eyeball-im", "dep:futures-util", "dep:pulldown-cmark", "dep:gnobbi-nse", "dep:getrandom"]
 
 [dependencies]
 # Push content: the notification extension's reader (iOS NSE, Android FCM service) and the contract test on AccountStore::seal (persistence_tests.rs).
@@ -48,7 +48,7 @@ secret-service = { version = "=5.2.0", optional = true, default-features = false
 getrandom = { version = "=0.4.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.101.0", optional = true, default-features = false, features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows = { version = "=0.101.0", optional = true, default-features = false, features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_LibraryLoader"] }
 getrandom = { version = "=0.4.4", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

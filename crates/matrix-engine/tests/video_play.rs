@@ -50,7 +50,36 @@ fn main() {
     println!("video_play: ok ({frames} frames, {lit} lit)");
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+/// Windows: Media Foundation plays the fade from memory (the file path stays unsupported), and bytes that are no video give `None`.
+#[cfg(windows)]
+fn main() {
+    use matrix_engine::video_play::VideoPlayer;
+    use std::time::{Duration, Instant};
+
+    assert!(VideoPlayer::open(std::path::Path::new("none.mp4")).is_none());
+    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&b"not a video at all"[..])).is_none());
+    let player = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/fade.mp4")[..])).expect("opens");
+    assert!(player.duration() > 0., "no length");
+    assert!(player.frame().is_some(), "paused on the first picture");
+    player.play();
+    let (mut frames, mut lit) = (0, 0);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) && !player.failed() && lit < 3 {
+        std::thread::sleep(Duration::from_millis(16));
+        if let Some(f) = player.frame() {
+            frames += 1;
+            assert_eq!(f.rgba.len(), f.width * f.height * 4);
+            let mean = f.rgba.chunks_exact(4).map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])).sum::<u64>() / (f.width * f.height) as u64 / 3;
+            if mean > 32 { lit += 1; }
+        }
+    }
+    assert!(!player.failed() && frames > 0 && lit >= 3, "frames {frames}, lit {lit}");
+    player.pause();
+    assert!(!player.playing());
+    println!("video_play (windows): ok ({frames} frames, {lit} lit)");
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "macos", windows)))]
 fn main() {
     assert!(matrix_engine::video_play::VideoPlayer::open(std::path::Path::new("none.mp4")).is_none());
 }

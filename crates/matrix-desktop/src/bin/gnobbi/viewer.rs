@@ -470,7 +470,7 @@ pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     std::thread::spawn(move || {
         let program = std::env::var("GNOBBI_VIDEO_OPENER").unwrap_or_else(|_| if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" }.into());
-        let ok = std::process::Command::new(program).arg(path).status().is_ok_and(|s| s.success());
+        let ok = std::process::Command::new(program).arg(path).status().is_ok_and(|s| s.success() || cfg!(windows)); // explorer exits 1 even when it opened the file, only the start counts
         let _ = tx.send(ok);
         matrix_engine::wake::now();
     });

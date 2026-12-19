@@ -28,7 +28,7 @@ impl VideoUi {
         if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_VIDEO").is_some() {
             return Self::with(true, |_| Box::new(|_| Some(Box::new(qa::Pattern::new()) as Box<dyn matrix_desktop::video_backend::Playback>)));
         }
-        Self::with(cfg!(any(target_os = "ios", target_os = "macos")), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
+        Self::with(cfg!(any(target_os = "ios", target_os = "macos", windows)), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
     }
 
     pub fn supported(&self) -> bool {

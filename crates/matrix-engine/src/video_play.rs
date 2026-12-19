@@ -1,5 +1,5 @@
 //! In-app video playback. Apple: AVPlayer decodes (system codecs only) and an AVPlayerItemVideoOutput hands the frames over as RGBA.
-//! Elsewhere `open` answers `None` and the caller keeps the system opener.
+//! Windows: Media Foundation decodes (`mf.rs`), without sound. Elsewhere `open` answers `None` and the caller keeps the system opener.
 
 use std::{ops::Range, path::Path, sync::Arc};
 
@@ -24,6 +24,27 @@ pub fn byte_range(len: usize, offset: i64, want: i64) -> Range<usize> {
 pub struct VideoPlayer {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     av: av::Av,
+    #[cfg(windows)]
+    mf: crate::mf::Player,
+}
+
+#[cfg(windows)]
+impl VideoPlayer {
+    /// Windows plays from memory only (a file path would be a plaintext copy for nothing).
+    pub fn open(_path: &Path) -> Option<Self> { None }
+    /// Starts nothing yet: the clip is opened paused on its first picture; `None` when it cannot be decoded here.
+    pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> { crate::mf::Player::open(bytes).map(|mf| Self { mf }) }
+    pub fn set_looping(&self, on: bool) { self.mf.set_looping(on) }
+    pub fn play(&self) { self.mf.play() }
+    pub fn pause(&self) { self.mf.pause() }
+    pub fn playing(&self) -> bool { self.mf.playing() }
+    pub fn failed(&self) -> bool { self.mf.failed() }
+    pub fn duration(&self) -> f64 { self.mf.duration() }
+    pub fn position(&self) -> f64 { self.mf.position() }
+    pub fn seek(&self, seconds: f64) { self.mf.seek(seconds) }
+    /// The pictures carry no sound yet.
+    pub fn mute(&self, _muted: bool) {}
+    pub fn frame(&self) -> Option<Frame> { self.mf.frame() }
 }
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -52,7 +73,7 @@ impl VideoPlayer {
     pub fn frame(&self) -> Option<Frame> { self.av.frame() }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", windows)))]
 impl VideoPlayer {
     pub fn open(_path: &Path) -> Option<Self> { None }
     pub fn open_memory(_bytes: Arc<[u8]>) -> Option<Self> { None }

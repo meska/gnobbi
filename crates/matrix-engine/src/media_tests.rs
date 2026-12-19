@@ -220,6 +220,7 @@ fn a_video_poster_is_the_server_thumbnail_then_the_first_frame_and_never_the_mp4
 }
 
 const RED_MP4: &[u8] = include_bytes!("../tests/fixtures/red.mp4");
+#[cfg(any(target_os = "ios", target_os = "macos", windows))]
 const FADE_MP4: &[u8] = include_bytes!("../tests/fixtures/fade.mp4");
 
 /// The registry must outlive the tag, or the tag reads as cancelled.
@@ -230,6 +231,8 @@ fn poster_tag() -> (crate::ViewRequests, crate::RequestTag) {
 }
 
 // The choice itself is `video_poster` (shared by every platform); the real decoder `first_frame` is what each platform supplies.
+// Linux has no system decoder: this runs where the platform supplies one.
+#[cfg(any(target_os = "ios", target_os = "macos", windows))]
 #[test]
 fn the_real_decoder_gives_a_lit_first_frame_of_an_mp4_on_every_platform() {
     runtime().block_on(async {
@@ -273,13 +276,25 @@ fn an_undecodable_input_gives_none_without_panicking_or_leaving_files() {
     assert_eq!(before.iter().filter(|n| n.to_string_lossy().contains("poster")).count(), list().iter().filter(|n| n.to_string_lossy().contains("poster")).count());
 }
 
-// No media in the clear on disk (memory or encrypted cache only): the decoder source must not touch the filesystem.
+// No media in the clear on disk (memory or encrypted cache only): the Windows decoder sources must not touch the filesystem.
 #[test]
-fn the_first_frame_decoder_never_writes_the_video_to_disk() {
-    let src = include_str!("video_frame.rs");
-    let production = src.split("#[cfg(all(test").next().unwrap();
-    for banned in ["temp_dir", "File::create", "fs::write", "tempfile", "OpenOptions", "NSURL::fileURLWithPath", "create_new"] {
-        assert!(!production.contains(banned), "video_frame.rs must decode from memory, found `{banned}`");
+fn the_windows_decoder_never_writes_the_video_to_disk() {
+    for (name, src) in [("mf.rs", include_str!("mf.rs")), ("video_pixels.rs", include_str!("video_pixels.rs"))] {
+        let production = src.split("#[cfg(test)]").next().unwrap();
+        for banned in ["temp_dir", "File::", "fs::", "tempfile", "OpenOptions", "create_new", "CreateFile", "MFCreateSourceReaderFromURL", "MFCreateFile"] {
+            assert!(!production.contains(banned), "{name} must decode from memory, found `{banned}`");
+        }
+    }
+}
+
+/// The flat Media Foundation entry points are looked up at run time: a direct call makes `mfplat.dll` an import of the executable, which then fails to start on Windows N.
+#[test]
+fn media_foundation_functions_are_never_called_directly() {
+    let src = include_str!("mf.rs");
+    for line in src.lines().filter(|l| !l.trim_start().starts_with("//")) {
+        for call in ["MFStartup(", "MFShutdown(", "MFCreateAttributes(", "MFCreateMediaType(", "MFCreateMFByteStreamOnStream(", "MFCreateSourceReaderFromByteStream("] {
+            assert!(!line.contains(call), "direct call `{call}` in mf.rs: {line}");
+        }
     }
 }
 

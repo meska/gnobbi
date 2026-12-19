@@ -301,6 +301,10 @@ pub mod wincred;
 pub mod video_file;
 #[cfg(feature = "sdk")]
 mod video_frame;
+#[cfg(windows)]
+mod mf;
+#[cfg(any(windows, test))]
+mod video_pixels;
 pub mod video_play;
 pub mod wake;
 pub use generation::{GenerationExhausted, RequestTag, ViewRequests};
