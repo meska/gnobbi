@@ -144,6 +144,8 @@ pub struct Viewer {
     playing: Option<Playing>,
     controls: Vec<Control>,
     fullscreen: bool,
+    #[cfg(test)]
+    apple_controls: bool,
     #[cfg(target_os = "macos")]
     fullscreen_restore: Option<FullscreenRestore>,
     /// The file being fetched goes to the share sheet (the Share icon) instead of being played.
@@ -160,7 +162,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -221,10 +223,17 @@ impl Viewer {
         self.playing.as_ref().is_some_and(|(_, view)| view.state != PlayerState::Error)
     }
 
+    fn apple_controls(&self) -> bool {
+        #[cfg(test)]
+        { self.apple_controls }
+        #[cfg(not(test))]
+        { cfg!(any(target_os = "ios", target_os = "macos")) }
+    }
+
     /// The paused video shows Play; without an in-app player the same disc offers the system fallback.
     fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) {
         if !self.video || self.opening || self.failed { return; }
-        let paused = self.playing.as_ref().is_some_and(|(_, view)| view.state == PlayerState::Paused);
+        let paused = self.apple_controls() && self.playing.as_ref().is_some_and(|(_, view)| view.state == PlayerState::Paused);
         if self.plays() && !paused { return; }
         let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
         ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
@@ -245,7 +254,8 @@ impl Viewer {
         let right = area.right() - 8. - if floating { crate::metrics::button() + 16. } else { 0. };
         let button = egui::Rect::from_min_size(egui::pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side));
         let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
-        let mute = egui::Rect::from_min_size(egui::pos2((expand.left() - 8. - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
+        let mute_right = if self.apple_controls() { expand.left() - 8. } else { right };
+        let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
         let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2((mute.left() - 8.).max(button.right() + 48.), button.center().y + side / 2.));
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
@@ -266,7 +276,7 @@ impl Viewer {
         if mute_button(ui, mute, view.muted) {
             self.controls.push(Control::ToggleMute);
         }
-        if fullscreen_button(ui, expand, self.fullscreen) {
+        if self.apple_controls() && fullscreen_button(ui, expand, self.fullscreen) {
             self.fullscreen = !self.fullscreen;
             #[cfg(target_os = "macos")]
             if self.fullscreen {
@@ -277,7 +287,7 @@ impl Viewer {
                 self.fullscreen_restore = None;
             }
         }
-        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && !expand.contains(p))) {
+        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
             self.controls.push(Control::TogglePlay);
         }
     }

@@ -80,9 +80,43 @@ fn pressed(v: &mut Viewer, size: (f32, f32), label: &str) -> Vec<Control> {
 }
 
 #[test]
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+fn non_apple_player_keeps_original_controls() {
+    for size in [(1280., 800.), (436., 900.)] {
+        let mut v = viewer_playing(PlayerState::Paused, false);
+        let found = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &[], None); });
+        assert!(!found.iter().any(|b| b.1 == i18n::t("Fullscreen")), "non-Apple player must not offer fullscreen: {found:?}");
+        let mute = found.iter().find(|b| b.1 == i18n::t("Mute")).unwrap().2;
+        assert_eq!(mute.right(), size.0 - 8. - crate::metrics::button() - 16.);
+        let ctx = crate::icons::test_context();
+        run(&mut v, None, &ctx, size, vec![]);
+        assert!(matches!(run(&mut v, None, &ctx, size, click(pos2(size.0 / 2., size.1 / 2.))), Action::None));
+        assert_eq!(v.take_controls(), vec![Control::TogglePlay]);
+        let area = egui::Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
+            let response = ui.interact(area, ui.id().with("area"), egui::Sense::click());
+            v.play_disc(ui, area, &response, &mut Action::None);
+        });
+        out.textures_delta.clear();
+        assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.radius >= 27. && c.center == area.center())), "paused non-Apple player must not paint the central disc");
+        let ctx = crate::icons::test_context();
+        let at = pos2(mute.left() - 15., mute.center().y);
+        let button = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for (step, events) in [vec![], vec![], vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)]].into_iter().enumerate() {
+            let raw = egui::RawInput { screen_rect: Some(area), time: Some(step as f64 * 0.1), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &[], None); });
+            out.textures_delta.clear();
+        }
+        let controls = v.take_controls();
+        assert!(controls.iter().any(|c| matches!(c, Control::Seek(s) if *s > 9.)), "the old end of the seek bar must remain clickable: {controls:?}");
+    }
+}
+
+#[test]
 fn fullscreen_button_toggles_without_reopening_the_player() {
     for size in [(1280., 800.), (436., 900.)] {
         let mut v = viewer_playing(PlayerState::Playing, false);
+        v.apple_controls = true;
         assert!(pressed(&mut v, size, i18n::t("Fullscreen")).is_empty());
         let found = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &[], None); });
         assert!(found.iter().any(|b| b.0 && b.1 == i18n::t("Exit fullscreen")), "{size:?}: {found:?}");
@@ -104,6 +138,7 @@ fn fullscreen_respects_safe_area_and_zoom_in_both_orientations() {
             let screen = egui::Rect::from_min_size(pos2(0., 0.), vec2(width, height) / zoom);
             let safe = egui::SafeAreaInsets(egui::epaint::MarginF32 { left: 18. / zoom, right: 18. / zoom, top: 24. / zoom, bottom: 20. / zoom });
             let mut v = viewer_playing(PlayerState::Playing, false);
+            v.apple_controls = true;
             for want_full in [true, false] {
                 let mut at = None;
                 for step in 0..7 {
@@ -147,6 +182,7 @@ fn play_disc_appears_only_when_paused_while_player_exists() {
     for (state, expected) in [(PlayerState::Loading, false), (PlayerState::Playing, false), (PlayerState::Paused, true)] {
         let ctx = crate::icons::test_context();
         let mut v = viewer_playing(state, false);
+        v.apple_controls = true;
         let area = egui::Rect::from_min_size(pos2(0., 0.), vec2(436., 800.));
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(area), ..Default::default() }, |ui| {
             let response = ui.interact(area, ui.id().with("area"), egui::Sense::click());
