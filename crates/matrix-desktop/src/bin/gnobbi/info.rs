@@ -455,7 +455,7 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
             if let Some(json) = copy_json {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(i18n::t("Copy user"));
-                    copy_button_with(ui, "user-json", i18n::t("Copy user"), |ctx| ctx.copy_text(json.to_owned()));
+                    copy_button(ui, "user-json", json);
                 });
             }
             match p.verified {
@@ -528,16 +528,19 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
 }
 
 /// Developer mode: what «Copy user» puts on the clipboard, from what the card already holds (no request, no keys or messages).
-/// shortcut: `power_level` is the role's level (0/50/100), a custom level shows as its role; `null` for the room creator.
+/// `None` with the developer switch off: the card then has no «Copy user».
+pub fn user_copy(developer: bool, id: &str, p: Option<&matrix_engine::operations::UserProfile>, rights: Option<&matrix_engine::operations::MemberRights>, presence: Option<matrix_engine::presence::Presence>) -> Option<String> {
+    p.filter(|_| developer).map(|p| user_json(id, p, rights, presence))
+}
+
 pub fn user_json(id: &str, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, presence: Option<matrix_engine::presence::Presence>) -> String {
-    use eframe::egui;
     use matrix_engine::presence::Presence;
     let presence = presence.map(|x| match x {
         Presence::Online => serde_json::json!({ "state": "online" }),
         Presence::Unavailable(at) => serde_json::json!({ "state": "unavailable", "last_active_ms": at }),
         Presence::LastSeen(at) => serde_json::json!({ "state": "offline", "last_active_ms": at }),
     });
-    let power_level = rights.filter(|r| !r.creator).map(|r| r.role.power_level());
+    let power_level = rights.and_then(|r| r.level);
     serde_json::to_string_pretty(&serde_json::json!({
         "user_id": id, "display_name": p.name, "avatar": p.avatar, "power_level": power_level,
         "presence": presence, "verified": p.verified, "ignored": p.ignored,
@@ -955,6 +958,18 @@ mod copy_button_tests {
         assert_eq!((rig.name(0), rig.name(1)), ("Copy", "Copy"));
     }
 
+    #[test]
+    fn user_json_has_the_card_fields_and_nothing_secret() {
+        let p = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: Some("mxc://t/x".into()), verified: Some(true), ignored: false };
+        let r = matrix_engine::operations::MemberRights { role: matrix_domain::role::MemberRole::Moderator, level: Some(75), ..Default::default() };
+        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, Some(&r), Some(matrix_engine::presence::Presence::Online))).unwrap();
+        assert_eq!((v["user_id"].as_str(), v["display_name"].as_str(), v["avatar"].as_str()), (Some("@a:t"), Some("Ann"), Some("mxc://t/x")));
+        assert_eq!((v["power_level"].as_i64(), v["presence"]["state"].as_str()), (Some(75), Some("online")));
+        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, None, None)).unwrap();
+        assert!(v["power_level"].is_null() && v["presence"].is_null());
+        assert_eq!(v.as_object().unwrap().len(), 7);
+    }
+
     /// Every copy button goes through `copy_button`/`copy_button_with`: outside the helper, `Icon::Copy` and `.copy_text(`
     /// appear only the expected number of times (checked by hand, see the notes):
     /// - info.rs: the helper itself (1 + 1);
@@ -963,22 +978,10 @@ mod copy_button_tests {
     /// - main.rs: the text button «Copy link» of a modal that closes (0 + 1);
     /// - stickers.rs: the text button «Copy link» of a shared sticker pack, a labelled button with no icon swap (0 + 1).
     #[test]
-    fn user_json_has_the_card_fields_and_nothing_secret() {
-        let p = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: Some("mxc://t/x".into()), verified: Some(true), ignored: false };
-        let r = matrix_engine::operations::MemberRights { role: matrix_domain::role::MemberRole::Moderator, ..Default::default() };
-        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, Some(&r), Some(matrix_engine::presence::Presence::Online))).unwrap();
-        assert_eq!((v["user_id"].as_str(), v["display_name"].as_str(), v["avatar"].as_str()), (Some("@a:t"), Some("Ann"), Some("mxc://t/x")));
-        assert_eq!((v["power_level"].as_i64(), v["presence"]["state"].as_str()), (Some(50), Some("online")));
-        let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, None, None)).unwrap();
-        assert!(v["power_level"].is_null() && v["presence"].is_null());
-        assert_eq!(v.as_object().unwrap().len(), 7);
-    }
-
-    #[test]
     fn no_copy_button_bypasses_the_helper() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/gnobbi");
         // file -> (Icon::Copy, .copy_text() occurrences)
-        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 2)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (2, 1)), ("main.rs", (0, 1)), ("stickers.rs", (0, 1))]);
+        let expected: HashMap<&str, (usize, usize)> = HashMap::from([("info.rs", (1, 1)), ("secret_clip.rs", (0, 3)), ("touch_menu.rs", (2, 1)), ("main.rs", (0, 1)), ("stickers.rs", (0, 1))]);
         let mut stack = vec![dir.clone()];
         let mut seen = 0;
         let mut offenders = Vec::new();
@@ -1164,7 +1167,7 @@ mod developer_tests {
         let profile = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let ctx = crate::icons::test_context();
-        let json = on.then(|| super::user_json("@a:t", &profile, None, None));
+        let json = super::user_copy(on, "@a:t", Some(&profile), None, None);
         let mut texts = Vec::new();
         for (panel, tall) in [(true, 900.), (false, 900.)] {
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., tall))), ..Default::default() }, |ui| {
@@ -1193,6 +1196,13 @@ mod developer_tests {
     }
 
     #[test]
+    fn user_copy_is_none_with_the_switch_off() {
+        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
+        assert!(super::user_copy(false, "@a:t", Some(&p), None, None).is_none());
+        assert!(super::user_copy(true, "@a:t", Some(&p), None, None).is_some());
+    }
+
+    #[test]
     fn user_json_with_nothing_known_keeps_every_field_and_leaks_nothing() {
         let p = UserProfile { user_id: "@b:t".into(), name: "@b:t".into(), avatar: None, verified: None, ignored: true };
         let text = super::user_json("@b:t", &p, None, None);
@@ -1213,9 +1223,9 @@ mod developer_tests {
         assert_eq!((v["presence"]["state"].as_str(), v["presence"]["last_active_ms"].as_u64()), (Some("unavailable"), Some(5)));
         let v = json(None, Some(Presence::LastSeen(7)));
         assert_eq!((v["presence"]["state"].as_str(), v["presence"]["last_active_ms"].as_u64()), (Some("offline"), Some(7)));
-        let admin = MemberRights { role: matrix_domain::role::MemberRole::Admin, ..Default::default() };
+        let admin = MemberRights { role: matrix_domain::role::MemberRole::Admin, level: Some(100), ..Default::default() };
         assert_eq!(json(Some(&admin), None)["power_level"].as_i64(), Some(100));
-        let creator = MemberRights { creator: true, ..admin };
+        let creator = MemberRights { creator: true, level: None, ..admin };
         assert!(json(Some(&creator), None)["power_level"].is_null());
         assert_eq!(v["verified"], false);
     }

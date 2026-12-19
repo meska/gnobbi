@@ -1038,6 +1038,8 @@ pub struct MemberRights {
     /// Privileged room creator (room v12+, infinite power level): read-only, nobody can change it.
     /// shortcut: creators of rooms before v12 are plain admins here; upgrade via `Room::creators()` if the UI needs them.
     pub creator: bool,
+    /// The member's power level as the room has it; `None` for a room creator (infinite).
+    pub level: Option<i64>,
     /// The user may change this member's role: may edit power levels and the member ranks strictly below them.
     pub can_change_role: bool,
     pub kick: bool,
@@ -2263,8 +2265,12 @@ fn member_rights(
     use matrix_sdk::ruma::{Int, events::room::power_levels::UserPowerLevel};
     let (mine, theirs) = (pl.for_user(me), pl.for_user(target));
     let (role, creator) = role_of(theirs);
+    let level = match theirs {
+        UserPowerLevel::Int(i) => Some(i64::from(i)),
+        _ => None,
+    };
     if !joined || me == target {
-        return (MemberRights { role, creator, ..Default::default() }, false);
+        return (MemberRights { role, creator, level, ..Default::default() }, false);
     }
     let levels = if pl.user_can_change_user_power_level(me, target) {
         POWER_LEVELS
@@ -2280,6 +2286,7 @@ fn member_rights(
     let rights = MemberRights {
         role,
         creator,
+        level,
         can_change_role: !levels.is_empty(),
         kick: pl.user_can_kick_user(me, target),
         ban: pl.user_can_ban_user(me, target),
