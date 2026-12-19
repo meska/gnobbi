@@ -157,10 +157,7 @@ fn cache_section(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::Ro
     ui.add_space(8.);
     ui.horizontal(|ui| {
         ui.add_space(16.);
-        let width = (ui.available_width() - 16.).max(0.);
-        if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::Copy, i18n::t("Copy")))).clicked() {
-            ui.ctx().copy_text(crate::cache_rows::summary(&rows));
-        }
+        copy_button(ui, "cache", &crate::cache_rows::summary(&rows));
     });
 }
 

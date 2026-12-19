@@ -34,6 +34,15 @@ fn ends(events: &[matrix_sdk::deserialized_responses::TimelineEvent]) -> (Option
     (events.iter().find_map(known), events.iter().rev().find_map(known))
 }
 
+/// Reached is only in memory: after a restart it is `false` with the whole history on disk, so «no older page» (no back token) is not proof of «No».
+fn start_of_history(reached: Option<bool>, back_token: bool) -> Option<bool> {
+    match (reached, back_token) {
+        (Some(true), _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// The cache of `scope`; `None` when it is not a room of this account.
 #[cfg(feature = "sdk")]
 pub(crate) async fn room_cache(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &matrix_domain::RoomScope) -> Option<RoomCache> {
@@ -62,7 +71,23 @@ pub(crate) async fn room_cache(client: &matrix_sdk::Client, account: matrix_doma
         last,
         back_token: older.is_some(),
         forward_token: matches!(client.state_store().get_kv_data(matrix_sdk::store::StateStoreDataKey::SyncToken).await, Ok(Some(_))),
-        start_reached,
+        start_reached: start_of_history(start_reached, older.is_some()),
         indexed: room.indexed_message_count().await,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::start_of_history;
+
+    #[test]
+    fn start_of_history_is_yes_no_or_unknown() {
+        assert_eq!(start_of_history(Some(true), false), Some(true));
+        assert_eq!(start_of_history(Some(true), true), Some(true));
+        assert_eq!(start_of_history(Some(false), true), Some(false));
+        assert_eq!(start_of_history(None, true), Some(false));
+        // After a restart: nothing older to fetch but the flag is gone, so not «No».
+        assert_eq!(start_of_history(Some(false), false), None);
+        assert_eq!(start_of_history(None, false), None);
+    }
 }

@@ -25,7 +25,7 @@ pub fn rows<Tz: TimeZone>(c: &RoomCache, tz: &Tz, p: &matrix_desktop::time_fmt::
         row("Back token", yes_no(c.back_token)),
         row("Forward token", yes_no(c.forward_token)),
         row("Start of history reached", c.start_reached.map_or_else(|| i18n::t("unknown").to_owned(), yes_no)),
-        row("Indexed messages", c.indexed.unwrap_or(0).to_string()),
+        row("Indexed messages", c.indexed.map_or_else(|| i18n::t("None").to_owned(), |n| n.to_string())),
     ]
 }
 
@@ -66,7 +66,7 @@ mod tests {
     fn nothing_known_still_has_every_row() {
         let rows = rows(&RoomCache::default(), &chrono::Utc, &matrix_desktop::time_fmt::Patterns::fallback());
         assert_eq!(rows.len(), 8);
-        assert_eq!((rows[2].1.as_str(), rows[6].1.as_str(), rows[7].1.as_str()), ("None", "unknown", "0"));
+        assert_eq!((rows[2].1.as_str(), rows[6].1.as_str(), rows[7].1.as_str()), ("None", "unknown", "None"));
     }
 
     /// The reference room: 120 events on disk, 40 in memory, older history still to fetch.
@@ -103,8 +103,8 @@ mod tests {
         c.start_reached = Some(true);
         let done = want(&c);
         assert!(done.contains("Back token: No") && done.contains("Start of history reached: Yes"), "{done}");
-        // No index: «0», never a blank, and the rest is untouched.
+        // No index yet: «None», never a blank or a false «0», and the rest is untouched.
         c.indexed = None;
-        assert!(want(&c).contains("Indexed messages: 0"));
+        assert!(want(&c).contains("Indexed messages: None"));
     }
 }

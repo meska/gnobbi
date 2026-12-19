@@ -1706,5 +1706,6 @@ fn room_cache_numbers_match_rooms_with_a_known_history() {
         assert_eq!(again.on_disk, full.on_disk);
         assert!(again.in_memory > 0 && again.in_memory < again.on_disk, "memory holds a page, disk the history");
         assert_eq!((again.first, again.last), (full.first, full.last));
+        assert_eq!(again.start_reached, None, "the flag is gone after a restart: unknown, not «No»");
     });
 }
