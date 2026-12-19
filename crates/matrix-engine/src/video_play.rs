@@ -1,5 +1,5 @@
 //! In-app video playback. Apple: AVPlayer decodes (system codecs only) and an AVPlayerItemVideoOutput hands the frames over as RGBA.
-//! Windows: Media Foundation decodes (`mf.rs`), without sound. Elsewhere `open` answers `None` and the caller keeps the system opener.
+//! Windows: Media Foundation decodes in a child process (`video_child.rs`), without sound. Elsewhere `open` answers `None` and the caller keeps the system opener.
 
 use std::{ops::Range, path::Path, sync::Arc};
 
@@ -25,15 +25,15 @@ pub struct VideoPlayer {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     av: av::Av,
     #[cfg(windows)]
-    mf: crate::mf::Player,
+    mf: crate::video_child::Player,
 }
 
 #[cfg(windows)]
 impl VideoPlayer {
     /// Windows plays from memory only (a file path would be a plaintext copy for nothing).
     pub fn open(_path: &Path) -> Option<Self> { None }
-    /// Starts nothing yet: the clip is opened paused on its first picture; `None` when it cannot be decoded here.
-    pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> { crate::mf::Player::open(bytes).map(|mf| Self { mf }) }
+    /// Starts nothing yet and never waits: the child opens the clip paused on its first picture, `duration()` is 0 until it has one and `failed()` tells it cannot be decoded here; `None` only when the child cannot start.
+    pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> { crate::video_child::Player::open(bytes).map(|mf| Self { mf }) }
     pub fn set_looping(&self, on: bool) { self.mf.set_looping(on) }
     pub fn play(&self) { self.mf.play() }
     pub fn pause(&self) { self.mf.pause() }

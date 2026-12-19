@@ -220,7 +220,7 @@ fn a_video_poster_is_the_server_thumbnail_then_the_first_frame_and_never_the_mp4
 }
 
 const RED_MP4: &[u8] = include_bytes!("../tests/fixtures/red.mp4");
-#[cfg(any(target_os = "ios", target_os = "macos", windows))]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 const FADE_MP4: &[u8] = include_bytes!("../tests/fixtures/fade.mp4");
 
 /// The registry must outlive the tag, or the tag reads as cancelled.
@@ -231,10 +231,12 @@ fn poster_tag() -> (crate::ViewRequests, crate::RequestTag) {
 }
 
 // The choice itself is `video_poster` (shared by every platform); the real decoder `first_frame` is what each platform supplies.
-// Linux has no system decoder: this runs where the platform supplies one.
-#[cfg(any(target_os = "ios", target_os = "macos", windows))]
+// Linux has no system decoder: this runs where the platform supplies one. Windows decodes in a child process of the app's own
+// executable, which a library test harness is not: `tests/video_play.rs` covers it there.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 #[test]
 fn the_real_decoder_gives_a_lit_first_frame_of_an_mp4_on_every_platform() {
+    let _one = crate::video_frame::REAL_DECODER.lock().unwrap_or_else(|e| e.into_inner());
     runtime().block_on(async {
         let (_requests, tag) = poster_tag();
         for (name, clip) in [("red", RED_MP4), ("fade", FADE_MP4)] {
@@ -267,6 +269,7 @@ fn a_decoder_that_fails_panics_or_hands_back_the_mp4_leaves_the_tile_without_an_
 
 #[test]
 fn an_undecodable_input_gives_none_without_panicking_or_leaving_files() {
+    let _one = crate::video_frame::REAL_DECODER.lock().unwrap_or_else(|e| e.into_inner());
     let list = || { let mut v: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().map(|e| e.unwrap().file_name()).collect(); v.sort(); v };
     let before = list();
     for junk in [&b""[..], b"not a video at all", &RED_MP4[..40], b"\0\0\0\x18ftypmp42"] {
@@ -279,12 +282,22 @@ fn an_undecodable_input_gives_none_without_panicking_or_leaving_files() {
 // No media in the clear on disk (memory or encrypted cache only): the Windows decoder sources must not touch the filesystem.
 #[test]
 fn the_windows_decoder_never_writes_the_video_to_disk() {
-    for (name, src) in [("mf.rs", include_str!("mf.rs")), ("video_pixels.rs", include_str!("video_pixels.rs"))] {
+    for (name, src) in [("mf.rs", include_str!("mf.rs")), ("video_pixels.rs", include_str!("video_pixels.rs")), ("video_child.rs", include_str!("video_child.rs"))] {
         let production = src.split("#[cfg(test)]").next().unwrap();
         for banned in ["temp_dir", "File::", "fs::", "tempfile", "OpenOptions", "create_new", "CreateFile", "MFCreateSourceReaderFromURL", "MFCreateFile"] {
             assert!(!production.contains(banned), "{name} must decode from memory, found `{banned}`");
         }
     }
+}
+
+/// A video from the room is parsed by a system component that can fault: only the child process of `video_child.rs` may touch it.
+#[test]
+fn only_the_child_process_reaches_media_foundation() {
+    for (name, src) in [("video_play.rs", include_str!("video_play.rs")), ("video_frame.rs", include_str!("video_frame.rs")), ("room_sync.rs", include_str!("room_sync.rs"))] {
+        assert!(!src.contains("mf::"), "{name} must go through video_child");
+    }
+    let parent = include_str!("video_child.rs").split("#[cfg(test)]").next().unwrap();
+    assert_eq!(parent.matches("mf::").count(), 1, "video_child.rs reaches mf only to serve in child mode");
 }
 
 /// The flat Media Foundation entry points are looked up at run time: a direct call makes `mfplat.dll` an import of the executable, which then fails to start on Windows N.

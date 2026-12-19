@@ -50,17 +50,34 @@ fn main() {
     println!("video_play: ok ({frames} frames, {lit} lit)");
 }
 
-/// Windows: Media Foundation plays the fade from memory (the file path stays unsupported), and bytes that are no video give `None`.
+/// Windows: Media Foundation plays the fade from memory in a child process (the file path stays unsupported); bytes that are no
+/// video make the player fail, and the poster candidates come from the same child. The executable serves as its own child.
 #[cfg(windows)]
 fn main() {
     use matrix_engine::video_play::VideoPlayer;
     use std::time::{Duration, Instant};
 
+    matrix_engine::video_child::run_if_requested();
+    let until = |what: &str, mut done: Box<dyn FnMut() -> bool>| {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     assert!(VideoPlayer::open(std::path::Path::new("none.mp4")).is_none());
-    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&b"not a video at all"[..])).is_none());
-    let player = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/fade.mp4")[..])).expect("opens");
-    assert!(player.duration() > 0., "no length");
-    assert!(player.frame().is_some(), "paused on the first picture");
+    let junk = VideoPlayer::open_memory(std::sync::Arc::from(&b"not a video at all"[..])).expect("the child starts");
+    assert_eq!(junk.duration(), 0., "nothing is waited for");
+    until("junk fails", Box::new(|| junk.failed()));
+
+    let fade: std::sync::Arc<[u8]> = std::sync::Arc::from(&include_bytes!("fixtures/fade.mp4")[..]);
+    assert_eq!(matrix_engine::video_child::pictures(&fade, &[0.1, 1.]).count(), 2, "poster candidates");
+    assert_eq!(matrix_engine::video_child::pictures(b"not a video at all", &[0.1]).count(), 0);
+
+    let player = VideoPlayer::open_memory(fade).expect("opens");
+    until("the first picture", Box::new(|| player.duration() > 0.));
+    assert!(!player.failed());
+    until("paused on the first picture", Box::new(|| player.frame().is_some()));
     player.play();
     let (mut frames, mut lit) = (0, 0);
     let start = Instant::now();

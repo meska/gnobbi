@@ -50,10 +50,10 @@ fn fit(frame: Frame) -> Frame {
     Frame { width, height, rgba: small.into_raw() }
 }
 
-/// Media Foundation reads the bytes from memory: no file.
+/// Media Foundation reads the bytes from memory in a child process: no file, and a clip that crashes the parser only kills the child.
 #[cfg(windows)]
 pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
-    poster(crate::mf::pictures(file, &[0.1, 1., 2., 4.]).map(fit))
+    poster(crate::video_child::pictures(file, &[0.1, 1., 2., 4.]).map(fit))
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "macos", windows)))]
@@ -115,6 +115,10 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// The tests that run the system decoder count the `poster-*` files of the temp dir: one at a time.
+#[cfg(test)]
+pub(crate) static REAL_DECODER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +154,7 @@ mod tests {
 mod apple_tests {
     #[test]
     fn the_system_decodes_a_lit_first_frame_of_an_mp4_and_leaves_no_file() {
+        let _one = super::REAL_DECODER.lock().unwrap_or_else(|e| e.into_inner());
         let before = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("poster-")).count();
         let png = super::first_frame(include_bytes!("../tests/fixtures/red.mp4")).expect("a frame");
         let frame = image::load_from_memory(&png).unwrap().into_rgba8();

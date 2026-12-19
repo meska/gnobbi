@@ -1,21 +1,23 @@
-//! Video decoding with the Media Foundation that ships with Windows (the app carries no decoder), straight from memory:
-//! the first picture of a clip for the poster, and a player that hands RGBA pictures over like the Apple one.
+//! Video decoding with the Media Foundation that ships with Windows (the app carries no decoder), straight from memory.
+//! This runs only in the child process of `video_child.rs` (the system parser can fault on a malformed clip): `serve`
+//! answers the parent with the pictures of a clip for the poster, or plays it like the Apple player does.
 //!
 //! The flat entry points of `mfplat.dll` and `mfreadwrite.dll` are looked up at run time: `windows` links them by name
 //! into the executable, and on Windows N (no Media Feature Pack) such an executable does not start at all. The COM
 //! interfaces and the constants import nothing. No function here touches the file system.
 
 use crate::{
+    video_child::{Cmd, Job, MAX_SIDE, Msg},
     video_pixels::{Rect, aperture, rgba, rows},
     video_play::{Frame, container},
 };
 use std::{
     ffi::c_void,
+    io::{self, Read, Write},
     ptr::null_mut,
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, RecvTimeoutError},
+        OnceLock,
+        mpsc::{self, RecvTimeoutError, TryRecvError},
     },
     time::{Duration, Instant},
 };
@@ -97,13 +99,11 @@ impl Drop for Com {
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
-/// Longest side accepted: a corrupt size must not ask for gigabytes.
-const MAX_SIDE: usize = 8192;
 /// Media Foundation counts in 100 ns.
 const TICKS: f64 = 1e7;
 
-pub enum Next {
-    Frame(f64, Frame),
+pub enum Next<T> {
+    Frame(f64, T),
     End,
     Failed,
 }
@@ -115,7 +115,7 @@ pub struct Reader {
     area: Option<Rect>,
     rotation: u32,
     /// Bytes per row and direction of the flat buffer, only when the buffer has no 2-D view.
-    pitch: Option<isize>,
+    pitch: isize,
     pub duration: f64,
     _com: Com,
 }
@@ -184,7 +184,7 @@ impl Reader {
                 size: (0, 0),
                 area: None,
                 rotation,
-                pitch: None,
+                pitch: 0,
                 duration,
                 _com: com,
             };
@@ -208,18 +208,16 @@ impl Reader {
                 .ok()
                 .and_then(|()| aperture(&blob, w, h));
             // RGB is bottom-up unless the type says otherwise.
-            self.pitch = Some(
-                current
-                    .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-                    .map_or(-((w * 4) as isize), |s| s as i32 as isize),
-            );
+            self.pitch = current
+                .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+                .map_or(-((w * 4) as isize), |s| s as i32 as isize);
             self.size = (w, h);
         }
         Some(())
     }
 
-    /// Reads the next picture.
-    pub fn read(&mut self) -> Next {
+    /// The next sample, not yet converted.
+    fn sample(&mut self) -> Next<IMFSample> {
         for _ in 0..1000 {
             let (mut flags, mut stamp, mut sample) = (0u32, 0i64, None);
             let read = unsafe {
@@ -244,13 +242,22 @@ impl Reader {
                 return Next::End;
             }
             if let Some(sample) = sample {
-                return match self.picture(&sample) {
-                    Some(frame) => Next::Frame(stamp as f64 / TICKS, frame),
-                    None => Next::Failed,
-                };
+                return Next::Frame(stamp as f64 / TICKS, sample);
             }
         }
         Next::Failed
+    }
+
+    /// Reads the next picture.
+    pub fn read(&mut self) -> Next<Frame> {
+        match self.sample() {
+            Next::Frame(at, sample) => match self.picture(&sample) {
+                Some(frame) => Next::Frame(at, frame),
+                None => Next::Failed,
+            },
+            Next::End => Next::End,
+            Next::Failed => Next::Failed,
+        }
     }
 
     fn picture(&self, sample: &IMFSample) -> Option<Frame> {
@@ -261,13 +268,23 @@ impl Reader {
             // The 2-D view says where the top row is and which way the rows go.
             if let Ok(flat) = buffer.cast::<IMF2DBuffer>() {
                 let (mut top, mut pitch) = (null_mut(), 0i32);
+                let length = flat.GetContiguousLength().ok()? as usize;
                 flat.Lock2D(&mut top, &mut pitch).ok()?;
-                let lines: Vec<&[u8]> = (0..h)
-                    .map(|y| {
-                        std::slice::from_raw_parts(top.offset(y as isize * pitch as isize), w * 4)
-                    })
-                    .collect();
-                let frame = rgba(&lines, area, self.rotation);
+                // The type may have changed since the buffer was made: every row must lie inside the buffer.
+                let stride = pitch.unsigned_abs() as usize;
+                let frame = (!top.is_null()
+                    && stride >= w * 4
+                    && (h - 1)
+                        .checked_mul(stride)
+                        .and_then(|rows| rows.checked_add(w * 4))
+                        .is_some_and(|need| need <= length))
+                .then(|| {
+                    let lines: Vec<&[u8]> = (0..h)
+                        .map(|y| std::slice::from_raw_parts(top.offset(y as isize * pitch as isize), w * 4))
+                        .collect();
+                    rgba(&lines, area, self.rotation)
+                })
+                .flatten();
                 let _ = flat.Unlock2D();
                 return frame;
             }
@@ -275,7 +292,7 @@ impl Reader {
             buffer.Lock(&mut data, None, Some(&mut length)).ok()?;
             let frame = rows(
                 std::slice::from_raw_parts(data, length as usize),
-                self.pitch?,
+                self.pitch,
                 w,
                 h,
             )
@@ -293,132 +310,74 @@ impl Reader {
         unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &at) }.ok()
     }
 
-    /// The picture on screen at `seconds`: the reader restarts at the keyframe before it, so the pictures up to there are read and dropped.
+    /// The picture on screen at `seconds`: the reader restarts at the keyframe before it, so the samples up to there are
+    /// read and dropped unconverted; only the one that stays becomes RGBA.
     pub fn frame_at(&mut self, seconds: f64) -> Option<(f64, Frame)> {
         self.seek(seconds)?;
         let mut last = None;
         for _ in 0..600 {
-            let Next::Frame(at, frame) = self.read() else {
+            let Next::Frame(at, sample) = self.sample() else {
                 break;
             };
-            let due = at >= seconds - 0.02;
-            last = Some((at, frame));
-            if due {
+            last = Some((at, sample));
+            if at >= seconds - 0.02 {
                 break;
             }
         }
-        last
+        let (at, sample) = last?;
+        Some((at, self.picture(&sample)?))
     }
 }
 
-/// Poster candidates of a clip: the pictures at the given times, read lazily.
-pub fn pictures(file: &[u8], times: &'static [f64]) -> impl Iterator<Item = Frame> {
-    let mut reader = Reader::open(file);
-    times
-        .iter()
-        .filter_map(move |&t| reader.as_mut()?.frame_at(t).map(|(_, frame)| frame))
-}
-
-enum Cmd {
-    Play,
-    Pause,
-    Seek(f64),
-    Looping(bool),
-}
-
-#[derive(Default)]
-struct Shared {
-    frame: Mutex<Option<Frame>>,
-    position: AtomicU64,
-    duration: AtomicU64,
-    playing: AtomicBool,
-    failed: AtomicBool,
-}
-
-fn seconds(cell: &AtomicU64) -> f64 {
-    f64::from_bits(cell.load(Ordering::Relaxed))
-}
-
-/// Plays a clip from memory without sound: a thread decodes and paces the pictures by their timestamps.
-pub struct Player {
-    commands: mpsc::Sender<Cmd>,
-    shared: Arc<Shared>,
-}
-
-impl Player {
-    /// Opens paused on the first picture; `None` when the clip cannot be decoded here.
-    pub fn open(bytes: Arc<[u8]>) -> Option<Self> {
-        let shared = Arc::new(Shared::default());
-        let (commands, inbox) = mpsc::channel();
-        let (ready, started) = mpsc::sync_channel(1);
-        let state = shared.clone();
-        std::thread::Builder::new()
-            .name("video-mf".into())
-            .spawn(move || {
-                let Some(mut reader) = Reader::open(&bytes) else {
-                    let _ = ready.send(false);
-                    return;
-                };
-                drop(bytes);
-                let Next::Frame(at, first) = reader.read() else {
-                    let _ = ready.send(false);
-                    return;
-                };
-                state
-                    .duration
-                    .store(reader.duration.to_bits(), Ordering::Relaxed);
-                state.position.store(at.to_bits(), Ordering::Relaxed);
-                *state.frame.lock().unwrap_or_else(|e| e.into_inner()) = Some(first);
-                let _ = ready.send(true);
-                run(reader, &inbox, &state);
-            })
-            .ok()?;
-        started.recv().ok()?.then_some(Self { commands, shared })
-    }
-
-    pub fn set_looping(&self, on: bool) {
-        let _ = self.commands.send(Cmd::Looping(on));
-    }
-    pub fn play(&self) {
-        self.shared.playing.store(true, Ordering::Relaxed);
-        let _ = self.commands.send(Cmd::Play);
-    }
-    pub fn pause(&self) {
-        self.shared.playing.store(false, Ordering::Relaxed);
-        let _ = self.commands.send(Cmd::Pause);
-    }
-    pub fn playing(&self) -> bool {
-        self.shared.playing.load(Ordering::Relaxed)
-    }
-    pub fn failed(&self) -> bool {
-        self.shared.failed.load(Ordering::Relaxed)
-    }
-    pub fn duration(&self) -> f64 {
-        seconds(&self.shared.duration)
-    }
-    pub fn position(&self) -> f64 {
-        seconds(&self.shared.position)
-    }
-    pub fn seek(&self, to: f64) {
-        let _ = self.commands.send(Cmd::Seek(to));
-    }
-    pub fn frame(&self) -> Option<Frame> {
-        self.shared
-            .frame
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    }
-}
-
-fn run(mut reader: Reader, inbox: &mpsc::Receiver<Cmd>, shared: &Shared) {
-    let publish = |at: f64, frame: Frame| {
-        shared.position.store(at.to_bits(), Ordering::Relaxed);
-        *shared.frame.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
+/// The child: reads its job and the clip from `input`, answers on `output`. Returns when the job is done or the parent is gone.
+pub fn serve(mut input: impl Read + Send + 'static, output: &mut impl Write) {
+    let Ok((job, bytes)) = Job::read(&mut input) else {
+        return;
     };
+    let _ = match job {
+        Job::Posters(times) => posters(&bytes, &times, output),
+        Job::Play => play(&bytes, input, output),
+    };
+}
+
+fn posters(bytes: &[u8], times: &[f64], output: &mut impl Write) -> io::Result<()> {
+    let mut reader = Reader::open(bytes);
+    for &t in times {
+        match reader.as_mut().and_then(|r| r.frame_at(t)) {
+            Some((at, frame)) => Msg::Frame(at, frame).write(output)?,
+            None => Msg::Failed.write(output)?,
+        }
+    }
+    Msg::Ended.write(output)
+}
+
+fn play(bytes: &[u8], mut input: impl Read + Send + 'static, output: &mut impl Write) -> io::Result<()> {
+    // A clip without a length (fragmented MP4) cannot be shown by the bar: not playable here.
+    let Some(mut reader) = Reader::open(bytes).filter(|r| r.duration > 0.) else {
+        return Msg::Failed.write(output);
+    };
+    let Next::Frame(first, picture) = reader.read() else {
+        return Msg::Failed.write(output);
+    };
+    Msg::Ready(reader.duration).write(output)?;
+    Msg::Frame(first, picture).write(output)?;
+    let (commands, inbox) = mpsc::channel();
+    // Ends with the pipe, or with the process.
+    std::thread::spawn(move || {
+        while let Ok(cmd) = Cmd::read(&mut input) {
+            if commands.send(cmd).is_err() {
+                return;
+            }
+        }
+    });
+    run(reader, first, &inbox, output)
+}
+
+/// Plays and paces the pictures by their timestamps; a burst of seeks costs one.
+fn run(mut reader: Reader, first: f64, inbox: &mpsc::Receiver<Cmd>, out: &mut impl Write) -> io::Result<()> {
     let (mut playing, mut looping) = (false, false);
     // Media time of the last picture shown, and the wall clock at that moment.
-    let (mut base, mut since) = (seconds(&shared.position), Instant::now());
+    let (mut pos, mut base, mut since) = (first, first, Instant::now());
     let mut waiting: Option<(f64, Frame)> = None;
     loop {
         let now = base + since.elapsed().as_secs_f64();
@@ -427,23 +386,34 @@ fn run(mut reader: Reader, inbox: &mpsc::Receiver<Cmd>, shared: &Shared) {
             (Some((at, _)), _) => Duration::from_secs_f64((at - now).clamp(0.001, 0.02)),
             (None, _) => Duration::ZERO,
         };
-        match inbox.recv_timeout(wait) {
-            Ok(Cmd::Play) if !playing => {
-                playing = true;
-                (base, since) = (seconds(&shared.position), Instant::now());
-            }
-            Ok(Cmd::Play) => {}
-            Ok(Cmd::Pause) => playing = false,
-            Ok(Cmd::Looping(on)) => looping = on,
-            Ok(Cmd::Seek(to)) => {
-                waiting = None;
-                if let Some((at, frame)) = reader.frame_at(to) {
-                    publish(at, frame);
-                    (base, since) = (at, Instant::now());
+        // This command and whatever is queued behind it; of several seeks only the last one is carried out.
+        let mut seek = None;
+        let mut next = inbox.recv_timeout(wait);
+        loop {
+            match next {
+                Ok(Cmd::Play) if !playing => {
+                    playing = true;
+                    (base, since) = (pos, Instant::now());
                 }
+                Ok(Cmd::Play) => {}
+                Ok(Cmd::Pause) => playing = false,
+                Ok(Cmd::Looping(on)) => looping = on,
+                Ok(Cmd::Seek(to)) => seek = Some(to),
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => break,
             }
-            Err(RecvTimeoutError::Disconnected) => return,
-            Err(RecvTimeoutError::Timeout) => {}
+            next = match inbox.try_recv() {
+                Ok(cmd) => Ok(cmd),
+                Err(TryRecvError::Empty) => Err(RecvTimeoutError::Timeout),
+                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+            };
+        }
+        if let Some(to) = seek {
+            waiting = None;
+            if let Some((at, frame)) = reader.frame_at(to) {
+                Msg::Frame(at, frame).write(out)?;
+                (pos, base, since) = (at, at, Instant::now());
+            }
         }
         if !playing {
             continue;
@@ -453,31 +423,23 @@ fn run(mut reader: Reader, inbox: &mpsc::Receiver<Cmd>, shared: &Shared) {
                 Next::Frame(at, frame) => waiting = Some((at, frame)),
                 Next::End if looping => match reader.frame_at(0.) {
                     Some((at, frame)) => {
-                        publish(at, frame);
-                        (base, since) = (at, Instant::now());
+                        Msg::Frame(at, frame).write(out)?;
+                        (pos, base, since) = (at, at, Instant::now());
                     }
-                    None => fail(shared, &mut playing),
+                    None => return Msg::Failed.write(out),
                 },
                 Next::End => {
-                    shared
-                        .position
-                        .store(shared.duration.load(Ordering::Relaxed), Ordering::Relaxed);
-                    shared.playing.store(false, Ordering::Relaxed);
+                    Msg::Ended.write(out)?;
                     playing = false;
                 }
-                Next::Failed => fail(shared, &mut playing),
+                Next::Failed => return Msg::Failed.write(out),
             }
         }
         if let Some((at, frame)) =
             waiting.take_if(|(at, _)| *at <= base + since.elapsed().as_secs_f64())
         {
-            publish(at, frame);
+            Msg::Frame(at, frame).write(out)?;
+            pos = at;
         }
     }
-}
-
-fn fail(shared: &Shared, playing: &mut bool) {
-    shared.failed.store(true, Ordering::Relaxed);
-    shared.playing.store(false, Ordering::Relaxed);
-    *playing = false;
 }

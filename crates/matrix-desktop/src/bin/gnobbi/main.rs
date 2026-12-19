@@ -3345,6 +3345,8 @@ fn room_open_log(dir: &std::path::Path) {
 }
 
 fn main() -> eframe::Result {
+    // Windows decodes video in a child process of this executable: in that mode this call serves the parent and never returns.
+    matrix_engine::video_child::run_if_requested();
     // iOS: stderr goes nowhere, so `log` goes to os_log (Console / `log stream`) and stderr is piped into it line by line.
     // Android is the same: stderr (panics included) goes to logcat through the `log` logger set up in android_main.
     #[cfg(any(target_os = "ios", target_os = "android"))]

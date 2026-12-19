@@ -303,6 +303,7 @@ pub mod video_file;
 mod video_frame;
 #[cfg(windows)]
 mod mf;
+pub mod video_child;
 #[cfg(any(windows, test))]
 mod video_pixels;
 pub mod video_play;

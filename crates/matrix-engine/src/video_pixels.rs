@@ -45,7 +45,6 @@ pub fn rows(data: &[u8], pitch: isize, width: usize, height: usize) -> Option<Ve
 }
 
 /// RGBA (opaque) of `area` in `rows`, turned clockwise by `rotation` degrees (0, 90, 180, 270; anything else is 0).
-// shortcut: the rotation tag is read as «the stored picture is turned counter-clockwise by this much», so it is undone clockwise; check with a phone clip on Windows and flip 90/270 if it is upside down.
 pub fn rgba(rows: &[&[u8]], area: Rect, rotation: u32) -> Option<Frame> {
     let Rect { x, y, w, h } = area;
     if w == 0 || h == 0 || y.checked_add(h)? > rows.len() {
