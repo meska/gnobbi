@@ -5,7 +5,24 @@ use crate::icons::Icon;
 use egui::{ColorImage, Event, Pos2, PointerButton, RawInput, Rect, Shape, vec2};
 use matrix_desktop::auto_download::{AutoDownload, Kind, Limit, Network};
 
+thread_local! { pub(super) static FORCE_APPLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
 const VIDEO_BYTES: u64 = 3_400_266;
+
+#[test]
+fn apple_video_bubble_opens_viewer_before_and_during_download() {
+    FORCE_APPLE.set(true);
+    for width in [436., 1280.] {
+        for running in [None, Some(1 << 20)] {
+            let case = Case { size: Some(VIDEO_BYTES), dims: Some((480, 270)), running, ..BARE };
+            let tile = *run(case, width, None).tiles.first().unwrap();
+            let f = run(case, width, Some(tile.center()));
+            assert!(f.acts.picture.as_ref().is_some_and(|(_, video, _)| *video), "video must open the viewer: width={width}, running={running:?}");
+            assert!(f.acts.fetch.is_none());
+        }
+    }
+    FORCE_APPLE.set(false);
+}
 
 #[derive(Clone, Copy)]
 struct Case {
@@ -141,6 +158,7 @@ fn tap_on_the_download_pill_fetches_the_video() {
     }
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 #[test]
 fn tap_on_a_held_back_video_tile_starts_the_download_instead_of_an_empty_viewer() {
     for width in [1280., 436.] {

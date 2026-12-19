@@ -353,23 +353,20 @@ impl RoomListWorker {
                                     MediaEvent::VideoDownloaded { tag, event, result }
                                 }
                                 MediaCommand::VideoBytes { tag, event } => {
-                                    if tag.is_cancelled()
-                                        || media_stop.load(std::sync::atomic::Ordering::Acquire)
+                                    #[cfg(any(target_os = "ios", target_os = "macos"))]
                                     {
+                                        if !tag.is_cancelled() {
+                                            spawn_video_bytes(&media_client, account, &media_stop, &saved_tx, tag, event);
+                                        }
                                         continue;
                                     }
-                                    let read = crate::video_file::video_bytes(
-                                        &media_client,
-                                        account,
-                                        &tag,
-                                        &event,
-                                        crate::video_file::MAX_VIDEO_BYTES,
-                                    );
-                                    let Some(result) = until_stopped(&media_stop, read).await
-                                    else {
-                                        continue;
-                                    };
-                                    MediaEvent::VideoBytes { tag, event, result }
+                                    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+                                    {
+                                        if tag.is_cancelled() || media_stop.load(std::sync::atomic::Ordering::Acquire) { continue; }
+                                        let read = crate::video_file::video_bytes(&media_client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |_, _| {});
+                                        let Some(result) = until_stopped(&media_stop, read).await else { continue };
+                                        MediaEvent::VideoBytes { tag, event, result }
+                                    }
                                 }
                                 MediaCommand::OpenAudio { tag, event } => {
                                     if tag.is_cancelled()
@@ -2342,6 +2339,27 @@ fn spawn_save(
         );
         if let Some(result) = until_stopped(&stop, save).await {
             let _ = done.send(crate::media::MediaEvent::Saved { tag, event, result });
+        }
+    });
+}
+
+/// A video read in its own task so progress reaches the UI while it downloads.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+fn spawn_video_bytes(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    done: &tokio::sync::mpsc::UnboundedSender<crate::media::MediaEvent>,
+    tag: crate::RequestTag,
+    event: matrix_domain::EventId,
+) {
+    let (client, stop, done) = (client.clone(), stop.clone(), done.clone());
+    tokio::spawn(async move {
+        let fetch = crate::video_file::video_bytes(&client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |received, total| {
+            let _ = done.send(crate::media::MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
+        });
+        if let Some(result) = until_stopped(&stop, fetch).await {
+            let _ = done.send(crate::media::MediaEvent::VideoBytes { tag, event, result });
         }
     });
 }

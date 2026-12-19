@@ -51,6 +51,7 @@ pub struct LiveMedia {
     bytes: Option<EventId>,
     bytes_command: Option<MediaCommand>,
     bytes_done: Option<(EventId, Result<std::sync::Arc<[u8]>, MediaError>)>,
+    bytes_transfer: Option<(EventId, u64, Option<u64>)>,
     /// The auto download and the download button: one fetch into the engine's memory at a time, on its own lane.
     fetch_views: ViewRequests,
     fetching: Option<(EventId, bool)>,
@@ -83,6 +84,7 @@ impl LiveMedia {
         self.cancel_audio();
         self.bytes_views.cancel();
         (self.bytes, self.bytes_command, self.bytes_done) = (None, None, None);
+        self.bytes_transfer = None;
         self.stop_fetch(false);
     }
     /// Fetch the original of `event` into memory (`max_bytes` at most). One at a time: a fetch the user asked for replaces
@@ -133,6 +135,10 @@ impl LiveMedia {
     /// How far the running save or open of a file has got.
     pub fn transfer(&self) -> Option<&(EventId, u64, Option<u64>)> {
         self.transfer.as_ref()
+    }
+
+    pub fn video_transfer(&self) -> Option<&(EventId, u64, Option<u64>)> {
+        self.bytes_transfer.as_ref()
     }
     /// Stop the running download of a file, whichever lane it runs on.
     pub fn cancel_transfer(&mut self) {
@@ -437,6 +443,10 @@ impl LiveMedia {
                 return true;
             }
             MediaEvent::Progress { tag, event, received, total } => {
+                if self.bytes.as_ref() == Some(&event) && self.bytes_views.accepts(&tag) {
+                    self.bytes_transfer = Some((event, received, total));
+                    return true;
+                }
                 // Only a fetch the user asked for shows its progress: the ones the app starts run quietly.
                 let fetch = self.fetching.as_ref().is_some_and(|(e, manual)| *manual && *e == event) && self.fetch_views.accepts(&tag);
                 let ours = fetch || (self.saving.as_ref() == Some(&event) && self.save_views.accepts(&tag)) || (self.large.as_ref() == Some(&event) && self.large_views.accepts(&tag));
@@ -450,6 +460,7 @@ impl LiveMedia {
                     return false;
                 }
                 self.bytes = None;
+                self.bytes_transfer = None;
                 self.bytes_done = Some((event, result));
                 return true;
             }
@@ -733,6 +744,19 @@ mod tests {
             result: Err(MediaError::Cancelled),
         }));
         assert!(media.take_audio().is_none());
+    }
+
+    #[test]
+    fn video_bytes_progress_is_shown_until_completion() {
+        let mut media = LiveMedia::default();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let event = EventId::new("$video:fixture.invalid");
+        assert!(media.request_video_bytes(scope, event.clone()));
+        let Some(MediaCommand::VideoBytes { tag, .. }) = media.bytes_command.take() else { panic!("missing request") };
+        assert!(media.apply(MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received: 10, total: Some(20) }));
+        assert_eq!(media.video_transfer(), Some(&(event.clone(), 10, Some(20))));
+        assert!(media.apply(MediaEvent::VideoBytes { tag, event, result: Ok(vec![1u8].into()) }));
+        assert!(media.video_transfer().is_none());
     }
 
     #[test]

@@ -291,6 +291,7 @@ pub async fn video_bytes(
     tag: &RequestTag,
     event: &EventId,
     max_bytes: usize,
+    mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<std::sync::Arc<[u8]>, MediaError> {
     let (source, size, ..) = attachment(client, account, tag, event, false).await?;
     if size.is_some_and(|size| size > max_bytes as u64) {
@@ -298,7 +299,7 @@ pub async fn video_bytes(
     }
     let bytes = match crate::media::auto_get(tag.scope(), event) {
         Some(bytes) => bytes,
-        None => fetch_bytes(client, source, max_bytes, tag, |_| ()).await?,
+        None => fetch_bytes(client, source, max_bytes, tag, |n| progress(n as u64, size)).await?,
     };
     if bytes.is_empty() { Err(MediaError::Failed) } else { Ok(bytes.into()) }
 }

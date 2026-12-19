@@ -1274,13 +1274,18 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
-                    // A video held back (or coming) has its download pill: the Save disc would be a second icon, and a tap fetches instead of opening an empty viewer.
+                    // A held-back video keeps its download pill; on Apple the picture opens the viewer even while it downloads.
                     let running = acts.transfer.as_ref().is_some_and(|(t, ..)| t == id);
                     let pill_on = video && (running || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some()));
                     let open = |acts: &mut Acts| {
                         if let (true, Some(s)) = (sticker, &media.sticker) {
                             acts.sticker = Some((id.clone(), s.clone(), media.animated));
-                        } else if !pill_on {
+                        } else if !pill_on || (video && (cfg!(any(target_os = "ios", target_os = "macos")) || cfg!(test) && {
+                            #[cfg(test)]
+                            { video_bubble_tests::FORCE_APPLE.get() }
+                            #[cfg(not(test))]
+                            { false }
+                        })) {
                             acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
                         } else if !running {
                             acts.fetch = matrix_desktop::auto_download::Kind::of(media.kind).map(|k| (id.clone(), k));

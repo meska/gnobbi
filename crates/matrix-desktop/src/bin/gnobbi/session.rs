@@ -3455,7 +3455,11 @@ impl Session {
     pub fn show_viewer(&mut self, ctx: &egui::Context) {
         if self.viewer.is_none() { return; }
         let items = self.viewer_items();
-        let transfer = self.media.transfer().filter(|t| self.viewer.as_ref().is_some_and(|v| v.id == t.0)).map(|(_, got, total)| (*got, *total));
+        let matches_viewer = |t: &&(EventId, u64, Option<u64>)| self.viewer.as_ref().is_some_and(|v| v.id == t.0);
+        let progress = self.media.transfer().filter(matches_viewer);
+        let transfer = if cfg!(any(target_os = "ios", target_os = "macos")) {
+            self.media.video_transfer().filter(matches_viewer).or(progress)
+        } else { progress }.map(|(_, got, total)| (*got, *total));
         let Some(viewer) = &mut self.viewer else { return };
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
@@ -4710,6 +4714,51 @@ mod leave_tests {
         let mut s = session();
         assert!(s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), json: Some("{}".into()) }));
         assert_eq!(s.json_copy.as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn viewer_starts_video_with_sound_for_cached_and_later_downloaded_bytes() {
+        use matrix_desktop::video_backend::{Frame, Playback};
+        use std::{cell::RefCell, rc::Rc};
+        struct Player(Rc<RefCell<Vec<String>>>);
+        impl Playback for Player {
+            fn play(&self) { self.0.borrow_mut().push("play".into()); }
+            fn pause(&self) {}
+            fn mute(&self, muted: bool) { self.0.borrow_mut().push(format!("mute {muted}")); }
+            fn set_looping(&self, _: bool) {}
+            fn seek(&self, _: f64) {}
+            fn position(&self) -> f64 { 0. }
+            fn duration(&self) -> f64 { 5. }
+            fn playing(&self) -> bool { true }
+            fn failed(&self) -> bool { false }
+            fn ended(&self) -> bool { false }
+            fn frame(&self) -> Option<Frame> { None }
+        }
+        for cached in [true, false] {
+            let mut s = session();
+            s.draft_scope = Some(scope("a"));
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let track = log.clone();
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+                bytes.borrow().contains_key(key).then(|| Box::new(Player(track.clone())) as Box<dyn Playback>)
+            }));
+            let event = EventId::new("$video");
+            if cached { s.video.put(event.as_str(), vec![1u8].into()); }
+            s.open_viewer(event.clone(), true, "clip.mp4".into());
+            let ctx = crate::icons::test_context();
+            if !cached {
+                assert!(s.viewer.as_ref().unwrap().opening);
+                s.drive_video(&ctx);
+                let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+                s.media.flush(&mut tx);
+                let matrix_engine::media::MediaCommand::VideoBytes { tag, event: asked } = rx.try_recv().unwrap() else { panic!("expected video bytes") };
+                assert_eq!(asked, event);
+                assert!(s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag, event: asked, result: Ok(vec![1u8].into()) }));
+            }
+            s.drive_video(&ctx);
+            assert_eq!(&*log.borrow(), &["mute false", "play"], "cached={cached}");
+            assert!(!s.viewer.as_ref().unwrap().opening);
+        }
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
