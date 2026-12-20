@@ -147,13 +147,14 @@ fn cache_section(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::Ro
         return;
     };
     let rows = crate::cache_rows::rows(cache, &chrono::Local, matrix_desktop::time_fmt::active());
-    for (label, value) in &rows {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(16.);
-            ui.label(RichText::new(format!("{label}:")).size(12.).color(rgb(t.secondary)));
-            ui.label(RichText::new(value).size(12.).color(rgb(t.text)));
-        });
-    }
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 18, top: 0, bottom: 0 }).show(ui, |ui| {
+        for (label, value) in &rows {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(&format!("{label}: "), 0., egui::TextFormat { font_id: FontId::proportional(12.), color: rgb(t.secondary), ..Default::default() });
+            job.append(value, 0., egui::TextFormat { font_id: FontId::proportional(12.), color: rgb(t.text), ..Default::default() });
+            ui.add(egui::Label::new(job).wrap());
+        }
+    });
     ui.add_space(8.);
     ui.horizontal(|ui| {
         ui.add_space(16.);
@@ -1235,6 +1236,45 @@ mod developer_tests {
         let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
         assert!(super::user_copy(false, "@a:t", Some(&p), None, None).is_none());
         assert!(super::user_copy(true, "@a:t", Some(&p), None, None).is_some());
+    }
+
+    #[test]
+    fn cache_long_events_stay_inside_panel_padding() {
+        let id = format!("${}", "abcdef0123456789".repeat(7));
+        let event = matrix_engine::room_cache::KnownEvent { event_id: id.clone(), ts: Some(0) };
+        let cache = matrix_engine::room_cache::RoomCache { first: Some(event.clone()), last: Some(event), ..Default::default() };
+        for width in [300., 436.] {
+            for zoom in [1., 1.25, 1.5] {
+                let ctx = crate::icons::test_context();
+                ctx.set_zoom_factor(zoom);
+                let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), ..Default::default() };
+                let mut first = ctx.run_ui(raw(), |ui| super::cache_section(ui, Some(&cache), &matrix_desktop::Theme::Dark.tokens()));
+                first.textures_delta.clear();
+                let mut out = ctx.run_ui(raw(), |ui| {
+                    super::cache_section(ui, Some(&cache), &matrix_desktop::Theme::Dark.tokens());
+                });
+                out.textures_delta.clear();
+                let top = |prefix: &str| out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => Some(t.pos.y),
+                    _ => None,
+                }).expect(prefix);
+                let gap = top("Events on disk:") - top("Events in memory:");
+                assert!(gap <= 24., "cache rows are too far apart: {gap}");
+                let values: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains(&id) => Some((s.clip_rect, t)),
+                    _ => None,
+                }).collect();
+                assert_eq!(values.len(), 2);
+                for (clip, text) in values {
+                    for row in &text.galley.rows {
+                        let rect = row.rect().translate(text.pos.to_vec2());
+                        if rect.width() == 0. { continue; }
+                        assert!(rect.left() >= 16. - 0.1 && rect.right() <= width - 16. + 0.1, "width={width} zoom={zoom} rect={rect:?}");
+                        assert!(clip.contains_rect(rect), "clipped {rect:?} by {clip:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
