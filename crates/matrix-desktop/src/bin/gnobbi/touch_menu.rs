@@ -1236,6 +1236,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "stt-whisper")]
+    fn audio_menu_offers_transcription_on_supported_platforms() {
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        use matrix_engine::history::MediaKind;
+        let dir = std::env::temp_dir().join(format!("gnobbi-transcribe-menu-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = crate::timeline::test_media("$audio", MediaKind::Audio, "Audio", None);
+        let matrix_domain::TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+        assert!(s.ops.select(e.id.clone()));
+        s.messages = Some(matrix_desktop::DemoHistory::seeded(e.id.scope.clone(), e));
+        let tag = s.ops.selection_tag().unwrap().clone();
+        assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions: Default::default() }) }));
+        let (_, rows) = entries(&s).unwrap();
+        let supported = matrix_engine::transcribe::availability(&matrix_engine::transcribe::Lang::Auto) != matrix_engine::transcribe::Availability::Unsupported;
+        assert_eq!(rows.iter().any(|(a, confirm)| a.label(*confirm) == i18n::t("Transcribe")), supported);
+    }
+
+    #[test]
     fn an_undecryptable_message_offers_only_report_json_and_delete() {
         use matrix_engine::operations::{MessageDetails, OperationResult};
         let dir = std::env::temp_dir().join(format!("gnobbi-utd-menu-{}", std::process::id()));
