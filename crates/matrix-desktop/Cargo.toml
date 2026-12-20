@@ -138,6 +138,11 @@ tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time
 name = "gnobbi"
 path = "src/bin/gnobbi/main.rs"
 
+[[bin]]
+name = "gnobbi-video-gst"
+path = "src/bin/gnobbi-video-gst.rs"
+required-features = ["linux-video-helper"]
+
 # Android loads a shared library, and only a library or an example can be a cdylib: the same app root built as an example
 # (`cargo ndk rustc -p matrix-desktop --example gnobbi --crate-type cdylib`, see packaging/android). Cargo warns that the file is shared.
 [[example]]
@@ -147,6 +152,7 @@ crate-type = ["cdylib"]
 test = false
 
 [features]
+linux-video-helper = []
 # Keeps the GNOBBI_EGUI_*/GNOBBI_DEBUG_* automation hooks in release builds (debug builds always have them).
 test-hooks = []
 # Language per thread instead of per process (set by the tests of the binary; see i18n.rs).
