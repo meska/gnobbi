@@ -467,7 +467,7 @@ impl RoomListWorker {
                     let operation_client = client.clone();
                     let presence = crate::presence::Publisher::default();
                     let presence_close = presence.clone();
-                    let timelines = Timelines::default();
+                    let timelines = Timelines::new(sync.session.store.as_ref());
                     let operation_timelines = timelines.clone();
                     let operation_state = sync.operation_state.clone();
                     let room_list = sync.room_list.subscribe();
@@ -1590,8 +1590,9 @@ impl RoomSync {
             .ok_or(crate::sending::SendError::Unavailable)?;
         let account = self.session.account_id();
         let room = crate::sending::room_for(client, account, request)?;
-        if request.attachment.is_some() {
-            return crate::sending::send_text(client, account, request).await;
+        if let Some(file) = &request.attachment {
+            let timeline = self.timelines.get(&room).await.map_err(|_| crate::sending::SendError::Unavailable)?;
+            return crate::sending::send_attachment(client, &room, &timeline, request, file, None, self.timelines.1.clone()).await;
         }
         let timeline = self
             .timelines
@@ -1602,6 +1603,7 @@ impl RoomSync {
     }
 
     pub fn new(session: AccountSession) -> Self {
+        let timelines = Timelines::new(session.store.as_ref());
         Self {
             session,
             previous: BTreeMap::new(),
@@ -1609,7 +1611,7 @@ impl RoomSync {
             latest_watched: Default::default(),
             activity_seen: Default::default(),
             spaces: None,
-            timelines: Default::default(),
+            timelines,
             operation_state: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
             room_list: tokio::sync::watch::channel(None).0,
         }
@@ -2465,12 +2467,16 @@ pub(crate) const PAGE: usize = 25;
 #[derive(Clone, Default)]
 pub(crate) struct Timelines(
     std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<TimelineKey, std::sync::Arc<matrix_sdk_ui::timeline::Timeline>>>>,
+    pub(crate) crate::sending::VideoContext,
 );
 
 /// A room's own timeline (no root) or one of its threads.
 type TimelineKey = (matrix_sdk::ruma::OwnedRoomId, Option<matrix_sdk::ruma::OwnedEventId>);
 
 impl Timelines {
+    fn new(store: Option<&crate::persistence::AccountStore>) -> Self {
+        Self(Default::default(), crate::sending::VideoContext::for_store(store))
+    }
     pub(crate) async fn get(
         &self,
         room: &matrix_sdk::Room,

@@ -109,7 +109,7 @@ impl Outbox {
             let room = room_for(&self.client, self.account, request)?;
             if let Some(file) = &request.attachment {
                 let timeline = timelines.get(&room).await.map_err(|_| SendError::Unavailable)?;
-                return crate::sending::send_attachment(&self.client, &room, &timeline, request, file, Some(&self.uploads))
+                return crate::sending::send_attachment(&self.client, &room, &timeline, request, file, Some(&self.uploads), timelines.1.clone())
                     .await
                     .map(Some);
             }

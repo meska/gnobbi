@@ -1,5 +1,200 @@
 const MEDIA_PNG: &[u8] = include_bytes!("../tests/fixtures/checker.png");
 
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable homeserver"]
+fn disposable_withdrawn_attachment_is_not_queued() {
+    runtime().block_on(async {
+        use matrix_sdk_ui::timeline::{AttachmentConfig, RoomExt};
+        let config = fixture();
+        let created = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"visibility":"private", "creation_content":{"m.federate":false}})).await;
+        let room_id = created["room_id"].as_str().unwrap();
+        let session = AccountSession::password_login_with_http(
+            AccountId::new(26), HomeserverUrl::parse(config["url"].as_str().unwrap()).unwrap(),
+            "@alice:matrix-desktop.test", config["alice_password"].as_str().unwrap(), http(&config),
+        ).await.unwrap();
+        let client = session.client.as_ref().unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap();
+        let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id).unwrap()).unwrap();
+        let timeline = room.timeline().await.unwrap();
+        client.send_queue().set_enabled(false).await;
+        let txn = matrix_sdk::ruma::TransactionId::new();
+        let uploads: crate::sending::Uploads = Default::default();
+        assert!(uploads.lock().unwrap().begin(txn.as_str()));
+        assert!(uploads.lock().unwrap().withdraw(txn.as_str()));
+        let mut updates = client.send_queue().subscribe();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), crate::sending::queue_attachment_waiting(
+            client, &room, &timeline, ("test.png".into(), MEDIA_PNG.to_vec()), "image/png".parse().unwrap(),
+            AttachmentConfig { txn_id: Some(txn.clone()), ..Default::default() }, Some(&uploads),
+        )).await;
+        assert!(matches!(result, Ok(Err(crate::sending::SendError::Cancelled))), "withdrawn before enqueue must cancel immediately");
+        while let Ok(update) = updates.try_recv() {
+            if let matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo) = update.update {
+                assert_ne!(echo.transaction_id, txn, "withdrawn upload reached the queue");
+            }
+        }
+        let echoes = client.send_queue().local_echoes().await.unwrap();
+        assert!(!echoes.values().flatten().any(|e| e.transaction_id == txn), "withdrawn upload reached the queue");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable homeserver"]
+fn disposable_withdraw_during_video_preparation_never_queues() {
+    runtime().block_on(async {
+        use matrix_sdk_ui::timeline::RoomExt;
+        let config = fixture();
+        let created = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"visibility":"private", "creation_content":{"m.federate":false}})).await;
+        let room_id = created["room_id"].as_str().unwrap();
+        let session = login(&config, "alice", 26).await;
+        let client = session.client.as_ref().unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap();
+        let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id).unwrap()).unwrap();
+        let timeline = room.timeline().await.unwrap();
+        client.send_queue().set_enabled(false).await;
+        let txn = matrix_sdk::ruma::TransactionId::new();
+        let uploads: crate::sending::Uploads = Default::default();
+        let request = crate::sending::SendRequest {
+            scope: matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id) },
+            transaction_id: matrix_domain::TransactionId::new(txn.as_str()), body: String::new(), attachment: None, poll: None, mentions: vec![],
+        };
+        let file = crate::sending::Attachment { filename: "clip.mp4".into(), data: vec![1, 2, 3], ..Default::default() };
+        let callback_uploads = uploads.clone();
+        let callback_txn = txn.clone();
+        let frame = std::sync::Arc::new(move |_: &[u8]| {
+            assert!(callback_uploads.lock().unwrap().withdraw(callback_txn.as_str()));
+            Some(MEDIA_PNG.to_vec())
+        });
+        let mut updates = client.send_queue().subscribe();
+        let result = crate::sending::TEST_VIDEO_FRAME.scope(frame, async {
+            crate::sending::send_attachment(client, &room, &timeline, &request, &file, Some(&uploads), Default::default()).await
+        }).await;
+        assert!(matches!(result, Err(crate::sending::SendError::Cancelled)));
+        while let Ok(update) = updates.try_recv() {
+            if let matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo) = update.update {
+                assert_ne!(echo.transaction_id, txn, "withdrawn video reached the queue");
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable homeserver"]
+fn disposable_app_video_thumbnail_reaches_receiver() {
+    runtime().block_on(async {
+        use matrix_sdk::ruma::events::room::{MediaSource, message::{MessageType, RoomMessageEventContent}};
+        let config = fixture();
+        let alice = login(&config, "alice", 26).await;
+        let bob = login(&config, "bob", 27).await;
+        let a = alice.client.as_ref().unwrap();
+        let b = bob.client.as_ref().unwrap();
+        a.encryption().wait_for_e2ee_initialization_tasks().await;
+        b.encryption().wait_for_e2ee_initialization_tasks().await;
+        let sync_a = matrix_sdk_ui::sync_service::SyncService::builder(a.clone()).build().await.unwrap();
+        let sync_b = matrix_sdk_ui::sync_service::SyncService::builder(b.clone()).build().await.unwrap();
+        sync_a.start().await;
+        sync_b.start().await;
+        for encrypted in [false, true] {
+            let mut create = serde_json::json!({"visibility":"private", "creation_content":{"m.federate":false}, "invite":["@bob:matrix-desktop.test"]});
+            if encrypted {
+                create["initial_state"] = serde_json::json!([{"type":"m.room.encryption", "state_key":"", "content":{"algorithm":"m.megolm.v1.aes-sha2"}}]);
+            }
+            let id = room_request(&config, "alice", reqwest::Method::POST, "createRoom", create).await["room_id"].as_str().unwrap().to_owned();
+            room_request(&config, "bob", reqwest::Method::POST, &format!("rooms/{id}/join"), serde_json::json!({})).await;
+            crate::room_sync::RoomSync::sliding_catch_up(a).await.unwrap();
+            crate::room_sync::RoomSync::sliding_catch_up(b).await.unwrap();
+            b.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+            crate::room_sync::RoomSync::sliding_catch_up(a).await.unwrap();
+            let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(&id) };
+            let request = crate::sending::SendRequest {
+                scope, transaction_id: crate::sending::fresh_transaction_id(), body: String::new(),
+                attachment: Some(crate::sending::Attachment { filename: "clip.mp4".into(), data: vec![0, 0, 0, 1], ..Default::default() }),
+                poll: None, mentions: vec![],
+            };
+            let frame = std::sync::Arc::new(|_: &[u8]| Some(MEDIA_PNG.to_vec()));
+            let event_id = crate::sending::TEST_VIDEO_FRAME.scope(frame, async {
+                crate::sending::send_text(a, AccountId::new(26), &request).await
+            }).await.unwrap();
+            let room_b = b.get_room(&matrix_sdk::ruma::RoomId::parse(&id).unwrap()).unwrap();
+            let event = matrix_sdk::ruma::EventId::parse(event_id.as_str()).unwrap();
+            let start = std::time::Instant::now();
+            let content = loop {
+                b.sync_once(matrix_sdk::config::SyncSettings::default().timeout(std::time::Duration::from_millis(500))).await.unwrap();
+                let raw = room_b.event(&event, None).await.unwrap();
+                if let Ok(Some(content)) = raw.raw().get_field::<RoomMessageEventContent>("content") {
+                    if matches!(content.msgtype, MessageType::Video(_)) { break content; }
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(90), "receiver did not decrypt video");
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            };
+            let value = serde_json::to_value(&content).unwrap();
+            assert_eq!(value["info"].get("thumbnail_file").is_some(), encrypted);
+            assert_eq!(value["info"].get("thumbnail_url").is_some(), !encrypted);
+            let MessageType::Video(video) = content.msgtype else { unreachable!() };
+            let info = video.info.unwrap();
+            let source = info.thumbnail_source.unwrap();
+            assert_eq!(matches!(source, MediaSource::Encrypted(_)), encrypted);
+            let thumb_info = info.thumbnail_info.unwrap();
+            assert_eq!(thumb_info.mimetype.as_deref(), Some("image/png"));
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new(&id) }).unwrap();
+            let got = bob.download_video_thumbnail(&tag, &event_id).await.unwrap().unwrap();
+            assert_eq!(got.preview.rgba, image::load_from_memory(MEDIA_PNG).unwrap().into_rgba8().into_raw());
+            assert!(got.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            if encrypted {
+                let mut original = Vec::new();
+                image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(640, 480, image::Rgba([30, 200, 30, 255])))
+                    .write_to(&mut std::io::Cursor::new(&mut original), image::ImageFormat::Png).unwrap();
+                let image_request = crate::sending::SendRequest {
+                    scope: matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(&id) },
+                    transaction_id: crate::sending::fresh_transaction_id(), body: String::new(),
+                    attachment: Some(crate::sending::Attachment { filename: "image.png".into(), data: original.clone(), ..Default::default() }),
+                    poll: None, mentions: vec![],
+                };
+                let image_id = crate::sending::send_text(a, AccountId::new(26), &image_request).await.unwrap();
+                let image_event = matrix_sdk::ruma::EventId::parse(image_id.as_str()).unwrap();
+                let start = std::time::Instant::now();
+                let image_content = loop {
+                    let raw = room_b.event(&image_event, None).await.unwrap();
+                    if let Ok(Some(content)) = raw.raw().get_field::<RoomMessageEventContent>("content") {
+                        if matches!(content.msgtype, MessageType::Image(_)) { break content; }
+                    }
+                    assert!(start.elapsed() < std::time::Duration::from_secs(90), "receiver did not decrypt image");
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                };
+                let mut value = serde_json::to_value(image_content).unwrap();
+                assert_ne!(value["file"]["url"], value["info"]["thumbnail_file"]["url"]);
+                let thumb = bob.download_png(&tag, &image_id, false).await.unwrap();
+                assert_eq!(thumb.variant, crate::media::MediaVariant::Thumbnail);
+                assert_eq!((thumb.preview.width, thumb.preview.height), (320, 240));
+                assert_eq!(&thumb.preview.rgba[..4], &[30, 200, 30, 255]);
+                // Point the thumbnail's encryption metadata at the different original ciphertext.
+                value["info"]["thumbnail_file"]["url"] = value["file"]["url"].clone();
+                let room_a = a.get_room(&matrix_sdk::ruma::RoomId::parse(&id).unwrap()).unwrap();
+                let damaged = room_a.send_raw("m.room.message", value).await.unwrap().response.event_id;
+                let damaged_id = matrix_domain::EventId::new(damaged.as_str());
+                let start = std::time::Instant::now();
+                loop {
+                    let raw = room_b.event(&damaged, None).await.unwrap();
+                    if let Ok(Some(content)) = raw.raw().get_field::<RoomMessageEventContent>("content") {
+                        if matches!(content.msgtype, MessageType::Image(_)) { break; }
+                    }
+                    assert!(start.elapsed() < std::time::Duration::from_secs(90), "receiver did not decrypt damaged image event");
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                }
+                let fallback = bob.download_png(&tag, &damaged_id, false).await.unwrap();
+                assert_eq!(fallback.variant, crate::media::MediaVariant::Original);
+                assert_eq!(fallback.bytes, original);
+                assert_eq!(&fallback.preview.rgba[..4], &[30, 200, 30, 255]);
+            }
+        }
+        sync_a.stop().await;
+        sync_b.stop().await;
+    });
+}
+
 #[test]
 fn video_thumbnail_receive_cap_precedes_mime_and_decode() {
     runtime().block_on(async {

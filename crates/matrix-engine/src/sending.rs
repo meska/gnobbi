@@ -346,6 +346,9 @@ pub(crate) mod tests {
         encoder.set_exif_metadata(exif).unwrap();
         let rgb = image::RgbImage::new(3000, 2000);
         encoder.write_image(rgb.as_raw(), 3000, 2000, image::ExtendedColorType::Rgb8).unwrap();
+        let thumb = super::image_thumbnail(&jpeg).unwrap();
+        let (tw, th) = super::image_size(&thumb.data).unwrap();
+        assert!(th > tw, "original thumbnail must be portrait: {tw}x{th}");
         let (w, h) = super::image_size(&super::downscale(&jpeg).unwrap()).unwrap();
         assert!(h > w, "rotated to portrait: {w}x{h}");
         assert_eq!(h, super::COMPRESSED_SIDE);
@@ -595,7 +598,11 @@ fn decode_limited(data: &[u8], format: Option<image::ImageFormat>) -> Option<ima
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(128 << 20);
     reader.limits(limits);
-    reader.decode().ok()
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = image::ImageDecoder::orientation(&mut decoder).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(orientation);
+    Some(picture)
 }
 
 /// A static PNG of a GIF's first frame (at most 320x240), the thumbnail that goes with the animated original.
@@ -611,9 +618,43 @@ fn image_thumbnail(data: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
     (picture.width() > 320 || picture.height() > 240).then(|| png_thumbnail(picture)).flatten()
 }
 
+#[cfg(feature = "sdk")]
+#[derive(Clone, Default)]
+pub(crate) struct VideoContext {
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    poster: Option<std::sync::Arc<(std::path::PathBuf, std::fs::File, std::sync::Arc<crate::persistence::PosterGate>)>>,
+}
+
+#[cfg(feature = "sdk")]
+impl VideoContext {
+    pub(crate) fn for_store(_store: Option<&crate::persistence::AccountStore>) -> Self {
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
+        { Self { poster: _store.and_then(|store| store.poster_context()).map(std::sync::Arc::new) } }
+        #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+        { Self {} }
+    }
+
+    fn first_frame(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
+        {
+            let (dir, _lock, gate) = self.poster.as_deref()?;
+            let _active = gate.decoding.blocking_lock();
+            if !gate.enabled.load(std::sync::atomic::Ordering::Acquire) { return None; }
+            crate::video_frame::first_frame(bytes, dir)
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+        { crate::video_frame::first_frame(bytes) }
+    }
+}
+
+#[cfg(all(test, feature = "sdk"))]
+tokio::task_local! {
+    pub(crate) static TEST_VIDEO_FRAME: std::sync::Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
+}
+
 /// The first frame of a video as a PNG thumbnail; `frame` is the platform decoder (None where there is none: the video goes without).
 #[cfg(feature = "sdk")]
-fn video_thumbnail_with(data: &[u8], frame: fn(&[u8]) -> Option<Vec<u8>>) -> Option<matrix_sdk::attachment::Thumbnail> {
+fn video_thumbnail_with(data: &[u8], frame: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Option<matrix_sdk::attachment::Thumbnail> {
     png_thumbnail(decode_limited(&frame(data)?, Some(image::ImageFormat::Png))?)
 }
 
@@ -806,7 +847,7 @@ pub async fn send_text(
         return send_text_waiting(client, &room, &timeline, request).await;
     };
     let timeline = room.timeline().await.map_err(|_| SendError::Unavailable)?;
-    send_attachment(client, &room, &timeline, request, file, None).await
+    send_attachment(client, &room, &timeline, request, file, None, VideoContext::default()).await
 }
 
 #[cfg(feature = "sdk")]
@@ -817,6 +858,7 @@ pub(crate) async fn send_attachment(
     request: &SendRequest,
     file: &Attachment,
     uploads: Option<&Uploads>,
+    video: VideoContext,
 ) -> Result<EventId, SendError> {
     let id = request.transaction_id.as_str();
     if let Some(u) = uploads
@@ -824,7 +866,7 @@ pub(crate) async fn send_attachment(
     {
         return Err(SendError::Cancelled);
     }
-    let outcome = prepare_and_queue(client, room, timeline, request, file, uploads).await;
+    let outcome = prepare_and_queue(client, room, timeline, request, file, uploads, video).await;
     if let Some(u) = uploads {
         u.lock().unwrap().finish(id);
     }
@@ -839,6 +881,7 @@ async fn prepare_and_queue(
     request: &SendRequest,
     file: &Attachment,
     uploads: Option<&Uploads>,
+    video: VideoContext,
 ) -> Result<EventId, SendError> {
     use matrix_sdk::{
         attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo},
@@ -879,7 +922,7 @@ async fn prepare_and_queue(
         }));
     } else if mime.type_().as_str() == "video" {
         // The size lets the receiver's auto-download policy decide; the SDK drops it for AttachmentInfo::File.
-        // shortcut: no duration/size of picture/thumbnail (no video decoder here), the receiver shows the play tile.
+        // Duration and video dimensions are not yet extracted.
         config.info = Some(AttachmentInfo::Video(BaseVideoInfo { size, ..Default::default() }));
     } else {
         // An image whose header does not parse is still an m.image, whose info is image info.
@@ -894,10 +937,16 @@ async fn prepare_and_queue(
     let is_gif = mime == mime_guess::mime::IMAGE_GIF;
     if matches!(kind.as_str(), "image" | "video") {
         let bytes = data.clone().into_owned();
+        #[cfg(test)]
+        let test_frame = TEST_VIDEO_FRAME.try_with(Clone::clone).ok();
         config.thumbnail = tokio::task::spawn_blocking(move || match kind.as_str() {
             _ if is_gif => gif_thumbnail(&bytes),
             "image" => image_thumbnail(&bytes),
-            _ => video_thumbnail_with(&bytes, crate::video_frame::first_frame),
+            _ => {
+                #[cfg(test)]
+                if let Some(frame) = test_frame { return video_thumbnail_with(&bytes, |data| frame(data)); }
+                video_thumbnail_with(&bytes, |data| video.first_frame(data))
+            },
         })
         .await
         .ok()
@@ -980,6 +1029,9 @@ pub(crate) async fn queue_attachment_waiting(
     client.send_queue().enable_upload_progress(true);
     let (_, mut updates) = room.send_queue().subscribe().await.map_err(|_| SendError::Transport)?;
     let withdrawn = || uploads.is_some_and(|u| u.lock().unwrap().is_withdrawn(txn.as_str()));
+    if withdrawn() {
+        return Err(SendError::Cancelled);
+    }
     let queued = timeline
         .send_attachment(matrix_sdk_ui::timeline::AttachmentSource::Data { bytes, filename }, mime, config)
         .use_send_queue()
