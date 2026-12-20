@@ -420,7 +420,7 @@ fn row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, room: &DirectoryRoom
     let wrapped = natural(&room.detail()) > column;
     let beside = natural(&matrix_desktop::directory_rooms::members(room.members)) <= column;
     let third_shown = match act { Action::Retry(_) | Action::Open | Action::Requested => true, _ => room.topic.as_deref().is_some_and(|t| !t.is_empty()) };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(outer, if !wrapped { ROW } else { ROW + 18. * f32::from(u8::from(third_shown || !beside)) + 14. * f32::from(u8::from(third_shown && !beside)) }), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(outer, if !wrapped { ROW } else { ROW + 22. * f32::from(u8::from(third_shown || !beside)) + 14. * f32::from(u8::from(third_shown && !beside)) }), Sense::hover());
     if resp.hovered() {
         ui.painter().rect_filled(rect, 10., rgb(t.input));
     }
@@ -439,11 +439,11 @@ fn row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, room: &DirectoryRoom
     let (alias, count) = (room.alias.as_deref().unwrap_or(""), matrix_desktop::directory_rooms::members(room.members));
     let detail = room.detail();
     let (second, tail) = if wrapped { (alias, count.as_str()) } else { (detail.as_str(), "") };
-    // The count goes right under the alias, in the text column; when even it alone is wider, on the full width, below the button (the button grows with its label, so the line is clear of it at every zoom).
-    let (tail_x, tail_y) = if beside { (left, 48.) } else { (rect.left() + 8., ROW - 4.) };
+    // Full-width lines start below a two-line button.
+    let (tail_x, tail_y) = if beside { (left, 48.) } else { (rect.left() + 8., ROW) };
     let full = |x: f32| (rect.right() - 8. - x).max(20.);
     // Wrapped, the third line (topic or state) takes a fourth row on the full width under the button.
-    let (third_y, third_x, third_w) = if wrapped { (if beside { ROW - 4. } else { ROW + 14. }, rect.left() + 8., full(rect.left() + 8.)) } else { (48., left, width) };
+    let (third_y, third_x, third_w) = if wrapped { (if beside { ROW } else { ROW + 18. }, rect.left() + 8., full(rect.left() + 8.)) } else { (48., left, width) };
     for (text, size, color, y, x, width) in [(room.name.as_str(), 15., t.text, 10., left, width), (second, 12., t.secondary, 30., left, width), (tail, 12., t.secondary, tail_y, tail_x, if beside { width } else { full(tail_x) }), (third, 12., third_color, third_y, third_x, third_w)] {
         if !text.is_empty() {
             let g = one_line(ui, text, size, rgb(color), width);
@@ -605,7 +605,7 @@ mod tests {
             assert_eq!(area.height(), ROW, "{zoom}: empty fourth line made the row taller");
             let (area, _, found) = paint_row(&room_with("#synapse-admins:matrix.org", Some("About"), 15190), &Action::Join, 436., zoom);
             let (count, topic) = (found.iter().find(|(_, t, _)| t.contains("15190")).unwrap().0, found.iter().find(|(_, t, _)| t == "About").unwrap().0);
-            assert!(topic.top() >= count.bottom() && area.height() == ROW + 18., "{zoom}: topic {topic:?} count {count:?} row {area:?}");
+            assert!(topic.top() >= count.bottom() && area.height() == ROW + 22., "{zoom}: topic {topic:?} count {count:?} row {area:?}");
         }
     }
 
@@ -618,9 +618,40 @@ mod tests {
         assert_eq!(area.height(), ROW);
     }
 
+    #[test]
+    fn a_wrapped_requested_button_does_not_cover_the_count() {
+        if std::env::var_os("GNOBBI_REQUESTED_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("GNOBBI_REQUESTED_CHILD", "1")
+                .args(["--exact", "explore::tests::a_wrapped_requested_button_does_not_cover_the_count", "--test-threads=1"])
+                .output().unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        i18n::apply(i18n::Preference::Fixed("de"), None);
+        let (area, buttons, found) = paint_row(&room_with("#synapse-admins:matrix.org", None, 15190), &Action::Requested, 436., 2.);
+        let (count, _, elided) = found.iter().find(|(_, text, _)| text.contains("15190")).expect("count painted");
+        assert_eq!(buttons.len(), 1);
+        assert!(buttons[0].height() > crate::metrics::button(), "button label must wrap: {buttons:?}");
+        assert!(!elided && area.contains_rect(*count) && !buttons[0].intersects(*count), "count {count:?}, row {area:?}, button {buttons:?}");
+        i18n::apply(i18n::Preference::Fixed("fr"), None);
+        let (area, buttons, found) = paint_row(&room_with("#synapse-admins:matrix.org", Some("About"), 15190), &Action::Joining, 360., 1.);
+        let (topic, _, _) = found.iter().find(|(_, text, _)| text == "About").expect("topic painted");
+        assert_eq!(buttons.len(), 1);
+        assert!(area.contains_rect(*topic) && !buttons[0].intersects(*topic), "topic {topic:?}, row {area:?}, button {buttons:?}");
+    }
+
     /// Arabic (RTL) on a phone at zoom 1.25: the count is whole, inside the row, off the button.
     #[test]
     fn an_rtl_count_is_whole_and_clear_of_the_button() {
+        if std::env::var_os("GNOBBI_EXPLORE_ARABIC_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("GNOBBI_EXPLORE_ARABIC_CHILD", "1")
+                .args(["--exact", "explore::tests::an_rtl_count_is_whole_and_clear_of_the_button", "--test-threads=1"])
+                .output().unwrap();
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         i18n::apply(i18n::Preference::Fixed("ar"), None);
         let (area, buttons, found) = paint_row(&room_with("#synapse-admins:matrix.org", None, 15190), &Action::Join, 436., 1.25);
         i18n::apply(i18n::Preference::Fixed("en"), None);
