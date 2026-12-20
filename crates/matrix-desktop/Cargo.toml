@@ -139,7 +139,7 @@ name = "gnobbi"
 path = "src/bin/gnobbi/main.rs"
 
 [[bin]]
-name = "gnobbi-video-gst"
+name = "gnobbi-video-gst-stub"
 path = "src/bin/gnobbi-video-gst.rs"
 required-features = ["linux-video-helper"]
 

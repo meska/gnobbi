@@ -189,7 +189,7 @@ fn pin_file(path: &std::path::Path) -> Pin {
 #[cfg(feature = "linux-video-helper")]
 #[test]
 fn probe_starts_verified_stub_and_reports_unavailable() {
-    let path = std::path::Path::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"));
+    let path = std::path::Path::new(env!("CARGO_BIN_EXE_gnobbi-video-gst-stub"));
     assert_eq!(probe(path, &pin_file(path), Duration::from_secs(3)), Err(VideoError::Unavailable));
 }
 
@@ -283,7 +283,7 @@ fn helper_is_only_accepted_with_matching_pin_and_executable_file() {
 #[cfg(feature = "linux-video-helper")]
 #[test]
 fn helper_stub_rejects_handshake_without_backend() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst-stub"))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"\x01\x02\0\0\0\x01\0").unwrap();
     assert_eq!(read_response(child.stdout.as_mut().unwrap()), Ok(Response::Error(VideoError::Unavailable)));

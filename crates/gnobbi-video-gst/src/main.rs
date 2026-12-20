@@ -1,0 +1,215 @@
+#[cfg(target_os = "linux")]
+#[path = "../../matrix-desktop/src/linux_video_protocol.rs"]
+mod protocol;
+
+#[cfg(target_os = "linux")]
+#[path = "../../matrix-engine/src/video_brightness.rs"]
+mod video_brightness;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::protocol::{self, OwnedRequest, Response, VideoError};
+    use gstreamer as gst;
+    use gstreamer_app as gst_app;
+    use gstreamer_video as gst_video;
+    use gst::prelude::*;
+    use std::{io::Write, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+
+    fn allowed_caps(caps: &gst::CapsRef) -> bool {
+        !caps.is_any() && !caps.is_empty() && caps.iter().all(|s| matches!(s.name().as_str(),
+            "video/quicktime" | "video/x-matroska" | "video/webm" | "video/ogg" | "application/ogg" |
+            "video/x-h264" | "video/x-vp8" | "video/x-vp9" | "video/x-av1" | "video/x-theora" | "video/x-raw"))
+    }
+
+    struct Pipeline(gst::Pipeline);
+    impl Drop for Pipeline {
+        fn drop(&mut self) { let _ = self.0.set_state(gst::State::Null); }
+    }
+
+    fn compact(data: &[u8], offset: usize, stride: usize, width: usize, height: usize) -> Result<Vec<u8>, VideoError> {
+        if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) { return Err(VideoError::InvalidMedia); }
+        let row = width.checked_mul(4).ok_or(VideoError::InvalidMedia)?;
+        let end = offset.checked_add(stride.checked_mul(height - 1).ok_or(VideoError::InvalidMedia)?)
+            .and_then(|n| n.checked_add(row)).ok_or(VideoError::InvalidMedia)?;
+        if stride < row || end > data.len() { return Err(VideoError::InvalidMedia); }
+        let mut rgba = Vec::with_capacity(row * height);
+        for y in 0..height { let start = offset + y * stride; rgba.extend_from_slice(&data[start..start + row]); }
+        Ok(rgba)
+    }
+
+    fn poster(bytes: Vec<u8>) -> Result<Response, VideoError> {
+        if bytes.is_empty() { return Err(VideoError::InvalidMedia); }
+        let source = gst::ElementFactory::make("appsrc").build().map_err(|_| VideoError::Unavailable)?
+            .downcast::<gst_app::AppSrc>().map_err(|_| VideoError::Unavailable)?;
+        let decoder = gst::ElementFactory::make("decodebin").build().map_err(|_| VideoError::Unavailable)?;
+        let convert = gst::ElementFactory::make("videoconvert").build().map_err(|_| VideoError::Unavailable)?;
+        let sink = gst::ElementFactory::make("appsink").build().map_err(|_| VideoError::Unavailable)?
+            .downcast::<gst_app::AppSink>().map_err(|_| VideoError::Unavailable)?;
+        let caps = gst::Caps::builder("video/x-raw").field("format", "RGBA").build();
+        sink.set_caps(Some(&caps));
+        sink.set_property("sync", false);
+        sink.set_property("max-buffers", 1u32);
+        let pipeline = Pipeline(gst::Pipeline::new());
+        pipeline.0.add_many([source.upcast_ref(), &decoder, &convert, sink.upcast_ref()]).map_err(|_| VideoError::BackendFault)?;
+        source.link(&decoder).map_err(|_| VideoError::BackendFault)?;
+        convert.link(&sink).map_err(|_| VideoError::BackendFault)?;
+        let rejected = Arc::new(AtomicBool::new(false));
+        let rejected_caps = rejected.clone();
+        decoder.connect("autoplug-continue", false, move |values| {
+            let caps = values.get(2).and_then(|v| v.get::<gst::Caps>().ok());
+            let allowed = caps.as_ref().is_some_and(|caps| allowed_caps(caps));
+            if !allowed && caps.as_ref().is_some_and(|caps| caps.iter().any(|s| s.name().starts_with("video/"))) {
+                rejected_caps.store(true, Ordering::Relaxed);
+            }
+            Some(allowed.to_value())
+        });
+        decoder.connect_pad_added(move |_, pad| {
+            let Some(caps) = pad.current_caps() else { return };
+            if !caps.structure(0).is_some_and(|s| s.name() == "video/x-raw") { return; }
+            if let Some(target) = convert.static_pad("sink") { if !target.is_linked() { let _ = pad.link(&target); } }
+        });
+        let size = i64::try_from(bytes.len()).map_err(|_| VideoError::InvalidMedia)?;
+        let bytes = Arc::new(bytes);
+        let position = Arc::new(Mutex::new(0usize));
+        source.set_size(size);
+        source.set_stream_type(gst_app::AppStreamType::Seekable);
+        source.set_format(gst::Format::Bytes);
+        let data = bytes.clone();
+        let pos = position.clone();
+        source.set_callbacks(gst_app::AppSrcCallbacks::builder()
+            .need_data(move |src, length| {
+                let Ok(mut pos) = pos.lock() else { let _ = src.end_of_stream(); return };
+                if *pos >= data.len() { let _ = src.end_of_stream(); return; }
+                let end = pos.saturating_add((length as usize).clamp(1, 64 * 1024)).min(data.len());
+                let buffer = gst::Buffer::from_mut_slice(data[*pos..end].to_vec());
+                *pos = end;
+                let _ = src.push_buffer(buffer);
+            })
+            .seek_data(move |_, offset| {
+                let Ok(offset) = usize::try_from(offset) else { return false };
+                let Ok(mut pos) = position.lock() else { return false };
+                if offset > bytes.len() { return false; }
+                *pos = offset; true
+            }).build());
+        pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::InvalidMedia)?;
+        let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
+        let deadline = Instant::now() + Duration::from_secs(14);
+        let mut best: Option<(u64, Response)> = None;
+        let times = [100u64, 1000, 2000, 4000];
+        let mut index = 0;
+        loop {
+            if rejected.load(Ordering::Relaxed) { return Err(VideoError::UnsupportedCodec); }
+            if Instant::now() >= deadline { return Err(VideoError::Timeout); }
+            if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(50)) {
+                let buffer = sample.buffer().ok_or(VideoError::InvalidMedia)?;
+                let pts = buffer.pts().map(|t| t.mseconds()).unwrap_or(0);
+                let eligible = pts >= times[index];
+                if !eligible && best.is_some() { continue; }
+                let caps = sample.caps().ok_or(VideoError::InvalidMedia)?;
+                let info = gst_video::VideoInfo::from_caps(caps).map_err(|_| VideoError::InvalidMedia)?;
+                if info.format() != gst_video::VideoFormat::Rgba { return Err(VideoError::InvalidMedia); }
+                let width = info.width() as usize;
+                let height = info.height() as usize;
+                let stride = usize::try_from(info.stride()[0]).map_err(|_| VideoError::InvalidMedia)?;
+                let map = buffer.map_readable().map_err(|_| VideoError::InvalidMedia)?;
+                let rgba = compact(map.as_slice(), info.offset()[0], stride, width, height)?;
+                let light = super::video_brightness::mean_light(&rgba).ok_or(VideoError::InvalidMedia)?;
+                if eligible && index == 0 { best = None; }
+                if best.as_ref().is_none_or(|(b, _)| light > *b) {
+                    best = Some((light, Response::Frame { pts_ms: pts, width: width as u32, height: height as u32, rgba }));
+                }
+                if !eligible { continue; }
+                index += 1;
+                if light >= super::video_brightness::MIN_LIGHT || index == times.len() { break; }
+            }
+            while let Some(message) = bus.pop() {
+                match message.view() {
+                    gst::MessageView::Error(message) => {
+                        let error = message.error();
+                        return Err(if error.matches(gst::StreamError::CodecNotFound)
+                            || error.matches(gst::CoreError::MissingPlugin) {
+                            VideoError::UnsupportedCodec
+                        } else { VideoError::InvalidMedia });
+                    }
+                    gst::MessageView::Eos(_) => return best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia),
+                    _ => (),
+                }
+            }
+            if sink.is_eos() { break; }
+        }
+        best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
+    }
+
+    fn disable_dumps() -> Result<(), VideoError> {
+        let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } != 0
+            || unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } != 0 {
+            return Err(VideoError::Unavailable);
+        }
+        Ok(())
+    }
+
+    pub fn run() -> Result<(), VideoError> {
+        // exec resets dumpability, so this must happen before accepting media.
+        disable_dumps()?;
+        let mut input = std::io::stdin().lock();
+        let mut output = std::io::stdout().lock();
+        if protocol::read_request(&mut input)? != OwnedRequest::Hello { return Err(VideoError::BackendFault); }
+        let result = (|| {
+            gst::init().map_err(|_| VideoError::Unavailable)?;
+            for name in ["appsrc", "decodebin", "videoconvert", "appsink"] {
+                if gst::ElementFactory::find(name).is_none() { return Err(VideoError::Unavailable); }
+            }
+            protocol::write_response(&mut output, &Response::Available)?;
+            output.flush().map_err(|_| VideoError::BackendFault)?;
+            match protocol::read_request(&mut input)? {
+                OwnedRequest::Poster(bytes) => {
+                    let frame = poster(bytes)?;
+                    protocol::write_response(&mut output, &frame)?;
+                    output.flush().map_err(|_| VideoError::BackendFault)
+                }
+                OwnedRequest::Close => Ok(()),
+                _ => Err(VideoError::Unavailable),
+            }
+        })();
+        if let Err(error) = result { let _ = protocol::write_response(&mut output, &Response::Error(error)); let _ = output.flush(); }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn helper_disables_dumping_before_media() {
+            disable_dumps().unwrap();
+            assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE) }, 0);
+            let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, limit.as_mut_ptr()) }, 0);
+            assert_eq!(unsafe { limit.assume_init() }.rlim_cur, 0);
+        }
+        #[test]
+        fn codec_allowlist_rejects_nonfree_video_and_unknown_caps() {
+            gst::init().unwrap();
+            for name in ["video/x-h264", "video/x-vp8", "video/x-vp9", "video/x-av1", "video/x-theora", "video/quicktime"] {
+                assert!(allowed_caps(&gst::Caps::builder(name).build()), "{name}");
+            }
+            for name in ["video/x-h265", "video/mpeg", "video/x-unknown", "audio/mpeg"] {
+                assert!(!allowed_caps(&gst::Caps::builder(name).build()), "{name}");
+            }
+            assert!(!allowed_caps(&gst::Caps::new_any()));
+        }
+        #[test]
+        fn compact_rows_reject_bad_bounds() {
+            assert_eq!(compact(&[1,2,3,4,0,0,5,6,7,8], 0, 6, 1, 2).unwrap(), [1,2,3,4,5,6,7,8]);
+            assert!(compact(&[0; 7], 0, 4, 1, 2).is_err());
+            assert!(compact(&[0; 8], 0, 3, 1, 2).is_err());
+            assert!(compact(&[], 0, 0, 0, 1).is_err());
+            assert!(compact(&[], 0, 0, 4097, 1).is_err());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() { let _ = linux::run(); }
+#[cfg(not(target_os = "linux"))]
+fn main() {}

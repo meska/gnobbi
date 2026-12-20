@@ -7,9 +7,11 @@ use crate::video_play::Frame;
 /// Longest side of the poster: the bubble draws at most 320 points.
 #[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
 const SIDE: usize = 640;
-/// Mean 8-bit brightness under which a frame counts as black (a fade-in).
 #[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
-const MIN_LIGHT: u64 = 32;
+#[path = "video_brightness.rs"]
+mod video_brightness;
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+use video_brightness::{mean_light, MIN_LIGHT};
 
 /// The first candidate that is not a fade-in black, else the brightest, as a PNG; pictures over `SIDE` are skipped.
 /// Candidates are taken one at a time, so the ones after a good picture are never decoded.
@@ -21,7 +23,7 @@ fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
         if w == 0 || h == 0 || w > SIDE || h > SIDE || frame.rgba.len() != w * h * 4 {
             continue;
         }
-        let light = frame.rgba.as_chunks::<4>().0.iter().map(|p| (p[0] as u64 + p[1] as u64 + p[2] as u64) / 3).sum::<u64>() / (w * h) as u64;
+        let Some(light) = mean_light(&frame.rgba) else { continue };
         let enough = light >= MIN_LIGHT;
         if best.as_ref().is_none_or(|b| light > b.0) {
             best = Some((light, frame));
