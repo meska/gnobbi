@@ -163,7 +163,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             })));
             let mut to_send = None;
             if !tombstoned {
-                composer::panel(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                composer::panel(crate::bar(t), false).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let target = crate::session::Target::Window(scope.clone());
                     let (mut cancel, mut attach, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                     let mut stop = None;

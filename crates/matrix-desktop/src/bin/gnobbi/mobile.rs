@@ -804,6 +804,70 @@ mod tests {
 
     use super::KEYBOARD_TESTS;
 
+    // Measure the real panel's inner edge, separately from the safe-area band.
+    fn composer_panel_metrics(width: f32, ratio: f32, keyboard: f32) -> (f32, f32, u8) {
+        let ctx = crate::icons::test_context();
+        let mut insets = Insets::default();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width * ratio, 1600. * ratio))),
+            safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { bottom: 34., ..Default::default() })),
+            ..Default::default()
+        };
+        set_keyboard(keyboard);
+        insets.apply_with_ratio(&mut raw, ratio);
+        let mut bottom = 0.;
+        let mut panel_bottom = 0.;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            out.textures_delta.clear();
+            out = ctx.run_ui(raw.clone(), |ui| {
+                let mut ui = safe_ui(ui, egui::Color32::TRANSPARENT);
+                let panel = crate::composer::panel(crate::bar(&matrix_desktop::NIGHT), phone(ui.ctx())).show(&mut ui, |ui| {
+                    ui.allocate_space(egui::vec2(100., 44.));
+                    bottom = ui.min_rect().bottom();
+                });
+                panel_bottom = panel.response.rect.bottom();
+            });
+        }
+        let fill = crate::bar(&matrix_desktop::NIGHT).fill;
+        let alpha = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == fill => Some(r.fill.a()),
+            _ => None,
+        }).expect("composer background painted");
+        out.textures_delta.clear();
+        (1600. * ratio - bottom, 1600. * ratio - panel_bottom, alpha)
+    }
+
+    #[test]
+    fn phone_composer_margin_respects_insets_and_zoom() {
+        let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        FORCE_TOUCH.set(true);
+        let mut errors = Vec::new();
+        for zoom in [1., 1.2, 1.25, 1.5] {
+            for keyboard in [0., 300.] {
+                let ratio = 1. / zoom;
+                let (gap, reserved, _) = composer_panel_metrics(436., ratio, keyboard);
+                let expected = if keyboard > 0. { keyboard } else { 34. } * ratio;
+                if (reserved - expected).abs() >= 1. || (gap - expected).abs() >= 1. {
+                    errors.push(format!("zoom {zoom}, keyboard {keyboard}: reserved {reserved}, content gap {gap}, expected {expected}"));
+                }
+            }
+        }
+        set_keyboard(0.);
+        FORCE_TOUCH.set(false);
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
+    #[test]
+    fn desktop_composer_keeps_opaque_background_and_margin() {
+        let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        FORCE_TOUCH.set(true);
+        let (gap, reserved, alpha) = composer_panel_metrics(1000., 1., 0.);
+        FORCE_TOUCH.set(false);
+        assert_eq!(alpha, 255);
+        assert!((gap - reserved - 4.).abs() < 1., "desktop margin {}", gap - reserved);
+    }
+
     #[test]
     fn uikit_units_follow_egui_zoom_without_rounding() {
         assert_eq!(uikit_pt_to_egui(347., 1.), 347.);
@@ -833,7 +897,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(raw, |ui| {
             let mut ui = safe_ui(ui, egui::Color32::BLACK);
-            composer_bottom = crate::composer::panel(egui::Frame::NONE).show(&mut ui, |_| {}).response.rect.bottom();
+            composer_bottom = crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |_| {}).response.rect.bottom();
         });
         out.textures_delta.clear();
         assert!((keyboard_top - composer_bottom).abs() <= 1., "{keyboard_top} vs {composer_bottom}");
@@ -1005,7 +1069,7 @@ mod tests {
         let mut out = ctx.run_ui(raw, |ui| {
             let mut ui = safe_ui(ui, egui::Color32::BLACK);
             edges.0 = egui::Panel::top("header").exact_size(64.).show(&mut ui, |_| {}).response.rect.top();
-            edges.1 = crate::composer::panel(egui::Frame::NONE).show(&mut ui, |_| {}).response.rect.bottom();
+            edges.1 = crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |_| {}).response.rect.bottom();
         });
         out.textures_delta.clear();
         edges
@@ -1121,7 +1185,7 @@ mod tests {
                 let mut out = ctx.run_ui(raw, |ui| {
                     let mut ui = safe_ui(ui, egui::Color32::BLACK);
                     // The panel's rect, not a widget's: read_response keeps the widget rects of a discarded pass.
-                    top.set(crate::composer::panel(egui::Frame::NONE).show(&mut ui, |ui| {
+                    top.set(crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |ui| {
                         let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
                         crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
@@ -1197,7 +1261,7 @@ mod tests {
                 let mut out = ctx.run_ui(raw, |ui| {
                     let mut ui = safe_ui(ui, egui::Color32::BLACK);
                     // read_response can retain widget rects from a discarded pass, so use the panel rect here.
-                    let panel_rect = crate::composer::panel(egui::Frame::NONE).show(&mut ui, |ui| {
+                    let panel_rect = crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |ui| {
                         let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
                         crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);

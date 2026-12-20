@@ -1956,6 +1956,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let below = |i: usize| (i + 1..events.len()).find(|j| !hidden(*j)).is_some_and(above);
     let top_of = |rows: &[f32], at: usize| TOP + (0..at).filter(|i| !hidden(*i)).map(|i| rows[i] + if below(i) { TIGHT } else { GAP }).sum::<f32>();
     let position = |id: &matrix_domain::EventId| events.iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone()));
+    let obscured = if head.is_none() && crate::mobile::phone(ui.ctx()) {
+        ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))).unwrap_or(0.)
+    } else { 0. };
+    let tail = obscured.max(GAP);
     let page_at_bottom = !hide && prepended > 0 && heights.at_bottom;
     if page_at_bottom {
         // An older page arrived while at the bottom: stay at the bottom (egui would paint this frame at the old offset).
@@ -1964,7 +1968,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             // Under a menu: the offset the reader holds plus the rows added on top (the end, and the view height, may have changed this frame too).
             heights.offset + top_of(&heights.rows, new_rows.end) - top_of(&heights.rows, new_rows.start)
         } else {
-            top_of(&heights.rows, events.len()) + GAP - ui.available_height()
+            top_of(&heights.rows, events.len()) + tail - ui.available_height()
         });
     }
     if hide && let Some((id, offset)) = heights.restore.clone() {
@@ -2156,7 +2160,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 seen_first = true;
                 anchor = Some((i, view.min.y - y));
             }
-            if heights.ready && !hide && y + h > view.min.y && y + h <= view.max.y && let matrix_domain::TimelineId::Server(id) = &e.id.id {
+            if heights.ready && !hide && y + h > view.min.y && y + h <= view.max.y - obscured && let matrix_domain::TimelineId::Server(id) = &e.id.id {
                 visible.push((i, id.clone()));
             }
             if heights.ready && !hide && y + h > view.min.y && y < view.max.y {
@@ -2165,7 +2169,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             }
             y += heights.rows[i] + gap;
         }
-        ui.add_space(GAP);
+        ui.add_space(tail);
         if row_mode {
             heights.tops.clear();
             heights.tops.extend((0..above_n).map(|i| heights.rows[i] + heights.gaps[i]));
@@ -2222,7 +2226,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.go_bottom = false;
     } else if heights.ready && !events.is_empty() {
         // Round button, bottom right above the composer: more to read below. No text; the screen-reader name is the only label.
-        let c = crate::dir::flip_pos(out.inner_rect, out.inner_rect.right_bottom() - Vec2::splat(36.));
+        let c = crate::dir::flip_pos(out.inner_rect, out.inner_rect.right_bottom() - Vec2::new(36., 36. + obscured));
         let resp = ui.interact(egui::Rect::from_center_size(c, Vec2::splat(40.)), ui.id().with("to-bottom"), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::t("Go to bottom")));
         let ink = if resp.hovered() { ui.visuals().strong_text_color() } else { rgb(t.secondary) };

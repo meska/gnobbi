@@ -8,6 +8,153 @@ use matrix_domain::{AccountId, RoomId, RoomScope, ScopedTimelineId};
 const CHAT: &str = "composer-text";
 const THREAD_FIELD: &str = "composer-text-thread";
 
+#[test]
+fn phone_real_composer_background_is_translucent() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let t = app.tokens.clone();
+    let mut out = egui::FullOutput::default();
+    for _ in 0..4 {
+        out.textures_delta.clear();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+        out = ctx.run_ui(input, |ui| app.composer_bar(ui, &t, false));
+    }
+    out.textures_delta.clear();
+    crate::mobile::FORCE_TOUCH.set(false);
+    let alpha = out.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.rect.width() >= 435. && (r.rect.bottom() - 900.).abs() < 1. => Some(r.fill.a()),
+        _ => None,
+    }).expect("real composer background painted");
+    assert!((179..=217).contains(&alpha), "real phone composer alpha {alpha}, expected 179..=217");
+}
+
+#[test]
+fn phone_overlay_tracks_multiline_height_and_returns_to_bottom() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let t = app.tokens.clone();
+    let mut heights = Vec::new();
+    for draft in ["", "one\ntwo\nthree\nfour", ""] {
+        app.session.as_mut().unwrap().draft = draft.into();
+        let mut bar = None;
+        for _ in 0..8 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.composer_bar(ui, &t, false));
+            bar = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.width() >= 435. && r.fill.a() == 204 => Some(r.rect),
+                _ => None,
+            });
+            out.textures_delta.clear();
+        }
+        let bar = bar.expect("composer background");
+        assert!(bar.right() <= 436., "composer exceeds viewport: {bar:?}");
+        assert!((bar.bottom() - 900.).abs() < 1., "composer not at bottom: {bar:?}; cached={:?}", ctx.data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))));
+        heights.push(bar.height());
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+    assert!(heights[1] > heights[0] + 10., "composer did not grow: {heights:?}");
+    assert!((heights[2] - heights[0]).abs() < 1., "composer did not shrink: {heights:?}");
+}
+
+#[test]
+fn phone_overlay_accepts_composer_click_and_timeline_scroll() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
+    app.session.as_mut().unwrap().messages = Some(matrix_desktop::DemoHistory::new(scope, 50));
+    let t = app.tokens.clone();
+    let at_bottom = std::cell::Cell::new(true);
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| { app.composer_bar(ui, &t, false); app.timeline_panel(ui, &t, false); });
+        at_bottom.set(app.session.as_ref().unwrap().heights.at_bottom);
+        out.textures_delta.clear();
+    };
+    for _ in 0..12 { frame(vec![]); }
+    let height = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))).unwrap();
+    let bar = egui::Rect::from_min_max(egui::pos2(0., 900. - height), egui::pos2(436., 900.));
+    for id in [CHAT, "composer-emoji-button", "composer-voice", "composer-attach"] {
+        let response = ctx.read_response(egui::Id::new(id)).expect(id);
+        assert!(bar.contains_rect(response.rect), "{id} hit target outside visible composer: {:?} vs {bar:?}", response.rect);
+    }
+    let field = ctx.read_response(egui::Id::new(CHAT)).expect("composer field").rect.center();
+    let button = |pressed| egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(vec![egui::Event::PointerMoved(field)]);
+    frame(vec![button(true)]);
+    frame(vec![button(false)]);
+    assert!(ctx.memory(|m| m.has_focus(egui::Id::new(CHAT))), "composer did not receive click");
+    let at = egui::pos2(200., 400.);
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., 300.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }]);
+    for _ in 0..8 { frame(vec![]); }
+    assert!(!at_bottom.get(), "timeline did not receive scroll");
+    let height = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))).unwrap();
+    let down = egui::pos2(400., 900. - height - 36.);
+    let click_down = |pressed| egui::Event::PointerButton { pos: down, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(vec![egui::Event::PointerMoved(down)]);
+    frame(vec![click_down(true)]);
+    frame(vec![click_down(false)]);
+    for _ in 0..20 { frame(vec![]); }
+    assert!(at_bottom.get(), "timeline button above composer did not receive click");
+    drop(frame);
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
+fn phone_timeline_extends_under_the_real_composer() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let t = app.tokens.clone();
+    let mut room_bottom = 0.;
+    let mut timeline_bottom = 0.;
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+    let mut out = ctx.run_ui(input, |ui| {
+        room_bottom = ui.available_rect_before_wrap().bottom();
+        app.composer_bar(ui, &t, false);
+        timeline_bottom = ui.available_rect_before_wrap().bottom();
+        app.timeline_panel(ui, &t, false);
+    });
+    out.textures_delta.clear();
+    crate::mobile::FORCE_TOUCH.set(false);
+    assert!((room_bottom - timeline_bottom).abs() < 1., "timeline stops at {timeline_bottom}, room bottom {room_bottom}; composer is not an overlay");
+}
+
+#[test]
+fn phone_timeline_tail_leaves_room_for_the_composer() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
+    app.session.as_mut().unwrap().messages = Some(matrix_desktop::DemoHistory::new(scope, 50));
+    let t = app.tokens.clone();
+    let mut bar_height = 0.;
+    let mut bubble_bottom = None::<f32>;
+    for _ in 0..10 {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.composer_bar(ui, &t, false);
+            crate::layout_boxes::set(ui.ctx(), true);
+            app.timeline_panel(ui, &t, false);
+        });
+        bar_height = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.width() >= 435. && (r.rect.bottom() - 900.).abs() < 1. && r.fill.a() == 204 => Some(r.rect.height()),
+            _ => None,
+        }).unwrap_or(0.);
+        bubble_bottom = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::from_rgb(255, 64, 64) => Some(r.rect.bottom()),
+            _ => None,
+        }).reduce(f32::max);
+        out.textures_delta.clear();
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+    let last = bubble_bottom.expect("last message bubble painted");
+    assert!(bar_height > 0. && 900. - last >= bar_height - 1., "tail {} is less than measured composer height {bar_height}", 900. - last);
+}
+
 fn id(name: &str) -> egui::Id { egui::Id::new(name) }
 fn has_focus(ctx: &egui::Context, name: &str) -> bool { ctx.memory(|m| m.has_focus(id(name))) }
 

@@ -166,7 +166,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, self.size)), events, ..Default::default() };
             let (mut a, mut b, mut c, mut d, mut e, mut f) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
             let mut out = self.ctx.run_ui(input, |ui| {
-                crate::composer::panel(egui::Frame::NONE).show(ui, |ui| {
+                crate::composer::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
                     let sent = crate::composer::show(ui, "", &mut self.draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &members(), &mut self.mentions, Some((&mut self.panel, &self.avatars)), &matrix_desktop::DARK);
                     self.sent = self.sent.take().or(sent);
                 });

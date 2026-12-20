@@ -2340,6 +2340,27 @@ impl App {
 
     /// The composer at the bottom of the chat.
     fn composer_bar(&mut self, ui: &mut egui::Ui, t: &DesignTokens, covered: bool) {
+        if !mobile::phone(ui.ctx()) {
+            self.composer_bar_inner(ui, t, covered);
+            return;
+        }
+        let rect = ui.available_rect_before_wrap();
+        let id = egui::Id::new("phone-composer-height");
+        let height = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(48.);
+        egui::Area::new(egui::Id::new("phone-composer-overlay"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(egui::pos2(rect.left(), rect.bottom() - height))
+            .constrain(false)
+            .show(ui.ctx(), |overlay| {
+                overlay.set_clip_rect(overlay.clip_rect().intersect(rect));
+                overlay.set_min_size(egui::vec2(rect.width(), height));
+                overlay.set_max_size(egui::vec2(rect.width(), height));
+                self.composer_bar_inner(overlay, t, covered);
+            });
+    }
+
+    fn composer_bar_inner(&mut self, ui: &mut egui::Ui, t: &DesignTokens, covered: bool) {
         let mut to_send = None;
         // The drawer's open flag lives in the context while drawing and is saved to the preferences when it changes.
         let dock_id = egui::Id::new(composer::DOCK_ID);
@@ -2348,7 +2369,11 @@ impl App {
         let tab_id = egui::Id::new(stickers::TAB_ID);
         let tab = ui.data(|d| d.get_temp::<bool>(tab_id)).unwrap_or(self.prefs.emoji_sticker_tab);
         ui.data_mut(|d| { d.insert_temp(dock_id, dock); d.insert_temp(tab_id, tab); });
-        composer::panel(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
+        let phone = mobile::phone(ui.ctx());
+        let mut frame = bar(t);
+        if phone { frame.fill = frame.fill.linear_multiply(0.8); }
+        let panel = composer::panel(frame, phone).show(ui, |ui| {
+            dir::scope(ui, |ui| {
             if let Some(s) = &mut self.session
                 && s.messages.is_some()
                 && !covered
@@ -2415,7 +2440,17 @@ impl App {
                     s.cancel_target();
                 }
             }
-        }));
+            });
+            ui.min_rect().height()
+        });
+        if phone {
+            let id = egui::Id::new("phone-composer-height");
+            let height = panel.inner + 4.;
+            if ui.ctx().data(|d| d.get_temp::<f32>(id)) != Some(height) {
+                ui.ctx().data_mut(|d| d.insert_temp(id, height));
+                ui.ctx().request_repaint();
+            }
+        }
         let now = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(dock);
         if now != self.prefs.emoji_dock && let Some(dirs) = &self.dirs {
             self.prefs.emoji_dock = now;

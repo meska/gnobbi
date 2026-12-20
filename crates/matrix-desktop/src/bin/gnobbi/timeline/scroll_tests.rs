@@ -225,6 +225,24 @@ impl Rig {
     }
 }
 
+#[test]
+fn phone_receipts_exclude_rows_covered_by_composer() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let mut rig = Rig::new(30);
+    rig.ctx.data_mut(|d| d.insert_temp(egui::Id::new("phone-composer-height"), 80_f32));
+    rig.settle();
+    rig.wheel(35.);
+    let covered: Vec<_> = (0..rig.events.len()).filter(|i| {
+        let text = format!("m{i} line 1");
+        rig.texts.iter().any(|(s, rect)| s.contains(&text) && rect.bottom() > 320. && rect.top() < 400.)
+    }).collect();
+    assert!(!covered.is_empty(), "fixture needs a row behind the bar: {:?}", rig.texts);
+    for i in covered {
+        assert!(!rig.heights.visible.iter().any(|(row, _)| *row == i), "covered row {i} marked visible");
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
 /// One picture of an album of 3 from the same sender.
 fn album_item(index: u8) -> DemoEvent {
     let mut e = msg(&format!("album{index}"), 0);
