@@ -3393,6 +3393,12 @@ impl Session {
     fn viewer_video_start(&mut self, id: &EventId) {
         self.video.close_fullscreen();
         self.video_wanted = None;
+        self.video.request_probe();
+        if self.video.probe_pending() {
+            self.video_wanted = Some(id.clone());
+            if let Some(viewer) = &mut self.viewer { viewer.opening = true; }
+            return;
+        }
         if !self.video.supported() || self.video_failed.contains(id.as_str()) { return; }
         if self.video.has(id.as_str()) {
             self.viewer_video_play(id);
@@ -3416,6 +3422,18 @@ impl Session {
 
     /// The video players, once per frame: the bytes that arrived, the one asked next, and what plays now.
     fn drive_video(&mut self, ctx: &egui::Context) {
+        if !self.video_seen.is_empty() { self.video.request_probe(); }
+        let pending = self.video.probe_pending();
+        self.video.poll_probe(ctx);
+        if pending && !self.video.probe_pending() {
+            if !self.video.supported() {
+                self.video_wanted = None;
+                if let Some(viewer) = &mut self.viewer { viewer.opening = false; }
+            } else if let Some(id) = self.video_wanted.clone() && self.video.has(id.as_str()) {
+                self.video_wanted = None;
+                self.viewer_video_play(&id);
+            }
+        }
         if !self.video.supported() { return; }
         if let Some((id, result)) = self.media.take_video_bytes() {
             let waiting = self.video_wanted.as_ref() == Some(&id) && self.viewer.as_ref().is_some_and(|viewer| viewer.id == id);

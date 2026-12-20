@@ -153,6 +153,139 @@ fn seek_requires_known_duration_without_writing_a_request() {
 }
 
 #[test]
+#[ignore = "requires a built GStreamer helper"]
+fn asynchronous_player_decodes_real_video_in_memory() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let path = std::path::PathBuf::from(std::env::var_os("GNOBBI_TEST_GST_HELPER").unwrap());
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(15));
+    assert!(backend.available());
+    let player = LinuxPlayback::open(backend, std::sync::Arc::from(&include_bytes!("../../matrix-engine/tests/fixtures/red.mp4")[..]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !player.ready() { assert!(std::time::Instant::now() < deadline && player.error().is_none()); std::thread::yield_now(); }
+    player.play();
+    let mut image = None;
+    while image.is_none() { assert!(std::time::Instant::now() < deadline && player.error().is_none()); image = player.frame(); std::thread::yield_now(); }
+    let image = image.unwrap();
+    assert_eq!((image.width, image.height), (64, 48));
+    assert!(image.rgba[(24 * 64 + 32) * 4] > 200);
+    while !player.ended() { assert!(std::time::Instant::now() < deadline && player.error().is_none()); std::thread::yield_now(); }
+    player.set_looping(true);
+    player.play();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while player.ended() || player.position() > 0.5 { assert!(std::time::Instant::now() < deadline && player.error().is_none()); std::thread::yield_now(); }
+    let mut previous = 0.0;
+    loop {
+        assert!(std::time::Instant::now() < deadline && player.error().is_none());
+        let position = player.position();
+        if previous > 0.5 && position + 0.2 < previous { break; }
+        previous = position;
+        std::thread::yield_now();
+    }
+    assert!(!player.ended());
+    player.stop();
+}
+
+#[test]
+fn asynchronous_player_reports_end_replay_and_codec_error() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    fn wait_for(mut condition: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !condition() { assert!(std::time::Instant::now() < deadline); std::thread::yield_now(); }
+    }
+    let (_tmp, path) = fake_helper();
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3));
+    let ended = LinuxPlayback::open(backend.clone(), std::sync::Arc::from(&b"finish"[..]));
+    wait_for(|| ended.ready());
+    ended.play();
+    wait_for(|| ended.ended());
+    ended.play();
+    wait_for(|| ended.position() == 0.002 && ended.ended());
+    let error = LinuxPlayback::open(backend, std::sync::Arc::from(&b"codec-error"[..]));
+    wait_for(|| error.ready());
+    error.play();
+    wait_for(|| error.stopped());
+    assert_eq!(error.error(), Some(VideoError::UnsupportedCodec));
+}
+
+#[test]
+fn asynchronous_player_controls_and_unknown_duration() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    fn wait_for(mut condition: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !condition() { assert!(std::time::Instant::now() < deadline); std::thread::yield_now(); }
+    }
+    let (_tmp, path) = fake_helper();
+    let player = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"interactive"[..]));
+    player.set_looping(true);
+    wait_for(|| player.ready());
+    assert_eq!(player.duration(), 1.0);
+    player.play();
+    wait_for(|| player.position() == 0.2);
+    let mut frame = None;
+    wait_for(|| { frame = player.frame(); frame.is_some() });
+    assert_eq!(frame.unwrap().rgba, [9, 8, 7, 6]);
+    player.pause();
+    wait_for(|| !player.playing());
+    player.seek(0.5);
+    wait_for(|| player.position() == 0.5);
+    player.play();
+    wait_for(|| player.playing());
+    player.stop();
+    wait_for(|| player.stopped());
+    let unknown = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"unknown"[..]));
+    wait_for(|| unknown.ready());
+    assert_eq!(unknown.duration(), 0.0);
+    unknown.seek(0.5);
+    unknown.play();
+    wait_for(|| unknown.position() == 0.1);
+    assert_eq!(unknown.error(), None);
+}
+
+#[test]
+fn asynchronous_player_stops_while_playing_and_reports_helper_death() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3));
+    let player = LinuxPlayback::open(backend, std::sync::Arc::from(&b"silent-playing"[..]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !player.ready() && std::time::Instant::now() < deadline { std::thread::yield_now(); }
+    assert!(player.ready());
+    player.play();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !player.playing() && std::time::Instant::now() < deadline { std::thread::yield_now(); }
+    assert!(player.playing());
+    player.stop();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !player.stopped() && std::time::Instant::now() < deadline { std::thread::yield_now(); }
+    assert!(player.stopped());
+    let backend = Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3));
+    let dead = LinuxPlayback::open(backend, std::sync::Arc::from(&b"die"[..]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while dead.error().is_none() && std::time::Instant::now() < deadline { std::thread::yield_now(); }
+    assert_eq!(dead.error(), Some(VideoError::BackendFault));
+}
+
+#[test]
+fn playing_read_can_yield_to_pause_and_stop_without_losing_partial_packets() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    session.send(Request::Open(b"silent-playing")).unwrap();
+    assert_eq!(session.receive(), Ok(Some(Response::Ready(100))));
+    session.start_playback_reader().unwrap();
+    session.send(Request::Play).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(session.receive_for(Duration::from_millis(40)), Ok(None));
+    session.send(Request::Pause).unwrap();
+    session.send(Request::Seek(10)).unwrap();
+    session.send(Request::Close).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
 fn seek_with_known_duration_is_sent() {
     let (_tmp, path) = fake_helper();
     let mut session = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();

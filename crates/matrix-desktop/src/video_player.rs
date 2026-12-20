@@ -80,6 +80,7 @@ pub struct Players {
     inline: BTreeMap<String, PlayerState>,
     fullscreen: Option<Fullscreen>,
     reduce_motion: bool,
+    remember_errors: bool,
 }
 
 fn cmd(surface: Surface, key: &str, op: Op) -> Cmd {
@@ -94,6 +95,8 @@ impl Players {
     pub fn new() -> Self {
         Self::default()
     }
+
+    pub fn remember_errors(&mut self, on: bool) { self.remember_errors = on; }
 
     /// The system «reduce motion» preference: no autoplay, the thumbnail stays.
     pub fn set_reduce_motion(&mut self, on: bool) {
@@ -120,13 +123,14 @@ impl Players {
             .collect();
         let mut out = vec![];
         let on_screen = |k: &str| visible.iter().any(|v| v.key == k);
-        // Stop what is no longer wanted; forget errors of videos that left, so they retry on return.
+        // Stop what is no longer visible; some backends retain errors until an explicit retry.
+        let remember_errors = self.remember_errors;
         self.inline.retain(|k, s| {
             if active(*s) && !wanted.contains(&k.as_str()) {
                 out.push(cmd(Surface::Inline, k, Op::Release));
                 return false;
             }
-            on_screen(k)
+            on_screen(k) || (remember_errors && *s == PlayerState::Error)
         });
         for k in wanted {
             if self.state(k) == PlayerState::Idle {
@@ -157,7 +161,7 @@ impl Players {
             Surface::Fullscreen => self.fullscreen.as_mut().filter(|f| f.key == key).map(|f| &mut f.view.state),
         };
         match state {
-            Some(s) if active(*s) => {
+            Some(s) if active(*s) || *s == PlayerState::Paused => {
                 *s = PlayerState::Error;
                 vec![cmd(surface, key, Op::Release)]
             }
@@ -213,6 +217,8 @@ impl Players {
         for (k, s) in std::mem::take(&mut self.inline) {
             if active(s) {
                 out.push(cmd(Surface::Inline, &k, Op::Release));
+            } else if self.remember_errors && s == PlayerState::Error {
+                self.inline.insert(k, s);
             }
         }
         self.fullscreen = Some(Fullscreen {

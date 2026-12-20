@@ -17,6 +17,8 @@ pub trait Playback {
     /// Zero when the duration is not known.
     fn duration(&self) -> f64;
     fn ready(&self) -> bool { self.duration() > 0. }
+    /// Whether a paused player needs periodic health checks.
+    fn poll_while_paused(&self) -> bool { false }
     fn playing(&self) -> bool;
     fn failed(&self) -> bool;
     fn ended(&self) -> bool;
@@ -145,7 +147,7 @@ impl Backend {
             e.wait = e.wait.saturating_sub(1);
             !e.loaded || e.player.playing() || e.wait > 0
         });
-        out.repaint_after = moving.then_some(TICK);
+        out.repaint_after = if moving { Some(TICK) } else if self.live.values().any(|e| e.player.poll_while_paused()) { Some(Duration::from_millis(250)) } else { None };
         out
     }
 }

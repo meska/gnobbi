@@ -7,6 +7,7 @@ struct State {
     log: Vec<String>,
     duration: f64,
     ready_unknown_duration: bool,
+    poll_while_paused: bool,
     position: f64,
     playing: bool,
     failed: bool,
@@ -26,6 +27,7 @@ impl Playback for Fake {
     fn position(&self) -> f64 { self.0.borrow().position }
     fn duration(&self) -> f64 { self.0.borrow().duration }
     fn ready(&self) -> bool { let s = self.0.borrow(); s.duration > 0. || s.ready_unknown_duration }
+    fn poll_while_paused(&self) -> bool { self.0.borrow().poll_while_paused }
     fn playing(&self) -> bool { self.0.borrow().playing }
     fn failed(&self) -> bool { self.0.borrow().failed }
     fn ended(&self) -> bool { self.0.borrow().ended }
@@ -106,6 +108,9 @@ fn a_paused_fullscreen_stops_the_ticks_after_its_picture_and_a_seek_wakes_them()
     b.run(&mut p, cmds);
     assert!(!st.borrow().playing);
     assert!(b.poll(&mut p).repaint_after.is_none(), "paused with its picture shown: no repaint");
+    st.borrow_mut().poll_while_paused = true;
+    assert_eq!(b.poll(&mut p).repaint_after, Some(std::time::Duration::from_millis(250)));
+    st.borrow_mut().poll_while_paused = false;
     let cmds = p.fullscreen_seek(2.0);
     b.run(&mut p, cmds);
     assert_eq!(st.borrow().position, 2.0);
@@ -157,6 +162,28 @@ fn a_video_the_system_cannot_open_or_decode_ends_in_error_and_frees_its_player()
     assert_eq!(p.state("a"), PlayerState::Error);
     assert_eq!(b.alive(), 0);
     assert!(st.borrow().dropped);
+}
+
+#[test]
+fn a_paused_player_failure_is_reported_and_auto_retry_can_be_disabled() {
+    let (mut b, mut p, st) = rig();
+    p.remember_errors(true);
+    let cmds = p.sync(&[vis("a")]);
+    b.run(&mut p, cmds);
+    st.borrow_mut().failed = true;
+    b.poll(&mut p);
+    assert_eq!(p.state("a"), PlayerState::Error);
+    assert!(p.sync(&[]).is_empty());
+    assert!(p.sync(&[vis("a")]).is_empty());
+    let cmds = p.open_fullscreen("a");
+    b.run(&mut p, cmds);
+    st.borrow_mut().failed = false;
+    b.poll(&mut p);
+    let cmds = p.fullscreen_toggle_play();
+    b.run(&mut p, cmds);
+    st.borrow_mut().failed = true;
+    b.poll(&mut p);
+    assert_eq!(p.fullscreen_view().unwrap().state, PlayerState::Error);
 }
 
 #[test]

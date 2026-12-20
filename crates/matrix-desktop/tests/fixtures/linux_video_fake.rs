@@ -30,6 +30,63 @@ fn main() -> std::io::Result<()> {
         },
         _ => {},
     }
+    if data == b"finish" || data == b"codec-error" {
+        output.write_all(&[2, 8, 0, 0, 0])?;
+        output.write_all(&1000u64.to_le_bytes())?;
+        output.flush()?;
+        let mut plays = 0u64;
+        loop {
+            input.read_exact(&mut head)?;
+            let n = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+            input.read_exact(&mut vec![0; n])?;
+            if head[0] == 4 {
+                if data == b"codec-error" { output.write_all(&[5, 1, 0, 0, 0, 2])?; output.flush()?; return Ok(()); }
+                plays += 1;
+                output.write_all(&[3, 20, 0, 0, 0])?;
+                output.write_all(&plays.to_le_bytes())?;
+                output.write_all(&[1, 0, 0, 0, 1, 0, 0, 0, 9, 8, 7, 6])?;
+                output.write_all(&[4, 0, 0, 0, 0])?;
+                output.flush()?;
+            }
+            if head[0] == 8 { return Ok(()); }
+        }
+    }
+    if data == b"interactive" || data == b"unknown" {
+        output.write_all(&[2, 8, 0, 0, 0])?;
+        output.write_all(&(if data == b"unknown" { 0u64 } else { 1000u64 }).to_le_bytes())?;
+        output.flush()?;
+        let mut looping = false;
+        loop {
+            input.read_exact(&mut head)?;
+            let n = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+            let mut payload = vec![0; n];
+            input.read_exact(&mut payload)?;
+            match head[0] {
+                4 | 6 => {
+                    let pts = if head[0] == 6 { u64::from_le_bytes(payload.try_into().unwrap()) } else if looping { 200 } else { 100 };
+                    output.write_all(&[3, 20, 0, 0, 0])?;
+                    output.write_all(&pts.to_le_bytes())?;
+                    output.write_all(&[1, 0, 0, 0, 1, 0, 0, 0, 9, 8, 7, 6])?;
+                    output.flush()?;
+                }
+                7 => looping = payload == [1],
+                8 => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+    if data == b"silent-playing" {
+        output.write_all(&[2, 8, 0, 0, 0])?;
+        output.write_all(&100u64.to_le_bytes())?;
+        output.write_all(&[3, 20, 0])?;
+        output.flush()?;
+        loop {
+            input.read_exact(&mut head)?;
+            let n = u32::from_le_bytes(head[1..].try_into().unwrap()) as usize;
+            input.read_exact(&mut vec![0; n])?;
+            if head[0] == 8 { return Ok(()); }
+        }
+    }
     if head[0] == 3 {
         let duration = if data == b"known" { 100u64 } else { 0 };
         output.write_all(&[2, 8, 0, 0, 0])?;

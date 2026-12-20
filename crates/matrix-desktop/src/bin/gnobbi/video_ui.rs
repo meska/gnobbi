@@ -2,7 +2,9 @@
 //! videos the bubbles drew, and every picture the backend hands over becomes a texture. The bytes of a video live in memory only,
 //! for as long as it is on screen or in the viewer; the engine's auto cache holds the rest.
 use eframe::egui;
-use matrix_desktop::video_backend::{apple_open, Backend, Open};
+use matrix_desktop::video_backend::{Backend, Open};
+#[cfg(not(target_os = "linux"))]
+use matrix_desktop::video_backend::apple_open;
 use matrix_desktop::video_player::{Action, FullscreenView, Players, Surface, Tap, Visible};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
 
@@ -16,19 +18,77 @@ pub struct VideoUi {
     textures: BTreeMap<(Surface, String), egui::TextureHandle>,
     /// The system can play from memory here (Apple); elsewhere nothing is asked for and the bubbles keep their thumbnail.
     supported: bool,
+    #[cfg(target_os = "linux")]
+    probe: Option<LinuxProbe>,
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxProbe {
+    result: Arc<std::sync::Mutex<Option<matrix_desktop::linux_video_helper::Backend>>>,
+    started: bool,
+    settled: bool,
 }
 
 impl VideoUi {
     pub fn with(supported: bool, open: impl FnOnce(Bytes) -> Open) -> Self {
         let bytes = Bytes::default();
-        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported }
+        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, #[cfg(target_os = "linux")] probe: None }
     }
 
     pub fn system() -> Self {
         if matrix_desktop::hooks::var_os("GNOBBI_EGUI_FAKE_VIDEO").is_some() {
             return Self::with(true, |_| Box::new(|_| Some(Box::new(qa::Pattern::new()) as Box<dyn matrix_desktop::video_backend::Playback>)));
         }
+        #[cfg(target_os = "linux")]
+        {
+            let result = Arc::new(std::sync::Mutex::new(None::<matrix_desktop::linux_video_helper::Backend>));
+            let shared = result.clone();
+            let mut ui = Self::with(false, move |bytes| Box::new(move |key| {
+                let backend = shared.try_lock().ok()?.as_ref()?.clone();
+                let data = bytes.borrow().get(key).cloned()?;
+                Some(Box::new(matrix_desktop::linux_video_playback::LinuxPlayback::open(backend, data)))
+            }));
+            ui.logic.remember_errors(true);
+            ui.probe = Some(LinuxProbe { result, started: false, settled: false });
+            return ui;
+        }
+        #[cfg(not(target_os = "linux"))]
         Self::with(cfg!(any(target_os = "ios", target_os = "macos", windows)), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
+    }
+
+    pub fn request_probe(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(probe) = &mut self.probe && !probe.started {
+            probe.started = true;
+            let result = probe.result.clone();
+            std::thread::spawn(move || {
+                let backend = matrix_desktop::linux_video_helper::Backend::packaged();
+                *result.lock().unwrap() = Some(backend);
+            });
+        }
+    }
+
+    pub fn probe_pending(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Some(probe) = &self.probe {
+            return probe.started && !probe.settled;
+        }
+        false
+    }
+
+    pub fn poll_probe(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        if let Some(probe) = &mut self.probe && probe.started && !probe.settled {
+            match probe.result.try_lock() {
+                Ok(result) => match result.as_ref() {
+                    Some(backend) => { self.supported = backend.available(); probe.settled = true; },
+                    None => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+                },
+                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ctx;
     }
 
     pub fn supported(&self) -> bool {
@@ -172,6 +232,24 @@ mod tests {
         for _ in 0..n {
             ui.frame(ctx, &seen);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unavailable_probe_keeps_the_video_backend_disabled() {
+        let ctx = crate::icons::test_context();
+        let mut ui = VideoUi::with(false, |_| Box::new(|_| panic!("unavailable backend opened")));
+        ui.probe = Some(LinuxProbe {
+            result: Arc::new(std::sync::Mutex::new(Some(matrix_desktop::linux_video_helper::Backend::Unavailable))),
+            started: true,
+            settled: false,
+        });
+        assert!(ui.probe_pending());
+        ui.poll_probe(&ctx);
+        assert!(!ui.probe_pending() && !ui.supported());
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 2);
+        assert!(ui.inline("a").is_none());
     }
 
     #[test]

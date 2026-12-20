@@ -59,6 +59,7 @@ pub fn packaged_probe() -> Result<(), VideoError> {
 }
 
 /// Unavailable preserves the existing tile/system-player fallback for callers.
+#[derive(Clone)]
 pub enum Backend {
     Unavailable,
     Helper { path: std::path::PathBuf, pin: Pin, timeout: std::time::Duration },
@@ -97,6 +98,7 @@ pub struct Session {
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     stdout: Option<std::process::ChildStdout>,
+    playback_responses: Option<std::sync::mpsc::Receiver<Result<crate::linux_video_protocol::Response, VideoError>>>,
     timeout: std::time::Duration,
     state: SessionState,
     seekable: bool,
@@ -126,7 +128,7 @@ impl Session {
         let mut child = command.spawn().map_err(|_| VideoError::Unavailable)?;
         let stdin = child.stdin.take().ok_or(VideoError::BackendFault)?;
         let stdout = child.stdout.take().ok_or(VideoError::BackendFault)?;
-        let mut session = Self { child, stdin, stdout: Some(stdout), timeout, state: SessionState::Waiting, seekable: false, deadline: None };
+        let mut session = Self { child, stdin, stdout: Some(stdout), playback_responses: None, timeout, state: SessionState::Waiting, seekable: false, deadline: None };
         let fd = session.stdin.as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
@@ -162,14 +164,17 @@ impl Session {
             (SessionState::Paused | SessionState::Ended, Request::Play) => SessionState::Playing,
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
             (SessionState::Paused | SessionState::Playing, Request::Seek(_)) if self.seekable => self.state,
-            (SessionState::Paused | SessionState::Playing, Request::Loop(_)) => self.state,
+            (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_)) => self.state,
             (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
             _ => return Err(VideoError::BackendFault),
         };
         let now = std::time::Instant::now();
         let starts_deadline = matches!(request, Request::Open(_) | Request::Poster(_) | Request::Play);
         let deadline = if starts_deadline { now + self.timeout } else { self.deadline.unwrap_or(now + self.timeout) };
-        if let Err(err) = self.write(request, deadline) { self.close(); return Err(err); }
+        let write_deadline = if matches!(request, Request::Play | Request::Pause | Request::Seek(_) | Request::Loop(_) | Request::Close) {
+            deadline.min(now + std::time::Duration::from_millis(100))
+        } else { deadline };
+        if let Err(err) = self.write(request, write_deadline) { self.close(); return Err(err); }
         self.state = next;
         if starts_deadline { self.deadline = Some(deadline); }
         if next == SessionState::Paused { self.deadline = None; }
@@ -179,7 +184,6 @@ impl Session {
 
     /// In pause, no-data returns None immediately rather than timing out.
     pub fn receive(&mut self) -> Result<Option<crate::linux_video_protocol::Response>, VideoError> {
-        use crate::linux_video_protocol::Response;
         use std::os::fd::AsRawFd;
         if !matches!(self.state, SessionState::Poster | SessionState::Opening | SessionState::Paused | SessionState::Playing) { return Err(VideoError::BackendFault); }
         if self.state == SessionState::Paused {
@@ -199,12 +203,48 @@ impl Session {
             Ok(response) => response,
             Err(_) => { self.close(); return Err(if timeout { VideoError::Timeout } else { VideoError::BackendFault }); }
         };
+        self.accept_response(response)
+    }
+
+    /// Separate packet assembly keeps partial frames intact while commands are serviced.
+    pub fn start_playback_reader(&mut self) -> Result<(), VideoError> {
+        if self.playback_responses.is_some() { return Err(VideoError::BackendFault); }
+        let mut stdout = self.stdout.take().ok_or(VideoError::BackendFault)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || loop {
+            let response = crate::linux_video_protocol::read_response(&mut stdout);
+            let terminal = response.is_err();
+            if tx.send(response).is_err() || terminal { break; }
+        });
+        self.playback_responses = Some(rx);
+        Ok(())
+    }
+
+    pub fn receive_for(&mut self, timeout: std::time::Duration) -> Result<Option<crate::linux_video_protocol::Response>, VideoError> {
+        use std::sync::mpsc::RecvTimeoutError;
+        if !matches!(self.state, SessionState::Opening | SessionState::Paused | SessionState::Playing) { return Err(VideoError::BackendFault); }
+        let remaining = self.deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()));
+        if remaining.is_some_and(|d| d.is_zero()) { self.close(); return Err(VideoError::Timeout); }
+        let wait = remaining.map_or(timeout, |d| d.min(timeout));
+        let result = self.playback_responses.as_ref().ok_or(VideoError::BackendFault)?.recv_timeout(wait);
+        match result {
+            Ok(Ok(response)) => self.accept_response(response),
+            Ok(Err(err)) => { self.close(); Err(err) },
+            Err(RecvTimeoutError::Disconnected) => { self.close(); Err(VideoError::BackendFault) },
+            Err(RecvTimeoutError::Timeout) => {
+                if self.deadline.is_some_and(|d| std::time::Instant::now() >= d) { self.close(); Err(VideoError::Timeout) } else { Ok(None) }
+            }
+        }
+    }
+
+    fn accept_response(&mut self, response: crate::linux_video_protocol::Response) -> Result<Option<crate::linux_video_protocol::Response>, VideoError> {
+        use crate::linux_video_protocol::Response;
         match (&self.state, &response) {
             (SessionState::Opening, Response::Ready(duration)) => { self.seekable = *duration != 0; self.state = SessionState::Paused; self.deadline = None; },
             (SessionState::Poster, Response::Frame { .. }) => self.close(),
             (SessionState::Paused, Response::Frame { .. }) => {},
             (SessionState::Playing, Response::Frame { .. }) => { self.deadline = Some(std::time::Instant::now() + self.timeout); },
-            (SessionState::Playing, Response::Ended) => { self.state = SessionState::Ended; self.deadline = None; },
+            (SessionState::Playing | SessionState::Paused, Response::Ended) => { self.state = SessionState::Ended; self.deadline = None; },
             (_, Response::Error(err)) => { let err = *err; self.close(); return Err(err); }
             _ => { self.close(); return Err(VideoError::BackendFault); }
         }

@@ -122,6 +122,8 @@ pub use links::{
 };
 mod voice;
 pub mod audio_player;
+#[cfg(target_os = "linux")]
+pub mod linux_video_playback;
 pub mod video_backend;
 pub mod video_player;
 pub mod voice_recorder;
