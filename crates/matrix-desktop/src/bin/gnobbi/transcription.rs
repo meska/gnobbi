@@ -110,6 +110,14 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
 
 pub const LANGS: &[&str] = &["it", "en"];
 
+fn language_name(code: &str) -> &str {
+    match code {
+        "it" => i18n::t("Italian"),
+        "en" => i18n::t("English"),
+        _ => code,
+    }
+}
+
 #[derive(Default)]
 pub enum Model { #[default] Absent, Download(u8), Installed }
 
@@ -125,10 +133,10 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     if backend == Availability::Unsupported { return; }
     crate::settings::section(ui, i18n::t("Transcription"), t);
     let auto = i18n::t("Auto");
-    let current = state.language.map_or(auto, |code| i18n::Preference::Fixed(code).name());
+    let current = state.language.map_or(auto, language_name);
     crate::settings::choice_in(ui, "transcription-language", i18n::t("Language"), current, |ui| {
         ui.selectable_value(&mut state.language, None, auto);
-        for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), i18n::Preference::Fixed(code).name()); }
+        for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
     });
     if matches!(backend, Availability::NeedsModel { .. }) {
         let (status, label, press) = match state.model {
