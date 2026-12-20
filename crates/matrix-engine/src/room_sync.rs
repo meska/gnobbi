@@ -1086,18 +1086,18 @@ impl RoomListWorker {
                                     });
                                     continue;
                                 }
-                                OperationCommand::EventJson { scope, target } => {
+                                OperationCommand::EventJson { scope, target, request } => {
                                     // Not awaited here: the encrypted original is a GET, up to 10 s offline.
                                     let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
                                     joins.spawn(async move {
                                         let json = crate::forward::event_json(&client, &timelines, account, &scope, &target).await;
-                                        OperationResult::EventJson { target, json }
+                                        OperationResult::EventJson { target, request, json }
                                     });
                                     continue;
                                 }
-                                OperationCommand::RoomStateJson { scope } => {
+                                OperationCommand::RoomStateJson { scope, request } => {
                                     let json = crate::room_state::room_state_json(&operation_client, account, &scope).await;
-                                    OperationResult::EventJson { target: matrix_domain::EventId::new(""), json }
+                                    OperationResult::EventJson { target: matrix_domain::EventId::new(""), request, json }
                                 }
                                 OperationCommand::RoomCache { scope } => {
                                     let cache = crate::room_cache::room_cache(&operation_client, account, &scope).await;

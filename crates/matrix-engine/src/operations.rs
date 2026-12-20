@@ -450,10 +450,10 @@ pub enum OperationCommand {
     },
     /// Debug mode, «Copy JSON source»: the SDK's raw event `target` of `scope`; answered with `OperationResult::EventJson`.
     #[cfg(feature = "sdk")]
-    EventJson { scope: RoomScope, target: EventId },
+    EventJson { scope: RoomScope, target: EventId, request: u64 },
     /// Debug mode, «Copy room state»: the SDK's view of `scope`; answered with `OperationResult::EventJson` (empty `target`).
     #[cfg(feature = "sdk")]
-    RoomStateJson { scope: RoomScope },
+    RoomStateJson { scope: RoomScope, request: u64 },
     /// Debug mode, «Cache» in room info: what the local stores hold for `scope`; answered with `OperationResult::RoomCache`.
     #[cfg(feature = "sdk")]
     RoomCache { scope: RoomScope },
@@ -760,6 +760,7 @@ pub enum OperationResult {
     #[cfg(feature = "sdk")]
     EventJson {
         target: EventId,
+        request: u64,
         json: Option<String>,
     },
     #[cfg(feature = "sdk")]

@@ -528,6 +528,7 @@ pub struct Session {
     pub developer: bool,
     /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
     json_copy: Option<String>,
+    json_request: u64,
     /// Debug mode: the «Cache» of the open room info, asked once per opening (`None` data: still loading).
     pub room_cache: Option<(matrix_domain::RoomScope, Option<matrix_engine::room_cache::RoomCache>)>,
     /// Previews the server returned, by URL; the cards read it through `Acts`. A URL with none is only in `previews_asked`.
@@ -792,6 +793,7 @@ impl Session {
             link_previews: true,
             developer: false,
             json_copy: None,
+            json_request: 0,
             room_cache: None,
             previews: Default::default(),
             previews_asked: Default::default(),
@@ -2573,8 +2575,10 @@ impl Session {
 
     /// Applies one engine result to the UI state; `true` when something on screen changed.
     fn handle_result(&mut self, result: OperationResult) -> bool {
-        if let OperationResult::EventJson { json, .. } = result {
-            self.json_copy = json;
+        if let OperationResult::EventJson { request, json, .. } = result {
+            if request == self.json_request {
+                self.json_copy = json;
+            }
             return true; // a repaint, so the next poll copies it
         }
         if let OperationResult::RoomCache { scope, cache } = result {
@@ -3821,12 +3825,16 @@ impl Session {
 
     /// Debug mode: asks the engine for the raw JSON of `target`.
     pub fn request_json(&mut self, scope: matrix_domain::RoomScope, target: EventId) {
-        self.op_queue.push(OperationCommand::EventJson { scope, target });
+        self.json_copy = None;
+        self.json_request = self.json_request.checked_add(1).expect("JSON request counter exhausted");
+        self.op_queue.push(OperationCommand::EventJson { scope, target, request: self.json_request });
     }
 
     /// Debug mode: asks the engine for the SDK's state of the room; the answer is copied like the JSON source.
     pub fn request_room_state(&mut self, scope: matrix_domain::RoomScope) {
-        self.op_queue.push(OperationCommand::RoomStateJson { scope });
+        self.json_copy = None;
+        self.json_request = self.json_request.checked_add(1).expect("JSON request counter exhausted");
+        self.op_queue.push(OperationCommand::RoomStateJson { scope, request: self.json_request });
     }
 
     /// Debug mode: asks once for the cache of `scope` (room info open). With the switch off nothing is read and nothing is kept.
@@ -4724,9 +4732,68 @@ mod leave_tests {
     }
 
     #[test]
+    fn only_the_latest_json_choice_reaches_the_clipboard() {
+        let ctx = crate::icons::test_context();
+        for order in [["$a", "$b"], ["$b", "$a"]] {
+            let mut s = session();
+            for id in ["$a", "$b"] { s.request_json(scope("!r:x"), EventId::new(id)); }
+            let mut copied = Vec::new();
+            for id in order {
+                let request = if id == "$a" { 1 } else { 2 };
+                s.handle_result(OperationResult::EventJson { target: EventId::new(id), request, json: Some(id.to_string()) });
+                let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+                out.textures_delta.clear();
+                for command in out.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = command { copied.push(text); }
+                }
+            }
+            assert_eq!(copied, ["$b"], "order={order:?}");
+        }
+    }
+
+    #[test]
+    fn json_choice_invalidates_pending_copy_and_ignores_late_none() {
+        let ctx = crate::icons::test_context();
+        let mut s = session();
+        let target = EventId::new("$a");
+        s.request_json(scope("!r:x"), target.clone());
+        s.handle_result(OperationResult::EventJson { target: target.clone(), request: 1, json: Some("old".into()) });
+        s.request_json(scope("!r:x"), target.clone());
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(!out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
+        s.handle_result(OperationResult::EventJson { target: target.clone(), request: 2, json: Some("new".into()) });
+        s.handle_result(OperationResult::EventJson { target, request: 1, json: None });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "new")));
+    }
+
+    #[test]
+    fn room_state_and_event_json_share_the_latest_choice() {
+        let ctx = crate::icons::test_context();
+        let mut s = session();
+        s.request_room_state(scope("!r:x"));
+        s.request_json(scope("!r:x"), EventId::new("$a"));
+        assert!(matches!(&s.op_queue[0], OperationCommand::RoomStateJson { request: 1, .. }));
+        assert!(matches!(&s.op_queue[1], OperationCommand::EventJson { request: 2, .. }));
+        s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), request: 2, json: Some("event".into()) });
+        s.handle_result(OperationResult::EventJson { target: EventId::new(""), request: 1, json: Some("state".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "event")));
+        s.request_room_state(scope("!r:x"));
+        s.handle_result(OperationResult::EventJson { target: EventId::new(""), request: 3, json: Some("state".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "state")));
+    }
+
+    #[test]
     fn the_engine_answer_with_a_source_waits_for_the_clipboard() {
         let mut s = session();
-        assert!(s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), json: Some("{}".into()) }));
+        s.request_json(scope("!r:x"), EventId::new("$a"));
+        assert!(s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), request: 1, json: Some("{}".into()) }));
         assert_eq!(s.json_copy.as_deref(), Some("{}"));
     }
 
