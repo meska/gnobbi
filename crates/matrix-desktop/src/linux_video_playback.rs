@@ -4,7 +4,7 @@ use std::{cell::Cell, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{
 
 #[derive(Default, Clone, Copy)]
 struct State { ready: bool, duration: f64, position: f64, playing: bool, ended: bool, error: Option<VideoError> }
-enum Command { Play, Pause, Seek(u64), Loop(bool) }
+enum Command { Play, Pause, Seek(f64), Loop(bool) }
 
 pub struct LinuxPlayback {
     commands: SyncSender<Command>,
@@ -17,6 +17,9 @@ pub struct LinuxPlayback {
 
 impl LinuxPlayback {
     pub fn open(backend: Backend, bytes: Arc<[u8]>) -> Self {
+        Self::open_with(backend, bytes, |work| std::thread::Builder::new().spawn(work))
+    }
+    fn open_with(backend: Backend, bytes: Arc<[u8]>, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Self {
         let (commands, rx) = mpsc::sync_channel(32);
         let (tx, frames) = mpsc::sync_channel(1);
         let frames = Arc::new(Mutex::new(frames));
@@ -24,7 +27,7 @@ impl LinuxPlayback {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
         let (worker_frames, worker_state, worker_stop, worker_stopped) = (frames.clone(), state.clone(), stop.clone(), stopped.clone());
-        std::thread::spawn(move || {
+        if spawn(Box::new(move || {
             let run = || -> Result<(), VideoError> {
                 let mut session = backend.start()?;
                 session.send(Request::Open(&bytes))?;
@@ -41,14 +44,18 @@ impl LinuxPlayback {
                             }
                             Command::Play if matches!(session.state(), SessionState::Paused | SessionState::Ended) => {
                                 session.send(Request::Play)?;
-                                let mut s = worker_state.lock().unwrap(); s.playing = true; s.ended = false;
+                                let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.playing = true; s.ended = false;
                             }
                             Command::Pause if session.state() == SessionState::Playing => {
                                 session.send(Request::Pause)?;
-                                worker_state.lock().unwrap().playing = false;
+                                worker_state.lock().map_err(|_| VideoError::BackendFault)?.playing = false;
                             }
-                            Command::Seek(ms) if matches!(session.state(), SessionState::Paused | SessionState::Playing) && worker_state.lock().unwrap().duration > 0. => {
-                                session.send(Request::Seek(ms))?;
+                            Command::Seek(seconds) if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) => {
+                                let duration = worker_state.lock().map_err(|_| VideoError::BackendFault)?.duration;
+                                if !seconds.is_finite() || seconds < 0. || seconds >= (u64::MAX / 1_000_000) as f64 / 1000. || (duration > 0. && seconds > duration) { return Err(VideoError::InvalidMedia); }
+                                if duration == 0. { continue; }
+                                session.send(Request::Seek((seconds * 1000.) as u64))?;
+                                worker_state.lock().map_err(|_| VideoError::BackendFault)?.ended = false;
                             }
                             _ => {}
                         }
@@ -60,26 +67,29 @@ impl LinuxPlayback {
                     match session.receive_for(Duration::from_millis(20))? {
                         Some(Response::Ready(ms)) => {
                             session.send(Request::Loop(looping))?;
-                            let mut s = worker_state.lock().unwrap(); s.ready = true; s.duration = ms as f64 / 1000.;
+                            let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.ready = true; s.duration = ms as f64 / 1000.;
                         }
                         Some(Response::Frame { pts_ms, width, height, rgba }) => {
-                            worker_state.lock().unwrap().position = pts_ms as f64 / 1000.;
+                            worker_state.lock().map_err(|_| VideoError::BackendFault)?.position = pts_ms as f64 / 1000.;
                             let frame = Frame { width: width as usize, height: height as usize, rgba };
                             if let Err(TrySendError::Full(frame)) = tx.try_send(frame) {
                                 if let Ok(receiver) = worker_frames.try_lock() { let _ = receiver.try_recv(); }
                                 let _ = tx.try_send(frame);
                             }
                         }
-                        Some(Response::Ended) => { let mut s = worker_state.lock().unwrap(); s.playing = false; s.ended = true; }
+                        Some(Response::Ended) => { let mut s = worker_state.lock().map_err(|_| VideoError::BackendFault)?; s.playing = false; s.ended = true; }
                         Some(_) => return Err(VideoError::BackendFault),
                         None => {}
                     }
                 }
                 Ok(())
             };
-            if let Err(error) = run() { worker_state.lock().unwrap().error = Some(error); }
+            if let Err(error) = run() { worker_state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(error); }
             worker_stopped.store(true, Ordering::Release);
-        });
+        })).is_err() {
+            state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(VideoError::BackendFault);
+            stopped.store(true, Ordering::Release);
+        }
         Self { commands, frames, state, last_state: Cell::new(State::default()), stop, stopped }
     }
     pub fn stop(&self) { self.stop.store(true, Ordering::Release); }
@@ -96,13 +106,33 @@ impl LinuxPlayback {
         }
     }
 }
+#[cfg(test)]
+mod thread_failure_tests {
+    use super::*;
+
+    #[test]
+    fn playback_thread_failure_is_reported_without_retry() {
+        let mut attempts = 0;
+        let player = LinuxPlayback::open_with(Backend::Unavailable, Arc::from(&b"video"[..]), |_| {
+            attempts += 1;
+            Err(std::io::Error::other("injected"))
+        });
+        assert_eq!(attempts, 1);
+        assert!(player.stopped());
+        assert_eq!(player.error(), Some(VideoError::BackendFault));
+        player.play();
+        assert!(player.stopped());
+        assert_eq!(player.error(), Some(VideoError::BackendFault));
+    }
+}
+
 impl Drop for LinuxPlayback { fn drop(&mut self) { self.stop(); } }
 impl Playback for LinuxPlayback {
     fn play(&self) { self.command(Command::Play); }
     fn pause(&self) { self.command(Command::Pause); }
     fn mute(&self, _: bool) {}
     fn set_looping(&self, on: bool) { self.command(Command::Loop(on)); }
-    fn seek(&self, seconds: f64) { if seconds.is_finite() && seconds >= 0. { self.command(Command::Seek((seconds * 1000.) as u64)); } }
+    fn seek(&self, seconds: f64) { self.command(Command::Seek(seconds)); }
     fn position(&self) -> f64 { self.snapshot().position }
     fn duration(&self) -> f64 { self.snapshot().duration }
     fn ready(&self) -> bool { self.snapshot().ready }

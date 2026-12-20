@@ -24,7 +24,7 @@ pub struct VideoUi {
 
 #[cfg(target_os = "linux")]
 struct LinuxProbe {
-    result: Arc<std::sync::Mutex<Option<matrix_desktop::linux_video_helper::Backend>>>,
+    result: Arc<std::sync::Mutex<Option<Result<matrix_desktop::linux_video_helper::Backend, matrix_desktop::linux_video_protocol::VideoError>>>>,
     started: bool,
     settled: bool,
 }
@@ -41,10 +41,10 @@ impl VideoUi {
         }
         #[cfg(target_os = "linux")]
         {
-            let result = Arc::new(std::sync::Mutex::new(None::<matrix_desktop::linux_video_helper::Backend>));
+            let result = Arc::new(std::sync::Mutex::new(None::<Result<matrix_desktop::linux_video_helper::Backend, matrix_desktop::linux_video_protocol::VideoError>>));
             let shared = result.clone();
             let mut ui = Self::with(false, move |bytes| Box::new(move |key| {
-                let backend = shared.try_lock().ok()?.as_ref()?.clone();
+                let backend = shared.try_lock().ok()?.as_ref()?.as_ref().ok()?.clone();
                 let data = bytes.borrow().get(key).cloned()?;
                 Some(Box::new(matrix_desktop::linux_video_playback::LinuxPlayback::open(backend, data)))
             }));
@@ -58,13 +58,21 @@ impl VideoUi {
 
     pub fn request_probe(&mut self) {
         #[cfg(target_os = "linux")]
+        self.request_probe_with(|work| std::thread::Builder::new().spawn(work));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn request_probe_with(&mut self, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) {
         if let Some(probe) = &mut self.probe && !probe.started {
             probe.started = true;
             let result = probe.result.clone();
-            std::thread::spawn(move || {
+            if spawn(Box::new(move || {
                 let backend = matrix_desktop::linux_video_helper::Backend::packaged();
-                *result.lock().unwrap() = Some(backend);
-            });
+                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(backend));
+            })).is_err() {
+                *probe.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(matrix_desktop::linux_video_protocol::VideoError::BackendFault));
+                probe.settled = true;
+            }
         }
     }
 
@@ -81,10 +89,12 @@ impl VideoUi {
         if let Some(probe) = &mut self.probe && probe.started && !probe.settled {
             match probe.result.try_lock() {
                 Ok(result) => match result.as_ref() {
-                    Some(backend) => { self.supported = backend.available(); probe.settled = true; },
+                    Some(Ok(backend)) => { self.supported = backend.available(); probe.settled = true; },
+                    Some(Err(_)) => { self.supported = false; probe.settled = true; },
                     None => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
                 },
-                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+                Err(std::sync::TryLockError::WouldBlock) => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+                Err(std::sync::TryLockError::Poisoned(_)) => probe.settled = true,
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -236,11 +246,25 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn probe_thread_failure_is_terminal_and_does_not_retry() {
+        use matrix_desktop::linux_video_protocol::VideoError;
+        let mut ui = VideoUi::system();
+        let mut attempts = 0;
+        ui.request_probe_with(|_| { attempts += 1; Err(std::io::Error::other("injected")) });
+        assert_eq!(attempts, 1);
+        assert!(!ui.probe_pending());
+        assert!(!ui.supported());
+        assert!(matches!(*ui.probe.as_ref().unwrap().result.lock().unwrap(), Some(Err(VideoError::BackendFault))));
+        ui.request_probe_with(|_| panic!("probe must not restart"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn unavailable_probe_keeps_the_video_backend_disabled() {
         let ctx = crate::icons::test_context();
         let mut ui = VideoUi::with(false, |_| Box::new(|_| panic!("unavailable backend opened")));
         ui.probe = Some(LinuxProbe {
-            result: Arc::new(std::sync::Mutex::new(Some(matrix_desktop::linux_video_helper::Backend::Unavailable))),
+            result: Arc::new(std::sync::Mutex::new(Some(Ok(matrix_desktop::linux_video_helper::Backend::Unavailable)))),
             started: true,
             settled: false,
         });

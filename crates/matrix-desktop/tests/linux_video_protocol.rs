@@ -170,6 +170,12 @@ fn asynchronous_player_decodes_real_video_in_memory() {
     assert_eq!((image.width, image.height), (64, 48));
     assert!(image.rgba[(24 * 64 + 32) * 4] > 200);
     while !player.ended() { assert!(std::time::Instant::now() < deadline && player.error().is_none()); std::thread::yield_now(); }
+    player.seek(0.5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while player.ended() || (player.position() - 0.5).abs() > 0.15 {
+        assert!(std::time::Instant::now() < deadline && player.error().is_none(), "seek after end not reflected: {}", player.position());
+        std::thread::yield_now();
+    }
     player.set_looping(true);
     player.play();
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
@@ -207,6 +213,32 @@ fn asynchronous_player_reports_end_replay_and_codec_error() {
     error.play();
     wait_for(|| error.stopped());
     assert_eq!(error.error(), Some(VideoError::UnsupportedCodec));
+}
+
+#[test]
+fn asynchronous_player_rejects_unrepresentable_seek() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let player = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"interactive"[..]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !player.ready() { assert!(std::time::Instant::now() < deadline); std::thread::yield_now(); }
+    player.seek(f64::MAX);
+    while player.error().is_none() { assert!(std::time::Instant::now() < deadline, "invalid seek was silently accepted"); std::thread::yield_now(); }
+    assert_eq!(player.error(), Some(VideoError::InvalidMedia));
+}
+
+#[test]
+fn asynchronous_player_rejects_seek_beyond_duration() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let player = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"interactive"[..]));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !player.ready() { assert!(std::time::Instant::now() < deadline); std::thread::yield_now(); }
+    player.seek(1.001);
+    while !player.stopped() { assert!(std::time::Instant::now() < deadline); std::thread::yield_now(); }
+    assert_eq!(player.error(), Some(VideoError::InvalidMedia));
 }
 
 #[test]

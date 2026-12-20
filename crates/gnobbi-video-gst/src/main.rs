@@ -145,7 +145,11 @@ mod linux {
         best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
     }
 
-    fn playback(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
+    fn playback(bytes: Vec<u8>, input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
+        playback_with(bytes, input, output, |work| std::thread::Builder::new().spawn(work))
+    }
+
+    fn playback_with(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
         let (pipeline, sink, rejected) = make_pipeline(bytes)?;
         sink.set_property("sync", true);
         sink.set_property("drop", true);
@@ -172,47 +176,66 @@ mod linux {
         protocol::write_response(output, &Response::Ready(duration))?;
         output.flush().map_err(|_| VideoError::BackendFault)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
-        std::thread::spawn(move || loop {
+        spawn(Box::new(move || loop {
             let request = protocol::read_request(&mut input);
             let done = request.is_err() || matches!(request, Ok(OwnedRequest::Close));
             if tx.send(request).is_err() || done { break; }
-        });
+        })).map_err(|_| VideoError::BackendFault)?;
         let mut playing = false;
         let mut ended = false;
         let mut looping = false;
+        let mut seek_preroll = false;
+        let mut seeking = false;
         let mut progress = Instant::now();
         loop {
             while let Ok(request) = rx.try_recv() {
                 match request? {
                     OwnedRequest::Play => {
                         if ended { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; ended = false; }
+                        seek_preroll = false;
                         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::BackendFault)?; playing = true; progress = Instant::now();
                     }
                     OwnedRequest::Pause => { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; playing = false; }
-                    OwnedRequest::Seek(ms) => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::from_mseconds(ms)).map_err(|_| VideoError::BackendFault)?,
+                    OwnedRequest::Seek(ms) => {
+                        if duration == 0 || ms > duration || ms.checked_mul(1_000_000).is_none_or(|ns| ns == u64::MAX) {
+                            return Err(VideoError::InvalidMedia);
+                        }
+                        if ended { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; }
+                        while let Some(message) = bus.pop() {
+                            if matches!(message.view(), gst::MessageView::Error(_)) { return Err(VideoError::BackendFault); }
+                        }
+                        pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(ms)).map_err(|_| VideoError::BackendFault)?;
+                        ended = false;
+                        seek_preroll = !playing;
+                        seeking = true;
+                    }
                     OwnedRequest::Loop(on) => looping = on,
                     OwnedRequest::Close => return Ok(()),
                     _ => return Err(VideoError::BackendFault),
                 }
             }
-            if playing {
-                if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(20)) {
+            if !seeking && (playing || seek_preroll) {
+                let sample = if playing { sink.try_pull_sample(gst::ClockTime::from_mseconds(20)) } else { sink.try_pull_preroll(gst::ClockTime::from_mseconds(20)) };
+                if let Some(sample) = sample {
+                    seek_preroll = false;
                     let buffer = sample.buffer().ok_or(VideoError::InvalidMedia)?;
                     let info = gst_video::VideoInfo::from_caps(sample.caps().ok_or(VideoError::InvalidMedia)?).map_err(|_| VideoError::InvalidMedia)?;
                     if info.format() != gst_video::VideoFormat::Rgba { return Err(VideoError::InvalidMedia); }
                     let map = buffer.map_readable().map_err(|_| VideoError::InvalidMedia)?;
                     let rgba = compact(map.as_slice(), info.offset()[0], usize::try_from(info.stride()[0]).map_err(|_| VideoError::InvalidMedia)?, info.width() as usize, info.height() as usize)?;
-                    protocol::write_response(output, &Response::Frame { pts_ms: buffer.pts().map(|t| t.mseconds()).unwrap_or(0), width: info.width(), height: info.height(), rgba })?;
+                    let pts_ms = buffer.pts().and_then(|pts| sample.segment()?.downcast_ref::<gst::ClockTime>()?.to_stream_time(pts)).map(|t| t.mseconds()).unwrap_or(0);
+                    protocol::write_response(output, &Response::Frame { pts_ms, width: info.width(), height: info.height(), rgba })?;
                     output.flush().map_err(|_| VideoError::BackendFault)?;
                     progress = Instant::now();
                 }
-                if progress.elapsed() >= Duration::from_secs(15) { return Err(VideoError::Timeout); }
+                if playing && progress.elapsed() >= Duration::from_secs(15) { return Err(VideoError::Timeout); }
             } else {
                 std::thread::park_timeout(Duration::from_millis(20));
             }
             while let Some(message) = bus.pop() {
                 match message.view() {
                     gst::MessageView::Eos(_) if looping => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?,
+                    gst::MessageView::AsyncDone(_) => seeking = false,
                     gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
                     gst::MessageView::Error(_) => return Err(VideoError::BackendFault),
                     _ => (),
@@ -261,6 +284,20 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn command_thread_failure_returns_typed_fault_without_retry() {
+            gst::init().unwrap();
+            let video = include_bytes!("../../matrix-engine/tests/fixtures/red.mp4").to_vec();
+            let mut output = Vec::new();
+            let mut attempts = 0;
+            let result = playback_with(video, std::io::stdin(), &mut output, |_| {
+                attempts += 1;
+                Err(std::io::Error::other("injected"))
+            });
+            assert_eq!(result, Err(VideoError::BackendFault));
+            assert_eq!(attempts, 1);
+            assert!(matches!(protocol::read_response(&mut output.as_slice()), Ok(Response::Ready(_))));
+        }
         #[test]
         fn helper_disables_dumping_before_media() {
             disable_dumps().unwrap();

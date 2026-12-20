@@ -163,6 +163,7 @@ impl Session {
             (SessionState::Waiting, Request::Open(_)) => SessionState::Opening,
             (SessionState::Paused | SessionState::Ended, Request::Play) => SessionState::Playing,
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
+            (SessionState::Ended, Request::Seek(_)) if self.seekable => SessionState::Paused,
             (SessionState::Paused | SessionState::Playing, Request::Seek(_)) if self.seekable => self.state,
             (SessionState::Paused | SessionState::Playing | SessionState::Ended, Request::Loop(_)) => self.state,
             (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
@@ -208,14 +209,21 @@ impl Session {
 
     /// Separate packet assembly keeps partial frames intact while commands are serviced.
     pub fn start_playback_reader(&mut self) -> Result<(), VideoError> {
+        self.start_playback_reader_with(|work| std::thread::Builder::new().spawn(work))
+    }
+
+    fn start_playback_reader_with(&mut self, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
         if self.playback_responses.is_some() { return Err(VideoError::BackendFault); }
         let mut stdout = self.stdout.take().ok_or(VideoError::BackendFault)?;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || loop {
+        if spawn(Box::new(move || loop {
             let response = crate::linux_video_protocol::read_response(&mut stdout);
             let terminal = response.is_err();
             if tx.send(response).is_err() || terminal { break; }
-        });
+        })).is_err() {
+            self.close();
+            return Err(VideoError::BackendFault);
+        }
         self.playback_responses = Some(rx);
         Ok(())
     }
@@ -258,6 +266,31 @@ impl Session {
     }
 }
 impl Drop for Session { fn drop(&mut self) { self.close(); } }
+
+#[cfg(test)]
+mod thread_failure_tests {
+    use super::*;
+
+    #[test]
+    fn reader_spawn_failure_closes_and_reaps_child_without_retry() {
+        let path = Path::new("/usr/bin/cat");
+        let bytes = std::fs::read(path).unwrap();
+        let pin = Pin { len: bytes.len() as u64, sha256: Sha256::digest(&bytes).into() };
+        let mut session = Session::start(path, &pin, std::time::Duration::from_secs(3)).unwrap();
+        let pid = session.child.id();
+        let mut attempts = 0;
+        let result = session.start_playback_reader_with(|_| {
+            attempts += 1;
+            Err(std::io::Error::other("injected thread failure"))
+        });
+        assert_eq!(result, Err(VideoError::BackendFault));
+        assert_eq!(attempts, 1);
+        assert_eq!(session.state(), SessionState::Closed);
+        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        assert_eq!(session.send(crate::linux_video_protocol::Request::Play), Err(VideoError::BackendFault));
+    }
+}
 
 struct DeadlineWriter<'a> { stdin: &'a mut std::process::ChildStdin, deadline: std::time::Instant }
 impl Write for DeadlineWriter<'_> {
