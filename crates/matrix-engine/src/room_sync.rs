@@ -256,6 +256,7 @@ impl RoomListWorker {
                                     tag,
                                     event,
                                     original,
+                                    original_allowed,
                                 } => {
                                     if tag.is_cancelled()
                                         || media_stop.load(std::sync::atomic::Ordering::Acquire)
@@ -272,6 +273,7 @@ impl RoomListWorker {
                                                 &tag,
                                                 &event,
                                                 original,
+                                                original_allowed,
                                             )
                                             .await?;
                                             cache_download(&mut cache, &tag, &event, original, &downloaded);
@@ -2408,7 +2410,7 @@ mod cached_image_animation_tests {
         use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
         use crate::media::MediaVariant::{Original, Thumbnail};
 
-        for (index, original) in [include_bytes!("../tests/fixtures/two-frame.webp").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice()].into_iter().enumerate() {
+        for (index, original) in [include_bytes!("../tests/fixtures/two-frame.webp").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice()].into_iter().enumerate() {
             let encrypt = |bytes: &[u8], uri| {
                 let mut input = std::io::Cursor::new(bytes);
                 let mut encryptor = matrix_sdk_crypto::AttachmentEncryptor::new(&mut input);
@@ -2419,10 +2421,11 @@ mod cached_image_animation_tests {
             };
             let mut png = std::io::Cursor::new(Vec::new());
             image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
-            let (thumb_cipher, thumb_file) = encrypt(&png.into_inner(), owned_mxc_uri!("mxc://fixture.invalid/thumb"));
+            let thumb_bytes = if index == 2 || index == 3 || index == 5 { b"invalid thumbnail".to_vec() } else { png.into_inner() };
+            let (thumb_cipher, thumb_file) = encrypt(&thumb_bytes, owned_mxc_uri!("mxc://fixture.invalid/thumb"));
             let (original_cipher, original_file) = encrypt(original, owned_mxc_uri!("mxc://fixture.invalid/original"));
             let event = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
-                "content":{"msgtype":"m.image", "body":"synthetic", "file":original_file, "info":{"mimetype":if index == 0 { "image/webp" } else { "image/png" }, "size":original.len(), "thumbnail_file":thumb_file}}});
+                "content":{"msgtype":"m.image", "body":"synthetic", "file":original_file, "info":{"mimetype":if index == 0 { "image/webp" } else { "image/png" }, "size":if index == 2 { 26 << 20 } else { original.len() }, "thumbnail_file":thumb_file}}});
             let sync = serde_json::json!({"pos":"1", "lists":{"all_rooms":{"count":1}}, "extensions":{}, "rooms":{"!image:fixture.invalid":{"initial":true, "joined_count":1, "required_state":[{"type":"m.room.member", "state_key":"@alice:fixture.invalid", "sender":"@alice:fixture.invalid", "event_id":"$member", "origin_server_ts":1, "content":{"membership":"join"}}], "timeline":[]}}});
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
@@ -2459,7 +2462,28 @@ mod cached_image_animation_tests {
             let tag = views.start(scope.clone()).unwrap();
             let id = EventId::new("$image");
             let mut cache = MediaCache::new(1024 * 1024);
-            let thumb = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false).await.unwrap();
+            let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5).await;
+            assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/thumb")).count(), 1);
+            if index == 4 || index == 5 {
+                assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0);
+                if index == 4 { assert_eq!(result.unwrap().variant, Thumbnail); } else { assert!(result.is_err()); }
+                server.abort();
+                continue;
+            }
+            if index == 2 {
+                assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0, "oversized automatic fallback must not fetch original");
+                assert!(result.is_err());
+                server.abort();
+                continue;
+            }
+            let thumb = result.unwrap();
+            if index == 3 {
+                assert_eq!(thumb.variant, Original);
+                assert_eq!(thumb.preview.anim.unwrap().rgba.len(), 2);
+                assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 1, "an authorized fallback still fetches the original");
+                server.abort();
+                continue;
+            }
             assert_eq!(thumb.variant, Thumbnail);
             assert!(thumb.preview.anim.is_none());
             assert!(cache.insert(MediaKey { variant: Thumbnail, scope: scope.clone(), event_id: id.clone() }, thumb.bytes));
@@ -2470,6 +2494,9 @@ mod cached_image_animation_tests {
             let got = cached_image(&mut cache, &tag, &id, false).await.unwrap().unwrap();
             assert_eq!(got.variant, Original);
             assert_eq!(got.preview.anim.unwrap().rgba.len(), 2);
+            let reentered = cached_image(&mut cache, &tag, &id, false).await.unwrap().unwrap();
+            assert_eq!(reentered.variant, Original);
+            assert_eq!(reentered.preview.anim.unwrap().rgba.len(), 2);
             assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 1);
             server.abort();
             crate::media::auto_clear(scope.account_id);

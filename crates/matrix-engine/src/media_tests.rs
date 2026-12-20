@@ -973,7 +973,8 @@ fn disposable_media_worker_routes_upload_download_and_clean_shutdown() {
                 .send(crate::media::MediaCommand::Download {
                     tag: tag.clone(),
                     event: event.clone(),
-                    original: false
+                    original: false,
+                    original_allowed: true,
                 })
                 .await
                 .is_ok()
@@ -991,7 +992,7 @@ fn disposable_media_worker_routes_upload_download_and_clean_shutdown() {
         let paused = PausedServer::new(&fixture());
         assert!(
             commands
-                .send(crate::media::MediaCommand::Download { tag, event, original: false })
+                .send(crate::media::MediaCommand::Download { tag, event, original: false, original_allowed: true })
                 .await
                 .is_ok()
         );
@@ -1213,7 +1214,7 @@ fn image_bubble_uses_thumbnail_and_keeps_original_a_separate_resource() {
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let mut views = crate::ViewRequests::new();
             let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
-            let got = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), false).await
+            let got = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), false, true).await
                 .unwrap_or_else(|e| panic!("{case}: {e:?}"));
             assert_eq!(got.variant, variant, "{case}");
             assert_eq!((got.preview.width, got.preview.height), (w, h), "{case}");
@@ -1223,7 +1224,7 @@ fn image_bubble_uses_thumbnail_and_keeps_original_a_separate_resource() {
                 assert_eq!((count("/thumbnail/"), count("/download/")), (thumb_requests, downloads), "{case}: {requests:?}");
             }
             // The large view asks for the original (File format, decrypted by the SDK) and gets more pixels than the bubble.
-            let large = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), true).await
+            let large = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), true, true).await
                 .unwrap_or_else(|e| panic!("{case} original: {e:?}"));
             server.abort();
             assert_eq!(large.variant, Original, "{case}");
@@ -1285,7 +1286,7 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let mut views = crate::ViewRequests::new();
             let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
-            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false).await;
+            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false, true).await;
             server.abort();
             assert_eq!(got.err(), Some(expected), "{case}");
         }

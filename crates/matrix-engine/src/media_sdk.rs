@@ -134,6 +134,7 @@ impl AccountSession {
             tag,
             event,
             original,
+            true,
         )
         .await
     }
@@ -297,6 +298,7 @@ pub(crate) async fn download_png(
     tag: &RequestTag,
     event: &EventId,
     original: bool,
+    original_allowed: bool,
 ) -> Result<DownloadedPng, MediaError> {
     if tag.scope().account_id != account {
         return Err(MediaError::InvalidScope);
@@ -368,6 +370,16 @@ pub(crate) async fn download_png(
             {
                 return Ok(DownloadedPng { bytes, preview, variant: MediaVariant::Thumbnail });
             }
+        }
+        if !original && !original_allowed {
+            return Err(MediaError::InvalidImage);
+        }
+        // A thumbnail miss must not bypass the automatic original's declared-size cap.
+        if !original && event.raw().get_field::<serde_json::Value>("content").ok().flatten()
+            .and_then(|content| content.get("info")?.get("size")?.as_u64())
+            .is_some_and(|size| size > MAX_MEDIA_BYTES as u64)
+        {
+            return Err(MediaError::TooLarge);
         }
         // The SDK fetches the original (File format) and decrypts encrypted media in memory.
         let request = matrix_sdk::media::MediaRequestParameters {

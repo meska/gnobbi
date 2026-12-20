@@ -42,6 +42,26 @@ fn read(s: &mut Session, room: &str, tab: SharedTab, kind: SharedKind, shown: &[
 fn each_room(check: impl Fn(&str)) { for room in [PLAIN, ENCRYPTED] { check(room); } }
 
 #[test]
+fn shared_grid_requests_thumbnails_even_when_originals_are_disallowed() {
+    use matrix_desktop::auto_download::{Kind, Limit, Network};
+    for (limit, size, allowed) in [(Limit::Never, Some(1 << 20), false), (Limit::Always, Some(26 << 20), false), (Limit::Always, Some(1 << 20), true), (Limit::Always, None, false)] {
+        let mut s = session(PLAIN);
+        s.media_route = None;
+        s.messages = Some(matrix_desktop::DemoHistory::new(scope(PLAIN), 0));
+        read(&mut s, PLAIN, SharedTab::Media, SharedKind::Image, &["$image"]);
+        s.shared.as_mut().unwrap().visible = vec![EventId::new("$image")];
+        s.shared.as_mut().unwrap().items[0].size = size;
+        s.auto.0.set(Kind::Photo, Network::Wifi, limit);
+        s.auto.1 = Network::Wifi;
+        s.drive_media(&crate::icons::test_context());
+        assert!(s.media.loading(), "the grid must still request thumbnails");
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+        s.media.flush(&mut tx);
+        assert!(matches!(rx.try_recv(), Ok(matrix_engine::media::MediaCommand::Download { original: false, original_allowed, .. }) if original_allowed == allowed));
+    }
+}
+
+#[test]
 fn reopening_the_media_tab_shows_the_list_at_once_without_a_spinner() {
     each_room(|room| {
         let mut s = session(room);

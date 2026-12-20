@@ -147,6 +147,10 @@ impl AutoDownload {
             step => size.zip(step.bytes()).is_some_and(|(size, max)| size <= max),
         }
     }
+    /// An automatic original must satisfy both the user's setting and the receive budget.
+    pub fn original_allowed(&self, kind: Kind, net: Network, size: Option<u64>) -> bool {
+        self.allows(kind, net, size) && size.is_some_and(|size| size <= cap(kind))
+    }
     /// Fetch, button or nothing. A photo allowed is read as it always was (the bubble's picture), whatever its size; a video or a
     /// file is fetched whole, so it must also fit what memory holds.
     pub fn decide(&self, kind: Kind, net: Network, size: Option<u64>) -> Decision {

@@ -216,6 +216,7 @@ fn large_view_original_is_its_own_lane_and_larger_than_the_thumbnail() {
         tag,
         event,
         original: false,
+        ..
     }) = receiver.try_recv()
     else {
         panic!("the bubble read is still asked, as a thumbnail")

@@ -13,6 +13,8 @@ pub enum MediaCommand {
         event: EventId,
         /// The full-resolution original for the large view, not the bubble thumbnail.
         original: bool,
+        /// Whether an inline thumbnail miss may download the original.
+        original_allowed: bool,
     },
     /// Download the original video to a private temp file for the system player.
     OpenVideo {

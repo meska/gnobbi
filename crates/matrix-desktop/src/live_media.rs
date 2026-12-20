@@ -237,6 +237,7 @@ impl LiveMedia {
             tag,
             event,
             original: true,
+            original_allowed: true,
         });
     }
     /// Ask for the original video of `event` as a private temp file, on the large view's lane.
@@ -291,6 +292,11 @@ impl LiveMedia {
         self.request(scope, event);
         self.loading
     }
+    pub fn authorize_inline_original(&mut self, allowed: bool) {
+        if let Some(MediaCommand::Download { original_allowed, .. }) = &mut self.command {
+            *original_allowed = allowed;
+        }
+    }
     /// Lets `next_inline` ask for `event` again (its decoded frames were dropped from memory).
     pub fn forget(&mut self, event: &EventId) {
         self.settled.remove(event);
@@ -322,6 +328,7 @@ impl LiveMedia {
                 tag,
                 event,
                 original: false,
+                original_allowed: false,
             }
         });
         self.loading = true;
@@ -548,7 +555,7 @@ mod tests {
         if !media.next_inline(scope, ids.iter().cloned()) {
             return None;
         }
-        let Some(MediaCommand::Download { tag, event, original: false }) = media.command.take() else {
+        let Some(MediaCommand::Download { tag, event, original: false, .. }) = media.command.take() else {
             panic!("a thumbnail read asks for the bubble's picture");
         };
         let preview = || Preview { width: 1, height: 1, rgba: vec![0; 4], anim: None };

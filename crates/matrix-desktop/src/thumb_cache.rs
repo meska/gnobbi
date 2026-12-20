@@ -50,6 +50,12 @@ impl<V: Clone> ThumbCache<V> {
         })
     }
 
+    pub fn remove(&mut self, key: &str) {
+        if let Some((_, bytes, _)) = self.entries.remove(key) {
+            self.used -= bytes;
+        }
+    }
+
     /// Stores `value` weighing `bytes`, then drops the least recently used until the cap holds.
     /// A picture heavier than the whole cap is not kept.
     pub fn insert(&mut self, key: String, value: V, bytes: usize) {
@@ -108,6 +114,16 @@ mod tests {
         assert_eq!((c.used(), c.len(), c.get("a")), (70, 1, Some(2)));
         c.insert("a".into(), 3, 101);
         assert!(c.is_empty() && c.used() == 0);
+    }
+
+    #[test]
+    fn removing_one_picture_updates_the_budget() {
+        let mut c = ThumbCache::new(100);
+        c.insert("a".into(), 1, 40);
+        c.insert("b".into(), 2, 30);
+        c.remove("a");
+        c.remove("a");
+        assert_eq!((c.used(), c.len(), c.get("a"), c.get("b")), (30, 1, None, Some(2)));
     }
 
     #[test]

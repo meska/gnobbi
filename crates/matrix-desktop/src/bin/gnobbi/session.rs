@@ -1371,6 +1371,10 @@ impl Session {
                 for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
+                let size = self.shared.as_ref().filter(|s| s.tab == SharedTab::Media && s.visible.contains(&id))
+                    .and_then(|s| s.items.iter().find(|item| item.event_id == id.as_str()).map(|item| item.size))
+                    .or_else(|| messages.events().iter().chain(thread.iter().copied()).find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).map(|e| e.attachment_size));
+                self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
                 self.media.refreshed(&id);
             }
         }
@@ -1402,6 +1406,8 @@ impl Session {
                 for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
+                let size = messages.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).map(|e| e.attachment_size);
+                self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
                 self.media.refreshed(&id);
             }
         }
@@ -1487,10 +1493,14 @@ impl Session {
                         let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
                         // shortcut: no cap on thumbnails, freed only on room change (as in the chat); cap when long grids show memory growth.
                         let tex = ctx.load_texture(id.as_str(), image, Default::default());
-                        let rows = self.messages.iter().chain(self.windows.iter().filter_map(|(_, w)| w.messages.as_ref())).flat_map(|m| m.events());
+                        let rows = self.messages.iter().chain(self.windows.iter().filter_map(|(_, w)| w.messages.as_ref())).chain(self.thread.iter().filter_map(|t| t.history.as_ref())).flat_map(|m| m.events());
                         let key = rows.into_iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).and_then(|e| e.media.as_ref()?.thumb.clone());
-                        if let (Some(key), None) = (key, &p.anim) {
-                            self.thumbs.insert(key, tex.clone(), matrix_desktop::thumb_cache::rgba_bytes(p.width as usize, p.height as usize));
+                        if let Some(key) = key {
+                            if p.anim.is_some() {
+                                self.thumbs.remove(&key);
+                            } else {
+                                self.thumbs.insert(key, tex.clone(), matrix_desktop::thumb_cache::rgba_bytes(p.width as usize, p.height as usize));
+                            }
                         }
                         self.pictures.insert(id.clone(), tex);
                         Self::note_frames(&mut self.still, &id, p.anim.is_some());
@@ -4468,14 +4478,14 @@ fn owner_of<'a, 'b>(id: &EventId, mut rooms: impl Iterator<Item = (&'a matrix_do
     rooms.find_map(|(scope, mut ids)| ids.any(|i| i == id).then_some(scope))
 }
 
-/// Only rows on screen are fetched for, and only as far as the settings go (a stopped or finished fetch is the button's).
-/// A picture comes when the settings let it, or once the user's button brought it (`fetched`); a video's poster and a sticker always.
+/// Only rows on screen trigger originals according to settings; thumbnails remain independent of that policy.
+/// A video's poster and a sticker are always candidates.
 fn pick_media<'a>(
     events: impl Iterator<Item = &'a matrix_desktop::DemoEvent>,
     on_screen: &std::collections::HashSet<&EventId>,
     policy: matrix_desktop::auto_download::AutoDownload,
     net: matrix_desktop::auto_download::Network,
-    fetched: impl Fn(&EventId) -> bool,
+    _fetched: impl Fn(&EventId) -> bool,
 ) -> MediaPick {
     use matrix_desktop::auto_download::{Decision, Kind};
     let mut out = MediaPick::default();
@@ -4494,13 +4504,13 @@ fn pick_media<'a>(
                 continue;
             }
             MediaKind::Image => {
-                if fetch && e.attachment_size.is_none_or(|size| size <= matrix_desktop::auto_download::cap(Kind::Photo)) {
+                if shown && !sticker && policy.original_allowed(Kind::Photo, net, e.attachment_size) {
                     out.files.push((id.clone(), Kind::Photo));
                 }
             }
             _ => continue,
         }
-        if media.kind == MediaKind::Video || sticker || (shown && (fetch || fetched(id))) {
+        if media.kind == MediaKind::Video || sticker || shown {
             out.wanted.push(id.clone());
         }
     }
@@ -4541,10 +4551,10 @@ mod media_pick_tests {
         assert_eq!(on.wanted, [id("$photo")]);
         let big = [crate::timeline::test_media("$file", File, "File", Some(100 << 20))];
         assert!(pick(&big, &["$file"], AutoDownload::default(), &[]).files.is_empty(), "over the limit: the button's");
-        // Photo set to Never: no thumbnail until the button brought it.
+        // Never still allows thumbnails, but not automatic originals.
         let mut never = AutoDownload::default();
         never.set(Kind::Photo, Network::Wifi, Limit::Never);
-        assert!(pick(&rows, &["$photo"], never, &[]).wanted.is_empty());
+        assert_eq!(pick(&rows, &["$photo"], never, &[]).wanted, [id("$photo")]);
         assert_eq!(pick(&rows, &["$photo"], never, &["$photo"]).wanted, [id("$photo")]);
         assert!(pick(&rows, &[], never, &["$photo"]).wanted.is_empty(), "and still only on screen");
         // A video's poster and a sticker always, the video's original only on screen.
@@ -5269,11 +5279,18 @@ mod leave_tests {
     fn prefetched_photo_reloads_an_already_drawn_thumbnail() {
         use matrix_engine::media::{MediaCommand, MediaEvent};
         let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.media_route = None;
         let id = EventId::new("$photo:t.invalid");
+        s.sidebar.select_outside_view(&bots());
+        s.drive_history();
         s.draft_scope = Some(bots());
-        s.messages = Some(DemoHistory::seeded(bots(), image_row(id.as_str())));
+        let mut row = image_row(id.as_str());
+        row.media.as_mut().unwrap().thumb = Some("mxc://t/photo-thumb".into());
+        s.messages = Some(DemoHistory::seeded(bots(), row));
         s.heights.on_screen = vec![id.clone()];
-        s.pictures.insert(id.clone(), ctx.load_texture("old", egui::ColorImage::example(), Default::default()));
+        let old = ctx.load_texture("old", egui::ColorImage::example(), Default::default());
+        s.thumbs.insert("mxc://t/photo-thumb".into(), old.clone(), 16);
+        s.pictures.insert(id.clone(), old);
         assert!(s.media.request_fetch(bots(), id.clone(), 1024, false));
         let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
         s.media.flush(&mut tx);
@@ -5282,6 +5299,47 @@ mod leave_tests {
         s.drive_media(&ctx);
         assert_eq!(s.media.event(), Some(&id), "the already painted thumbnail must be upgraded");
         assert!(s.pictures.contains_key(&id), "keep the old thumbnail until replacement");
+        let (commands, mut command_rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+        let (mut event_tx, event_rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+        s.media_route = Some((commands, event_rx));
+        s.drive_media(&ctx);
+        let MediaCommand::Download { tag, .. } = command_rx.try_recv().unwrap() else { panic!("expected inline reload") };
+        let response = || {
+            let frames = matrix_engine::anim::Frames { width: 1, height: 1, rgba: vec![vec![0, 0, 0, 255], vec![255, 0, 0, 255]], delays_ms: vec![100, 100], scaled: false };
+            let preview = matrix_engine::media::Preview { width: 1, height: 1, rgba: frames.rgba[0].clone(), anim: Some(frames) };
+            matrix_engine::media::DownloadedPng { variant: matrix_engine::media::MediaVariant::Original, bytes: Vec::new(), preview }
+        };
+        event_tx.try_send(MediaEvent::Downloaded { tag, event: id.clone(), result: Ok(response()) }).ok().unwrap();
+        s.drive_media(&ctx);
+        assert!(s.thumbs.get("mxc://t/photo-thumb").is_none(), "animated upgrade must invalidate the old still");
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        assert!(!s.pictures.contains_key(&id));
+        s.sidebar.select_outside_view(&bots());
+        s.drive_history();
+        let mut row = image_row(id.as_str());
+        row.media.as_mut().unwrap().thumb = Some("mxc://t/photo-thumb".into());
+        s.messages = Some(DemoHistory::seeded(bots(), row));
+        s.heights.on_screen = vec![id.clone()];
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&id), "return must request the cached original, not restore the old still");
+        let MediaCommand::Download { tag, .. } = command_rx.try_recv().unwrap() else { panic!("expected cached inline reload") };
+        event_tx.try_send(MediaEvent::Downloaded { tag, event: id.clone(), result: Ok(response()) }).ok().unwrap();
+        s.drive_media(&ctx);
+        assert!(s.pictures.contains_key(&id));
+        s.sidebar.select_outside_view(&other());
+        s.drive_history();
+        let mut row = image_row(id.as_str());
+        row.media.as_mut().unwrap().thumb = Some("mxc://t/photo-thumb".into());
+        window_with_rows(&mut s, bots(), vec![row]);
+        s.windows.iter_mut().next().unwrap().1.heights.on_screen = vec![id.clone()];
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&id), "a window must also reload the cached original");
+        let MediaCommand::Download { tag, .. } = command_rx.try_recv().unwrap() else { panic!("expected window reload") };
+        event_tx.try_send(MediaEvent::Downloaded { tag, event: id.clone(), result: Ok(response()) }).ok().unwrap();
+        s.drive_media(&ctx);
+        assert!(s.pictures.contains_key(&id));
+        assert!(!s.still.contains(&id), "the window received animated frames");
     }
 
     fn window_with_rows(s: &mut Session, room: RoomScope, rows: Vec<matrix_desktop::DemoEvent>) {
