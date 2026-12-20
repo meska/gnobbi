@@ -47,6 +47,65 @@ fn fading_video_skips_black_frames() {
 }
 
 #[test]
+fn open_video_prepares_paused_before_playback() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/red.mp4"))).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn playing_real_video_emits_frames_and_end() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/red.mp4"))).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+    write_request(&mut input, Request::Play).unwrap();
+    let mut frames = 0;
+    loop {
+        match read_response(&mut output).unwrap() {
+            Response::Frame { width: 64, height: 48, .. } => frames += 1,
+            Response::Ended => break,
+            other => panic!("unexpected playback response {other:?}"),
+        }
+    }
+    assert!(frames > 0);
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn replay_after_end_produces_another_frame() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/red.mp4"))).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+    write_request(&mut input, Request::Play).unwrap();
+    while !matches!(read_response(&mut output).unwrap(), Response::Ended) {}
+    write_request(&mut input, Request::Play).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Frame { .. })));
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn corrupt_video_returns_a_managed_error() {
     assert!(matches!(decode(b"not a video"), Response::Error(VideoError::InvalidMedia | VideoError::UnsupportedCodec)));
 }

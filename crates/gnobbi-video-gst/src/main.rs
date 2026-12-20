@@ -37,7 +37,7 @@ mod linux {
         Ok(rgba)
     }
 
-    fn poster(bytes: Vec<u8>) -> Result<Response, VideoError> {
+    fn make_pipeline(bytes: Vec<u8>) -> Result<(Pipeline, gst_app::AppSink, Arc<AtomicBool>), VideoError> {
         if bytes.is_empty() { return Err(VideoError::InvalidMedia); }
         let source = gst::ElementFactory::make("appsrc").build().map_err(|_| VideoError::Unavailable)?
             .downcast::<gst_app::AppSrc>().map_err(|_| VideoError::Unavailable)?;
@@ -91,6 +91,11 @@ mod linux {
                 if offset > bytes.len() { return false; }
                 *pos = offset; true
             }).build());
+        Ok((pipeline, sink, rejected))
+    }
+
+    fn poster(bytes: Vec<u8>) -> Result<Response, VideoError> {
+        let (pipeline, sink, rejected) = make_pipeline(bytes)?;
         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::InvalidMedia)?;
         let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
         let deadline = Instant::now() + Duration::from_secs(14);
@@ -140,6 +145,82 @@ mod linux {
         best.map(|(_, frame)| frame).ok_or(VideoError::InvalidMedia)
     }
 
+    fn playback(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write) -> Result<(), VideoError> {
+        let (pipeline, sink, rejected) = make_pipeline(bytes)?;
+        sink.set_property("sync", true);
+        sink.set_property("drop", true);
+        pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::InvalidMedia)?;
+        let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
+        let deadline = Instant::now() + Duration::from_secs(14);
+        loop {
+            if rejected.load(Ordering::Relaxed) { return Err(VideoError::UnsupportedCodec); }
+            if let Some(message) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) {
+                match message.view() {
+                    gst::MessageView::Error(message) => {
+                        let error = message.error();
+                        return Err(if error.matches(gst::StreamError::CodecNotFound) || error.matches(gst::CoreError::MissingPlugin) {
+                            VideoError::UnsupportedCodec
+                        } else { VideoError::InvalidMedia });
+                    }
+                    gst::MessageView::AsyncDone(_) => break,
+                    _ => (),
+                }
+            }
+            if Instant::now() >= deadline { return Err(VideoError::Timeout); }
+        }
+        let duration = pipeline.0.query_duration::<gst::ClockTime>().map(|t| t.mseconds()).unwrap_or(0);
+        protocol::write_response(output, &Response::Ready(duration))?;
+        output.flush().map_err(|_| VideoError::BackendFault)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        std::thread::spawn(move || loop {
+            let request = protocol::read_request(&mut input);
+            let done = request.is_err() || matches!(request, Ok(OwnedRequest::Close));
+            if tx.send(request).is_err() || done { break; }
+        });
+        let mut playing = false;
+        let mut ended = false;
+        let mut looping = false;
+        let mut progress = Instant::now();
+        loop {
+            while let Ok(request) = rx.try_recv() {
+                match request? {
+                    OwnedRequest::Play => {
+                        if ended { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; ended = false; }
+                        pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::BackendFault)?; playing = true; progress = Instant::now();
+                    }
+                    OwnedRequest::Pause => { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; playing = false; }
+                    OwnedRequest::Seek(ms) => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::from_mseconds(ms)).map_err(|_| VideoError::BackendFault)?,
+                    OwnedRequest::Loop(on) => looping = on,
+                    OwnedRequest::Close => return Ok(()),
+                    _ => return Err(VideoError::BackendFault),
+                }
+            }
+            if playing {
+                if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(20)) {
+                    let buffer = sample.buffer().ok_or(VideoError::InvalidMedia)?;
+                    let info = gst_video::VideoInfo::from_caps(sample.caps().ok_or(VideoError::InvalidMedia)?).map_err(|_| VideoError::InvalidMedia)?;
+                    if info.format() != gst_video::VideoFormat::Rgba { return Err(VideoError::InvalidMedia); }
+                    let map = buffer.map_readable().map_err(|_| VideoError::InvalidMedia)?;
+                    let rgba = compact(map.as_slice(), info.offset()[0], usize::try_from(info.stride()[0]).map_err(|_| VideoError::InvalidMedia)?, info.width() as usize, info.height() as usize)?;
+                    protocol::write_response(output, &Response::Frame { pts_ms: buffer.pts().map(|t| t.mseconds()).unwrap_or(0), width: info.width(), height: info.height(), rgba })?;
+                    output.flush().map_err(|_| VideoError::BackendFault)?;
+                    progress = Instant::now();
+                }
+                if progress.elapsed() >= Duration::from_secs(15) { return Err(VideoError::Timeout); }
+            } else {
+                std::thread::park_timeout(Duration::from_millis(20));
+            }
+            while let Some(message) = bus.pop() {
+                match message.view() {
+                    gst::MessageView::Eos(_) if looping => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?,
+                    gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
+                    gst::MessageView::Error(_) => return Err(VideoError::BackendFault),
+                    _ => (),
+                }
+            }
+        }
+    }
+
     fn disable_dumps() -> Result<(), VideoError> {
         let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } != 0
@@ -152,7 +233,7 @@ mod linux {
     pub fn run() -> Result<(), VideoError> {
         // exec resets dumpability, so this must happen before accepting media.
         disable_dumps()?;
-        let mut input = std::io::stdin().lock();
+        let mut input = std::io::stdin();
         let mut output = std::io::stdout().lock();
         if protocol::read_request(&mut input)? != OwnedRequest::Hello { return Err(VideoError::BackendFault); }
         let result = (|| {
@@ -168,6 +249,7 @@ mod linux {
                     protocol::write_response(&mut output, &frame)?;
                     output.flush().map_err(|_| VideoError::BackendFault)
                 }
+                OwnedRequest::Open(bytes) => playback(bytes, input, &mut output),
                 OwnedRequest::Close => Ok(()),
                 _ => Err(VideoError::Unavailable),
             }
