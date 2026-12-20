@@ -105,6 +105,25 @@ impl RailLayouts {
                 changed = true;
             }
         }
+        for (account, layout) in &self.0 {
+            for id in &layout.order {
+                let key = (*account, id.clone());
+                if !self.1.contains(&key) {
+                    self.1.push(key);
+                    changed = true;
+                }
+            }
+        }
+        for (account, _) in &self.1 {
+            self.0.entry(*account).or_default();
+        }
+        for (account, layout) in &mut self.0 {
+            let order: Vec<_> = self.1.iter().filter(|key| key.0 == *account).map(|key| key.1.clone()).collect();
+            if layout.order != order {
+                layout.order = order;
+                changed = true;
+            }
+        }
         changed
     }
 

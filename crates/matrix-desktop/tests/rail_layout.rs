@@ -246,6 +246,40 @@ fn mixed() -> Vec<(u64, String)> {
 }
 
 #[test]
+fn observed_projection_survives_restart_and_moves_of_the_other_account() {
+    for (owner, other) in [(1, 2), (2, 1)] {
+        let d = dirs(&format!("observed-{owner}"));
+        let mut layouts = RailLayouts::default();
+        let mut saved = layouts.get(owner);
+        saved.toggle_hidden("absent");
+        saved.unread = true;
+        assert!(saved.move_to(&["first".into(), "absent".into()], "absent", 0));
+        layouts.set(owner, saved);
+        assert!(layouts.observe_unified([key(other, "one"), key(owner, "second"), key(other, "two")]));
+        let expected = vec![key(owner, "absent"), key(owner, "first"), key(owner, "second")];
+        for restart in [false, true] {
+            if restart {
+                layouts.save(&d).unwrap();
+                layouts = RailLayouts::load(&d);
+            }
+            let before = layouts.get(owner);
+            assert!(before.unread);
+            assert_eq!(layouts.unified().into_iter().filter(|k| k.0 == owner).collect::<Vec<_>>(), expected);
+            layouts.save(&d).unwrap();
+            let saved = file(&d);
+            assert_eq!(saved[owner.to_string()]["order"], serde_json::json!(["absent", "first", "second"]));
+            assert_eq!(saved[owner.to_string()]["hidden"], serde_json::json!(["absent"]));
+            let order = layouts.unified();
+            let moved = if restart { "one" } else { "two" };
+            assert!(layouts.move_unified(&order, &key(other, moved), 0));
+            assert_eq!(layouts.get(owner), before);
+        }
+        layouts.save(&d).unwrap();
+        assert_eq!(RailLayouts::load(&d).get(owner), layouts.get(owner));
+    }
+}
+
+#[test]
 fn single_account_move_of_a_new_space_is_preserved_in_unified_view() {
     let d = dirs("unified-new-single");
     let mut layouts = RailLayouts::default();

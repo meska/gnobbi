@@ -1168,6 +1168,23 @@ mod tests {
     }
 
     #[test]
+    fn observing_partial_spaces_keeps_single_order_when_other_account_moves() {
+        let mut state = State::default();
+        let avatars = Default::default();
+        let b = [(sidebar_of(2, &[("b1", 0, Some(&[])), ("b2", 0, Some(&[]))]), RailLayout::default())];
+        let partial = sidebar_of(1, &[("a2", 0, Some(&[]))]);
+        let a = sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);
+        for s in [&partial, &a] { observe(&mut state, s, 1, &others(&b, &avatars), None); }
+        let single = |state: &State| unified_rows(&a, &[], &state.layouts.get(1), &state.layouts.unified(), false, true, false);
+        let before = single(&state);
+        let order = state.layouts.unified();
+        let all = unified_rows(&a, &b, &state.layouts.get(1), &order, true, true, false);
+        assert_eq!(keyed(&before), [("a2", 1), ("a1", 1)]);
+        assert!(state.layouts.move_unified(&order, &(2, "!b2:x".to_owned()), 0));
+        let after = single(&state);
+        assert_eq!(keyed(&before), keyed(&after), "unified before: {:?}", keyed(&all));
+    }
+    #[test]
     fn arrivals_keep_their_first_observed_order_after_switch_and_restart() {
         let root = std::env::temp_dir().join(format!("rail-arrivals-{}", std::process::id()));
         let dirs = AppDirs { config: root.join("c"), data: root.join("d"), cache: root.join("k") };
