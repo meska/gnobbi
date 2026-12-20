@@ -9,12 +9,14 @@ use std::time::SystemTime;
 pub struct SyncState {
     last_ok: Option<SystemTime>,
     last_error: Option<RoomSyncStatus>,
+    ready: bool,
     /// Messages in the send queue: transaction → failed.
     queue: HashMap<matrix_domain::TransactionId, bool>,
 }
 
 impl SyncState {
     pub fn status(&mut self, s: RoomSyncStatus) {
+        self.ready = s == RoomSyncStatus::Ready;
         match s {
             RoomSyncStatus::Ready => self.synced(),
             RoomSyncStatus::AuthenticationFailed | RoomSyncStatus::SyncFailed => self.last_error = Some(s),
@@ -22,9 +24,9 @@ impl SyncState {
         }
     }
 
-    /// A room-list update arrived, so the sync is alive.
+    /// Only updates received while the sync is ready count as activity.
     // shortcut: a sync round with nothing new reports nothing and leaves no trace here; upgrade if the engine reports every round.
-    pub fn synced(&mut self) { self.last_ok = Some(SystemTime::now()); }
+    pub fn synced(&mut self) { if self.ready { self.last_ok = Some(SystemTime::now()); } }
 
     pub fn send(&mut self, e: &SendEvent) {
         match e {
@@ -114,9 +116,26 @@ mod tests {
     }
 
     #[test]
+    fn sync_status_cached_diff_does_not_count_until_ready_or_after_failure() {
+        let mut s = SyncState::default();
+        s.synced();
+        assert_eq!(s.rows(None, "", 0)[1].1, "—");
+        s.status(RoomSyncStatus::Ready);
+        s.last_ok = Some(SystemTime::UNIX_EPOCH);
+        s.synced();
+        assert_ne!(s.last_ok, Some(SystemTime::UNIX_EPOCH));
+        s.status(RoomSyncStatus::SyncFailed);
+        let last = s.last_ok;
+        s.synced();
+        assert_eq!(s.last_ok, last);
+    }
+
+    #[test]
     fn a_room_list_update_sets_the_last_sync_time() {
         let mut s = SyncState::default();
         assert_eq!(s.rows(None, "", 0)[1].1, "—");
+        s.status(RoomSyncStatus::Ready);
+        s.last_ok = None;
         s.synced();
         assert_ne!(s.rows(None, "", 0)[1].1, "—");
     }
