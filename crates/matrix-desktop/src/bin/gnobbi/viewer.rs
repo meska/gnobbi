@@ -237,8 +237,13 @@ impl Viewer {
         if self.plays() && !paused { return; }
         let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
         ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
-        crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
-        if !paused && resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)) {
+        let clicked = if paused {
+            crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
+            false
+        } else {
+            crate::icons::button_ink(ui, disc, ui.id().with("viewer-play"), crate::icons::Icon::Play, true, 20., i18n::t("Play"), Some(egui::Color32::WHITE), true, true, 1.).clicked()
+        };
+        if !paused && (clicked || (resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)))) {
             self.opening = true;
             self.share = false;
             *action = Action::Open;
@@ -335,7 +340,7 @@ impl Viewer {
                             }
                         } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
                     }
-                    if self.video && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
+                    if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
                         self.share = false;
                         action = Action::Open;
@@ -371,7 +376,10 @@ impl Viewer {
                         }
                     }
                 }
-                self.controls(ui, area, &resp, floating);
+                let controls_area = if !self.avatar && items.iter().any(|i| i.id == self.id) {
+                    egui::Rect::from_min_max(area.min, area.max - egui::vec2(0., crate::metrics::button() + 8.))
+                } else { area };
+                self.controls(ui, controls_area, &resp, floating);
                 if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
                     // Bottom left, on the line of the download icon at the bottom right, on the same dark disc.
                     let side = crate::metrics::button();

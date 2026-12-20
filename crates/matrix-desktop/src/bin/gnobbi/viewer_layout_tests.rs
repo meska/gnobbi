@@ -130,6 +130,80 @@ fn counter_and_download_never_cover_the_video_controls_or_each_other() {
     }
 }
 
+#[test]
+fn playing_controls_do_not_overlap_counter() {
+    for touch in [false, true] {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        for size in SIZES {
+            for state in [PlayerState::Playing, PlayerState::Paused] {
+                let ctx = crate::icons::test_context();
+                ctx.enable_accesskit();
+                let items = items();
+                let mut v = Viewer::new(items[1].id.clone(), true, "video".into());
+                v.apple_controls = true;
+                v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, position: 2., duration: 10. })));
+                let mut out = None;
+                for k in 0..3 {
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(k as f64 * 0.05), ..Default::default() };
+                    let mut frame = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &items, None); });
+                    frame.textures_delta.clear();
+                    out = Some(frame);
+                }
+                let nodes: Vec<Node> = out.unwrap().platform_output.accesskit_update.unwrap().nodes.into_iter().filter_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    Some((n.role(), n.label().or(n.value()).unwrap_or_default().to_owned(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))))
+                }).collect();
+                let c = counter(&nodes, 1);
+                for label in [if state == PlayerState::Playing { "Pause" } else { "Play" }, "Mute", "Fullscreen"] {
+                    let rect = named(&nodes, i18n::t(label)).expect(label).2;
+                    assert!(!c.intersects(rect), "{state:?} {size:?} touch={touch}: counter {c:?} overlaps {label} {rect:?}");
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+}
+
+#[test]
+fn player_buttons_and_seek_work_with_counter_present() {
+    for touch in [false, true] {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        for size in SIZES {
+            for state in [PlayerState::Playing, PlayerState::Paused] {
+                let items = items();
+                let make = || {
+                    let mut v = Viewer::new(items[1].id.clone(), true, "video".into());
+                    v.apple_controls = true;
+                    v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state, muted: false, position: 2., duration: 10. })));
+                    v
+                };
+                for (label, expected) in [(if state == PlayerState::Playing { "Pause" } else { "Play" }, Control::TogglePlay), ("Mute", Control::ToggleMute)] {
+                    let mut v = make();
+                    let mut got = Vec::new();
+                    crate::media_cards::probe::press(vec2(size.0, size.1), Some(i18n::t(label)), |ui| {
+                        v.show(ui.ctx(), None, &items, None);
+                        got.extend(v.take_controls());
+                    });
+                    assert_eq!(got, vec![expected], "{size:?} {state:?} {label}");
+                }
+                let mut v = make();
+                let bounds = crate::media_cards::probe::bounds(vec2(size.0, size.1), |ui| { v.show(ui.ctx(), None, &items, None); });
+                let toggle = bounds.iter().find(|b| b.1 == i18n::t(if state == PlayerState::Playing { "Pause" } else { "Play" })).unwrap().2;
+                let mute = bounds.iter().find(|b| b.1 == i18n::t("Mute")).unwrap().2;
+                let at = pos2((toggle.right() + mute.left()) / 2., toggle.center().y);
+                let ctx = crate::icons::test_context();
+                for (step, events) in [vec![], vec![], vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]].into_iter().enumerate() {
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(size.0, size.1))), time: Some(step as f64 * 0.1), events, ..Default::default() };
+                    let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), None, &items, None); });
+                    out.textures_delta.clear();
+                }
+                assert!(v.take_controls().iter().any(|c| matches!(c, Control::Seek(s) if *s > 0. && *s < 10.)), "seek {size:?} {state:?}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+}
+
 // Non-regression: stepping, closing and downloading keep answering as before.
 
 /// The actions `show` returns while the button called `label` is pressed (desktop or phone), the viewer being on item 2 of 5.

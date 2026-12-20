@@ -39,6 +39,43 @@ fn a_tap_on_the_poster_of_a_video_asks_for_the_file() {
 }
 
 #[test]
+fn video_play_is_an_accessible_button() {
+    for size in [(1280., 800.), (436., 800.), (320., 640.)] {
+        let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+        let mut actions = Vec::new();
+        crate::media_cards::probe::press(vec2(size.0, size.1), Some(i18n::t("Play")), |ui| {
+            actions.push(matches!(v.show(ui.ctx(), None, &[], None), Action::Open));
+        });
+        assert!(actions.into_iter().any(|a| a), "play must be accessible at {size:?}");
+    }
+}
+
+#[test]
+fn keyboard_can_reach_and_activate_video_play() {
+    let ctx = crate::icons::test_context();
+    let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+    let size = (1280., 800.);
+    run(&mut v, None, &ctx, size, vec![]);
+    for _ in 0..12 {
+        let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        run(&mut v, None, &ctx, size, vec![key(egui::Key::Tab)]);
+        if matches!(run(&mut v, None, &ctx, size, vec![key(egui::Key::Enter)]), Action::Open) { return; }
+    }
+    panic!("keyboard could not activate Play");
+}
+
+#[test]
+fn failed_preview_keeps_open_fallback() {
+    let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
+    v.failed = true;
+    let mut actions = Vec::new();
+    crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Open")), |ui| {
+        actions.push(matches!(v.show(ui.ctx(), None, &[], None), Action::Open));
+    });
+    assert!(actions.into_iter().any(|a| a));
+}
+
+#[test]
 fn a_tap_on_a_photo_asks_for_nothing() {
     assert!(matches!(tap_centre(false, (436., 900.)), Action::None));
 }
