@@ -60,6 +60,20 @@ fn session_rejects_bad_response_and_closes_without_restart() {
     assert_eq!(session.send(Request::Play), Err(VideoError::BackendFault));
 }
 
+#[test]
+fn helper_does_not_inherit_non_cloexec_descriptors() {
+    use std::os::fd::AsRawFd;
+    let (_tmp, path) = fake_helper();
+    let null = std::fs::File::open("/dev/null").unwrap();
+    let fd = unsafe { libc::fcntl(null.as_raw_fd(), libc::F_DUPFD, 100) };
+    assert!(fd >= 100);
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    session.send(Request::Open(format!("fd:{fd}").as_bytes())).unwrap();
+    let result = session.receive();
+    unsafe { libc::close(fd) };
+    assert_eq!(result, Ok(Some(Response::Ready(0))));
+}
+
 use std::time::Duration;
 
 fn fake_helper() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -88,6 +102,65 @@ fn session_times_out_when_helper_stops_reading_media() {
     let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(300)).unwrap();
     assert_eq!(session.send(Request::Open(&vec![0; 1024 * 1024])), Err(VideoError::Timeout));
     assert_eq!(session.state(), SessionState::Closed);
+}
+
+#[test]
+fn opening_and_poster_deadline_starts_with_request() {
+    let (_tmp, path) = fake_helper();
+    for poster in [false, true] {
+        let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(300)).unwrap();
+        session.send(if poster { Request::Poster(b"ok") } else { Request::Open(b"ok") }).unwrap();
+        std::thread::sleep(Duration::from_millis(450));
+        assert_eq!(session.receive(), Err(VideoError::Timeout));
+    }
+}
+
+#[test]
+fn play_deadline_survives_delayed_receive_but_idle_pause_does_not_expire() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(300)).unwrap();
+    session.send(Request::Open(b"ok")).unwrap();
+    assert_eq!(session.receive(), Ok(Some(Response::Ready(0))));
+    std::thread::sleep(Duration::from_millis(450));
+    assert_eq!(session.receive(), Ok(None));
+    session.send(Request::Play).unwrap();
+    std::thread::sleep(Duration::from_millis(450));
+    assert_eq!(session.receive(), Err(VideoError::Timeout));
+}
+
+#[test]
+fn playing_frame_extends_progress_deadline() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(400)).unwrap();
+    session.send(Request::Open(b"progress")).unwrap();
+    assert_eq!(session.receive(), Ok(Some(Response::Ready(0))));
+    session.send(Request::Play).unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(matches!(session.receive(), Ok(Some(Response::Frame { pts_ms: 7, .. }))));
+    assert!(matches!(session.receive(), Ok(Some(Response::Frame { pts_ms: 8, .. }))));
+}
+
+#[test]
+fn seek_requires_known_duration_without_writing_a_request() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    session.send(Request::Open(b"ok")).unwrap();
+    assert_eq!(session.receive(), Ok(Some(Response::Ready(0))));
+    assert_eq!(session.send(Request::Seek(1)), Err(VideoError::BackendFault));
+    assert_eq!(session.state(), SessionState::Paused);
+    session.send(Request::Play).unwrap();
+    assert!(matches!(session.receive(), Ok(Some(Response::Frame { .. }))));
+}
+
+#[test]
+fn seek_with_known_duration_is_sent() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    session.send(Request::Open(b"known")).unwrap();
+    assert_eq!(session.receive(), Ok(Some(Response::Ready(100))));
+    assert_eq!(session.send(Request::Seek(1)), Ok(()));
+    session.send(Request::Play).unwrap();
+    assert!(matches!(session.receive(), Ok(Some(Response::Frame { .. }))));
 }
 
 #[test]
@@ -127,9 +200,38 @@ fn probe_executes_verified_elf_and_accepts_available() {
 }
 
 #[test]
+fn fifo_helper_is_rejected_without_waiting_for_a_writer() {
+    use std::os::unix::ffi::OsStrExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("helper");
+    let cpath = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o700) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let thread_path = path.clone();
+    let thread = std::thread::spawn(move || {
+        let result = probe(&thread_path, &Pin { len: 1, sha256: [0; 32] }, Duration::from_millis(100));
+        let _ = tx.send(result);
+    });
+    let result = rx.recv_timeout(Duration::from_secs(1));
+    let _wake = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+    thread.join().unwrap();
+    assert_eq!(result, Ok(Err(VideoError::Unavailable)));
+}
+
+#[test]
 fn probe_times_out() {
     let path = std::path::Path::new("/usr/bin/tail");
     assert_eq!(probe(path, &pin_file(path), Duration::from_millis(100)), Err(VideoError::Timeout));
+}
+
+#[test]
+fn invalid_verified_executable_reports_spawn_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("helper");
+    std::fs::write(&path, b"not an executable").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(probe(&path, &pin_file(&path), Duration::from_secs(2)), Err(VideoError::Unavailable));
 }
 
 #[test]

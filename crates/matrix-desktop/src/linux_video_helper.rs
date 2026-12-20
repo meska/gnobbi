@@ -11,7 +11,7 @@ pub struct VerifiedHelper { file: File }
 pub fn verify_helper(path: &Path, pin: &Pin) -> Result<VerifiedHelper, VideoError> {
     fn verify(path: &Path, pin: &Pin) -> std::io::Result<VerifiedHelper> {
         if pin.len == 0 || pin.len > 128 * 1024 * 1024 { return Err(std::io::ErrorKind::InvalidData.into()); }
-        let mut source = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+        let mut source = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
         let meta = source.metadata()?;
         if !meta.is_file() || meta.mode() & 0o111 == 0 || meta.len() != pin.len {
             return Err(std::io::ErrorKind::InvalidData.into());
@@ -99,6 +99,8 @@ pub struct Session {
     stdout: Option<std::process::ChildStdout>,
     timeout: std::time::Duration,
     state: SessionState,
+    seekable: bool,
+    deadline: Option<std::time::Instant>,
 }
 
 impl Session {
@@ -112,6 +114,10 @@ impl Session {
         unsafe { command.pre_exec(move || {
             let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 { return Err(std::io::Error::last_os_error()); }
+            // Mark rather than close: execveat and Rust's spawn error pipe still need their FDs.
+            if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             let argv = [c"gnobbi-video-gst".as_ptr() as *mut libc::c_char, std::ptr::null_mut()];
             let env: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
             libc::execveat(fd, c"".as_ptr(), argv.as_ptr(), env.as_ptr(), libc::AT_EMPTY_PATH);
@@ -120,15 +126,16 @@ impl Session {
         let mut child = command.spawn().map_err(|_| VideoError::Unavailable)?;
         let stdin = child.stdin.take().ok_or(VideoError::BackendFault)?;
         let stdout = child.stdout.take().ok_or(VideoError::BackendFault)?;
-        let mut session = Self { child, stdin, stdout: Some(stdout), timeout, state: SessionState::Waiting };
+        let mut session = Self { child, stdin, stdout: Some(stdout), timeout, state: SessionState::Waiting, seekable: false, deadline: None };
         let fd = session.stdin.as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
             return Err(VideoError::Unavailable);
         }
-        session.write(crate::linux_video_protocol::Request::Hello).map_err(|e| if e == VideoError::BackendFault { VideoError::Unavailable } else { e })?;
+        let deadline = std::time::Instant::now() + timeout;
+        session.write(crate::linux_video_protocol::Request::Hello, deadline).map_err(|e| if e == VideoError::BackendFault { VideoError::Unavailable } else { e })?;
         let stdout = session.stdout.take().ok_or(VideoError::BackendFault)?;
-        let mut reader = DeadlineReader { stdout, deadline: std::time::Instant::now() + timeout, timed_out: false, eof: false, received: 0 };
+        let mut reader = DeadlineReader { stdout, deadline, timed_out: false, eof: false, received: 0 };
         let result = crate::linux_video_protocol::read_response(&mut reader);
         let error = if reader.timed_out { VideoError::Timeout } else if reader.eof && reader.received == 0 { VideoError::Unavailable } else { VideoError::BackendFault };
         session.stdout = Some(reader.stdout);
@@ -142,8 +149,8 @@ impl Session {
 
     pub fn state(&self) -> SessionState { self.state }
 
-    fn write(&mut self, request: crate::linux_video_protocol::Request<'_>) -> Result<(), VideoError> {
-        let mut writer = DeadlineWriter { stdin: &mut self.stdin, deadline: std::time::Instant::now() + self.timeout };
+    fn write(&mut self, request: crate::linux_video_protocol::Request<'_>, deadline: std::time::Instant) -> Result<(), VideoError> {
+        let mut writer = DeadlineWriter { stdin: &mut self.stdin, deadline };
         crate::linux_video_protocol::write_request(&mut writer, request)
     }
 
@@ -154,12 +161,18 @@ impl Session {
             (SessionState::Waiting, Request::Open(_)) => SessionState::Opening,
             (SessionState::Paused | SessionState::Ended, Request::Play) => SessionState::Playing,
             (SessionState::Playing, Request::Pause) => SessionState::Paused,
-            (SessionState::Paused | SessionState::Playing, Request::Seek(_) | Request::Loop(_)) => self.state,
+            (SessionState::Paused | SessionState::Playing, Request::Seek(_)) if self.seekable => self.state,
+            (SessionState::Paused | SessionState::Playing, Request::Loop(_)) => self.state,
             (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
             _ => return Err(VideoError::BackendFault),
         };
-        if let Err(err) = self.write(request) { self.close(); return Err(err); }
+        let now = std::time::Instant::now();
+        let starts_deadline = matches!(request, Request::Open(_) | Request::Poster(_) | Request::Play);
+        let deadline = if starts_deadline { now + self.timeout } else { self.deadline.unwrap_or(now + self.timeout) };
+        if let Err(err) = self.write(request, deadline) { self.close(); return Err(err); }
         self.state = next;
+        if starts_deadline { self.deadline = Some(deadline); }
+        if next == SessionState::Paused { self.deadline = None; }
         if next == SessionState::Closed { self.close(); }
         Ok(())
     }
@@ -177,7 +190,8 @@ impl Session {
             if n < 0 { self.close(); return Err(VideoError::BackendFault); }
         }
         let stdout = self.stdout.take().ok_or(VideoError::BackendFault)?;
-        let mut reader = DeadlineReader { stdout, deadline: std::time::Instant::now() + self.timeout, timed_out: false, eof: false, received: 0 };
+        let deadline = self.deadline.unwrap_or_else(|| std::time::Instant::now() + self.timeout);
+        let mut reader = DeadlineReader { stdout, deadline, timed_out: false, eof: false, received: 0 };
         let response = crate::linux_video_protocol::read_response(&mut reader);
         let timeout = reader.timed_out;
         self.stdout = Some(reader.stdout);
@@ -186,10 +200,11 @@ impl Session {
             Err(_) => { self.close(); return Err(if timeout { VideoError::Timeout } else { VideoError::BackendFault }); }
         };
         match (&self.state, &response) {
-            (SessionState::Opening, Response::Ready(_)) => self.state = SessionState::Paused,
+            (SessionState::Opening, Response::Ready(duration)) => { self.seekable = *duration != 0; self.state = SessionState::Paused; self.deadline = None; },
             (SessionState::Poster, Response::Frame { .. }) => self.close(),
-            (SessionState::Paused | SessionState::Playing, Response::Frame { .. }) => {},
-            (SessionState::Playing, Response::Ended) => self.state = SessionState::Ended,
+            (SessionState::Paused, Response::Frame { .. }) => {},
+            (SessionState::Playing, Response::Frame { .. }) => { self.deadline = Some(std::time::Instant::now() + self.timeout); },
+            (SessionState::Playing, Response::Ended) => { self.state = SessionState::Ended; self.deadline = None; },
             (_, Response::Error(err)) => { let err = *err; self.close(); return Err(err); }
             _ => { self.close(); return Err(VideoError::BackendFault); }
         }
