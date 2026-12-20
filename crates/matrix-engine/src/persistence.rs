@@ -34,6 +34,8 @@ pub struct AccountStore {
     pub(crate) account_id: AccountId,
     pub(crate) path: PathBuf,
     _lock: fs::File,
+    #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+    poster_guard: std::sync::Arc<std::sync::Mutex<bool>>,
     pub(crate) avatars: std::sync::Arc<crate::avatar_cache::AvatarCache>,
 }
 
@@ -311,11 +313,15 @@ impl AccountStore {
                 }
             })?;
         let lock = Self::lock(&path)?;
+        #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+        Self::purge_posters(&path)?;
         Ok(Self {
             account_id,
             avatars: std::sync::Arc::new(crate::avatar_cache::AvatarCache::new(avatar_dir(&path))),
             path,
             _lock: lock,
+            #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+            poster_guard: std::sync::Arc::new(std::sync::Mutex::new(true)),
         })
     }
 
@@ -325,12 +331,33 @@ impl AccountStore {
         Self::private_directory(&path)?;
         Self::regular_files(&path)?;
         let lock = Self::lock(&path)?;
+        #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+        Self::purge_posters(&path)?;
         Ok(Self {
             account_id,
             avatars: std::sync::Arc::new(crate::avatar_cache::AvatarCache::new(avatar_dir(&path))),
             path,
             _lock: lock,
+            #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+            poster_guard: std::sync::Arc::new(std::sync::Mutex::new(true)),
         })
+    }
+
+    #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+    fn purge_posters(path: &Path) -> Result<(), StoreError> {
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push("-video");
+        let parent = path.with_file_name(name);
+        match fs::symlink_metadata(&parent) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(StoreError::Io),
+            Ok(_) => Self::private_directory(&parent)?,
+        }
+        match fs::remove_dir_all(parent.join("poster-tmp")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(StoreError::Io),
+        }
     }
 
     fn lock(path: &Path) -> Result<fs::File, StoreError> {
@@ -370,6 +397,25 @@ impl AccountStore {
         Ok(())
     }
 
+    #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+    pub(crate) fn poster_context(&self) -> Option<(PathBuf, fs::File, std::sync::Arc<std::sync::Mutex<bool>>)> {
+        let parent = self.video_dir();
+        match crate::fsx::create_private_dir(&parent) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(_) => return None,
+        }
+        Self::private_directory(&parent).ok()?;
+        let dir = parent.join("poster-tmp");
+        match crate::fsx::create_private_dir(&dir) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(_) => return None,
+        }
+        Self::private_directory(&dir).ok()?;
+        Some((dir, self._lock.try_clone().ok()?, self.poster_guard.clone()))
+    }
+
     /// Parent of the private `video-tmp` dir; created 0700 on first use, removed at logout.
     pub(crate) fn video_dir(&self) -> PathBuf {
         let mut name = self.path.file_name().unwrap_or_default().to_owned();
@@ -385,6 +431,11 @@ impl AccountStore {
     }
 
     pub(crate) fn forget(&self) -> Result<(), StoreError> {
+        #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+        {
+            let mut active = self.poster_guard.try_lock().map_err(|_| StoreError::Busy)?;
+            *active = false;
+        }
         Self::private_directory(&self.path)?;
         for dir in [self.avatars.dir().to_owned(), self.video_dir(), self.search_dir()] {
             match fs::remove_dir_all(dir) {

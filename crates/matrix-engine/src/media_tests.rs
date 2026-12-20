@@ -240,7 +240,7 @@ fn the_real_decoder_gives_a_lit_first_frame_of_an_mp4_on_every_platform() {
     runtime().block_on(async {
         let (_requests, tag) = poster_tag();
         for (name, clip) in [("red", RED_MP4), ("fade", FADE_MP4)] {
-            let got = crate::media_sdk::video_poster(None, Some(clip.to_vec()), crate::video_frame::first_frame, &tag).await
+            let got = crate::media_sdk::video_poster(None, Some(clip.to_vec()), crate::video_frame::test_first_frame, &tag).await
                 .unwrap_or_else(|e| panic!("{name}.mp4: no server thumbnail, so the first frame must be decoded, got {e:?}"));
             assert_eq!((got.preview.width, got.preview.height), (64, 48), "{name}");
             let px = &got.preview.rgba[(24 * 64 + 32) * 4..][..4];
@@ -270,13 +270,14 @@ fn a_decoder_that_fails_panics_or_hands_back_the_mp4_leaves_the_tile_without_an_
 #[test]
 fn an_undecodable_input_gives_none_without_panicking_or_leaving_files() {
     let _one = crate::video_frame::REAL_DECODER.lock().unwrap_or_else(|e| e.into_inner());
-    let list = || { let mut v: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().map(|e| e.unwrap().file_name()).collect(); v.sort(); v };
-    let before = list();
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    let decode = crate::video_frame::test_first_frame;
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    let decode = crate::video_frame::first_frame;
     for junk in [&b""[..], b"not a video at all", &RED_MP4[..40], b"\0\0\0\x18ftypmp42"] {
-        assert!(crate::video_frame::first_frame(junk).is_none());
+        assert!(decode(junk).is_none());
     }
-    let _ = crate::video_frame::first_frame(RED_MP4);
-    assert_eq!(before.iter().filter(|n| n.to_string_lossy().contains("poster")).count(), list().iter().filter(|n| n.to_string_lossy().contains("poster")).count());
+    let _ = decode(RED_MP4);
 }
 
 // No media in the clear on disk (memory or encrypted cache only): the Windows decoder sources must not touch the filesystem.

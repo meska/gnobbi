@@ -24,6 +24,48 @@ impl Drop for TestRoot {
 }
 
 #[test]
+fn poster_leftovers_are_purged_only_after_exclusive_profile_open() {
+    let root = TestRoot::new("poster-cleanup");
+    let owner = AccountStore::create(&root.0, AccountId::new(17)).unwrap();
+    let poster_dir = owner.video_dir().join("poster-tmp");
+    fs::DirBuilder::new().mode(0o700).create(owner.video_dir()).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&poster_dir).unwrap();
+    let leftover = poster_dir.join("poster-old.mp4");
+    fs::write(&leftover, b"private fixture").unwrap();
+    let outside = root.0.join("outside.mp4");
+    fs::write(&outside, b"keep").unwrap();
+    let shared = owner.video_dir().join("video-tmp");
+    fs::create_dir(&shared).unwrap();
+    fs::write(shared.join("open.mp4"), b"open").unwrap();
+    assert!(AccountStore::open(&root.0, AccountId::new(17)).is_err());
+    assert!(leftover.exists(), "a live profile's poster must survive another open");
+    let decode_lock = owner._lock.try_clone().unwrap();
+    drop(owner);
+    assert!(AccountStore::open(&root.0, AccountId::new(17)).is_err());
+    assert!(leftover.exists(), "a detached decode must keep its file");
+    drop(decode_lock);
+    let _reopened = AccountStore::open(&root.0, AccountId::new(17)).unwrap();
+    assert!(!leftover.exists(), "a crashed run's poster must be removed");
+    assert_eq!(fs::read(outside).unwrap(), b"keep");
+    assert_eq!(fs::read(shared.join("open.mp4")).unwrap(), b"open");
+}
+
+#[test]
+fn logout_does_not_remove_an_active_poster_and_disables_queued_decodes() {
+    let root = TestRoot::new("poster-logout");
+    let owner = AccountStore::create(&root.0, AccountId::new(17)).unwrap();
+    let (dir, _lock, gate) = owner.poster_context().unwrap();
+    let file = dir.join("active.mp4");
+    fs::write(&file, b"active").unwrap();
+    let active = gate.lock().unwrap();
+    assert!(matches!(owner.forget(), Err(StoreError::Busy)));
+    assert_eq!(fs::read(&file).unwrap(), b"active");
+    drop(active);
+    owner.forget().unwrap();
+    assert!(!*gate.lock().unwrap());
+}
+
+#[test]
 fn account_store_has_one_owner_until_drop() {
     let root = TestRoot::new("exclusive");
     let owner = AccountStore::create(&root.0, AccountId::new(17)).unwrap();

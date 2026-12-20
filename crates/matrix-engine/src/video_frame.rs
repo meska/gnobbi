@@ -105,7 +105,7 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
 /// AVAssetImageGenerator reads a file URL, not memory: the bytes go to a private temp file that is removed before this returns.
 // shortcut: a plaintext file lives for the length of one decode; an AVAssetResourceLoader over the in-memory bytes would avoid it, do that if the no-plaintext rule must hold here too.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
-pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>> {
     use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage};
@@ -116,21 +116,20 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
     static NAMES: AtomicU64 = AtomicU64::new(0);
     // QuickTime brand «qt  » at byte 8, anything else MP4 (AVFoundation picks the container by the extension).
     let ext = if file.get(8..12) == Some(b"qt  ") { "mov" } else { "mp4" };
-    let path = std::env::temp_dir().join(format!("poster-{}-{}.{ext}", std::process::id(), NAMES.fetch_add(1, Ordering::Relaxed)));
+    let path = dir.join(format!("poster-{}-{}.{ext}", std::process::id(), NAMES.fetch_add(1, Ordering::Relaxed)));
     struct Remove(std::path::PathBuf);
     impl Drop for Remove {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    let _remove = Remove(path.clone());
-    crate::fsx::private_file(std::fs::OpenOptions::new().write(true).create_new(true))
-        .open(&path)
-        .and_then(|mut f| f.write_all(file))
-        .ok()?;
+    let mut temp = crate::fsx::private_file(std::fs::OpenOptions::new().write(true).create_new(true))
+        .open(&path).ok()?;
+    let _remove = Remove(path);
+    temp.write_all(file).ok()?;
 
     unsafe {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+        let url = NSURL::fileURLWithPath(&NSString::from_str(_remove.0.to_str()?));
         let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
         let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset);
         generator.setAppliesPreferredTrackTransform(true);
@@ -156,7 +155,21 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// The tests that run the system decoder count the `poster-*` files of the temp dir: one at a time.
+#[cfg(all(test, any(target_os = "ios", target_os = "macos")))]
+pub(crate) fn test_first_frame(file: &[u8]) -> Option<Vec<u8>> {
+    let root = std::env::temp_dir().join(format!("gnobbi-poster-test-{}", std::process::id()));
+    match crate::fsx::create_private_dir(&root) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(_) => return None,
+    }
+    let result = first_frame(file, &root);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    std::fs::remove_dir(&root).unwrap();
+    result
+}
+
+/// The tests that run the system decoder use one isolated directory at a time.
 #[cfg(test)]
 pub(crate) static REAL_DECODER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -196,18 +209,15 @@ mod apple_tests {
     #[test]
     fn the_system_decodes_a_lit_first_frame_of_an_mp4_and_leaves_no_file() {
         let _one = super::REAL_DECODER.lock().unwrap_or_else(|e| e.into_inner());
-        let before = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("poster-")).count();
-        let png = super::first_frame(include_bytes!("../tests/fixtures/red.mp4")).expect("a frame");
+        let png = super::test_first_frame(include_bytes!("../tests/fixtures/red.mp4")).expect("a frame");
         let frame = image::load_from_memory(&png).unwrap().into_rgba8();
         assert_eq!(frame.dimensions(), (64, 48));
         let [r, g, b, a] = frame.get_pixel(32, 24).0;
         assert!(r > 200 && g < 60 && b < 60 && a == 255, "red clip: {r} {g} {b} {a}");
         // one keyframe at 0 (black for 1 s), then red: the default generator tolerance returns the black keyframe for any time.
-        let png = super::first_frame(include_bytes!("../tests/fixtures/fade.mp4")).expect("a frame");
+        let png = super::test_first_frame(include_bytes!("../tests/fixtures/fade.mp4")).expect("a frame");
         let [r, g, b, _] = image::load_from_memory(&png).unwrap().into_rgba8().get_pixel(32, 24).0;
         assert!(r > 200 && g < 60 && b < 60, "a clip fading in from black gets a lit frame: {r} {g} {b}");
-        assert!(super::first_frame(b"not a video at all").is_none());
-        let after = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("poster-")).count();
-        assert_eq!(before, after, "the plaintext copy is removed");
+        assert!(super::test_first_frame(b"not a video at all").is_none());
     }
 }

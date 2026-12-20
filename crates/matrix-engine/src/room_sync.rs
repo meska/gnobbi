@@ -215,6 +215,8 @@ impl RoomListWorker {
                             _ => Some(dir),
                         }
                     });
+                    #[cfg(any(target_os = "ios", target_os = "macos"))]
+                    let poster_context = sync.session.store.as_ref().and_then(|store| store.poster_context());
                     let media_stop = cancelled.clone();
                     let mut media_task = tokio::spawn(async move {
                         let mut clean = true;
@@ -419,7 +421,19 @@ impl RoomListWorker {
                                         )
                                         .await?;
                                         let file = server.is_none().then(|| crate::media::auto_get(tag.scope(), &event)).flatten();
-                                        crate::media_sdk::video_poster(server, file, crate::video_frame::first_frame, &tag).await
+                                        #[cfg(any(target_os = "ios", target_os = "macos"))]
+                                        let frame = {
+                                            let context = poster_context.as_ref().and_then(|(dir, lock, gate)| Some((dir.clone(), lock.try_clone().ok()?, gate.clone())));
+                                            move |bytes: &[u8]| {
+                                                let (dir, _lock, gate) = context?;
+                                                let active = gate.lock().ok()?;
+                                                if !*active { return None; }
+                                                crate::video_frame::first_frame(bytes, &dir)
+                                            }
+                                        };
+                                        #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+                                        let frame = crate::video_frame::first_frame;
+                                        crate::media_sdk::video_poster(server, file, frame, &tag).await
                                     };
                                     let Some(result) = until_stopped(&media_stop, read).await
                                     else {

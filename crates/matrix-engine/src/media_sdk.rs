@@ -226,7 +226,7 @@ pub(crate) async fn download_video_thumbnail(
 pub(crate) async fn video_poster(
     server: Option<DownloadedPng>,
     file: Option<Vec<u8>>,
-    frame: fn(&[u8]) -> Option<Vec<u8>>,
+    frame: impl FnOnce(&[u8]) -> Option<Vec<u8>> + Send + 'static,
     tag: &RequestTag,
 ) -> Result<DownloadedPng, MediaError> {
     if let Some(server) = server {
