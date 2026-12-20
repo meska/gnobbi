@@ -15,6 +15,7 @@ pub mod accounts;
 #[cfg(feature = "sdk")]
 pub mod auth;
 pub mod avatar;
+pub mod native_fullscreen;
 #[cfg(feature = "sdk")]
 pub mod avatar_cache;
 #[cfg(feature = "sdk")]
