@@ -44,7 +44,15 @@ fn poster_leftovers_are_purged_only_after_exclusive_profile_open() {
     assert!(AccountStore::open(&root.0, AccountId::new(17)).is_err());
     assert!(leftover.exists(), "a detached decode must keep its file");
     drop(decode_lock);
-    let _reopened = AccountStore::open(&root.0, AccountId::new(17)).unwrap();
+    // A concurrent process spawn can briefly inherit the lock before exec closes its CLOEXEC fd.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let _reopened = loop {
+        match AccountStore::open(&root.0, AccountId::new(17)) {
+            Ok(store) => break store,
+            Err(StoreError::Busy) if std::time::Instant::now() < deadline => std::thread::yield_now(),
+            Err(error) => panic!("profile did not reopen: {error:?}"),
+        }
+    };
     assert!(!leftover.exists(), "a crashed run's poster must be removed");
     assert_eq!(fs::read(outside).unwrap(), b"keep");
     assert_eq!(fs::read(shared.join("open.mp4")).unwrap(), b"open");
@@ -57,12 +65,58 @@ fn logout_does_not_remove_an_active_poster_and_disables_queued_decodes() {
     let (dir, _lock, gate) = owner.poster_context().unwrap();
     let file = dir.join("active.mp4");
     fs::write(&file, b"active").unwrap();
-    let active = gate.lock().unwrap();
-    assert!(matches!(owner.forget(), Err(StoreError::Busy)));
-    assert_eq!(fs::read(&file).unwrap(), b"active");
-    drop(active);
-    owner.forget().unwrap();
-    assert!(!*gate.lock().unwrap());
+    let active = gate.decoding.blocking_lock();
+    fs::write(owner.path.join("session.sealed"), b"fixture").unwrap();
+    fs::write(owner.path.join("cache.db"), b"fixture").unwrap();
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let store = &owner;
+        scope.spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+            let result = runtime.block_on(async {
+                let mut pause = store.pause_posters().await;
+                pause.commit();
+                store.forget()
+            });
+            tx.send(result).unwrap();
+        });
+        let early = rx.recv_timeout(std::time::Duration::from_millis(200));
+        assert_eq!(fs::read(&file).unwrap(), b"active");
+        drop(active);
+        assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "cleanup must wait for the active decoder");
+        assert_eq!(rx.recv().unwrap(), Ok(()), "one logout must finish cleanup");
+    });
+    assert!(!owner.path.join("session.sealed").exists());
+    assert!(!owner.path.join("cache.db").exists());
+    assert!(!gate.enabled.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
+fn poster_pause_recovers_from_decoder_panic_and_cancellation() {
+    let root = TestRoot::new("poster-panic");
+    let owner = AccountStore::create(&root.0, AccountId::new(17)).unwrap();
+    let (_, _, gate) = owner.poster_context().unwrap();
+    let decoder = gate.clone();
+    assert!(std::thread::spawn(move || {
+        let _active = decoder.decoding.blocking_lock();
+        panic!("synthetic decoder panic");
+    }).join().is_err());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let active = gate.decoding.lock().await;
+        let future = owner.pause_posters();
+        tokio::pin!(future);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut future).await.is_err());
+        assert!(!gate.enabled.load(std::sync::atomic::Ordering::Acquire));
+        drop(future);
+        drop(active);
+    });
+    assert!(gate.enabled.load(std::sync::atomic::Ordering::Acquire));
+    runtime.block_on(async {
+        let mut pause = owner.pause_posters().await;
+        pause.commit();
+        owner.forget().unwrap();
+    });
 }
 
 #[test]

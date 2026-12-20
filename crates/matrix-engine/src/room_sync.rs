@@ -426,8 +426,8 @@ impl RoomListWorker {
                                             let context = poster_context.as_ref().and_then(|(dir, lock, gate)| Some((dir.clone(), lock.try_clone().ok()?, gate.clone())));
                                             move |bytes: &[u8]| {
                                                 let (dir, _lock, gate) = context?;
-                                                let active = gate.lock().ok()?;
-                                                if !*active { return None; }
+                                                let _active = gate.decoding.blocking_lock();
+                                                if !gate.enabled.load(std::sync::atomic::Ordering::Acquire) { return None; }
                                                 crate::video_frame::first_frame(bytes, &dir)
                                             }
                                         };

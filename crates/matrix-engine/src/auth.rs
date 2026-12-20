@@ -198,6 +198,11 @@ impl AccountSession {
     /// local success. Successful revocation drops our sole SDK client capability.
     pub async fn logout(&mut self) -> Result<(), AuthError> {
         if let Some(client) = self.client.as_ref() {
+            #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+            let mut pause = match self.store.as_ref() {
+                Some(store) => Some(store.pause_posters().await),
+                None => None,
+            };
             if let Err(error) = client.matrix_auth().logout().await
                 && !matches!(
                     error.client_api_error_kind(),
@@ -206,6 +211,8 @@ impl AccountSession {
             {
                 return Err(AuthError::Transport);
             }
+            #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+            if let Some(pause) = pause.as_mut() { pause.commit(); }
             if let Some(store) = self.store.as_ref() {
                 store.forget().map_err(|_| AuthError::Storage)?;
             }

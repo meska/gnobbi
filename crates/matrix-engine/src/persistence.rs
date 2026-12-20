@@ -28,6 +28,40 @@ pub enum StoreError {
     Busy,
 }
 
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
+pub(crate) struct PosterGate {
+    pub(crate) enabled: std::sync::atomic::AtomicBool,
+    pub(crate) decoding: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
+impl PosterGate {
+    fn new() -> Self {
+        Self { enabled: std::sync::atomic::AtomicBool::new(true), decoding: std::sync::Arc::new(tokio::sync::Mutex::new(())) }
+    }
+}
+
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
+pub(crate) struct PosterPause {
+    gate: std::sync::Arc<PosterGate>,
+    committed: bool,
+    _drained: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
+impl PosterPause {
+    pub(crate) fn commit(&mut self) { self.committed = true; }
+}
+
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
+impl Drop for PosterPause {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.gate.enabled.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 /// One caller-allocated local account directory beneath an explicit private root.
 /// No implicit OS paths, secret retention, Debug, Clone or logging.
 pub struct AccountStore {
@@ -35,7 +69,7 @@ pub struct AccountStore {
     pub(crate) path: PathBuf,
     _lock: fs::File,
     #[cfg(any(test, target_os = "ios", target_os = "macos"))]
-    poster_guard: std::sync::Arc<std::sync::Mutex<bool>>,
+    poster_guard: std::sync::Arc<PosterGate>,
     pub(crate) avatars: std::sync::Arc<crate::avatar_cache::AvatarCache>,
 }
 
@@ -321,7 +355,7 @@ impl AccountStore {
             path,
             _lock: lock,
             #[cfg(any(test, target_os = "ios", target_os = "macos"))]
-            poster_guard: std::sync::Arc::new(std::sync::Mutex::new(true)),
+            poster_guard: std::sync::Arc::new(PosterGate::new()),
         })
     }
 
@@ -339,7 +373,7 @@ impl AccountStore {
             path,
             _lock: lock,
             #[cfg(any(test, target_os = "ios", target_os = "macos"))]
-            poster_guard: std::sync::Arc::new(std::sync::Mutex::new(true)),
+            poster_guard: std::sync::Arc::new(PosterGate::new()),
         })
     }
 
@@ -398,7 +432,16 @@ impl AccountStore {
     }
 
     #[cfg(any(test, target_os = "ios", target_os = "macos"))]
-    pub(crate) fn poster_context(&self) -> Option<(PathBuf, fs::File, std::sync::Arc<std::sync::Mutex<bool>>)> {
+    pub(crate) async fn pause_posters(&self) -> PosterPause {
+        let mut pause = PosterPause { gate: self.poster_guard.clone(), committed: false, _drained: None };
+        // Reject queued decoders before waiting; cancellation restores the gate via Drop.
+        pause.gate.enabled.store(false, std::sync::atomic::Ordering::Release);
+        pause._drained = Some(pause.gate.decoding.clone().lock_owned().await);
+        pause
+    }
+
+    #[cfg(any(test, target_os = "ios", target_os = "macos"))]
+    pub(crate) fn poster_context(&self) -> Option<(PathBuf, fs::File, std::sync::Arc<PosterGate>)> {
         let parent = self.video_dir();
         match crate::fsx::create_private_dir(&parent) {
             Ok(()) => (),
@@ -431,11 +474,6 @@ impl AccountStore {
     }
 
     pub(crate) fn forget(&self) -> Result<(), StoreError> {
-        #[cfg(any(test, target_os = "ios", target_os = "macos"))]
-        {
-            let mut active = self.poster_guard.try_lock().map_err(|_| StoreError::Busy)?;
-            *active = false;
-        }
         Self::private_directory(&self.path)?;
         for dir in [self.avatars.dir().to_owned(), self.video_dir(), self.search_dir()] {
             match fs::remove_dir_all(dir) {

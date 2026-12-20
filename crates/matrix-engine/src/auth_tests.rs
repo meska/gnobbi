@@ -2300,7 +2300,7 @@ fn bare_localpart_matches_whoami_of_any_server_name() {
 }
 
 /// A plain-HTTP loopback homeserver answering login, versions and whoami; the receiver gets the login body.
-async fn plain_homeserver() -> (String, tokio::sync::oneshot::Receiver<String>) {
+async fn plain_homeserver(logouts: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>) -> (String, tokio::sync::oneshot::Receiver<String>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -2323,6 +2323,9 @@ async fn plain_homeserver() -> (String, tokio::sync::oneshot::Receiver<String>) 
                     .unwrap_or(0usize);
                 if buf.len() >= i + 4 + len || n == 0 { break t }
             };
+            if text.starts_with("POST /_matrix/client/v3/logout ") {
+                if let Some(logouts) = &logouts { logouts.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+            }
             // Typed host is 127.0.0.1; the server_name is another one.
             let body = if text.contains("/login") {
                 if let Some(tx) = tx.take() {
@@ -2350,7 +2353,7 @@ async fn plain_homeserver() -> (String, tokio::sync::oneshot::Receiver<String>) 
 #[test]
 fn bare_localpart_goes_to_login_as_typed_and_server_completes_it() {
     runtime().block_on(async {
-        let (url, rx) = plain_homeserver().await;
+        let (url, rx) = plain_homeserver(None).await;
         let session = AccountSession::password_login(
             AccountId::new(16),
             HomeserverUrl::parse(&url).unwrap(),
@@ -2368,13 +2371,54 @@ fn bare_localpart_goes_to_login_as_typed_and_server_completes_it() {
 
 #[cfg(unix)]
 #[test]
+fn poster_logout_waits_for_decoder_before_single_remote_revocation() {
+    use std::{os::unix::fs::DirBuilderExt, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
+    let root = std::env::current_exe().unwrap().parent().unwrap().join(format!("poster-logout-real-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    runtime().block_on(async {
+        let count = Arc::new(AtomicUsize::new(0));
+        let (url, _) = plain_homeserver(Some(count.clone())).await;
+        let mut session = AccountSession::password_login(AccountId::new(19), HomeserverUrl::parse(&url).unwrap(), "meska", "fixture").await.unwrap();
+        let store = AccountStore::create(&root, AccountId::new(19)).unwrap();
+        std::fs::write(store.path.join("session.sealed"), b"fixture").unwrap();
+        std::fs::write(store.path.join("cache.db"), b"fixture").unwrap();
+        let (dir, lock, gate) = store.poster_context().unwrap();
+        let poster = dir.join("active.mp4");
+        std::fs::write(&poster, b"active").unwrap();
+        let active = gate.decoding.lock().await;
+        session.store = Some(store);
+        let logout = session.logout();
+        tokio::pin!(logout);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut logout).await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert_eq!(std::fs::read(&poster).unwrap(), b"active");
+        assert!(!gate.enabled.load(Ordering::Acquire));
+        let queued_gate = gate.clone();
+        let queued = tokio::task::spawn_blocking(move || {
+            let _guard = queued_gate.decoding.blocking_lock();
+            queued_gate.enabled.load(Ordering::Acquire)
+        });
+        drop(active);
+        logout.await.unwrap();
+        assert!(!queued.await.unwrap());
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(!root.join("account-19/session.sealed").exists());
+        assert!(!root.join("account-19/cache.db").exists());
+        assert!(!poster.exists());
+        drop(lock);
+    });
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn stored_login_on_typed_loopback_http_restores_over_plain_http() {
     use std::os::unix::fs::DirBuilderExt;
     let root = std::env::current_exe().unwrap().parent().unwrap().join(format!("loopback-http-{}", std::process::id()));
     std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let passphrase = "long disposable loopback fixture passphrase";
     runtime().block_on(async {
-        let (url, _login) = plain_homeserver().await;
+        let (url, _login) = plain_homeserver(None).await;
         let session = AccountStore::create(&root, AccountId::new(19))
             .unwrap()
             .password_login(HomeserverUrl::parse(&url).unwrap(), "@meska:me.comsrl.com", "unused-fixture-password", passphrase)
