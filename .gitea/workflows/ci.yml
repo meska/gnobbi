@@ -59,6 +59,16 @@ jobs:
         run: cargo test --locked -j4 -p matrix-domain
       - name: Test engine
         run: cargo test --locked -j4 -p matrix-engine --features sdk --lib
+      - name: Build and test transcription
+        run: |
+          cargo build --locked -j4 -p matrix-engine --features stt-whisper
+          cargo test --locked -j4 -p matrix-engine --features stt-whisper --lib transcribe
+      - name: Transcription privacy checks
+        run: |
+          python3 packaging/test-check-transcribe-privacy.py
+          bash packaging/check-transcribe-privacy.sh
+      - name: Dependency audit
+        run: cargo deny --locked check
       - name: Test desktop
         run: cargo test --locked -j4 -p matrix-desktop
       - name: Layering (no UI toolkit below the frontend)
