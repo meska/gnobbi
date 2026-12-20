@@ -3,6 +3,7 @@ use crate::linux_video_protocol::VideoError;
 use sha2::{Digest, Sha256};
 use std::{fs::{File, OpenOptions}, io::{Read, Seek, SeekFrom, Write}, os::{fd::FromRawFd, unix::fs::{MetadataExt, OpenOptionsExt}}, path::Path};
 
+#[derive(Clone, Debug)]
 pub struct Pin { pub len: u64, pub sha256: [u8; 32] }
 pub struct VerifiedHelper { file: File }
 
@@ -39,7 +40,7 @@ pub fn verify_helper(path: &Path, pin: &Pin) -> Result<VerifiedHelper, VideoErro
 }
 
 /// The standalone build has no pin and therefore never looks for a helper.
-pub fn packaged_probe() -> Result<(), VideoError> {
+fn packaged_location() -> Result<(std::path::PathBuf, Pin), VideoError> {
     let len = option_env!("GNOBBI_VIDEO_HELPER_LEN").and_then(|s| s.parse().ok()).ok_or(VideoError::Unavailable)?;
     let hex = option_env!("GNOBBI_VIDEO_HELPER_SHA256").ok_or(VideoError::Unavailable)?;
     if hex.len() != 64 || !hex.is_ascii() { return Err(VideoError::Unavailable); }
@@ -49,42 +50,179 @@ pub fn packaged_probe() -> Result<(), VideoError> {
     }
     let path = std::fs::read_link("/proc/self/exe").map_err(|_| VideoError::Unavailable)?;
     let path = path.parent().ok_or(VideoError::Unavailable)?.join("gnobbi-video-gst");
-    probe(&path, &Pin { len, sha256 }, std::time::Duration::from_secs(15))
+    Ok((path, Pin { len, sha256 }))
+}
+
+pub fn packaged_probe() -> Result<(), VideoError> {
+    let (path, pin) = packaged_location()?;
+    probe(&path, &pin, std::time::Duration::from_secs(15))
+}
+
+/// Unavailable preserves the existing tile/system-player fallback for callers.
+pub enum Backend {
+    Unavailable,
+    Helper { path: std::path::PathBuf, pin: Pin, timeout: std::time::Duration },
+}
+impl Backend {
+    /// Call on a worker only when video is first needed, not at app startup.
+    pub fn packaged() -> Self {
+        match packaged_location() {
+            Ok((path, pin)) => Self::detect(path, pin, std::time::Duration::from_secs(15)),
+            Err(_) => Self::Unavailable,
+        }
+    }
+    pub fn detect(path: std::path::PathBuf, pin: Pin, timeout: std::time::Duration) -> Self {
+        if probe(&path, &pin, timeout).is_ok() { Self::Helper { path, pin, timeout } } else { Self::Unavailable }
+    }
+    pub fn available(&self) -> bool { matches!(self, Self::Helper { .. }) }
+    /// A new explicit request gets a new process; a failed session never restarts itself.
+    pub fn start(&self) -> Result<Session, VideoError> {
+        match self {
+            Self::Unavailable => Err(VideoError::Unavailable),
+            Self::Helper { path, pin, timeout } => Session::start(path, pin, *timeout),
+        }
+    }
 }
 
 /// One bounded handshake. Call off the UI thread; each call starts a new process.
 pub fn probe(path: &Path, pin: &Pin, timeout: std::time::Duration) -> Result<(), VideoError> {
-    use std::{os::{fd::AsRawFd, unix::process::CommandExt}, process::{Command, Stdio}, time::Instant};
-    let helper = verify_helper(path, pin)?;
-    let fd = helper.file.as_raw_fd();
-    let mut command = Command::new("/proc/self/exe");
-    command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    // SAFETY: this closure performs only async-signal-safe syscalls after fork.
-    unsafe { command.pre_exec(move || {
-        let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 { return Err(std::io::Error::last_os_error()); }
-        let argv = [c"gnobbi-video-gst".as_ptr() as *mut libc::c_char, std::ptr::null_mut()];
-        let env: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
-        libc::execveat(fd, c"".as_ptr(), argv.as_ptr(), env.as_ptr(), libc::AT_EMPTY_PATH);
-        Err(std::io::Error::last_os_error())
-    }); }
-    let mut child = command.spawn().map_err(|_| VideoError::Unavailable)?;
-    let result = (|| {
-        let mut stdin = child.stdin.take().ok_or(VideoError::BackendFault)?;
-        stdin.write_all(&[1, 2, 0, 0, 0, 1, 0]).map_err(|_| VideoError::Unavailable)?;
+    Session::start(path, pin, timeout).map(drop)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState { Waiting, Poster, Opening, Paused, Playing, Ended, Closed }
+
+/// One process per request. All methods, including Drop, belong on a worker thread.
+pub struct Session {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    stdout: Option<std::process::ChildStdout>,
+    timeout: std::time::Duration,
+    state: SessionState,
+}
+
+impl Session {
+    pub fn start(path: &Path, pin: &Pin, timeout: std::time::Duration) -> Result<Self, VideoError> {
+        use std::{os::{fd::AsRawFd, unix::process::CommandExt}, process::{Command, Stdio}};
+        let helper = verify_helper(path, pin)?;
+        let fd = helper.file.as_raw_fd();
+        let mut command = Command::new("/proc/self/exe");
+        command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // SAFETY: this closure performs only async-signal-safe syscalls after fork.
+        unsafe { command.pre_exec(move || {
+            let limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 { return Err(std::io::Error::last_os_error()); }
+            let argv = [c"gnobbi-video-gst".as_ptr() as *mut libc::c_char, std::ptr::null_mut()];
+            let env: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
+            libc::execveat(fd, c"".as_ptr(), argv.as_ptr(), env.as_ptr(), libc::AT_EMPTY_PATH);
+            Err(std::io::Error::last_os_error())
+        }); }
+        let mut child = command.spawn().map_err(|_| VideoError::Unavailable)?;
+        let stdin = child.stdin.take().ok_or(VideoError::BackendFault)?;
         let stdout = child.stdout.take().ok_or(VideoError::BackendFault)?;
-        let mut reader = DeadlineReader { stdout, deadline: Instant::now() + timeout, timed_out: false, eof: false, received: 0 };
-        match crate::linux_video_protocol::read_response(&mut reader) {
-            Ok(crate::linux_video_protocol::Response::Available) => Ok(()),
-            Ok(crate::linux_video_protocol::Response::Error(VideoError::Unavailable)) => Err(VideoError::Unavailable),
-            Err(_) if reader.timed_out => Err(VideoError::Timeout),
-            Err(_) if reader.eof && reader.received == 0 => Err(VideoError::Unavailable),
-            _ => Err(VideoError::BackendFault),
+        let mut session = Self { child, stdin, stdout: Some(stdout), timeout, state: SessionState::Waiting };
+        let fd = session.stdin.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return Err(VideoError::Unavailable);
         }
-    })();
-    let _ = child.kill();
-    let _ = child.wait();
-    result
+        session.write(crate::linux_video_protocol::Request::Hello).map_err(|e| if e == VideoError::BackendFault { VideoError::Unavailable } else { e })?;
+        let stdout = session.stdout.take().ok_or(VideoError::BackendFault)?;
+        let mut reader = DeadlineReader { stdout, deadline: std::time::Instant::now() + timeout, timed_out: false, eof: false, received: 0 };
+        let result = crate::linux_video_protocol::read_response(&mut reader);
+        let error = if reader.timed_out { VideoError::Timeout } else if reader.eof && reader.received == 0 { VideoError::Unavailable } else { VideoError::BackendFault };
+        session.stdout = Some(reader.stdout);
+        match result {
+            Ok(crate::linux_video_protocol::Response::Available) => Ok(session),
+            Ok(crate::linux_video_protocol::Response::Error(VideoError::Unavailable)) => Err(VideoError::Unavailable),
+            Err(VideoError::Unavailable) => Err(VideoError::Unavailable),
+            _ => Err(error),
+        }
+    }
+
+    pub fn state(&self) -> SessionState { self.state }
+
+    fn write(&mut self, request: crate::linux_video_protocol::Request<'_>) -> Result<(), VideoError> {
+        let mut writer = DeadlineWriter { stdin: &mut self.stdin, deadline: std::time::Instant::now() + self.timeout };
+        crate::linux_video_protocol::write_request(&mut writer, request)
+    }
+
+    pub fn send(&mut self, request: crate::linux_video_protocol::Request<'_>) -> Result<(), VideoError> {
+        use crate::linux_video_protocol::Request;
+        let next = match (self.state, request) {
+            (SessionState::Waiting, Request::Poster(_)) => SessionState::Poster,
+            (SessionState::Waiting, Request::Open(_)) => SessionState::Opening,
+            (SessionState::Paused | SessionState::Ended, Request::Play) => SessionState::Playing,
+            (SessionState::Playing, Request::Pause) => SessionState::Paused,
+            (SessionState::Paused | SessionState::Playing, Request::Seek(_) | Request::Loop(_)) => self.state,
+            (state, Request::Close) if state != SessionState::Closed => SessionState::Closed,
+            _ => return Err(VideoError::BackendFault),
+        };
+        if let Err(err) = self.write(request) { self.close(); return Err(err); }
+        self.state = next;
+        if next == SessionState::Closed { self.close(); }
+        Ok(())
+    }
+
+    /// In pause, no-data returns None immediately rather than timing out.
+    pub fn receive(&mut self) -> Result<Option<crate::linux_video_protocol::Response>, VideoError> {
+        use crate::linux_video_protocol::Response;
+        use std::os::fd::AsRawFd;
+        if !matches!(self.state, SessionState::Poster | SessionState::Opening | SessionState::Paused | SessionState::Playing) { return Err(VideoError::BackendFault); }
+        if self.state == SessionState::Paused {
+            let fd = self.stdout.as_ref().ok_or(VideoError::BackendFault)?.as_raw_fd();
+            let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            let n = unsafe { libc::poll(&mut poll, 1, 0) };
+            if n == 0 { return Ok(None); }
+            if n < 0 { self.close(); return Err(VideoError::BackendFault); }
+        }
+        let stdout = self.stdout.take().ok_or(VideoError::BackendFault)?;
+        let mut reader = DeadlineReader { stdout, deadline: std::time::Instant::now() + self.timeout, timed_out: false, eof: false, received: 0 };
+        let response = crate::linux_video_protocol::read_response(&mut reader);
+        let timeout = reader.timed_out;
+        self.stdout = Some(reader.stdout);
+        let response = match response {
+            Ok(response) => response,
+            Err(_) => { self.close(); return Err(if timeout { VideoError::Timeout } else { VideoError::BackendFault }); }
+        };
+        match (&self.state, &response) {
+            (SessionState::Opening, Response::Ready(_)) => self.state = SessionState::Paused,
+            (SessionState::Poster, Response::Frame { .. }) => self.close(),
+            (SessionState::Paused | SessionState::Playing, Response::Frame { .. }) => {},
+            (SessionState::Playing, Response::Ended) => self.state = SessionState::Ended,
+            (_, Response::Error(err)) => { let err = *err; self.close(); return Err(err); }
+            _ => { self.close(); return Err(VideoError::BackendFault); }
+        }
+        Ok(Some(response))
+    }
+
+    fn close(&mut self) {
+        self.state = SessionState::Closed;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Drop for Session { fn drop(&mut self) { self.close(); } }
+
+struct DeadlineWriter<'a> { stdin: &'a mut std::process::ChildStdin, deadline: std::time::Instant }
+impl Write for DeadlineWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        use std::{os::fd::AsRawFd, time::Instant};
+        loop {
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { return Err(std::io::ErrorKind::TimedOut.into()); }
+            let millis = remaining.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
+            let mut fd = libc::pollfd { fd: self.stdin.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+            let ready = unsafe { libc::poll(&mut fd, 1, millis) };
+            if ready == 0 { return Err(std::io::ErrorKind::TimedOut.into()); }
+            if ready < 0 { let err = std::io::Error::last_os_error(); if err.kind() == std::io::ErrorKind::Interrupted { continue; } return Err(err); }
+            match self.stdin.write(data) {
+                Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => continue,
+                result => return result,
+            }
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 
 struct DeadlineReader {

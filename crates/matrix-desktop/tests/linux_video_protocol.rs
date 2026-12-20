@@ -1,9 +1,112 @@
 #![cfg(target_os = "linux")]
-use matrix_desktop::linux_video_protocol::{read_response, Response, VideoError};
+use matrix_desktop::linux_video_protocol::{read_response, write_request, write_response, Request, Response, VideoError, MAX_VIDEO_BYTES};
+
+#[test]
+fn typed_response_roundtrips_and_rejects_bad_frame() {
+    let mut wire = Vec::new();
+    let frame = Response::Frame { pts_ms: 4, width: 1, height: 1, rgba: vec![1,2,3,4] };
+    write_response(&mut wire, &frame).unwrap();
+    assert_eq!(read_response(&mut &wire[..]), Ok(frame));
+    wire.clear();
+    let bad = Response::Frame { pts_ms: 0, width: 1, height: 1, rgba: vec![0] };
+    assert_eq!(write_response(&mut wire, &bad), Err(VideoError::BackendFault));
+    assert!(wire.is_empty());
+}
+
+
+#[test]
+fn typed_requests_use_protocol_tags_and_enforce_video_limit() {
+    let mut bytes = Vec::new();
+    write_request(&mut bytes, Request::Seek(42)).unwrap();
+    assert_eq!(bytes, [6, 8, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.clear();
+    write_request(&mut bytes, Request::Poster(b"abc")).unwrap();
+    assert_eq!(bytes, [2, 3, 0, 0, 0, b'a', b'b', b'c']);
+    assert_eq!(matrix_desktop::linux_video_protocol::read_request(&mut &bytes[..]), Ok(matrix_desktop::linux_video_protocol::OwnedRequest::Poster(b"abc".to_vec())));
+    let bad_length = [3, 255, 255, 255, 255];
+    assert_eq!(matrix_desktop::linux_video_protocol::read_request(&mut &bad_length[..]), Err(VideoError::InvalidMedia));
+    let oversized = vec![0; MAX_VIDEO_BYTES + 1];
+    bytes.clear();
+    assert_eq!(write_request(&mut bytes, Request::Open(&oversized)), Err(VideoError::InvalidMedia));
+    assert!(bytes.is_empty());
+}
+
 #[cfg(feature = "linux-video-helper")]
 use std::{io::Write, process::{Command, Stdio}};
-use matrix_desktop::linux_video_helper::{verify_helper, probe, Pin};
+use matrix_desktop::linux_video_helper::{verify_helper, probe, Backend, Pin, Session, SessionState};
+
+#[test]
+fn backend_falls_back_when_unavailable_and_starts_verified_helper() {
+    let missing = std::path::Path::new("/no-such-gnobbi-helper");
+    let pin = Pin { len: 1, sha256: [0; 32] };
+    let backend = Backend::detect(missing.to_owned(), pin, Duration::from_secs(1));
+    assert!(!backend.available());
+    assert!(matches!(backend.start(), Err(VideoError::Unavailable)));
+    let path = std::path::Path::new("/usr/bin/cat");
+    let backend = Backend::detect(path.to_owned(), pin_file(path), Duration::from_secs(1));
+    assert!(backend.available());
+    assert!(backend.start().is_ok());
+}
+
+
+#[test]
+fn session_rejects_bad_response_and_closes_without_restart() {
+    let path = std::path::Path::new("/usr/bin/cat");
+    let mut session = Session::start(path, &pin_file(path), Duration::from_secs(3)).unwrap();
+    assert_eq!(session.state(), SessionState::Waiting);
+    session.send(Request::Open(b"bad video")).unwrap();
+    assert_eq!(session.receive(), Err(VideoError::BackendFault));
+    assert_eq!(session.state(), SessionState::Closed);
+    assert_eq!(session.send(Request::Play), Err(VideoError::BackendFault));
+}
+
 use std::time::Duration;
+
+fn fake_helper() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("fake-helper");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux_video_fake.rs");
+    assert!(std::process::Command::new("rustc").arg("--edition=2024").arg(source).arg("-o").arg(&path).status().unwrap().success());
+    (tmp, path)
+}
+
+#[test]
+fn session_kills_and_closes_after_timeout_or_child_death() {
+    let (_tmp, path) = fake_helper();
+    for (media, expected) in [(b"stall".as_slice(), VideoError::Timeout), (b"die".as_slice(), VideoError::BackendFault)] {
+        let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(300)).unwrap();
+        session.send(Request::Open(media)).unwrap();
+        assert_eq!(session.receive(), Err(expected));
+        assert_eq!(session.state(), SessionState::Closed);
+        assert_eq!(session.send(Request::Play), Err(VideoError::BackendFault));
+    }
+}
+
+#[test]
+fn session_times_out_when_helper_stops_reading_media() {
+    let (_tmp, path) = fake_helper();
+    let mut session = Session::start(&path, &pin_file(&path), Duration::from_millis(300)).unwrap();
+    assert_eq!(session.send(Request::Open(&vec![0; 1024 * 1024])), Err(VideoError::Timeout));
+    assert_eq!(session.state(), SessionState::Closed);
+}
+
+#[test]
+fn session_poster_and_playback_deliver_memory_frames() {
+    let (_tmp, path) = fake_helper();
+    let mut poster = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    poster.send(Request::Poster(b"ok")).unwrap();
+    assert_eq!(poster.receive(), Ok(Some(Response::Frame { pts_ms: 7, width: 1, height: 1, rgba: vec![9,8,7,6] })));
+    assert_eq!(poster.state(), SessionState::Closed);
+    let mut player = Session::start(&path, &pin_file(&path), Duration::from_secs(3)).unwrap();
+    player.send(Request::Open(b"ok")).unwrap();
+    assert_eq!(player.receive(), Ok(Some(Response::Ready(0))));
+    assert_eq!(player.state(), SessionState::Paused);
+    assert_eq!(player.receive(), Ok(None));
+    player.send(Request::Play).unwrap();
+    assert_eq!(player.receive(), Ok(Some(Response::Frame { pts_ms: 7, width: 1, height: 1, rgba: vec![9,8,7,6] })));
+    assert_eq!(player.receive(), Ok(Some(Response::Ended)));
+    assert_eq!(player.state(), SessionState::Ended);
+}
 
 fn pin_file(path: &std::path::Path) -> Pin {
     let data = std::fs::read(path).unwrap();
