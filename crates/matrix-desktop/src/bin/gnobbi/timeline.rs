@@ -158,7 +158,7 @@ fn dev_tag(ui: &egui::Ui, on: bool, top: f32, what: &str, t: &DesignTokens) {
 fn dev_tag_in(ui: &egui::Ui, on: bool, top: f32, what: &str, t: &DesignTokens, span: (f32, f32), leading: bool) {
     if !on { return; }
     let g = ui.painter().layout_no_wrap(what.to_owned(), egui::FontId::monospace(8.), rgb(t.secondary));
-    let x = if crate::dir::rtl() != leading { span.0 } else { span.1 - g.size().x };
+    let x = if g.size().x > span.1 - span.0 { if crate::dir::rtl() { span.1 - g.size().x } else { span.0 } } else if crate::dir::rtl() != leading { span.0 } else { span.1 - g.size().x };
     let at = egui::pos2(x, top);
     ui.painter().rect_filled(egui::Rect::from_min_size(at, g.size()).expand(1.), 2., rgb(t.surface).gamma_multiply(0.8));
     ui.painter().galley(at, g, rgb(t.secondary));
@@ -419,7 +419,6 @@ mod tests {
             ("reply_quote · reply_to", { let mut e = text(); e.reply_to = Some(matrix_engine::history::ReplyRef { event_id: matrix_domain::EventId::new("$o:fixture.invalid"), author: Some("Bea".into()), preview: Some("orig".into()), placeholder: false, state: matrix_engine::history::ReplyState::Resolved }); e }),
             ("reactions · reactions", { let mut e = text(); e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }]; e }),
             ("sticker · attachment mxc", super::test_media("$s:fixture.invalid", Image, "Sticker", Some(10))),
-            ("file · attachment mxc", super::test_media("$g:fixture.invalid", File, "File", Some(10))),
             ("reactions · reactions", { let mut e = super::test_media("$o:fixture.invalid", Image, "Image", Some(10)); e.reactions = like(); e }),
             ("reactions · reactions", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e.reactions = like(); e }),
             ("thread_summary · thread", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e }),
@@ -452,9 +451,16 @@ mod tests {
         e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }];
         let mut thread = e.clone();
         thread.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 });
-        for e in [e, thread] {
+        let mut short = e.clone();
+        short.text = "ok".into();
+        let mut file = super::test_media("$f:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(10));
+        file.attachment_name = Some("a.pdf".into());
+        file.time = "12:34".into();
+        for e in [e, thread, short, file] {
             let (_, text, labels) = origin_labels(&e, &[], true);
-            assert!(text.contains("reactions · reactions") && text.contains("stamp · time/status"), "{text}");
+            assert!(text.contains("stamp · time/status"), "{text}");
+            if e.attachment_name.is_some() { assert!(text.contains("file_card · attachment_name"), "{text}"); }
+            else { assert!(text.contains("reactions · reactions"), "{text}"); }
             for (i, a) in labels.iter().enumerate() {
                 for b in &labels[i + 1..] {
                     assert!(!a.intersects(*b), "labels overlap: {a:?} {b:?} in {text}");
@@ -1521,7 +1527,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             }
                         }
                     }
-                    dev_tag(ui, dev, y, if !album.is_empty() { "album · attachment mxc" } else if media.kind == MediaKind::File { "file · attachment mxc" } else if sticker { "sticker · attachment mxc" } else { "media · attachment mxc" }, t);
+                    if media.kind != MediaKind::File || !album.is_empty() { dev_tag(ui, dev, y, if !album.is_empty() { "album · attachment mxc" } else if sticker { "sticker · attachment mxc" } else { "media · attachment mxc" }, t); }
                     if over && !shown.is_empty() {
                         let y = ui.cursor().top();
                         crate::reactions::show(ui, e, &shown, group, true, egui::Rect::NOTHING, acts.press, &mut acts.react, t);
@@ -1735,8 +1741,6 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         let area = if inner_rtl { egui::Rect::from_min_size(egui::pos2(left, top), Vec2::new(right - last - gap - left, pill_h)) } else { egui::Rect::from_min_size(egui::pos2(left + last + gap, top), Vec2::new(right - left - last - gap, pill_h)) };
                         crate::reactions::show_in(ui, e, &shown, area, inner_rtl, false, acts.press, &mut acts.react, t);
                     }
-                    // Reactions at the trailing edge, the time and status at the leading one: two labels never share a spot.
-                    dev_tag(ui, dev, y, "reactions · reactions", t);
                 }
                 if let Some(rect) = shared {
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(crate::dir::row_of(!inner_rtl, Align::Center)), foot);
@@ -1744,6 +1748,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     ui.add_space(if inline { -FOOT_H } else if bare { 0. } else { 2. });
                     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), FOOT_H), crate::dir::row_of(!inner_rtl, Align::Max), foot);
                 }
+                if inside { dev_tag(ui, dev, y - 10., "reactions · reactions", t); }
                 let r = ui.max_rect();
                 dev_tag_in(ui, dev, y, "stamp · time/status", t, (r.left(), r.right()), true);
             });
@@ -1762,7 +1767,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
     if !over && !inside {
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);
         if acts.developer && !shown.is_empty() {
-            dev_tag_in(ui, true, bubble.bottom() - 10., "reactions · reactions", t, (bubble.left(), bubble.right()), false);
+            dev_tag_in(ui, true, bubble.bottom(), "reactions · reactions", t, (bubble.left(), bubble.right()), false);
         }
     }
     (opened, save, thread)
