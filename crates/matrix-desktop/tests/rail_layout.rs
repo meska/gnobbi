@@ -48,6 +48,37 @@ fn current(layout: &RailLayout) -> Vec<String> {
 }
 
 #[test]
+fn legacy_partial_move_preserves_absent_space_after_restart() {
+    let mut l = load_raw("legacy-partial", br#"{"1":{"order":["c","b","a"],"hidden":["b"],"unread":false},"2":{"order":["y","x"],"hidden":[],"unread":false}}"#);
+    let before = shown(&l.get(1));
+    let mut visible = l.unified();
+    for k in [key(1, "b"), key(1, "a"), key(2, "y"), key(2, "x")] {
+        if !visible.contains(&k) { visible.push(k); }
+    }
+    assert!(l.move_unified(&visible, &key(2, "x"), 0));
+    let d = dirs("legacy-partial-restart");
+    l.save(&d).unwrap();
+    let restored = RailLayouts::load(&d);
+    assert_eq!(shown(&restored.get(1)), before);
+    assert_eq!(restored.unified(), [key(2, "x"), key(1, "c"), key(1, "b"), key(1, "a"), key(2, "y")]);
+}
+
+#[test]
+fn legacy_hide_does_not_change_global_order() {
+    let mut layouts = load_raw("legacy-hide", br#"{"1":{"order":["c","b","a"],"hidden":["b"]},"2":{"order":["y","x"],"hidden":[]}}"#);
+    let before = layouts.unified();
+    assert_eq!(before, [key(1, "c"), key(1, "b"), key(1, "a"), key(2, "y"), key(2, "x")]);
+    let mut b = layouts.get(2);
+    b.toggle_hidden("x");
+    layouts.set(2, b);
+    let d = dirs("legacy-hide-restart");
+    layouts.save(&d).unwrap();
+    let restored = RailLayouts::load(&d);
+    assert_eq!(restored.unified(), before);
+    assert_eq!(shown(&restored.get(1)), names(&[("All", false), ("c", false), ("b", true), ("a", false)]));
+}
+
+#[test]
 fn default_keeps_server_order_and_tutte_first() {
     assert_eq!(
         shown(&RailLayout::default()),

@@ -1247,6 +1247,30 @@ mod tests {
         assert_eq!(keyed(&rows), [("a1", 1), ("b1", 2), ("a2", 1), ("b2", 2), ("a3", 1)]);
     }
 
+    #[test]
+    fn legacy_partial_reorder_restores_both_views_after_reload() {
+        let root = std::env::temp_dir().join(format!("rail-legacy-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: root.join("c"), data: root.join("d"), cache: root.join("k") };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("rail-layout.json"), br#"{"1":{"order":["!c:x","!b:x","!a:x"],"hidden":["!b:x"]},"2":{"order":["!y:x","!x:x"]}}"#).unwrap();
+        let mut layouts = matrix_desktop::RailLayouts::load(&dirs);
+        let current = layouts.unified();
+        assert!(layouts.move_unified(&current, &(2, "!x:x".into()), 0));
+        layouts.save(&dirs).unwrap();
+        let layouts = matrix_desktop::RailLayouts::load(&dirs);
+        let a = sidebar_of(10, &[("a", 0, Some(&[])), ("b", 0, Some(&[])), ("c", 0, Some(&[]))]);
+        let b = sidebar_of(20, &[("x", 0, Some(&[])), ("y", 0, Some(&[]))]);
+        let parked = [(b, layouts.get(2))];
+        let layout = layouts.get(1);
+        let order = layouts.unified();
+        let editor = unified_rows(&a, &parked, &layout, &order, true, true, false);
+        assert_eq!(keyed(&editor), [("x", 2), ("c", 1), ("b", 1), ("a", 1), ("y", 2)]);
+        assert!(editor.iter().find(|row| row.name == "b").unwrap().hidden);
+        let rail = unified_rows(&a, &parked, &layout, &order, true, false, true);
+        assert_eq!(keyed(&rail), [("x", 2), ("c", 1), ("a", 1), ("y", 2)]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// The same space (same room id) on A and B is two independent rows in «Organizza spazi» (hiding B's leaves A's), and one in the
     /// rail: the first one that is not hidden, in the user's order.
     #[test]

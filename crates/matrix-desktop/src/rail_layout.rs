@@ -132,7 +132,7 @@ impl RailLayouts {
             })
             .filter(|list| list.iter().collect::<HashSet<_>>().len() == list.len())
             .unwrap_or_default();
-        Self(
+        let mut layouts = Self(
             map.iter()
                 .filter_map(|(key, value)| {
                     let layout = RailLayout {
@@ -147,7 +147,13 @@ impl RailLayouts {
                 })
                 .collect(),
             unified,
-        )
+        );
+        if !map.contains_key("unified") {
+            layouts.1 = layouts.0.iter().flat_map(|(account, layout)| {
+                layout.order.iter().map(|id| (*account, id.clone()))
+            }).collect();
+        }
+        layouts
     }
 
     pub fn get(&self, account: u64) -> RailLayout {
