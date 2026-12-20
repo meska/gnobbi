@@ -6199,6 +6199,57 @@ mod restore_tests {
     }
 
     #[test]
+    fn review_json_widget() {
+        for cut in [false, true] {
+            for ready in [false, true] {
+                json_widget_copy_case(cut, ready);
+            }
+        }
+    }
+
+    fn json_widget_copy_case(cut: bool, ready: bool) {
+        let ctx = crate::icons::test_context();
+        let source = dir("widget-selection");
+        let mut app = crate::App::new(None, source.join("root"), None, None, false);
+        app.session = Some(session(&source));
+        let id = egui::Id::new("draft");
+        let mut draft = String::from("B");
+        let mut copies = vec![];
+        let s = app.session.as_mut().unwrap();
+        s.request_json(scope(A), matrix_domain::EventId::new("$a"));
+        let request = s.json_request;
+        for frame in 0..3 {
+            let mut raw = egui::RawInput::default();
+            if frame == 1 { raw.events.push(if cut { egui::Event::Cut } else { egui::Event::Copy }); }
+            if frame == 1 && ready {
+                app.session.as_mut().unwrap().handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$a"), request, json: Some("A".into()) });
+            }
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            let s = app.session.as_mut().unwrap();
+            if frame == 2 && !ready { s.handle_result(super::OperationResult::EventJson {target: matrix_domain::EventId::new("$a"), request, json:Some("A".into())}); }
+            let mut out = ctx.run_ui(raw, |ui| {
+                s.poll(ui.ctx(),false,false);
+                let mut o = egui::TextEdit::multiline(&mut draft).id(id).show(ui);
+                if frame == 0 {
+                    o.response.request_focus();
+                    o.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0),egui::text::CCursor::new(1))));
+                    o.state.store(ui.ctx(),id);
+                }
+            });
+            out.textures_delta.clear();
+            for c in out.platform_output.commands {if let egui::OutputCommand::CopyText(t)=c { copies.push(t); }}
+        }
+        assert_eq!(copies,["B"], "cut={cut}, ready={ready}");
+        assert_eq!(draft, if cut { "" } else { "B" });
+        let s = app.session.as_mut().unwrap();
+        s.request_json(scope(A), matrix_domain::EventId::new("$fresh"));
+        s.handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$fresh"), request: s.json_request, json: Some("fresh".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "fresh")));
+    }
+
+    #[test]
     fn review_json_then_copy_text() {
         let ctx = crate::icons::test_context();
         let mut s = session(&dir("probe-text"));

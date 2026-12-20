@@ -912,6 +912,9 @@ impl eframe::App for App {
             }
             autofill::tick();
         }
+        if raw.events.iter().any(|event| matches!(event, egui::Event::Copy | egui::Event::Cut)) {
+            touch_menu::note_copy();
+        }
         // A keyboard left open across a rotation stays in the old orientation: close it (and forget its height).
         if self.insets.apply(raw, ctx.pixels_per_point()) && mobile::touch() {
             ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });
