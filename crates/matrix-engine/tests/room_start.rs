@@ -205,9 +205,9 @@ fn a_starts_a_dm_and_creates_rooms_and_b_sees_them() {
         let old = old.expect("A still has the old DM");
         let bob_id = b.user_id().unwrap().to_owned();
         let start = Instant::now();
-        while matches!(
+        while !matches!(
             old.get_member_no_sync(&bob_id).await,
-            Ok(Some(m)) if matches!(m.membership(), matrix_engine::sdk::ruma::events::room::member::MembershipState::Invite)
+            Ok(Some(m)) if matches!(m.membership(), matrix_engine::sdk::ruma::events::room::member::MembershipState::Leave)
         ) {
             assert!(start.elapsed() < Duration::from_secs(40), "timeout: A sees B leave");
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -221,6 +221,41 @@ fn a_starts_a_dm_and_creates_rooms_and_b_sees_them() {
                 .any(|r| r.room_id().as_str() == again.room_id.as_str())
         })
         .await;
+        // A retained cache and a reopened cache must both observe the same new event.
+        let cache = a.event_cache().unwrap();
+        let (retained, _keep_retained) = cache.room(&public_id).await.unwrap();
+        cache.forget_room(&public_id).await.unwrap();
+        let (reopened, _keep_reopened) = cache.room(&public_id).await.unwrap();
+        let (_, mut retained_updates) = retained.subscribe().await.unwrap();
+        let (_, mut reopened_updates) = reopened.subscribe().await.unwrap();
+        let event_id = own_public
+            .send(
+                matrix_engine::sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(
+                    "cache reopened",
+                ),
+            )
+            .await
+            .unwrap()
+            .response
+            .event_id;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if format!("{:?}", reopened_updates.recv().await.unwrap()).contains(event_id.as_str()) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("reopened cache subscriber missed the event");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if format!("{:?}", retained_updates.recv().await.unwrap()).contains(event_id.as_str()) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("retained cache subscriber missed the event");
         // Two direct rooms with B now (abandoned + pending): a further ask must reuse the pending one, whatever order the SDK lists them.
         until("A lists both DMs with B", || a.get_dm_rooms(b.user_id().unwrap()).count() == 2).await;
         assert_eq!(start_dm(&a, account, &bob).await.unwrap(), again);
