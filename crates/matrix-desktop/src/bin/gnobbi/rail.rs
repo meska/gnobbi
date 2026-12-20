@@ -223,9 +223,10 @@ pub struct Other<'a> {
 /// account that shows it; «Organizza spazi» keeps one row per account.
 pub fn rows_for(shown: (&Sidebar, &RailLayout, u64), others: &[Other], merged: bool, order: &[(u64, String)], open: &HashSet<String>, all: bool, dedup: bool, moving: Option<&Move>) -> Vec<Row> {
     let others = if merged { others } else { &[] };
-    let accounts = std::iter::once((shown.0, shown.1, shown.2)).chain(others.iter().map(|o| (o.sidebar, &o.layout, o.key.unwrap_or(u64::MAX))));
+    let accounts = std::iter::once((shown.0, shown.1, Some(shown.2))).chain(others.iter().map(|o| (o.sidebar, &o.layout, o.key)));
     let mut blocks: Vec<Vec<Row>> = Vec::new();
     for (account, (s, layout, key)) in accounts.enumerate() {
+        let Some(key) = key else { continue };
         for row in tree(s, layout, open, all, moving.filter(|_| account == 0)) {
             let row = Row { account, key, ..row };
             match blocks.last_mut().filter(|_| row.depth > 0) {
@@ -235,8 +236,7 @@ pub fn rows_for(shown: (&Sidebar, &RailLayout, u64), others: &[Other], merged: b
         }
     }
     if merged {
-        // shortcut: spaces not in the saved order keep the order of the accounts (shown first); the first move saves them.
-        blocks.sort_by_key(|b| order.iter().position(|(k, id)| *k == b[0].key && id == b[0].scope.room_id.as_str()).unwrap_or(order.len()));
+        blocks.sort_by_key(|b| (order.iter().position(|(k, id)| *k == b[0].key && id == b[0].scope.room_id.as_str()).unwrap_or(order.len()), b[0].key));
     }
     let mut seen = HashSet::new();
     blocks.into_iter().flatten().filter(|r| !dedup || seen.insert(r.scope.room_id.clone())).collect()
@@ -703,7 +703,7 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
                     let (prev, next) = (rows[..i].iter().rposition(|r| r.depth <= rows[i].depth), subtree(&rows, i).end);
                     (prev.filter(|&j| rows[j].depth == rows[i].depth), (next < rows.len() && rows[next].depth == rows[i].depth).then_some(next))
                 };
-                                for (i, row) in rows.iter().enumerate() {
+                for (i, row) in rows.iter().enumerate() {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
                     // LTR maths; `flip` puts each piece on its side of the row.
                     let flip = |p: egui::Pos2| crate::dir::flip_pos(r, p);
@@ -1156,6 +1156,37 @@ mod tests {
         rows.iter().map(|r| (r.name.as_str(), r.key)).collect()
     }
 
+    #[test]
+    fn unsaved_spaces_keep_their_order_when_the_shown_account_changes() {
+        let a = sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);
+        let b = sidebar_of(2, &[("b1", 0, Some(&[])), ("b2", 0, Some(&[]))]);
+        let layout = RailLayout::default();
+        let avatars = Default::default();
+        let ap = [(sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]), layout.clone())];
+        let bp = [(sidebar_of(2, &[("b1", 0, Some(&[])), ("b2", 0, Some(&[]))]), layout.clone())];
+        let mut a_other = others(&ap, &avatars);
+        a_other[0].key = Some(1);
+        let b_other = others(&bp, &avatars);
+        for order in [vec![], unified_order(&[(1, "a1"), (2, "b1")])] {
+            for dedup in [false, true] {
+                let first = rows_for((&a, &layout, 1), &b_other, true, &order, &HashSet::new(), true, dedup, None);
+                let second = rows_for((&b, &layout, 2), &a_other, true, &order, &HashSet::new(), true, dedup, None);
+                assert_eq!(keyed(&first), keyed(&second));
+            }
+        }
+    }
+
+    #[test]
+    fn accounts_without_catalog_ids_do_not_contribute_editable_rows() {
+        let shown = sidebar_of(1, &[("a", 0, Some(&[]))]);
+        let parked = [(sidebar_of(2, &[("shared", 0, Some(&[]))]), RailLayout::default()), (sidebar_of(3, &[("shared", 0, Some(&[]))]), RailLayout::default())];
+        let avatars = Default::default();
+        let mut list = others(&parked, &avatars);
+        list.iter_mut().for_each(|o| o.key = None);
+        let rows = rows_for((&shown, &RailLayout::default(), 1), &list, true, &[], &HashSet::new(), true, false, None);
+        assert_eq!(keyed(&rows), [("a", 1)]);
+    }
+
     /// «Lista unica» + «Mostra le stanze di tutti gli account»: «Organizza spazi» (no dedup) lists the spaces of both accounts, each row
     /// with the catalog key of its account; with a switch off only the shown account's spaces are left. Two accounts, B parked.
     #[test]
@@ -1166,9 +1197,19 @@ mod tests {
         let rows = unified_rows(&shown, &parked, &layout, &[], true, true, false);
         assert_eq!(keyed(&rows), [("a1", 1), ("a2", 1), ("b1", 2)]);
         assert_eq!(rows.iter().map(|r| r.account).collect::<Vec<_>>(), [0, 0, 1]);
-        for merged in [false] {
-            assert_eq!(keyed(&unified_rows(&shown, &parked, &layout, &[], merged, true, false)), [("a1", 1), ("a2", 1)]);
+        for touch in [false, true] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            for list in [false, true] {
+                for all in [false, true] {
+                    assert_eq!(matrix_desktop::rail_unified(list, all, 1), list && all);
+                    assert!(!matrix_desktop::rail_unified(list, all, 0));
+                    if !(list && all) {
+                        assert_eq!(keyed(&unified_rows(&shown, &parked, &layout, &[], false, true, false)), [("a1", 1), ("a2", 1)]);
+                    }
+                }
+            }
         }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     /// A parked or disconnected account has no store, so no `Other`: its spaces are not listed, nothing fails, and its key in the saved
@@ -1238,15 +1279,15 @@ mod tests {
         list.reverse();
         let layout = RailLayout::default();
         let rows = rows_for((&shown, &layout, 1), &list, true, &[], &HashSet::new(), false, true, None);
-        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["work", "c1", "b1"]);
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["work", "b1", "c1"]);
         let mut state = State::default();
         for touch in [true, false] {
             crate::mobile::FORCE_TOUCH.set(touch);
-            choose(&mut state, &mut shown, &rows[2], &list);
+            choose(&mut state, &mut shown, &rows[1], &list);
             assert_eq!(state.foreign, Some((0, RoomScope { account_id: AccountId::new(2), room_id: RoomId::new("!b1:x") })), "touch={touch}");
             assert!(shown.active_space().is_none(), "the shown account keeps its view until the shell brings the other forward");
             state.foreign = None;
-            choose(&mut state, &mut shown, &rows[1], &list);
+            choose(&mut state, &mut shown, &rows[2], &list);
             assert_eq!(state.foreign.take().map(|(i, s)| (i, s.room_id)), Some((1, RoomId::new("!c1:x"))));
         }
         choose(&mut state, &mut shown, &rows[0], &list);

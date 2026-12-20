@@ -160,6 +160,11 @@ impl RailLayouts {
 
     pub fn set(&mut self, account: u64, layout: RailLayout) {
         // Keeps the projection of the unified order on this account equal to its `order`.
+        for id in &layout.order {
+            if !self.1.iter().any(|k| k.0 == account && &k.1 == id) {
+                self.1.push((account, id.clone()));
+            }
+        }
         let rank = |id: &String| layout.order.iter().position(|o| o == id).unwrap_or(layout.order.len());
         let mut mine: Vec<String> = self.1.iter().filter(|k| k.0 == account).map(|k| k.1.clone()).collect();
         mine.sort_by_key(rank); // stable

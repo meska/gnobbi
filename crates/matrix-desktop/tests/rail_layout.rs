@@ -215,6 +215,27 @@ fn mixed() -> Vec<(u64, String)> {
 }
 
 #[test]
+fn single_account_move_of_a_new_space_is_preserved_in_unified_view() {
+    let d = dirs("unified-new-single");
+    let mut layouts = RailLayouts::default();
+    let initial = vec![key(1, "a1"), key(1, "a2"), key(2, "b1")];
+    assert!(layouts.move_unified(&initial, &key(2, "b1"), 0));
+    let mut a = layouts.get(1);
+    let current = vec!["a1".into(), "a2".into(), "a3".into()];
+    assert!(a.move_to(&current, "a3", 0));
+    layouts.set(1, a);
+    let saved = layouts.unified();
+    let projection: Vec<_> = saved.iter().filter(|k| k.0 == 1).map(|k| k.1.as_str()).collect();
+    assert_eq!(projection, ["a3", "a1", "a2"]);
+    layouts.save(&d).unwrap();
+    let before = file(&d)["1"].clone();
+    let now = layouts.unified();
+    assert!(layouts.move_unified(&now, &key(2, "b1"), now.len() - 1));
+    layouts.save(&d).unwrap();
+    assert_eq!(file(&d)["1"], before);
+}
+
+#[test]
 fn the_unified_order_survives_a_restart_and_a_bad_value_resets_only_itself() {
     let d = dirs("unified-restart");
     let mut layouts = RailLayouts::default();
