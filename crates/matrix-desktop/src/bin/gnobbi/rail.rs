@@ -242,6 +242,17 @@ pub fn rows_for(shown: (&Sidebar, &RailLayout, u64), others: &[Other], merged: b
     blocks.into_iter().flatten().filter(|r| !dedup || seen.insert(r.scope.room_id.clone())).collect()
 }
 
+/// Capture arrivals before either view reads the shared order.
+pub fn observe(state: &mut State, sidebar: &Sidebar, account: u64, others: &[Other], dirs: Option<&AppDirs>) {
+    if account == 0 || others.is_empty() { return; }
+    let layout = state.layouts.get(account);
+    let rows = rows_for((sidebar, &layout, account), others, true, &state.layouts.unified(), &HashSet::new(), true, false, None);
+    let keys = rows.into_iter().filter(|row| row.depth == 0).map(|row| (row.key, row.scope.room_id.as_str().to_owned()));
+    if state.layouts.observe_unified(keys) && let Some(dirs) = dirs {
+        let _ = state.layouts.save(dirs);
+    }
+}
+
 /// The row and every row under it.
 fn subtree(rows: &[Row], at: usize) -> std::ops::Range<usize> {
     at..at + 1 + rows[at + 1..].iter().take_while(|r| r.depth > rows[at].depth).count()
@@ -1156,6 +1167,37 @@ mod tests {
         rows.iter().map(|r| (r.name.as_str(), r.key)).collect()
     }
 
+    #[test]
+    fn arrivals_keep_their_first_observed_order_after_switch_and_restart() {
+        let root = std::env::temp_dir().join(format!("rail-arrivals-{}", std::process::id()));
+        let dirs = AppDirs { config: root.join("c"), data: root.join("d"), cache: root.join("k") };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("rail-layout.json"), br#"{"unified":[[1,"!a1:x"],[2,"!b1:x"]]}"#).unwrap();
+        let mut state = State { layouts: RailLayouts::load(&dirs), ..Default::default() };
+        let avatars = Default::default();
+        let b = [(sidebar_of(2, &[("b1", 0, Some(&[])), ("b2", 0, Some(&[]))]), RailLayout::default())];
+        let a1 = sidebar_of(1, &[("a1", 0, Some(&[]))]);
+        observe(&mut state, &a1, 1, &others(&b, &avatars), Some(&dirs));
+        assert_eq!(state.layouts.unified(), unified_order(&[(1, "a1"), (2, "b1"), (2, "b2")]));
+        let a = sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);
+        observe(&mut state, &a, 1, &others(&b, &avatars), Some(&dirs));
+        let want = [("a1", 1), ("b1", 2), ("b2", 2), ("a2", 1)];
+        for layouts in [state.layouts.clone(), RailLayouts::load(&dirs)] {
+            let order = layouts.unified();
+            for dedup in [false, true] {
+                assert_eq!(keyed(&unified_rows(&a, &b, &layouts.get(1), &order, true, true, dedup)), want);
+                let a_parked = [(sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]), layouts.get(1))];
+                let mut other = others(&a_parked, &avatars);
+                other[0].key = Some(1);
+                let rows = rows_for((&b[0].0, &layouts.get(2), 2), &other, true, &order, &HashSet::new(), true, dedup, None);
+                assert_eq!(keyed(&rows), want);
+            }
+        }
+        std::fs::remove_file(dirs.config.join("rail-layout.json")).unwrap();
+        observe(&mut state, &a, 1, &others(&b, &avatars), Some(&dirs));
+        assert!(!dirs.config.join("rail-layout.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn unsaved_spaces_keep_their_order_when_the_shown_account_changes() {
         let a = sidebar_of(1, &[("a1", 0, Some(&[])), ("a2", 0, Some(&[]))]);

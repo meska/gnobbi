@@ -96,6 +96,18 @@ impl RailLayouts {
         self.1.clone()
     }
 
+    /// Records newly observed spaces without changing the order of existing keys.
+    pub fn observe_unified(&mut self, current: impl IntoIterator<Item = (u64, String)>) -> bool {
+        let mut changed = false;
+        for key in current {
+            if !self.1.contains(&key) {
+                self.1.push(key);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Moves `key` to position `to` among `current` (the saved list plus the spaces not in it yet, accounts not running included,
     /// so their keys keep their place) and rewrites the `order` of every account in it. False, nothing changes, when the move is none.
     pub fn move_unified(&mut self, current: &[(u64, String)], key: &(u64, String), to: usize) -> bool {

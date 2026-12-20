@@ -1988,6 +1988,7 @@ impl App {
             // «Lista unica»: the rail and «Organizza spazi» hold the spaces of every account, also while a space is open (the list then narrows, they do not).
             let every = matrix_desktop::rail_unified(self.prefs.unified_list, self.prefs.unified_all, self.parked.len());
             let spaces = if every { rail_others(self.dirs.as_ref(), &self.parked, &self.rail.layouts) } else { Vec::new() };
+            if every { rail::observe(&mut self.rail, &session.sidebar, account, &spaces, self.dirs.as_ref()); }
             rail::edit_window(ui.ctx(), session, &mut self.new_form, &mut self.rail, account, &spaces, self.dirs.as_ref(), t);
             let mut under = (both || list_dx != 0.).then(|| mobile::nav_layer(ui, list_dx));
             let ui: &mut egui::Ui = match &mut under { Some(layer) => layer, None => &mut *ui };
