@@ -309,6 +309,16 @@ mod album_mark_tests {
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) mod tests {
     #[test]
+    fn decoding_rejects_output_exceeding_allocation_budget() {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        assert!(super::decode_with_limit(&jpeg, None, 4096).is_none());
+        assert!(super::decode_with_limit(&jpeg, None, 65536).is_some());
+    }
+
+    #[test]
     fn image_size_reads_png_header() {
         let mut png = Vec::new();
         image::DynamicImage::new_rgb8(5, 3)
@@ -590,15 +600,21 @@ fn png_thumbnail(picture: image::DynamicImage) -> Option<matrix_sdk::attachment:
 
 #[cfg(feature = "sdk")]
 fn decode_limited(data: &[u8], format: Option<image::ImageFormat>) -> Option<image::DynamicImage> {
+    decode_with_limit(data, format, 128 << 20)
+}
+
+#[cfg(feature = "sdk")]
+fn decode_with_limit(data: &[u8], format: Option<image::ImageFormat>, max_alloc: u64) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
     match format {
         Some(format) => reader.set_format(format),
         None => reader = reader.with_guessed_format().ok()?,
     }
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(128 << 20);
-    reader.limits(limits);
+    limits.max_alloc = Some(max_alloc);
+    reader.limits(limits.clone());
     let mut decoder = reader.into_decoder().ok()?;
+    limits.reserve(image::ImageDecoder::total_bytes(&decoder)).ok()?;
     let orientation = image::ImageDecoder::orientation(&mut decoder).unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
