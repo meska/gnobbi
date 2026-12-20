@@ -5,6 +5,50 @@ use super::*;
 use crate::touch_menu::{apply, Action};
 use matrix_domain::{AccountId, RoomId, RoomScope, ScopedTimelineId};
 
+#[test]
+fn phone_jump_remains_visible_above_composer_at_each_zoom() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    for zoom in [1., 1.2, 1.25, 1.5] {
+        let ctx = crate::icons::test_context();
+        let mut app = app();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
+        app.session.as_mut().unwrap().messages = Some(matrix_desktop::DemoHistory::new(scope, 50));
+        app.session.as_mut().unwrap().draft = "1\n2\n3\n4\n5\n6".into();
+        app.list_open = false;
+        let t = app.tokens.clone();
+        let mut tray = crate::composer_state::Tray::default();
+        tray.toggle(0., 0.);
+        ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), tray));
+        for frame in 0..40 {
+            if frame == 12 || frame == 28 {
+                let session = app.session.as_mut().unwrap();
+                let matrix_domain::TimelineId::Server(event) = session.messages.as_ref().unwrap().events()[20].id.id.clone() else { panic!() };
+                session.search_jump = Some((event, false));
+            }
+            if frame == 24 {
+                ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), crate::composer_state::Tray::default()));
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.) / zoom)),
+                safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59. / zoom, bottom: 34. / zoom, ..Default::default() })),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ui = &mut crate::mobile::safe_ui(ui, egui::Color32::BLACK);
+                egui::Panel::top("header").exact_size(64.).show(ui, |_| {});
+                app.composer_bar(ui, &t, false);
+                app.timeline_panel(ui, &t, false);
+            });
+            out.textures_delta.clear();
+            if frame == 23 || frame == 39 {
+                let visible = &app.session.as_ref().unwrap().heights.visible;
+                assert!(visible.iter().any(|(i, _)| *i == 20), "zoom {zoom}, frame {frame}: destination obscured, visible {visible:?}");
+            }
+        }
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
 const CHAT: &str = "composer-text";
 const THREAD_FIELD: &str = "composer-text-thread";
 

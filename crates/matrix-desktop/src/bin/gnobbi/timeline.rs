@@ -1994,7 +1994,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     area = area.animated(!row_mode);
     if let Some(at) = pinned {
         // Same origin as the rows' real offsets, recomputed from the heights known this frame: the jump lands on guessed heights and the target would drift out of view as the rows above are measured.
-        area = area.vertical_scroll_offset((top_of(&heights.rows, at) + heights.rows[at] / 2. - ui.available_height() / 2.).max(0.));
+        area = area.vertical_scroll_offset((top_of(&heights.rows, at) + heights.rows[at] / 2. - (ui.available_height() - obscured).max(0.) / 2.).max(0.));
     }
     // `at_bottom` has 200 px of slack but egui only follows the end from the exact end: re-glue by hand when new rows arrive.
     // A message menu is open: the list holds still (no fling left over from the finger, no following the end) until it closes.
@@ -2123,7 +2123,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             let measured = ui.cursor().top() - top;
             if jump == Some(i) {
                 let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().top()));
-                ui.scroll_to_rect(rect, Some(Align::Center));
+                ui.scroll_to_rect(rect.translate(Vec2::new(0., obscured.min(view.height()) / 2.)), Some(Align::Center));
             }
             measured
         };
