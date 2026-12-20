@@ -58,6 +58,8 @@ pub struct LiveMedia {
     fetch_command: Option<MediaCommand>,
     /// Events whose original is in memory (until the engine drops it for room: then Open and Save fetch it again).
     fetched: HashSet<EventId>,
+    /// Completed originals whose inline preview may need replacing.
+    refresh: HashSet<EventId>,
     /// Videos with no server thumbnail: their first frame is asked again once the file is in memory.
     awaiting_file: HashSet<EventId>,
     /// Fetches that failed or were cancelled by the user: never started again by themselves.
@@ -79,6 +81,7 @@ impl LiveMedia {
         self.gone.clear();
         self.retry.clear();
         self.videos.clear();
+        self.refresh.clear();
         self.cancel_original();
         self.cancel_save();
         self.cancel_audio();
@@ -116,6 +119,12 @@ impl LiveMedia {
     }
     pub fn fetched(&self, event: &EventId) -> bool {
         self.fetched.contains(event)
+    }
+    pub fn needs_refresh(&self, event: &EventId) -> bool {
+        self.refresh.contains(event)
+    }
+    pub fn refreshed(&mut self, event: &EventId) {
+        self.refresh.remove(event);
     }
     /// A fetch that failed or was cancelled, and that only the user's button starts again.
     pub fn fetch_stopped(&self, event: &EventId) -> bool {
@@ -435,7 +444,9 @@ impl LiveMedia {
                 if self.transfer.as_ref().map(|t| &t.0) == Some(&event) { self.transfer = None; }
                 match result {
                     Ok(()) => {
-                        if self.awaiting_file.remove(&event) { self.settled.remove(&event); }
+                        self.awaiting_file.remove(&event);
+                        self.settled.remove(&event);
+                        self.refresh.insert(event.clone());
                         self.fetched.insert(event);
                     }
                     Err(e) => {
@@ -499,6 +510,9 @@ impl LiveMedia {
         }
         if self.videos.contains(&event) && matches!(result, Err(MediaError::UnsupportedType)) {
             self.awaiting_file.insert(event.clone());
+        }
+        if matches!(&result, Ok(download) if download.variant == matrix_engine::media::MediaVariant::Original) {
+            self.fetched.insert(event.clone());
         }
         self.settled.insert(event);
         match result {
@@ -820,6 +834,28 @@ mod tests {
         assert!(media.fetched(&EventId::new("$a")) && !media.fetching(&EventId::new("$a")));
         assert!(started(&mut media, "$a", true).is_none(), "already in memory");
         assert!(started(&mut media, "$b", false).is_some(), "the lane is free again");
+    }
+
+    #[test]
+    fn inline_original_is_not_queued_for_download_again() {
+        let mut media = LiveMedia::default();
+        let event = EventId::new("$original");
+        media.request(fetch_scope(), event.clone());
+        let Some(MediaCommand::Download { tag, .. }) = media.command.take() else { panic!("expected inline download") };
+        let preview = Preview { width: 1, height: 1, rgba: vec![0; 4], anim: None };
+        let downloaded = matrix_engine::media::DownloadedPng { variant: matrix_engine::media::MediaVariant::Original, bytes: vec![1], preview };
+        assert!(media.apply(MediaEvent::Downloaded { tag, event: event.clone(), result: Ok(downloaded) }));
+        assert!(!media.request_fetch(fetch_scope(), event, 1024, false));
+    }
+
+    #[test]
+    fn finished_prefetch_allows_an_already_shown_preview_to_be_read_again() {
+        let mut media = LiveMedia::default();
+        let event = EventId::new("$photo");
+        media.settled.insert(event.clone());
+        let (tag, _) = started(&mut media, "$photo", false).unwrap();
+        assert!(media.apply(MediaEvent::Prefetched { tag, event: event.clone(), result: Ok(()) }));
+        assert!(media.next_inline(fetch_scope(), [event]));
     }
 
     #[test]

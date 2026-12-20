@@ -1351,8 +1351,9 @@ impl Session {
                     changed = true;
                 }
             }
-            wanted.retain(|id| !self.pictures.contains_key(id));
+            wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
             for (id, kind) in files {
+                if kind == matrix_desktop::auto_download::Kind::Photo && (!self.pictures.contains_key(&id) || (self.media.loading() && self.media.event() == Some(&id))) { continue; }
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
             }
             // The grid's pictures on screen come first.
@@ -1366,7 +1367,12 @@ impl Session {
                 wanted.insert(0, id);
             }
             self.media.mark_videos(videos);
-            self.media.next_inline(scope.clone(), wanted);
+            if !self.media.loading() {
+                for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
+            }
+            if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
+                self.media.refreshed(&id);
+            }
         }
         // The windows' rows: the same picks, thumbnails only, each asked with its own window's scope.
         let (policy, net) = self.auto;
@@ -1374,7 +1380,10 @@ impl Session {
             let Some(messages) = &w.messages else { continue };
             let on_screen = w.heights.on_screen.iter().collect();
             let media = &self.media;
-            let MediaPick { videos, mut wanted, .. } = pick_media(messages.events().iter().rev(), &on_screen, policy, net, |id| media.fetched(id));
+            let MediaPick { videos, mut wanted, files } = pick_media(messages.events().iter().rev(), &on_screen, policy, net, |id| media.fetched(id));
+            for (id, kind) in files {
+                if kind == matrix_desktop::auto_download::Kind::Photo && self.pictures.contains_key(&id) && !(self.media.loading() && self.media.event() == Some(&id)) && self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
+            }
             for e in messages.events() {
                 if let (Some(key), TimelineId::Server(id)) = (e.media.as_ref().and_then(|m| m.thumb.as_deref()), &e.id.id)
                     && !self.pictures.contains_key(id)
@@ -1384,12 +1393,17 @@ impl Session {
                     changed = true;
                 }
             }
-            wanted.retain(|id| !self.pictures.contains_key(id));
+            wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
             if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
                 wanted.insert(0, id);
             }
             self.media.mark_videos(videos);
-            self.media.next_inline(scope.clone(), wanted);
+            if !self.media.loading() {
+                for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
+            }
+            if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
+                self.media.refreshed(&id);
+            }
         }
         if !self.uploads.is_empty() {
             if let Some(control) = self.send_control.lock().unwrap().as_ref() {
@@ -4479,7 +4493,11 @@ fn pick_media<'a>(
                 if fetch { out.files.push((id.clone(), Kind::File)); }
                 continue;
             }
-            MediaKind::Image => {}
+            MediaKind::Image => {
+                if fetch && e.attachment_size.is_none_or(|size| size <= matrix_desktop::auto_download::cap(Kind::Photo)) {
+                    out.files.push((id.clone(), Kind::Photo));
+                }
+            }
             _ => continue,
         }
         if media.kind == MediaKind::Video || sticker || (shown && (fetch || fetched(id))) {
@@ -4501,13 +4519,25 @@ mod media_pick_tests {
     }
 
     #[test]
+    fn allowed_photo_original_is_prefetched_but_never_and_offscreen_are_not() {
+        let photo = crate::timeline::test_media("$photo", MediaKind::Image, "Image", Some(1 << 20));
+        let rows = [photo];
+        let allowed = AutoDownload::default();
+        assert_eq!(pick(&rows, &["$photo"], allowed, &[]).files, [(EventId::new("$photo"), Kind::Photo)]);
+        assert!(pick(&rows, &[], allowed, &[]).files.is_empty());
+        let mut never = allowed;
+        never.set(Kind::Photo, Network::Wifi, Limit::Never);
+        assert!(pick(&rows, &["$photo"], never, &[]).files.is_empty());
+    }
+
+    #[test]
     fn media_is_fetched_for_rows_on_screen_only_and_as_far_as_the_settings_go() {
         use MediaKind::{File, Image, Video};
         let id = |s: &str| EventId::new(s);
         let rows = [crate::timeline::test_media("$file", File, "File", Some(1 << 20)), crate::timeline::test_media("$photo", Image, "Image", Some(1 << 20))];
         assert_eq!(pick(&rows, &[], AutoDownload::default(), &[]), MediaPick::default(), "off screen: no fetch, no thumbnail");
         let on = pick(&rows, &["$file", "$photo"], AutoDownload::default(), &[]);
-        assert_eq!(on.files, [(id("$file"), Kind::File)], "a file under the limit on screen");
+        assert_eq!(on.files, [(id("$file"), Kind::File), (id("$photo"), Kind::Photo)], "originals under the limit on screen");
         assert_eq!(on.wanted, [id("$photo")]);
         let big = [crate::timeline::test_media("$file", File, "File", Some(100 << 20))];
         assert!(pick(&big, &["$file"], AutoDownload::default(), &[]).files.is_empty(), "over the limit: the button's");
@@ -5222,12 +5252,60 @@ mod leave_tests {
         crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))
     }
 
+    #[test]
+    fn photo_waits_for_inline_result_before_prefetching() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.media_route = None;
+        let id = EventId::new("$inline-first:t.invalid");
+        s.draft_scope = Some(bots());
+        s.messages = Some(DemoHistory::seeded(bots(), image_row(id.as_str())));
+        s.heights.on_screen = vec![id.clone()];
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&id));
+        assert!(!s.media.fetching(&id), "do not race the inline fallback with a second original download");
+    }
+
+    #[test]
+    fn prefetched_photo_reloads_an_already_drawn_thumbnail() {
+        use matrix_engine::media::{MediaCommand, MediaEvent};
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let id = EventId::new("$photo:t.invalid");
+        s.draft_scope = Some(bots());
+        s.messages = Some(DemoHistory::seeded(bots(), image_row(id.as_str())));
+        s.heights.on_screen = vec![id.clone()];
+        s.pictures.insert(id.clone(), ctx.load_texture("old", egui::ColorImage::example(), Default::default()));
+        assert!(s.media.request_fetch(bots(), id.clone(), 1024, false));
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+        s.media.flush(&mut tx);
+        let MediaCommand::Prefetch { tag, .. } = rx.try_recv().unwrap() else { panic!("expected prefetch") };
+        assert!(s.media.apply(MediaEvent::Prefetched { tag, event: id.clone(), result: Ok(()) }));
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&id), "the already painted thumbnail must be upgraded");
+        assert!(s.pictures.contains_key(&id), "keep the old thumbnail until replacement");
+    }
+
     fn window_with_rows(s: &mut Session, room: RoomScope, rows: Vec<matrix_desktop::DemoEvent>) {
         s.open_window(room.clone());
         let (_, w) = s.windows.iter_mut().find(|(sc, _)| **sc == room).unwrap();
         let mut history = DemoHistory::new(room, 0);
         for r in rows { history = DemoHistory::seeded(history.events().first().map_or(r.id.scope.clone(), |e| e.id.scope.clone()), r); }
         w.messages = Some(history);
+    }
+
+    #[test]
+    fn a_visible_window_photo_starts_the_authorized_original_fetch() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.media_route = None;
+        let id = EventId::new("$window-photo:t.invalid");
+        window_with_rows(&mut s, bots(), vec![image_row(id.as_str())]);
+        s.windows.iter_mut().next().unwrap().1.heights.on_screen = vec![id.clone()];
+        s.pictures.insert(id.clone(), ctx.load_texture("old-window", egui::ColorImage::example(), Default::default()));
+        let w = &s.windows.iter().next().unwrap().1;
+        let on_screen = w.heights.on_screen.iter().collect();
+        let picked = pick_media(w.messages.as_ref().unwrap().events().iter(), &on_screen, s.auto.0, s.auto.1, |_| false);
+        assert_eq!(picked.files.len(), 1, "window selection: {picked:?}");
+        s.drive_media(&ctx);
+        assert!(s.media.fetching(&id), "visible photos in windows need the same authorized prefetch");
     }
 
     #[test]

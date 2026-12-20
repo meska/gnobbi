@@ -262,47 +262,9 @@ impl RoomListWorker {
                                     {
                                         continue;
                                     }
-                                    let key = |variant| crate::media::MediaKey {
-                                        variant,
-                                        scope: tag.scope().clone(),
-                                        event_id: event.clone(),
-                                    };
-                                    use crate::media::MediaVariant::{Original, Thumbnail};
-                                    let variants: &[_] = if original {
-                                        &[Original]
-                                    } else {
-                                        &[Thumbnail, Original]
-                                    };
-                                    // What the app fetched by itself (the button, or the thresholds) is decoded from memory, not fetched again.
-                                    let hit = variants
-                                        .iter()
-                                        .copied()
-                                        .find_map(|v| cache.get(&key(v)).map(|b| (v, b.to_vec())))
-                                        .or_else(|| crate::media::auto_get(tag.scope(), &event).map(|b| (Original, b)));
                                     let read = async {
-                                        if let Some((variant, bytes)) = hit {
-                                            let limit = if original {
-                                                (
-                                                    crate::media_sdk::LARGE_VIEW_SIDE,
-                                                    crate::media_sdk::LARGE_VIEW_SIDE,
-                                                )
-                                            } else {
-                                                (320, 240)
-                                            };
-                                            let preview = crate::media_sdk::decode_within(
-                                                bytes.clone(),
-                                                crate::media_sdk::mime_of(&bytes).ok_or(
-                                                    crate::media::MediaError::InvalidImage,
-                                                )?,
-                                                &tag,
-                                                limit,
-                                            )
-                                            .await?;
-                                            Ok(crate::media::DownloadedPng {
-                                                variant,
-                                                bytes,
-                                                preview,
-                                            })
+                                        if let Some(downloaded) = cached_image(&mut cache, &tag, &event, original).await? {
+                                            Ok(downloaded)
                                         } else {
                                             let downloaded = crate::media_sdk::download_png(
                                                 &media_client,
@@ -312,10 +274,7 @@ impl RoomListWorker {
                                                 original,
                                             )
                                             .await?;
-                                            cache.insert(
-                                                key(downloaded.variant),
-                                                downloaded.bytes.clone(),
-                                            );
+                                            cache_download(&mut cache, &tag, &event, original, &downloaded);
                                             Ok(downloaded)
                                         }
                                     };
@@ -2383,6 +2342,171 @@ fn spawn_video_bytes(
             let _ = done.send(crate::media::MediaEvent::VideoBytes { tag, event, result });
         }
     });
+}
+
+fn cache_download(cache: &mut crate::media::MediaCache, tag: &crate::RequestTag, event: &matrix_domain::EventId, original: bool, downloaded: &crate::media::DownloadedPng) {
+    if !original && downloaded.variant == crate::media::MediaVariant::Original {
+        crate::media::auto_put(tag.scope(), event, downloaded.bytes.clone());
+    }
+    cache.insert(crate::media::MediaKey { variant: downloaded.variant, scope: tag.scope().clone(), event_id: event.clone() }, downloaded.bytes.clone());
+}
+
+async fn cached_image(
+    cache: &mut crate::media::MediaCache,
+    tag: &crate::RequestTag,
+    event: &matrix_domain::EventId,
+    original: bool,
+) -> Result<Option<crate::media::DownloadedPng>, crate::media::MediaError> {
+    use crate::media::{MediaKey, MediaVariant::{Original, Thumbnail}, MediaError};
+    let key = |variant| MediaKey { variant, scope: tag.scope().clone(), event_id: event.clone() };
+    if !original {
+        let bytes = crate::media::auto_get(tag.scope(), event)
+            .or_else(|| cache.get(&key(Original)).map(|b| b.to_vec()));
+        if let Some(bytes) = bytes && let Some(mime) = crate::media_sdk::mime_of(&bytes) {
+            match crate::media_sdk::decode_png(bytes.clone(), mime, tag).await {
+                Ok(preview) if preview.anim.is_some() => return Ok(Some(crate::media::DownloadedPng { variant: Original, bytes, preview })),
+                Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
+                _ => {}
+            }
+        }
+    }
+    let variants: &[_] = if original { &[Original] } else { &[Thumbnail, Original] };
+    let hit = variants.iter().copied()
+        .find_map(|v| cache.get(&key(v)).map(|b| (v, b.to_vec())))
+        .or_else(|| crate::media::auto_get(tag.scope(), event).map(|b| (Original, b)));
+    let Some((variant, bytes)) = hit else { return Ok(None) };
+    let limit = if original { (crate::media_sdk::LARGE_VIEW_SIDE, crate::media_sdk::LARGE_VIEW_SIDE) } else { (320, 240) };
+    let preview = crate::media_sdk::decode_within(bytes.clone(), crate::media_sdk::mime_of(&bytes).ok_or(MediaError::InvalidImage)?, tag, limit).await?;
+    Ok(Some(crate::media::DownloadedPng { variant, bytes, preview }))
+}
+
+#[cfg(test)]
+mod cached_image_animation_tests {
+    use super::*;
+    use crate::media::{MediaCache, MediaKey, MediaVariant};
+    use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
+
+    #[test]
+    fn inline_original_larger_than_worker_cache_is_reusable() {
+        let scope = RoomScope { account_id: AccountId::new(987625), room_id: RoomId::new("!large:fixture.invalid") };
+        let mut requests = crate::ViewRequests::new();
+        let tag = requests.start(scope.clone()).unwrap();
+        let event = EventId::new("$large:fixture.invalid");
+        let mut cache = MediaCache::new(8 * 1024 * 1024);
+        let bytes = vec![7; 8 * 1024 * 1024 + 1];
+        let preview = crate::media::Preview { width: 1, height: 1, rgba: vec![0; 4], anim: None, decoded_on: std::thread::current().id() };
+        let download = crate::media::DownloadedPng { variant: MediaVariant::Original, bytes: bytes.clone(), preview };
+        cache_download(&mut cache, &tag, &event, false, &download);
+        assert!(crate::media::auto_get(&scope, &event).as_deref() == Some(bytes.as_slice()));
+        crate::media::auto_clear(scope.account_id);
+    }
+
+    #[tokio::test]
+    async fn encrypted_animation_uses_thumbnail_until_original_is_prefetched() {
+        use std::{io::Read, sync::{Arc, Mutex}};
+        use matrix_sdk::ruma::{api::MatrixVersion, events::room::EncryptedFile, owned_mxc_uri};
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+        use crate::media::MediaVariant::{Original, Thumbnail};
+
+        for (index, original) in [include_bytes!("../tests/fixtures/two-frame.webp").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice()].into_iter().enumerate() {
+            let encrypt = |bytes: &[u8], uri| {
+                let mut input = std::io::Cursor::new(bytes);
+                let mut encryptor = matrix_sdk_crypto::AttachmentEncryptor::new(&mut input);
+                let mut ciphertext = Vec::new();
+                encryptor.read_to_end(&mut ciphertext).unwrap();
+                let info = encryptor.finish();
+                (ciphertext, serde_json::to_value(EncryptedFile::new(uri, info.encryption_info, info.hashes)).unwrap())
+            };
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let (thumb_cipher, thumb_file) = encrypt(&png.into_inner(), owned_mxc_uri!("mxc://fixture.invalid/thumb"));
+            let (original_cipher, original_file) = encrypt(original, owned_mxc_uri!("mxc://fixture.invalid/original"));
+            let event = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
+                "content":{"msgtype":"m.image", "body":"synthetic", "file":original_file, "info":{"mimetype":if index == 0 { "image/webp" } else { "image/png" }, "size":original.len(), "thumbnail_file":thumb_file}}});
+            let sync = serde_json::json!({"pos":"1", "lists":{"all_rooms":{"count":1}}, "extensions":{}, "rooms":{"!image:fixture.invalid":{"initial":true, "joined_count":1, "required_state":[{"type":"m.room.member", "state_key":"@alice:fixture.invalid", "sender":"@alice:fixture.invalid", "event_id":"$member", "origin_server_ts":1, "content":{"membership":"join"}}], "timeline":[]}}});
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+            let recorded = requests.clone();
+            let server = tokio::spawn(async move {
+                'accept: loop {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut headers = Vec::new();
+                    while !headers.ends_with(b"\r\n\r\n") { match stream.read_u8().await { Ok(b) => headers.push(b), Err(_) => continue 'accept } }
+                    let headers = String::from_utf8(headers).unwrap();
+                    if let Some(len) = headers.split("\r\n").find_map(|l| l.split_once(':').and_then(|(k, v)| k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok()).flatten())) {
+                        let _ = stream.read_exact(&mut vec![0u8; len]).await;
+                    }
+                    let path = headers.split_whitespace().nth(1).unwrap().to_owned();
+                    recorded.lock().unwrap().push(path.clone());
+                    let bytes = if path.contains("/sync?") { serde_json::to_vec(&sync).unwrap() }
+                        else if path.contains("/event/") { serde_json::to_vec(&event).unwrap() }
+                        else if path.contains("/download/") && path.contains("/thumb") { thumb_cipher.clone() }
+                        else if path.contains("/download/") && path.contains("/original") { original_cipher.clone() }
+                        else { b"{}".to_vec() };
+                    let header = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
+                    if stream.write_all(header.as_bytes()).await.is_ok() { let _ = stream.write_all(&bytes).await; }
+                }
+            });
+            let client = matrix_sdk::Client::builder().homeserver_url(format!("http://{address}"))
+                .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+                .server_versions([MatrixVersion::V1_0]).build().await.unwrap();
+            let session: matrix_sdk::authentication::matrix::MatrixSession = serde_json::from_value(serde_json::json!({"user_id":"@alice:fixture.invalid", "device_id":"TEST", "access_token":"synthetic"})).unwrap();
+            client.restore_session(session).await.unwrap();
+            RoomSync::sliding_catch_up(&client).await.unwrap();
+            let scope = RoomScope { account_id: AccountId::new(987630 + index as u64), room_id: RoomId::new("!image:fixture.invalid") };
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(scope.clone()).unwrap();
+            let id = EventId::new("$image");
+            let mut cache = MediaCache::new(1024 * 1024);
+            let thumb = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false).await.unwrap();
+            assert_eq!(thumb.variant, Thumbnail);
+            assert!(thumb.preview.anim.is_none());
+            assert!(cache.insert(MediaKey { variant: Thumbnail, scope: scope.clone(), event_id: id.clone() }, thumb.bytes));
+            assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0, "without authorization no original is fetched");
+            assert!(matches!(crate::video_file::prefetch_attachment(&client, scope.account_id, &tag, &id, original.len() - 1, |_, _| {}).await, Err(crate::media::MediaError::TooLarge)));
+            assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0, "declared size over cap must not start a download");
+            crate::video_file::prefetch_attachment(&client, scope.account_id, &tag, &id, crate::media::MAX_MEDIA_BYTES, |_, _| {}).await.unwrap();
+            let got = cached_image(&mut cache, &tag, &id, false).await.unwrap().unwrap();
+            assert_eq!(got.variant, Original);
+            assert_eq!(got.preview.anim.unwrap().rgba.len(), 2);
+            assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 1);
+            server.abort();
+            crate::media::auto_clear(scope.account_id);
+        }
+    }
+
+    #[tokio::test]
+    async fn animated_auto_original_overrides_static_thumbnail() {
+        let scope = RoomScope { account_id: AccountId::new(987621), room_id: RoomId::new("!animation:fixture.invalid") };
+        let mut requests = crate::ViewRequests::new();
+        let tag = requests.start(scope.clone()).unwrap();
+        for (i, original) in [include_bytes!("../tests/fixtures/two-frame.webp").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice()].into_iter().enumerate() {
+            let event = EventId::new(format!("$animated{i}:fixture.invalid"));
+            let mut cache = MediaCache::new(1024 * 1024);
+            let mut thumb = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(2, 2).write_to(&mut thumb, image::ImageFormat::Png).unwrap();
+            assert!(cache.insert(MediaKey { variant: MediaVariant::Thumbnail, scope: scope.clone(), event_id: event.clone() }, thumb.into_inner()));
+            let before = cached_image(&mut cache, &tag, &event, false).await.unwrap().unwrap();
+            assert_eq!(before.variant, MediaVariant::Thumbnail);
+            assert!(before.preview.anim.is_none());
+            assert!(crate::media::auto_put(&scope, &event, original.to_vec()));
+            let result = cached_image(&mut cache, &tag, &event, false).await.unwrap().unwrap();
+            assert_eq!(result.variant, MediaVariant::Original);
+            assert_eq!(result.preview.anim.unwrap().rgba.len(), 2);
+        }
+        let event = EventId::new("$static:fixture.invalid");
+        let mut cache = MediaCache::new(1024 * 1024);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        assert!(cache.insert(MediaKey { variant: MediaVariant::Thumbnail, scope: scope.clone(), event_id: event.clone() }, png.clone()));
+        assert!(crate::media::auto_put(&scope, &event, png));
+        let still = cached_image(&mut cache, &tag, &event, false).await.unwrap().unwrap();
+        assert_eq!(still.variant, MediaVariant::Thumbnail);
+        assert!(still.preview.anim.is_none());
+        crate::media::auto_clear(scope.account_id);
+    }
 }
 
 /// One prefetch in its own task, like a save; its progress and answer go to `done`.
