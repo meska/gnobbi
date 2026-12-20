@@ -439,6 +439,34 @@ fn disposable_event_json_of_plain_and_encrypted_messages() {
         assert!(a["decrypted"]["content"]["file"]["url"].as_str().is_some_and(|u| u.starts_with("mxc://")), "{a}");
         assert_eq!(a["decrypted"]["content"]["file"]["key"]["k"], "<redacted>");
         assert!(!a.to_string().contains(&real_k), "the attachment key is in the output");
+        let file_with = |k: &str| {
+            let mut f = real["content"]["file"].clone();
+            f["key"]["k"] = serde_json::json!(format!("{k:A<43}"));
+            f
+        };
+        let raw_send = async |content: serde_json::Value| room_enc.send_raw("m.room.message", content).await.unwrap().response.event_id.to_string();
+        let voice = raw_send(serde_json::json!({"msgtype": "m.audio", "body": "Voice message.ogg", "file": file_with("VOICEKEYMAIN"), "info": {"size": 3}, "org.matrix.msc1767.file": {"file": file_with("VOICEKEYEXT"), "name": "Voice message.ogg"}, "org.matrix.msc3245.voice": {}})).await;
+        let root = send(&enc, "thread root").await;
+        raw_send(serde_json::json!({"msgtype": "m.file", "body": "r.txt", "file": file_with("THREADKEY"), "m.relates_to": {"rel_type": "m.thread", "event_id": root}})).await;
+        raw_send(serde_json::json!({"msgtype": "m.file", "body": "* b.txt", "file": file_with("EDITKEYOUTER"), "m.new_content": {"msgtype": "m.file", "body": "b.txt", "file": file_with("EDITKEYNEW")}, "m.relates_to": {"rel_type": "m.replace", "event_id": att}})).await;
+        for _ in 0..3 {
+            crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        }
+        for (name, id, pointer) in [
+            ("voice", &voice, "/decrypted/content/org.matrix.msc1767.file/file/key/k"),
+            ("thread root", &root, "/decrypted/unsigned/m.relations/m.thread/latest_event/content/file/key/k"),
+            ("edited attachment", &att, "/decrypted/unsigned/m.relations/m.replace/content/m.new_content/file/key/k"),
+        ] {
+            let out = json(&alice, &timelines, 75, &enc, id).await;
+            assert_eq!(out.pointer(pointer).and_then(|v| v.as_str()), Some("<redacted>"), "{name}: expected key missing or unmasked");
+            if name == "edited attachment" {
+                assert_eq!(out.pointer("/decrypted/unsigned/m.relations/m.replace/content/file/key/k").and_then(|v| v.as_str()), Some("<redacted>"));
+            }
+            let t = out.to_string();
+            for k in ["VOICEKEYMAIN", "VOICEKEYEXT", "THREADKEY", "EDITKEYOUTER", "EDITKEYNEW", real_k.as_str()] {
+                assert!(!t.contains(k), "{name}: attachment key leaked");
+            }
+        }
         // Redacted: nothing of the text, no key; the server's redacted event comes back (the encrypted shell, empty content).
         let gone = send(&enc, "redact me").await;
         crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();

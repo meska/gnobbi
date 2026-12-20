@@ -426,15 +426,20 @@ pub(crate) async fn event_json(
     serde_json::to_string_pretty(&value).ok()
 }
 
-/// The AES key of an encrypted attachment (`file`, `info.thumbnail_file`, also inside `m.new_content`) must not reach the copy; url, iv and hashes stay.
+/// Mask JWK key material anywhere in the decrypted event, retaining the attachment metadata.
 #[cfg(any(feature = "sdk", test))]
 fn mask_file_keys(event: &mut Value) {
-    for base in ["/content", "/content/m.new_content"] {
-        for file in ["file", "info/thumbnail_file"] {
-            if let Some(k) = event.pointer_mut(&format!("{base}/{file}/key/k")) {
-                *k = json!("<redacted>");
+    match event {
+        Value::Object(object) => {
+            if object.contains_key("kty") && object.get("k").is_some_and(Value::is_string) {
+                object.insert("k".to_owned(), json!("<redacted>"));
+            }
+            for value in object.values_mut() {
+                mask_file_keys(value);
             }
         }
+        Value::Array(values) => values.iter_mut().for_each(mask_file_keys),
+        _ => {}
     }
 }
 
@@ -611,8 +616,14 @@ mod tests {
         let body = || json!({"msgtype": "m.file", "body": "a.txt", "file": file("mxc://a"), "info": {"size": 3, "thumbnail_file": file("mxc://t")}});
         let mut content = body();
         content["m.new_content"] = body();
-        let mut event = json!({"type": "m.room.message", "content": content});
+        content["org.matrix.msc1767.file"] = json!({"file": file("mxc://voice")});
+        let mut event = json!({"type": "m.room.message", "content": content, "unsigned": {"m.relations": {
+            "m.thread": {"latest_event": {"content": {"file": file("mxc://thread")}}},
+            "m.replace": {"content": {"file": file("mxc://edit"), "m.new_content": {"file": file("mxc://new")}}}
+        }}, "array": [{"nested": [file("mxc://array")]}]});
+        let expected = serde_json::from_str::<Value>(&event.to_string().replace("SECRETK", "<redacted>")).unwrap();
         mask_file_keys(&mut event);
+        assert_eq!(event, expected);
         assert!(!event.to_string().contains("SECRETK"));
         let c = &event["content"];
         for f in [&c["file"], &c["info"]["thumbnail_file"], &c["m.new_content"]["file"], &c["m.new_content"]["info"]["thumbnail_file"]] {
