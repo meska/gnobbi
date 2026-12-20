@@ -34,6 +34,8 @@ pub fn previous_room_shows(status: matrix_desktop::HistoryStatus, predecessor: O
 /// Poll clicks of this frame: (poll start, option index).
 #[derive(Default)]
 pub struct Acts {
+    #[cfg(feature = "stt-whisper")]
+    pub speech: crate::transcription::View,
     pub vote: Option<(matrix_domain::EventId, usize)>,
     /// «See votes»: the poll whose voters to show.
     pub votes: Option<matrix_domain::EventId>,
@@ -1632,6 +1634,14 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 {
                     save = true;
                 }
+                #[cfg(feature = "stt-whisper")]
+                if crate::transcription::eligible(e) && let Some(state) = acts.speech.rows.get(&e.id) {
+                    ui.push_id(("transcription", &e.id), |ui| {
+                        if let Some(action) = crate::transcription::bubble(ui, state, t) {
+                            acts.speech.action = Some((e.id.clone(), action));
+                        }
+                    });
+                }
                 if let (Some(fix), matrix_domain::TimelineId::Server(id)) = (&e.location, &e.id.id)
                     && !e.redacted
                 {
@@ -2133,7 +2143,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if let Some(clip) = ui.ctx().data(|d| d.get_temp::<Option<egui::Rect>>(crate::touch_menu::lift_clip_id())).flatten() { ui.set_clip_rect(clip.intersect(ui.clip_rect())); }
             ui.set_min_width(line.width());
             ui.set_max_width(line.width());
-            let mut inert = Acts { now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
+            let mut inert = Acts { #[cfg(feature = "stt-whisper")] speech: acts.speech.frame(), now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
             row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, None, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
             });
         }

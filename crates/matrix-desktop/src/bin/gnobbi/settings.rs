@@ -96,7 +96,7 @@ pub fn choice(ui: &mut egui::Ui, label: &str, selected: &str, add: impl FnOnce(&
 }
 
 /// [`choice`] for a label that appears more than once on the page: `scope` tells the lists apart.
-fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
             let combo = crate::metrics::clickable(egui::ComboBox::from_id_salt(scope).selected_text(selected).width(150.).show_ui(ui, |ui| crate::dir::scope(ui, add)).response);
@@ -203,6 +203,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= auto_download(ui, &mut p.auto_download);
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
                     if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
+                    #[cfg(feature = "stt-whisper")]
+                    crate::transcription::settings(ui, &mut rail.transcription, t);
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
                     let push = crate::push_choice::providers();

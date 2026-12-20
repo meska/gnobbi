@@ -111,6 +111,10 @@ pub enum Action {
     Gif,
     Share,
     Save,
+    #[cfg(feature = "stt-whisper")]
+    Transcribe,
+    #[cfg(feature = "stt-whisper")]
+    HideTranscript,
     EndPoll,
     /// Takes back the first tap on «Close poll».
     Cancel,
@@ -133,6 +137,8 @@ impl Action {
             Action::Sticker | Action::Gif => Icon::Sticker,
             Action::Share => Icon::Export,
             Action::Save => Icon::DownloadSimple,
+            #[cfg(feature = "stt-whisper")]
+            Action::Transcribe | Action::HideTranscript => Icon::ChatCircleDots,
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
             Action::Report => Icon::WarningCircle,
@@ -155,6 +161,10 @@ impl Action {
             (Action::Gif, _) => i18n::t("Add to my GIFs"),
             (Action::Share, _) => i18n::t("Share"),
             (Action::Save, _) => i18n::t("Save"),
+            #[cfg(feature = "stt-whisper")]
+            (Action::Transcribe, _) => i18n::t("Transcribe"),
+            #[cfg(feature = "stt-whisper")]
+            (Action::HideTranscript, _) => i18n::t("Hide transcription"),
             (Action::EndPoll, false) => i18n::t("Close poll"),
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
@@ -226,6 +236,12 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     let utd = e.is_some_and(|e| e.utd);
     let text = e.is_some_and(|e| !e.redacted && !e.utd && e.poll.is_none() && !e.text.trim().is_empty());
     let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s).filter(|_| !utd));
+    #[cfg(feature = "stt-whisper")]
+    if let Some(e) = e.filter(|e| crate::transcription::eligible(e))
+        && let Some(action) = crate::transcription::menu(crate::transcription::support(), s.speech.rows.get(&e.id))
+    {
+        list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), action);
+    }
     if let Some((_, name)) = file(e) {
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
         let touch = crate::mobile::touch();
@@ -417,6 +433,12 @@ pub fn read_rows(ui: &mut egui::Ui, h: f32, readers: &[Reader], avatars: &crate:
 /// Runs a chosen entry. Delete and «close poll» act on the second tap.
 pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
     match action {
+        #[cfg(feature = "stt-whisper")]
+        Action::Transcribe | Action::HideTranscript => {
+            use crate::transcription::Press;
+            s.speech.action = s.ops.selection().cloned().map(|id| (id, if action == Action::Transcribe { Press::Start } else { Press::Hide }));
+            s.close_menu();
+        }
         Action::Reply | Action::Edit => {
             s.begin(if action == Action::Reply { crate::composer::Mode::Reply } else { crate::composer::Mode::Edit });
             crate::composer::ask_focus(ctx, "");

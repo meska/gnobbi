@@ -525,6 +525,8 @@ pub struct Session {
     pub thumbs: matrix_desktop::thumb_cache::ThumbCache<egui::TextureHandle>,
     #[cfg(feature = "stt-whisper")]
     pub transcripts: matrix_desktop::transcript_cache::TranscriptCache,
+    #[cfg(feature = "stt-whisper")]
+    pub speech: crate::transcription::View,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -805,6 +807,8 @@ impl Session {
             thumbs: matrix_desktop::thumb_cache::ThumbCache::new(matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch())),
             #[cfg(feature = "stt-whisper")]
             transcripts: matrix_desktop::transcript_cache::TranscriptCache::new(128, 2 * 1024 * 1024),
+            #[cfg(feature = "stt-whisper")]
+            speech: Default::default(),
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
