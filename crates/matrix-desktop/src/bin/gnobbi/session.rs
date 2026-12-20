@@ -529,6 +529,7 @@ pub struct Session {
     /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
     json_copy: Option<String>,
     json_request: u64,
+    json_copy_generation: u64,
     /// Debug mode: the «Cache» of the open room info, asked once per opening (`None` data: still loading).
     pub room_cache: Option<(matrix_domain::RoomScope, Option<matrix_engine::room_cache::RoomCache>)>,
     /// Previews the server returned, by URL; the cards read it through `Acts`. A URL with none is only in `previews_asked`.
@@ -794,6 +795,7 @@ impl Session {
             developer: false,
             json_copy: None,
             json_request: 0,
+            json_copy_generation: crate::touch_menu::copy_generation(),
             room_cache: None,
             previews: Default::default(),
             previews_asked: Default::default(),
@@ -885,6 +887,9 @@ impl Session {
     /// Drains what the backend sent since the last frame. True when something changed.
     pub fn poll(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let mut changed = false;
+        if self.json_copy_generation != crate::touch_menu::copy_generation() {
+            self.cancel_json_copy();
+        }
         if let Some(json) = self.json_copy.take() {
             crate::touch_menu::copy_message(ctx, json);
         }
@@ -3825,16 +3830,20 @@ impl Session {
 
     /// Debug mode: asks the engine for the raw JSON of `target`.
     pub fn request_json(&mut self, scope: matrix_domain::RoomScope, target: EventId) {
-        self.json_copy = None;
-        self.json_request = self.json_request.checked_add(1).expect("JSON request counter exhausted");
+        self.cancel_json_copy();
         self.op_queue.push(OperationCommand::EventJson { scope, target, request: self.json_request });
     }
 
     /// Debug mode: asks the engine for the SDK's state of the room; the answer is copied like the JSON source.
     pub fn request_room_state(&mut self, scope: matrix_domain::RoomScope) {
+        self.cancel_json_copy();
+        self.op_queue.push(OperationCommand::RoomStateJson { scope, request: self.json_request });
+    }
+
+    pub(crate) fn cancel_json_copy(&mut self) {
         self.json_copy = None;
         self.json_request = self.json_request.checked_add(1).expect("JSON request counter exhausted");
-        self.op_queue.push(OperationCommand::RoomStateJson { scope, request: self.json_request });
+        self.json_copy_generation = crate::touch_menu::copy_generation();
     }
 
     /// Debug mode: asks once for the cache of `scope` (room info open). With the switch off nothing is read and nothing is kept.
@@ -6161,6 +6170,88 @@ mod restore_tests {
         restarted.restore_or_remember_room();
         assert_eq!(open(&restarted).as_deref(), Some(B));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn review_json_parked() {
+        let ctx = crate::icons::test_context();
+        let (source, target) = (dir("probe-source"), dir("probe-target"));
+        let mut app = crate::App::new(None, source.join("root"), None, None, false);
+        app.session = Some(session(&source));
+        app.parked.push(crate::Parked { root: target.join("root"), session: session(&target), recorded: false });
+        app.session.as_mut().unwrap().request_json(scope(A), matrix_domain::EventId::new("$a"));
+        let old_request = app.session.as_ref().unwrap().json_request;
+        app.switch_to(0);
+        app.session.as_mut().unwrap().request_json(scope(B), matrix_domain::EventId::new("$b"));
+        let mut copies = vec![];
+        for (i,id) in ["$b","$a"].into_iter().enumerate() {
+            let s = if i==0 {app.session.as_mut().unwrap()} else {&mut app.parked[0].session};
+            let request = if i == 0 { s.json_request } else { old_request };
+            s.handle_result(super::OperationResult::EventJson {target: matrix_domain::EventId::new(id), request, json:Some(id.into())});
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                app.session.as_mut().unwrap().poll(ui.ctx(),false,false);
+                app.parked[0].session.poll(ui.ctx(),false,false);
+            });
+            out.textures_delta.clear();
+            for c in out.platform_output.commands {if let egui::OutputCommand::CopyText(t)=c { copies.push(t); }}
+        }
+        assert_eq!(copies,["$b"]);
+    }
+
+    #[test]
+    fn review_json_then_copy_text() {
+        let ctx = crate::icons::test_context();
+        let mut s = session(&dir("probe-text"));
+        s.request_json(scope(A), matrix_domain::EventId::new("$a"));
+        let mut copies = vec![];
+        for i in 0..2 {
+            if i==1 { s.handle_result(super::OperationResult::EventJson {target: matrix_domain::EventId::new("$a"), request:s.json_request, json:Some("$a".into())}); }
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                s.poll(ui.ctx(),false,false);
+                if i==0 {crate::touch_menu::copy_message(ui.ctx(),"text B".into());}
+            });
+            out.textures_delta.clear();
+            for c in out.platform_output.commands {if let egui::OutputCommand::CopyText(t)=c { copies.push(t); }}
+        }
+        assert_eq!(copies,["text B"]);
+    }
+
+    #[test]
+    fn ready_room_state_is_cancelled_by_text_and_fresh_request_still_copies() {
+        let ctx = crate::icons::test_context();
+        let mut s = session(&dir("copy-state"));
+        s.request_room_state(scope(A));
+        s.handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$state"), request: s.json_request, json: Some("state".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| crate::touch_menu::copy_message(ui.ctx(), "text".into()));
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(!out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
+        s.request_room_state(scope(A));
+        s.handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$state"), request: s.json_request, json: Some("fresh".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "fresh")));
+    }
+
+    #[test]
+    fn returning_to_an_account_does_not_restore_its_json_copy() {
+        let ctx = crate::icons::test_context();
+        let (source, target) = (dir("return-source"), dir("return-target"));
+        let mut app = crate::App::new(None, source.join("root"), None, None, false);
+        app.session = Some(session(&source));
+        app.parked.push(crate::Parked { root: target.join("root"), session: session(&target), recorded: false });
+        let s = app.session.as_mut().unwrap();
+        s.request_json(scope(A), matrix_domain::EventId::new("$a"));
+        let request = s.json_request;
+        s.handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$a"), request, json: Some("ready".into()) });
+        app.switch_to(0);
+        app.switch_to(0);
+        let s = app.session.as_mut().unwrap();
+        s.handle_result(super::OperationResult::EventJson { target: matrix_domain::EventId::new("$a"), request, json: Some("late".into()) });
+        let mut out = ctx.run_ui(Default::default(), |ui| { s.poll(ui.ctx(), false, false); });
+        out.textures_delta.clear();
+        assert!(!out.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(_))));
     }
 
     #[test]

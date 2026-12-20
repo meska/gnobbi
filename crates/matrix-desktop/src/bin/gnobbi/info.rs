@@ -742,6 +742,7 @@ pub fn copy_button_with(ui: &mut egui::Ui, id: &str, label: &str, copy: impl FnO
     let accent = done.then(|| ui.visuals().hyperlink_color);
     let resp = crate::icons::button_ink(ui, rect, id, icon, false, crate::metrics::get().icon, if done { i18n::t("Copied") } else { label }, accent, true, true, 1.);
     if resp.clicked() {
+        crate::touch_menu::note_copy();
         copy(&ctx);
         crate::mobile::haptic_tick();
         click = Some(now);

@@ -332,9 +332,11 @@ impl App {
         matrix_domain::qeprintln!("Gnobbi: switch request catalog={target:?}");
         self.wake = None;
         self.add_from = None;
-        let p = self.parked.remove(i);
+        let mut p = self.parked.remove(i);
+        p.session.cancel_json_copy();
         let (unread_view, query) = self.session.as_ref().map(|s| (s.sidebar.unread_view(), s.query.clone())).unwrap_or_default();
-        if let Some(session) = self.session.take() {
+        if let Some(mut session) = self.session.take() {
+            session.cancel_json_copy();
             self.parked.push(Parked { root: self.root.clone(), session, recorded: self.recorded });
         }
         (self.session, self.root, self.recorded) = (Some(p.session), p.root, p.recorded);
@@ -692,7 +694,8 @@ impl App {
                 self.switch_to(last);
             }
             Err(error) => {
-                if let Some(session) = self.session.take() {
+                if let Some(mut session) = self.session.take() {
+                    session.cancel_json_copy();
                     self.parked.push(Parked { root: self.root.clone(), session, recorded: self.recorded });
                 }
                 self.root = dir;
@@ -874,6 +877,7 @@ impl eframe::App for App {
             p.session.reading = (false, false, self.prefs.read_receipts);
             p.session.presence_event = presence;
             p.session.watching = watching;
+            p.session.cancel_json_copy();
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification
                 && let Some((id, name)) = v.profile()
@@ -1251,7 +1255,7 @@ impl eframe::App for App {
                 ui.heading(i18n::t("Could not open the link."));
                 ui.label(url.as_str());
                 ui.horizontal(|ui| {
-                    if ui.button(i18n::t("Copy link")).clicked() { ctx.copy_text(url.as_str().to_owned()); done = true; }
+                    if ui.button(i18n::t("Copy link")).clicked() { touch_menu::note_copy(); ctx.copy_text(url.as_str().to_owned()); done = true; }
                     if ui.button(i18n::t("Close")).clicked() { done = true; }
                 });
             }));

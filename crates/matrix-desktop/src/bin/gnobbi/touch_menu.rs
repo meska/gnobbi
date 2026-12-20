@@ -258,8 +258,18 @@ fn json_source(s: &Session) -> Option<(matrix_domain::RoomScope, matrix_domain::
     }
 }
 
+// Every session and clipboard action runs on the egui thread, which owns the shared clipboard.
+thread_local! { static COPY_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
+pub(crate) fn copy_generation() -> u64 { COPY_GENERATION.with(|n| n.get()) }
+
+pub(crate) fn note_copy() {
+    COPY_GENERATION.with(|n| n.set(n.get().checked_add(1).expect("clipboard counter exhausted")));
+}
+
 /// The one way a message menu entry puts text on the clipboard («Copy», «Copy JSON source»).
 pub fn copy_message(ctx: &egui::Context, text: String) {
+    note_copy();
     ctx.copy_text(text);
 }
 

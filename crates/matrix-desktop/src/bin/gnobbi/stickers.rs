@@ -1029,6 +1029,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                         ui.label(RichText::new(i18n::t("Shared")).color(rgb(t.secondary)));
                         if let Some(link) = p.link.clone() {
                             if ui.button(i18n::t("Copy link")).clicked() {
+                                crate::touch_menu::note_copy();
                                 ctx.copy_text(link.clone());
                             }
                             if ui.button(i18n::t("Send in a chat")).clicked() {
