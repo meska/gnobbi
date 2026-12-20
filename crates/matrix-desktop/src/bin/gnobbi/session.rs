@@ -1371,9 +1371,10 @@ impl Session {
                 for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
+                let row = messages.events().iter().chain(thread.iter().copied()).find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id));
                 let size = self.shared.as_ref().filter(|s| s.tab == SharedTab::Media && s.visible.contains(&id))
                     .and_then(|s| s.items.iter().find(|item| item.event_id == id.as_str()).map(|item| item.size))
-                    .or_else(|| messages.events().iter().chain(thread.iter().copied()).find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).map(|e| e.attachment_size));
+                    .or_else(|| row.map(media_size));
                 self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
                 self.media.refreshed(&id);
             }
@@ -1406,8 +1407,8 @@ impl Session {
                 for id in &wanted { if self.media.needs_refresh(id) { self.media.forget(id); } }
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
-                let size = messages.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id)).map(|e| e.attachment_size);
-                self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
+                let row = messages.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id));
+                self.media.authorize_inline_original(row.is_some_and(|e| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, media_size(e))));
                 self.media.refreshed(&id);
             }
         }
@@ -4473,6 +4474,10 @@ struct MediaPick {
     files: Vec<(EventId, matrix_desktop::auto_download::Kind)>,
 }
 
+fn media_size(e: &matrix_desktop::DemoEvent) -> Option<u64> {
+    e.attachment_size.or_else(|| e.media.as_ref()?.sticker.as_ref()?.size.map(u64::from))
+}
+
 /// The room (scope) whose rows hold `id`.
 fn owner_of<'a, 'b>(id: &EventId, mut rooms: impl Iterator<Item = (&'a matrix_domain::RoomScope, impl Iterator<Item = &'b EventId>)>) -> Option<&'a matrix_domain::RoomScope> {
     rooms.find_map(|(scope, mut ids)| ids.any(|i| i == id).then_some(scope))
@@ -5260,6 +5265,43 @@ mod leave_tests {
 
     fn image_row(id: &str) -> matrix_desktop::DemoEvent {
         crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))
+    }
+
+    #[test]
+    fn review_webp_sticker() {
+        let mut s = session(); s.media_route = None;
+        let id = EventId::new("$sticker:t.invalid");
+        let mut row = crate::timeline::test_media(id.as_str(), matrix_engine::history::MediaKind::Image, "Sticker", None);
+        let m = row.media.as_mut().unwrap(); m.animated = true;
+        m.sticker = Some(matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: Some("image/webp".into()), width: Some(64), height: Some(64), size: Some(1024) });
+        s.draft_scope = Some(bots()); s.messages = Some(DemoHistory::seeded(bots(), row)); s.heights.on_screen = vec![id.clone()];
+        s.drive_media(&crate::icons::test_context());
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap()); s.media.flush(&mut tx);
+        let matrix_engine::media::MediaCommand::Download { original_allowed, .. } = rx.try_recv().unwrap() else { panic!() };
+        assert!(original_allowed, "WebP sticker requires original; no thumbnail path");
+    }
+
+    #[test]
+    fn sticker_size_obeys_photo_policy_and_cap() {
+        use matrix_desktop::auto_download::{AutoDownload, Kind, Limit, Network, cap};
+        let mut row = crate::timeline::test_media("$s:t.invalid", matrix_engine::history::MediaKind::Image, "Sticker", None);
+        row.media.as_mut().unwrap().sticker = Some(matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: Some("image/gif".into()), width: None, height: None, size: Some(1024) });
+        let mut policy = AutoDownload::default();
+        assert!(policy.original_allowed(Kind::Photo, Network::Wifi, media_size(&row)));
+        policy.set(Kind::Photo, Network::Wifi, Limit::Never);
+        assert!(!policy.original_allowed(Kind::Photo, Network::Wifi, media_size(&row)));
+        policy.set(Kind::Photo, Network::Wifi, Limit::Always);
+        row.media.as_mut().unwrap().sticker.as_mut().unwrap().size = Some((cap(Kind::Photo) + 1) as u32);
+        assert!(!policy.original_allowed(Kind::Photo, Network::Wifi, media_size(&row)));
+        row.media.as_mut().unwrap().sticker.as_mut().unwrap().size = None;
+        assert!(!policy.original_allowed(Kind::Photo, Network::Wifi, media_size(&row)));
+    }
+
+    #[test]
+    fn review_unknown_photo_button() {
+        let row = crate::timeline::test_media("$p:t.invalid", matrix_engine::history::MediaKind::Image, "Image", None);
+        let view = crate::timeline::AutoView { policy: Default::default(), net: matrix_desktop::auto_download::Network::Wifi, fetched: Default::default(), stopped: Default::default() };
+        assert!(view.button(&row).is_some(), "no dimensions, no thumbnail, no authorized automatic original: manual action required");
     }
 
     #[test]

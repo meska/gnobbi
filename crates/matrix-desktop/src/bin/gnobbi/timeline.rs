@@ -125,7 +125,7 @@ impl AutoView {
         }
         let shows = match self.policy.decide(kind, self.net, e.attachment_size) {
             Decision::Button => true,
-            Decision::Fetch => self.stopped.contains(id),
+            Decision::Fetch => self.stopped.contains(id) || (kind == Kind::Photo && e.attachment_size.is_none()),
             Decision::Nothing => false,
         };
         shows.then_some(e.attachment_size)
@@ -630,6 +630,23 @@ mod tests {
                 crate::media_cards::probe::press(egui::vec2(width, 300.), Some(label), |ui| draw(&mut acts, &mut save, ui));
                 assert_eq!([acts.open_file.is_some(), save, acts.reveal_file.is_some()], [index == 0, index == 1, index == 2], "{what}: pressing «{label}»");
             }
+        }
+    }
+
+    #[test]
+    fn unknown_photo_has_accessible_manual_download() {
+        use matrix_desktop::auto_download::Kind;
+        let e = super::test_media("$p", matrix_engine::history::MediaKind::Image, "Image", None);
+        for width in [436., 1280.] {
+            let mut acts = super::Acts::default();
+            acts.auto = Some(super::AutoView::default());
+            let draw = |acts: &mut super::Acts, ui: &mut egui::Ui| {
+                super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+            };
+            let nodes = crate::media_cards::probe::bounds(egui::vec2(width, 600.), |ui| draw(&mut acts, ui));
+            assert!(nodes.iter().any(|(button, name, r)| *button && name == i18n::t("Download") && r.width() >= 40. && r.height() >= 40.), "{width}: {nodes:?}");
+            crate::media_cards::probe::press(egui::vec2(width, 600.), Some(i18n::t("Download")), |ui| draw(&mut acts, ui));
+            assert_eq!(acts.fetch, Some((matrix_domain::EventId::new("$p"), Kind::Photo)));
         }
     }
 
