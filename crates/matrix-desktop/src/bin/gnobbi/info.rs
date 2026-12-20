@@ -273,6 +273,33 @@ mod topic_tests {
     }
 
     #[test]
+    fn own_member_row_alone_has_accent_background() {
+        use eframe::egui;
+        let m = matrix_engine::operations::Member { user_id: "@one:example.org".into(), name: "Marco".into(), avatar: None, role: matrix_domain::role::MemberRole::Member };
+        for width in [436., 1280.] {
+            for zoom in [1., 1.25, 1.5] {
+                for t in [matrix_desktop::Theme::Dark.tokens(), matrix_desktop::LIGHT] {
+                    let ctx = crate::icons::test_context();
+                    ctx.set_zoom_factor(zoom);
+                    let mut rects = Vec::new();
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.))), ..Default::default() }, |ui| {
+                        rects.clear();
+                        for own in [false, true, false] {
+                            rects.push(super::member_row(ui, &Default::default(), &m, false, own, &t).rect);
+                        }
+                    });
+                    out.textures_delta.clear();
+                    let fill = crate::list::rgb(t.accent).gamma_multiply(0.15);
+                    for (i, rect) in rects.iter().enumerate() {
+                        let found = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == *rect && r.fill == fill));
+                        assert_eq!(found, i == 1, "width={width} zoom={zoom} row={i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn duplicate_member_row_opens_on_click() {
         use eframe::egui::{self, Event, Modifiers, PointerButton};
         let ctx = egui::Context::default();
@@ -342,6 +369,9 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
     use matrix_domain::role::MemberRole;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), crate::members::row_h()), egui::Sense::click());
     let resp = crate::metrics::clickable(resp);
+    if own {
+        ui.painter().rect_filled(rect, 0., rgb(t.accent).gamma_multiply(0.15));
+    }
     if crate::touch_list::pressed(ui, &resp) {
         ui.painter().rect_filled(rect, 0., rgb(t.input));
     }
