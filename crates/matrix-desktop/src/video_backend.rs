@@ -14,8 +14,9 @@ pub trait Playback {
     fn set_looping(&self, on: bool);
     fn seek(&self, seconds: f64);
     fn position(&self) -> f64;
-    /// 0 until the system knows the length, which is also when the video can start.
+    /// Zero when the duration is not known.
     fn duration(&self) -> f64;
+    fn ready(&self) -> bool { self.duration() > 0. }
     fn playing(&self) -> bool;
     fn failed(&self) -> bool;
     fn ended(&self) -> bool;
@@ -121,7 +122,7 @@ impl Backend {
                 cmds.extend(logic.failed(*surface, key));
                 continue;
             }
-            if !e.loaded && e.player.duration() > 0. {
+            if !e.loaded && e.player.ready() {
                 e.loaded = true;
                 cmds.extend(logic.loaded(*surface, key));
             }

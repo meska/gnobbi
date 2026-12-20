@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 struct State {
     log: Vec<String>,
     duration: f64,
+    ready_unknown_duration: bool,
     position: f64,
     playing: bool,
     failed: bool,
@@ -24,6 +25,7 @@ impl Playback for Fake {
     fn seek(&self, t: f64) { let mut s = self.0.borrow_mut(); s.position = t; s.log.push(format!("seek {t}")) }
     fn position(&self) -> f64 { self.0.borrow().position }
     fn duration(&self) -> f64 { self.0.borrow().duration }
+    fn ready(&self) -> bool { let s = self.0.borrow(); s.duration > 0. || s.ready_unknown_duration }
     fn playing(&self) -> bool { self.0.borrow().playing }
     fn failed(&self) -> bool { self.0.borrow().failed }
     fn ended(&self) -> bool { self.0.borrow().ended }
@@ -62,6 +64,20 @@ fn an_inline_video_starts_muted_and_looping_then_plays_once_loaded() {
     b.poll(&mut p);
     assert_eq!(p.state("a"), PlayerState::Playing);
     assert!(st.borrow().playing);
+}
+
+#[test]
+fn a_ready_video_with_unknown_duration_plays_without_seek() {
+    let (mut b, mut p, st) = rig();
+    let cmds = p.open_fullscreen("a");
+    { let mut s = st.borrow_mut(); s.duration = 0.; s.ready_unknown_duration = true; s.position = 2.; }
+    b.run(&mut p, cmds);
+    b.poll(&mut p);
+    b.poll(&mut p);
+    let view = p.fullscreen_view().unwrap();
+    assert_eq!(view.state, PlayerState::Playing);
+    assert_eq!((view.position, view.duration), (2., 0.));
+    assert!(p.fullscreen_seek(1.).is_empty());
 }
 
 #[test]

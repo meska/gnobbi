@@ -186,7 +186,7 @@ impl Players {
     pub fn progress(&mut self, key: &str, position: f32, duration: f32) {
         if let Some(f) = self.fullscreen.as_mut().filter(|f| f.key == key) {
             f.view.duration = duration.max(0.0);
-            f.view.position = position.clamp(0.0, f.view.duration);
+            f.view.position = if f.view.duration > 0.0 { position.clamp(0.0, f.view.duration) } else { position.max(0.0) };
         }
     }
 
@@ -258,6 +258,7 @@ impl Players {
     /// Move the playhead to `secs`, kept inside the video.
     pub fn fullscreen_seek(&mut self, secs: f32) -> Vec<Cmd> {
         let Some(f) = self.fullscreen.as_mut() else { return vec![] };
+        if f.view.duration <= 0.0 { return vec![]; }
         f.view.position = secs.clamp(0.0, f.view.duration);
         f.at_end = false;
         vec![cmd(Surface::Fullscreen, &f.key, Op::Seek(f.view.position))]
