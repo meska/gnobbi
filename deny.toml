@@ -33,7 +33,19 @@ deny = []
 version = 2
 yanked = "warn"
 # memmap2 0.5.10 (unsound) is walkers' HTTP cache (cacache, runs only when given a folder); Gnobbi never enables it, the tile cache is tiles.rs.
-ignore = [{ id = "RUSTSEC-2026-0186", reason = "memmap2 0.5.10 only through walkers' disk cache, which is never switched on" }]
+ignore = [
+    { id = "RUSTSEC-2026-0186", reason = "memmap2 0.5.10 only through walkers' disk cache, which is never switched on" },
+    # chrono is used directly and required by SDK oauth2; revisit when oauth2/SDK no longer requires it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono remains required by desktop and SDK oauth2" },
+    # paste is required by egui_taffy via stackbox; revisit when upstream removes it.
+    { id = "RUSTSEC-2024-0436", reason = "unmaintained paste remains required by egui_taffy via stackbox" },
+    # zbus_names is required by zbus and AT-SPI; revisit when all parents can migrate together.
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names remains required by zbus and AT-SPI" },
+    # zvariant is required by zbus and AT-SPI; revisit when all parents can migrate together.
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant remains required by zbus and AT-SPI" },
+    # zvariant_derive is required by zvariant and zbus macros; revisit with the zbus migration.
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive remains required by zvariant and zbus macros" },
+]
 
 [sources]
 unknown-registry = "deny"
