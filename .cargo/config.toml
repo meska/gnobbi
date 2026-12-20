@@ -9,6 +9,8 @@ GGML_AVX2 = { value = "OFF", force = true }
 GGML_BMI2 = { value = "OFF", force = true }
 GGML_FMA = { value = "OFF", force = true }
 GGML_F16C = { value = "OFF", force = true }
+# Use the NDK toolchain for CMake crates when cross-compiling Android arm64.
+CMAKE_TOOLCHAIN_FILE_aarch64_linux_android = { value = "packaging/android/whisper-toolchain.cmake", relative = true }
 
 [alias]
 # Missing translations per language: `cargo i18n`.
