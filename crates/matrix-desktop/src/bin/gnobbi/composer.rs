@@ -184,7 +184,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     let pill_x = (bar.left() + PHONE_EDGE + side)..=(bar.right() - PHONE_EDGE - side);
     let (disc, edge, on_accent) = (crate::list::rgb(t.input), crate::list::rgb(t.border), crate::list::rgb(t.on_accent));
     let row_bottom = ui.horizontal_top(|ui| {
-        if touch { ui.spacing_mut().item_spacing.x = 0.; }
+        if crate::mobile::phone(ui.ctx()) { ui.spacing_mut().item_spacing.x = 0.; }
         if !touch { ui.add_space(12.); }
         // All on the right: text, attach (menu), then the mic/send slot.
         let slots = 2. + extra as f32;
@@ -209,7 +209,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
             }).inner
         });
         let text_h = scroll.content_size.y.min(max_h);
-        ui.allocate_space(egui::vec2(if touch { ui.available_width() } else { w + 8. }, if touch { text_h.max(slot) } else { text_h }));
+        ui.allocate_space(egui::vec2(if touch { ui.available_width() } else { w + 8. }, if crate::mobile::phone(ui.ctx()) { text_h.max(slot) } else { text_h }));
         // Phone: attach, emoji and mic/send slots on the last row of the pill. Send takes the mic's place, the pill grows around it.
         let phone = touch.then(|| [bar.left() + PHONE_EDGE, pill_x.end() - (1. + grow) * slot, bar.right() - PHONE_EDGE - slot].map(|x| crate::dir::flip(bar, egui::Rect::from_min_size(egui::pos2(x, top + text_h.max(slot) - slot), egui::Vec2::splat(slot)))));
         if touch {

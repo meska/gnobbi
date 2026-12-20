@@ -2344,6 +2344,7 @@ impl App {
             self.composer_bar_inner(ui, t, covered);
             return;
         }
+        ui.ctx().options_mut(|o| o.max_passes = o.max_passes.max(std::num::NonZeroUsize::new(3).unwrap()));
         let rect = ui.available_rect_before_wrap();
         let id = egui::Id::new("phone-composer-height");
         let height = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(48.);
@@ -2448,7 +2449,10 @@ impl App {
             let height = panel.inner + 4.;
             if ui.ctx().data(|d| d.get_temp::<f32>(id)) != Some(height) {
                 ui.ctx().data_mut(|d| d.insert_temp(id, height));
-                ui.ctx().request_repaint();
+                ui.ctx().request_discard("phone composer height");
+            }
+            if (panel.response.rect.bottom() - ui.max_rect().bottom()).abs() > 0.5 {
+                ui.ctx().request_discard("phone composer alignment");
             }
         }
         let now = ui.data(|d| d.get_temp::<bool>(dock_id)).unwrap_or(dock);
@@ -2477,8 +2481,13 @@ impl App {
             if covered {
                 return;
             }
-            let timeline_view = ui.available_rect_before_wrap();
-            let scroll = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| timeline_view.contains(p)) && (i.smooth_scroll_delta.y != 0. || (i.pointer.primary_down() && i.pointer.delta().y.abs() > 1.)));
+            let phone = mobile::phone(ui.ctx());
+            let mut timeline_view = ui.available_rect_before_wrap();
+            if phone {
+                let height = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))).unwrap_or(0.);
+                timeline_view.max.y = (timeline_view.max.y - height).max(timeline_view.min.y);
+            }
+            let scroll = ui.input(|i| i.pointer.hover_pos().is_some_and(|p| timeline_view.contains(p)) && (i.smooth_scroll_delta.y != 0. || (i.pointer.primary_down() && (!phone || i.pointer.press_origin().is_some_and(|p| timeline_view.contains(p))) && i.pointer.delta().y.abs() > 1.)));
             if scroll && let Some(s) = &mut self.session { s.cancel_unread_search(); }
             let stale = self.session.as_ref().is_some_and(|s| s.messages.as_ref().is_some_and(|m| s.sidebar.selected().is_some_and(|r| r.scope != *m.scope())));
             if stale {

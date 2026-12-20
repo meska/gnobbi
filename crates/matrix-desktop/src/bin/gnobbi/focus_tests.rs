@@ -9,6 +9,138 @@ const CHAT: &str = "composer-text";
 const THREAD_FIELD: &str = "composer-text-thread";
 
 #[test]
+fn wide_touch_composer_keeps_legacy_bottom_geometry() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let t = app.tokens.clone();
+    for _ in 0..4 {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 900.))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.composer_bar(ui, &t, false));
+        out.textures_delta.clear();
+    }
+    let bottom = ctx.read_response(id("composer-voice")).expect("voice button").rect.bottom();
+    crate::mobile::FORCE_TOUCH.set(false);
+    assert!((bottom - 897.).abs() < 0.1, "wide touch bottom {bottom}, expected legacy 897");
+}
+
+#[test]
+fn phone_emoji_tray_drag_does_not_dismiss() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    app.list_open = false;
+    let mut tray = crate::composer_state::Tray::default();
+    tray.toggle(0., 0.);
+    ctx.data_mut(|d| d.insert_temp(id(composer::TRAY_ID), tray));
+    let t = app.tokens.clone();
+    let mut frame = |events| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| { app.composer_bar(ui, &t, false); app.timeline_panel(ui, &t, false); });
+        out.textures_delta.clear();
+    };
+    for _ in 0..12 { frame(vec![]); }
+    let from = egui::pos2(200., 700.);
+    frame(vec![egui::Event::PointerMoved(from)]);
+    frame(vec![egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    frame(vec![egui::Event::PointerMoved(egui::pos2(205., 760.))]);
+    assert!(panel_open(&ctx), "drag inside emoji tray closed it");
+    frame(vec![egui::Event::PointerButton { pos: egui::pos2(205., 760.), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    let above = egui::pos2(200., 300.);
+    frame(vec![egui::Event::PointerMoved(above)]);
+    frame(vec![egui::Event::PointerButton { pos: above, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    frame(vec![egui::Event::PointerMoved(egui::pos2(205., 360.))]);
+    assert!(!panel_open(&ctx), "pull above composer did not close tray");
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
+fn phone_composer_stays_at_safe_bottom_on_every_emitted_frame() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room:t.invalid") };
+    app.session.as_mut().unwrap().messages = Some(matrix_desktop::DemoHistory::new(scope, 50));
+    let t = app.tokens.clone();
+    for state in 0..9 {
+        let s = app.session.as_mut().unwrap();
+        match state {
+            1 => s.draft = "1\n2\n3\n4\n5\n6".into(),
+            2 => s.draft.clear(),
+            3 => s.begin(composer::Mode::Reply),
+            4 => s.cancel_target(),
+            5 => s.attachment = Some(crate::attach::Pending::single("file.png".into(), vec![1], None)),
+            6 => s.attachment = None,
+            7 => {
+                let scope = s.messages.as_ref().unwrap().scope().clone();
+                let member = matrix_engine::operations::Member { user_id: "@marco:fixture.invalid".into(), name: "Marco".into(), avatar: None, role: matrix_domain::role::MemberRole::Member };
+                s.members = Some(crate::members::MemberList::new(scope, vec![member], "@me:fixture.invalid", &Default::default(), (0, 0, 0)));
+                s.draft = "@Mar".into();
+                ctx.memory_mut(|m| m.request_focus(id(CHAT)));
+            }
+            8 => s.draft = "@Mar\none\ntwo\nthree\nfour\nfive".into(),
+            _ => {}
+        }
+        for frame in 0..8 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: 300., ..Default::default() })), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ui = &mut crate::mobile::safe_ui(ui, egui::Color32::BLACK);
+                app.composer_bar(ui, &t, false);
+                app.timeline_panel(ui, &t, false);
+            });
+            let bar = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill.a() == 204 && r.rect.width() > 430. => Some((r.rect, s.clip_rect)),
+                _ => None,
+            });
+            out.textures_delta.clear();
+            if state == 0 && frame == 0 && bar.is_none() { continue; }
+            let (bar, clip) = bar.expect("composer must paint on every emitted frame");
+            assert!((bar.bottom() - 600.).abs() < 1., "composer detached: {bar:?}");
+            assert!(clip.contains_rect(bar.shrink(1.)), "composer clipped: {bar:?} vs {clip:?}");
+            if state == 7 && frame == 7 {
+                assert!(ctx.data(|d| d.get_temp::<egui::Rect>(id(CHAT).with("rect"))).is_some(), "mention popup did not open");
+            }
+        }
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
+fn phone_composer_resizes_without_a_detached_frame_at_each_zoom() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    for zoom in [1., 1.2, 1.25, 1.5] {
+        let ctx = crate::icons::test_context();
+        let mut app = app();
+        let t = app.tokens.clone();
+        for draft in ["", "one\ntwo\nthree\nfour\nfive", ""] {
+            app.session.as_mut().unwrap().draft = draft.into();
+            for frame in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.) / zoom)),
+                    safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59. / zoom, bottom: 300. / zoom, ..Default::default() })),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let ui = &mut crate::mobile::safe_ui(ui, egui::Color32::BLACK);
+                    app.composer_bar(ui, &t, false);
+                    app.timeline_panel(ui, &t, false);
+                });
+                let bar = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.a() == 204 && r.rect.width() > 430. / zoom => Some((r.rect, s.clip_rect)),
+                    _ => None,
+                });
+                out.textures_delta.clear();
+                if draft.is_empty() && frame == 0 && bar.is_none() { continue; }
+                let (bar, clip) = bar.expect("composer must paint");
+                assert!((bar.bottom() - 600. / zoom).abs() < 1., "zoom {zoom}: detached {bar:?}");
+                assert!(clip.contains_rect(bar.shrink(1.)), "zoom {zoom}: clipped {bar:?} vs {clip:?}");
+            }
+        }
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
 fn phone_real_composer_background_is_translucent() {
     crate::mobile::FORCE_TOUCH.set(true);
     let ctx = crate::icons::test_context();
