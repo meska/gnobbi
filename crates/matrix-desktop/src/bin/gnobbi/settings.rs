@@ -16,6 +16,18 @@ pub fn switch(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -
     changed
 }
 
+/// [`switch`] whose label is an address: one line, cut with «…» when it does not fit, so the switch stays in place.
+fn address_switch(ui: &mut egui::Ui, address: &str, on: &mut bool, t: &DesignTokens) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            changed = toggle(ui, address, on, t);
+            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(address).truncate()));
+        });
+    });
+    changed
+}
+
 /// The switch alone; `label` is what a screen reader says.
 pub fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(36., 20.), Sense::click());
@@ -178,9 +190,13 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
+                    // One heading, then a row per address (the same form with one address or many).
+                    if !email_push.is_empty() {
+                        ui.label(tr("Notifications via email"));
+                    }
                     for (address, on) in email_push {
                         let mut now = *on;
-                        if switch(ui, &format!("{} ({address})", tr("Notifications via email")), &mut now, t) {
+                        if address_switch(ui, address, &mut now, t) {
                             *flipped = Some((address.clone(), now));
                         }
                     }
@@ -351,5 +367,86 @@ mod tests {
         super::persist(Some(&dirs), &matrix_desktop::Preferences { layout_boxes: true, ..Default::default() });
         matrix_desktop::flush_writes();
         assert!(matrix_desktop::Preferences::load(&dirs).layout_boxes);
+    }
+
+    /// One page of the settings drawer at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.
+    fn page(width: f32, addresses: &[(String, bool)], click: Option<egui::Pos2>) -> (Vec<String>, serde_json::Value, Option<(String, bool)>) {
+        let ctx = crate::icons::test_context();
+        ctx.keep_accesskit_update();
+        let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
+        let (mut seen, mut flipped) = (vec![], None);
+        for frame in 0..40 {
+            let mut events = vec![];
+            if let (Some(p), 38..) = (click, frame) {
+                let pressed = frame == 38;
+                events.push(egui::Event::PointerMoved(p));
+                events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
+                crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), false, true, addresses, &mut flipped, None, &matrix_desktop::DARK);
+            });
+            out.textures_delta.clear();
+            seen = texts(&out.shapes);
+            if frame < 38 { flipped = None; }
+        }
+        let tree = ctx.last_accesskit_update().expect("tree kept");
+        (seen, matrix_desktop::a11y_dump::to_json(&tree, 1., (width, 1200.)), flipped)
+    }
+
+    fn addrs(n: usize) -> Vec<(String, bool)> {
+        ["marco.mescalchin@mecom.work", "marco@example.org", "m@x.it"].iter().take(n).map(|a| (a.to_string(), false)).collect()
+    }
+
+    fn switches(v: &serde_json::Value) -> Vec<&serde_json::Value> {
+        v["nodes"].as_array().unwrap().iter().filter(|n| n["label"].as_str().is_some_and(|l| l.contains('@'))).collect()
+    }
+
+    /// The heading appears once with 1, 2 or 3 addresses, and never as part of a row.
+    #[test]
+    fn email_heading_is_not_repeated() {
+        let heading = matrix_desktop::i18n::t("Notifications via email");
+        for n in 1..=3 {
+            let (seen, _, _) = page(436., &addrs(n), None);
+            assert_eq!(seen.iter().filter(|s| s.contains(heading)).count(), 1, "{n} addresses: {seen:?}");
+        }
+        assert_eq!(page(436., &[], None).0.iter().filter(|s| s.contains(heading)).count(), 0);
+    }
+
+    /// A long address stays on one line (cut with «…») and leaves the switch where it is.
+    #[test]
+    fn long_address_is_one_line_and_does_not_cover_the_switch() {
+        let (seen, v, _) = page(436., &addrs(3), None);
+        let long = "marco.mescalchin@mecom.work";
+        assert!(seen.iter().any(|s| s.contains('@') && !s.contains('\n')), "{seen:?}");
+        let rows = switches(&v);
+        assert_eq!(rows.len(), 3);
+        let rect = |n: &serde_json::Value, k: &str| n["rect"][k].as_f64().unwrap();
+        for n in &rows {
+            assert!(rect(n, "x") + rect(n, "w") <= 436. + 0.5, "switch inside the drawer: {n}");
+            assert!(rect(n, "w") <= 40., "the switch keeps its width: {n}");
+        }
+        let (_, short, _) = page(436., &addrs(3)[1..].to_vec(), None);
+        let x = |v: &serde_json::Value, a: &str| switches(v).iter().find(|n| n["label"] == a).map(|n| rect(n, "x")).unwrap();
+        assert_eq!(x(&v, "marco@example.org"), x(&short, "marco@example.org"));
+        assert!(rows.iter().any(|n| n["label"] == long));
+        // One text line per address: none of the drawn texts wraps.
+        assert!(seen.iter().all(|s| !s.contains('\n')), "{seen:?}");
+    }
+
+    /// Each switch is named by its full address and flips only its own address.
+    #[test]
+    fn each_switch_is_named_by_its_address_and_flips_only_itself() {
+        let list = addrs(3);
+        let (_, v, _) = page(436., &list, None);
+        let rows = switches(&v);
+        assert_eq!(rows.len(), 3);
+        for (a, _) in &list {
+            assert_eq!(rows.iter().filter(|n| n["label"] == a.as_str()).count(), 1, "{a}");
+        }
+        let n = rows.iter().find(|n| n["label"] == "marco@example.org").unwrap();
+        let (x, y, w, h) = ["x", "y", "w", "h"].map(|k| n["rect"][k].as_f64().unwrap() as f32).into();
+        let (_, _, flipped) = page(436., &list, Some(egui::pos2(x + w / 2., y + h / 2.)));
+        assert_eq!(flipped, Some(("marco@example.org".to_string(), true)));
     }
 }
