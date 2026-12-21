@@ -117,3 +117,91 @@ mod tests {
         }
     }
 }
+
+/// Sets (or, for 0, clears) the unread overlay on the taskbar button of `hwnd`. Call from the UI thread.
+/// Off Windows it does nothing. Failures are only logged: no taskbar must never break the app.
+pub fn set_taskbar_overlay(hwnd: isize, total: u32) {
+    #[cfg(windows)]
+    win::set_overlay(hwnd, total);
+    #[cfg(not(windows))]
+    let _ = (hwnd, total);
+}
+
+#[cfg(windows)]
+mod win {
+    use super::{overlay_description, overlay_image, OverlayImage};
+    use std::cell::OnceCell;
+    use windows::{
+        core::{Result, HSTRING, PCWSTR},
+        Win32::{
+            Foundation::HWND,
+            Graphics::Gdi::{CreateBitmap, DeleteObject, HGDIOBJ},
+            System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED},
+            UI::{
+                HiDpi::GetDpiForWindow,
+                Shell::{ITaskbarList3, TaskbarList},
+                WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO},
+            },
+        },
+    };
+
+    thread_local! {
+        // Created once on the UI thread; `None` when the shell has no taskbar (logged once).
+        static TASKBAR: OnceCell<Option<ITaskbarList3>> = const { OnceCell::new() };
+    }
+
+    fn create() -> Result<ITaskbarList3> {
+        // S_FALSE / RPC_E_CHANGED_MODE (winit already initialized COM) are fine: ignored on purpose.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let list: ITaskbarList3 = unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }?;
+        unsafe { list.HrInit() }?;
+        Ok(list)
+    }
+
+    /// Premultiplied BGRA icon; the bitmaps are freed here, the caller owns (and destroys) the HICON.
+    fn icon(img: &OverlayImage) -> Result<HICON> {
+        let bgra: Vec<u8> = img
+            .rgba
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let m = |c: u8| ((c as u32 * p[3] as u32 + 127) / 255) as u8;
+                [m(p[2]), m(p[1]), m(p[0]), p[3]]
+            })
+            .collect();
+        let (w, h) = (img.width as i32, img.height as i32);
+        let color = unsafe { CreateBitmap(w, h, 1, 32, Some(bgra.as_ptr().cast())) };
+        let mask = unsafe { CreateBitmap(w, h, 1, 1, None) };
+        let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let icon = unsafe { CreateIconIndirect(&info) };
+        // CreateIconIndirect copies the bitmaps.
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(color.0));
+            let _ = DeleteObject(HGDIOBJ(mask.0));
+        }
+        icon
+    }
+
+    pub fn set_overlay(hwnd: isize, total: u32) {
+        let hwnd = HWND(hwnd as *mut _);
+        TASKBAR.with(|cell| {
+            let Some(list) = cell.get_or_init(|| create().map_err(|e| tracing::debug!("taskbar overlay unavailable: {e}")).ok()) else {
+                return;
+            };
+            // 16px at 100% scale, 32px from 150% up.
+            let size = if unsafe { GetDpiForWindow(hwnd) } >= 144 { 32 } else { 16 };
+            let hicon = match overlay_image(total, size).map(|img| icon(&img)) {
+                Some(Ok(i)) => i,
+                Some(Err(e)) => return tracing::debug!("taskbar overlay icon failed: {e}"),
+                None => HICON::default(),
+            };
+            let description = overlay_description(total).map(HSTRING::from);
+            let text = description.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
+            if let Err(e) = unsafe { list.SetOverlayIcon(hwnd, hicon, text) } {
+                tracing::debug!("SetOverlayIcon failed: {e}");
+            }
+            if !hicon.is_invalid() {
+                let _ = unsafe { DestroyIcon(hicon) };
+            }
+        });
+    }
+}
