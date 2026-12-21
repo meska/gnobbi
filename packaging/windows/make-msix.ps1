@@ -19,7 +19,7 @@ try {
     $pkgVersion = if (($Version -split '\.').Count -eq 4) { $Version } else { "$Version.0" }
 
     if (-not (Test-Path $Exe)) {
-        throw "exe non trovato: $Exe (prima: cargo build --locked --release -p matrix-desktop --features windows-vault)"
+        throw "exe non trovato: $Exe (prima: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper)"
     }
 
     $stage = Join-Path $root 'dist\msix-stage'

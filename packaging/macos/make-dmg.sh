@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds Gnobbi.app and a dmg from the release binary (cargo build --locked --release -p matrix-desktop --features mac-vault).
+# Builds Gnobbi.app and a dmg from the release binary (cargo build --locked --release -p matrix-desktop --features mac-vault,stt-whisper,stt-apple).
 # Usage: packaging/macos/make-dmg.sh <version> <output-dir>
 set -eu
 ver=${1:?version}; out=${2:?output dir}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 bin="${CARGO_TARGET_DIR:-$root/target}/release/gnobbi"
-[ -x "$bin" ] || { echo "build first: cargo build --locked --release -p matrix-desktop --features mac-vault" >&2; exit 1; }
+[ -x "$bin" ] || { echo "build first: cargo build --locked --release -p matrix-desktop --features mac-vault,stt-whisper,stt-apple" >&2; exit 1; }
 stage=$(mktemp -d); A="$stage/Gnobbi.app"
 mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources" "$out"
 cp "$bin" "$A/Contents/MacOS/Gnobbi"

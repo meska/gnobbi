@@ -5,7 +5,7 @@ set -eu
 t=${1:-target}; prof=${2:-debug}; triple=aarch64-apple-ios-sim; here=$(cd "$(dirname "$0")" && pwd)
 flag=; out=debug; [ "$prof" = debug ] || { flag="--profile $prof"; out=$prof; }
 # The entitlements go in a __TEXT section: the simulator reads them from there, and a codesign --entitlements signature is refused at launch.
-CARGO_TARGET_DIR=$t cargo rustc --locked $flag -p matrix-desktop --bin gnobbi --target $triple --features ios-vault -- \
+CARGO_TARGET_DIR=$t cargo rustc --locked $flag -p matrix-desktop --bin gnobbi --target $triple --features ios-vault,stt-whisper,stt-apple -- \
   -C link-arg=-Wl,-sectcreate,__TEXT,__entitlements,"$here/sim.entitlements"
 app=$t/ios/Gnobbi.app; rm -rf "$app"; mkdir -p "$app"
 cp "$t/$triple/$out/gnobbi" "$app/"; cp "$here/Info.plist" "$app/Info.plist"; cp -R "$here/en.lproj" "$here/it.lproj" "$app/"

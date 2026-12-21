@@ -1,6 +1,6 @@
 #!/bin/sh
 # Debug APK. The cdylib is built on the Linux CT first:
-#   ANDROID_NDK_HOME=/opt/android-ndk-r28c cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked -p matrix-desktop --example gnobbi --features android-vault --crate-type cdylib
+#   ANDROID_NDK_HOME=/opt/android-ndk-r28c cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked -p matrix-desktop --example gnobbi --features android-vault,stt-whisper --crate-type cdylib
 # Then: packaging/android/build-apk.sh  (or ./gradlew assembleDirectDebug in packaging/android) -> artifacts/android/gnobbi-debug.apk
 # Needs the Android SDK (ANDROID_HOME) and a JDK 17-21.
 set -eu

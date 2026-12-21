@@ -1,6 +1,6 @@
 # Assembla lo zip tester di Gnobbi per Windows (x64) dal binario release gia' costruito.
 # La build la fa il chiamante (CI o sviluppatore):
-#   cargo build --locked --release -p matrix-desktop --features windows-vault
+#   cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\make-tester-package.ps1
 #      (opzioni -Exe <percorso> -Commit <sha> per usi fuori dalla CI)
 # Produce: dist\gnobbi-windows-x64-<sha7>-<YYYYMMDD>.zip + .sha256 accanto, hash su stdout.
@@ -24,7 +24,7 @@ try {
     $name = "gnobbi-windows-$Arch-$sha7-$date"
 
     if (-not (Test-Path $Exe)) {
-        throw "exe non trovato: $Exe (prima: cargo build --locked --release -p matrix-desktop --features windows-vault)"
+        throw "exe non trovato: $Exe (prima: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper)"
     }
 
     $stage = Join-Path $root "dist\$name"

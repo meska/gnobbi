@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 t=${1:-target}; triple=aarch64-apple-ios
 build=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}; version=${GNOBBI_VERSION:-1.0}
 # deployment target = MinimumOSVersion: the rustc default (10.0) lacks ___chkstk_darwin for aws-lc
-IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profile dist-ios -p matrix-desktop --bin gnobbi --target $triple --features ios-vault
+IPHONEOS_DEPLOYMENT_TARGET=17.0 CARGO_TARGET_DIR=$t cargo build --locked --profile dist-ios -p matrix-desktop --bin gnobbi --target $triple --features ios-vault,stt-whisper,stt-apple
 app=$t/ios-device/Gnobbi.app; rm -rf "$app" "$t/ios-device/work"; mkdir -p "$app" "$t/ios-device/work/Assets.xcassets/AppIcon.appiconset"
 cp "$t/$triple/dist-ios/gnobbi" "$app/gnobbi"; cp "$here/Info-device.plist" "$app/Info.plist"; cp -R "$here/en.lproj" "$here/it.lproj" "$app/" # localized InfoPlist.strings (location prompt)
 w=$t/ios-device/work

@@ -109,7 +109,7 @@ jobs:
             libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools
       - name: Build
         run: |
-          cargo build --locked --profile dist -p matrix-desktop --features linux-vault
+          cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper
           file target/dist/gnobbi | grep -F "${{ matrix.machine }}" # a wrong-architecture binary must not be published under this name
       - name: Package
         run: |
@@ -148,7 +148,7 @@ jobs:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --locked --release -p matrix-desktop --features windows-vault # native on each runner: target\release is the same path on x64 and ARM64
+        run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper # native on each runner: target\release is the same path on x64 and ARM64
       - name: Check exe architecture
         shell: pwsh
         run: |
@@ -196,8 +196,8 @@ jobs:
       - name: Build
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault
-          cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault
+          cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple
+          cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple
           mkdir -p target/release
           lipo -create target/aarch64-apple-darwin/release/gnobbi target/x86_64-apple-darwin/release/gnobbi -output target/release/gnobbi
           case "$(lipo -archs target/release/gnobbi)" in
@@ -240,7 +240,7 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           cargo install cargo-ndk --locked --version 4.1.2
-          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault --crate-type cdylib
+          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault,stt-whisper --crate-type cdylib
       - name: APK
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}

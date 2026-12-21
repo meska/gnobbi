@@ -96,7 +96,7 @@ jobs:
           echo "PATH=$HOME/.rustup/toolchains/1.98.0-aarch64-apple-darwin/bin:/opt/homebrew/bin:$PATH" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$HOME/ci-runners/gitea/cargo-target" >> "$GITHUB_ENV"
       - name: Check iOS app
-        run: cargo check --locked --target aarch64-apple-ios -p matrix-desktop --bin gnobbi --features ios-vault
+        run: cargo check --locked --target aarch64-apple-ios -p matrix-desktop --bin gnobbi --features ios-vault,stt-whisper,stt-apple
       - name: Check iOS notification extension
         run: cargo check --locked --target aarch64-apple-ios -p gnobbi-nse
       - name: Status
