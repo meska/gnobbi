@@ -64,7 +64,7 @@ fn gradient(rect: Rect, c: [u32; 4]) -> Mesh {
 /// The SVG is a coverage mask (alpha only): 1 SVG unit = 1 point, rasterised at the screen density. Returns the image and the tile side in points.
 fn raster(svg: &str, ppp: f32) -> Option<(egui::ColorImage, f32)> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let points = tree.size().width();
     let side = (points * ppp).round().max(1.) as u32;
     let mut pm = tiny_skia::Pixmap::new(side, side)?;
