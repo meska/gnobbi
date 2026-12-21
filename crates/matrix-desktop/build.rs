@@ -23,6 +23,10 @@ fn rfc3339(secs: u64) -> String {
 }
 
 fn main() {
+    // Cargo does not pass matrix-engine's rpath on to the binary: without it dyld aborts at launch (Library not loaded: @rpath/libswift_Concurrency.dylib).
+    if std::env::var_os("CARGO_FEATURE_STT_APPLE").is_some() && std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,/usr/lib/swift");
+    }
     // Same rule as packaging/macos/build-testflight.sh: GNOBBI_BUILD, else the commit count.
     let build = std::env::var("GNOBBI_BUILD")
         .ok()

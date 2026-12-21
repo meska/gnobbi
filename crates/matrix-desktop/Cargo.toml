@@ -154,6 +154,8 @@ test = false
 [features]
 linux-video-helper = []
 stt-whisper = ["matrix-engine/stt-whisper"]
+# The Swift wrapper asks for @rpath/libswift_Concurrency; the app binary needs the rpath (build.rs).
+stt-apple = ["matrix-engine/stt-apple"]
 # Keeps the GNOBBI_EGUI_*/GNOBBI_DEBUG_* automation hooks in release builds (debug builds always have them).
 test-hooks = []
 # Language per thread instead of per process (set by the tests of the binary; see i18n.rs).
