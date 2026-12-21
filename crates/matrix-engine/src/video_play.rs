@@ -69,6 +69,8 @@ impl VideoPlayer {
     pub fn position(&self) -> f64 { self.av.position() }
     pub fn seek(&self, seconds: f64) { self.av.seek(seconds) }
     pub fn mute(&self, muted: bool) { self.av.mute(muted) }
+    /// The AVPlayer itself, for AVKit's controller to show (the same player: the video stays in memory).
+    pub fn av_player(&self) -> objc2::rc::Retained<objc2::runtime::AnyObject> { self.av.player_object() }
     /// The next picture to show, if the player has a new one since the last call.
     pub fn frame(&self) -> Option<Frame> { self.av.frame() }
 }
@@ -222,6 +224,7 @@ mod av {
         pub fn position(&self) -> f64 { seconds(unsafe { self.item.currentTime() }) }
         pub fn seek(&self, to: f64) { unsafe { self.player.seekToTime(CMTime::new((to.max(0.) * 1000.) as i64, 1000)) } }
         pub fn mute(&self, muted: bool) { unsafe { self.player.setMuted(muted) } }
+        pub fn player_object(&self) -> Retained<AnyObject> { Retained::into_super(self.player.clone()).into_super() }
         pub fn frame(&self) -> Option<Frame> {
             // The poster of the last frame stays up until the first frame of the next lap arrives: no flash.
             let length = self.duration();

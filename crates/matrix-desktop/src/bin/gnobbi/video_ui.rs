@@ -204,6 +204,12 @@ impl VideoUi {
         self.textures.get(&(Surface::Fullscreen, self.logic.fullscreen_key()?.to_owned()))
     }
 
+    /// The AVPlayer of the open fullscreen video, for the native controller.
+    #[cfg(target_os = "ios")]
+    pub fn native_player(&self) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+        self.backend.native_player(self.logic.fullscreen_key()?)
+    }
+
     pub fn toggle_play(&mut self) {
         let cmds = self.logic.fullscreen_toggle_play();
         self.backend.run(&mut self.logic, cmds);

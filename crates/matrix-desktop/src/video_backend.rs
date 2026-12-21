@@ -24,6 +24,9 @@ pub trait Playback {
     fn ended(&self) -> bool;
     /// A picture newer than the last one returned.
     fn frame(&self) -> Option<Frame>;
+    /// The platform player, for the native fullscreen controller (iOS); `None` when there is none to show.
+    #[cfg(target_os = "ios")]
+    fn native_player(&self) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> { None }
 }
 
 impl Playback for VideoPlayer {
@@ -38,6 +41,8 @@ impl Playback for VideoPlayer {
     fn failed(&self) -> bool { VideoPlayer::failed(self) }
     fn ended(&self) -> bool { VideoPlayer::ended(self) }
     fn frame(&self) -> Option<Frame> { VideoPlayer::frame(self) }
+    #[cfg(target_os = "ios")]
+    fn native_player(&self) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> { Some(self.av_player()) }
 }
 
 /// Player over the (already decrypted, in-memory) bytes of the video `key`; `None` when the system cannot play here.
@@ -113,6 +118,12 @@ impl Backend {
                 }
             }
         }
+    }
+
+    /// The player of the fullscreen video `key`, if it is alive.
+    #[cfg(target_os = "ios")]
+    pub fn native_player(&self, key: &str) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+        self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.native_player()
     }
 
     /// Look at every player: report loaded / failed / ended / position to the logic, collect new pictures.

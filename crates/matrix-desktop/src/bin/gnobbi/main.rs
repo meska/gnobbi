@@ -65,6 +65,8 @@ mod members_bench;
 mod message_hits;
 mod metrics;
 mod mobile;
+#[cfg(target_os = "ios")]
+mod native_video;
 mod network;
 mod push_choice;
 mod newchat;

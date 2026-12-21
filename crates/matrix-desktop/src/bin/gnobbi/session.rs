@@ -404,6 +404,11 @@ pub struct Session {
     sheet_on_video: bool,
     /// The video players of the chat and of the viewer (Apple: from memory), and what they are asked for.
     video: crate::video_ui::VideoUi,
+    /// iOS: the viewer's video in AVKit's controller over egui, and where that stands.
+    #[cfg(target_os = "ios")]
+    native: Option<crate::native_video::Native>,
+    #[cfg(target_os = "ios")]
+    native_state: matrix_engine::native_fullscreen::NativeFullscreenState,
     /// The downloaded video bubbles drawn on screen last frame.
     pub video_seen: Vec<String>,
     /// The video the viewer waits for the bytes of, to play it with sound.
@@ -721,6 +726,10 @@ impl Session {
             sharing: false,
             sheet_on_video: false,
             video: crate::video_ui::VideoUi::system(),
+            #[cfg(target_os = "ios")]
+            native: None,
+            #[cfg(target_os = "ios")]
+            native_state: Default::default(),
             video_seen: Vec::new(),
             video_wanted: None,
             video_failed: Default::default(),
@@ -3405,6 +3414,8 @@ impl Session {
 
     /// A video of the viewer plays in the app where the system can (from memory, with sound); until its bytes are here the viewer waits.
     fn viewer_video_start(&mut self, id: &EventId) {
+        #[cfg(target_os = "ios")]
+        self.native_close();
         self.video.close_fullscreen();
         self.video_wanted = None;
         self.video.request_probe();
@@ -3427,11 +3438,59 @@ impl Session {
         crate::viewer::set_playback_session();
         self.video_started = false;
         self.video.open_fullscreen(id.as_str());
+        #[cfg(target_os = "ios")]
+        self.native_open();
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
     /// The Linux preference «System player», mirrored every frame.
     pub fn set_system_video(&mut self, on: bool) { self.video.set_system(on); }
+
+    /// iOS: shows the player in AVKit's controller; if that cannot start, the egui viewer simply goes on playing it.
+    #[cfg(target_os = "ios")]
+    fn native_open(&mut self) {
+        use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State};
+        self.native_close();
+        let (state, _) = State::Closed.transition(Event::OpenRequested);
+        let native = self.video.native_player().and_then(|player| crate::native_video::present(&player));
+        (self.native_state, _) = state.transition(if native.is_some() { Event::Started } else { Event::Failed });
+        self.native = native;
+    }
+
+    #[cfg(target_os = "ios")]
+    fn native_close(&mut self) {
+        self.native = None;
+        self.native_state = Default::default();
+    }
+
+    /// iOS, once per frame: what the controller reports moves the state; leaving it returns to the egui viewer at the same time.
+    #[cfg(target_os = "ios")]
+    fn drive_native(&mut self, ctx: &egui::Context) {
+        use crate::native_video::Raw;
+        use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State, Outcome};
+        let Some(native) = &self.native else { return };
+        let at = self.video.fullscreen().map_or(0., |(_, view)| f64::from(view.position));
+        let mut events: Vec<Event> = native.take().into_iter().filter_map(|raw| match raw {
+            Raw::PipStarted => Some(Event::PipStarted),
+            Raw::Restore => Some(Event::RestoreFromPip),
+            // The restore callback comes first and the window then stops too: only a stop that was not a restore ends the session.
+            Raw::PipStopped => (self.native_state == State::PictureInPicture).then_some(Event::Dismissed(at)),
+        }).collect();
+        if events.is_empty() && self.native_state == State::Playing && native.gone() { events.push(Event::Dismissed(at)); }
+        for event in events {
+            let (state, outcome) = self.native_state.transition(event);
+            self.native_state = state;
+            if let Outcome::Seek(time) = outcome {
+                // The player is the same one: it goes on from here, paused, under the egui controls.
+                if self.video.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Playing) { self.video.toggle_play(); }
+                self.video.seek(time as f32);
+                self.native = None;
+                ctx.request_repaint();
+                return;
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
 
     /// The picture of each inline video that plays, for the bubbles to draw.
     pub fn video_frames(&self) -> std::collections::HashMap<EventId, egui::TextureHandle> {
@@ -3482,6 +3541,8 @@ impl Session {
             self.media.request_video_bytes(scope, EventId::new(&key));
         }
         // Nothing plays in the bubbles while the app sleeps or the viewer covers them.
+        #[cfg(target_os = "ios")]
+        self.drive_native(ctx);
         let seen = std::mem::take(&mut self.video_seen);
         self.video.frame(ctx, if crate::suspend::is_suspended() || self.viewer.is_some() { &[] } else { &seen });
         // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
@@ -3536,6 +3597,8 @@ impl Session {
         self.media.cancel_video_bytes();
         self.viewer_pages = 0;
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
+        #[cfg(target_os = "ios")]
+        self.native_close();
         self.video.close_fullscreen();
         self.video_wanted = None;
         if item.video { self.viewer_video_start(&item.id); }
@@ -3550,6 +3613,8 @@ impl Session {
         self.media.cancel_video_bytes();
         self.avatar_full = None;
         self.viewer = None;
+        #[cfg(target_os = "ios")]
+        self.native_close();
         self.video.close_fullscreen();
         self.video_wanted = None;
         true
