@@ -367,7 +367,7 @@ fn sign_out_button(ui: &mut egui::Ui) -> bool {
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, t: &DesignTokens) -> Option<Launch> {
     let mut out = None;
     let mut back = false;
-    let mut pw = false;
+    let (mut pw, mut reset) = (false, false);
     // One column: the password page slides over this one, which stays under it.
     let under = crate::layout::compact(ctx) && rail.password;
     let own = session.as_ref().map_or(crate::avatar::Avatar::Missing, |s| s.own_avatar());
@@ -392,6 +392,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
                         let shown = card(ui, s, form, current, &mut logout, t);
                         if shown {
                             pw |= crate::settings::nav_row(ui, i18n::t("Change password"), crate::icons::Icon::Key, t).clicked();
+                            // Same account as before: the flow opens on the active session's verification.
+                            reset = crate::settings::nav_row(ui, i18n::t("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
                             // The addresses of the account this page shows (the active one), as the switches have always been.
                             if let Some(v) = s.verification.as_mut() {
                                 let rows = v.email_push().rows.clone();
@@ -449,6 +451,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
     if (!rail.accounts || (!form.profile.as_os_str().is_empty() && form.profile != current)) && !form.sent {
         form.discard();
     }
+    rail.reset_identity |= reset;
     if pw {
         rail.set_password(true);
     }
@@ -875,6 +878,53 @@ mod tests {
             for a in ["a@x.it", "b@x.it", "c@x.it"] {
                 assert!(seen.iter().any(|s| s == a), "{width}: {a} in {seen:?}");
             }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// «Reimposta identità» is a row of Account → Active account (not of the settings list); a tap asks for the same confirmation as before.
+    #[test]
+    fn account_page_has_reset_identity_row_that_opens_the_confirmation() {
+        use eframe::egui::{Event, Modifiers, PointerButton};
+        use matrix_desktop::DeviceVerification;
+        use matrix_domain::AccountId;
+        use matrix_engine::verification::VerificationEvent;
+        let base = std::env::temp_dir().join(format!("gnobbi-account-reset-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
+        session.verification = Some(v);
+        let label = matrix_desktop::i18n::t("Reset identity");
+        for width in [436., 1280.] {
+            let ctx = crate::icons::test_context();
+            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
+            let mut form = super::Form::default();
+            let mut at = None;
+            for frame in 0..44 {
+                let mut events = vec![];
+                if let (Some(p), 40..) = (at, frame) {
+                    events.push(Event::PointerMoved(p));
+                    events.push(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: frame == 40, modifiers: Modifiers::NONE });
+                }
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear();
+                if frame == 39 {
+                    let found: Vec<egui::Pos2> = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(8., 4.)), _ => None }).collect();
+                    assert_eq!(found.len(), 1, "{width}: one «Reset identity» row in Account");
+                    at = found.first().copied();
+                    assert!(!rail.reset_identity);
+                }
+            }
+            assert!(rail.reset_identity, "{width}: the tap asks the shell to open the flow");
+            // The shell does exactly this with the flag: the first screen is the confirmation.
+            let v = session.verification.as_mut().unwrap();
+            v.open_identity_reset();
+            assert!(matches!(v.identity, Some(matrix_desktop::identity_reset::Step::Confirm)));
+            v.cancel_identity_reset();
         }
         let _ = std::fs::remove_dir_all(&base);
     }

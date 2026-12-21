@@ -175,7 +175,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
-    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity, mut email) = (false, false, false, false, false, false, false);
+    let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut email) = (false, false, false, false, false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
     let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.email);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
@@ -188,7 +188,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     devices = nav_row(ui, tr("Devices"), crate::icons::Icon::Desktop, t).clicked();
                     email = email_row && nav_row(ui, tr("Email"), crate::icons::Icon::PaperPlaneRight, t).clicked();
                     customize = nav_row(ui, tr("Customize"), crate::icons::Icon::Palette, t).clicked();
-                    reset_identity = nav_row(ui, tr("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
                     section(ui, tr("Chat"), t);
                     changed |= switch(ui, tr("Read receipts"), &mut p.read_receipts, t);
                     changed |= switch(ui, tr("Hide deleted messages"), &mut p.hide_redacted, t);
@@ -268,7 +267,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
         });
     });
     rail.feedback |= feedback;
-    rail.reset_identity |= reset_identity;
     if closed {
         rail.settings = false;
     }
@@ -362,6 +360,7 @@ mod tests {
             account |= seen.iter().any(|s| s == matrix_desktop::i18n::t("Account"));
             assert!(account, "{width}: the drawer was drawn (row «Account» present)");
             assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Change password")), "{width}: no «Change password» row in the settings");
+            assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Reset identity")), "{width}: «Reset identity» lives in Account, not in the settings list");
             assert!(!seen.iter().any(|s| s.contains(matrix_desktop::i18n::t("Notifications via email"))), "{width}: the email switches live in Account, not in the settings list");
         }
     }
