@@ -186,16 +186,22 @@ mod linux {
         let mut looping = false;
         let mut seek_preroll = false;
         let mut seeking = false;
+        let mut pause_after_seek = false;
         let mut progress = Instant::now();
         loop {
             while let Ok(request) = rx.try_recv() {
                 match request? {
                     OwnedRequest::Play => {
+                        pause_after_seek = false;
                         if ended { pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?; ended = false; }
                         seek_preroll = false;
                         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::BackendFault)?; playing = true; progress = Instant::now();
                     }
-                    OwnedRequest::Pause => { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; playing = false; }
+                    OwnedRequest::Pause => {
+                        if seeking { pause_after_seek = true; seek_preroll = true; }
+                        else { pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?; }
+                        playing = false;
+                    }
                     OwnedRequest::Seek(ms) => {
                         if duration == 0 || ms > duration || ms.checked_mul(1_000_000).is_none_or(|ns| ns == u64::MAX) {
                             return Err(VideoError::InvalidMedia);
@@ -204,7 +210,9 @@ mod linux {
                         while let Some(message) = bus.pop() {
                             if matches!(message.view(), gst::MessageView::Error(_)) { return Err(VideoError::BackendFault); }
                         }
-                        pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(ms)).map_err(|_| VideoError::BackendFault)?;
+                        // An exact end seek has no preroll and can expose a stale frame.
+                        let target = if ms == duration { ms.saturating_sub(1) } else { ms };
+                        pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(target)).map_err(|_| VideoError::BackendFault)?;
                         ended = false;
                         seek_preroll = !playing;
                         seeking = true;
@@ -235,7 +243,13 @@ mod linux {
             while let Some(message) = bus.pop() {
                 match message.view() {
                     gst::MessageView::Eos(_) if looping => pipeline.0.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::ZERO).map_err(|_| VideoError::BackendFault)?,
-                    gst::MessageView::AsyncDone(_) => seeking = false,
+                    gst::MessageView::AsyncDone(_) => {
+                        seeking = false;
+                        if pause_after_seek {
+                            pipeline.0.set_state(gst::State::Paused).map_err(|_| VideoError::BackendFault)?;
+                            pause_after_seek = false;
+                        }
+                    }
                     gst::MessageView::Eos(_) => { playing = false; ended = true; protocol::write_response(output, &Response::Ended)?; output.flush().map_err(|_| VideoError::BackendFault)?; }
                     gst::MessageView::Error(_) => return Err(VideoError::BackendFault),
                     _ => (),

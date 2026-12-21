@@ -87,6 +87,36 @@ fn playing_real_video_emits_frames_and_end() {
 }
 
 #[test]
+fn looping_real_video_restarts_without_ending() {
+    use std::{os::fd::AsRawFd, time::{Duration, Instant}};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/red.mp4"))).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+    write_request(&mut input, Request::Loop(true)).unwrap();
+    write_request(&mut input, Request::Play).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = 0;
+    let mut restarted = false;
+    while Instant::now() < deadline {
+        let mut poll = libc::pollfd { fd: output.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&mut poll, 1, 200) } != 1 { continue; }
+        match read_response(&mut output).unwrap() {
+            Response::Frame { pts_ms, .. } => { if pts_ms < last { restarted = true; break; } last = pts_ms; }
+            other => panic!("unexpected loop response: {other:?}"),
+        }
+    }
+    if !restarted { let _ = child.kill(); let _ = child.wait(); panic!("video did not loop"); }
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn replay_after_end_produces_another_frame() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -145,6 +175,57 @@ fn seek_while_paused_emits_the_requested_frame() {
     let available = unsafe { libc::poll(&mut poll, 1, 3000) };
     if available != 1 { let _ = child.kill(); let _ = child.wait(); panic!("no frame after paused seek"); }
     assert!(matches!(read_response(&mut output), Ok(Response::Frame { pts_ms: 1900..=2100, .. })));
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn seek_to_exact_duration_does_not_show_an_old_frame() {
+    use std::os::fd::AsRawFd;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/fade.mp4"))).unwrap();
+    let Ok(Response::Ready(duration)) = read_response(&mut output) else { panic!("missing ready") };
+    write_request(&mut input, Request::Seek(duration)).unwrap();
+    let mut poll = libc::pollfd { fd: output.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    if unsafe { libc::poll(&mut poll, 1, 3000) } != 1 { let _ = child.kill(); let _ = child.wait(); panic!("no end or frame at duration"); }
+    let result = read_response(&mut output).unwrap();
+    assert!(matches!(result, Response::Ended) || matches!(result, Response::Frame { pts_ms, .. } if pts_ms >= duration.saturating_sub(100)), "wrong response at {duration} ms: {:?}", match result { Response::Frame { pts_ms, .. } => Some(pts_ms), _ => None });
+    write_request(&mut input, Request::Close).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn seek_then_pause_delivers_the_requested_frame() {
+    use std::{io::Write, os::fd::AsRawFd};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    write_request(&mut input, Request::Hello).unwrap();
+    assert_eq!(read_response(&mut output), Ok(Response::Available));
+    write_request(&mut input, Request::Open(include_bytes!("../../matrix-engine/tests/fixtures/fade.mp4"))).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+    write_request(&mut input, Request::Play).unwrap();
+    assert!(matches!(read_response(&mut output), Ok(Response::Frame { .. })));
+    let mut commands = Vec::new();
+    write_request(&mut commands, Request::Seek(2000)).unwrap();
+    write_request(&mut commands, Request::Pause).unwrap();
+    input.write_all(&commands).unwrap();
+    input.flush().unwrap();
+    let mut poll = libc::pollfd { fd: output.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    if unsafe { libc::poll(&mut poll, 1, 3000) } != 1 { let _ = child.kill(); let _ = child.wait(); panic!("no paused frame after seek"); }
+    let response = read_response(&mut output).unwrap();
+    assert!(matches!(response, Response::Frame { pts_ms: 1900..=2100, .. }), "unexpected response: {response:?}");
+    write_request(&mut input, Request::Seek(1000)).unwrap();
+    if unsafe { libc::poll(&mut poll, 1, 3000) } != 1 { let _ = child.kill(); let _ = child.wait(); panic!("session unusable after seek and pause"); }
+    assert!(matches!(read_response(&mut output), Ok(Response::Frame { pts_ms: 900..=1100, .. })));
     write_request(&mut input, Request::Close).unwrap();
     drop(input);
     assert!(child.wait().unwrap().success());

@@ -52,9 +52,11 @@ impl LinuxPlayback {
                             }
                             Command::Seek(seconds) if matches!(session.state(), SessionState::Paused | SessionState::Playing | SessionState::Ended) => {
                                 let duration = worker_state.lock().map_err(|_| VideoError::BackendFault)?.duration;
-                                if !seconds.is_finite() || seconds < 0. || seconds >= (u64::MAX / 1_000_000) as f64 / 1000. || (duration > 0. && seconds > duration) { return Err(VideoError::InvalidMedia); }
+                                if !seconds.is_finite() || seconds < 0. || seconds >= (u64::MAX / 1_000_000) as f64 / 1000. { return Err(VideoError::InvalidMedia); }
                                 if duration == 0. { continue; }
-                                session.send(Request::Seek((seconds * 1000.) as u64))?;
+                                let ms = (seconds * 1000.).round() as u64;
+                                if ms > (duration * 1000.).round() as u64 { return Err(VideoError::InvalidMedia); }
+                                session.send(Request::Seek(ms))?;
                                 worker_state.lock().map_err(|_| VideoError::BackendFault)?.ended = false;
                             }
                             _ => {}
