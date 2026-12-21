@@ -118,7 +118,7 @@ fn language_name(code: &str) -> &str {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Model { #[default] Absent, Download(u8), Installed }
 
 #[derive(Default)]
@@ -152,5 +152,107 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
                 });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::touch_menu::Action;
+
+    fn row(text: &str) -> Row { Row::Result(Arc::new(Zeroizing::new(text.into()))) }
+
+    /// One frame of `draw` with the pointer events given; the labelled nodes (the screen reader's view) come back with their bounds.
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>, draw: &mut dyn FnMut(&mut Ui)) -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480., 400.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| draw(ui));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
+            let b = n.bounds()?;
+            let text = n.label().or_else(|| n.value())?.to_owned();
+            Some((text, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        }).collect()
+    }
+
+    fn context() -> egui::Context {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    /// Taps the control called `name` (found through its accessible label) and returns what `draw` reported.
+    fn tap<T: Copy>(name: &str, draw: &mut dyn FnMut(&mut Ui) -> Option<T>) -> Option<T> {
+        let ctx = context();
+        let mut got = None;
+        let mut run = |ctx: &egui::Context, events| frame(ctx, events, &mut |ui| { if let Some(v) = draw(ui) { got = Some(v); } });
+        let mut nodes = Vec::new();
+        for _ in 0..3 { nodes = run(&ctx, vec![]); }
+        let at = nodes.iter().find(|(l, _)| l.contains(name)).unwrap_or_else(|| panic!("no control «{name}» in {nodes:?}")).1.center();
+        for pressed in [None, Some(true), Some(false)] {
+            let mut events = vec![egui::Event::PointerMoved(at)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+            run(&ctx, events);
+        }
+        got
+    }
+
+    #[test]
+    fn the_menu_offers_what_the_row_allows_and_nothing_when_unsupported() {
+        use Availability::*;
+        assert!(menu(Unsupported, None).is_none() && menu(Unsupported, Some(&row("x"))).is_none());
+        for supported in [Ready, NeedsModel { id: "m", bytes: 1 }, NeedsSystemAsset] {
+            assert_eq!(menu(supported, None), Some(Action::Transcribe));
+            assert_eq!(menu(supported, Some(&Row::Empty)), Some(Action::Transcribe));
+            assert_eq!(menu(supported, Some(&Row::Failed(Error::Failed))), Some(Action::Transcribe));
+            assert_eq!(menu(supported, Some(&row("x"))), Some(Action::HideTranscript));
+            for busy in [Row::Consent, Row::Download(1), Row::Queued, Row::Running(None)] { assert!(menu(supported, Some(&busy)).is_none()); }
+        }
+    }
+
+    #[test]
+    fn the_result_text_is_in_the_accessibility_tree() {
+        let ctx = context();
+        let t = &matrix_desktop::LIGHT;
+        let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| { bubble(ui, &row("ciao mondo"), t); })).last().unwrap();
+        assert!(nodes.iter().any(|(l, _)| l == "ciao mondo"), "{nodes:?}");
+    }
+
+    #[test]
+    fn every_state_is_drawn_and_its_buttons_report_the_press() {
+        let t = &matrix_desktop::LIGHT;
+        let pressed = |name: &str, state: Row| tap(name, &mut |ui| bubble(ui, &state, t).map(|p| std::mem::discriminant(&p)));
+        assert_eq!(pressed("Download", Row::Consent), Some(std::mem::discriminant(&Press::Download)));
+        assert_eq!(pressed("Cancel", Row::Consent), Some(std::mem::discriminant(&Press::Cancel)));
+        assert_eq!(pressed("Cancel", Row::Download(30)), Some(std::mem::discriminant(&Press::Cancel)));
+        assert_eq!(pressed("Cancel", Row::Queued), Some(std::mem::discriminant(&Press::Cancel)));
+        assert_eq!(pressed("Cancel", Row::Running(None)), Some(std::mem::discriminant(&Press::Cancel)));
+        assert_eq!(pressed("Cancel", Row::Running(Some(70))), Some(std::mem::discriminant(&Press::Cancel)));
+        for error in [Error::TooLong, Error::Language, Error::Network, Error::Storage, Error::Invalid, Error::Failed] {
+            assert_eq!(pressed("Retry", Row::Failed(error)), Some(std::mem::discriminant(&Press::Start)));
+        }
+        let ctx = context();
+        let texts = |state: Row| -> Vec<String> { (0..3).map(|_| frame(&ctx, vec![], &mut |ui| { bubble(ui, &state, t); })).last().unwrap().into_iter().map(|n| n.0).collect() };
+        assert!(texts(Row::Empty).iter().any(|l| l == "No speech"));
+        assert!(texts(Row::Download(30)).iter().any(|l| l.contains("30")));
+        assert!(texts(Row::Running(Some(70))).iter().any(|l| l.contains("70")));
+        assert!(texts(Row::Failed(Error::TooLong)).iter().any(|l| l == "Too long"));
+    }
+
+    #[test]
+    fn the_settings_model_row_follows_the_state() {
+        let t = &matrix_desktop::LIGHT;
+        for (model, name, want) in [(Model::Absent, "Download", Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
+            let mut state = Settings { model, ..Default::default() };
+            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.action.take().map(|p| std::mem::discriminant(&p)) });
+            if support() == Availability::Unsupported { assert!(got.is_none()); } else { assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}"); }
+        }
+    }
+
+    #[test]
+    fn both_languages_have_a_name_that_is_not_the_code() {
+        assert_eq!(LANGS, ["it", "en"]);
+        for code in LANGS { assert_ne!(language_name(code), *code); }
     }
 }

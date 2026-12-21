@@ -43,6 +43,12 @@ pub enum MediaCommand {
         tag: crate::RequestTag,
         event: EventId,
     },
+    /// The voice note as 16 kHz PCM in memory for the transcriber: never a file, never the media store.
+    #[cfg(feature = "stt-whisper")]
+    SpeechAudio {
+        tag: crate::RequestTag,
+        event: EventId,
+    },
     /// Fetch the original of any attachment into the in-memory auto cache (never to disk), refusing more than
     /// `max_bytes` while it is received; Open, Save and the picture read it from there afterwards.
     Prefetch {
@@ -90,6 +96,13 @@ pub enum MediaEvent {
         tag: crate::RequestTag,
         event: EventId,
         result: Result<(), MediaError>,
+    },
+    /// The answer of a `SpeechAudio`.
+    #[cfg(feature = "stt-whisper")]
+    SpeechAudio {
+        tag: crate::RequestTag,
+        event: EventId,
+        result: Result<crate::transcribe::Pcm16k, crate::transcribe::SttError>,
     },
     /// Bytes received so far by a save or a video open; `total` is the size the sender declared.
     Progress {

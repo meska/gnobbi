@@ -213,7 +213,7 @@ impl AccountSession {
 
 /// The source, declared size and MIME of an exact scoped message. `any` also accepts
 /// images and files (Save); the system player only takes `m.video` and `m.audio`.
-async fn attachment(
+pub(crate) async fn attachment(
     client: &matrix_sdk::Client,
     account: matrix_domain::AccountId,
     tag: &RequestTag,

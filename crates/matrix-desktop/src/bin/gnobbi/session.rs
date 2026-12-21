@@ -527,6 +527,10 @@ pub struct Session {
     pub transcripts: matrix_desktop::transcript_cache::TranscriptCache,
     #[cfg(feature = "stt-whisper")]
     pub speech: crate::transcription::View,
+    #[cfg(feature = "stt-whisper")]
+    speech_run: crate::speech_job::Run,
+    #[cfg(feature = "stt-whisper")]
+    speech_back: crate::speech_job::Back,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -809,6 +813,10 @@ impl Session {
             transcripts: matrix_desktop::transcript_cache::TranscriptCache::new(128, 2 * 1024 * 1024),
             #[cfg(feature = "stt-whisper")]
             speech: Default::default(),
+            #[cfg(feature = "stt-whisper")]
+            speech_run: Default::default(),
+            #[cfg(feature = "stt-whisper")]
+            speech_back: crate::speech_job::Back::new(dirs.clone()),
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
@@ -904,7 +912,7 @@ impl Session {
         self.pending = self.history.select(self.sidebar.selected().map(|r| r.scope.clone()));
         self.forget_shared_lists();
         #[cfg(feature = "stt-whisper")]
-        self.transcripts.clear();
+        self.clear_transcripts();
         self.reconnecting = true;
         Ok(())
     }
@@ -1346,6 +1354,66 @@ impl Session {
     }
 
     /// One thumbnail at a time, newest first; a picture that failed stays a text row.
+    /// Logout, account change, replaced session: cache, rows, queue and the job in flight all go.
+    #[cfg(feature = "stt-whisper")]
+    pub fn clear_transcripts(&mut self) {
+        self.transcripts.clear();
+        self.speech_run.reset(&mut self.speech);
+    }
+
+    /// A press on a voice note (bubble or menu), or on the «Transcription» settings.
+    #[cfg(feature = "stt-whisper")]
+    pub fn speech_act(&mut self, id: matrix_domain::ScopedTimelineId, press: crate::transcription::Press, ctx: &egui::Context) {
+        self.speech_back.set_ctx(ctx);
+        self.speech_back.check_model();
+        self.speech_run.press(&mut self.speech, &mut self.transcripts, matrix_engine::transcribe::availability(&self.speech_run.lang()), id, press);
+        ctx.request_repaint();
+    }
+
+    /// The settings and the session share the language and the model row; `visible` is the settings page being open.
+    #[cfg(feature = "stt-whisper")]
+    pub fn speech_settings(&mut self, state: &mut crate::transcription::Settings, visible: bool, ctx: &egui::Context) {
+        self.speech_back.set_ctx(ctx);
+        if visible { self.speech_back.check_model(); }
+        self.speech_run.set_language(state.language);
+        state.model = self.speech_run.model();
+        if let Some(press) = state.action.take() {
+            self.speech_run.settings(&mut self.speech, press);
+            ctx.request_repaint();
+        }
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    fn drive_speech(&mut self, ctx: &egui::Context) -> bool {
+        use crate::speech_job::{Order, Update};
+        self.speech_back.set_ctx(ctx);
+        let mut changed = false;
+        if let Some((id, press)) = self.speech.action.take() { self.speech_act(id, press, ctx); }
+        if let Some((event, audio)) = self.media.take_speech() {
+            self.speech_run.on_audio(&mut self.speech, &mut self.transcripts, &event, audio);
+            changed = true;
+        }
+        for update in self.speech_back.poll() {
+            let avail = matrix_engine::transcribe::availability(&self.speech_run.lang());
+            changed |= !matches!(update, Update::Progress(_));
+            match update {
+                Update::Checked(installed) => self.speech_run.set_checked(&mut self.speech, &mut self.transcripts, avail, installed),
+                Update::Progress(percent) => self.speech_run.on_download_progress(&mut self.speech, percent),
+                Update::Downloaded(outcome) => self.speech_run.on_download(&mut self.speech, &mut self.transcripts, avail, outcome),
+                Update::Event(event) => self.speech_run.on_event(&mut self.speech, &mut self.transcripts, event),
+            }
+        }
+        for order in std::mem::take(&mut self.speech_run.orders) {
+            match order {
+                Order::Fetch(id) => if let matrix_domain::TimelineId::Server(event) = id.id { self.media.request_speech(id.scope, event); },
+                Order::CancelFetch => self.media.cancel_speech(),
+                other => self.speech_back.exec(other),
+            }
+            changed = true;
+        }
+        changed
+    }
+
     fn drive_media(&mut self, ctx: &egui::Context) -> bool {
         self.drive_video(ctx);
         let mut changed = false;
@@ -1492,6 +1560,8 @@ impl Session {
                 changed = true;
             }
         }
+        #[cfg(feature = "stt-whisper")]
+        { changed |= self.drive_speech(ctx); }
         if let Some((id, result)) = self.media.take_audio() {
             let seek = PendingSeek::land(&mut self.audio_seek, &id);
             match result {
@@ -2752,9 +2822,13 @@ impl Session {
         #[cfg(feature = "stt-whisper")]
         if let OperationResult::TranscriptInvalidated { ref scope, ref events } = result {
             match scope {
-                None => self.transcripts.clear(),
-                Some(scope) if events.is_empty() => self.transcripts.invalidate_room(scope.account_id.as_u64(), scope.room_id.as_str()),
-                Some(scope) => for event in events { self.transcripts.invalidate(scope.account_id.as_u64(), scope.room_id.as_str(), event); },
+                None => self.clear_transcripts(),
+                Some(scope) => {
+                    let (account, room) = (scope.account_id.as_u64(), scope.room_id.as_str());
+                    if events.is_empty() { self.transcripts.invalidate_room(account, room); } else { for event in events { self.transcripts.invalidate(account, room, event); } }
+                    // The view and the job in flight go with the cache: no late answer comes back.
+                    self.speech_run.forget(&mut self.speech, account, Some(room), events);
+                }
             }
             return true;
         }
@@ -6439,6 +6513,28 @@ mod restore_tests {
     }
 
     #[cfg(feature = "stt-whisper")]
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn redaction_logout_and_gap_also_clear_the_transcript_rows_and_the_job() {
+        use crate::transcription::Row;
+        let d = dir("transcript-rows");
+        let mut s = session(&d);
+        let (a, b) = (scope(A), scope(B));
+        let id = |scope: &matrix_domain::RoomScope, e: &str| matrix_domain::ScopedTimelineId { scope: scope.clone(), id: matrix_domain::TimelineId::Server(matrix_domain::EventId::new(e)) };
+        let rows = |s: &mut Session| { let m = std::sync::Arc::make_mut(&mut s.speech.rows); m.insert(id(&a, "$one"), Row::Empty); m.insert(id(&a, "$two"), Row::Empty); m.insert(id(&b, "$one"), Row::Empty); };
+        rows(&mut s);
+        s.handle_result(OperationResult::TranscriptInvalidated { scope: Some(a.clone()), events: vec!["$one".into()] });
+        assert!(s.speech.rows.get(&id(&a, "$one")).is_none() && s.speech.rows.get(&id(&a, "$two")).is_some() && s.speech.rows.get(&id(&b, "$one")).is_some());
+        s.handle_result(OperationResult::TranscriptInvalidated { scope: Some(a.clone()), events: Vec::new() });
+        assert!(s.speech.rows.get(&id(&a, "$two")).is_none() && s.speech.rows.get(&id(&b, "$one")).is_some(), "a gap in a room empties that room only");
+        s.handle_result(OperationResult::TranscriptInvalidated { scope: None, events: Vec::new() });
+        assert!(s.speech.rows.is_empty());
+        rows(&mut s);
+        s.clear_transcripts();
+        assert!(s.speech.rows.is_empty(), "logout and account change empty the view with the cache");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn account_switch_discards_both_sessions_transcripts() {
         let (mut app, dirs) = two_accounts_one_in_a_space("transcript-switch", true);

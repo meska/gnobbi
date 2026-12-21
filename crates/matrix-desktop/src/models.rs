@@ -18,7 +18,7 @@ pub(crate) fn redirect_policy() -> reqwest::redirect::Policy {
     })
 }
 
-fn path(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<PathBuf> {
+pub fn path(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<PathBuf> {
     if model.id.is_empty() || !model.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid model id"));
     }

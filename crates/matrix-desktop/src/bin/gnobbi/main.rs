@@ -104,6 +104,8 @@ mod touch_list;
 mod touch_menu;
 #[cfg(feature = "stt-whisper")]
 mod transcription;
+#[cfg(feature = "stt-whisper")]
+mod speech_job;
 mod video_ui;
 mod viewer;
 mod wallpaper;
@@ -336,8 +338,8 @@ impl App {
         if i >= self.parked.len() { return; }
         #[cfg(feature = "stt-whisper")]
         {
-            if let Some(session) = self.session.as_mut() { session.transcripts.clear(); }
-            self.parked[i].session.transcripts.clear();
+            if let Some(session) = self.session.as_mut() { session.clear_transcripts(); }
+            self.parked[i].session.clear_transcripts();
         }
         let target = self.dirs.as_ref().and_then(|d| matrix_desktop::AccountCatalog::load(d).id_for_root(d, &self.parked[i].root)).map(|id| id.as_u64());
         matrix_domain::qeprintln!("Gnobbi: switch request catalog={target:?}");
@@ -608,7 +610,7 @@ impl App {
                     let control = session.control();
                     control.logout_and_stop();
                     #[cfg(feature = "stt-whisper")]
-                    if dir == self.root { if let Some(s) = self.session.as_mut() { s.transcripts.clear(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.transcripts.clear(); }
+                    if dir == self.root { if let Some(s) = self.session.as_mut() { s.clear_transcripts(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.clear_transcripts(); }
                     // The pictures of this account must not outlive its session.
                     if dir == self.root { if let Some(s) = self.session.as_mut() { s.thumbs.clear(); } } else if let Some(p) = self.parked.iter_mut().find(|p| p.root == dir) { p.session.thumbs.clear(); }
                     so.wait_for(control);
@@ -708,7 +710,7 @@ impl App {
             }
             Err(error) => {
                 #[cfg(feature = "stt-whisper")]
-                if let Some(session) = self.session.as_mut() { session.transcripts.clear(); }
+                if let Some(session) = self.session.as_mut() { session.clear_transcripts(); }
                 if let Some(mut session) = self.session.take() {
                     session.cancel_json_copy();
                     self.parked.push(Parked { root: self.root.clone(), session, recorded: self.recorded });
@@ -885,6 +887,8 @@ impl eframe::App for App {
         session.presence_event = presence;
         session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
+        #[cfg(feature = "stt-whisper")]
+        session.speech_settings(&mut self.rail.transcription, self.rail.settings, ctx);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
         let mut wake = None;
@@ -2346,6 +2350,8 @@ impl App {
             if std::mem::take(&mut acts.cancel_transfer) { s.cancel_transfer(); }
             if let Some(user) = acts.profile.take() { s.open_profile_from_chat(user); }
             if let Some(id) = acts.play.take() { s.play_audio(id); }
+            #[cfg(feature = "stt-whisper")]
+            if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ui.ctx()); }
             if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }
             s.reaction_acts(std::mem::take(&mut acts.react), ui.ctx(), t);
             if acts.open_link.is_some() { self.pending_web = acts.open_link; }
@@ -2575,6 +2581,8 @@ impl App {
                             (menu, save, thread)
                         } else {
                             (acts.reply_jump, acts.picture, acts.play, acts.vote, acts.votes, acts.open_link, acts.profile, acts.scrub) = (None, None, None, None, None, None, None, None);
+                            #[cfg(feature = "stt-whisper")]
+                            { acts.speech.action = None; }
                             acts.sticker = None;
                             acts.open_file = None;
                             acts.share_file = None;
@@ -2618,6 +2626,8 @@ impl App {
                 if let Some(id) = acts.play.take() {
                     s.play_audio(id);
                 }
+                #[cfg(feature = "stt-whisper")]
+                if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ui.ctx()); }
                 if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }
                 if let Some((id, ix)) = acts.vote {
                     s.vote(id, ix);

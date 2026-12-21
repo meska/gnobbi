@@ -53,6 +53,10 @@ pub fn start_whisper_worker() -> (tokio::sync::mpsc::Sender<TranscribeCommand>, 
             let id = command.id;
             let progress = output.clone();
             let result = tokio::task::spawn_blocking(move || {
+                #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
+                if backend() == Backend::Apple {
+                    return crate::transcribe_apple::transcribe(command.pcm, &command.lang, &command.cancel);
+                }
                 transcribe_whisper(command.pcm, &command.lang, &command.model, &command.cancel, |fraction| {
                     let _ = progress.try_send(TranscribeEvent::Progress { id, fraction });
                 })
@@ -160,14 +164,26 @@ pub fn select_backend(os: &str, major: u32) -> Backend {
     }
 }
 
+/// The engine this process runs on, read at run time (macOS/iOS depend on the OS version).
+#[cfg(feature = "stt-whisper")]
+pub fn backend() -> Backend {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let major = u32::try_from(objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion).unwrap_or(0);
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let major = 0;
+    select_backend(std::env::consts::OS, major)
+}
+
+/// Part of the transcript cache key: a different engine or model revision is a miss.
+#[cfg(feature = "stt-whisper")]
+pub fn engine_id() -> EngineId {
+    if backend() == Backend::Apple { EngineId::Apple } else { EngineId::Whisper("base-q5_1".into()) }
+}
+
 pub fn availability(_lang: &Lang) -> Availability {
     #[cfg(feature = "stt-whisper")]
     {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let major = u32::try_from(objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion).unwrap_or(0);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let major = 0;
-        match select_backend(std::env::consts::OS, major) {
+        match backend() {
             Backend::Whisper => Availability::NeedsModel { id: "base-q5_1", bytes: 59_707_625 },
             Backend::Apple => {
                 #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
@@ -197,6 +213,18 @@ pub async fn fetch_audio(
         .await.map_err(|_| SttError::Engine)?;
     if tag.is_cancelled() { return Err(SttError::Cancelled); }
     result
+}
+
+/// The audio of one chat event, ready for the worker: fetched, decoded and resampled in memory only.
+#[cfg(feature = "stt-whisper")]
+pub async fn fetch_event_audio(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    tag: &crate::RequestTag,
+    event: &matrix_domain::EventId,
+) -> Result<Pcm16k, SttError> {
+    let (source, ..) = crate::video_file::attachment(client, account, tag, event, false).await.map_err(|_| SttError::Engine)?;
+    fetch_audio(client, source, tag, |_| ()).await
 }
 
 #[cfg(feature = "stt-whisper")]

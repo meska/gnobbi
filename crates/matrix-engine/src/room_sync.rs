@@ -363,6 +363,19 @@ impl RoomListWorker {
                                     }
                                     continue;
                                 }
+                                #[cfg(feature = "stt-whisper")]
+                                MediaCommand::SpeechAudio { tag, event } => {
+                                    if !tag.is_cancelled() {
+                                        let (client, stop, done) = (media_client.clone(), media_stop.clone(), saved_tx.clone());
+                                        tokio::spawn(async move {
+                                            let fetch = crate::transcribe::fetch_event_audio(&client, account, &tag, &event);
+                                            if let Some(result) = until_stopped(&stop, fetch).await {
+                                                let _ = done.send(MediaEvent::SpeechAudio { tag, event, result });
+                                            }
+                                        });
+                                    }
+                                    continue;
+                                }
                                 MediaCommand::Prefetch { tag, event, max_bytes } => {
                                     if !tag.is_cancelled() {
                                         spawn_prefetch(&media_client, account, &media_stop, &saved_tx, tag, event, max_bytes);

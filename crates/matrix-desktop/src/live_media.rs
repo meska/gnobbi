@@ -46,6 +46,15 @@ pub struct LiveMedia {
     audio: Option<EventId>,
     audio_command: Option<MediaCommand>,
     audio_done: Option<(EventId, Result<OpenedAudio, MediaError>)>,
+    /// The voice note being transcribed, as PCM in memory: its own lane that a room change does not cancel.
+    #[cfg(feature = "stt-whisper")]
+    speech_views: ViewRequests,
+    #[cfg(feature = "stt-whisper")]
+    speech: Option<EventId>,
+    #[cfg(feature = "stt-whisper")]
+    speech_command: Option<MediaCommand>,
+    #[cfg(feature = "stt-whisper")]
+    speech_done: Option<(EventId, Result<matrix_engine::transcribe::Pcm16k, matrix_engine::transcribe::SttError>)>,
     /// The in-app video player's bytes (memory only): its own lane, one video at a time.
     bytes_views: ViewRequests,
     bytes: Option<EventId>,
@@ -163,6 +172,27 @@ impl LiveMedia {
         self.audio = Some(event.clone());
         self.audio_done = None;
         self.audio_command = Some(MediaCommand::OpenAudio { tag, event });
+    }
+    /// Fetch and decode the note of `event` for the transcriber (one at a time; a new request replaces the old).
+    #[cfg(feature = "stt-whisper")]
+    pub fn request_speech(&mut self, scope: RoomScope, event: EventId) {
+        let Ok(tag) = self.speech_views.start(scope) else {
+            self.speech_done = Some((event, Err(matrix_engine::transcribe::SttError::Engine)));
+            return;
+        };
+        self.speech = Some(event.clone());
+        self.speech_done = None;
+        self.speech_command = Some(MediaCommand::SpeechAudio { tag, event });
+    }
+    /// Stop the fetch: its answer, if it comes, is dropped.
+    #[cfg(feature = "stt-whisper")]
+    pub fn cancel_speech(&mut self) {
+        self.speech_views.cancel();
+        (self.speech, self.speech_command, self.speech_done) = (None, None, None);
+    }
+    #[cfg(feature = "stt-whisper")]
+    pub fn take_speech(&mut self) -> Option<(EventId, Result<matrix_engine::transcribe::Pcm16k, matrix_engine::transcribe::SttError>)> {
+        self.speech_done.take()
     }
     /// Ask for the bytes of the video `event` for the in-app player; false while another video's bytes are on their way.
     pub fn request_video_bytes(&mut self, scope: RoomScope, event: EventId) -> bool {
@@ -397,6 +427,16 @@ impl LiveMedia {
                 }
             }
         }
+        #[cfg(feature = "stt-whisper")]
+        if let Some(command) = self.speech_command.take() {
+            match sender.try_send(command) {
+                Ok(()) => (),
+                Err(matrix_engine::TrySendError::Full(c) | matrix_engine::TrySendError::Busy(c)) => self.speech_command = Some(c),
+                Err(matrix_engine::TrySendError::Closed(_)) => {
+                    self.speech_done = self.speech.take().map(|e| (e, Err(matrix_engine::transcribe::SttError::Engine)));
+                }
+            }
+        }
         if let Some(command) = self.audio_command.take() {
             match sender.try_send(command) {
                 Ok(()) => (),
@@ -491,6 +531,15 @@ impl LiveMedia {
                 }
                 self.audio = None;
                 self.audio_done = Some((event, result));
+                return true;
+            }
+            #[cfg(feature = "stt-whisper")]
+            MediaEvent::SpeechAudio { tag, event, result } => {
+                if self.speech.as_ref() != Some(&event) || !self.speech_views.accepts(&tag) {
+                    return false;
+                }
+                self.speech = None;
+                self.speech_done = Some((event, result));
                 return true;
             }
             _ => return false,
@@ -727,6 +776,35 @@ mod tests {
         assert!(!media.apply(MediaEvent::Saved { tag, event, result: Ok(()) }));
         assert!(media.take_saved().is_none());
         assert!(media.request_save(scope, EventId::new("$again"), "/tmp/z".into()));
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn the_speech_lane_asks_once_answers_once_and_drops_a_cancelled_answer() {
+        use matrix_engine::transcribe::{Pcm16k, SttError};
+        let mut media = LiveMedia::default();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let event = EventId::new("$note:fixture.invalid");
+        media.request_speech(scope.clone(), event.clone());
+        let Some(MediaCommand::SpeechAudio { tag, .. }) = media.speech_command.take() else { panic!("the lane asks the engine for the audio") };
+        let pcm = || Pcm16k(zeroize::Zeroizing::new(vec![0.1; 4]));
+        assert!(!media.apply(MediaEvent::SpeechAudio { tag: tag.clone(), event: EventId::new("$other"), result: Ok(pcm()) }), "another note's answer is not ours");
+        assert!(media.apply(MediaEvent::SpeechAudio { tag, event: event.clone(), result: Ok(pcm()) }));
+        assert!(matches!(media.take_speech(), Some((e, Ok(_))) if e == event));
+        assert!(media.take_speech().is_none());
+        media.request_speech(scope.clone(), event.clone());
+        let Some(MediaCommand::SpeechAudio { tag, .. }) = media.speech_command.take() else { panic!("asked again") };
+        media.cancel_speech();
+        assert!(!media.apply(MediaEvent::SpeechAudio { tag, event: event.clone(), result: Err(SttError::Engine) }));
+        assert!(media.take_speech().is_none());
+        // A room change leaves a running transcription alone; a closed channel fails it on its own lane.
+        media.request_speech(scope, event.clone());
+        media.clear();
+        assert!(media.speech_command.is_some());
+        let (mut sender, receiver) = matrix_engine::bounded(std::num::NonZeroUsize::new(1).unwrap());
+        drop(receiver);
+        media.flush(&mut sender);
+        assert!(matches!(media.take_speech(), Some((e, Err(SttError::Engine))) if e == event));
     }
 
     fn audio_request() -> (LiveMedia, matrix_engine::RequestTag, EventId) {
