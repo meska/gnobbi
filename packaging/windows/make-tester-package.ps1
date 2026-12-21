@@ -36,9 +36,19 @@ try {
     Copy-Item packaging\windows\gnobbi.ico $stage
     # vcruntime140.dll non è garantita su Windows pulito: app-local accanto all'exe.
     # _1 serve ai toolset recenti; c'è solo dove il redist è installato, quindi if present.
+    # Su ARM64 System32 può avere DLL x86-64 (solo per l'emulazione): non vanno nel pacchetto
+    # ARM64, un exe nativo non le carica. ARM64X dichiara Machine ARM64 e resta compatibile.
+    $machine = @{ x64 = 0x8664; aarch64 = 0xAA64 }[$Arch]
     foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll') {
         $src = "C:\Windows\System32\$dll"
-        if (Test-Path $src) { Copy-Item $src $stage }
+        if (-not (Test-Path $src)) { continue }
+        $b = [IO.File]::ReadAllBytes($src)
+        $found = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3c) + 4)
+        if ($found -ne $machine) {
+            Write-Warning ("$dll non incluso: Machine 0x{0:X4}, il pacchetto $Arch vuole 0x{1:X4}" -f $found, $machine)
+            continue
+        }
+        Copy-Item $src $stage
     }
 
     $zip = Join-Path $root "dist\$name.zip"

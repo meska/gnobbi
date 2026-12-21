@@ -43,3 +43,16 @@ fn msix_is_a_workflow_artifact_but_not_a_release_asset() {
     assert!(gate.contains("| length) == 1))"));
     assert!(!gate.contains("-windows-x64.msix"));
 }
+
+
+#[test]
+fn macos_universal_check_wants_exactly_both_slices_and_arm_package_skips_foreign_runtime() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");
+    let mac = job(&fs::read_to_string(path).unwrap(), "macos");
+    // `lipo -verify_arch` takes a file only after the archs and accepts a superset: not a two-slice check.
+    assert!(!mac.contains("-verify_arch"));
+    assert!(mac.contains("lipo -archs target/release/gnobbi"));
+    assert!(mac.contains("\"x86_64 arm64\" | \"arm64 x86_64\") ;;"));
+    let ps = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows/make-tester-package.ps1")).unwrap();
+    assert!(ps.contains("x64 = 0x8664; aarch64 = 0xAA64") && ps.contains("-ne $machine"));
+}
