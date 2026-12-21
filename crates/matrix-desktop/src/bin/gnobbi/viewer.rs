@@ -546,7 +546,7 @@ pub fn open_external(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     std::thread::spawn(move || {
-        let program = std::env::var("GNOBBI_VIDEO_OPENER").unwrap_or_else(|_| if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" }.into());
+        let program = opener_program(std::env::var("GNOBBI_VIDEO_OPENER").ok());
         let ok = std::process::Command::new(program).arg(path).status().is_ok_and(|s| s.success() || cfg!(windows)); // explorer exits 1 even when it opened the file, only the start counts
         let _ = tx.send(ok);
         matrix_engine::wake::now();
@@ -578,6 +578,12 @@ pub fn open_document(path: PathBuf, name: &str) -> std::sync::mpsc::Receiver<boo
 #[derive(Clone, Copy)]
 #[allow(dead_code)] // each platform builds only its own arm; the tests build all three
 pub enum Os { Mac, Windows, Linux }
+
+/// The program that opens a file: the `GNOBBI_VIDEO_OPENER` hook when set, else the system opener.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn opener_program(hook: Option<String>) -> String {
+    hook.unwrap_or_else(|| if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" }.into())
+}
 
 /// The command that shows `path` selected in the file manager. `opener` (the prova hook `GNOBBI_VIDEO_OPENER`) replaces the
 /// program and gets the file path alone. Linux: only the fallback (the folder in the default file manager); `reveal` asks D-Bus first.
@@ -929,6 +935,14 @@ mod tests {
         }
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(v.opening && !v.share, "the play disc opens the player, not the share sheet");
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn the_opener_hook_wins_and_an_unset_hook_falls_back_to_the_system_opener() {
+        let system = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
+        assert_eq!(opener_program(None), system);
+        assert_eq!(opener_program(Some("/tmp/stub".into())), "/tmp/stub");
     }
 
     #[cfg(unix)]

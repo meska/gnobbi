@@ -467,3 +467,113 @@ fn oversized_frame_is_rejected_before_allocation() {
     packet.extend_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(read_response(&mut &packet[..]), Err(VideoError::BackendFault));
 }
+
+fn frame_packet(width: u32, height: u32, payload: usize) -> Vec<u8> {
+    let mut packet = vec![3];
+    packet.extend_from_slice(&((16 + payload) as u32).to_le_bytes());
+    packet.extend_from_slice(&0u64.to_le_bytes());
+    packet.extend_from_slice(&width.to_le_bytes());
+    packet.extend_from_slice(&height.to_le_bytes());
+    packet.extend(std::iter::repeat_n(0u8, payload));
+    packet
+}
+
+#[test]
+fn degenerate_frame_geometry_is_a_fault_never_a_panic() {
+    for (w, h, n) in [(0, 0, 0), (0, 1, 4), (1, 0, 4), (1, 1, 0), (1, 1, 3), (1, 1, 5), (2, 2, 4), (4097, 1, 4097 * 4), (1, 4097, 4097 * 4)] {
+        assert_eq!(read_response(&mut &frame_packet(w, h, n)[..]), Err(VideoError::BackendFault), "{w}x{h} payload {n}");
+    }
+    assert!(read_response(&mut &frame_packet(1, 1, 4)[..]).is_ok());
+    // Truncated stream: the header promises more bytes than arrive.
+    let packet = frame_packet(2, 2, 16);
+    assert_eq!(read_response(&mut &packet[..packet.len() - 1]), Err(VideoError::BackendFault));
+}
+
+fn wait_until(mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !condition() { assert!(std::time::Instant::now() < deadline, "condition not reached"); std::thread::yield_now(); }
+}
+
+#[test]
+fn unavailable_backend_reports_unavailable_and_every_call_is_inert() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let player = LinuxPlayback::open(Backend::Unavailable, std::sync::Arc::from(&b"video"[..]));
+    wait_until(|| player.stopped());
+    assert_eq!(player.error(), Some(VideoError::Unavailable));
+    assert!(player.failed());
+    for _ in 0..3 { player.play(); player.pause(); player.seek(0.5); player.set_looping(true); player.mute(true); }
+    assert!(!player.ready() && !player.playing() && !player.ended());
+    assert_eq!((player.position(), player.duration()), (0.0, 0.0));
+    assert!(player.frame().is_none());
+    assert_eq!(player.error(), Some(VideoError::Unavailable));
+}
+
+#[test]
+fn player_state_machine_ignores_invalid_transitions() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let open = |media: &'static [u8]| LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(media));
+    // Paused -> pause: nothing happens; repeated play while playing: still one clean playing state.
+    let player = open(b"interactive");
+    wait_until(|| player.ready());
+    assert!(!player.playing() && !player.ended());
+    player.pause(); player.pause();
+    player.play(); player.play(); player.play();
+    wait_until(|| player.playing() && player.position() == 0.1);
+    player.pause(); player.pause();
+    wait_until(|| !player.playing());
+    player.play();
+    wait_until(|| player.playing());
+    assert_eq!(player.error(), None);
+    // After stop every call is inert and nothing panics.
+    player.stop(); player.stop();
+    wait_until(|| player.stopped());
+    player.play(); player.pause(); player.seek(0.2); player.set_looping(false);
+    assert!(player.stopped());
+    // End of stream: pause is ignored (not playing), play restarts, a negative or NaN seek is a clean InvalidMedia.
+    let ended = open(b"finish");
+    wait_until(|| ended.ready());
+    ended.play();
+    wait_until(|| ended.ended());
+    ended.pause();
+    ended.pause();
+    ended.play();
+    wait_until(|| ended.position() == 0.002 && ended.ended());
+    assert_eq!(ended.error(), None);
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        let p = open(b"interactive");
+        wait_until(|| p.ready());
+        p.seek(bad);
+        wait_until(|| p.error().is_some());
+        assert_eq!(p.error(), Some(VideoError::InvalidMedia), "seek {bad}");
+    }
+}
+
+#[test]
+fn flooding_commands_faults_the_player_instead_of_blocking_the_ui() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let player = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"silent-playing"[..]));
+    let start = std::time::Instant::now();
+    for _ in 0..10_000 { player.pause(); }
+    assert!(start.elapsed() < Duration::from_secs(1), "command() must never block the UI thread");
+    wait_until(|| player.stopped());
+    assert_eq!(player.error(), Some(VideoError::BackendFault));
+}
+
+#[test]
+fn dropping_the_player_while_playing_releases_it_without_blocking() {
+    use matrix_desktop::linux_video_playback::LinuxPlayback;
+    use matrix_desktop::video_backend::Playback;
+    let (_tmp, path) = fake_helper();
+    let player = LinuxPlayback::open(Backend::detect(path.clone(), pin_file(&path), Duration::from_secs(3)), std::sync::Arc::from(&b"silent-playing"[..]));
+    wait_until(|| player.ready());
+    player.play();
+    wait_until(|| player.playing());
+    let start = std::time::Instant::now();
+    drop(player);
+    assert!(start.elapsed() < Duration::from_millis(500), "drop must only signal the worker");
+}
