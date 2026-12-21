@@ -29,7 +29,7 @@ fn reopens_only_verified_content() {
 }
 
 #[test]
-fn cleanup_removes_known_partial_without_touching_models() {
+fn cleanup_removes_orphan_partial_but_not_a_live_one() {
     let tmp = tempfile::tempdir().unwrap();
     let dirs = dirs(tmp.path());
     let dir = dirs.models().unwrap();
@@ -38,14 +38,47 @@ fn cleanup_removes_known_partial_without_touching_models() {
     let part = dir.join(format!("{}.bin.part", model.id));
     std::fs::write(&installed, b"kept").unwrap();
     std::fs::write(&part, b"active").unwrap();
+    let live = std::fs::File::create(dir.join(format!("{}.bin.lock", model.id))).unwrap();
+    live.lock().unwrap();
     models::cleanup(&dirs).unwrap();
-    assert!(part.exists(), "a fresh partial may belong to another process");
-    let file = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
-    file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60))).unwrap();
-    drop(file);
+    assert!(part.exists(), "a download that holds the claim keeps its partial");
+    drop(live);
     models::cleanup(&dirs).unwrap();
-    assert!(!part.exists());
+    assert!(!part.exists(), "no claim held: orphan, however recent");
     assert_eq!(std::fs::read(installed).unwrap(), b"kept");
+}
+
+#[test]
+fn download_after_a_killed_one_succeeds_and_never_touches_a_live_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("model.bin");
+    let part = tmp.path().join("model.bin.part");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let go = |cancel: &AtomicBool| {
+        let url = serve_hello();
+        models::download_with_client(&client, &url, 5, HASH, &dest, cancel, &mut |_| {})
+    };
+    std::fs::write(&part, b"left by a killed process").unwrap();
+    go(&AtomicBool::new(false)).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    std::fs::remove_file(&dest).unwrap();
+    std::fs::write(&part, b"live").unwrap();
+    let live = std::fs::File::create(tmp.path().join("model.bin.lock")).unwrap();
+    live.lock().unwrap();
+    assert!(go(&AtomicBool::new(false)).is_err());
+    assert_eq!(std::fs::read(&part).unwrap(), b"live");
+    assert!(!dest.exists());
+}
+
+fn serve_hello() -> String {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || if let Ok((mut s, _)) = listener.accept() {
+        let _ = s.read(&mut [0; 2048]);
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+    });
+    format!("http://{addr}/model")
 }
 
 #[test]

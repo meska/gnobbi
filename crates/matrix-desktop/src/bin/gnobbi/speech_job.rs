@@ -350,7 +350,10 @@ impl Back {
         match order {
             Order::Transcribe { job, pcm, lang, cancel } => {
                 let model = models::path(&self.dirs, &models::MODELS[0]).unwrap_or_default();
-                let sent = self.worker().is_some_and(|send| send(TranscribeCommand { id: job, pcm, lang, model, cancel }));
+                let (dirs, path) = (self.dirs.clone(), model.clone());
+                // Size and hash at every job (the worker runs this on its own thread): the file may have changed since the first check.
+                let verify = Arc::new(move || if !path.is_file() { Err(SttError::NoModel) } else { models::open(&dirs, &models::MODELS[0]).map(drop).map_err(|_| SttError::ModelInvalid) });
+                let sent = self.worker().is_some_and(|send| send(TranscribeCommand { id: job, pcm, lang, model, verify, cancel }));
                 if !sent { self.pending.push(TranscribeEvent::Failed { id: job, error: SttError::Engine }); }
             }
             Order::Download(lang) => self.begin_download(lang),
@@ -722,6 +725,23 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(got, Some(TranscribeEvent::Failed { id: 7, error: SttError::NoModel })));
+    }
+
+    #[test]
+    fn a_model_altered_after_install_fails_the_job_as_invalid() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-speech-bad-{}", std::process::id()));
+        let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
+        let file = models::path(&back.dirs, &models::MODELS[0]).unwrap();
+        std::fs::write(&file, b"not the catalogued model").unwrap();
+        back.exec(Order::Transcribe { job: 9, pcm: pcm(), lang: Lang::Auto, cancel: Arc::new(AtomicBool::new(false)) });
+        let start = std::time::Instant::now();
+        let mut got = None;
+        while got.is_none() && start.elapsed() < std::time::Duration::from_secs(10) {
+            got = back.poll().into_iter().find_map(|u| if let Update::Event(e) = u { Some(e) } else { None });
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(got, Some(TranscribeEvent::Failed { id: 9, error: SttError::ModelInvalid })));
     }
 
     #[test]

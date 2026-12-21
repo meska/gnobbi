@@ -21,11 +21,20 @@ private func locale(_ tag: UnsafePointer<CChar>?) -> Locale {
     return Locale(identifier: String(cString: tag))
 }
 
-private func cancelled(_ flag: UnsafePointer<UInt8>?) -> Bool { flag?.pointee != 0 }
+// A NULL flag means "never cancelled" (`nil?.pointee != 0` would be true).
+func cancelled(_ flag: UnsafePointer<UInt8>?) -> Bool { flag.map { $0.pointee != 0 } ?? false }
+
+/// Runs `work` with `poll` ticking beside it (until `poll` answers true). When this returns or throws,
+/// `poll` has finished for good: no callback outlives the C call, whose pointers the caller then frees.
+func withWatcher<T>(every period: Duration, poll: @escaping @Sendable () async -> Bool, _ work: () async throws -> T) async throws -> T {
+    let watcher = Task { while !Task.isCancelled { if await poll() { return }; try? await Task.sleep(for: period) } }
+    do { let out = try await work(); watcher.cancel(); await watcher.value; return out }
+    catch { watcher.cancel(); await watcher.value; throw error }
+}
 
 /// In-memory mono Float32 buffer: the only way audio reaches the analyzer.
 func makeBuffer(_ pcm: UnsafePointer<Float>, _ len: Int, _ rate: Int32) -> AVAudioPCMBuffer? {
-    guard len > 0, rate > 0,
+    guard len > 0, len <= Int(UInt32.max), rate > 0,
           let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false),
           let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(len)),
           let channel = buffer.floatChannelData?[0] else { return nil }
@@ -72,15 +81,11 @@ private func install26(_ wanted: Locale, _ cancel: UnsafePointer<UInt8>?, _ prog
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return 0 }
         nonisolated(unsafe) let cancel = cancel
         nonisolated(unsafe) let ctx = ctx
-        let watcher = Task {
-            while !Task.isCancelled {
-                if cancelled(cancel) { request.progress.cancel(); return }
-                progress?(ctx, request.progress.fractionCompleted)
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-        }
-        defer { watcher.cancel() }
-        try await request.downloadAndInstall()
+        try await withWatcher(every: .milliseconds(200), poll: {
+            if cancelled(cancel) { request.progress.cancel(); return true }
+            progress?(ctx, request.progress.fractionCompleted)
+            return false
+        }) { try await request.downloadAndInstall() }
         return 0
     } catch {
         return cancelled(cancel) ? 3 : 4
@@ -103,19 +108,18 @@ private func transcribe26(_ input: AVAudioPCMBuffer, _ wanted: Locale, _ cancel:
         } catch { return false }
     }
     nonisolated(unsafe) let cancel = cancel
-    let watcher = Task {
-        while !Task.isCancelled {
-            if cancelled(cancel) { feed.finish(); await analyzer.cancelAndFinishNow(); return }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-    }
-    defer { watcher.cancel() }
     do {
-        try await analyzer.start(inputSequence: stream)
-        feed.yield(AnalyzerInput(buffer: buffer))
-        feed.finish()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        try await withWatcher(every: .milliseconds(100), poll: {
+            if cancelled(cancel) { feed.finish(); await analyzer.cancelAndFinishNow(); return true }
+            return false
+        }) {
+            try await analyzer.start(inputSequence: stream)
+            feed.yield(AnalyzerInput(buffer: buffer))
+            feed.finish()
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+        }
     } catch {
+        collector.cancel()
         _ = await collector.value
         return cancelled(cancel) ? 3 : 4
     }

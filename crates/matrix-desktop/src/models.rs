@@ -37,19 +37,26 @@ pub fn open(dirs: &crate::AppDirs, model: &'static Model) -> Result<std::fs::Fil
     Ok(file)
 }
 
-/// Remove only orphan partials of catalogued models, at startup before any job starts.
+/// Exclusive claim on a model's partial, held for the whole download and released by the OS if the process dies:
+/// whoever holds it owns `.part`; without it, any `.part` is an orphan. `None` = another download is alive.
+fn claim(dest: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let mut lock = dest.as_os_str().to_owned(); lock.push(".lock");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(lock)?;
+    match file.try_lock() { Ok(()) => Ok(Some(file)), Err(std::fs::TryLockError::WouldBlock) => Ok(None), Err(std::fs::TryLockError::Error(e)) => Err(e) }
+}
+fn remove_part(dest: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(part_path(dest)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
+}
+
+/// Remove orphan partials of catalogued models (those no live download holds), at startup.
 pub fn cleanup(dirs: &crate::AppDirs) -> std::io::Result<()> {
     for model in MODELS {
-        let part = part_path(&path(dirs, model)?);
-        // shortcut: retain partials younger than 24h; use an interprocess lock if downloads can stall that long.
-        let stale = match std::fs::metadata(&part).and_then(|m| m.modified()) {
-            Ok(modified) => modified.elapsed().is_ok_and(|age| age >= Duration::from_secs(24 * 60 * 60)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
-        };
-        if stale {
-            match std::fs::remove_file(part) { Ok(()) => (), Err(e) if e.kind() == std::io::ErrorKind::NotFound => (), Err(e) => return Err(e) }
-        }
+        let dest = path(dirs, model)?;
+        if let Some(_claim) = claim(&dest)? { remove_part(&dest)?; }
     }
     Ok(())
 }
@@ -85,6 +92,8 @@ impl Drop for Partial { fn drop(&mut self) { let _ = std::fs::remove_file(&self.
 
 pub(crate) fn download_with_client(client: &reqwest::Client, url: &str, size: u64, sha256: &str, dest: &Path, cancel: &AtomicBool, progress: &mut impl FnMut(u64)) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+    let Some(_claim) = claim(dest).map_err(|e| e.to_string())? else { return Err("download in progress".into()) };
+    remove_part(dest).map_err(|e| e.to_string())?; // held claim: a leftover is an orphan of a killed download
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     let response = rt.block_on(async { tokio::select! {
         _ = cancelled(cancel) => Err("cancelled".to_owned()),
