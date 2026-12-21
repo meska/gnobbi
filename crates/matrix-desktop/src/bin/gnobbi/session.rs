@@ -410,6 +410,8 @@ pub struct Session {
     video_wanted: Option<EventId>,
     /// Videos whose bytes could not be had: not asked again.
     video_failed: std::collections::HashSet<String>,
+    /// The viewer's video got as far as playing or pausing (Linux): a later failure offers «Open», an earlier one is the Play's answer.
+    video_started: bool,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
     mic_pending: Option<Target>,
     pub new_open: bool,
@@ -720,6 +722,7 @@ impl Session {
             video_seen: Vec::new(),
             video_wanted: None,
             video_failed: Default::default(),
+            video_started: false,
             mic_pending: None,
             new_open: false,
             new_term: String::new(),
@@ -3419,6 +3422,7 @@ impl Session {
     fn viewer_video_play(&mut self, id: &EventId) {
         #[cfg(target_os = "ios")]
         crate::viewer::set_playback_session();
+        self.video_started = false;
         self.video.open_fullscreen(id.as_str());
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
@@ -3477,6 +3481,19 @@ impl Session {
         // Nothing plays in the bubbles while the app sleeps or the viewer covers them.
         let seen = std::mem::take(&mut self.video_seen);
         self.video.frame(ctx, if crate::suspend::is_suspended() || self.viewer.is_some() { &[] } else { &seen });
+        // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
+        if cfg!(target_os = "linux") && let Some(viewer) = &self.viewer
+            && let Some((key, view)) = self.video.fullscreen() && key == viewer.id.as_str() {
+            match view.state {
+                matrix_desktop::video_player::PlayerState::Playing | matrix_desktop::video_player::PlayerState::Paused => self.video_started = true,
+                matrix_desktop::video_player::PlayerState::Error if !self.video_started => {
+                    let (id, name) = (viewer.id.clone(), viewer.name.clone());
+                    self.close_viewer();
+                    self.open_file(id, name);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The pictures and videos of the loaded chat, oldest first: what the viewer steps through.
@@ -4963,6 +4980,46 @@ mod leave_tests {
         assert!(s.viewer.as_ref().unwrap().opening && s.file_request().is_none(), "waiting for the probe, nothing opened");
         s.drive_video(&ctx);
         assert_eq!((s.file_request(), s.viewer.is_none()), (Some(false), true));
+    }
+
+    /// The helper is there but cannot decode this clip (H.264 missing): the Play that opened the viewer ends in the system's player;
+    /// a clip that played and then failed only offers «Open».
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clip_the_helper_cannot_decode_goes_to_the_system_player_on_the_same_play() {
+        use matrix_desktop::video_backend::{Frame, Playback};
+        use std::{cell::Cell, rc::Rc};
+        struct Player(Rc<Cell<bool>>);
+        impl Playback for Player {
+            fn play(&self) {}
+            fn pause(&self) {}
+            fn mute(&self, _: bool) {}
+            fn set_looping(&self, _: bool) {}
+            fn seek(&self, _: f64) {}
+            fn position(&self) -> f64 { 0. }
+            fn duration(&self) -> f64 { 5. }
+            fn playing(&self) -> bool { true }
+            fn failed(&self) -> bool { self.0.get() }
+            fn ended(&self) -> bool { false }
+            fn frame(&self) -> Option<Frame> { None }
+        }
+        for (played_first, to_system) in [(false, true), (true, false)] {
+            let mut s = session();
+            s.draft_scope = Some(scope("a"));
+            let fail = Rc::new(Cell::new(!played_first));
+            let flag = fail.clone();
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+                bytes.borrow().contains_key(key).then(|| Box::new(Player(flag.clone())) as Box<dyn Playback>)
+            }));
+            let event = EventId::new("$clip");
+            s.video.put(event.as_str(), vec![1u8].into());
+            s.open_viewer(event, true, "clip.mp4".into());
+            let ctx = crate::icons::test_context();
+            for _ in 0..3 { s.drive_video(&ctx); }
+            fail.set(true);
+            for _ in 0..3 { s.drive_video(&ctx); }
+            assert_eq!((s.file_request(), s.viewer.is_none()), (to_system.then_some(false), to_system), "played_first={played_first}");
+        }
     }
 
     #[test]

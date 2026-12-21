@@ -262,3 +262,16 @@ fn missing_plugins_report_unavailable() {
     assert_eq!(read_response(&mut child.stdout.take().unwrap()), Ok(Response::Error(VideoError::Unavailable)));
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn theora_posters_decode_every_time() {
+    let theora = include_bytes!("../../matrix-engine/tests/fixtures/theora.ogv");
+    for run in 0..30 {
+        assert!(matches!(decode(theora), Response::Frame { width: 320, height: 180, .. }), "run {run}");
+    }
+}
+
+#[test]
+fn hevc_decodes_with_the_system_decoder_like_h264() {
+    assert!(matches!(decode(include_bytes!("../../matrix-engine/tests/fixtures/hevc.mp4")), Response::Frame { width: 64, height: 48, .. }));
+}

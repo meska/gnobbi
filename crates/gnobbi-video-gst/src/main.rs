@@ -18,7 +18,7 @@ mod linux {
     fn allowed_caps(caps: &gst::CapsRef) -> bool {
         !caps.is_any() && !caps.is_empty() && caps.iter().all(|s| matches!(s.name().as_str(),
             "video/quicktime" | "video/x-matroska" | "video/webm" | "video/ogg" | "application/ogg" |
-            "video/x-h264" | "video/x-vp8" | "video/x-vp9" | "video/x-av1" | "video/x-theora" | "video/x-raw"))
+            "video/x-h264" | "video/x-h265" | "video/x-vp8" | "video/x-vp9" | "video/x-av1" | "video/x-theora" | "video/x-raw"))
     }
 
     struct Pipeline(gst::Pipeline);
@@ -72,7 +72,8 @@ mod linux {
         let bytes = Arc::new(bytes);
         let position = Arc::new(Mutex::new(0usize));
         source.set_size(size);
-        source.set_stream_type(gst_app::AppStreamType::Seekable);
+        // Random access (demuxers pull): a push-mode Ogg demuxer races its own duration seek against the data and loses the header.
+        source.set_stream_type(gst_app::AppStreamType::RandomAccess);
         source.set_format(gst::Format::Bytes);
         let data = bytes.clone();
         let pos = position.clone();
@@ -323,10 +324,10 @@ mod linux {
         #[test]
         fn codec_allowlist_rejects_nonfree_video_and_unknown_caps() {
             gst::init().unwrap();
-            for name in ["video/x-h264", "video/x-vp8", "video/x-vp9", "video/x-av1", "video/x-theora", "video/quicktime"] {
+            for name in ["video/x-h264", "video/x-h265", "video/x-vp8", "video/x-vp9", "video/x-av1", "video/x-theora", "video/quicktime"] {
                 assert!(allowed_caps(&gst::Caps::builder(name).build()), "{name}");
             }
-            for name in ["video/x-h265", "video/mpeg", "video/x-unknown", "audio/mpeg"] {
+            for name in ["video/mpeg", "video/x-unknown", "audio/mpeg"] {
                 assert!(!allowed_caps(&gst::Caps::builder(name).build()), "{name}");
             }
             assert!(!allowed_caps(&gst::Caps::new_any()));
