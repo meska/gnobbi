@@ -6,6 +6,16 @@ pub const LIMITE_DURATA: u32 = 600;
 pub struct Pcm16k(pub Zeroizing<Vec<f32>>);
 #[derive(Clone, PartialEq, Eq)]
 pub enum Lang { Auto, Tag(String) }
+/// The five languages of the first version: whisper code and Apple locale, in one place.
+pub const LANGUAGES: [(&str, &str); 5] = [("it", "it-IT"), ("en", "en-US"), ("fr", "fr-FR"), ("de", "de-DE"), ("es", "es-ES")];
+
+impl Lang {
+    /// Apple locale for a served language; `None` for anything else (`Auto` is the system locale, decided by Swift).
+    pub fn apple_locale(&self) -> Option<&'static str> {
+        match self { Lang::Auto => None, Lang::Tag(t) => LANGUAGES.iter().find(|(code, _)| code == t).map(|(_, loc)| *loc) }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability { Ready, NeedsModel { id: &'static str, bytes: u64 }, NeedsSystemAsset, Unsupported }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,6 +402,18 @@ mod tests {
             &cancelled,
             |_| {},
         ), Err(SttError::Cancelled)));
+    }
+
+    #[test]
+    fn languages_map_to_apple_locales_and_reject_others() {
+        for (code, locale) in LANGUAGES {
+            assert_eq!(Lang::Tag(code.into()).apple_locale(), Some(locale));
+            assert!(locale.starts_with(code));
+            #[cfg(feature = "stt-whisper")]
+            assert!(whisper_rs::get_lang_id(code).is_some(), "{code}");
+        }
+        assert_eq!(Lang::Tag("pt".into()).apple_locale(), None);
+        assert_eq!(Lang::Auto.apple_locale(), None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ import Foundation
 import Speech
 
 // Languages the backend serves; other locales answer "unsupported".
-private let servedLanguages: Set<String> = ["it", "en"]
+private let servedLanguages: Set<String> = ["it", "en", "fr", "de", "es"]
 
 private func blocking<T: Sendable>(_ body: @escaping @Sendable () async -> T) -> T {
     let done = DispatchSemaphore(value: 0)

@@ -16,7 +16,7 @@ unsafe extern "C" {
 fn tag(lang: &Lang) -> Result<CString, SttError> {
     match lang {
         Lang::Auto => Ok(CString::default()),
-        Lang::Tag(t) => CString::new(t.as_str()).map_err(|_| SttError::Unsupported),
+        Lang::Tag(_) => lang.apple_locale().and_then(|l| CString::new(l).ok()).ok_or(SttError::Unsupported),
     }
 }
 
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn availability_is_read_without_crashing_and_other_languages_are_unsupported() {
         assert!(matches!(availability(&Lang::Tag("it".into())), Availability::Ready | Availability::NeedsSystemAsset | Availability::Unsupported));
-        assert_eq!(availability(&Lang::Tag("fr".into())), Availability::Unsupported);
+        assert_eq!(availability(&Lang::Tag("pt".into())), Availability::Unsupported);
         assert_eq!(availability(&Lang::Tag("en\0it".into())), Availability::Unsupported);
     }
 
@@ -89,7 +89,7 @@ mod tests {
     fn unsupported_language_is_reported_before_any_engine_work() {
         let cancel = AtomicBool::new(false);
         let tone = Pcm16k(Zeroizing::new((0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect()));
-        assert!(matches!(transcribe(tone, &Lang::Tag("fr".into()), &cancel), Err(SttError::Unsupported)));
+        assert!(matches!(transcribe(tone, &Lang::Tag("pt".into()), &cancel), Err(SttError::Unsupported)));
     }
 
     #[test]

@@ -142,7 +142,7 @@ fn transcription_labels_are_translated_in_italian() {
     let italian = LANGUAGES.iter().find(|l| l.code == "it").unwrap();
     let (catalog, errors) = parse(italian.source, italian.plural_forms);
     assert!(errors.is_empty(), "{errors:?}");
-    for key in ["Italian", "English", "Transcription", "Language", "Auto", "Download · 60 MB",
+    for key in ["Italian", "English", "French", "German", "Spanish", "Transcription", "Language", "Auto", "Download · 60 MB",
         "Not installed", "Installed · 60 MB", "Download {n} %", "In progress {n} %",
         "In progress", "No speech", "Too long", "Unsupported language", "Network unavailable",
         "Not enough space", "Invalid download", "Transcription failed", "Retry", "Cancel", "Delete",

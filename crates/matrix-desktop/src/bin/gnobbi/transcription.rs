@@ -108,12 +108,15 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
     None
 }
 
-pub const LANGS: &[&str] = &["it", "en"];
+pub const LANGS: &[&str] = &["it", "en", "fr", "de", "es"];
 
 fn language_name(code: &str) -> &str {
     match code {
         "it" => i18n::t("Italian"),
         "en" => i18n::t("English"),
+        "fr" => i18n::t("French"),
+        "de" => i18n::t("German"),
+        "es" => i18n::t("Spanish"),
         _ => code,
     }
 }
@@ -251,8 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn both_languages_have_a_name_that_is_not_the_code() {
-        assert_eq!(LANGS, ["it", "en"]);
+    fn all_five_languages_have_a_name_that_is_not_the_code() {
+        assert_eq!(LANGS, ["it", "en", "fr", "de", "es"]);
         for code in LANGS { assert_ne!(language_name(code), *code); }
     }
 }
