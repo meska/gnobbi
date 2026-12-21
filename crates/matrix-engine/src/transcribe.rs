@@ -67,7 +67,13 @@ pub fn start_whisper_worker() -> (tokio::sync::mpsc::Sender<TranscribeCommand>, 
     (commands, events)
 }
 
-#[cfg(feature = "stt-whisper")]
+// P10: on iOS the dependency is not even compiled, so the stub keeps the worker building.
+#[cfg(all(feature = "stt-whisper", target_os = "ios"))]
+fn transcribe_whisper(_: Pcm16k, _: &Lang, _: &std::path::Path, _: &std::sync::atomic::AtomicBool, _: impl FnMut(f32)) -> Result<Transcript, SttError> {
+    Err(SttError::Unsupported)
+}
+
+#[cfg(all(feature = "stt-whisper", not(target_os = "ios")))]
 fn transcribe_whisper(
     pcm: Pcm16k,
     lang: &Lang,
@@ -149,7 +155,7 @@ pub fn select_backend(os: &str, major: u32) -> Backend {
         "macos" if major >= 26 => Backend::Apple,
         "macos" if major >= 12 => Backend::Whisper,
         "ios" if major >= 26 => Backend::Apple,
-        // shortcut: ramo iOS<26 da P10, card TV-P10*
+        // Decisione P10 (Marco 12/12): iOS 17-25 senza trascrizione, nessun Whisper su iOS.
         _ => Backend::Unsupported,
     }
 }
@@ -366,7 +372,7 @@ mod tests {
             ("linux", 0, Backend::Whisper), ("windows", 0, Backend::Whisper),
             ("android", 0, Backend::Whisper), ("macos", 12, Backend::Whisper),
             ("macos", 25, Backend::Whisper), ("macos", 26, Backend::Apple),
-            ("ios", 17, Backend::Unsupported), ("ios", 25, Backend::Unsupported),
+            ("ios", 0, Backend::Unsupported), ("ios", 17, Backend::Unsupported), ("ios", 25, Backend::Unsupported),
             ("ios", 26, Backend::Apple), ("other", 26, Backend::Unsupported),
         ] { assert_eq!(select_backend(os, version), expected); }
     }
