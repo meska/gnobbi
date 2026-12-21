@@ -3467,27 +3467,28 @@ impl Session {
     #[cfg(target_os = "ios")]
     fn drive_native(&mut self, ctx: &egui::Context) {
         use crate::native_video::Raw;
-        use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State, Outcome};
+        use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State};
+        // Going to the background with the egui player in front (no controller on screen, no Picture in Picture): it stops.
+        if crate::suspend::away() && self.native_state != State::PictureInPicture && self.native.as_ref().is_none_or(|n| n.gone()) {
+            self.video.pause_fullscreen();
+        }
         let Some(native) = &self.native else { return };
-        let at = self.video.fullscreen().map_or(0., |(_, view)| f64::from(view.position));
-        let mut events: Vec<Event> = native.take().into_iter().filter_map(|raw| match raw {
-            Raw::PipStarted => Some(Event::PipStarted),
-            Raw::Restore => Some(Event::RestoreFromPip),
-            // The restore callback comes first and the window then stops too: only a stop that was not a restore ends the session.
-            Raw::PipStopped => (self.native_state == State::PictureInPicture).then_some(Event::Dismissed(at)),
+        let mut events: Vec<Event> = native.take().into_iter().map(|raw| match raw {
+            Raw::PipStarted => Event::PipStarted,
+            Raw::Restore => Event::RestoreFromPip,
+            Raw::PipStopped => Event::PipStopped(0.),
         }).collect();
-        if events.is_empty() && self.native_state == State::Playing && native.gone() { events.push(Event::Dismissed(at)); }
-        for event in events {
-            let (state, outcome) = self.native_state.transition(event);
-            self.native_state = state;
-            if let Outcome::Seek(time) = outcome {
-                // The player is the same one: it goes on from here, paused, under the egui controls.
-                if self.video.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Playing) { self.video.toggle_play(); }
-                self.video.seek(time as f32);
-                self.native = None;
-                ctx.request_repaint();
-                return;
-            }
+        if events.is_empty() && self.native_state == State::Playing && native.gone() { events.push(Event::Dismissed(0.)); }
+        // One by one, in order; the return position is the player's at the moment of the close.
+        let (state, back) = self.native_state.apply(events, || self.video.live_position().unwrap_or(0.));
+        self.native_state = state;
+        if let Some(time) = back {
+            // The player is the same one: it goes on from here, paused, under the egui controls.
+            self.video.pause_fullscreen();
+            self.video.seek(time as f32);
+            self.native = None;
+            ctx.request_repaint();
+            return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }

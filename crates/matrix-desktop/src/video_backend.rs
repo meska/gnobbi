@@ -126,6 +126,18 @@ impl Backend {
         self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.native_player()
     }
 
+    /// Pauses the fullscreen player of `key` itself, whatever the logic's view says (the native controller plays it too).
+    #[cfg(target_os = "ios")]
+    pub fn pause_live(&self, key: &str) {
+        if let Some(e) = self.live.get(&(Surface::Fullscreen, key.to_owned())) { e.player.pause(); }
+    }
+
+    /// Where the fullscreen player of `key` is now.
+    #[cfg(target_os = "ios")]
+    pub fn position(&self, key: &str) -> Option<f64> {
+        Some(self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.position())
+    }
+
     /// Look at every player: report loaded / failed / ended / position to the logic, collect new pictures.
     pub fn poll(&mut self, logic: &mut Players) -> Polled {
         let mut out = Polled::default();

@@ -84,7 +84,6 @@ pub fn present(player: &AnyObject) -> Option<Native> {
     let queue = Queue::default();
     let delegate: Retained<Delegate> = unsafe { msg_send![super(Delegate::alloc(mtm).set_ivars(Ivars { queue: queue.clone(), controller: controller.clone() })), init] };
     unsafe {
-        let _: () = msg_send![player, setAllowsExternalPlayback: Bool::YES]; // AirPlay
         let _: () = msg_send![&*controller, setPlayer: player];
         let _: () = msg_send![&*controller, setShowsPlaybackControls: Bool::YES];
         let _: () = msg_send![&*controller, setAllowsPictureInPicturePlayback: Bool::YES];

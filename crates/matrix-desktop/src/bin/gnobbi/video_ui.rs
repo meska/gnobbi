@@ -210,6 +210,19 @@ impl VideoUi {
         self.backend.native_player(self.logic.fullscreen_key()?)
     }
 
+    /// Where the player is now (the view's position is the last poll's).
+    #[cfg(target_os = "ios")]
+    pub fn live_position(&self) -> Option<f64> {
+        self.backend.position(self.logic.fullscreen_key()?)
+    }
+
+    /// Pauses the player and the view with it, even if the native controller started it behind the view's back.
+    #[cfg(target_os = "ios")]
+    pub fn pause_fullscreen(&mut self) {
+        if self.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Playing) { self.toggle_play(); }
+        if let Some(key) = self.logic.fullscreen_key() { self.backend.pause_live(key); }
+    }
+
     pub fn toggle_play(&mut self) {
         let cmds = self.logic.fullscreen_toggle_play();
         self.backend.run(&mut self.logic, cmds);

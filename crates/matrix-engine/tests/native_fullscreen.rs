@@ -45,3 +45,30 @@ fn invalid_times_are_zero() {
         assert_eq!(NativeFullscreenState::Playing.transition(Event::Dismissed(time)), (NativeFullscreenState::Closed, Outcome::Seek(0.0)));
     }
 }
+
+use NativeFullscreenState::{Closed, PictureInPicture, Playing};
+
+fn frame(state: NativeFullscreenState, events: &[Event]) -> (NativeFullscreenState, Option<f64>) {
+    state.apply(events.iter().copied(), || 9.0)
+}
+
+#[test]
+fn restore_then_pip_stopped_in_one_frame_stays_open() {
+    assert_eq!(frame(PictureInPicture, &[Event::RestoreFromPip, Event::PipStopped(0.0)]), (Playing, None));
+    assert_eq!(frame(Playing, &[Event::PipStarted, Event::RestoreFromPip, Event::PipStopped(0.0)]), (Playing, None));
+}
+
+#[test]
+fn pip_started_and_stopped_in_one_frame_closes_with_position() {
+    assert_eq!(frame(Playing, &[Event::PipStarted, Event::PipStopped(0.0)]), (Closed, Some(9.0)));
+    assert_eq!(frame(Playing, &[Event::PipStopped(0.0)]), (Playing, None));
+}
+
+#[test]
+fn return_position_is_read_when_closing_not_before() {
+    let reads = std::cell::Cell::new(0);
+    let read = || { reads.set(reads.get() + 1); 77.0 };
+    assert_eq!(Playing.apply([Event::PipStarted, Event::RestoreFromPip], &read), (Playing, None));
+    assert_eq!(reads.get(), 0);
+    assert_eq!(Playing.apply([Event::Dismissed(1.0)], &read), (Closed, Some(77.0)));
+}
