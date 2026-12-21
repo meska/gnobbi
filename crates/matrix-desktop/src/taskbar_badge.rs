@@ -73,6 +73,21 @@ pub fn overlay_image(total: u32, size: u32) -> Option<OverlayImage> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sends_only_when_the_total_changes() {
+        let mut last = None;
+        assert!(changed(&mut last, 0)); // first value is always sent, also 0 (clears a stale overlay)
+        assert!(!changed(&mut last, 0));
+        assert!(changed(&mut last, 3));
+        assert!(!changed(&mut last, 3));
+        assert!(changed(&mut last, 0));
+    }
+
+    #[test]
+    fn off_windows_the_overlay_is_a_no_op() {
+        set_taskbar_overlay(0, 5); // must not touch anything
+    }
+
     fn px(i: &OverlayImage, x: u32, y: u32) -> [u8; 4] {
         let o = ((y * i.width + x) * 4) as usize;
         i.rgba[o..o + 4].try_into().unwrap()
@@ -127,6 +142,32 @@ pub fn set_taskbar_overlay(hwnd: isize, total: u32) {
     let _ = (hwnd, total);
 }
 
+/// True (and remembers `total`) only when it differs from the last one sent: focus changes and idle frames never repeat it.
+pub fn changed(last: &mut Option<u32>, total: u32) -> bool {
+    last.replace(total) != Some(total)
+}
+
+/// Main window only: pushes the unread total (muted rooms already excluded) to its taskbar overlay when it changed.
+/// Without an HWND yet (or off Windows) nothing is sent and nothing remembered.
+pub fn sync_overlay(last: &mut Option<u32>, frame: &eframe::Frame, total: u64) {
+    if let Some(hwnd) = main_hwnd(frame) {
+        let total = total.min(u32::MAX as u64) as u32;
+        if changed(last, total) {
+            set_taskbar_overlay(hwnd, total);
+        }
+    }
+}
+
+fn main_hwnd(frame: &eframe::Frame) -> Option<isize> {
+    #[cfg(windows)]
+    return win::hwnd(frame);
+    #[cfg(not(windows))]
+    {
+        let _ = frame;
+        None
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::{overlay_description, overlay_image, OverlayImage};
@@ -179,6 +220,14 @@ mod win {
             let _ = DeleteObject(HGDIOBJ(mask.0));
         }
         icon
+    }
+
+    pub fn hwnd(frame: &eframe::Frame) -> Option<isize> {
+        use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+        match frame.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        }
     }
 
     pub fn set_overlay(hwnd: isize, total: u32) {
