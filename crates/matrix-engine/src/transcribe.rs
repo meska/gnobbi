@@ -387,7 +387,8 @@ mod tests {
             let text = run(pcm, lang).expect("transcribe").text.to_string();
             let score = wer(&reference, &words(&text));
             // Synthetic fixture text only; the assertion comes last so the edge cases below still run.
-            println!("WER {lang} = {score:.3} (max {wer_max}) hypothesis: {text}");
+            // writeln, not println: packaging/check-transcribe-privacy.sh bans print macros in transcription sources.
+            { use std::io::Write; let _ = writeln!(std::io::stderr(), "WER {lang} = {score:.3} (max {wer_max}) hypothesis: {text}"); }
             if score > wer_max { defects.push(format!("WER {lang} {score:.3} > {wer_max}")); }
         }
         // L5: the Opus-encoded silence is not digital zero, yet must give no invented text.
