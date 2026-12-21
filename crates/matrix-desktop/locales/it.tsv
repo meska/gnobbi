@@ -912,6 +912,7 @@ message	Unpin	Sgancia
 	Debug mode	Modalità debug
 	Frame times	Tempi per frame
 	Layout boxes	Riquadri di layout
+	Origin labels	Etichette di origine
 	Sync status	Stato sync
 	Sync	Sync
 	Running	In corso
