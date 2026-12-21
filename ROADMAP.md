@@ -4,7 +4,6 @@
 - **Android**: the same egui interface as desktop and iOS. Remaining: attachments and sharing, app icon, and end-to-end push notifications through a push gateway.
 - **iOS**: continuous internal TestFlight builds. External testing waits for a stable build.
 - **Repository cleanup** ahead of wider public use.
-- **Share into Gnobbi** from other apps, Android first, then iOS.
 
 ## Next
 - **First desktop release** (Linux, Windows, macOS), once the app is judged ready and the dependency licence audit passes.
@@ -22,6 +21,15 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Share into Gnobbi from other apps: the «Share to…» sheet on Android (with Direct Share tiles) and a share extension on iOS; search chats of every account, add a caption, send.
+- Release builds for Linux and Windows on ARM64 and a universal macOS dmg; the updater picks the asset for your architecture.
+- Spaces: «Organise spaces» lists the spaces of every account in one saved order with the account marked on each row.
+- Phone: composer gestures, resizing and overlay fixed; the iOS keyboard follows the app theme.
+- Video viewer: fullscreen controls on Apple platforms; the «N / total» counter sits bottom left.
+- Stickers: a tap opens a small sheet with favourite and save; «Add to my GIFs» saves a moving picture in the GIF pack.
+- Member list highlights your own entry.
+- Debug mode: «Copy source JSON» of an encrypted message includes the decryption outcome (attachment keys are masked); a «Sync status» section in About; small origin labels on bubble elements.
+- Interface translated into three more languages.
 - Debug mode: optional frame-time and layout-box overlays; copy the room state or a member's details as JSON.
 - Detached chat window: room header with search and info, and the full composer (emoji and stickers, polls, attachments, voice).
 - Linux (Wayland): close to tray works again.
@@ -99,4 +107,4 @@
 - Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
 - Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-17
+Last updated: 2026-12-21
