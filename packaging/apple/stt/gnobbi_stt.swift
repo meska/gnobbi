@@ -26,6 +26,7 @@ func cancelled(_ flag: UnsafePointer<UInt8>?) -> Bool { flag.map { $0.pointee !=
 
 /// Runs `work` with `poll` ticking beside it (until `poll` answers true). When this returns or throws,
 /// `poll` has finished for good: no callback outlives the C call, whose pointers the caller then frees.
+@available(macOS 13.0, iOS 16.0, *)
 func withWatcher<T>(every period: Duration, poll: @escaping @Sendable () async -> Bool, _ work: () async throws -> T) async throws -> T {
     let watcher = Task { while !Task.isCancelled { if await poll() { return }; try? await Task.sleep(for: period) } }
     do { let out = try await work(); watcher.cancel(); await watcher.value; return out }
