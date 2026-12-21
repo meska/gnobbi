@@ -54,7 +54,7 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 }
 
 dependencies {
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.core:core:1.15.0") // FileProvider for «Share», ShortcutManagerCompat for the Direct Share tiles
     implementation("androidx.sharetarget:sharetarget:1.2.0") // Direct Share before Android 10
