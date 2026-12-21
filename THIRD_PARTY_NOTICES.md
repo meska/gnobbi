@@ -928,6 +928,7 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - whisper.cpp and ggml: MIT License, Copyright (c) 2023-2024 The ggml authors. Full text: `whisper.cpp/LICENSE` in the crate source.
 - Third-party code compiled into the CPU backend: the RoPE YaRN function in `ggml/src/ggml-cpu/ops.cpp`, MIT License, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
 - Other third-party code in the ggml source tree is not compiled in Gnobbi's build, because the backends that use it are off: CUDA, Vulkan, Metal, OpenCL, OpenBLAS, OpenMP, llamafile (Mozilla, MIT), KleidiAI (Arm, MIT) and SYCL (Intel, MIT; Codeplay and others, some files Apache-2.0 WITH LLVM-exception).
+- Android packages only: `libc++_shared.so` from the Android NDK (LLVM libc++, Apache-2.0 WITH LLVM-exception, which waives the attribution terms for binary form; listed for completeness), shipped next to `libgnobbi.so` because whisper.cpp needs the C++ runtime.
 
 ## Speech model: Whisper base multilingual, ggml Q5_1
 

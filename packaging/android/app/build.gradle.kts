@@ -7,6 +7,7 @@ plugins {
 if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 val nativeLibs = rootDir.resolve("../../artifacts/android/jniLibs")
+val libcxxDir = layout.buildDirectory.get().asFile.resolve("libcxx")
 
 android {
     namespace = "net.meskatech.gnobbi"
@@ -46,7 +47,30 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets["main"].jniLibs.srcDir(nativeLibs)
+    sourceSets["main"].jniLibs.srcDir(libcxxDir)
 }
+
+// whisper-rs-sys (stt-whisper) links c++_shared, which cargo-ndk does not copy: without it the app dies at launch with UnsatisfiedLinkError.
+// Per ABI, if libgnobbi.so lists libc++_shared.so as a dependency, ship the one from the NDK in use. Without stt-whisper nothing is added.
+val stageLibcxx = tasks.register("stageLibcxx") {
+    inputs.dir(nativeLibs).optional()
+    outputs.dir(libcxxDir)
+    doLast {
+        libcxxDir.deleteRecursively()
+        val triples = mapOf("arm64-v8a" to "aarch64-linux-android", "armeabi-v7a" to "arm-linux-androideabi", "x86_64" to "x86_64-linux-android", "x86" to "i686-linux-android")
+        val needle = "libc++_shared.so".toByteArray()
+        for ((abi, triple) in triples) {
+            val so = nativeLibs.resolve("$abi/libgnobbi.so")
+            if (!so.isFile || String(so.readBytes(), Charsets.ISO_8859_1).indexOf(String(needle, Charsets.ISO_8859_1)) < 0) continue
+            val ndk = checkNotNull(System.getenv("ANDROID_NDK_HOME")) { "ANDROID_NDK_HOME not set: needed to bundle libc++_shared.so" }
+            val lib = file(ndk).resolve("toolchains/llvm/prebuilt").listFiles().orEmpty()
+                .map { it.resolve("sysroot/usr/lib/$triple/libc++_shared.so") }.firstOrNull { it.isFile }
+            checkNotNull(lib) { "libc++_shared.so for $abi not found under $ndk" }
+            lib.copyTo(libcxxDir.resolve("$abi/libc++_shared.so"), overwrite = true)
+        }
+    }
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(stageLibcxx) }
 
 // An APK without the .so installs fine and then dies at launch: fail the build instead.
 tasks.matching { it.name == "preBuild" }.configureEach {
