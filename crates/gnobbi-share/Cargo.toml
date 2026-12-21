@@ -25,4 +25,4 @@ matrix-engine = { path = "../matrix-engine", features = ["ios-vault"] }
 matrix-sdk = { version = "=0.20.0", default-features = false, features = ["e2e-encryption", "bundled-sqlite", "rustls-aws-lc-rs"] }
 matrix-sdk-store-encryption = "=0.20.0"
 sha2 = "=0.10.9"
-tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time", "macros"] }
+tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time", "macros"] }

@@ -20,16 +20,16 @@ url = "=2.5.9"
 zeroize = "=1.9.2"
 cpal = "=0.18.2"
 # Update signature check only (MIT, no dependencies); see src/update/verify.rs.
-minisign-verify = "=0.3.0"
+minisign-verify = "=0.3.2"
 # Update check only (same version and features as matrix-engine).
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 # Update scheduler runtime (check + download); same version as the dev-dependency.
-tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time"] }
+tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time"] }
 sys-locale = "=0.3.2"
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 # Emoji picker data (names, shortcodes, groups, skin tones); already in the tree through the Matrix SDK.
 emojis = "=0.9.1"
-chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+chrono = { version = "=0.4.46", default-features = false, features = ["clock"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 egui_system_font_provider = "=0.37.0"
 # Flexbox/grid layout for egui (MIT); resolves on the vendored egui through the workspace patch.
@@ -44,13 +44,13 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit"] 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 # Map dialog of «Location» (MIT). No default features: the rustls provider is the one reqwest already has.
 # Windows update zip: reads only gnobbi.exe from it (flate2 is already in the tree).
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
 # Password prompt without echo for `gnobbi account` (MIT/Apache-2.0).
 rpassword = "=7.5.5"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 arboard = { version = "=3.7.0", default-features = false }
 # `room-open.log` (room_open / paginate_backwards timings) in the data dir.
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }
 eframe = { version = "0.37", default-features = false, features = ["wayland", "x11"] }
 
 # Android: NativeActivity entry (android_main in the binary); `log` goes to logcat.
@@ -58,19 +58,19 @@ eframe = { version = "0.37", default-features = false, features = ["wayland", "x
 eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
 android-activity = "0.6"
 android_logger = "0.15"
-jni = "=0.22.4"
+jni = "=0.22.5"
 ndk-context = "=0.1.1"
-libc = "=0.2.191"
+libc = "=0.2.192"
 # Update check/download and gnome fetch: reqwest's platform verifier cannot be initialised in a NativeActivity app (src/http.rs).
 webpki-root-certs = "=1.0.12"
 log = "0.4"
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }
 
 # iOS: stderr goes nowhere, so main() sends `log` and stderr to os_log.
 [target.'cfg(target_os = "ios")'.dependencies]
 # The room index the share extension reads (written in main.rs `publish_share_index`).
 gnobbi-share = { path = "../gnobbi-share" }
-libc = "=0.2.191"
+libc = "=0.2.192"
 log = "0.4"
 oslog = "0.2"
 # File/photo pickers (UIDocumentPicker, PHPicker); the share sheet is a few lines of objc2 in pick.rs.
@@ -90,14 +90,14 @@ objc2-photos-ui = { version = "0.3", default-features = false, features = ["std"
 # The recent pictures and videos of the attach popup's grid (PhotoKit).
 objc2-photos = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "PHAsset", "PHObject", "PHFetchOptions", "PHFetchResult", "PHImageManager", "PHPhotoLibrary", "PHAssetResource", "PHAssetResourceManager", "PhotosTypes"] }
 objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android", target_os = "macos")))'.dependencies]
 dirs = "=7.0.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # renamex_np(RENAME_SWAP) and access(W_OK) for the in-app DMG updater.
-libc = "=0.2.191"
+libc = "=0.2.192"
 tray-icon = { version = "=0.28.0", default-features = false }
 # Hide/unhide the whole app (an orderOut window gets no frames, so the tray click would never be seen).
 cocoa = "=0.27.0"
@@ -122,7 +122,7 @@ embed-resource = "=3.0.12"
 # glow is the default painter on Linux (faster first frame); wgpu stays as the fallback.
 eframe = { version = "0.37", default-features = false, features = ["glow"] }
 # nl_langinfo_l for time_fmt (already in the tree).
-libc = "=0.2.191"
+libc = "=0.2.192"
 # StatusNotifierItem over D-Bus (ksni); the libappindicator default would need GTK.
 tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
 # Is a StatusNotifierWatcher on the bus? (already in the tree through ksni)
@@ -131,8 +131,8 @@ zbus = { version = "=5.19.0", default-features = false, features = ["blocking-ap
 [dev-dependencies]
 matrix-desktop = { path = ".", features = ["test-thread-language"] }
 tempfile = "3"
-tracing = "=0.1.44"
-tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time", "macros", "sync"] }
+tracing = "=0.1.45"
+tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time", "macros", "sync"] }
 
 [[bin]]
 name = "gnobbi"
