@@ -328,6 +328,82 @@ mod tests {
         assert!(matches!(transcribe_whisper(silence, &Lang::Tag("it".into()), &model, &cancel, |_| {}), Err(SttError::NoSpeech)));
     }
 
+    /// TV-13 [TEST] CA-02 (WER), L5-L8: real model, fixtures from `STT_TEST_FIXTURES` (it-10s.ogg/.txt, en-10s.ogg/.txt), ffmpeg for the odd formats.
+    /// `STT_WER_MAX` defaults to the provisional 0.45 of TV-02.
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    #[ignore = "requires STT_TEST_MODEL, STT_TEST_FIXTURES and ffmpeg"]
+    fn real_model_wer_and_input_edge_cases() {
+        use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+        fn words(s: &str) -> Vec<String> {
+            s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+        }
+        fn wer(reference: &[String], hypothesis: &[String]) -> f32 {
+            let mut row: Vec<usize> = (0..=hypothesis.len()).collect();
+            for (i, r) in reference.iter().enumerate() {
+                let mut prev = row[0]; row[0] = i + 1;
+                for (j, h) in hypothesis.iter().enumerate() {
+                    let cur = row[j + 1];
+                    row[j + 1] = (prev + usize::from(r != h)).min(row[j] + 1).min(cur + 1);
+                    prev = cur;
+                }
+            }
+            row[hypothesis.len()] as f32 / reference.len() as f32
+        }
+        let model = PathBuf::from(std::env::var_os("STT_TEST_MODEL").expect("STT_TEST_MODEL"));
+        let dir = PathBuf::from(std::env::var_os("STT_TEST_FIXTURES").expect("STT_TEST_FIXTURES"));
+        let wer_max: f32 = std::env::var("STT_WER_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(0.45);
+        let cancel = AtomicBool::new(false);
+        let run = |pcm: Pcm16k, lang: &str| transcribe_whisper(pcm, &Lang::Tag(lang.into()), &model, &cancel, |_| {});
+        let ffmpeg = |args: &[&str], source: &std::path::Path| -> Vec<u8> {
+            let out = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(source).args(args).arg("-").output().unwrap();
+            assert!(out.status.success(), "ffmpeg {args:?}");
+            out.stdout
+        };
+        let mut defects = Vec::new();
+        for lang in ["it", "en"] {
+            let reference = words(&std::fs::read_to_string(dir.join(format!("{lang}-10s.txt"))).unwrap());
+            let pcm = decode_bytes(std::fs::read(dir.join(format!("{lang}-10s.ogg"))).unwrap()).expect("decode fixture");
+            let samples = pcm.0.len() as i64 - 160_000;
+            assert!(samples.abs() <= 1_600, "{lang}: {samples} samples from 10 s");
+            let text = run(pcm, lang).expect("transcribe").text.to_string();
+            let score = wer(&reference, &words(&text));
+            // Synthetic fixture text only; the assertion comes last so the edge cases below still run.
+            println!("WER {lang} = {score:.3} (max {wer_max}) hypothesis: {text}");
+            if score > wer_max { defects.push(format!("WER {lang} {score:.3} > {wer_max}")); }
+        }
+        // L5: the Opus-encoded silence is not digital zero, yet must give no invented text.
+        let ogg = dir.join("it-10s.ogg");
+        let silence = Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "10", "-c:a", "libopus", "-f", "ogg", "-"]).output().unwrap();
+        let result = run(decode_bytes(silence.stdout).expect("silence"), "it");
+        if !(matches!(&result, Err(SttError::NoSpeech)) || result.as_ref().is_ok_and(|t| t.text.trim().is_empty())) {
+            defects.push(format!("L5 Opus silence produced text: {:?}", result.as_ref().ok().map(|t| t.text.to_string())));
+        }
+        // L6: noise (deterministic LCG) never panics and invents nothing.
+        let mut seed = 1u32;
+        let noise: Vec<f32> = (0..160_000).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); ((seed >> 16) as f32 / 32_768.0 - 1.0) * 0.05 }).collect();
+        let result = run(Pcm16k(Zeroizing::new(noise)), "it");
+        if !(matches!(&result, Err(SttError::NoSpeech)) || result.as_ref().is_ok_and(|t| t.text.trim().is_empty())) {
+            defects.push(format!("L6 noise produced text: {:?}", result.as_ref().ok().map(|t| t.text.to_string())));
+        }
+        // L8: damaged and strange inputs end in Decode (or, for a cut stream, decoded audio), never a panic; stereo and 8 kHz are accepted.
+        let bytes = std::fs::read(&ogg).unwrap();
+        if !matches!(decode_bytes(bytes.iter().map(|b| b ^ 0x5a).collect()), Err(SttError::Decode)) { defects.push("L8 garbage not Decode".into()); }
+        if !matches!(decode_bytes(bytes[..40].to_vec()), Err(SttError::Decode)) { defects.push("L8 header only not Decode".into()); }
+        let _ = decode_bytes(bytes[..bytes.len() / 2].to_vec());
+        for args in [&["-ac", "2", "-c:a", "libopus", "-f", "ogg"][..], &["-ar", "8000", "-c:a", "libopus", "-f", "ogg"][..]] {
+            match decode_bytes(ffmpeg(args, &ogg)) {
+                Ok(pcm) if (pcm.0.len() as i64 - 160_000).abs() <= 3_200 => {}
+                Ok(pcm) => defects.push(format!("L8 {args:?}: {} samples", pcm.0.len())),
+                Err(e) => defects.push(format!("L8 {args:?}: {e:?}")),
+            }
+        }
+        for codec in ["pcm_u8", "pcm_s24le"] {
+            if !matches!(decode_bytes(ffmpeg(&["-ac", "1", "-ar", "16000", "-c:a", codec, "-f", "wav"], &ogg)), Err(SttError::Decode)) { defects.push(format!("L8 WAV {codec} accepted")); }
+        }
+        assert!(defects.is_empty(), "{defects:?}");
+    }
+
     #[cfg(feature = "stt-whisper")]
     #[tokio::test]
     async fn worker_queue_is_bounded() {
