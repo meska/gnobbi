@@ -33,6 +33,7 @@ pub mod i18n;
 pub mod new_chat;
 pub mod notification_avatar;
 pub mod notifications;
+pub mod taskbar_badge;
 pub mod push;
 pub mod room_chain;
 pub mod share_intake;
