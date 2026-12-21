@@ -6513,7 +6513,6 @@ mod restore_tests {
     }
 
     #[cfg(feature = "stt-whisper")]
-    #[cfg(feature = "stt-whisper")]
     #[test]
     fn redaction_logout_and_gap_also_clear_the_transcript_rows_and_the_job() {
         use crate::transcription::Row;
@@ -6535,6 +6534,7 @@ mod restore_tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[cfg(feature = "stt-whisper")]
     #[test]
     fn account_switch_discards_both_sessions_transcripts() {
         let (mut app, dirs) = two_accounts_one_in_a_space("transcript-switch", true);
