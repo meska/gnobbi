@@ -163,7 +163,12 @@ pub fn availability(_lang: &Lang) -> Availability {
         let major = 0;
         match select_backend(std::env::consts::OS, major) {
             Backend::Whisper => Availability::NeedsModel { id: "base-q5_1", bytes: 59_707_625 },
-            Backend::Apple => Availability::NeedsSystemAsset,
+            Backend::Apple => {
+                #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
+                { crate::transcribe_apple::availability(_lang) }
+                #[cfg(not(all(feature = "stt-apple", target_vendor = "apple")))]
+                { Availability::NeedsSystemAsset }
+            }
             Backend::Unsupported => Availability::Unsupported,
         }
     }

@@ -269,6 +269,8 @@ pub mod discovery;
 mod generation;
 pub mod audio_file;
 pub mod transcribe;
+#[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
+pub mod transcribe_apple;
 pub mod history;
 pub mod status_line;
 #[cfg(any(
