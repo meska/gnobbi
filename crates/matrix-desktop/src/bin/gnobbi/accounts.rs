@@ -392,6 +392,13 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
                         let shown = card(ui, s, form, current, &mut logout, t);
                         if shown {
                             pw |= crate::settings::nav_row(ui, i18n::t("Change password"), crate::icons::Icon::Key, t).clicked();
+                            // The addresses of the account this page shows (the active one), as the switches have always been.
+                            if let Some(v) = s.verification.as_mut() {
+                                let rows = v.email_push().rows.clone();
+                                if let Some((address, on)) = crate::settings::email_notifications(ui, &rows, t) {
+                                    v.set_email_push(address, on);
+                                }
+                            }
                         }
                         shown
                     });
@@ -837,6 +844,41 @@ mod tests {
 
     /// Real clicks all over the rows of the drawer, on a phone and on a desktop: the switch icon hands out the other account and
     /// leaves the drawer as it was (the shell then keeps it so); on touch the icon takes at least 44 pt each way.
+    /// «Notifiche via email» is in the Account page, once, for the addresses of the active account (and under «Active account»).
+    #[test]
+    fn account_page_has_the_email_switches_once() {
+        use matrix_desktop::DeviceVerification;
+        use matrix_domain::AccountId;
+        use matrix_engine::verification::VerificationEvent;
+        let base = std::env::temp_dir().join(format!("gnobbi-account-email-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
+        v.apply(VerificationEvent::EmailPush { account_id: AccountId::new(1), view: matrix_engine::email_push::EmailPushView { rows: ["a@x.it", "b@x.it", "c@x.it"].map(|a| (a.to_owned(), false)).into() } });
+        session.verification = Some(v);
+        let heading = matrix_desktop::i18n::t("Notifications via email");
+        for width in [436., 1280.] {
+            let ctx = crate::icons::test_context();
+            let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
+            let mut form = super::Form::default();
+            let mut seen = vec![];
+            for _ in 0..40 {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), ..Default::default() }, |ui| {
+                    crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, &matrix_desktop::DARK);
+                });
+                out.textures_delta.clear();
+                seen = out.shapes.iter().flat_map(|c| match &c.shape { egui::Shape::Text(t) => vec![t.galley.text().to_owned()], egui::Shape::Vec(v) => v.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t.galley.text().to_owned()) } else { None }).collect(), _ => vec![] }).collect();
+            }
+            assert_eq!(seen.iter().filter(|s| s.contains(heading)).count(), 1, "{width}: {seen:?}");
+            for a in ["a@x.it", "b@x.it", "c@x.it"] {
+                assert!(seen.iter().any(|s| s == a), "{width}: {a} in {seen:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn switch_icon_hands_out_the_account_and_leaves_the_drawer_open() {
         use eframe::egui::{self, Event, Modifiers, PointerButton};

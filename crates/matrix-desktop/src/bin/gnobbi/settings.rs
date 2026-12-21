@@ -28,6 +28,22 @@ fn address_switch(ui: &mut egui::Ui, address: &str, on: &mut bool, t: &DesignTok
     changed
 }
 
+/// «Notifications via email» for the account page: one heading, then a row per address (the same form with one address or many); the address flipped this frame, with its new state.
+pub fn email_notifications(ui: &mut egui::Ui, rows: &[(String, bool)], t: &DesignTokens) -> Option<(String, bool)> {
+    if rows.is_empty() {
+        return None;
+    }
+    section(ui, tr("Notifications via email"), t);
+    let mut flipped = None;
+    for (address, on) in rows {
+        let mut now = *on;
+        if address_switch(ui, address, &mut now, t) {
+            flipped = Some((address.clone(), now));
+        }
+    }
+    flipped
+}
+
 /// The switch alone; `label` is what a screen reader says.
 pub fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(36., 20.), Sense::click());
@@ -156,7 +172,7 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
 }
 
 /// Draws the drawer beside the rail; returns the new preferences when something was changed (already saved).
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, email_push: &[(String, bool)], flipped: &mut Option<(String, bool)>, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, email_row: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about, mut reset_identity, mut email) = (false, false, false, false, false, false, false);
@@ -190,16 +206,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
-                    // One heading, then a row per address (the same form with one address or many).
-                    if !email_push.is_empty() {
-                        ui.label(tr("Notifications via email"));
-                    }
-                    for (address, on) in email_push {
-                        let mut now = *on;
-                        if address_switch(ui, address, &mut now, t) {
-                            *flipped = Some((address.clone(), now));
-                        }
-                    }
                     let push = crate::push_choice::providers();
                     if let Some((_, shown)) = push.items.get(push.current) {
                         choice(ui, tr("Push"), shown, |ui| {
@@ -348,7 +354,7 @@ mod tests {
             for _ in 0..40 {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, true, &[], &mut None, None, &matrix_desktop::DARK);
+                    super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), several, true, None, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 seen = texts(&out.shapes);
@@ -356,6 +362,7 @@ mod tests {
             account |= seen.iter().any(|s| s == matrix_desktop::i18n::t("Account"));
             assert!(account, "{width}: the drawer was drawn (row «Account» present)");
             assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Change password")), "{width}: no «Change password» row in the settings");
+            assert!(!seen.iter().any(|s| s.contains(matrix_desktop::i18n::t("Notifications via email"))), "{width}: the email switches live in Account, not in the settings list");
         }
     }
 
@@ -369,7 +376,7 @@ mod tests {
         assert!(matrix_desktop::Preferences::load(&dirs).layout_boxes);
     }
 
-    /// One page of the settings drawer at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.
+    /// The email section of the Account page at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.
     fn page(width: f32, addresses: &[(String, bool)], click: Option<egui::Pos2>) -> (Vec<String>, serde_json::Value, Option<(String, bool)>) {
         page_zoom(width, 1., addresses, click)
     }
@@ -379,7 +386,6 @@ mod tests {
         let width = width / zoom;
         let ctx = crate::icons::test_context();
         ctx.keep_accesskit_update();
-        let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
         let (mut seen, mut flipped) = (vec![], None);
         for frame in 0..40 {
             let mut events = vec![];
@@ -390,7 +396,10 @@ mod tests {
             }
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
                 crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), zoom);
-                super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), false, true, addresses, &mut flipped, None, &matrix_desktop::DARK);
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.;
+                    flipped = super::email_notifications(ui, addresses, &matrix_desktop::DARK).or(flipped.take());
+                });
             });
             out.textures_delta.clear();
             seen = texts(&out.shapes);
