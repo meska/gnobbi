@@ -328,7 +328,7 @@ mod tests {
     fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
         fn walk(s: &egui::Shape, out: &mut Vec<String>) {
             match s {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Text(t) => out.push(format!("{}{}", t.galley.text(), if t.galley.elided { "…" } else { "" })), // « …» marks a cut text
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
                 _ => {}
             }
@@ -371,6 +371,12 @@ mod tests {
 
     /// One page of the settings drawer at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.
     fn page(width: f32, addresses: &[(String, bool)], click: Option<egui::Pos2>) -> (Vec<String>, serde_json::Value, Option<(String, bool)>) {
+        page_zoom(width, 1., addresses, click)
+    }
+
+    /// Same at interface zoom `zoom` on a `width` px wide drawer (so `width / zoom` UI points, as on screen).
+    fn page_zoom(width: f32, zoom: f32, addresses: &[(String, bool)], click: Option<egui::Pos2>) -> (Vec<String>, serde_json::Value, Option<(String, bool)>) {
+        let width = width / zoom;
         let ctx = crate::icons::test_context();
         ctx.keep_accesskit_update();
         let mut rail = crate::rail::State { settings: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
@@ -383,7 +389,7 @@ mod tests {
                 events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
             }
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
-                crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), zoom);
                 super::show(ui.ctx(), &mut rail, &matrix_desktop::Preferences::default(), false, true, addresses, &mut flipped, None, &matrix_desktop::DARK);
             });
             out.textures_delta.clear();
@@ -448,5 +454,41 @@ mod tests {
         let (x, y, w, h) = ["x", "y", "w", "h"].map(|k| n["rect"][k].as_f64().unwrap() as f32).into();
         let (_, _, flipped) = page(436., &list, Some(egui::pos2(x + w / 2., y + h / 2.)));
         assert_eq!(flipped, Some(("marco@example.org".to_string(), true)));
+    }
+
+    /// At 100/120/125/150 % zoom (436 px phone): one line per address, switch inside the drawer with its 36 pt target, same row height.
+    #[test]
+    fn zoom_keeps_one_line_and_the_switch_visible() {
+        for zoom in [1., 1.2, 1.25, 1.5] {
+            let (seen, v, _) = page_zoom(436., zoom, &addrs(3), None);
+            let rows = switches(&v);
+            assert_eq!(rows.len(), 3, "zoom {zoom}");
+            assert!(seen.iter().all(|s| !s.contains('\n')), "zoom {zoom}: {seen:?}");
+            let f = |n: &serde_json::Value, k: &str| n["rect"][k].as_f64().unwrap() as f32;
+            for n in &rows {
+                assert!(f(n, "x") + f(n, "w") <= 436. / zoom + 0.5, "zoom {zoom}: switch inside the drawer: {n}");
+                assert!((f(n, "w") - 36.).abs() < 0.5, "zoom {zoom}: the target keeps its size: {n}");
+            }
+            let mut y: Vec<f32> = rows.iter().map(|n| f(n, "y")).collect();
+            y.sort_by(f32::total_cmp); // the tree is not in screen order
+            assert!(y.windows(2).all(|w| w[1] > w[0] + 16.), "zoom {zoom}: rows do not overlap: {y:?}");
+            assert!(rows.windows(2).all(|w| (f(w[0], "x") - f(w[1], "x")).abs() < 0.5), "zoom {zoom}: the switches line up");
+        }
+    }
+
+    /// An address far too long for the drawer is cut on one line and the switch stays at the same x as a short address's.
+    #[test]
+    fn overlong_address_is_cut_and_the_switch_stays() {
+        let long = format!("{}@example.org", "a".repeat(100));
+        let list = vec![(long.clone(), false), ("m@x.it".to_string(), false)];
+        for zoom in [1., 1.5] {
+            let (seen, v, _) = page_zoom(436., zoom, &list, None);
+            assert!(seen.iter().all(|s| !s.contains('\n')), "{seen:?}");
+            assert!(seen.contains(&format!("{long}…")), "the long address is drawn cut: {seen:?}");
+            let rows = switches(&v);
+            let x: Vec<f64> = rows.iter().map(|n| n["rect"]["x"].as_f64().unwrap()).collect();
+            assert_eq!(rows.len(), 2);
+            assert!((x[0] - x[1]).abs() < 0.5 && x[0] + 36. <= 436. / zoom as f64 + 0.5, "zoom {zoom}: {x:?}");
+        }
     }
 }
