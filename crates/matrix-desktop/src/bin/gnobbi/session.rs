@@ -3469,7 +3469,8 @@ impl Session {
         use crate::native_video::Raw;
         use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State};
         // Going to the background with the egui player in front (no controller on screen, no Picture in Picture): it stops.
-        if crate::suspend::away() && self.native_state != State::PictureInPicture && self.native.as_ref().is_none_or(|n| n.gone()) {
+        // With the controller present, closing it goes through Dismissed and the pause below; a PipStarted still queued must not be paused here.
+        if crate::suspend::away() && self.native_state != State::PictureInPicture && self.native.is_none() {
             self.video.pause_fullscreen();
         }
         let Some(native) = &self.native else { return };
