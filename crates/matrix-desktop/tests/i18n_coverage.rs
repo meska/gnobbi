@@ -106,7 +106,7 @@ fn picker_tab_labels_exist_in_every_catalog() {
 #[test]
 fn tlh_vec_la_are_complete() {
     // Names, units, file names and loanwords that are the same word in the language.
-    const SAME: &[&str] = &["Emoji", "File", "Media", "Moderator", "Sepia", "Server", "Thread", "Video", "video", "Audio", "error", "example.org", "gnobbi-keys.txt", "gnobbi-recovery-key.txt", "{text} in {path}", "±{n} m", "Zoom", "Matrix ID", "Wi-Fi", "🎥 Video", "🎵 Audio", "📎 File", "Info", "Original", "Menu", "Gnomes", "Invite", "local", "No", "Zoom {n}", "{n} m", "{n} km", "GIF", "Recover", "(you)"];
+    const SAME: &[&str] = &["Emoji", "File", "Media", "Moderator", "Sepia", "Server", "Thread", "Video", "video", "Audio", "error", "example.org", "gnobbi-keys.txt", "gnobbi-recovery-key.txt", "{text} in {path}", "±{n} m", "Zoom", "Matrix ID", "Wi-Fi", "🎥 Video", "🎵 Audio", "📎 File", "Info", "Original", "Menu", "Gnomes", "Invite", "local", "No", "Zoom {n}", "{n} m", "{n} km", "GIF", "Recover", "(you)", "Language"];
     let keys = keys_used();
     let italian = parse(LANGUAGES.iter().find(|l| l.code == "it").unwrap().source, 2).0;
     let mut bad = Vec::new();

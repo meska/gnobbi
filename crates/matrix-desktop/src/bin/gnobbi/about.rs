@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// The Settings → About → back flow on the real settings and about drawers, in a `width` wide window, dark theme.
-    /// 1400 high: the settings list is long (Linux adds a row), and a click below the window would miss the About row at its end.
+    /// 2000 high: the settings list is long (Linux adds a row), and a click below the window would miss the About row at its end.
     /// Frames are 0.5 s apart so the slide animations finish. `click` is the next pointer click, made at the end of the frame before.
     struct Flow {
         ctx: egui::Context,
@@ -219,7 +219,7 @@ mod tests {
             let ctx = crate::icons::test_context();
             crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
             // No rail on a phone; a 72 wide one on desktop.
-            let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 1400.));
+            let panel = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(if touch { 0. } else { 72. }, 2000.));
             let rail = crate::rail::State { panel: Some(panel), ..Default::default() };
             Flow { ctx, rail, width, frame: 0, click: None, debug: false, seen: vec![], copied: vec![] }
         }
@@ -231,7 +231,7 @@ mod tests {
             events.extend(button(true));
             events.extend(button(false));
             self.frame += 1;
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 1400.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 2000.))), time: Some(self.frame as f64 * 0.5), events, ..Default::default() };
             let (rail, mut back, mut debug) = (&mut self.rail, false, self.debug);
             let mut out = self.ctx.run_ui(input, |ui| {
                 let ctx = ui.ctx().clone();
