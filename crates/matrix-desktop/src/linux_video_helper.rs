@@ -72,6 +72,11 @@ impl Backend {
             Err(_) => Self::Unavailable,
         }
     }
+    /// The packaged helper, probed once per run, on first use (a worker, never startup).
+    pub fn shared() -> Self {
+        static SHARED: std::sync::OnceLock<Backend> = std::sync::OnceLock::new();
+        SHARED.get_or_init(Self::packaged).clone()
+    }
     pub fn detect(path: std::path::PathBuf, pin: Pin, timeout: std::time::Duration) -> Self {
         if probe(&path, &pin, timeout).is_ok() { Self::Helper { path, pin, timeout } } else { Self::Unavailable }
     }
@@ -82,6 +87,22 @@ impl Backend {
             Self::Unavailable => Err(VideoError::Unavailable),
             Self::Helper { path, pin, timeout } => Session::start(path, pin, *timeout),
         }
+    }
+}
+
+/// The first picture of a video, decoded from memory by the helper; `None` when it is missing or cannot decode this clip.
+/// Blocking: the engine calls it on a worker thread. Nothing is written to disk.
+pub fn poster(video: &[u8]) -> Option<matrix_engine::video_play::Frame> {
+    poster_with(&Backend::shared(), video)
+}
+
+pub fn poster_with(backend: &Backend, video: &[u8]) -> Option<matrix_engine::video_play::Frame> {
+    use crate::linux_video_protocol::{Request, Response};
+    let mut session = backend.start().ok()?;
+    session.send(Request::Poster(video)).ok()?;
+    match session.receive().ok()?? {
+        Response::Frame { width, height, rgba, .. } => Some(matrix_engine::video_play::Frame { width: width as usize, height: height as usize, rgba }),
+        _ => None,
     }
 }
 

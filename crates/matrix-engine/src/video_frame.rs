@@ -1,21 +1,21 @@
 //! First frame of a video as a PNG, for the bubble's poster when the server sent no thumbnail.
 //! Apple: AVFoundation decodes, Windows: Media Foundation, Android: MediaMetadataRetriever (the app ships no decoder). Elsewhere there is no frame and the tile stays.
 
-#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux", test))]
 use crate::video_play::Frame;
 
 /// Longest side of the poster: the bubble draws at most 320 points.
-#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux", test))]
 const SIDE: usize = 640;
-#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux", test))]
 #[path = "video_brightness.rs"]
 mod video_brightness;
-#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux", test))]
 use video_brightness::{mean_light, MIN_LIGHT};
 
 /// The first candidate that is not a fade-in black, else the brightest, as a PNG; pictures over `SIDE` are skipped.
 /// Candidates are taken one at a time, so the ones after a good picture are never decoded.
-#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux", test))]
 fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
     let mut best: Option<(u64, Frame)> = None;
     for frame in frames {
@@ -39,7 +39,7 @@ fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
 }
 
 /// The picture scaled down to `SIDE` on its longest side (never up).
-#[cfg(any(windows, target_os = "android"))]
+#[cfg(any(windows, target_os = "android", target_os = "linux"))]
 fn fit(frame: Frame) -> Frame {
     let longest = frame.width.max(frame.height);
     if longest <= SIDE {
@@ -58,9 +58,28 @@ pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
     poster(crate::video_child::pictures(file, &[0.1, 1., 2., 4.]).map(fit))
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "macos", windows, target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", windows, target_os = "android", target_os = "linux")))]
 pub(crate) fn first_frame(_file: &[u8]) -> Option<Vec<u8>> {
     None
+}
+
+/// What decodes the first picture of a video on Linux: the app installs it (the optional helper process lives in
+/// `matrix-desktop`, outside this crate's dependencies). Called on a blocking thread with the bytes in memory.
+#[cfg(target_os = "linux")]
+pub type PosterDecoder = fn(&[u8]) -> Option<Frame>;
+#[cfg(target_os = "linux")]
+static LINUX_DECODER: std::sync::OnceLock<PosterDecoder> = std::sync::OnceLock::new();
+
+/// Installs the decoder once; a second call is ignored. Without one the bubble keeps its tile.
+#[cfg(target_os = "linux")]
+pub fn set_linux_decoder(decoder: PosterDecoder) {
+    let _ = LINUX_DECODER.set(decoder);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn first_frame(file: &[u8]) -> Option<Vec<u8>> {
+    let decode = LINUX_DECODER.get()?;
+    poster(std::iter::once(fit(decode(file)?)))
 }
 
 /// `MediaMetadataRetriever` reads the bytes from memory (`VideoFrames.java`): no file, no storage permission, and the system's media
@@ -194,6 +213,16 @@ mod tests {
         assert_eq!(lit(&poster(frames).unwrap()), 100);
         assert_eq!(seen.get(), 3, "the picture after the lit one is never taken");
         assert_eq!(lit(&poster([5u8, 20, 9].map(|l| flat(2, 2, l)).into_iter()).unwrap()), 20, "all dark: the brightest");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_installed_linux_decoder_gives_a_poster_scaled_to_the_bubble() {
+        // Only the clip this test names decodes: the junk other tests feed `first_frame` stays `None` whatever runs first.
+        set_linux_decoder(|file| (file == b"clip").then(|| flat(1280, 640, 90)));
+        assert!(first_frame(b"junk").is_none());
+        let png = first_frame(b"clip").unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8().dimensions(), (SIDE as u32, SIDE as u32 / 2));
     }
 
     #[test]

@@ -309,6 +309,8 @@ pub mod wincred;
 pub mod video_file;
 #[cfg(feature = "sdk")]
 mod video_frame;
+#[cfg(all(feature = "sdk", target_os = "linux"))]
+pub use video_frame::{set_linux_decoder, PosterDecoder};
 #[cfg(windows)]
 mod mf;
 pub mod video_child;

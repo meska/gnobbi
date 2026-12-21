@@ -210,6 +210,9 @@ impl RoomListWorker {
                         // iOS/Android: a run killed or closed with a decrypted file left over; desktop may still have a player on them.
                         #[cfg(any(target_os = "ios", target_os = "android"))]
                         crate::video_file::purge_leftovers(&dir);
+                        // Linux: the store lock is held, so nothing else uses the directory; a player of the dead run may keep its open file.
+                        #[cfg(target_os = "linux")]
+                        crate::video_file::purge_leftovers_once(&dir);
                         match crate::fsx::create_private_dir(&dir) {
                             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => None,
                             _ => Some(dir),

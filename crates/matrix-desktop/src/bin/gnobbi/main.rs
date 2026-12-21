@@ -862,6 +862,7 @@ impl eframe::App for App {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         matrix_desktop::push::set_enabled(self.prefs.notifications);
         session.link_previews = self.prefs.link_previews;
+        session.set_system_video(self.prefs.system_video);
         session.developer = self.prefs.debug;
         session.presence_event = presence;
         session.watching = watching;
@@ -3531,6 +3532,9 @@ fn room_open_log(dir: &std::path::Path) {
 fn main() -> eframe::Result {
     // Windows decodes video in a child process of this executable: in that mode this call serves the parent and never returns.
     matrix_engine::video_child::run_if_requested();
+    // Linux: the optional helper decodes the first picture of a video; nothing starts until a clip needs it.
+    #[cfg(target_os = "linux")]
+    matrix_engine::set_linux_decoder(matrix_desktop::linux_video_helper::poster);
     // iOS: stderr goes nowhere, so `log` goes to os_log (Console / `log stream`) and stderr is piped into it line by line.
     // Android is the same: stderr (panics included) goes to logcat through the `log` logger set up in android_main.
     #[cfg(any(target_os = "ios", target_os = "android"))]

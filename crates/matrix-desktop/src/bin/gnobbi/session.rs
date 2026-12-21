@@ -3385,6 +3385,14 @@ impl Session {
         self.media.cancel_original();
         self.viewer_pages = 0;
         if !video { self.media.request_original(scope, id.clone()); }
+        // The tap is the user's Play: without an in-app player it goes straight to the system's (Linux), no viewer in between.
+        if video {
+            self.video.request_probe();
+            if self.video.external() {
+                self.open_file(id, name);
+                return;
+            }
+        }
         self.viewer = Some(crate::viewer::Viewer::new(id.clone(), video, name));
         if video { self.viewer_video_start(&id); }
     }
@@ -3415,6 +3423,9 @@ impl Session {
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
+    /// The Linux preference «System player», mirrored every frame.
+    pub fn set_system_video(&mut self, on: bool) { self.video.set_system(on); }
+
     /// The picture of each inline video that plays, for the bubbles to draw.
     pub fn video_frames(&self) -> std::collections::HashMap<EventId, egui::TextureHandle> {
         self.video.inline_frames()
@@ -3427,8 +3438,14 @@ impl Session {
         self.video.poll_probe(ctx);
         if pending && !self.video.probe_pending() {
             if !self.video.supported() {
-                self.video_wanted = None;
-                if let Some(viewer) = &mut self.viewer { viewer.opening = false; }
+                let waiting = self.video_wanted.take();
+                match self.viewer.as_ref().filter(|v| waiting.as_ref() == Some(&v.id)).map(|v| (v.id.clone(), v.name.clone())) {
+                    Some((id, name)) if self.video.external() => {
+                        self.close_viewer();
+                        self.open_file(id, name);
+                    }
+                    _ => if let Some(viewer) = &mut self.viewer { viewer.opening = false; },
+                }
             } else if let Some(id) = self.video_wanted.clone() && self.video.has(id.as_str()) {
                 self.video_wanted = None;
                 self.viewer_video_play(&id);
@@ -4912,6 +4929,40 @@ mod leave_tests {
             assert_eq!(&*log.borrow(), &["mute false", "play"], "cached={cached}");
             assert!(!s.viewer.as_ref().unwrap().opening);
         }
+    }
+
+    /// A tap on a video the app cannot play (no helper, or the «System player» preference) is the user's Play: the system's
+    /// player gets the file, the viewer never opens, and nothing reaches the opener without that tap.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tap_goes_straight_to_the_system_player_when_the_app_has_none_and_never_before() {
+        let ctx = crate::icons::test_context();
+        let no_player = || crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
+        let preference = || { let mut ui = crate::video_ui::VideoUi::with(true, |_| Box::new(|_| panic!("no in-app player is opened"))); ui.set_system(true); ui };
+        for (name, video) in [("no backend", no_player as fn() -> crate::video_ui::VideoUi), ("preference", preference)] {
+            let mut s = session();
+            s.draft_scope = Some(scope("a"));
+            s.video = video();
+            s.video_seen = vec!["$clip".into()];
+            s.drive_video(&ctx);
+            assert!(s.file_request().is_none() && s.viewer.is_none(), "{name}: showing the bubble starts nothing");
+            s.open_viewer(EventId::new("$clip"), true, "clip.mp4".into());
+            assert_eq!((s.file_request(), s.viewer.is_none()), (Some(false), true), "{name}: Play opens the file, not the viewer");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tap_that_waits_for_the_probe_ends_in_the_system_player_when_there_is_no_helper() {
+        let ctx = crate::icons::test_context();
+        let mut s = session();
+        s.draft_scope = Some(scope("a"));
+        s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
+        s.video.settle_probe_unavailable();
+        s.open_viewer(EventId::new("$clip"), true, "clip.mp4".into());
+        assert!(s.viewer.as_ref().unwrap().opening && s.file_request().is_none(), "waiting for the probe, nothing opened");
+        s.drive_video(&ctx);
+        assert_eq!((s.file_request(), s.viewer.is_none()), (Some(false), true));
     }
 
     #[test]

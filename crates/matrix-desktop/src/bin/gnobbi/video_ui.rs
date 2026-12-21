@@ -18,6 +18,8 @@ pub struct VideoUi {
     textures: BTreeMap<(Surface, String), egui::TextureHandle>,
     /// The system can play from memory here (Apple); elsewhere nothing is asked for and the bubbles keep their thumbnail.
     supported: bool,
+    /// Linux preference «System player»: no in-app player and no probe, a Play goes straight to the system's.
+    system: bool,
     #[cfg(target_os = "linux")]
     probe: Option<LinuxProbe>,
 }
@@ -32,7 +34,7 @@ struct LinuxProbe {
 impl VideoUi {
     pub fn with(supported: bool, open: impl FnOnce(Bytes) -> Open) -> Self {
         let bytes = Bytes::default();
-        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, #[cfg(target_os = "linux")] probe: None }
+        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, system: false, #[cfg(target_os = "linux")] probe: None }
     }
 
     pub fn system() -> Self {
@@ -56,9 +58,21 @@ impl VideoUi {
         Self::with(cfg!(any(target_os = "ios", target_os = "macos", windows)), |bytes| apple_open(move |key| bytes.borrow().get(key).cloned()))
     }
 
+    pub fn set_system(&mut self, on: bool) {
+        self.system = on && cfg!(target_os = "linux");
+    }
+
+    /// A Play on a bubble goes to the system's player without the viewer: the preference says so, or the app has none here.
+    /// (Linux only; the other platforms keep their own paths.)
+    pub fn external(&self) -> bool {
+        cfg!(target_os = "linux") && (self.system || (!self.probe_pending() && !self.supported))
+    }
+
     pub fn request_probe(&mut self) {
         #[cfg(target_os = "linux")]
-        self.request_probe_with(|work| std::thread::Builder::new().spawn(work));
+        if !self.system {
+            self.request_probe_with(|work| std::thread::Builder::new().spawn(work));
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -67,13 +81,20 @@ impl VideoUi {
             probe.started = true;
             let result = probe.result.clone();
             if spawn(Box::new(move || {
-                let backend = matrix_desktop::linux_video_helper::Backend::packaged();
+                let backend = matrix_desktop::linux_video_helper::Backend::shared();
                 *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(backend));
             })).is_err() {
                 *probe.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(matrix_desktop::linux_video_protocol::VideoError::BackendFault));
                 probe.settled = true;
             }
         }
+    }
+
+    /// Test hook: the probe has run and found no helper.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn settle_probe_unavailable(&mut self) {
+        let result = Arc::new(std::sync::Mutex::new(Some(Ok(matrix_desktop::linux_video_helper::Backend::Unavailable))));
+        self.probe = Some(LinuxProbe { result, started: true, settled: false });
     }
 
     pub fn probe_pending(&self) -> bool {
@@ -102,7 +123,7 @@ impl VideoUi {
     }
 
     pub fn supported(&self) -> bool {
-        self.supported
+        self.supported && !self.system
     }
 
     pub fn has(&self, key: &str) -> bool {
@@ -115,7 +136,9 @@ impl VideoUi {
 
     /// One frame: `seen` are the downloaded video bubbles drawn on screen (nothing while the app is suspended).
     pub fn frame(&mut self, ctx: &egui::Context, seen: &[String]) {
-        if !self.supported {
+        // The preference switched on: nothing is on screen for the in-app player, so what plays is released.
+        let seen = if self.system { &[] } else { seen };
+        if !self.supported && !self.system {
             return;
         }
         self.logic.set_reduce_motion(crate::mobile::reduce_motion());
@@ -289,6 +312,26 @@ mod tests {
         frames(&mut ui, &ctx, &[], 1);
         assert!(state.borrow().dropped, "off screen the player is released");
         assert!(ui.inline("a").is_none() && !ui.has("a"), "and its picture and bytes are dropped");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_system_player_preference_releases_the_app_player_and_asks_for_no_probe() {
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        frames(&mut ui, &ctx, &["a"], 3);
+        assert!(ui.inline("a").is_some() && ui.supported() && !ui.external());
+        ui.set_system(true);
+        frames(&mut ui, &ctx, &["a"], 1);
+        assert!(state.borrow().dropped && ui.inline("a").is_none() && !ui.has("a"), "what played is released");
+        assert!(!ui.supported() && ui.external());
+        ui.set_system(false);
+        assert!(ui.supported() && !ui.external(), "back to the app player");
+        let mut silent = VideoUi::system();
+        silent.set_system(true);
+        silent.request_probe();
+        assert!(!silent.probe.as_ref().unwrap().started && silent.external(), "the preference needs no probe");
     }
 
     #[test]

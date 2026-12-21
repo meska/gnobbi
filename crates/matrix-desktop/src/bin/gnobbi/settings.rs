@@ -175,6 +175,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
+                    if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
                     for (address, on) in email_push {
@@ -296,6 +297,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.density = new.density;
             saved.auto_download = new.auto_download;
             saved.auto_maps = new.auto_maps;
+            saved.system_video = new.system_video;
             saved.debug = new.debug;
             saved.frame_times = new.frame_times;
             saved.layout_boxes = new.layout_boxes;

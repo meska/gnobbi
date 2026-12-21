@@ -23,6 +23,8 @@ fn private_dir(profile: &Path) -> std::io::Result<PathBuf> {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             crate::fsx::tighten_dir(&dir)?;
+            // Linux: a player may still hold a file of an earlier opening; the leftovers of a dead run go at startup instead (`purge_leftovers_once`).
+            #[cfg(not(target_os = "linux"))]
             for entry in std::fs::read_dir(&dir)? {
                 let _ = std::fs::remove_file(entry?.path());
             }
@@ -35,6 +37,18 @@ fn private_dir(profile: &Path) -> std::io::Result<PathBuf> {
 /// Deletes the plaintext a run that was cut short left in `<profile>/video-tmp`.
 pub fn purge_leftovers(profile: &Path) {
     let _ = std::fs::remove_dir_all(profile.join("video-tmp"));
+}
+
+/// Linux: the plaintext a dead run left, removed once per process and profile (the caller holds the profile lock).
+/// Later calls leave the directory alone: what is in it then belongs to this run's players.
+#[cfg(target_os = "linux")]
+pub fn purge_leftovers_once(profile: &Path) {
+    static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    if !done.iter().any(|p| p == profile) {
+        done.push(profile.to_owned());
+        purge_leftovers(profile);
+    }
 }
 
 /// Extensions «Open» may hand to the system's program: documents, pictures, audio, video and archives. Never anything
@@ -686,6 +700,26 @@ mod tests {
         std::fs::remove_dir_all(profile).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_removes_a_dead_runs_leftovers_once_and_never_a_file_a_later_opening_finds() {
+        let profile = temp_profile();
+        let dir = profile.join("video-tmp");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("dead-run.mp4"), b"x").unwrap();
+        purge_leftovers_once(&profile);
+        assert!(!dir.exists(), "the leftovers of the run that died are gone");
+        // This run opens a video; a later opening (and a later sync start) must not touch it.
+        private_dir(&profile).unwrap();
+        std::fs::write(dir.join("playing.mp4"), b"x").unwrap();
+        private_dir(&profile).unwrap();
+        purge_leftovers_once(&profile);
+        assert_eq!(files(&profile), 1, "the file a player may still read stays");
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn opening_the_dir_removes_leftovers_and_tightens_permissions() {
         let profile = temp_profile();

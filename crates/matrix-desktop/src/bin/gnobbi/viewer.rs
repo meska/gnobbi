@@ -135,7 +135,7 @@ pub struct Viewer {
     video: bool,
     /// A profile picture: not an event's media, so nothing to save or open.
     avatar: bool,
-    name: String,
+    pub name: String,
     original: Option<egui::TextureHandle>,
     pub failed: bool,
     pub opening: bool,
