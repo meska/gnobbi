@@ -19,9 +19,12 @@ ANNOTATIONS = {
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
         "modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; "
         "thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; "
-        "link preview without retries; login keeps the client's request config); provenance, "
+        "link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, "
         "modified files and license in vendor/matrix-sdk-0.20.0/GNOBBI-PATCH.md, "
         "LICENSE and vendor/matrix-sdk-0.20.0.patch.",
+    ("whisper-rs-sys", "0.15.0"):
+        "https://codeberg.org/tazz4843/whisper-rs — bundles whisper.cpp and ggml "
+        "(MIT), see \"Native code\" below.",
     ("matrix-sdk-search", "0.20.0"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
         "modifications (word-start and accent-insensitive plain-text search, newest first); provenance, "
@@ -51,6 +54,22 @@ The Linux AppImage bundles only the application binary (which embeds the font ab
 ## App icons
 
 The Gnobbi app icons (the default "minimal mark", the gnome and the monster variants) were generated with an AI image model and then only cropped and resized. They are offered under the project license (MIT OR Apache-2.0). They are not a registered trademark.
+
+## Native code: whisper.cpp and ggml (speech-to-text)
+
+The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and ggml from the sources bundled in the `whisper-rs-sys` 0.15.0 crate. Its own license is Unlicense (see the list above).
+
+- whisper.cpp and ggml: MIT License, Copyright (c) 2023-2024 The ggml authors. Full text: `whisper.cpp/LICENSE` in the crate source.
+- Third-party code compiled into the CPU backend: the RoPE YaRN function in `ggml/src/ggml-cpu/ops.cpp`, MIT License, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
+- Other third-party code in the ggml source tree is not compiled in Gnobbi's build, because the backends that use it are off: CUDA, Vulkan, Metal, OpenCL, OpenBLAS, OpenMP, llamafile (Mozilla, MIT), KleidiAI (Arm, MIT) and SYCL (Intel, MIT; Codeplay and others, some files Apache-2.0 WITH LLVM-exception).
+
+## Speech model: Whisper base multilingual, ggml Q5_1
+
+- File `ggml-base-q5_1.bin`. It is not in the app packages: the app downloads it only after the user opts in.
+- Source: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin (Hugging Face repository `ggerganov/whisper.cpp`, commit `5359861c739e955e79d9a303bcbc70fb988958b1`).
+- SHA-256: `422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898`.
+- Conversion to ggml: `ggerganov/whisper.cpp`, MIT License (model card at that commit: `license: mit`).
+- Original weights: Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
 """
 
 
