@@ -2,6 +2,7 @@
 include!("receipt_tests.rs");
 include!("old_room_order_tests.rs");
 include!("live_activity_tests.rs");
+include!("utd_late_key_tests.rs");
 include!("thread_tests.rs");
 include!("thread_load_tests.rs");
 include!("thread_panel_tests.rs");
