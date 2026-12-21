@@ -391,7 +391,7 @@ fn build(seed: &str, female: bool) -> (String, u8) {
 /// Gnome avatar as a straight-alpha `side`×`side` image (the SVG viewBox is 256×256).
 pub fn render_gnome(seed: &str, female: bool, side: u32) -> Result<image::RgbaImage, String> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(&gnome_svg(seed, female), &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let tree = usvg::Tree::from_str(&gnome_svg(seed, female), &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|e| e.to_string())?;
     let mut pm = tiny_skia::Pixmap::new(side, side).ok_or("empty size")?;
     let k = side as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
