@@ -528,6 +528,8 @@ pub struct Session {
     pub link_previews: bool,
     /// The «Debug mode» setting (set by the app every frame): «Copy JSON source» in the message menu.
     pub developer: bool,
+    /// Debug mode and «Origin labels» both on (set by the app every frame): the timeline paints the origin labels.
+    pub origin_labels: bool,
     /// The source JSON the engine answered, waiting for the next `poll` to put it on the clipboard.
     json_copy: Option<String>,
     json_request: u64,
@@ -796,6 +798,7 @@ impl Session {
             avatar_slot,
             link_previews: true,
             developer: false,
+            origin_labels: false,
             json_copy: None,
             json_request: 0,
             json_copy_generation: crate::touch_menu::copy_generation(),

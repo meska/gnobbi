@@ -476,8 +476,8 @@ impl App {
         };
         let (self_dirs, self_root, theme, prefs) = (&self.dirs, &self.root, self.theme, self.prefs.clone());
         let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs), sync: &rows };
-        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, t);
-        if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed {
+        let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, &mut self.prefs.origin_labels, t);
+        if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed || out.origin_labels_changed {
             // On: the buffer is created here; off: it is dropped.
             self.frame_times = (self.prefs.debug && self.prefs.frame_times).then(frame_times::FrameTimes::new);
             settings::persist(self.dirs.as_ref(), &self.prefs);
@@ -868,6 +868,7 @@ impl eframe::App for App {
         session.link_previews = self.prefs.link_previews;
         session.set_system_video(self.prefs.system_video);
         session.developer = self.prefs.debug;
+        session.origin_labels = self.prefs.shows_origin_labels();
         session.presence_event = presence;
         session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
@@ -2282,7 +2283,7 @@ impl App {
             && let Some(mut th) = s.thread.take()
         {
             let (mut close, mut out) = (false, info::ThreadOut::default());
-            let mut acts = timeline::Acts { now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), developer: s.developer, ..Default::default() };
+            let mut acts = timeline::Acts { now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
             let members = s.sidebar.selected().map_or(3, |r| r.info.joined_members);
             let recording = s.recording(&session::Target::Thread);
             let w = self.prefs.thread_width.map_or(320., |w| w as f32);
@@ -2530,7 +2531,7 @@ impl App {
                 s.flash.clear_if_over(now, still);
                 if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }
                 let flash = s.flash.lit(now, still).cloned();
-                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), developer: s.developer, ..Default::default() };
+                let mut acts = timeline::Acts { now_playing: s.audio_now(), flash_alpha: flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still)), flash_term: s.flash.term().map(str::to_owned), flash, lift: s.lift.as_ref().map(|l| (l.id.clone(), l.lifted())), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), video_frames: s.video_frames(), origin_labels: s.origin_labels, ..Default::default() };
                 let jump = s.search_jump.as_ref().and_then(|(id, _)| messages.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone())));
                 let room = s.sidebar.selected();
                 let members = room.map_or(3, |r| r.info.joined_members);

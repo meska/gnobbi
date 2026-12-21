@@ -392,6 +392,9 @@ fn keyboard_appearance_follows_theme_and_automatic_night() {
 }
 
 impl Preferences {
+    /// The origin labels of the timeline: debug mode on and their own switch on.
+    pub fn shows_origin_labels(&self) -> bool { self.debug && self.origin_labels }
+
     /// None leaves UIKit following the system unless automatic night is active.
     pub fn keyboard_appearance(&self, system_dark: bool, hour: u32) -> Option<bool> {
         let effective = self.effective_theme(system_dark, hour);

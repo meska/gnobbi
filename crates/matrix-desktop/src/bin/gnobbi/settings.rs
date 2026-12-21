@@ -321,6 +321,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.debug = new.debug;
             saved.frame_times = new.frame_times;
             saved.layout_boxes = new.layout_boxes;
+            saved.origin_labels = new.origin_labels;
         }, |_| {});
     }
 }

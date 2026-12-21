@@ -99,8 +99,8 @@ pub struct Acts {
     pub auto: Option<AutoView>,
     /// A download button was pressed: the event and what it is.
     pub fetch: Option<(matrix_domain::EventId, matrix_desktop::auto_download::Kind)>,
-    /// Set by the app before drawing: debug mode is on, so every element of a bubble carries a small origin label.
-    pub developer: bool,
+    /// Set by the app before drawing: debug mode and «Origin labels» are on, so every element of a bubble carries a small origin label.
+    pub origin_labels: bool,
 }
 
 /// What the rows need to know to show a download button where the app does not fetch by itself.
@@ -355,12 +355,12 @@ mod tests {
     /// Debug mode: each element of a bubble gets its origin label, and nothing moves; off, no label.
     #[test]
     fn debug_mode_labels_the_elements_of_a_bubble_without_moving_them() {
-        let draw = |developer: bool, file: bool| {
+        let draw = |origin_labels: bool, file: bool| {
             let ctx = crate::icons::test_context();
             let mut e = super::test_media("$id1:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(10));
             if file { e.attachment_name = Some("a.pdf".into()); } else { (e.media, e.text) = (None, "hello".into()); }
             e.time = "12:34".into();
-            let mut acts = super::Acts { developer, ..Default::default() };
+            let mut acts = super::Acts { origin_labels, ..Default::default() };
             let tokens = matrix_desktop::Theme::Dark.tokens();
             let mut rect = egui::Rect::NOTHING;
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| {
@@ -380,16 +380,20 @@ mod tests {
         }
     }
 
-    /// The real row of `e`, drawn with the debug switch `developer`: its bounds and the text it paints.
-    fn origin_row(e: &super::DemoEvent, developer: bool) -> (egui::Rect, String) {
-        let (rect, text, _) = origin_labels(e, &[], developer);
+    /// The three states of the two switches: debug mode off; debug on, «Origin labels» off; both on. The flag the timeline gets is the app's own.
+    const COMBOS: [(bool, bool); 3] = [(false, false), (true, false), (true, true)];
+    fn painted((debug, option): (bool, bool)) -> bool { matrix_desktop::Preferences { debug, origin_labels: option, ..Default::default() }.shows_origin_labels() }
+
+    /// The real row of `e`, drawn with the switches `sw` (debug, option): its bounds and the text it paints.
+    fn origin_row(e: &super::DemoEvent, sw: (bool, bool)) -> (egui::Rect, String) {
+        let (rect, text, _) = origin_labels(e, &[], sw);
         (rect, text)
     }
 
     /// Same, for an album run `album`, plus the rectangle of every origin label painted.
-    fn origin_labels(e: &super::DemoEvent, album: &[super::DemoEvent], developer: bool) -> (egui::Rect, String, Vec<egui::Rect>) {
+    fn origin_labels(e: &super::DemoEvent, album: &[super::DemoEvent], sw: (bool, bool)) -> (egui::Rect, String, Vec<egui::Rect>) {
         let ctx = crate::icons::test_context();
-        let mut acts = super::Acts { developer, ..Default::default() };
+        let mut acts = super::Acts { origin_labels: painted(sw), ..Default::default() };
         acts.previews = std::sync::Arc::new([("https://fixture.invalid/".to_owned(), matrix_engine::link_preview::LinkPreview { title: Some("T".into()), description: Some("D".into()), image: None })].into());
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let mut rect = egui::Rect::NOTHING;
@@ -429,16 +433,20 @@ mod tests {
             ("poll · poll", { let mut e = text(); e.poll = Some(matrix_domain::Poll { question: "Q".into(), answers: vec![matrix_domain::PollAnswer { id: "a".into(), text: "A".into(), votes: 0, own: false }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 0, can_end: false }); e }),
         ];
         for (label, e) in &cases {
-            let (off, off_text) = origin_row(e, false);
-            let (on, on_text) = origin_row(e, true);
+            let (off, off_text) = origin_row(e, COMBOS[0]);
+            let (on, on_text) = origin_row(e, COMBOS[2]);
             assert!(on_text.contains(label), "{label} missing with the switch on: {on_text}");
+            // Debug on with the option off is the same row as debug off: same rectangle, same text.
+            assert_eq!(origin_row(e, COMBOS[1]), (off, off_text.clone()), "{label}: debug without the option differs from debug off");
             assert!(!off_text.contains(label) && !off_text.contains(" · "), "{label} painted with the switch off: {off_text}");
             assert_eq!(off, on, "{label}: the labels moved the layout");
         }
         // An album is a run of pictures drawn by its last row.
         let album: Vec<_> = ["$a1:fixture.invalid", "$a2:fixture.invalid"].map(|id| super::test_media(id, Image, "Image", Some(10))).into();
-        let (off, off_text, _) = origin_labels(&album[1], &album, false);
-        let (on, on_text, _) = origin_labels(&album[1], &album, true);
+        let (off, off_text, _) = origin_labels(&album[1], &album, COMBOS[0]);
+        let (mid, mid_text, _) = origin_labels(&album[1], &album, COMBOS[1]);
+        let (on, on_text, _) = origin_labels(&album[1], &album, COMBOS[2]);
+        assert_eq!((mid, mid_text), (off, off_text.clone()), "album: debug without the option differs from debug off");
         assert!(on_text.contains("album · attachment mxc") && !off_text.contains(" · "), "{on_text}");
         assert_eq!(off, on, "album: the labels moved the layout");
     }
@@ -457,7 +465,8 @@ mod tests {
         file.attachment_name = Some("a.pdf".into());
         file.time = "12:34".into();
         for e in [e, thread, short, file] {
-            let (_, text, labels) = origin_labels(&e, &[], true);
+            for sw in &COMBOS[..2] { assert!(!origin_row(&e, *sw).1.contains(" · "), "labels without both switches {sw:?}"); }
+            let (_, text, labels) = origin_labels(&e, &[], COMBOS[2]);
             assert!(text.contains("stamp · time/status"), "{text}");
             if e.attachment_name.is_some() { assert!(text.contains("file_card · attachment_name"), "{text}"); }
             else { assert!(text.contains("reactions · reactions"), "{text}"); }
@@ -477,7 +486,7 @@ mod tests {
         (e.media, e.text) = (None, "see https://fixture.invalid/ now".into());
         e.forwarded = true;
         e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 1, latest_sender: None, unread: 0, mentions: 0 });
-        let (_, on) = origin_row(&e, true);
+        let (_, on) = origin_row(&e, COMBOS[2]);
         for l in ["forwarded · forwarded", "body · body", "link_preview · link_preview", "thread_summary · thread", "stamp · time/status"] {
             assert!(on.contains(l), "{l}: {on}");
         }
@@ -1386,7 +1395,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, 320.).x),
                 _ => None,
             };
-            let dev = acts.developer;
+            let dev = acts.origin_labels;
             ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner.min(320.)) } else if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
@@ -1783,7 +1792,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
     });
     if !over && !inside {
         crate::reactions::show(ui, e, &shown, group, false, bubble, acts.press, &mut acts.react, t);
-        if acts.developer && !shown.is_empty() {
+        if acts.origin_labels && !shown.is_empty() {
             dev_tag_in(ui, true, bubble.bottom(), "reactions · reactions", t, (bubble.left(), bubble.right()), false);
         }
     }
