@@ -799,6 +799,9 @@ pub fn extend_list(ui: &mut egui::Ui, single: bool) -> (egui::Ui, f32) {
 pub static KEYBOARD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
+mod native_restore;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
