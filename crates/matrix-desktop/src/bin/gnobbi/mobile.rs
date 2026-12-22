@@ -9,6 +9,11 @@ const TOUCH: f32 = if cfg!(target_os = "android") { 48. } else { 44. };
 /// Home indicator height iOS reports in landscape on notch phones.
 const LANDSCAPE_HOME: f32 = 21.;
 
+/// Frames left in which the window is re-read after the native player closed (iOS sends no event for what the close changes).
+static NATIVE_CLOSED: AtomicU32 = AtomicU32::new(0);
+/// The native player is closed (plain dismiss or Picture in Picture): the next frames take size and insets from the window.
+pub fn native_closed() { NATIVE_CLOSED.store(10, Ordering::Relaxed); }
+
 static KEYBOARD: AtomicU32 = AtomicU32::new(0);
 
 /// Points of the window bottom covered by the on-screen keyboard (0 = closed). The platform observer calls this from any thread.
@@ -122,6 +127,17 @@ fn uikit_facts() -> Option<UiKitFacts> {
 }
 #[cfg(not(target_os = "ios"))]
 fn uikit_facts() -> Option<UiKitFacts> { None }
+
+/// The app window as UIKit has it now: size and safe insets (top, left, bottom, right), in UIKit points.
+#[cfg(target_os = "ios")]
+fn window_facts() -> Option<((f32, f32), [f32; 4])> {
+    use objc2::msg_send;
+    let w = app_window(objc2::MainThreadMarker::new()?)?;
+    let (size, safe): (_, Edge) = (w.bounds().size, unsafe { msg_send![&*w, safeAreaInsets] });
+    Some(((size.width as f32, size.height as f32), [safe.top as f32, safe.left as f32, safe.bottom as f32, safe.right as f32]))
+}
+#[cfg(not(target_os = "ios"))]
+fn window_facts() -> Option<((f32, f32), [f32; 4])> { None }
 
 /// iOS: follows the on-screen keyboard (every will/did show, frame change and hide) into `set_keyboard`. Call once at startup, on the main thread.
 #[cfg(target_os = "ios")]
@@ -492,7 +508,7 @@ pub fn commit_shortcuts() {
 
 /// The insets of the last window event, with the keyboard folded into the bottom one.
 #[derive(Default)]
-pub struct Insets(egui::SafeAreaInsets, bool);
+pub struct Insets(egui::SafeAreaInsets, bool, f32);
 
 impl Insets {
     /// Test hooks: GNOBBI_EGUI_INSETS=<top,left,bottom,right> and GNOBBI_EGUI_KEYBOARD=<points> simulate a phone on desktop.
@@ -519,14 +535,30 @@ impl Insets {
         }
         #[cfg(not(target_os = "android"))]
         let _ = pixels_per_point;
+        // The native player was just closed: UIKit's events carried its view (fitted video, zero insets); read the window itself for a few frames.
+        if NATIVE_CLOSED.load(Ordering::Relaxed) > 0 {
+            NATIVE_CLOSED.fetch_sub(1, Ordering::Relaxed);
+            if let Some((window, safe)) = window_facts() { self.restore(raw, window, safe); }
+        }
         let ratio = raw.screen_rect.zip(uikit_facts()).map_or(1., |(screen, kit)| uikit_ratio(screen.width(), kit.view.0));
         self.apply_with_ratio(raw, ratio)
+    }
+
+    /// True while the frames after a native player close are still re-reading the window: the caller keeps repainting.
+    pub fn settling(&self) -> bool { NATIVE_CLOSED.load(Ordering::Relaxed) > 0 }
+
+    /// Puts the real window (UIKit points, `safe` = top, left, bottom, right) in the frame: size at the scale seen before, insets as UIKit has them.
+    fn restore(&mut self, raw: &mut egui::RawInput, window: (f32, f32), safe: [f32; 4]) {
+        let k = if self.2 > 0. { self.2 } else { 1. };
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(window.0 * k, window.1 * k)));
+        raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: safe[0], left: safe[1], bottom: safe[2], right: safe[3] }));
     }
 
     fn apply_with_ratio(&mut self, raw: &mut egui::RawInput, ratio: f32) -> bool {
         if let Some(real) = raw.safe_area_insets {
             self.0 = real;
         }
+        if ratio > 0. { self.2 = ratio; }
         let mut all = self.0;
         let landscape = raw.screen_rect.is_some_and(|r| r.width() > r.height());
         // iOS keeps reporting the portrait insets after a rotation (top = notch, sides 0, bottom = home bar): in landscape the notch is on a side

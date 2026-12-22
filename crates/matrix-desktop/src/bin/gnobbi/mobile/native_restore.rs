@@ -25,7 +25,13 @@ fn fitted((w, h): (f32, f32)) -> (f32, f32) {
 
 /// (screen_rect size, insets) the frame hands to the layout, with the ratio the app computes from the view width.
 fn frame(insets: &mut Insets, size: (f32, f32), view_width: f64, safe: Option<(f32, f32, f32, f32)>) -> (egui::Vec2, egui::epaint::MarginF32) {
+    frame_with(insets, size, view_width, safe, None)
+}
+
+/// `window`: what UIKit's window reports (size, insets) in the frames after a native close.
+fn frame_with(insets: &mut Insets, size: (f32, f32), view_width: f64, safe: Option<(f32, f32, f32, f32)>, window: Option<((f32, f32), (f32, f32, f32, f32))>) -> (egui::Vec2, egui::epaint::MarginF32) {
     let mut raw = raw(size, safe);
+    if let Some((size, (top, left, bottom, right))) = window { insets.restore(&mut raw, size, [top, left, bottom, right]); }
     insets.apply_with_ratio(&mut raw, uikit_ratio(size.0, view_width));
     (raw.screen_rect.unwrap().size(), raw.safe_area_insets.unwrap().0)
 }
@@ -39,7 +45,7 @@ fn close_with(video: (f32, f32), events: Vec<Event>) -> ((egui::Vec2, egui::epai
     let (_, _) = State::Closed.transition(Event::OpenRequested);
     let (state, back) = State::Playing.apply(events, || 12.);
     let fit = fitted(video);
-    let after = frame(&mut insets, fit, fit.0 as f64, Some((0., 0., 0., 0.)));
+    let after = frame_with(&mut insets, fit, fit.0 as f64, Some((0., 0., 0., 0.)), Some((SCREEN, SAFE)));
     (before, after, back.is_some() && state == State::Closed)
 }
 
