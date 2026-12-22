@@ -88,8 +88,15 @@ pub enum HeldPlayer {
 }
 
 pub fn play_action(native: NativeFullscreenState, held: HeldPlayer, share: bool, failed: bool, supported: bool) -> PlayAction {
-    let _ = (native, held, share, failed, supported);
-    PlayAction::OpenNative
+    use NativeFullscreenState::*;
+    if share || failed || !supported { return PlayAction::Fetch; }
+    match (native, held) {
+        (Opening | Playing, _) => PlayAction::Nothing,
+        (PictureInPicture, HeldPlayer::None) => PlayAction::OpenNative,
+        (PictureInPicture, _) => PlayAction::ReturnFromPip,
+        (Closed, HeldPlayer::Paused) => PlayAction::ResumeNative,
+        (Closed, _) => PlayAction::OpenNative,
+    }
 }
 
 /// The viewer draws the player's picture and controls only without a native player: with one, the native controller (or its
