@@ -235,7 +235,7 @@ mod tests {
             let (rail, mut back, mut debug) = (&mut self.rail, false, self.debug);
             let mut out = self.ctx.run_ui(input, |ui| {
                 let ctx = ui.ctx().clone();
-                crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, true, None, &matrix_desktop::DARK);
+                crate::settings::show(&ctx, rail, &matrix_desktop::Preferences::default(), false, None, &matrix_desktop::DARK);
                 let o = super::show(&ctx, rail.panel, rail.about, info, &mut debug, &mut false, &mut false, &mut false, &matrix_desktop::DARK);
                 back = o.back;
                 if o.back { rail.set_settings(true); } else if o.closed { rail.about = false; }

@@ -506,7 +506,7 @@ impl App {
         }
     }
 
-    /// «Email» over the settings; «‹» returns to the settings. The list is asked once when the page opens, a pending address is dropped when it closes.
+    /// «Email» over the account page; «‹» returns to it. The list is asked once when the page opens, a pending address is dropped when it closes.
     fn email_page(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         use matrix_engine::verification::EmailCommand;
         let shown = self.rail.email;
@@ -520,7 +520,7 @@ impl App {
             v.email_command(command);
         }
         if out.back {
-            self.rail.set_settings(true);
+            self.rail.set_accounts(true);
         } else if out.closed {
             self.rail.email = false;
         }
@@ -2785,7 +2785,8 @@ impl App {
         }
         if let Some(dirs) = &self.dirs {
             let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();
-            match accounts::show(ui.ctx(), &mut self.rail, dirs, &self.root, self.session.as_mut(), &running, &mut self.account_form, t) {
+            let email_row = self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available());
+            match accounts::show(ui.ctx(), &mut self.rail, dirs, &self.root, self.session.as_mut(), &running, &mut self.account_form, email_row, t) {
                 Some(accounts::Launch::Open(dir)) => {
                     // The switch closes every drawer; this one stays as it was, on the new account's card. Not when the account did not start: its error must show.
                     let drawer = self.rail.accounts;
@@ -2810,7 +2811,7 @@ impl App {
             }
         }
         self.sign_out_step(ui.ctx());
-        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.session.as_ref().and_then(|s| s.verification.as_ref()).is_none_or(|v| v.email_available()), self.dirs.as_ref(), t)
+        let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
         self.about_page(ui.ctx(), t);
         self.password_page(ui.ctx(), t);

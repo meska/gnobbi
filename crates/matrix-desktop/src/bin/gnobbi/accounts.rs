@@ -364,12 +364,12 @@ fn sign_out_button(ui: &mut egui::Ui) -> bool {
 }
 
 /// The «Account» drawer, opened from «Impostazioni»; «‹» goes back there.
-pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, t: &DesignTokens) -> Option<Launch> {
+pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, current: &std::path::Path, session: Option<&mut Session>, running: &[Running], form: &mut Form, email_row: bool, t: &DesignTokens) -> Option<Launch> {
     let mut out = None;
     let mut back = false;
-    let (mut pw, mut reset) = (false, false);
+    let (mut pw, mut reset, mut em) = (false, false, false);
     // One column: the password page slides over this one, which stays under it.
-    let under = crate::layout::compact(ctx) && rail.password;
+    let under = crate::layout::compact(ctx) && (rail.password || rail.email);
     let own = session.as_ref().map_or(crate::avatar::Avatar::Missing, |s| s.own_avatar());
     let closed = crate::rail::drawer_back(ctx, rail.panel, "accounts-drawer", i18n::t("Account"), rail.accounts || under, t, Some(&mut back), |ui, rect| {
         let size = crate::metrics::button() + 4.;
@@ -394,6 +394,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
                             pw |= crate::settings::nav_row(ui, i18n::t("Change password"), crate::icons::Icon::Key, t).clicked();
                             // Same account as before: the flow opens on the active session's verification.
                             reset = crate::settings::nav_row(ui, i18n::t("Reset identity"), crate::icons::Icon::ArrowCounterClockwise, t).clicked();
+                            if email_row {
+                                em = crate::settings::nav_row(ui, i18n::t("Email"), crate::icons::Icon::PaperPlaneRight, t).clicked();
+                            }
                             // The addresses of the account this page shows (the active one), as the switches have always been.
                             if let Some(v) = s.verification.as_mut() {
                                 let rows = v.email_push().rows.clone();
@@ -454,6 +457,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, dirs: &AppDirs, 
     rail.reset_identity |= reset;
     if pw {
         rail.set_password(true);
+    }
+    if em {
+        rail.set_email(true);
     }
     if back {
         rail.set_settings(true);
@@ -781,7 +787,7 @@ mod tests {
         let t = matrix_desktop::Theme::Dark.tokens_with(matrix_desktop::Accent::Blue);
         let mut rail = crate::rail::State { accounts: open, ..Default::default() };
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 600.))), ..Default::default() };
-        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, current, None, &[], f, &t); });
+        let mut out = ctx.run_ui(raw, |_| { super::show(ctx, &mut rail, &dirs, current, None, &[], f, true, &t); });
         out.textures_delta.clear();
     }
 
@@ -869,7 +875,7 @@ mod tests {
             for _ in 0..40 {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, &matrix_desktop::DARK);
+                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, true, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 seen = out.shapes.iter().flat_map(|c| match &c.shape { egui::Shape::Text(t) => vec![t.galley.text().to_owned()], egui::Shape::Vec(v) => v.iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t.galley.text().to_owned()) } else { None }).collect(), _ => vec![] }).collect();
@@ -909,7 +915,7 @@ mod tests {
                 }
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, &matrix_desktop::DARK);
+                    super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, true, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear();
                 if frame == 39 {
@@ -925,6 +931,53 @@ mod tests {
             v.open_identity_reset();
             assert!(matches!(v.identity, Some(matrix_desktop::identity_reset::Step::Confirm)));
             v.cancel_identity_reset();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// «Email» is a row of Account → Active account, present only when the email feature is (`email_row`); a tap opens the email page and «‹» there returns to Account.
+    #[test]
+    fn account_page_has_the_email_row_that_opens_the_email_page() {
+        use eframe::egui::{Event, Modifiers, PointerButton};
+        use matrix_desktop::DeviceVerification;
+        use matrix_domain::AccountId;
+        use matrix_engine::verification::VerificationEvent;
+        let base = std::env::temp_dir().join(format!("gnobbi-account-email-row-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: base.join("c"), data: base.join("d"), cache: base.join("k") };
+        let mut session = crate::session::Session::start(&dirs, base.join("root"), None).expect("session");
+        let mut v = DeviceVerification::new(AccountId::new(1));
+        v.apply(VerificationEvent::Profile { account_id: AccountId::new(1), user_id: "@a:x".into(), display_name: Some("A".into()), device_id: None, avatar: None });
+        session.verification = Some(v);
+        let label = matrix_desktop::i18n::t("Email");
+        for width in [436., 1280.] {
+            for email_row in [false, true] {
+                let ctx = crate::icons::test_context();
+                let mut rail = crate::rail::State { accounts: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 1200.))), ..Default::default() };
+                let mut form = super::Form::default();
+                let mut at = None;
+                for frame in 0..44 {
+                    let mut events = vec![];
+                    if let (Some(p), 40..) = (at, frame) {
+                        events.push(Event::PointerMoved(p));
+                        events.push(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: frame == 40, modifiers: Modifiers::NONE });
+                    }
+                    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() }, |ui| {
+                        crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
+                        super::show(ui.ctx(), &mut rail, &dirs, std::path::Path::new("/x"), Some(&mut session), &[], &mut form, email_row, &matrix_desktop::DARK);
+                    });
+                    out.textures_delta.clear();
+                    if frame == 39 {
+                        let found: Vec<egui::Pos2> = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(8., 4.)), _ => None }).collect();
+                        assert_eq!(found.len(), usize::from(email_row), "{width} email_row={email_row}: «Email» once in Account, or not at all");
+                        at = found.first().copied();
+                    }
+                }
+                assert_eq!(rail.email, email_row, "{width} email_row={email_row}: the tap opens the email page");
+                assert!(!email_row || !rail.accounts, "the email page replaces the account drawer");
+                // «‹» of the email page (the shell calls this) lands on Account, not on the settings.
+                rail.set_accounts(true);
+                assert!(rail.accounts && !rail.email && !rail.settings);
+            }
         }
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -951,7 +1004,7 @@ mod tests {
                 let mut launch = None;
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
                     crate::metrics::apply(ui.ctx(), &matrix_desktop::Preferences::default(), 1.);
-                    launch = super::show(ui.ctx(), rail, &dirs, &a, None, &[], &mut form, &matrix_desktop::DARK);
+                    launch = super::show(ui.ctx(), rail, &dirs, &a, None, &[], &mut form, true, &matrix_desktop::DARK);
                 });
                 out.textures_delta.clear(); // egui panics if a pass drops with textures unfreed
                 launch
