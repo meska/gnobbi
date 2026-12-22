@@ -289,6 +289,37 @@ mod tests {
         }
     }
 
+    /// Draws the panel for a few frames over `st` (a phone-sized or desktop-sized screen), scrolling to the end first when `scroll`: whether it asked for more.
+    fn asks_more(st: &mut State, size: egui::Vec2, cols: usize, scroll: bool) -> bool {
+        let pictures = crate::timeline::Pictures::default();
+        let ctx = crate::icons::test_context();
+        let mut asked = false;
+        for step in 0..10 {
+            let events = if scroll && step >= 2 { vec![egui::Event::PointerMoved(egui::pos2(100., 100.)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., -5000.), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown }] } else { vec![] };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), size)), time: Some(step as f64 * 0.05), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| asked |= show(ui, st, &pictures, None, &Default::default(), cols, &matrix_desktop::LIGHT).more);
+            output.textures_delta.clear();
+        }
+        asked
+    }
+
+    fn held(n: usize) -> SharedState {
+        SharedState { items: (0..n).map(|i| picture(&format!("$e{i}"), SharedKind::Image)).collect(), more: MoreHits::Available, next: None }
+    }
+
+    #[test]
+    fn shared_list_from_the_cache_asks_for_no_pass_by_itself() {
+        for (n, size, cols) in [(0, egui::vec2(436., 900.), 3), (3, egui::vec2(436., 900.), 3), (20, egui::vec2(420., 800.), 5)] {
+            let mut st = State::new(scope(), SharedTab::Media);
+            st.set(held(n));
+            assert!(!asks_more(&mut st, size, cols, false), "{n} items: a pass was asked for");
+            assert_ne!(st.more, MoreHits::Loading, "{n} items");
+        }
+        let mut st = State::new(scope(), SharedTab::Media);
+        st.set(held(60));
+        assert!(asks_more(&mut st, egui::vec2(436., 900.), 3, true), "scrolled to the end, the next pass is asked for");
+    }
+
     /// Every tap on a grid of points over the panel in turn (a fresh frame sequence each): what the panel reported for each.
     fn taps(st: &mut State, cols: usize) -> Vec<Out> {
         use eframe::egui::{Event, Modifiers, PointerButton};
