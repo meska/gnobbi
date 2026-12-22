@@ -1,59 +1,53 @@
-//! RED plan: after the native fullscreen player closes (plain dismiss, or Picture in Picture stopped/dismissed in either order),
-//! the first frame must see the same safe area and size as before it opened, and a repaint must be asked.
-//! Pure on the CT: `Insets::apply_with_ratio` (cache + scaling) and `NativeFullscreenState::apply` (close ordering), no UIKit.
-//! Hypothesis under test (cause still under investigation): the first frame after the close carries what UIKit reported while
-//! AVKit was on screen: the size of the video fitted in the screen and zero insets.
+//! After the native fullscreen player closes (plain dismiss, or Picture in Picture stopped/dismissed in either order) the first frame and the
+//! next ones must see the same safe area and size as before it opened, and a repaint must be asked.
+//! Pure on the CT: `Insets::apply_window` (the seam `apply` goes through, window insets and width as arguments) and
+//! `NativeFullscreenState::apply` (close ordering), no UIKit. Not proven here: that UIKit's window reports the real insets after the close (iPhone only).
 use super::*;
 use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State};
 
 const SCREEN: (f32, f32) = (440., 956.);
-const SAFE: (f32, f32, f32, f32) = (62., 3., 34., 4.); // top, left, bottom, right
+const SAFE: [f32; 4] = [62., 3., 34., 4.]; // top, left, bottom, right
 
-fn raw(size: (f32, f32), safe: Option<(f32, f32, f32, f32)>) -> egui::RawInput {
+fn raw(size: (f32, f32), safe: Option<[f32; 4]>) -> egui::RawInput {
     egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0, size.1))),
-        safe_area_insets: safe.map(|(top, left, bottom, right)| egui::SafeAreaInsets(egui::epaint::MarginF32 { top, left, bottom, right })),
+        safe_area_insets: safe.map(|[top, left, bottom, right]| egui::SafeAreaInsets(egui::epaint::MarginF32 { top, left, bottom, right })),
         ..Default::default()
     }
 }
 
-/// The video (w, h) fitted in the screen: what the presented controller reports as its view.
-fn fitted((w, h): (f32, f32)) -> (f32, f32) {
+/// What an event carries while the controller shows the video (w, h) fitted in the screen: the letterbox bars as insets, not the window's.
+fn fitted((w, h): (f32, f32)) -> [f32; 4] {
     let k = (SCREEN.0 / w).min(SCREEN.1 / h);
-    (w * k, h * k)
+    [(SCREEN.1 - h * k) / 2., (SCREEN.0 - w * k) / 2., (SCREEN.1 - h * k) / 2., (SCREEN.0 - w * k) / 2.]
 }
 
-/// (screen_rect size, insets) the frame hands to the layout, with the ratio the app computes from the view width.
-fn frame(insets: &mut Insets, size: (f32, f32), view_width: f64, safe: Option<(f32, f32, f32, f32)>) -> (egui::Vec2, egui::epaint::MarginF32) {
-    frame_with(insets, size, view_width, safe, None)
-}
-
-/// `window`: what UIKit's window reports (size, insets) in the frames after a native close.
-fn frame_with(insets: &mut Insets, size: (f32, f32), view_width: f64, safe: Option<(f32, f32, f32, f32)>, window: Option<((f32, f32), (f32, f32, f32, f32))>) -> (egui::Vec2, egui::epaint::MarginF32) {
-    let mut raw = raw(size, safe);
-    if let Some((size, (top, left, bottom, right))) = window { insets.restore(&mut raw, size, [top, left, bottom, right]); }
-    insets.apply_with_ratio(&mut raw, uikit_ratio(size.0, view_width));
+/// One frame as `apply` hands it to the layout: (screen_rect size, insets). `event` = insets of a window event, `window` = UIKit's window now.
+fn frame(insets: &mut Insets, size: (f32, f32), event: Option<[f32; 4]>, window: [f32; 4]) -> (egui::Vec2, egui::epaint::MarginF32) {
+    let mut raw = raw(size, event);
+    insets.apply_window(&mut raw, Some(window), Some(size.0 as f64));
     (raw.screen_rect.unwrap().size(), raw.safe_area_insets.unwrap().0)
 }
 
-/// Opens (pre-open frame), closes with `events`, returns (before, first frame after, repaint asked).
-fn close_with(video: (f32, f32), events: Vec<Event>) -> ((egui::Vec2, egui::epaint::MarginF32), (egui::Vec2, egui::epaint::MarginF32), bool) {
+/// Opens, closes with `events`; returns (before, 10 frames after, repaint asked). After the close the frames carry what a view under the
+/// controller would report (letterbox bars as insets) while the window is the real one: the view is not the window.
+fn close_with(video: (f32, f32), events: Vec<Event>) -> ((egui::Vec2, egui::epaint::MarginF32), Vec<(egui::Vec2, egui::epaint::MarginF32)>, bool) {
     let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     set_keyboard(0.);
     let mut insets = Insets::default();
-    let before = frame(&mut insets, SCREEN, SCREEN.0 as f64, Some(SAFE));
-    let (_, _) = State::Closed.transition(Event::OpenRequested);
+    let before = frame(&mut insets, SCREEN, Some(SAFE), SAFE);
     let (state, back) = State::Playing.apply(events, || 12.);
-    let fit = fitted(video);
-    let after = frame_with(&mut insets, fit, fit.0 as f64, Some((0., 0., 0., 0.)), Some((SCREEN, SAFE)));
+    let after = (0..10).map(|_| frame(&mut insets, SCREEN, Some(fitted(video)), SAFE)).collect();
     (before, after, back.is_some() && state == State::Closed)
 }
 
 fn assert_restored(video: (f32, f32), events: Vec<Event>) {
     let (before, after, repaint) = close_with(video, events);
     assert!(repaint, "closing must end Closed with a position to go back to, so drive_native repaints");
-    assert_eq!(after.1, before.1, "safe area after the close must equal the one before opening");
-    assert_eq!(after.0, before.0, "window size after the close must equal the one before opening");
+    for (n, f) in after.iter().enumerate() {
+        assert_eq!(f.1, before.1, "frame {n}: safe area after the close must equal the one before opening");
+        assert_eq!(f.0, before.0, "frame {n}: window size after the close must equal the one before opening");
+    }
 }
 
 const VERTICAL: (f32, f32) = (1080., 1920.);
@@ -85,12 +79,12 @@ fn pip_event_order_gives_one_seek_either_way() {
     }
 }
 
-/// Control, already green: when UIKit does report the real facts again, the cache hands the same values back.
+/// A rotation: the window reports the landscape insets (sides, no top), as before the open.
 #[test]
-fn real_facts_after_the_close_give_the_same_values() {
+fn live_window_insets_follow_a_rotation() {
     let _one = KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     set_keyboard(0.);
     let mut insets = Insets::default();
-    let before = frame(&mut insets, SCREEN, SCREEN.0 as f64, Some(SAFE));
-    assert_eq!(frame(&mut insets, SCREEN, SCREEN.0 as f64, Some(SAFE)), before);
+    let landscape = frame(&mut insets, (SCREEN.1, SCREEN.0), None, [0., 62., 21., 62.]);
+    assert_eq!((landscape.1.top, landscape.1.left, landscape.1.right, landscape.1.bottom), (0., 62., 62., 21.));
 }

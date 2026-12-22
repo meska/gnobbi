@@ -3583,7 +3583,6 @@ impl Session {
             self.video.pause_fullscreen();
             self.video.seek(time as f32);
             self.native = None;
-            crate::mobile::native_closed();
             ctx.request_repaint();
             return;
         }
