@@ -962,6 +962,10 @@ impl eframe::App for App {
             CONFIRM.call_once(|| { std::thread::spawn(matrix_desktop::update::startup::confirm_update); });
         }
         if let Some(f) = &mut self.frame_times { f.begin(); }
+        // Test hook (debug/test-hooks builds only; hooks::var is always Err in release): GNOBBI_EGUI_SLOW_FRAME_MS=<n> makes every frame take n ms longer, to reproduce slow-device bugs.
+        static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let slow = *SLOW.get_or_init(|| matrix_desktop::hooks::var("GNOBBI_EGUI_SLOW_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        if slow > 0 { std::thread::sleep(Duration::from_millis(slow)); }
         let ctx = ui.ctx().clone();
         layout_boxes::set(&ctx, self.prefs.debug && self.prefs.layout_boxes);
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
