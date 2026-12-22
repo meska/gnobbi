@@ -81,14 +81,23 @@ impl LongPress {
 /// The long press of this frame, if one just completed (see the module comment for what may start one).
 pub fn long_press(ctx: &egui::Context) -> Option<Pos2> {
     let id = egui::Id::new("message-long-press");
-    let (touch, now, pressed, down, scrolled) = ctx.input(|i| {
-        (crate::mobile::touch() || i.any_touches(), i.time, i.pointer.primary_pressed().then(|| i.pointer.press_origin()).flatten(), i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten(), i.smooth_scroll_delta != Vec2::ZERO)
+    let (touch, now, pressed, down, scrolled, dt) = ctx.input(|i| {
+        (crate::mobile::touch() || i.any_touches(), i.time, i.pointer.primary_pressed().then(|| i.pointer.press_origin()).flatten(), i.pointer.primary_down().then(|| i.pointer.interact_pos()).flatten(), i.smooth_scroll_delta != Vec2::ZERO, i.unstable_dt)
     });
     if !touch {
         return None;
     }
     let mut state = ctx.data(|d| d.get_temp::<LongPress>(id)).unwrap_or_default();
+    let before = state.start;
     let hit = state.step(now, pressed.map(|p| (p, !crate::mobile::in_back_edge(ctx, p))), down, scrolled);
+    if matrix_desktop::hooks::menu_trace_on() {
+        match (before, state.start, hit) {
+            (_, _, Some(_)) => matrix_desktop::menu_trace!("gesture fired dt={dt:.3}"),
+            (Some((t0, _)), None, None) => matrix_desktop::menu_trace!("gesture reset held={:.3} down={} scrolled={scrolled} dt={dt:.3}", now - t0, down.is_some()),
+            (_, Some(_), None) if pressed.is_some() => matrix_desktop::menu_trace!("gesture press dt={dt:.3}"),
+            _ => {}
+        }
+    }
     if state.start.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(30)); // a still finger sends no events: keep the clock running
     }
@@ -841,6 +850,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         ctx.data_mut(|d| d.insert_temp(lift_clip_id(), None::<Rect>));
     };
     if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && s.ops.inspection_error().is_some() {
+        matrix_desktop::menu_trace!("popup closed: inspection error after {:.3}s", now.duration_since(lift.opened).as_secs_f64());
         s.close_menu(); // the engine offers nothing for this event: let the bubble down
     }
     let open = s.menu.is_some() && s.ops.selection() == Some(&lift.id);
@@ -853,6 +863,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     if open && let Some((p, items)) = entries(s) {
         (lift.react, lift.items, lift.readers) = (p.react, items, readers(s));
         lift.mine = s.selected_reactions().into_iter().filter(|r| r.mine).map(|r| r.key).collect();
+        if lift.shown.is_none() { matrix_desktop::menu_trace!("popup shown {:.3}s after the long press", now.duration_since(lift.opened).as_secs_f64()); }
         lift.shown.get_or_insert(now);
     }
     #[cfg(debug_assertions)]

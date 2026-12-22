@@ -966,6 +966,11 @@ impl eframe::App for App {
         static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
         let slow = *SLOW.get_or_init(|| matrix_desktop::hooks::var("GNOBBI_EGUI_SLOW_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
         if slow > 0 { std::thread::sleep(Duration::from_millis(slow)); }
+        if matrix_desktop::hooks::menu_trace_on() {
+            thread_local! { static LAST_FRAME: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+            let now = std::time::Instant::now();
+            if let Some(gap) = LAST_FRAME.with(|l| l.replace(Some(now))).map(|t| now - t) && gap > Duration::from_millis(1000) { matrix_desktop::menu_trace!("frame gap {:.3}s since the previous frame", gap.as_secs_f64()); }
+        }
         let ctx = ui.ctx().clone();
         layout_boxes::set(&ctx, self.prefs.debug && self.prefs.layout_boxes);
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
@@ -2602,6 +2607,7 @@ impl App {
                 if let Some(id) = acts.reply_jump.take() { s.search_jump = Some((id, false)); s.jump_term = None; }
                 (s.first_visible, s.near_top) = (first, near_top);
                 if std::mem::take(&mut s.heights.retry) { s.retry_history(); }
+                if acts.press.is_some() && menu.is_none() { matrix_desktop::menu_trace!("long press lost: no popup requested (lift active={}) at {:?} list view {:?} ", s.lift.is_some(), acts.press, acts.view); }
                 if let Some((id, pos)) = menu {
                     s.open_menu(id.clone(), pos);
                     // A long press: lift the bubble; whatever the finger was dragging lets go.

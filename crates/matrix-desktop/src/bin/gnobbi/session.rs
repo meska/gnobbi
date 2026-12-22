@@ -2217,6 +2217,11 @@ impl Session {
 
     /// Hands the next command to the engine; a full route keeps it for the next turn.
     fn send_next_command(&mut self) {
+        if matrix_desktop::hooks::menu_trace_on() && self.menu.is_some() && self.ops.details().is_none() && let Some(c) = &self.op_pending {
+            // The popup waits for its Inspect while another command already took the slot this frame.
+            let kind = match c { OperationCommand::Members { .. } => "members", OperationCommand::MarkRoom { .. } => "mark-read", OperationCommand::Inspect { .. } => "inspect", _ => "other" };
+            matrix_desktop::menu_trace!("inspect waits: slot taken by {kind}, queue {}", self.op_queue.len());
+        }
         if self.op_pending.is_none() && !self.op_queue.is_empty() {
             self.op_pending = Some(self.op_queue.remove(0));
         }
@@ -2227,9 +2232,17 @@ impl Session {
             self.op_pending = self.ops.take_command();
         }
         if let (Some(command), Some((tx, _))) = (self.op_pending.take(), &mut self.op_route) {
+            let inspect = matches!(command, OperationCommand::Inspect { .. });
             match tx.try_send(command) {
-                Err(matrix_engine::TrySendError::Full(c) | matrix_engine::TrySendError::Busy(c)) => self.op_pending = Some(c),
-                _ => {}
+                Err(matrix_engine::TrySendError::Full(c) | matrix_engine::TrySendError::Busy(c)) => {
+                    if matrix_desktop::hooks::menu_trace_on() {
+                        static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+                        let kind = match &c { OperationCommand::Inspect { .. } => 1, OperationCommand::Members { .. } => 2, OperationCommand::MarkRoom { .. } => 3, _ => 4 };
+                        if LAST.swap(kind, std::sync::atomic::Ordering::Relaxed) != kind { matrix_desktop::menu_trace!("command not sent, route full/busy: kind {kind} (1 inspect, 2 members, 3 mark-read, 4 other), queue {}", self.op_queue.len()); }
+                    }
+                    self.op_pending = Some(c)
+                }
+                _ => if inspect { matrix_desktop::menu_trace!("inspect sent to the engine"); },
             }
         }
     }
@@ -2239,6 +2252,7 @@ impl Session {
         let mut results = Vec::new();
         if let Some((_, rx)) = &mut self.op_route {
             while let Ok(r) = rx.try_recv() {
+                if let OperationResult::Inspected { details, .. } = &r { matrix_desktop::menu_trace!("inspect answered ok={}", details.is_ok()); }
                 results.push(r);
             }
         }
@@ -3463,7 +3477,9 @@ impl Session {
 
     /// Opens the menu for a right-clicked message and asks the engine what the user may do with it.
     pub fn open_menu(&mut self, id: matrix_domain::ScopedTimelineId, pos: eframe::egui::Pos2) {
-        if self.ops.select(id) {
+        let ok = self.ops.select(id.clone());
+        matrix_desktop::menu_trace!("popup requested id={:?} accepted={ok}", id.id);
+        if ok {
             self.menu = Some(pos);
             self.menu_fresh = true;
             self.confirm_delete = false;
