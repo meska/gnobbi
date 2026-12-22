@@ -1445,6 +1445,8 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
+            // The viewer's own picture first: its thumbnail is what shows if the original does not open.
+            if let Some(v) = self.viewer.as_ref().filter(|v| v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             for (id, kind) in files {
                 if kind == matrix_desktop::auto_download::Kind::Photo && (!self.pictures.contains_key(&id) || (self.media.loading() && self.media.event() == Some(&id))) { continue; }
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
@@ -3701,6 +3703,13 @@ impl Session {
         self.shared_more_for_viewer();
     }
 
+    /// The original of the viewer's picture did not come and its wait is over: ask again, on the lane that drops any earlier request.
+    fn viewer_retry(&mut self, ctx: &egui::Context, now: std::time::Instant) {
+        let Some(viewer) = &mut self.viewer else { return };
+        if viewer.retry_due(now) && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, viewer.id.clone()); }
+        if let Some(wait) = viewer.retry_wait(now) { ctx.request_repaint_after(wait); }
+    }
+
     /// Close the picture viewer; false when none was open.
     pub fn close_viewer(&mut self) -> bool {
         if self.viewer.is_none() { return false; }
@@ -3717,6 +3726,7 @@ impl Session {
 
     pub fn show_viewer(&mut self, ctx: &egui::Context) {
         if self.viewer.is_none() { return; }
+        self.viewer_retry(ctx, std::time::Instant::now());
         let items = self.viewer_items();
         let matches_viewer = |t: &&(EventId, u64, Option<u64>)| self.viewer.as_ref().is_some_and(|v| v.id == t.0);
         let progress = self.media.transfer().filter(matches_viewer);
@@ -5604,6 +5614,51 @@ mod leave_tests {
         s.drive_media(&ctx);
         assert_eq!(s.media.event(), Some(&id));
         assert!(!s.media.fetching(&id), "do not race the inline fallback with a second original download");
+    }
+
+    #[test]
+    fn the_viewer_asks_for_the_thumbnail_of_its_own_picture_before_the_others() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.media_route = None;
+        let (shown, viewed) = (EventId::new("$shown:t.invalid"), EventId::new("$viewed:t.invalid"));
+        s.draft_scope = Some(bots());
+        s.messages = Some(DemoHistory::seeded(bots(), image_row(shown.as_str())));
+        s.heights.on_screen = vec![shown.clone()];
+        s.viewer = Some(crate::viewer::Viewer::new(viewed.clone(), false, "p.png".into()));
+        s.drive_media(&ctx);
+        assert_eq!(s.media.event(), Some(&viewed), "its thumbnail is what shows if the original does not open");
+    }
+
+    #[test]
+    fn the_viewer_asks_its_original_again_twice_and_a_new_item_cancels_the_waiting_retry() {
+        use matrix_engine::media::{MediaCommand, MediaError};
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        s.draft_scope = Some(bots());
+        let (a, b) = (EventId::new("$a:t.invalid"), EventId::new("$b:t.invalid"));
+        s.open_viewer(a.clone(), false, "a.png".into());
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(8).unwrap());
+        let mut asked = |s: &mut Session| { s.media.flush(&mut tx); std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|c| match c { MediaCommand::Download { event, original: true, .. } => Some(event), _ => None }).collect::<Vec<_>>() };
+        assert_eq!(asked(&mut s), vec![a.clone()], "first read");
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        for round in 1..=2 {
+            s.viewer.as_mut().unwrap().set_original(&ctx, Err(MediaError::Failed));
+            s.viewer_retry(&ctx, std::time::Instant::now());
+            assert!(asked(&mut s).is_empty(), "retry {round} waits");
+            s.viewer_retry(&ctx, later);
+            assert_eq!(asked(&mut s), vec![a.clone()], "retry {round}");
+        }
+        s.viewer.as_mut().unwrap().set_original(&ctx, Err(MediaError::Failed));
+        s.viewer_retry(&ctx, later);
+        assert!(asked(&mut s).is_empty() && s.viewer.as_ref().unwrap().failed, "after two retries it stays failed");
+        // A failure waiting for its retry, then another item: nothing is asked for the one left.
+        s.viewer = None;
+        s.open_viewer(a.clone(), false, "a.png".into());
+        asked(&mut s);
+        s.viewer.as_mut().unwrap().set_original(&ctx, Err(MediaError::Failed));
+        s.viewer_go(&crate::viewer::Item { id: b.clone(), video: false, name: "b.png".into() });
+        assert_eq!(asked(&mut s), vec![b], "only the new item is read");
+        s.viewer_retry(&ctx, later);
+        assert!(asked(&mut s).is_empty(), "the retry of the item left is gone");
     }
 
     #[test]

@@ -445,7 +445,7 @@ fn an_item_that_fails_in_the_middle_of_a_swipe_still_steps_on_release() {
 }
 
 /// How many times pressing Share asks to open, for photo 2 (or video 1) with `failed` and an original on screen or not.
-fn share_presses(at: usize, failed: bool, original: bool) -> usize {
+fn share_presses(at: usize, failed: bool, original: bool, tries: u8) -> usize {
     crate::mobile::FORCE_TOUCH.set(true);
     let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
     let mut v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
@@ -456,6 +456,7 @@ fn share_presses(at: usize, failed: bool, original: bool) -> usize {
             v.original = Some(ui.ctx().load_texture("share-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
         }
         v.failed = failed;
+        v.tries = tries;
         v.opening = false;
         if matches!(v.show(ui.ctx(), None, &items, None), Action::Open) { opens += 1; }
     });
@@ -465,7 +466,91 @@ fn share_presses(at: usize, failed: bool, original: bool) -> usize {
 
 #[test]
 fn share_is_off_without_content_and_can_be_retried_with_the_original_on_screen() {
-    assert_eq!(share_presses(2, true, false), 0, "failed photo, nothing to share");
-    assert_eq!(share_presses(2, true, true), 1, "the original is on screen: a failed share can be tried again");
-    assert_eq!(share_presses(2, false, true), 1, "healthy photo");
+    assert_eq!(share_presses(2, true, false, 0), 0, "failed photo, nothing to share");
+    assert_eq!(share_presses(2, true, true, 0), 1, "the original is on screen: a failed share can be tried again");
+    assert_eq!(share_presses(2, false, true, 0), 1, "healthy photo");
+    assert_eq!(share_presses(2, false, false, 1), 0, "being asked again: nothing to share yet");
+    assert_eq!(share_presses(2, false, true, 1), 1, "asked again and it came");
+}
+
+fn ok_preview() -> Preview { Preview { width: 1, height: 1, rgba: vec![0, 0, 0, 255], anim: None } }
+
+#[test]
+fn an_original_that_fails_is_asked_again_after_one_and_three_seconds_then_the_error_stays() {
+    let ctx = crate::icons::test_context();
+    let mut v = Viewer::new(EventId::new("$p"), false, "p".into());
+    let t0 = Instant::now();
+    v.set_original(&ctx, Err(MediaError::Failed));
+    assert!(!v.failed, "first failure: still on its way");
+    assert!(!v.retry_due(t0) && v.retry_due(t0 + Duration::from_millis(1500)), "first retry after 1 s");
+    assert!(!v.retry_due(t0 + Duration::from_secs(60)), "once only");
+    v.set_original(&ctx, Err(MediaError::Deadline));
+    assert!(!v.failed, "second failure: one more try");
+    assert!(!v.retry_due(t0 + Duration::from_secs(2)) && v.retry_due(t0 + Duration::from_secs(4)), "second retry after 3 s");
+    v.set_original(&ctx, Err(MediaError::Failed));
+    assert!(v.failed && !v.retry_due(t0 + Duration::from_secs(600)), "after two retries the error stays and nothing else is asked");
+}
+
+#[test]
+fn the_third_attempt_replaces_the_placeholder_and_a_gone_original_is_not_asked_again() {
+    let ctx = crate::icons::test_context();
+    let mut v = Viewer::new(EventId::new("$p"), false, "p".into());
+    v.set_original(&ctx, Err(MediaError::Failed));
+    v.set_original(&ctx, Err(MediaError::Failed));
+    v.set_original(&ctx, Ok(ok_preview()));
+    assert!(v.original.is_some() && !v.failed);
+    let mut gone = Viewer::new(EventId::new("$q"), false, "q".into());
+    gone.set_original(&ctx, Err(MediaError::NotFound));
+    assert!(gone.failed && !gone.retry_due(Instant::now() + Duration::from_secs(600)));
+}
+
+#[test]
+fn stepping_to_another_item_drops_the_pending_retry() {
+    let ctx = crate::icons::test_context();
+    let mut v = Viewer::new(EventId::new("$p"), false, "p".into());
+    v.set_original(&ctx, Err(MediaError::Failed));
+    v.go(&Item { id: EventId::new("$q"), video: false, name: "q".into() });
+    assert!(!v.retry_due(Instant::now() + Duration::from_secs(600)) && v.retry_wait(Instant::now()).is_none());
+}
+
+#[test]
+fn a_swipe_steps_while_the_original_is_asked_again() {
+    for (dx, expect) in [(-120., 3), (120., 1)] {
+        let mut r = Rig::broken(2);
+        r.v.failed = false;
+        r.v.tries = 1;
+        r.v.retry_at = Some(Instant::now() + Duration::from_secs(1));
+        let (a, b) = r.from_middle(dx, 0.);
+        r.swipe(a, b, 12, 0.03);
+        assert_eq!((r.at, r.gos), (expect, 1), "swipe {dx} while retrying");
+    }
+}
+
+/// (the error label is drawn, a picture is painted) in a photo or video viewer in the given state.
+fn drawn(video: bool, failed: bool, thumbnail: bool, original: bool) -> (bool, bool) {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let tex = ctx.load_texture("thumb-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
+    let items = [Item { id: EventId::new("$m"), video, name: "m".into() }];
+    let mut v = Viewer::new(items[0].id.clone(), video, "m".into());
+    v.failed = failed;
+    v.original = original.then(|| tex.clone());
+    let mut seen = (false, false);
+    for n in 0..3 {
+        let raw = egui::RawInput { time: Some(f64::from(n) / 60.), screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(W, H))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), thumbnail.then_some(&tex), &items, None); });
+        out.textures_delta.clear();
+        let label = i18n::t("Cannot open the content");
+        seen = (out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(label))), painted_centre(&out.shapes, tex.id()).is_some());
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+    seen
+}
+
+#[test]
+fn a_photo_that_does_not_open_shows_its_thumbnail_without_the_error_and_the_placeholder_only_without_one() {
+    assert_eq!(drawn(false, true, true, false), (false, true), "thumbnail, no original: the thumbnail, no error");
+    assert_eq!(drawn(false, true, false, false), (true, false), "neither: the placeholder with the error");
+    assert_eq!(drawn(false, false, true, true), (false, true), "the original replaces the thumbnail");
+    assert_eq!(drawn(true, true, true, false), (true, true), "a video that failed to play still says so");
 }

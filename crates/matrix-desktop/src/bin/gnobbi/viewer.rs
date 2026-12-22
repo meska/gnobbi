@@ -4,6 +4,7 @@ use matrix_domain::EventId;
 use matrix_engine::media::{MediaError, Preview};
 use matrix_desktop::video_player::PlayerState;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// A picture or video of the chat the viewer can step to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +84,8 @@ const SWIPE_CLOSE: f32 = 90.;
 const FLICK: f32 = 20.;
 const FLICK_SPEED: f32 = 300.;
 const MAX_ZOOM: f32 = 8.;
+/// An original that did not come is asked again twice, after these waits; the swipe is never held up meanwhile.
+const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
 #[derive(Debug, PartialEq, Eq)]
 enum Swipe { None, Next, Previous, Close }
@@ -138,6 +141,9 @@ pub struct Viewer {
     pub name: String,
     original: Option<egui::TextureHandle>,
     pub failed: bool,
+    /// Automatic reads of the original already started again, and when the next one is due.
+    tries: u8,
+    retry_at: Option<Instant>,
     pub opening: bool,
     player: Option<std::sync::mpsc::Receiver<bool>>,
     /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
@@ -162,7 +168,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, avatar: false, name, original: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -191,8 +197,27 @@ impl Viewer {
                 let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
                 self.original = Some(ctx.load_texture(format!("original-{}", self.id.as_str()), image, Default::default()));
             }
-            Err(_) => self.failed = true,
+            // A read that failed in passing is asked again (twice); the picture shows its thumbnail or a loading tile until then.
+            Err(e) => match RETRY_AFTER.get(usize::from(self.tries)).filter(|_| matches!(e, MediaError::Failed | MediaError::Deadline)) {
+                Some(wait) => { self.tries += 1; self.retry_at = Some(Instant::now() + *wait); }
+                None => { self.failed = true; self.retry_at = None; }
+            },
         }
+    }
+
+    /// True once when the wait before the next automatic read of the original is over: the session asks for it again.
+    pub fn retry_due(&mut self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|at| at <= now) && self.retry_at.take().is_some()
+    }
+
+    /// How long until the next automatic read is due, if one waits.
+    pub fn retry_wait(&self, now: Instant) -> Option<Duration> {
+        self.retry_at.map(|at| at.saturating_duration_since(now))
+    }
+
+    /// A picture of the chat (not a profile picture): its thumbnail can be asked for.
+    pub fn is_event(&self) -> bool {
+        !self.avatar
     }
 
     /// The downloaded file goes to the system: its viewer, or the share sheet when the Share icon asked.
@@ -333,7 +358,7 @@ impl Viewer {
                         if saves && sharing {
                             // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
                             let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
-                            if ui.add_enabled_ui(!(self.failed && !self.video && self.original.is_none()), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
+                            if ui.add_enabled_ui(!(!self.video && self.original.is_none() && (self.failed || self.tries > 0)), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
                                 self.opening = true;
                                 self.share = true;
                                 action = Action::Open;
@@ -349,11 +374,13 @@ impl Viewer {
                 if self.opening && let Some((got, total)) = transfer {
                     ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
                 }
-                if self.failed { ui.label(i18n::t("Cannot open the content")); }
+                let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
+                let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());
+                // A photo that only has its thumbnail shows that, without the error; a video that failed to play says so.
+                if self.failed && (self.video || tex.is_none()) { ui.label(i18n::t("Cannot open the content")); }
                 let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
-                let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
-                if let Some(tex) = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned()) {
+                if let Some(tex) = tex {
                     self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
                     // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
                     self.play_disc(ui, area, &resp, &mut action);
