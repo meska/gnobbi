@@ -219,6 +219,7 @@ fn pressed(touch: bool, label: &str) -> Vec<&'static str> {
             Action::Go(_) => "go-elsewhere",
             Action::Close => "close",
             Action::Open => "open",
+            Action::Origin => "origin",
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             Action::SaveAs(n) if n == "m2" => "save-m2",
             #[cfg(not(any(target_os = "ios", target_os = "android")))]

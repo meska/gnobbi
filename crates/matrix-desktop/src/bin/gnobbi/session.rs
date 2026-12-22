@@ -3755,8 +3755,17 @@ impl Session {
             crate::viewer::Action::Open => {
                 if let Some(scope) = self.draft_scope.clone() { viewer.failed = false; self.media.request_video(scope, viewer.id.clone()); }
             }
+            crate::viewer::Action::Origin => self.go_to_original(),
             crate::viewer::Action::None => {}
         }
+    }
+
+    /// The viewer (and the media panel under it) closes and the room opens on the message of the item on screen, as a reply's quote does.
+    fn go_to_original(&mut self) {
+        let Some(id) = self.viewer.as_ref().filter(|v| v.is_event()).map(|v| v.id.clone()) else { return };
+        self.close_viewer();
+        if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) { self.close_shared(scope); }
+        self.jump_to(id.as_str());
     }
 
     /// Opens «Media, files and links» of the open room (on its first tab, or on `tab`).
@@ -5666,6 +5675,17 @@ mod leave_tests {
         s.open_viewer(EventId::new("$d"), false, "d".into());
         s.close_viewer();
         assert_eq!(reveal(&s), None);
+    }
+
+    #[test]
+    fn the_message_icon_closes_the_viewer_and_jumps_to_the_item_it_stepped_to() {
+        let mut s = session();
+        s.draft_scope = Some(bots());
+        s.open_viewer(EventId::new("$a:t.invalid"), false, "a.png".into());
+        s.viewer_go(&crate::viewer::Item { id: EventId::new("$b:t.invalid"), video: false, name: "b.png".into() });
+        s.go_to_original();
+        assert!(s.viewer.is_none());
+        assert_eq!(s.search_jump, Some((EventId::new("$b:t.invalid"), false)));
     }
 
     #[test]

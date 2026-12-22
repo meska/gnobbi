@@ -71,6 +71,8 @@ pub enum Action {
     SaveAs(String),
     Open,
     Go(Item),
+    /// The message this item came from.
+    Origin,
 }
 
 fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
@@ -365,6 +367,7 @@ impl Viewer {
                             }
                         } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
                     }
+                    if !self.avatar && crate::icons::button(ui, crate::icons::Icon::ArrowSquareOut, false, i18n::t("Message")).clicked() { action = Action::Origin; }
                     if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
                         self.share = false;
@@ -957,6 +960,22 @@ mod tests {
         let desktop = buttons(false, 1280., false);
         assert!(desktop.iter().any(|b| b.1 == i18n::t("Save as")), "{desktop:?}");
         assert!(desktop.iter().all(|b| b.1 != i18n::t("Share")), "{desktop:?}");
+    }
+
+    #[test]
+    fn the_message_icon_asks_for_the_origin_of_the_item_on_screen() {
+        for touch in [true, false] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let mut v = Viewer::new(EventId::new("$a"), false, "foto.png".into());
+            let mut got = Vec::new();
+            crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Message")), |ui| { got.push(v.show(ui.ctx(), None, &[], None)); });
+            crate::mobile::FORCE_TOUCH.set(false);
+            assert!(got.iter().any(|a| matches!(a, Action::Origin)), "touch={touch}");
+        }
+        let mut avatar = Viewer::new(EventId::new("avatar"), false, String::new());
+        avatar.avatar = true;
+        let names = crate::media_cards::probe::bounds(vec2(436., 800.), |ui| { avatar.show(ui.ctx(), None, &[], None); });
+        assert!(names.iter().all(|(_, n, _)| n != i18n::t("Message")), "a profile picture has no message");
     }
 
     #[test]
