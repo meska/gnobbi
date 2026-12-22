@@ -72,3 +72,43 @@ fn return_position_is_read_when_closing_not_before() {
     assert_eq!(reads.get(), 0);
     assert_eq!(Playing.apply([Event::Dismissed(1.0)], &read), (Closed, Some(77.0)));
 }
+
+#[test]
+fn closing_positions_zero_end_and_garbage() {
+    // 0 = closed at the very start; the end of a clip comes through unchanged; NaN/negative/infinite read at the close become 0.
+    for (read, want) in [(0.0, 0.0), (125.0, 125.0), (f64::NAN, 0.0), (-3.0, 0.0), (f64::INFINITY, 0.0)] {
+        assert_eq!(Playing.apply([Event::Dismissed(0.0)], || read), (Closed, Some(want)));
+        assert_eq!(PictureInPicture.apply([Event::PipStopped(0.0)], || read), (Closed, Some(want)));
+    }
+}
+
+#[test]
+fn close_during_pip_ignores_later_events_and_reads_position_once() {
+    let reads = std::cell::Cell::new(0);
+    let read = || { reads.set(reads.get() + 1); 5.0 };
+    // Closed by the PiP window, then a stray Dismissed/PipStopped/Restore in the same frame: nothing more happens.
+    assert_eq!(PictureInPicture.apply([Event::PipStopped(0.0), Event::Dismissed(0.0), Event::PipStopped(0.0)], &read), (Closed, Some(5.0)));
+    assert_eq!(reads.get(), 1);
+}
+
+#[test]
+fn events_after_closed_or_while_opening_do_nothing() {
+    // apply() reads the position for any closing event, even an ignored one: harmless, the result is None.
+    let never = || 1.0;
+    assert_eq!(Closed.apply([Event::Dismissed(0.0), Event::PipStopped(0.0), Event::RestoreFromPip, Event::PipStarted], never), (Closed, None));
+    assert_eq!(NativeFullscreenState::Opening.apply([Event::PipStopped(0.0), Event::PipStarted, Event::RestoreFromPip], never), (NativeFullscreenState::Opening, None));
+}
+
+#[test]
+fn player_that_cannot_start_falls_back_and_stays_closed() {
+    let (state, outcome) = Closed.transition(Event::OpenRequested);
+    assert_eq!((state, outcome), (NativeFullscreenState::Opening, Outcome::None));
+    assert_eq!(state.transition(Event::Failed), (Closed, Outcome::Fallback));
+    // Failed while playing is not a fallback: the controller is already up.
+    assert_eq!(Playing.transition(Event::Failed), (Playing, Outcome::None));
+}
+
+#[test]
+fn dismissed_while_opening_returns_to_viewer() {
+    assert_eq!(NativeFullscreenState::Opening.apply([Event::Dismissed(0.0)], || 0.0), (Closed, Some(0.0)));
+}
