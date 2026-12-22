@@ -3,7 +3,9 @@ package net.meskatech.gnobbi;
 import android.content.Context;
 import android.graphics.Rect;
 import android.text.InputType;
+import android.net.Uri;
 import android.util.SparseArray;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewStructure;
@@ -12,6 +14,12 @@ import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import androidx.core.view.inputmethod.InputContentInfoCompat;
+import androidx.core.view.inputmethod.EditorInfoCompat;
+import androidx.core.view.inputmethod.InputConnectionCompat;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * NativeActivity offers the IME no InputConnection, so Gboard sends raw key events and anything outside the key map
@@ -22,6 +30,9 @@ import android.view.inputmethod.InputConnection;
  * stops the keyboard learning from them; NO_SUGGESTIONS alone is no protection.
  * It is also the Autofill host of the sign-in form: the egui fields are not Views, so the two it shows (user, password) are
  * virtual children with fixed ids; the engine says which one has the focus and where it is (focusField). Never log a value.
+ * Keyboard images (GIF/WebP/PNG, commitContent): the same view, in the same InputConnection: MainActivity.onCreate adds it with addContentView
+ * and it keeps the focus, so text, emoji and keys are untouched; the connection is only wrapped (InputConnectionCompat) and the EditorInfo lists the
+ * three mime types. The file is read in a worker thread, at most MAX_CONTENT bytes, and goes to Native.onContent.
  * shortcut: no autocorrect or predictions, upgrade by mapping setComposingText to egui Ime events.
  */
 final class ImeView extends View {
@@ -32,7 +43,15 @@ final class ImeView extends View {
 
         /** The Autofill service filled the form: a null value was not part of the answer. */
         void autofill(String user, String password);
+
+        /** A keyboard sticker/GIF/image (`mime`, whole file); false = the engine refused it. Called off the UI thread. */
+        default boolean content(String mime, byte[] bytes) {
+            return false;
+        }
     }
+
+    static final long MAX_CONTENT = 25L << 20;
+    static final String[] CONTENT_MIMES = {"image/gif", "image/webp", "image/png"};
 
     static final int USER = 1, PASSWORD = 2;
 
@@ -130,7 +149,8 @@ final class ImeView extends View {
         out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
-        return new BaseInputConnection(this, false) {
+        EditorInfoCompat.setContentMimeTypes(out, CONTENT_MIMES);
+        InputConnection base = new BaseInputConnection(this, false) {
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
                 sink.text(text.toString());
@@ -156,5 +176,43 @@ final class ImeView extends View {
                 return true;
             }
         };
+        return InputConnectionCompat.createWrapper(base, out, (info, flags, opts) -> commit(info, flags));
+    }
+
+    /** Takes the picked file on a worker thread (a 25 MiB read must not block the UI); true = accepted for reading. */
+    private boolean commit(InputContentInfoCompat info, int flags) {
+        String mime = info.getDescription().getMimeTypeCount() > 0 ? info.getDescription().getMimeType(0) : null;
+        if (!java.util.Arrays.asList(CONTENT_MIMES).contains(mime)) return false;
+        if ((flags & InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+            try {
+                info.requestPermission();
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        new Thread(() -> {
+            try (InputStream in = getContext().getContentResolver().openInputStream(info.getContentUri())) {
+                byte[] bytes = in == null ? null : read(in, MAX_CONTENT);
+                if (bytes != null) sink.content(mime, bytes);
+            } catch (IOException | RuntimeException e) {
+                Log.w("Gnobbi", "keyboard content not read: " + e.getClass().getSimpleName()); // never the uri
+            } finally {
+                info.releasePermission();
+            }
+        }, "ime-content").start();
+        return true;
+    }
+
+    /** Whole stream, or null as soon as it exceeds `max` (counted while reading, nothing past the limit is kept). */
+    static byte[] read(InputStream in, long max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16 << 10];
+        long total = 0;
+        for (int n; (n = in.read(buf)) >= 0; ) {
+            total += n;
+            if (total > max) return null;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 }

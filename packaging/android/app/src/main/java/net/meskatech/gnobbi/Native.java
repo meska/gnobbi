@@ -72,6 +72,8 @@ final class Native {
 
     private static native void nativeOnKey(int keyCode);
 
+    private static native boolean nativeOnContent(String mime, byte[] bytes);
+
     private static native void nativeOnAutofill(String user, String password);
 
     /** Hands the FCM token to the engine (first token and every onNewToken); a missing library must not crash the service. */
@@ -152,6 +154,17 @@ final class Native {
             nativeOnText(text);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "text not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** A file the keyboard committed (GIF/WebP/PNG, at most 25 MiB, already read); false if the engine refused it or is missing. */
+    static boolean onContent(String mime, byte[] bytes) {
+        try {
+            System.loadLibrary("gnobbi");
+            return nativeOnContent(mime, bytes);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "content not delivered to the engine: native side unavailable");
+            return false;
         }
     }
 

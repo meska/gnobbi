@@ -95,6 +95,7 @@ public class MainActivity extends NativeActivity {
             public void text(String s) { Native.onText(s); }
             public void key(int code) { Native.onKey(code); }
             public void autofill(String user, String password) { Native.onAutofill(user, password); }
+            public boolean content(String mime, byte[] bytes) { return Native.onContent(mime, bytes); }
         });
         this.ime = ime;
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));

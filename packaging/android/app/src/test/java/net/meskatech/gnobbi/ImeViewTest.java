@@ -87,4 +87,16 @@ public class ImeViewTest {
         v.end(true);
         v.end(false);
     }
+
+    @Test public void keyboardContentIsAdvertisedAndReadWithinTheLimit() throws Exception {
+        EditorInfo ei = new EditorInfo();
+        new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+        }).onCreateInputConnection(ei);
+        assertArrayEquals(new String[] {"image/gif", "image/webp", "image/png"}, androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(ei));
+        assertEquals(10, ImeView.read(new java.io.ByteArrayInputStream(new byte[10]), 10).length);
+        assertNull(ImeView.read(new java.io.ByteArrayInputStream(new byte[11]), 10)); // stops at the limit, not after loading it all
+    }
 }
