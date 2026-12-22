@@ -410,3 +410,62 @@ fn a_long_vertical_swipe_closes_a_failed_item_and_a_pinch_does_not_step() {
     r.pinch((pos2(150., 450.), pos2(100., 450.)), (pos2(290., 450.), pos2(340., 450.)), 10, 0.03);
     assert_eq!((r.at, r.gos, r.v.zoom), (2, 0, 1.), "no zoom on a placeholder");
 }
+
+#[test]
+fn a_swipe_steps_while_the_content_is_still_loading() {
+    // No thumbnail, nothing failed yet: a photo waiting for its original (spinner), a video with only the play disc, a video opening.
+    for (start, opening, what) in [(2, false, "photo loading"), (1, false, "video without poster"), (1, true, "video opening")] {
+        for (dx, expect) in [(-120., start + 1), (120., start - 1)] {
+            let mut r = Rig::broken(start);
+            r.v.failed = false;
+            r.v.opening = opening;
+            let (a, b) = r.from_middle(dx, 0.);
+            r.swipe(a, b, 12, 0.03);
+            assert_eq!((r.at, r.gos), (expect, 1), "{what}: swipe {dx}");
+        }
+    }
+}
+
+#[test]
+fn an_item_that_fails_in_the_middle_of_a_swipe_still_steps_on_release() {
+    let mut r = Rig::broken(2);
+    r.v.failed = false;
+    let (a, b) = r.from_middle(-120., 0.);
+    r.origin = a;
+    r.touch(TouchPhase::Start, a, None, "hover");
+    r.touch(TouchPhase::Start, a, Some(true), "down");
+    for k in 1..=12 {
+        if k == 7 { r.v.failed = true; }
+        r.time += 0.03 - 1. / 60.;
+        r.touch(TouchPhase::Move, a + (b - a) * (k as f32 / 12.), None, "move");
+    }
+    r.touch(TouchPhase::End, b, Some(false), "up");
+    for _ in 0..4 { r.frame(vec![], "rest", b); }
+    assert_eq!((r.at, r.gos), (3, 1));
+}
+
+/// How many times pressing Share asks to open, for photo 2 (or video 1) with `failed` and an original on screen or not.
+fn share_presses(at: usize, failed: bool, original: bool) -> usize {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
+    let mut v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
+    let mut opens = 0;
+    let label = i18n::t("Share");
+    crate::media_cards::probe::press(vec2(436., 800.), Some(&label), |ui| {
+        if original && v.original.is_none() {
+            v.original = Some(ui.ctx().load_texture("share-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+        }
+        v.failed = failed;
+        v.opening = false;
+        if matches!(v.show(ui.ctx(), None, &items, None), Action::Open) { opens += 1; }
+    });
+    crate::mobile::FORCE_TOUCH.set(false);
+    opens
+}
+
+#[test]
+fn share_is_off_without_content_and_can_be_retried_with_the_original_on_screen() {
+    assert_eq!(share_presses(2, true, false), 0, "failed photo, nothing to share");
+    assert_eq!(share_presses(2, true, true), 1, "the original is on screen: a failed share can be tried again");
+    assert_eq!(share_presses(2, false, true), 1, "healthy photo");
+}

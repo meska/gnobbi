@@ -333,7 +333,7 @@ impl Viewer {
                         if saves && sharing {
                             // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
                             let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
-                            if ui.add_enabled_ui(!(self.failed && !self.video), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
+                            if ui.add_enabled_ui(!(self.failed && !self.video && self.original.is_none()), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
                                 self.opening = true;
                                 self.share = true;
                                 action = Action::Open;
@@ -357,13 +357,16 @@ impl Viewer {
                     self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
                     // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
                     self.play_disc(ui, area, &resp, &mut action);
-                } else if self.video && !self.opening && !self.failed {
-                    // No picture to wait for: the play disc alone.
-                    self.play_disc(ui, area, &resp, &mut action);
                 } else if self.failed {
                     self.unopenable(ui, area, &resp, phone, (previous, next), &mut action);
                 } else {
-                    ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
+                    // Nothing drawn yet (a play disc, or a spinner while it loads): the swipe still steps.
+                    self.gesture(ui, area, &resp, egui::Vec2::ZERO, false, phone, (previous, next), &mut action);
+                    if self.video && !self.opening {
+                        self.play_disc(ui, area, &resp, &mut action);
+                    } else {
+                        ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
+                    }
                 }
                 if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
@@ -446,8 +449,8 @@ impl Viewer {
         if resp.double_clicked() {
             self.zoom = if self.zoom > 1.01 { 1. } else { 2.5 };
         }
-        self.pinched |= self.zoom > 1. || pinch != 1. || ui.input(|i| i.multi_touch().is_some());
         if !zoomable { self.zoom = 1.; }
+        self.pinched |= self.zoom > 1. || pinch != 1. || ui.input(|i| i.multi_touch().is_some());
         if self.zoom <= 1.01 {
             self.zoom = 1.;
             self.pan = egui::Vec2::ZERO;
