@@ -4725,6 +4725,8 @@ mod unread;
 mod thread_tests;
 #[cfg(test)]
 mod shared_reopen_tests;
+#[cfg(test)]
+mod shared_cache_tests;
 
 /// A jump to a message that is not in memory pages the history in (same path for search, quotes and «Last read»); it ends at the start of the history, on a failed page, or after this many pages.
 /// How long a tapped hit waits for its room to show in the list of the account that just came forward.
