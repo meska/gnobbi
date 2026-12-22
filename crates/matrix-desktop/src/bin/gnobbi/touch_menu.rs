@@ -852,6 +852,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && s.ops.inspection_error().is_some() {
         matrix_desktop::menu_trace!("popup closed: inspection error after {:.3}s", now.duration_since(lift.opened).as_secs_f64());
         s.close_menu(); // the engine offers nothing for this event: let the bubble down
+        s.room_error = Some(i18n::t("Operation failed, try again").into()); // said, not silent
     }
     let open = s.menu.is_some() && s.ops.selection() == Some(&lift.id);
     if !open && lift.closing.is_none() {
@@ -1757,5 +1758,33 @@ mod tests {
             full.textures_delta.clear();
         }
         assert_eq!(ctx.layer_id_at(at + vec2(5., 5.)).map(|l| l.id), Some(egui::Id::new("message-menu")));
+    }
+
+    fn session_with_menu(tag: &str) -> (Session, matrix_domain::ScopedTimelineId, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("gnobbi-{tag}-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let e = crate::timeline::test_media("$m", matrix_engine::history::MediaKind::File, "File", None);
+        let id = e.id.clone();
+        s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+        s.open_menu(id.clone(), egui::pos2(100., 120.));
+        (s, id, dir)
+    }
+
+    #[test]
+    fn a_failed_inspect_closes_the_popup_with_a_visible_error() {
+        use matrix_engine::operations::{OperationError, OperationResult};
+        let (mut s, id, dir) = session_with_menu("inspect-error");
+        let _ = std::fs::remove_dir_all(&dir);
+        let matrix_domain::TimelineId::Server(target) = id.id.clone() else { unreachable!() };
+        let tag = s.ops.selection_tag().unwrap().clone();
+        assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Err(OperationError::Transport) }));
+        s.lift = Some(Lift::new(id, Rect::from_min_size(egui::pos2(50., 300.), vec2(200., 40.)), Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 700.)), false));
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::DARK;
+        let mut out = ctx.run_ui(Default::default(), |ui| show(ui.ctx(), &mut s, &t));
+        out.textures_delta.clear();
+        assert!(s.menu.is_none());
+        assert!(s.room_error.is_some(), "the closing is said, not silent");
     }
 }

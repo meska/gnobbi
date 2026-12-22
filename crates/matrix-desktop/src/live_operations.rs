@@ -302,6 +302,10 @@ impl LiveOperations {
     pub fn details(&self) -> Option<&MessageDetails> {
         self.details.as_ref()
     }
+    /// The popup's Inspect, taken ahead of the other commands: the menu block waits for it.
+    pub fn take_inspection(&mut self) -> Option<OperationCommand> {
+        self.inspection.take()
+    }
     pub fn take_command(&mut self) -> Option<OperationCommand> {
         self.command.take().or_else(|| self.inspection.take())
     }

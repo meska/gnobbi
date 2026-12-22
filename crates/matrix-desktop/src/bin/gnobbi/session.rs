@@ -2215,8 +2215,16 @@ impl Session {
         matrix_desktop::time_fmt::presence_short(*presence)
     }
 
+    /// The popup's Inspect goes before any command holding the slot (read marker, lookups): the menu block waits for it. The bumped command goes first in the queue.
+    pub(crate) fn inspect_first(&mut self) {
+        if let Some(inspect) = self.ops.take_inspection() && let Some(bumped) = self.op_pending.replace(inspect) {
+            self.op_queue.insert(0, bumped);
+        }
+    }
+
     /// Hands the next command to the engine; a full route keeps it for the next turn.
     fn send_next_command(&mut self) {
+        self.inspect_first();
         if matrix_desktop::hooks::menu_trace_on() && self.menu.is_some() && self.ops.details().is_none() && let Some(c) = &self.op_pending {
             // The popup waits for its Inspect while another command already took the slot this frame.
             let kind = match c { OperationCommand::Members { .. } => "members", OperationCommand::MarkRoom { .. } => "mark-read", OperationCommand::Inspect { .. } => "inspect", _ => "other" };
@@ -6618,6 +6626,22 @@ mod leave_tests {
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod desktop_save_tests {
     use super::*;
+
+    #[test]
+    fn the_popups_inspect_goes_before_a_command_holding_the_slot() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-inspect-first-{}", std::process::id()));
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = crate::timeline::test_media("$m", MediaKind::File, "File", None);
+        let id = e.id.clone();
+        s.messages = Some(DemoHistory::seeded(id.scope.clone(), e));
+        s.open_menu(id.clone(), egui::pos2(100., 120.));
+        s.op_pending = Some(OperationCommand::MarkRoom { scope: id.scope, read: true, public: false, main_only: true });
+        s.inspect_first();
+        assert!(matches!(s.op_pending, Some(OperationCommand::Inspect { .. })));
+        assert!(matches!(s.op_queue.first(), Some(OperationCommand::MarkRoom { .. })), "the bumped command is kept");
+    }
 
     #[test]
     fn desktop_save_icon_menu_and_viewer_ask_before_queueing_the_chosen_path() {
