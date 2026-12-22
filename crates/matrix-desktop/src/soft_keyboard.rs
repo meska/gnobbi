@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_content_is_checked_and_kept_as_bytes() {
+    fn keyboard_content_is_checked_kept_as_bytes_and_expires() {
         take_content();
         let max = crate::composer_image::MAX_IMAGE_BYTES;
         assert!(!content("image/gif", vec![]));
@@ -193,11 +193,8 @@ mod tests {
         assert!(content("image/gif", b"GIF89a".to_vec()));
         assert_eq!(take_content(), Some(b"GIF89a".to_vec()));
         assert_eq!(take_content(), None);
-    }
 
-    #[test]
-    fn keyboard_content_expires() {
-        take_content();
+        // Expiry lives in the same test: both share the process-wide CONTENT slot.
         assert!(content("image/gif", b"GIF89a".to_vec()));
         assert_eq!(take_content_at(std::time::Instant::now() + CONTENT_TTL + std::time::Duration::from_secs(1)), None);
         assert_eq!(take_content(), None); // the stale one is gone, not kept

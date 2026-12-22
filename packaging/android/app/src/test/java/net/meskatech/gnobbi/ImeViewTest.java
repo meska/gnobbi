@@ -8,6 +8,7 @@ import android.view.autofill.AutofillValue;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import androidx.test.core.app.ApplicationProvider;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -124,5 +125,34 @@ public class ImeViewTest {
             if (ok) for (int i = 0; i < 100 && delivered.isEmpty(); i++) Thread.sleep(50); // the read is off-thread
         }
         assertEquals(List.of("image/png:Bcontent://com.example.keyboard/z"), delivered);
+    }
+
+    @Test public void aSecondCommitWhileOneIsBeingReadIsRefused() throws Exception {
+        android.content.Context ctx = ApplicationProvider.getApplicationContext();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        EditorInfo ei = new EditorInfo();
+        InputConnection ic = new ImeView(ctx, new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+            public boolean content(String mime, byte[] b) { return true; }
+        }).onCreateInputConnection(ei);
+        android.net.Uri first = android.net.Uri.parse("content://com.example.keyboard/slow");
+        android.net.Uri second = android.net.Uri.parse("content://com.example.keyboard/other");
+        org.robolectric.Shadows.shadowOf(ctx.getContentResolver()).registerInputStream(first, new java.io.InputStream() {
+            public int read() throws IOException {
+                try { release.await(); } catch (InterruptedException e) { throw new IOException(e); }
+                return -1;
+            }
+        });
+        org.robolectric.Shadows.shadowOf(ctx.getContentResolver()).registerInputStream(second, new java.io.ByteArrayInputStream(new byte[1]));
+        try {
+            assertTrue(androidx.core.view.inputmethod.InputConnectionCompat.commitContent(ic, ei,
+                    new androidx.core.view.inputmethod.InputContentInfoCompat(first, new android.content.ClipDescription("p", new String[] {"image/png"}), null), 0, null));
+            assertFalse(androidx.core.view.inputmethod.InputConnectionCompat.commitContent(ic, ei,
+                    new androidx.core.view.inputmethod.InputContentInfoCompat(second, new android.content.ClipDescription("p", new String[] {"image/png"}), null), 0, null));
+        } finally {
+            release.countDown();
+        }
     }
 }
