@@ -2916,6 +2916,7 @@ impl Session {
                 match result {
                     Ok(scope) => {
                         if std::mem::take(&mut self.feedback_pending) {
+                            self.attach_log(scope);
                             // A line the user already typed there is theirs: keep it.
                             let slot = if self.draft_scope.as_ref() == Some(scope) { &mut self.draft } else { self.drafts.entry(scope.clone()).or_default() };
                             if slot.is_empty() {
@@ -3308,6 +3309,18 @@ impl Session {
         self.feedback_focus = None;
         self.feedback_pending = true;
         self.op_queue.push(OperationCommand::StartDm { user_id: matrix_desktop::feedback::target() });
+    }
+
+    /// The filtered log joins the feedback room's pending files; the user reads it, removes it or sends it. None when there is no log or it exceeds the upload limit.
+    fn attach_log(&mut self, scope: &matrix_domain::RoomScope) {
+        const NAME: &str = "gnobbi-log.txt";
+        let Some(data) = matrix_desktop::error_log::read_log().map(String::into_bytes) else { return };
+        if data.len() as u64 > self.upload_limit.unwrap_or(50 << 20) { return; }
+        if self.draft_scope.as_ref() == Some(scope) {
+            if !self.attachment.as_ref().is_some_and(|p| p.items.iter().any(|i| i.name == NAME)) { self.add_attachment(&Target::Room, NAME.into(), data); }
+        } else {
+            self.shelf.add(scope.clone(), NAME.into(), data);
+        }
     }
 
     pub fn focus_feedback_composer(&mut self, ctx: &egui::Context) {
@@ -7884,6 +7897,19 @@ mod restore_tests {
         s.send_feedback();
         s.handle_result(OperationResult::RoomStarted { result: Ok(scope(B)) });
         assert_eq!(s.draft, "my draft");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn feedback_attaches_the_log_only_when_there_is_one() {
+        let d = dir("feedback-log");
+        let mut s = session(&d);
+        s.draft_scope = Some(scope(B));
+        s.attach_log(&scope(B));
+        let has = matrix_desktop::error_log::read_log().is_some();
+        assert_eq!(s.attachment.is_some(), has, "no log, no file");
+        s.attach_log(&scope(B));
+        assert_eq!(s.attachment.as_ref().map_or(0, |p| p.items.len()), usize::from(has), "a second click adds nothing");
         let _ = std::fs::remove_dir_all(&d);
     }
 
