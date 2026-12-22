@@ -26,6 +26,14 @@ fn main() {
     // Cargo does not pass matrix-engine's rpath on to the binary: without it dyld aborts at launch (Library not loaded: @rpath/libswift_Concurrency.dylib).
     if std::env::var_os("CARGO_FEATURE_STT_APPLE").is_some() && std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
         println!("cargo:rustc-link-arg-bins=-Wl,-rpath,/usr/lib/swift");
+        // Swift's #available lowers to ___isPlatformVersionAtLeast, which only the clang runtime has; rustc's iOS link does not add it.
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+            let sim = std::env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim") || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64");
+            let (sdk, rt) = if sim { ("iphonesimulator", "iossim") } else { ("iphoneos", "ios") };
+            let out = std::process::Command::new("xcrun").args(["--sdk", sdk, "clang", "--print-resource-dir"]).output().expect("xcrun");
+            assert!(out.status.success(), "xcrun clang --print-resource-dir failed");
+            println!("cargo:rustc-link-arg-bins={}/lib/darwin/libclang_rt.{rt}.a", String::from_utf8_lossy(&out.stdout).trim());
+        }
     }
     // Same rule as packaging/macos/build-testflight.sh: GNOBBI_BUILD, else the commit count.
     let build = std::env::var("GNOBBI_BUILD")
