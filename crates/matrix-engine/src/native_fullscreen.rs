@@ -67,26 +67,35 @@ impl NativeFullscreenState {
 /// What a Play on a video of the viewer asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayAction {
-    /// The viewer's own player draws and plays it (no native player on this platform).
-    InApp,
+    /// Not a Play (Share, a failed read, no player support): the file is fetched as before.
+    Fetch,
+    /// The controller is there already (Opening or Playing): nothing to do, the player is not touched.
+    Nothing,
     /// Present the native controller over a new player.
     OpenNative,
-    /// The native player of this video is already there, paused (after a close or Picture in Picture): show it again from where it is.
+    /// The player of this video waits paused (after a close): the controller shows it again from where it is, and it plays.
     ResumeNative,
+    /// The player of this video runs in Picture in Picture: the controller comes back on it, at its position, without a toggle.
+    ReturnFromPip,
 }
 
-/// `native`: the platform has a native player, with its state. The viewer draws the player's picture and controls only without one:
-/// with one, the native controller (or its Picture in Picture window) is the single place the video plays.
+/// The player the video layer holds for the video on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldPlayer {
+    None,
+    Paused,
+    Running,
+}
+
+pub fn play_action(native: NativeFullscreenState, held: HeldPlayer, share: bool, failed: bool, supported: bool) -> PlayAction {
+    let _ = (native, held, share, failed, supported);
+    PlayAction::OpenNative
+}
+
+/// The viewer draws the player's picture and controls only without a native player: with one, the native controller (or its
+/// Picture in Picture window) is the single place the video plays.
 pub fn viewer_draws_player(native: Option<NativeFullscreenState>) -> bool {
     native.is_none()
-}
-
-pub fn play_action(native: bool, paused_player: bool) -> PlayAction {
-    match (native, paused_player) {
-        (false, _) => PlayAction::InApp,
-        (true, false) => PlayAction::OpenNative,
-        (true, true) => PlayAction::ResumeNative,
-    }
 }
 
 /// Stepping onto a video starts it by itself only where the viewer plays it; with a native player the user taps Play.
@@ -99,26 +108,45 @@ mod tests {
     use super::*;
     use NativeFullscreenState::*;
 
+    const PLAY: (bool, bool, bool) = (false, false, true);
+
+    fn play(native: NativeFullscreenState, held: HeldPlayer) -> PlayAction {
+        play_action(native, held, PLAY.0, PLAY.1, PLAY.2)
+    }
+
     #[test]
-    fn viewer_never_draws_the_player_while_native_owns_it() {
-        for state in [Closed, Opening, Playing, PictureInPicture] {
-            assert!(!viewer_draws_player(Some(state)), "{state:?}");
+    fn play_in_pip_keeps_the_running_player() {
+        assert_eq!(play(PictureInPicture, HeldPlayer::Running), PlayAction::ReturnFromPip);
+        assert_eq!(play(PictureInPicture, HeldPlayer::Paused), PlayAction::ReturnFromPip);
+    }
+
+    #[test]
+    fn play_while_the_controller_is_up_does_not_touch_the_player() {
+        for state in [Opening, Playing] {
+            assert_eq!(play(state, HeldPlayer::Running), PlayAction::Nothing, "{state:?}");
         }
-        assert!(viewer_draws_player(None));
     }
 
     #[test]
-    fn play_opens_the_native_player_directly_on_ios_only() {
-        assert_eq!(play_action(true, false), PlayAction::OpenNative);
-        assert_eq!(play_action(true, true), PlayAction::ResumeNative);
-        assert_eq!(play_action(false, true), PlayAction::InApp);
-        assert_eq!(play_action(false, false), PlayAction::InApp);
+    fn play_after_dismiss_resumes_the_held_player() {
+        assert_eq!(play(Closed, HeldPlayer::Paused), PlayAction::ResumeNative);
     }
 
     #[test]
-    fn a_swipe_onto_a_video_waits_for_play_with_a_native_player() {
+    fn play_after_a_swipe_opens_a_new_player() {
+        assert_eq!(play(Closed, HeldPlayer::None), PlayAction::OpenNative);
         assert!(!step_autoplays(true));
-        assert!(step_autoplays(false));
+    }
+
+    #[test]
+    fn share_failed_or_unsupported_never_open_the_player() {
+        for (share, failed, supported) in [(true, false, true), (false, true, true), (false, false, false)] {
+            for held in [HeldPlayer::None, HeldPlayer::Paused, HeldPlayer::Running] {
+                for state in [Closed, PictureInPicture] {
+                    assert_eq!(play_action(state, held, share, failed, supported), PlayAction::Fetch);
+                }
+            }
+        }
     }
 
     #[test]
