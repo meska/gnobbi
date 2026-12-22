@@ -333,7 +333,7 @@ impl Viewer {
                         if saves && sharing {
                             // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
                             let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
-                            if crate::icons::button(ui, icon, false, i18n::t("Share")).clicked() && !self.opening {
+                            if ui.add_enabled_ui(!(self.failed && !self.video), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
                                 self.opening = true;
                                 self.share = true;
                                 action = Action::Open;
@@ -360,7 +360,9 @@ impl Viewer {
                 } else if self.video && !self.opening && !self.failed {
                     // No picture to wait for: the play disc alone.
                     self.play_disc(ui, area, &resp, &mut action);
-                } else if !self.failed {
+                } else if self.failed {
+                    self.unopenable(ui, area, &resp, phone, (previous, next), &mut action);
+                } else {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
                 if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
@@ -417,8 +419,27 @@ impl Viewer {
 
     /// The picture with zoom, pan and the drag that steps or closes.
     #[allow(clippy::too_many_arguments)]
-    fn picture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, (previous, next): (Option<&Item>, Option<&Item>), action: &mut Action) {
+    fn picture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, neighbours: (Option<&Item>, Option<&Item>), action: &mut Action) {
         let fitted = fit(tex.size_vec2(), area.size().max(egui::Vec2::splat(1.)));
+        let shown = self.gesture(ui, area, resp, fitted, true, phone, neighbours, action);
+        let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
+        ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
+        if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
+    }
+
+    /// A neutral tile (the error label sits above, as ever) where the picture would be: it takes the same gestures, so the chat can still be stepped through.
+    fn unopenable(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, phone: bool, neighbours: (Option<&Item>, Option<&Item>), action: &mut Action) {
+        let tile = fit(egui::vec2(4., 3.), area.size().max(egui::Vec2::splat(1.)) * 0.6);
+        let shown = self.gesture(ui, area, resp, tile, false, phone, neighbours, action);
+        let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
+        let visuals = ui.visuals();
+        ui.painter().with_clip_rect(area).rect(rect, 8., visuals.faint_bg_color, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
+    }
+
+    /// Pinch/wheel zoom, pan and the drag that steps or closes, for the picture or its placeholder; returns the size drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn gesture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, fitted: egui::Vec2, zoomable: bool, phone: bool, (previous, next): (Option<&Item>, Option<&Item>), action: &mut Action) -> egui::Vec2 {
         // Pinch, and the wheel over the picture: zoom about the centre.
         let (pinch, wheel) = ui.input(|i| (i.zoom_delta(), if resp.hovered() { i.smooth_scroll_delta.y } else { 0. }));
         self.zoom = (self.zoom * pinch * (wheel * 0.0025).exp()).clamp(1., MAX_ZOOM);
@@ -426,6 +447,7 @@ impl Viewer {
             self.zoom = if self.zoom > 1.01 { 1. } else { 2.5 };
         }
         self.pinched |= self.zoom > 1. || pinch != 1. || ui.input(|i| i.multi_touch().is_some());
+        if !zoomable { self.zoom = 1.; }
         if self.zoom <= 1.01 {
             self.zoom = 1.;
             self.pan = egui::Vec2::ZERO;
@@ -456,9 +478,7 @@ impl Viewer {
         }
         if !ui.input(|i| i.pointer.any_down()) { self.pinched = false; }
         if self.pinched { self.drag = egui::Vec2::ZERO; }
-        let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
-        ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
-        if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
+        shown
     }
 }
 

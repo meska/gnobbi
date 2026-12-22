@@ -27,6 +27,8 @@ struct Rig {
     base: Pos2,
     drawn: egui::Vec2,
     painted: Option<Pos2>,
+    /// Every item fails to open: no thumbnail, and each one the viewer lands on is marked failed.
+    broken: bool,
 }
 
 /// Centre of the `swipe-fixture` picture in the shapes of a frame (the mesh `picture()` paints), if it is there.
@@ -39,16 +41,22 @@ fn painted_centre(shapes: &[egui::epaint::ClippedShape], tex: egui::TextureId) -
 
 impl Rig {
     /// Five synthetic items (photo, video, photo, photo, video) with the viewer on `at`.
-    fn new(at: usize) -> Self {
+    fn new(at: usize) -> Self { Self::with(at, false) }
+
+    /// Like `new`, but no item can be opened: the viewer shows the placeholder on each.
+    fn broken(at: usize) -> Self { Self::with(at, true) }
+
+    fn with(at: usize, broken: bool) -> Self {
         crate::mobile::FORCE_TOUCH.set(true);
         let ctx = crate::icons::test_context();
         let items: Vec<Item> = (0..5).map(|i| Item { id: EventId::new(format!("$m{i}")), video: i == 1 || i == 4, name: format!("m{i}") }).collect();
         let tex = ctx.load_texture("swipe-fixture", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default());
-        let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
-        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO, drawn_dy: 0., base: Pos2::ZERO, drawn: egui::Vec2::ZERO, painted: None };
+        let mut v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
+        v.failed = broken;
+        let mut r = Self { ctx, v, items, at, tex, time: 0., frame_no: 0, gos: 0, closed: false, under_scroll: 0., under_taps: 0, back: vec![], origin: Pos2::ZERO, drawn_dy: 0., base: Pos2::ZERO, drawn: egui::Vec2::ZERO, painted: None, broken };
         r.frame(vec![], "idle", Pos2::ZERO); // the Area is laid out invisibly on its first frame
         r.frame(vec![], "idle", Pos2::ZERO);
-        r.base = r.painted.expect("the picture is painted at rest");
+        if !broken { r.base = r.painted.expect("the picture is painted at rest"); }
         r.drawn_dy = 0.;
         r
     }
@@ -57,7 +65,7 @@ impl Rig {
         self.time += 1. / 60.;
         self.frame_no += 1;
         let raw = egui::RawInput { time: Some(self.time), screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(W, H))), events, ..Default::default() };
-        let (before, tex, items) = (self.at, self.tex.clone(), self.items.clone());
+        let (before, tex, items, broken) = (self.at, self.tex.clone(), self.items.clone(), self.broken);
         let (mut action, mut vel, mut offset, mut taps, mut back) = (Action::None, Vec2Pair::default(), 0., 0, None);
         let v = &mut self.v;
         let mut out = self.ctx.run_ui(raw, |ui| {
@@ -73,11 +81,11 @@ impl Rig {
             let ctx = ui.ctx().clone();
             vel = Vec2Pair(ctx.input(|i| i.pointer.velocity()));
             back = crate::mobile::back_drag(&ctx); // the app asks for the left-edge back swipe on every frame of a phone chat
-            action = v.show(&ctx, Some(&tex), &items, None);
+            action = v.show(&ctx, if broken { None } else { Some(&tex) }, &items, None);
         });
         out.textures_delta.clear();
         match &action {
-            Action::Go(item) => { self.at = self.items.iter().position(|i| i.id == item.id).unwrap(); self.gos += 1; self.v.go(item); }
+            Action::Go(item) => { self.at = self.items.iter().position(|i| i.id == item.id).unwrap(); self.gos += 1; self.v.go(item); self.v.failed = self.broken; }
             Action::Close => self.closed = true,
             _ => {}
         }
@@ -348,4 +356,57 @@ fn zoomed_the_pan_is_free_inside_the_borders_and_normal_size_resets_both_axes() 
     r.frame(vec![Event::PointerMoved(c), Event::Zoom(0.1)], "zoom", c);
     assert_eq!((r.v.zoom, r.v.pan), (1., egui::Vec2::ZERO));
     assert!(r.drawn.length() < 0.5, "back at normal size the picture is painted in the middle: {:?}", r.drawn);
+}
+
+#[test]
+fn a_swipe_steps_over_an_item_that_cannot_be_opened() {
+    // Marco: with the content missing the swipe died and only «close» was left.
+    for (dx, expect) in [(-120., 3), (120., 1)] {
+        let mut r = Rig::broken(2);
+        let (a, b) = r.from_middle(dx, 0.);
+        r.swipe(a, b, 12, 0.03);
+        assert_eq!((r.at, r.gos), (expect, 1), "swipe {dx} on a failed item");
+    }
+}
+
+#[test]
+fn several_items_that_cannot_be_opened_in_a_row_each_step_on() {
+    let mut r = Rig::broken(0);
+    for want in 1..=4 {
+        let (a, b) = r.from_middle(-120., 0.);
+        r.swipe(a, b, 12, 0.03);
+        assert_eq!((r.at, r.gos), (want, want), "forward over failed items");
+    }
+    for want in (0..4).rev() {
+        let (a, b) = r.from_middle(120., 0.);
+        r.swipe(a, b, 12, 0.03);
+        assert_eq!(r.at, want, "back over failed items");
+    }
+}
+
+#[test]
+fn failed_items_bounce_at_both_ends_and_arrows_step() {
+    let key = |k| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let mut r = Rig::broken(0);
+    let (a, b) = r.from_middle(120., 0.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.at, r.gos), (0, 0), "first item: previous does nothing");
+    r.frame(key(egui::Key::ArrowRight), "key", Pos2::ZERO);
+    r.frame(key(egui::Key::ArrowLeft), "key", Pos2::ZERO);
+    assert_eq!((r.at, r.gos), (0, 2));
+    let mut r = Rig::broken(4);
+    let (a, b) = r.from_middle(-120., 0.);
+    r.swipe(a, b, 12, 0.03);
+    assert_eq!((r.at, r.gos), (4, 0), "last item: next does nothing");
+}
+
+#[test]
+fn a_long_vertical_swipe_closes_a_failed_item_and_a_pinch_does_not_step() {
+    let mut r = Rig::broken(2);
+    let (a, b) = r.from_middle(0., 300.);
+    r.swipe(a, b, 12, 0.03);
+    assert!(r.closed && r.gos == 0);
+    let mut r = Rig::broken(2);
+    r.pinch((pos2(150., 450.), pos2(100., 450.)), (pos2(290., 450.), pos2(340., 450.)), 10, 0.03);
+    assert_eq!((r.at, r.gos, r.v.zoom), (2, 0, 1.), "no zoom on a placeholder");
 }
