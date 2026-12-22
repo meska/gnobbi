@@ -162,13 +162,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                                 st.lit = st.reveal.take().map(|r| (r, ui.input(|x| x.time) + 0.8));
                             }
-                            if let Some((_, until)) = st.lit.as_ref().filter(|(l, _)| l.as_str() == i.event_id) {
-                                let left = until - ui.input(|x| x.time);
-                                if left > 0. {
-                                    ui.painter().rect_stroke(rect, 0., egui::Stroke::new(3., rgb(t.accent)), egui::StrokeKind::Inside);
-                                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
-                                }
-                            }
+                            let left = st.lit.as_ref().filter(|(l, _)| l.as_str() == i.event_id).map(|(_, until)| until - ui.input(|x| x.time));
+                            if left.is_some_and(|l| l <= 0.) { st.lit = None; }
                             if !ui.is_rect_visible(rect) {
                                 continue;
                             }
@@ -176,6 +171,11 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                             let video = (i.kind == SharedKind::Video).then(|| i.duration_ms.map(matrix_engine::history::duration_label));
                             if crate::media_cards::square_cell(ui, rect, pictures.get(&id), video.as_ref().map(Option::as_deref), &i.event_id, t) {
                                 out.picture = Some((id.clone(), i.kind == SharedKind::Video, picture_name(i)));
+                            }
+                            // After the cell: a border under the picture shows only at its rounded corners.
+                            if let Some(left) = left.filter(|l| *l > 0.) {
+                                ui.painter().rect_stroke(rect, 0., egui::Stroke::new(3., rgb(t.accent)), egui::StrokeKind::Inside);
+                                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
                             }
                             st.visible.push(id);
                         }

@@ -3755,17 +3755,23 @@ impl Session {
             crate::viewer::Action::Open => {
                 if let Some(scope) = self.draft_scope.clone() { viewer.failed = false; self.media.request_video(scope, viewer.id.clone()); }
             }
-            crate::viewer::Action::Origin => self.go_to_original(),
+            crate::viewer::Action::Origin => self.go_to_original(crate::layout::compact(ctx)),
             crate::viewer::Action::None => {}
         }
     }
 
     /// The viewer (and the media panel under it) closes and the room opens on the message of the item on screen, as a reply's quote does.
-    fn go_to_original(&mut self) {
+    /// An item of the open thread is not in the main timeline: it goes through the thread's root, as the search does. One column: the info page would cover the timeline.
+    fn go_to_original(&mut self, one_column: bool) {
         let Some(id) = self.viewer.as_ref().filter(|v| v.is_event()).map(|v| v.id.clone()) else { return };
         self.close_viewer();
         if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) { self.close_shared(scope); }
-        self.jump_to(id.as_str());
+        if one_column { self.info_open = false; }
+        match self.thread.as_ref().filter(|t| t.root != id && t.history.as_ref().is_some_and(|h| h.row(&id).is_some())) {
+            Some(t) => self.search_jump = Some((t.root.clone(), true)),
+            None => self.jump_to(id.as_str()),
+        }
+        self.jump_term = None;
     }
 
     /// Opens «Media, files and links» of the open room (on its first tab, or on `tab`).
@@ -5683,9 +5689,22 @@ mod leave_tests {
         s.draft_scope = Some(bots());
         s.open_viewer(EventId::new("$a:t.invalid"), false, "a.png".into());
         s.viewer_go(&crate::viewer::Item { id: EventId::new("$b:t.invalid"), video: false, name: "b.png".into() });
-        s.go_to_original();
+        s.info_open = true;
+        s.go_to_original(false);
         assert!(s.viewer.is_none());
         assert_eq!(s.search_jump, Some((EventId::new("$b:t.invalid"), false)));
+        assert!(s.info_open, "two columns: the side panel stays");
+        // One column: the info page would cover the timeline. A failed item still has the icon's action.
+        s.open_viewer(EventId::new("$a:t.invalid"), false, "a.png".into());
+        s.viewer.as_mut().unwrap().failed = true;
+        s.go_to_original(true);
+        assert!(!s.info_open && s.viewer.is_none());
+        // An item of the open thread goes through the thread's root, as the search does.
+        let row = |id: &str| { let mut r = image_row(id); r.thread_root = Some(EventId::new("$root")); r };
+        s.thread = Some(ThreadState::open(EventId::new("$root"), Some(DemoHistory::seeded(bots(), row("$t:t.invalid")))));
+        s.open_viewer(EventId::new("$t:t.invalid"), false, "t.png".into());
+        s.go_to_original(false);
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
     }
 
     #[test]
