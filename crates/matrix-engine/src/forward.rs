@@ -391,6 +391,7 @@ pub(crate) async fn event_json(
     let item = find_item(client, timelines, account, scope, target).await?;
     let original = item.original_json()?;
     let mut value: Value = serde_json::from_str(original.json().get()).ok()?;
+    with_room_id(&mut value, scope.room_id.as_str());
     let undecrypted = matches!(item.content().as_msglike().map(|m| &m.kind), Some(MsgLikeKind::UnableToDecrypt(_)));
     if undecrypted || item.encryption_info().is_some() {
         let room = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok().and_then(|id| client.get_room(&id))?;
@@ -421,7 +422,7 @@ pub(crate) async fn event_json(
             None => (None, None, None),
         };
         let outcome = decryption_outcome(decrypted.is_some(), failure);
-        value = encrypted_source(encrypted_value.as_ref(), decrypted, outcome, [session, device, key]);
+        value = encrypted_source(encrypted_value.as_ref(), decrypted, outcome, [session, device, key], scope.room_id.as_str());
     }
     serde_json::to_string_pretty(&value).ok()
 }
@@ -455,18 +456,31 @@ fn decryption_outcome(decrypted: bool, failure: Option<matrix_sdk::deserialized_
     }
 }
 
+/// `room_id` next to `event_id` when the event lacks it: /sync leaves it out, and without it the event cannot be fetched again from the server.
+#[cfg(any(feature = "sdk", test))]
+fn with_room_id(event: &mut Value, room_id: &str) {
+    if let Some(object) = event.as_object_mut() {
+        object.entry("room_id").or_insert_with(|| json!(room_id));
+    }
+}
+
 /// The JSON of an encrypted event: the `m.room.encrypted` original as the server has it, the decrypted event, the outcome and the public
 /// Megolm identifiers (`[session_id, sender device_id, sender_key]`, from the original's content, else from what the SDK found).
 /// Whitelist: only fields the server itself carries on the event, so no session key or other secret can get in.
 #[cfg(any(feature = "sdk", test))]
-fn encrypted_source(encrypted: Option<&Value>, decrypted: Option<Value>, outcome: Value, found: [Option<String>; 3]) -> Value {
+fn encrypted_source(encrypted: Option<&Value>, decrypted: Option<Value>, outcome: Value, found: [Option<String>; 3], room_id: &str) -> Value {
     const EVENT: [&str; 7] = ["type", "event_id", "room_id", "sender", "origin_server_ts", "content", "unsigned"];
     const CONTENT: [&str; 6] = ["algorithm", "ciphertext", "session_id", "device_id", "sender_key", "m.relates_to"];
     let pick = |from: &Value, keys: &[&str]| Value::Object(keys.iter().filter_map(|k| from.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect());
     let original = encrypted.map(|e| {
         let mut out = pick(e, &EVENT);
         out["content"] = pick(&e["content"], &CONTENT);
+        with_room_id(&mut out, room_id);
         out
+    });
+    let decrypted = decrypted.map(|mut d| {
+        with_room_id(&mut d, room_id);
+        d
     });
     let [session, device, key] = ["session_id", "device_id", "sender_key"].map(|k| encrypted.and_then(|e| e["content"][k].as_str().map(str::to_owned)));
     let [fs, fd, fk] = found;
@@ -662,15 +676,15 @@ mod tests {
         // Reply/edit: the relation survives, nothing else is added; no unsigned: null, not a crash.
         let rel = serde_json::json!({"m.in_reply_to": {"event_id": "$p"}, "rel_type": "m.replace", "event_id": "$o"});
         let e = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "content": content(serde_json::json!({"m.relates_to": rel}))});
-        let out = super::encrypted_source(Some(&e), Some(serde_json::json!({"type": "m.room.message"})), ok.clone(), [None, None, None]);
+        let out = super::encrypted_source(Some(&e), Some(serde_json::json!({"type": "m.room.message"})), ok.clone(), [None, None, None], "!r:hs.org");
         assert_eq!(out["encrypted"]["content"]["m.relates_to"], rel);
         assert!(out["unsigned"].is_null() && out["encrypted"].get("unsigned").is_none());
         // Redacted original: empty content, no session: identifiers null, no panic.
-        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "content": {}, "unsigned": {"redacted_because": {"type": "m.room.redaction"}}})), None, serde_json::json!({"status": "unknown"}), [None, None, None]);
+        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "content": {}, "unsigned": {"redacted_because": {"type": "m.room.redaction"}}})), None, serde_json::json!({"status": "unknown"}), [None, None, None], "!r:hs.org");
         assert!(out["session_id"].is_null() && out["device_id"].is_null() && out["sender_key"].is_null() && out["decrypted"].is_null());
         assert_eq!(out["encrypted"]["content"], serde_json::json!({}));
         // Session id absent from the original: the SDK's value fills in; a non-object content is tolerated.
-        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "content": "oops"})), None, serde_json::json!({"status": "error"}), [Some("S2".into()), None, None]);
+        let out = super::encrypted_source(Some(&serde_json::json!({"type": "m.room.encrypted", "content": "oops"})), None, serde_json::json!({"status": "error"}), [Some("S2".into()), None, None], "!r:hs.org");
         assert_eq!(out["session_id"], "S2");
         // Key material in every place the server event or the content could carry it, by name and by value: none gets out.
         let secrets = ["MEGOLM-SESSION-KEY-VALUE", "ROOM-KEY-VALUE", "PRIVATE-KEY-VALUE", "RECOVERY-SECRET-VALUE", "BACKUP-KEY-VALUE"];
@@ -680,7 +694,7 @@ mod tests {
             loaded[n] = secrets[i % 5].into();
             loaded["content"][n] = secrets[i % 5].into();
         }
-        let out = super::encrypted_source(Some(&loaded), Some(serde_json::json!({"type": "m.room.message", "content": {"body": "hi"}})), ok, [None, None, None]).to_string();
+        let out = super::encrypted_source(Some(&loaded), Some(serde_json::json!({"type": "m.room.message", "content": {"body": "hi"}})), ok, [None, None, None], "!r:hs.org").to_string();
         for bad in secrets.iter().chain(names.iter()) {
             assert!(!out.contains(bad), "{bad} leaked: {out}");
         }
@@ -690,14 +704,45 @@ mod tests {
     fn encrypted_source_keeps_only_the_public_fields() {
         let server = serde_json::json!({"type": "m.room.encrypted", "event_id": "$e", "sender": "@a:x", "origin_server_ts": 1, "unsigned": {"age": 5}, "session_key": "SECRET",
             "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgA", "session_id": "S", "device_id": "D", "sender_key": "K", "room_key": "SECRET"}});
-        let out = super::encrypted_source(Some(&server), Some(serde_json::json!({"type": "m.room.message"})), serde_json::json!({"status": "ok"}), [None, None, None]);
+        let out = super::encrypted_source(Some(&server), Some(serde_json::json!({"type": "m.room.message"})), serde_json::json!({"status": "ok"}), [None, None, None], "!r:hs.org");
         assert!(!out.to_string().contains("SECRET"));
         assert_eq!((out["session_id"].as_str(), out["device_id"].as_str(), out["sender_key"].as_str()), (Some("S"), Some("D"), Some("K")));
         assert_eq!(out["encrypted"]["content"]["ciphertext"], "AwgA");
         assert_eq!(out["unsigned"]["age"], 5);
         // No original (offline): the SDK's own values fill in.
-        let out = super::encrypted_source(None, None, serde_json::json!({"status": "unknown"}), [Some("S".into()), None, None]);
+        let out = super::encrypted_source(None, None, serde_json::json!({"status": "unknown"}), [Some("S".into()), None, None], "!r:hs.org");
         assert_eq!((out["encrypted"].is_null(), out["session_id"].as_str()), (true, Some("S")));
+    }
+
+    #[test]
+    fn room_id_is_added_to_every_event_of_the_source_json_and_never_replaced() {
+        let room = "!r:hs.org";
+        // Plain event: the room sits next to event_id; nothing else changes.
+        let mut plain = json!({"type": "m.room.message", "event_id": "$e", "content": {"body": "hi"}});
+        let mut expected = plain.clone();
+        expected["room_id"] = room.into();
+        super::with_room_id(&mut plain, room);
+        assert_eq!(plain, expected);
+        // Already there: kept as is (even when it differs), no second key.
+        let mut has = json!({"event_id": "$e", "room_id": "!other:hs.org"});
+        super::with_room_id(&mut has, room);
+        assert_eq!(has, json!({"event_id": "$e", "room_id": "!other:hs.org"}));
+        // Not an object: untouched, no panic.
+        let mut odd = json!("x");
+        super::with_room_id(&mut odd, room);
+        assert_eq!(odd, json!("x"));
+        // Encrypted: the original (as /sync gave it, without room_id) and the decrypted event both get it.
+        let enc = json!({"type": "m.room.encrypted", "event_id": "$e", "content": {"session_id": "S"}});
+        let out = super::encrypted_source(Some(&enc), Some(json!({"type": "m.room.message", "event_id": "$e"})), json!({"status": "ok"}), [None, None, None], room);
+        assert_eq!((out["encrypted"]["room_id"].as_str(), out["decrypted"]["room_id"].as_str()), (Some(room), Some(room)));
+        assert_eq!(out["encrypted"]["content"], json!({"session_id": "S"}));
+        // Events that already carry a room_id keep it.
+        let enc = json!({"type": "m.room.encrypted", "room_id": "!srv:hs.org", "content": {}});
+        let out = super::encrypted_source(Some(&enc), Some(json!({"room_id": "!dec:hs.org"})), json!({"status": "ok"}), [None, None, None], room);
+        assert_eq!((out["encrypted"]["room_id"].as_str(), out["decrypted"]["room_id"].as_str()), (Some("!srv:hs.org"), Some("!dec:hs.org")));
+        // No original, no decrypted event (offline, missing keys): they stay null, no invented event.
+        let out = super::encrypted_source(None, None, json!({"status": "unknown"}), [None, None, None], room);
+        assert!(out["encrypted"].is_null() && out["decrypted"].is_null());
     }
 
     fn src<'a>(content: &'a Value, edit: Option<&'a Value>) -> Source<'a> {
