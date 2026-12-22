@@ -569,6 +569,9 @@ fn drawer_span(rail_right: f32, content: egui::Rect, compact: bool) -> (f32, f32
     if compact { (content.left(), content.width()) } else { (rail_right, DRAWER.min(content.right() - rail_right)) }
 }
 
+/// Height of the title bar of a drawer or side panel on a phone (and of every drawer).
+pub const HEAD: f32 = 56.;
+
 /// A drawer beside the rail (`panel`): it slides out from the rail's right edge over the dimmed window, with its title and an X.
 /// `body` gets the rectangle below the title. True when the X or the dimmed part was clicked; Esc is the caller's.
 pub fn drawer(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'static str, title: &str, shown: bool, t: &DesignTokens, body: impl FnOnce(&mut egui::Ui, egui::Rect)) -> bool {
@@ -611,7 +614,7 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
         }
         p.rect_filled(rect, 0., rgb(t.surface));
         crate::layout_boxes::mark(ui, rect, crate::layout_boxes::Kind::Panel);
-        let head = egui::Rect::from_min_size(rect.min, Vec2::new(width, 56.));
+        let head = egui::Rect::from_min_size(rect.min, Vec2::new(width, HEAD));
         let flip = |r| crate::dir::flip(head, r);
         let mut title_x = 20.;
         if let Some(back) = back.as_deref_mut() {

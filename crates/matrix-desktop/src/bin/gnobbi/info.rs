@@ -621,10 +621,15 @@ pub struct ThreadOut {
 
 /// Thread drawer: title bar, the root and its replies as the room's own bubbles (gathered at the bottom), and the room's composer bar.
 /// The bars keep the panel's colour, the messages lie on the chat background. `recording` = seconds of the note being recorded here.
+/// Vertical padding of the thread bar: it is as tall as a drawer's title bar when the buttons are touch-sized (44), 10 on desktop as before.
+fn thread_head_pad(button: f32) -> i8 {
+    ((crate::rail::HEAD - button) / 2.).clamp(0., 10.) as i8
+}
+
 pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, stickers: &mut crate::stickers::Panel, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens) -> ThreadOut {
     let mut out = ThreadOut::default();
     crate::layout_boxes::mark(ui, ui.max_rect(), crate::layout_boxes::Kind::Panel);
-    egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
+    egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, thread_head_pad(crate::metrics::button())))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
         ui.horizontal(|ui| {
             ui.add_space(8.);
             ui.label(RichText::new(i18n::t("Thread")).size(crate::metrics::get().title).color(rgb(t.text)));
@@ -1123,6 +1128,24 @@ mod tests {
         let (out, acts) = click("Open", false);
         assert_eq!(acts.open_file, Some((id, "relazione.pdf".into())));
         assert!(out.save.is_none());
+    }
+
+    #[test]
+    fn thread_bar_is_a_drawer_title_bar_on_a_phone_and_unchanged_on_desktop() {
+        let close_y = || {
+            let mut th = pdf_thread();
+            let bounds = crate::media_cards::probe::bounds(egui::vec2(436., 460.), |ui| {
+                thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut Default::default(), &mut false, &matrix_desktop::LIGHT);
+            });
+            bounds.iter().find(|(_, name, _)| name == "Close thread").map(|(_, _, r)| r.center().y).expect("close button")
+        };
+        let desktop = close_y();
+        crate::mobile::FORCE_TOUCH.set(true);
+        let phone = close_y();
+        crate::mobile::FORCE_TOUCH.set(false);
+        // The close button is centred in the bar, which starts at the top of the panel.
+        assert_eq!(phone * 2., crate::rail::HEAD, "phone bar height");
+        assert_eq!(desktop * 2., 52., "desktop bar height");
     }
 
     #[test]
