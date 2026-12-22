@@ -148,3 +148,11 @@ fn live_items_go_in_by_time_without_duplicates_and_redacted_ones_leave() {
     assert_eq!(names(&items), ["$new", "$c", "$b"]);
     assert!(!apply_live(&mut items, SharedTab::Media, &live), "the same news twice changes nothing");
 }
+
+#[test]
+fn an_item_in_a_thread_carries_its_root() {
+    let thread = msg("$t", json!({"msgtype":"m.image","body":"a","m.relates_to":{"rel_type":"m.thread","event_id":"$root"}}));
+    let reply = msg("$r", json!({"msgtype":"m.image","body":"a","m.relates_to":{"m.in_reply_to":{"event_id":"$x"}}}));
+    assert_eq!(classify(SharedTab::Media, &thread).unwrap().thread_root.as_deref(), Some("$root"));
+    assert_eq!(classify(SharedTab::Media, &reply).unwrap().thread_root, None);
+}

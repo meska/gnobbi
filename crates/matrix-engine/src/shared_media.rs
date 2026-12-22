@@ -70,6 +70,7 @@ pub fn classify(tab: SharedTab, event: &Value) -> Option<SharedItem> {
         size: info["size"].as_u64(),
         duration_ms: info["duration"].as_u64(),
         url,
+        thread_root: (content["m.relates_to"]["rel_type"] == "m.thread").then(|| content["m.relates_to"]["event_id"].as_str().map(str::to_owned)).flatten(),
     })
 }
 

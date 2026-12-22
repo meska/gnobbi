@@ -12,7 +12,7 @@ const ENCRYPTED: &str = "!sealed:t.invalid";
 fn scope(id: &str) -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) } }
 
 fn item(id: &str, kind: SharedKind) -> SharedItem {
-    SharedItem { event_id: id.into(), kind, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 1, name: id.into(), size: None, duration_ms: None, url: None }
+    SharedItem { event_id: id.into(), kind, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 1, name: id.into(), size: None, duration_ms: None, url: None, thread_root: None }
 }
 
 fn state(ids: &[&str], kind: SharedKind, more: MoreHits) -> SharedState {

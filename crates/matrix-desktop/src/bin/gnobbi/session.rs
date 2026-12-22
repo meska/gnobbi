@@ -3764,13 +3764,21 @@ impl Session {
     /// An item of the open thread is not in the main timeline: it goes through the thread's root, as the search does. One column: the info page would cover the timeline.
     fn go_to_original(&mut self, one_column: bool) {
         let Some(id) = self.viewer.as_ref().filter(|v| v.is_event()).map(|v| v.id.clone()) else { return };
+        // Read before the panel closes: only its items know the thread root.
+        let root = self.shared.as_ref().and_then(|s| s.items.iter().find(|i| i.event_id == id.as_str())).and_then(|i| i.thread_root.clone());
         self.close_viewer();
         if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) { self.close_shared(scope); }
         if one_column { self.info_open = false; }
-        match self.thread.as_ref().filter(|t| t.root != id && t.history.as_ref().is_some_and(|h| h.row(&id).is_some())) {
+        let open = |t: &ThreadState| t.root != id && (t.history.as_ref().is_some_and(|h| h.row(&id).is_some()) || root.as_deref() == Some(t.root.as_str()));
+        match self.thread.as_ref().filter(|t| open(t)) {
             // Already open: the thread stays as it is (draft, file, reply), only the info page above it goes.
             Some(_) => self.info_open = false,
-            None => self.jump_to(id.as_str()),
+            None => match root {
+                // Like a search hit in a thread: the room goes to the root and opens the thread.
+                Some(root) => self.search_jump = Some((EventId::new(root), true)),
+                // One column: an open thread would hide the jump, which waits for «back».
+                None => { if one_column { self.thread = None; } self.jump_to(id.as_str()); }
+            },
         }
         self.jump_term = None;
     }
@@ -5655,7 +5663,7 @@ mod leave_tests {
         let ids = ["$a", "$b", "$c", "$d", "$e"];
         for (n, id) in ids.iter().enumerate() {
             let kind = if n == 2 { SharedKind::Video } else { SharedKind::Image };
-            st.items.push(SharedItem { event_id: (*id).into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None });
+            st.items.push(SharedItem { event_id: (*id).into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None });
         }
         s.shared = Some(st);
         let reveal = |s: &Session| s.shared.as_ref().unwrap().reveal.clone();
@@ -5709,6 +5717,43 @@ mod leave_tests {
         s.go_to_original(false);
         assert_eq!(s.thread.as_ref().unwrap().draft, "typed", "the open thread is not opened again");
         assert!(s.search_jump.is_none() && !s.info_open && s.viewer.is_none());
+    }
+
+    #[test]
+    fn the_message_icon_of_a_thread_item_opens_its_thread_and_a_main_item_closes_a_hidden_one() {
+        use matrix_engine::operations::{SharedItem, SharedKind, SharedTab};
+        let mut s = session();
+        s.draft_scope = Some(bots());
+        let item = |id: &str, root: Option<&str>| SharedItem { event_id: id.into(), kind: SharedKind::Image, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: root.map(str::to_owned) };
+        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        st.items = vec![item("$in:t.invalid", Some("$root")), item("$main:t.invalid", None)];
+        s.shared = Some(st);
+        s.open_shared_viewer(EventId::new("$in:t.invalid"), false, "a.png".into());
+        s.go_to_original(false);
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
+        assert!(s.viewer.is_none() && s.shared.is_none());
+        // The thread of the item is already open, its row not loaded yet: it stays, no jump.
+        s.search_jump = None;
+        s.thread = Some(ThreadState::open(EventId::new("$root"), None));
+        s.thread.as_mut().unwrap().draft = "typed".into();
+        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        st.items = vec![item("$in:t.invalid", Some("$root"))];
+        s.shared = Some(st);
+        s.open_shared_viewer(EventId::new("$in:t.invalid"), false, "a.png".into());
+        s.go_to_original(true);
+        assert!(s.search_jump.is_none());
+        assert_eq!(s.thread.as_ref().unwrap().draft, "typed");
+        // A main-timeline item with another thread open: one column closes it, two keep it.
+        for (one_column, thread_stays) in [(false, true), (true, false)] {
+            s.thread = Some(ThreadState::open(EventId::new("$other"), None));
+            let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+            st.items = vec![item("$main:t.invalid", None)];
+            s.shared = Some(st);
+            s.open_shared_viewer(EventId::new("$main:t.invalid"), false, "m.png".into());
+            s.go_to_original(one_column);
+            assert_eq!(s.search_jump, Some((EventId::new("$main:t.invalid"), false)));
+            assert_eq!(s.thread.is_some(), thread_stays);
+        }
     }
 
     #[test]

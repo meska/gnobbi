@@ -148,6 +148,8 @@ pub struct SharedItem {
     pub duration_ms: Option<u64>,
     /// First web address of a link message.
     pub url: Option<String>,
+    /// Root of the thread the message is in; none for a message of the main timeline.
+    pub thread_root: Option<String>,
 }
 
 /// What a tab shows: the items found so far, newest first, and whether older ones can be asked for.

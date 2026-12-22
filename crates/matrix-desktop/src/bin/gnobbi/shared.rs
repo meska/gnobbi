@@ -264,7 +264,7 @@ mod tests {
     use super::*;
 
     fn picture(id: &str, kind: SharedKind) -> SharedItem {
-        SharedItem { event_id: id.into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None }
+        SharedItem { event_id: id.into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None }
     }
 
     fn scope() -> matrix_domain::RoomScope {
