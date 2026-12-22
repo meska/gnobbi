@@ -63,3 +63,67 @@ impl NativeFullscreenState {
         (self, None)
     }
 }
+
+/// What a Play on a video of the viewer asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayAction {
+    /// The viewer's own player draws and plays it (no native player on this platform).
+    InApp,
+    /// Present the native controller over a new player.
+    OpenNative,
+    /// The native player of this video is already there, paused (after a close or Picture in Picture): show it again from where it is.
+    ResumeNative,
+}
+
+/// `native`: the platform has a native player, with its state. The viewer draws the player's picture and controls only without one:
+/// with one, the native controller (or its Picture in Picture window) is the single place the video plays.
+pub fn viewer_draws_player(native: Option<NativeFullscreenState>) -> bool {
+    false
+}
+
+pub fn play_action(native: bool, paused_player: bool) -> PlayAction {
+    PlayAction::InApp
+}
+
+/// Stepping onto a video starts it by itself only where the viewer plays it; with a native player the user taps Play.
+pub fn step_autoplays(native: bool) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use NativeFullscreenState::*;
+
+    #[test]
+    fn viewer_never_draws_the_player_while_native_owns_it() {
+        for state in [Closed, Opening, Playing, PictureInPicture] {
+            assert!(!viewer_draws_player(Some(state)), "{state:?}");
+        }
+        assert!(viewer_draws_player(None));
+    }
+
+    #[test]
+    fn play_opens_the_native_player_directly_on_ios_only() {
+        assert_eq!(play_action(true, false), PlayAction::OpenNative);
+        assert_eq!(play_action(true, true), PlayAction::ResumeNative);
+        assert_eq!(play_action(false, true), PlayAction::InApp);
+        assert_eq!(play_action(false, false), PlayAction::InApp);
+    }
+
+    #[test]
+    fn a_swipe_onto_a_video_waits_for_play_with_a_native_player() {
+        assert!(!step_autoplays(true));
+        assert!(step_autoplays(false));
+    }
+
+    #[test]
+    fn pip_stop_or_dismiss_after_a_restore_leaves_one_consistent_state() {
+        let (s, back) = Playing.apply([Event::PipStarted, Event::RestoreFromPip, Event::PipStopped(0.)], || 12.5);
+        assert_eq!((s, back), (Playing, None));
+        let (s, back) = Playing.apply([Event::PipStarted, Event::PipStopped(0.)], || 12.5);
+        assert_eq!((s, back), (Closed, Some(12.5)));
+        let (s, back) = Playing.apply([Event::Dismissed(0.)], || f64::NAN);
+        assert_eq!((s, back), (Closed, Some(0.)));
+    }
+}
