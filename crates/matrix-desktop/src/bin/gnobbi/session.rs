@@ -3713,6 +3713,7 @@ impl Session {
     /// Close the picture viewer; false when none was open.
     pub fn close_viewer(&mut self) -> bool {
         if self.viewer.is_none() { return false; }
+        if let (true, Some(shared), Some(v)) = (self.viewer_shared, &mut self.shared, &self.viewer) { shared.reveal_viewed(&v.id); }
         self.media.cancel_original();
         self.media.cancel_video_bytes();
         self.avatar_full = None;
@@ -5627,6 +5628,44 @@ mod leave_tests {
         s.viewer = Some(crate::viewer::Viewer::new(viewed.clone(), false, "p.png".into()));
         s.drive_media(&ctx);
         assert_eq!(s.media.event(), Some(&viewed), "its thumbnail is what shows if the original does not open");
+    }
+
+    #[test]
+    fn closing_the_shared_viewer_asks_the_panel_for_the_item_on_screen() {
+        use matrix_engine::operations::{SharedItem, SharedKind, SharedTab};
+        let mut s = session();
+        s.draft_scope = Some(bots());
+        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        let ids = ["$a", "$b", "$c", "$d", "$e"];
+        for (n, id) in ids.iter().enumerate() {
+            let kind = if n == 2 { SharedKind::Video } else { SharedKind::Image };
+            st.items.push(SharedItem { event_id: (*id).into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None });
+        }
+        s.shared = Some(st);
+        let reveal = |s: &Session| s.shared.as_ref().unwrap().reveal.clone();
+        // Opened on the first, forward past the video, back one, closed there: that item, not the one it opened on.
+        s.open_shared_viewer(EventId::new("$a"), false, "a".into());
+        s.step_viewer(3); s.step_viewer(-1);
+        assert!(s.close_viewer());
+        assert_eq!(reveal(&s), Some(EventId::new("$c")));
+        // Edges: last item, then first.
+        for (open, by, want) in [("$a", 4, "$e"), ("$e", 1, "$e"), ("$c", -2, "$a"), ("$a", -1, "$a")] {
+            s.shared.as_mut().unwrap().reveal = None;
+            s.open_shared_viewer(EventId::new(open), false, "x".into());
+            s.step_viewer(by);
+            s.close_viewer();
+            assert_eq!(reveal(&s), Some(EventId::new(want)), "{open} {by}");
+        }
+        // The item left the list while the viewer was open: no request, no panic.
+        s.shared.as_mut().unwrap().reveal = None;
+        s.open_shared_viewer(EventId::new("$b"), false, "b".into());
+        s.shared.as_mut().unwrap().drop_gone(|id| id == "$b");
+        s.close_viewer();
+        assert_eq!(reveal(&s), None);
+        // A viewer opened from the chat leaves the panel alone.
+        s.open_viewer(EventId::new("$d"), false, "d".into());
+        s.close_viewer();
+        assert_eq!(reveal(&s), None);
     }
 
     #[test]

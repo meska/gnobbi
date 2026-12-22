@@ -27,11 +27,14 @@ pub struct State {
     pub visible: Vec<EventId>,
     /// Scroll position of the last automatic ask for older items: a new one needs the list to be scrolled again.
     asked_at: f32,
+    /// The picture the closed viewer stopped on: the grid scrolls to it and lights it for a moment.
+    pub reveal: Option<EventId>,
+    lit: Option<(EventId, f64)>,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: SharedTab) -> Self {
-        Self { scope, tab, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1. }
+        Self { scope, tab, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1., reveal: None, lit: None }
     }
 
     pub fn set(&mut self, state: SharedState) {
@@ -68,6 +71,11 @@ impl State {
         let before = self.items.len();
         self.items.retain(|i| !gone(&i.event_id));
         self.items.len() != before
+    }
+
+    /// The viewer closed on `id`: the grid shows it, if it is still held (a redacted one leaves the position as it is).
+    pub fn reveal_viewed(&mut self, id: &EventId) {
+        self.reveal = self.items.iter().any(|i| i.event_id == id.as_str()).then(|| id.clone());
     }
 
     /// The pictures and videos in the order of the grid: what the viewer steps through.
@@ -150,6 +158,17 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                     ui.horizontal(|ui| {
                         for i in row {
                             let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
+                            if st.reveal.as_ref().is_some_and(|r| r.as_str() == i.event_id) {
+                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                                st.lit = st.reveal.take().map(|r| (r, ui.input(|x| x.time) + 0.8));
+                            }
+                            if let Some((_, until)) = st.lit.as_ref().filter(|(l, _)| l.as_str() == i.event_id) {
+                                let left = until - ui.input(|x| x.time);
+                                if left > 0. {
+                                    ui.painter().rect_stroke(rect, 0., egui::Stroke::new(3., rgb(t.accent)), egui::StrokeKind::Inside);
+                                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+                                }
+                            }
                             if !ui.is_rect_visible(rect) {
                                 continue;
                             }
