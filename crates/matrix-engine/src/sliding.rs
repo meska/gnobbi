@@ -185,6 +185,9 @@ pub async fn run(
     // Before start, so no delivery is missed; the broadcast carries what classic /sync returned.
     let mut updates = client.subscribe_to_all_room_updates();
     let mut session_changes = client.subscribe_to_session_changes();
+    // A late key (to-device, backup) makes the SDK redecrypt cached events: only this update tells the open view to re-read.
+    let mut keys = client.encryption().room_keys_received_stream().await.map(Box::pin);
+    let mut cache_updates = client.event_cache().map(|c| c.subscribe_to_room_generic_updates());
     let service = match SyncService::builder(client.clone())
         // The SDK itself pings /versions while offline and restarts: no restart of ours for it.
         .with_offline_mode()
@@ -256,6 +259,22 @@ pub async fn run(
             Some(alert) = alert_rx.recv() => {
                 if !emit(sender, alert).await {
                     return;
+                }
+            }
+            Ok(update) = async { match cache_updates.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                if let Some(scope) = sync.scope_of(update.room_id.as_str())
+                    && !emit(sender, RoomListEvent::TimelineActivity(scope)).await
+                {
+                    return;
+                }
+            }
+            Some(Ok(received)) = async { match keys.as_mut() { Some(k) => k.next().await, None => std::future::pending().await } } => {
+                for room in received.iter().map(|k| k.room_id.as_str()).collect::<std::collections::BTreeSet<_>>() {
+                    if let Some(scope) = sync.scope_of(room)
+                        && !emit(sender, RoomListEvent::TimelineActivity(scope)).await
+                    {
+                        return;
+                    }
                 }
             }
             update = updates.recv() => {

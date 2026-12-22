@@ -2,7 +2,7 @@
 // make the client ask for the key, and turn into text in the open room without a restart.
 // Scenario (both servers, synthetic accounts): `bob` is the bridge (a plain SDK client that opens a NEW Megolm session);
 // `alice` has an old device (D1, cross-signed) and the app device (D2, the real RoomListWorker) is created AFTER the send.
-//   to-device: D1 holds the key; D2 asks for it; D1 trusts D2 (cross-signing) and may forward the key (late to-device).
+//   to-device: D1 holds the key (its backup is off); D2 (verified by the recovery key) asks for it; D1 trusts D2 and may forward the key (late to-device).
 //   backup:    D1 holds the key later than D2's first read and uploads it to alice's key backup; D2 already has the
 //              backup key (recovery key imported). The key reaches D2 late through the backup.
 // Per scenario four checks, all printed as one `UTD-LATE` line (A..D) and all asserted at the end:
@@ -73,11 +73,12 @@ fn utd_late_key(via_backup: bool) {
             client.encryption().wait_for_e2ee_initialization_tasks().await;
         }
         old.encryption().bootstrap_cross_signing_if_needed(None).await.expect("D1 cross-signing");
-        let recovery_key = if via_backup {
-            Some(old.encryption().recovery().enable().wait_for_backups_to_upload().await.expect("D1 recovery and backup"))
-        } else {
-            None
-        };
+        // D2 must be verified to ask for a key (the SDK asks only if some own device is verified for it): both cases hand it
+        // the recovery key. The to-device case switches the backup off, so the key can only come from D1.
+        let recovery_key = old.encryption().recovery().enable().wait_for_backups_to_upload().await.expect("D1 recovery and backup");
+        if !via_backup {
+            old.encryption().backups().disable().await.expect("D1 switches the backup off");
+        }
         let room = room_request(&config, "bob", reqwest::Method::POST, "createRoom", serde_json::json!({
             "visibility": "private", "preset": "private_chat", "invite": ["@alice:matrix-desktop.test"],
             "initial_state": [{"type": "m.room.encryption", "state_key": "",
@@ -133,12 +134,27 @@ fn utd_late_key(via_backup: bool) {
 
     // D2: the real worker of the app, logged in AFTER the send.
     let login_config = config.clone();
+    let trusting = (!via_backup).then(|| old.clone());
     let (mut worker, mut events) = RoomListWorker::spawn(move || async move {
         let session = login(&login_config, "alice", 92).await;
         let client = session.client.as_ref().unwrap();
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        if let Some(key) = recovery_key {
-            client.encryption().recovery().recover(&key).await.expect("D2 imports the recovery key");
+        client.encryption().recovery().recover(&recovery_key).await.expect("D2 imports the recovery key");
+        // D1 must know and trust D2 before D2 asks: the SDK drops a request from an unknown device and never re-sends it.
+        if let Some(old) = trusting {
+            // One sync without rooms: it publishes D2's device keys, no event is decrypted yet.
+            let mut filter = matrix_sdk::ruma::api::client::filter::FilterDefinition::default();
+            filter.room.rooms = Some(Vec::new());
+            client.sync_once(SyncSettings::default().filter(filter.into())).await.expect("D2 publishes its device keys");
+            let device = tokio::time::timeout(Duration::from_secs(40), async {
+                loop {
+                    let _ = old.encryption().request_user_identity(old.user_id().unwrap()).await;
+                    let devices = old.encryption().get_user_devices(old.user_id().unwrap()).await.unwrap();
+                    if let Some(d) = devices.devices().find(|d| Some(d.device_id()) != old.device_id()) { break d; }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }).await.expect("D1 sees the app device D2");
+            device.verify().await.expect("D1 cross-signs D2");
         }
         Ok(session)
     }).unwrap();
@@ -156,6 +172,8 @@ fn utd_late_key(via_backup: bool) {
         tokio::time::timeout(Duration::from_secs(40), async {
             while !matches!(events.recv().await, Some(RoomListEvent::Status(RoomSyncStatus::Ready))) {}
         }).await.expect("D2 worker ready");
+        // To-device: the key follows D2's first read at once, so the noise of the first sync is dropped before it.
+        while !via_backup && let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await {}
         // Wait until the room is known to D2 and the row exists: the row is the unreadable one.
         let first = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
@@ -169,18 +187,11 @@ fn utd_late_key(via_backup: bool) {
         }
 
         // Late key.
-        while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await {}
+        while via_backup && let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await {}
         if via_backup {
             old_sync = Some(spawn_sync(&old));
         } else {
-            let device = tokio::time::timeout(Duration::from_secs(40), async {
-                loop {
-                    let devices = old.encryption().get_user_devices(old.user_id().unwrap()).await.unwrap();
-                    if let Some(d) = devices.devices().find(|d| Some(d.device_id()) != old.device_id()) { break d; }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-            }).await.expect("D1 sees the app device D2");
-            device.verify().await.expect("D1 cross-signs D2 (late trust)");
+            // The key travels by to-device only: nothing to do here but wait for it (D1 answers the request).
         }
         let activity = tokio::time::timeout(Duration::from_secs(20), async {
             loop {

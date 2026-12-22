@@ -3494,6 +3494,7 @@ pub(crate) async fn serve_history(
         }
         return match open_page(client, timelines, tag.clone()).await {
             Ok((page, _)) => {
+                retry_backup_keys(client, &page);
                 tracing::info!("room_open full_list source=network ms={} rows={}", opened.elapsed().as_millis(), page.events.len());
                 emit(crate::history::HistoryResult {
                     tag,
@@ -3505,8 +3506,35 @@ pub(crate) async fn serve_history(
         };
     }
     let page = fetch_history_to(client, timelines, account, tag.clone(), request.before, request.until).await;
+    if let Ok(page) = &page {
+        retry_backup_keys(client, page);
+    }
     tracing::info!("room_open first_items source=network ms={} rows={} open={}", opened.elapsed().as_millis(), page.as_ref().map_or(0, |p| p.events.len()), request.open);
     emit(crate::history::HistoryResult { tag, page }).await
+}
+
+/// A page with unreadable rows asks the key backup again, a few times over the next minute: the SDK tries once per
+/// failure, so a key uploaded later is never fetched. Imported keys make the SDK redecrypt and signal the view.
+/// shortcut: one series per room per minute, also for rooms that keep unrecoverable rows; upgrade if that load shows.
+fn retry_backup_keys(client: &matrix_sdk::Client, page: &crate::history::HistoryPage) {
+    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+    if !page.events.iter().any(|e| e.utd) {
+        return;
+    }
+    let room = page.tag.scope().room_id.as_str().to_owned();
+    let now = std::time::Instant::now();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.get(&room).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(60)) {
+        return;
+    }
+    last.insert(room.clone(), now);
+    let (client, Ok(room)) = (client.clone(), matrix_sdk::ruma::RoomId::parse(&room)) else { return };
+    tokio::spawn(async move {
+        for wait in [0, 2, 3, 5, 10, 20] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            let _ = client.encryption().backups().download_room_keys_for_room(&room).await;
+        }
+    });
 }
 
 /// Name shown on a bubble. Single place for the policy: a unique display name stands alone; an
