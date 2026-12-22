@@ -768,6 +768,8 @@ impl App {
     }
 }
 
+thread_local! { static UI_BEGAN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+
 /// The short notice over the chat. Above everything (the phone viewer covers the chat) and inside the safe area, never at the screen edge.
 fn notice_toast(ctx: &egui::Context, notice: &str) {
     let screen = ctx.content_rect();
@@ -969,6 +971,7 @@ impl eframe::App for App {
         if matrix_desktop::hooks::menu_trace_on() {
             thread_local! { static LAST_FRAME: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
             let now = std::time::Instant::now();
+            UI_BEGAN.with(|b| b.set(Some(now)));
             if let Some(gap) = LAST_FRAME.with(|l| l.replace(Some(now))).map(|t| now - t) && gap > Duration::from_millis(1000) { matrix_desktop::menu_trace!("frame gap {:.3}s since the previous frame", gap.as_secs_f64()); }
         }
         let ctx = ui.ctx().clone();
@@ -1297,6 +1300,7 @@ impl eframe::App for App {
             if done || modal.should_close() { self.failed_web = None; }
         }
         secret_clip::forward_copies(&ctx);
+        if matrix_desktop::hooks::menu_trace_on() && let Some(t) = UI_BEGAN.with(|b| b.get()) && t.elapsed() > Duration::from_millis(500) { matrix_desktop::menu_trace!("ui() itself took {:.3}s", t.elapsed().as_secs_f64()); }
         if let Some(f) = &mut self.frame_times { f.end(); f.show(&ctx, &self.tokens); }
     }
 }
@@ -2610,6 +2614,7 @@ impl App {
                 if acts.press.is_some() && menu.is_none() { matrix_desktop::menu_trace!("long press lost: no popup requested (lift active={}) at {:?} list view {:?} ", s.lift.is_some(), acts.press, acts.view); }
                 if let Some((id, pos)) = menu {
                     s.open_menu(id.clone(), pos);
+                    ui.ctx().request_repaint(); // the Inspect goes out in the next frame's pump: an idle app draws none by itself
                     // A long press: lift the bubble; whatever the finger was dragging lets go.
                     if let (Some(rect), Some(view), true) = (acts.held, acts.view, s.ops.selection() == Some(&id)) {
                         s.lift = Some(touch_menu::Lift::new(id, rect, view, acts.by_click));

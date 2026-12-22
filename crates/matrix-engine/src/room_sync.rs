@@ -768,28 +768,14 @@ impl RoomListWorker {
                                     {
                                         continue;
                                     }
-                                    let details = until_stopped(
-                                        &operation_stop,
-                                        crate::operations::details(
-                                            &operation_client,
-                                            &operation_timelines,
-                                            account,
-                                            tag.scope(),
-                                            &target,
-                                        ),
-                                    )
-                                    .await;
-                                    let Some(details) = details else {
-                                        continue;
-                                    };
-                                    if tag.is_cancelled() {
-                                        continue;
-                                    }
-                                    OperationResult::Inspected {
-                                        tag,
-                                        target,
-                                        details,
-                                    }
+                                    // Aside: the menu block waits for it, so a slow command ahead (read marker on a big room) must not hold it.
+                                    let (client, timelines, stop) = (operation_client.clone(), operation_timelines.clone(), operation_stop.clone());
+                                    joins.spawn(async move {
+                                        // Cancelled or stopped: the answer is dropped by the view tag check / the closed route.
+                                        let details = until_stopped(&stop, crate::operations::details(&client, &timelines, account, tag.scope(), &target)).await.unwrap_or(Err(crate::operations::OperationError::Unavailable));
+                                        OperationResult::Inspected { tag, target, details }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::Members { scope } => {
                                     let members = crate::operations::members(
