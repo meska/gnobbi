@@ -231,7 +231,10 @@ pub struct PollVotesScreen {
 /// The list of a «Media, files and links» tab the session holds. `live`: read by the engine and followed by the sync since, so a
 /// reopening needs no pass from the newest page; the sync's gap (limited timeline) drops the entry.
 #[derive(Default)]
-struct SharedHeld { state: SharedState, live: bool }
+struct SharedHeld { state: SharedState, live: bool, used: u64 }
+
+/// Lists held at most (every tab of every room counts); the least recently used goes first.
+const SHARED_CACHE_CAP: usize = 256;
 
 pub struct Session {
     pub form: SignInForm,
@@ -323,6 +326,7 @@ pub struct Session {
     pub shared: Option<crate::shared::State>,
     /// Last list the engine gave for each (room, tab), shown at once on reopening; the engine's refresh replaces it. Memory only, dies with the session.
     shared_cache: std::collections::HashMap<(matrix_domain::RoomScope, SharedTab), SharedHeld>,
+    shared_tick: u64,
     /// The open viewer steps through the shared media list, not through the chat.
     viewer_shared: bool,
     /// The voice note being played; dropping the output stops the sound.
@@ -683,6 +687,7 @@ impl Session {
             info_open: false,
             shared: None,
             shared_cache: Default::default(),
+            shared_tick: 0,
             viewer_shared: false,
             audio: None,
             audio_seek: None,
@@ -2807,16 +2812,19 @@ impl Session {
         }
         if let OperationResult::SharedMedia { scope, tab, state } = result {
             if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab == tab) {
-                let ok = matches!(state.more, MoreHits::Available | MoreHits::None) && !(state.items.is_empty() && state.more != MoreHits::None);
+                let ok = matches!(state.more, MoreHits::Available | MoreHits::None);
                 let next = state.next.clone();
                 shared.refresh(state);
                 shared.drop_gone(|id| self.media.gone(id));
                 // A failed refresh is not kept: the next opening starts from the list, not from «Retry».
+                self.shared_tick += 1;
                 let held = self.shared_cache.entry((scope, tab)).or_default();
+                held.used = self.shared_tick;
                 // Only a read that found something (or reached the room's start) says where the older history goes on.
                 if ok { (held.state.next, held.live) = (next, true); }
                 held.state.more = match shared.more { MoreHits::Failed => MoreHits::Available, MoreHits::Loading if !ok => held.state.more, m => m };
                 held.state.items.clone_from(&shared.items);
+                if self.shared_cache.len() > SHARED_CACHE_CAP && let Some(old) = self.shared_cache.iter().min_by_key(|(_, h)| h.used).map(|(k, _)| k.clone()) { self.shared_cache.remove(&old); }
                 changed = true;
             }
             return changed;
@@ -3840,7 +3848,8 @@ impl Session {
         self.forget_redacted();
         let mut shared = crate::shared::State::new(scope.clone(), tab);
         // A live list is not read again: the engine goes on from its token. Any other (missing, failed, after a gap) is read from the newest page.
-        let held = self.shared_cache.get(&(scope.clone(), tab));
+        self.shared_tick += 1;
+        let held = self.shared_cache.get_mut(&(scope.clone(), tab)).map(|h| { h.used = self.shared_tick; &*h });
         let resume = held.filter(|h| h.live && (h.state.next.is_some() || h.state.more == MoreHits::None)).map(|h| h.state.clone());
         if let Some(cached) = held {
             shared.set(cached.state.clone());

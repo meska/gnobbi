@@ -62,6 +62,20 @@ fn the_second_opening_shows_the_list_with_no_spinner_and_asks_for_no_fresh_read(
     assert_eq!(fresh_reads(&s), 0, "the list was read again from the newest page");
 }
 
+#[test]
+fn an_empty_pass_with_more_history_is_held_and_reopens_without_a_fresh_read() {
+    let (mut s, sc) = (session(), scope_of(1, "!enc:t.invalid"));
+    s.draft_scope = Some(sc.clone());
+    s.open_shared(SharedTab::Media);
+    let mut state = st(&[], MoreHits::Available);
+    state.next = Some("t1".into());
+    feed(&mut s, &sc, state);
+    s.close_shared(sc.clone());
+    reopen(&mut s, &sc);
+    assert_ne!(more(&s), MoreHits::Loading, "the tab is a spinner again");
+    assert_eq!(fresh_reads(&s), 0, "an empty pass was read again from the newest page");
+}
+
 // ---- 2. a new item arrives: nothing visible is lost ----
 
 #[test]
