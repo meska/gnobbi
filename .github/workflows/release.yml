@@ -147,6 +147,14 @@ jobs:
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
+      # ggml (whisper.cpp) refuses MSVC cl on ARM64: clang-cl via Ninja, in the ARM64 MSVC environment; /EHsc because cmake-rs drops it.
+      - name: clang-cl for ggml (ARM64)
+        if: matrix.arch == 'aarch64'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" arm64 && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV } }
+          "CMAKE_GENERATOR=Ninja", "CMAKE_C_COMPILER=clang-cl", "CMAKE_CXX_COMPILER=clang-cl", "CMAKE_CXX_FLAGS=/EHsc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Build
         run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper # native on each runner: target\release is the same path on x64 and ARM64
       - name: Check exe architecture
