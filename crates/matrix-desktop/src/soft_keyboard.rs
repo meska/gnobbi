@@ -43,6 +43,26 @@ pub fn take() -> Vec<Input> {
     std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// The newest file the keyboard committed (GIF/WebP/PNG): one slot, so a stale one is never attached later after a newer one.
+static CONTENT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+/// A file the keyboard committed (`InputConnection.commitContent`). False (nothing queued) for an unsupported mime,
+/// no bytes or more than 25 MiB; the composer then treats the bytes like a pasted image (a GIF stays as it is).
+pub fn content(mime: &str, bytes: Vec<u8>) -> bool {
+    if !matches!(mime, "image/gif" | "image/webp" | "image/png") || bytes.is_empty() || bytes.len() > crate::composer_image::MAX_IMAGE_BYTES {
+        return false;
+    }
+    *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes);
+    if let Some(w) = WAKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w();
+    }
+    true
+}
+
+pub fn take_content() -> Option<Vec<u8>> {
+    CONTENT.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 pub fn text(s: &str) {
     if !s.is_empty() {
         push(Input::Text(s.to_owned()));
@@ -101,6 +121,21 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnContent<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, mime: JString<'l>, bytes: jni::objects::JByteArray<'l>) -> jni::sys::jboolean {
+        env.with_env(|env| -> jni::errors::Result<bool> {
+            if mime.is_null() || bytes.is_null() {
+                return Ok(false);
+            }
+            // Cheap length check first: the Java side already caps at 25 MiB, but a bigger array is never copied.
+            if env.get_array_length(&bytes)? as usize > crate::composer_image::MAX_IMAGE_BYTES {
+                return Ok(false);
+            }
+            Ok(super::content(&mime.try_to_string(env)?, env.convert_byte_array(&bytes)?))
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnKey<'l>(_: EnvUnowned<'l>, _: JClass<'l>, code: i32) {
         super::key(code);
     }
@@ -133,5 +168,22 @@ mod tests {
         autofill(Some("@a:b.c".into()), None);
         autofill(None, Some("pässwörd".into()));
         assert_eq!(take(), vec![Input::Autofill(Some("@a:b.c".into()), None), Input::Autofill(None, Some("pässwörd".into()))]);
+    }
+
+    #[test]
+    fn keyboard_content_is_checked_and_kept_as_bytes() {
+        take_content();
+        let max = crate::composer_image::MAX_IMAGE_BYTES;
+        assert!(!content("image/gif", vec![]));
+        assert!(!content("image/jpeg", vec![1]));
+        assert!(!content("", vec![1]));
+        assert!(!content("image/png", vec![0; max + 1]));
+        assert_eq!(take_content(), None);
+        assert!(content("image/png", vec![0; max]));
+        assert_eq!(take_content().map(|b| b.len()), Some(max));
+        assert!(content("image/webp", vec![1]));
+        assert!(content("image/gif", b"GIF89a".to_vec()));
+        assert_eq!(take_content(), Some(b"GIF89a".to_vec()));
+        assert_eq!(take_content(), None);
     }
 }

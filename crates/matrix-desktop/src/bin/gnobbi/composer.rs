@@ -82,6 +82,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     }
     let has_attachment = attachment.is_some();
     let error_id = nid("composer-image-error");
+    feed_keyboard_content(ui, nid("composer-text"));
     if let Some(gif) = take_gif_input(ui, nid("composer-text"), mode != Mode::Edit && recording.is_none()) {
         *pasted = Some(Pasted::Gif(gif));
     }
@@ -685,6 +686,16 @@ pub enum Pasted {
     Gif(Vec<u8>),
 }
 
+/// An image the Android keyboard committed goes in as an iOS keyboard insertion would: `take_gif_input` keeps a GIF's bytes,
+/// `take_image_input` decodes the rest. Only the focused composer takes it; otherwise it waits in the queue.
+fn feed_keyboard_content(ui: &egui::Ui, id: egui::Id) {
+    type Batch = (Option<egui::Id>, Vec<Result<(Vec<u8>, Option<String>), String>>);
+    if !ui.memory(|m| m.has_focus(id)) { return; }
+    if let Some(bytes) = matrix_desktop::soft_keyboard::take_content() {
+        ui.data_mut(|d| d.insert_temp::<Batch>(egui::Id::new("winit_image_insertions"), (Some(id), vec![Ok((bytes, None))])));
+    }
+}
+
 /// A GIF pasted into the focused composer: iOS hands over the pasteboard's own bytes; elsewhere a copied `.gif` file
 /// is read from the clipboard's file list (arboard has no raw GIF data, and a decoded paste would lose the animation).
 /// `free`: nothing else is attached and the composer is not in edit mode; otherwise the usual error is left to `take_image_input`.
@@ -841,6 +852,30 @@ mod image_tests {
         assert_eq!(run(gif, false), (None, true)); // occupied: take_image_input reports it
         let png = matrix_desktop::composer_image::prepare(&image(), 1 << 20).unwrap();
         assert_eq!(run(png, true), (None, true));
+    }
+
+    #[test]
+    fn a_keyboard_gif_reaches_the_composer_as_pasted_gif_and_a_png_as_a_picture() {
+        let gif = b"GIF89a\x01\x00\x01\x00 more".to_vec();
+        let png = matrix_desktop::composer_image::prepare(&image(), 1 << 20).unwrap();
+        let id = egui::Id::new("composer-text");
+        let run = |mime: &str, bytes: Vec<u8>, focus: bool| {
+            matrix_desktop::soft_keyboard::take_content();
+            assert!(matrix_desktop::soft_keyboard::content(mime, bytes));
+            let ctx = crate::icons::test_context();
+            let (mut gif_out, mut pic) = (None, None);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if focus { ui.memory_mut(|m| m.request_focus(id)); }
+                feed_keyboard_content(ui, id);
+                gif_out = take_gif_input(ui, id, true);
+                pic = take_image_input(ui, id, Mode::Send, false, &mut String::new());
+            });
+            output.textures_delta.clear();
+            (gif_out, pic.map(|r| r.is_ok()), matrix_desktop::soft_keyboard::take_content().is_some())
+        };
+        assert_eq!(run("image/gif", gif.clone(), true), (Some(gif.clone()), None, false));
+        assert_eq!(run("image/png", png, true), (None, Some(true), false));
+        assert_eq!(run("image/gif", gif, false), (None, None, true)); // unfocused: stays queued
     }
 
     fn image() -> egui::ColorImage { egui::ColorImage::filled([2, 1], egui::Color32::RED) }
