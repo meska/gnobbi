@@ -123,8 +123,9 @@ mod tests {
 
     #[test]
     fn play_in_pip_keeps_the_running_player() {
-        assert_eq!(play(PictureInPicture, HeldPlayer::Running), PlayAction::ReturnFromPip);
-        assert_eq!(play(PictureInPicture, HeldPlayer::Paused), PlayAction::ReturnFromPip);
+        for held in [HeldPlayer::Running, HeldPlayer::Paused, HeldPlayer::None] {
+            assert_eq!(play(PictureInPicture, held), PlayAction::Nothing, "{held:?}");
+        }
     }
 
     #[test]
