@@ -3549,7 +3549,7 @@ impl Session {
     }
 
     /// iOS: Play of a video in the viewer, by what the native player is doing. `false` = not a Play (Share, failed, unsupported): the caller fetches the file.
-    /// The player of this video is never destroyed while it is in Picture in Picture or its controller is up; after a close it shows again where it stopped.
+    /// In Picture in Picture or with the controller up, Play does nothing (the PiP window's restore button brings the controller back); after a close it shows again where it stopped.
     #[cfg(target_os = "ios")]
     fn viewer_play_native(&mut self, id: &EventId, share: bool, failed: bool) -> bool {
         use matrix_engine::native_fullscreen::{play_action, HeldPlayer, PlayAction};
@@ -3564,10 +3564,10 @@ impl Session {
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
         match action {
             PlayAction::OpenNative => self.viewer_video_start(id),
-            PlayAction::ResumeNative | PlayAction::ReturnFromPip => {
+            PlayAction::ResumeNative => {
                 crate::viewer::set_playback_session();
                 self.native_play(id);
-                if action == PlayAction::ResumeNative && self.native.is_some() { self.video.toggle_play(); }
+                if self.native.is_some() { self.video.toggle_play(); }
             }
             PlayAction::Nothing | PlayAction::Fetch => {}
         }

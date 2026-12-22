@@ -69,14 +69,12 @@ impl NativeFullscreenState {
 pub enum PlayAction {
     /// Not a Play (Share, a failed read, no player support): the file is fetched as before.
     Fetch,
-    /// The controller is there already (Opening or Playing): nothing to do, the player is not touched.
+    /// The controller is there already (Opening or Playing) or lives in its PiP window: nothing to do, the player is not touched.
     Nothing,
     /// Present the native controller over a new player.
     OpenNative,
     /// The player of this video waits paused (after a close): the controller shows it again from where it is, and it plays.
     ResumeNative,
-    /// The player of this video runs in Picture in Picture: the controller comes back on it, at its position, without a toggle.
-    ReturnFromPip,
 }
 
 /// The player the video layer holds for the video on screen.
@@ -92,8 +90,8 @@ pub fn play_action(native: NativeFullscreenState, held: HeldPlayer, share: bool,
     if share || failed || !supported { return PlayAction::Fetch; }
     match (native, held) {
         (Opening | Playing, _) => PlayAction::Nothing,
-        (PictureInPicture, HeldPlayer::None) => PlayAction::OpenNative,
-        (PictureInPicture, _) => PlayAction::ReturnFromPip,
+        // The PiP window lives on its own: a second controller over the same player would show the video twice.
+        (PictureInPicture, _) => PlayAction::Nothing,
         (Closed, HeldPlayer::Paused) => PlayAction::ResumeNative,
         (Closed, _) => PlayAction::OpenNative,
     }
