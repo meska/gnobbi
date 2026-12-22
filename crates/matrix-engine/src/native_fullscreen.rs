@@ -78,16 +78,20 @@ pub enum PlayAction {
 /// `native`: the platform has a native player, with its state. The viewer draws the player's picture and controls only without one:
 /// with one, the native controller (or its Picture in Picture window) is the single place the video plays.
 pub fn viewer_draws_player(native: Option<NativeFullscreenState>) -> bool {
-    false
+    native.is_none()
 }
 
 pub fn play_action(native: bool, paused_player: bool) -> PlayAction {
-    PlayAction::InApp
+    match (native, paused_player) {
+        (false, _) => PlayAction::InApp,
+        (true, false) => PlayAction::OpenNative,
+        (true, true) => PlayAction::ResumeNative,
+    }
 }
 
 /// Stepping onto a video starts it by itself only where the viewer plays it; with a native player the user taps Play.
 pub fn step_autoplays(native: bool) -> bool {
-    false
+    !native
 }
 
 #[cfg(test)]
