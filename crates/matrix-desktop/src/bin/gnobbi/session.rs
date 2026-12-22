@@ -3768,7 +3768,8 @@ impl Session {
         if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) { self.close_shared(scope); }
         if one_column { self.info_open = false; }
         match self.thread.as_ref().filter(|t| t.root != id && t.history.as_ref().is_some_and(|h| h.row(&id).is_some())) {
-            Some(t) => self.search_jump = Some((t.root.clone(), true)),
+            // Already open: the thread stays as it is (draft, file, reply), only the info page above it goes.
+            Some(_) => self.info_open = false,
             None => self.jump_to(id.as_str()),
         }
         self.jump_term = None;
@@ -5699,12 +5700,15 @@ mod leave_tests {
         s.viewer.as_mut().unwrap().failed = true;
         s.go_to_original(true);
         assert!(!s.info_open && s.viewer.is_none());
-        // An item of the open thread goes through the thread's root, as the search does.
+        // An item of the open thread leaves the thread as it is.
         let row = |id: &str| { let mut r = image_row(id); r.thread_root = Some(EventId::new("$root")); r };
         s.thread = Some(ThreadState::open(EventId::new("$root"), Some(DemoHistory::seeded(bots(), row("$t:t.invalid")))));
+        s.thread.as_mut().unwrap().draft = "typed".into();
+        (s.info_open, s.search_jump) = (true, None);
         s.open_viewer(EventId::new("$t:t.invalid"), false, "t.png".into());
         s.go_to_original(false);
-        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
+        assert_eq!(s.thread.as_ref().unwrap().draft, "typed", "the open thread is not opened again");
+        assert!(s.search_jump.is_none() && !s.info_open && s.viewer.is_none());
     }
 
     #[test]
