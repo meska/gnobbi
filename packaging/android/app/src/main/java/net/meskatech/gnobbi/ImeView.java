@@ -20,6 +20,7 @@ import androidx.core.view.inputmethod.InputConnectionCompat;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * NativeActivity offers the IME no InputConnection, so Gboard sends raw key events and anything outside the key map
@@ -58,6 +59,7 @@ final class ImeView extends View {
     private final Sink sink;
     private final Rect[] bounds = {null, new Rect(), new Rect()}; // window coordinates, by virtual id
     private int entered;
+    private final AtomicBoolean reading = new AtomicBoolean(); // one file in memory at a time
 
     ImeView(Context c, Sink sink) {
         super(c);
@@ -179,25 +181,31 @@ final class ImeView extends View {
         return InputConnectionCompat.createWrapper(base, out, (info, flags, opts) -> commit(info, flags));
     }
 
-    /** Takes the picked file on a worker thread (a 25 MiB read must not block the UI); true = accepted for reading. */
+    /** Takes the picked file, one at a time, on a worker thread (a 25 MiB read must not block the UI); true = accepted for reading. */
     private boolean commit(InputContentInfoCompat info, int flags) {
         String mime = info.getDescription().getMimeTypeCount() > 0 ? info.getDescription().getMimeType(0) : null;
         if (!java.util.Arrays.asList(CONTENT_MIMES).contains(mime)) return false;
+        Uri uri = info.getContentUri();
+        // Never read our own providers (received files, caches) on a keyboard's say-so.
+        if (!"content".equals(uri.getScheme()) || ShareIntake.ours(getContext(), uri)) return false;
+        if (!reading.compareAndSet(false, true)) return false;
         if ((flags & InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
             try {
                 info.requestPermission();
             } catch (RuntimeException e) {
+                reading.set(false);
                 return false;
             }
         }
         new Thread(() -> {
-            try (InputStream in = getContext().getContentResolver().openInputStream(info.getContentUri())) {
+            try (InputStream in = getContext().getContentResolver().openInputStream(uri)) {
                 byte[] bytes = in == null ? null : read(in, MAX_CONTENT);
                 if (bytes != null) sink.content(mime, bytes);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 Log.w("Gnobbi", "keyboard content not read: " + e.getClass().getSimpleName()); // never the uri
             } finally {
                 info.releasePermission();
+                reading.set(false);
             }
         }, "ime-content").start();
         return true;

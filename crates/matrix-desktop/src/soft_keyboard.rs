@@ -44,7 +44,10 @@ pub fn take() -> Vec<Input> {
 }
 
 /// The newest file the keyboard committed (GIF/WebP/PNG): one slot, so a stale one is never attached later after a newer one.
-static CONTENT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+static CONTENT: Mutex<Option<(std::time::Instant, Vec<u8>)>> = Mutex::new(None);
+
+/// How long a committed file waits for a focused composer; later it is dropped, so it never lands in another room.
+const CONTENT_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A file the keyboard committed (`InputConnection.commitContent`). False (nothing queued) for an unsupported mime,
 /// no bytes or more than 25 MiB; the composer then treats the bytes like a pasted image (a GIF stays as it is).
@@ -52,7 +55,7 @@ pub fn content(mime: &str, bytes: Vec<u8>) -> bool {
     if !matches!(mime, "image/gif" | "image/webp" | "image/png") || bytes.is_empty() || bytes.len() > crate::composer_image::MAX_IMAGE_BYTES {
         return false;
     }
-    *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes);
+    *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), bytes));
     if let Some(w) = WAKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         w();
     }
@@ -60,7 +63,12 @@ pub fn content(mime: &str, bytes: Vec<u8>) -> bool {
 }
 
 pub fn take_content() -> Option<Vec<u8>> {
-    CONTENT.lock().unwrap_or_else(|e| e.into_inner()).take()
+    take_content_at(std::time::Instant::now())
+}
+
+fn take_content_at(now: std::time::Instant) -> Option<Vec<u8>> {
+    let (at, bytes) = CONTENT.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    (now.saturating_duration_since(at) <= CONTENT_TTL).then_some(bytes)
 }
 
 pub fn text(s: &str) {
@@ -185,5 +193,13 @@ mod tests {
         assert!(content("image/gif", b"GIF89a".to_vec()));
         assert_eq!(take_content(), Some(b"GIF89a".to_vec()));
         assert_eq!(take_content(), None);
+    }
+
+    #[test]
+    fn keyboard_content_expires() {
+        take_content();
+        assert!(content("image/gif", b"GIF89a".to_vec()));
+        assert_eq!(take_content_at(std::time::Instant::now() + CONTENT_TTL + std::time::Duration::from_secs(1)), None);
+        assert_eq!(take_content(), None); // the stale one is gone, not kept
     }
 }

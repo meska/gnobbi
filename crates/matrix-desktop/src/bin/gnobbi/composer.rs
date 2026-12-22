@@ -82,7 +82,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     }
     let has_attachment = attachment.is_some();
     let error_id = nid("composer-image-error");
-    feed_keyboard_content(ui, nid("composer-text"));
+    feed_keyboard_content(ui, nid("composer-text"), matrix_desktop::soft_keyboard::take_content);
     if let Some(gif) = take_gif_input(ui, nid("composer-text"), mode != Mode::Edit && recording.is_none()) {
         *pasted = Some(Pasted::Gif(gif));
     }
@@ -688,10 +688,11 @@ pub enum Pasted {
 
 /// An image the Android keyboard committed goes in as an iOS keyboard insertion would: `take_gif_input` keeps a GIF's bytes,
 /// `take_image_input` decodes the rest. Only the focused composer takes it; otherwise it waits in the queue.
-fn feed_keyboard_content(ui: &egui::Ui, id: egui::Id) {
+/// `take` is only called with the focus, so unfocused content stays where it is.
+fn feed_keyboard_content(ui: &egui::Ui, id: egui::Id, take: impl FnOnce() -> Option<Vec<u8>>) {
     type Batch = (Option<egui::Id>, Vec<Result<(Vec<u8>, Option<String>), String>>);
     if !ui.memory(|m| m.has_focus(id)) { return; }
-    if let Some(bytes) = matrix_desktop::soft_keyboard::take_content() {
+    if let Some(bytes) = take() {
         ui.data_mut(|d| d.insert_temp::<Batch>(egui::Id::new("winit_image_insertions"), (Some(id), vec![Ok((bytes, None))])));
     }
 }
@@ -860,18 +861,18 @@ mod image_tests {
         let png = matrix_desktop::composer_image::prepare(&image(), 1 << 20).unwrap();
         let id = egui::Id::new("composer-text");
         let run = |mime: &str, bytes: Vec<u8>, focus: bool| {
-            matrix_desktop::soft_keyboard::take_content();
-            assert!(matrix_desktop::soft_keyboard::content(mime, bytes));
+            assert!(["image/gif", "image/png"].contains(&mime));
+            let (mut queued, mut taken) = (Some(bytes), false); // not the process-wide slot: other tests share it
             let ctx = crate::icons::test_context();
             let (mut gif_out, mut pic) = (None, None);
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 if focus { ui.memory_mut(|m| m.request_focus(id)); }
-                feed_keyboard_content(ui, id);
+                feed_keyboard_content(ui, id, || { taken = true; queued.take() });
                 gif_out = take_gif_input(ui, id, true);
                 pic = take_image_input(ui, id, Mode::Send, false, &mut String::new());
             });
             output.textures_delta.clear();
-            (gif_out, pic.map(|r| r.is_ok()), matrix_desktop::soft_keyboard::take_content().is_some())
+            (gif_out, pic.map(|r| r.is_ok()), !taken)
         };
         assert_eq!(run("image/gif", gif.clone(), true), (Some(gif.clone()), None, false));
         assert_eq!(run("image/png", png, true), (None, Some(true), false));

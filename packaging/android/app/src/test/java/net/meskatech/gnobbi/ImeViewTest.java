@@ -99,4 +99,30 @@ public class ImeViewTest {
         assertEquals(10, ImeView.read(new java.io.ByteArrayInputStream(new byte[10]), 10).length);
         assertNull(ImeView.read(new java.io.ByteArrayInputStream(new byte[11]), 10)); // stops at the limit, not after loading it all
     }
+
+    @Test public void commitDeliversOnlyForeignContentUrisOfAllowedMimes() throws Exception {
+        android.content.Context ctx = ApplicationProvider.getApplicationContext();
+        List<String> delivered = java.util.Collections.synchronizedList(new ArrayList<>());
+        EditorInfo ei = new EditorInfo();
+        InputConnection ic = new ImeView(ctx, new ImeView.Sink() {
+            public void text(String s) {}
+            public void key(int code) {}
+            public void autofill(String u, String p) {}
+            public boolean content(String mime, byte[] b) { delivered.add(mime + ":" + new String(b)); return true; }
+        }).onCreateInputConnection(ei);
+        String[][] cases = {
+            {"content://net.meskatech.gnobbi.files/received/x", "image/png", "false"},
+            {"content://0@net.meskatech.gnobbi.files/received/y", "image/png", "false"},
+            {"content://com.example.keyboard/j", "image/jpeg", "false"},
+            {"content://com.example.keyboard/z", "image/png", "true"},
+        };
+        for (String[] c : cases) {
+            org.robolectric.Shadows.shadowOf(ctx.getContentResolver()).registerInputStream(android.net.Uri.parse(c[0]), new java.io.ByteArrayInputStream(("B" + c[0]).getBytes()));
+            boolean ok = androidx.core.view.inputmethod.InputConnectionCompat.commitContent(ic, ei,
+                    new androidx.core.view.inputmethod.InputContentInfoCompat(android.net.Uri.parse(c[0]), new android.content.ClipDescription("p", new String[] {c[1]}), null), 0, null);
+            assertEquals(c[0], Boolean.parseBoolean(c[2]), ok);
+            if (ok) for (int i = 0; i < 100 && delivered.isEmpty(); i++) Thread.sleep(50); // the read is off-thread
+        }
+        assertEquals(List.of("image/png:Bcontent://com.example.keyboard/z"), delivered);
+    }
 }

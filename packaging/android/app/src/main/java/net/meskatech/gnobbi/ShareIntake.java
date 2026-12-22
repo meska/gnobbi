@@ -91,7 +91,7 @@ final class ShareIntake {
     }
 
     /** No authority, or an authority of a provider of this package. */
-    private static boolean ours(Context ctx, Uri u) {
+    static boolean ours(Context ctx, Uri u) {
         String authority = u.getAuthority();
         if (authority == null || authority.isEmpty() || authority.contains("@")) return true;
         ProviderInfo p = ctx.getPackageManager().resolveContentProvider(authority, 0);
