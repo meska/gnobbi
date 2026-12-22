@@ -12,6 +12,7 @@ const LANDSCAPE_HOME: f32 = 21.;
 /// Frames left in which the window is re-read after the native player closed (iOS sends no event for what the close changes).
 static NATIVE_CLOSED: AtomicU32 = AtomicU32::new(0);
 /// The native player is closed (plain dismiss or Picture in Picture): the next frames take size and insets from the window.
+#[cfg(target_os = "ios")]
 pub fn native_closed() { NATIVE_CLOSED.store(10, Ordering::Relaxed); }
 
 static KEYBOARD: AtomicU32 = AtomicU32::new(0);
