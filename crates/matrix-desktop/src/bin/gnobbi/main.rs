@@ -3702,13 +3702,24 @@ fn diagnostics(ctx: &egui::Context, dirs: &Option<matrix_desktop::AppDirs>, root
 /// The SDK's message index logs every indexed event (the text) at debug level: never, whatever `RUST_LOG` says.
 const NO_INDEX_LOG: &str = "matrix_sdk_search=off";
 
-/// Desktop: room-open timings (no room content) go to `room-open.log` in the data dir, emptied at each start; `RUST_LOG` overrides the filter.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn room_open_log(dir: &std::path::Path) {
-    let Ok(file) = std::fs::File::create(dir.join("room-open.log")) else { return };
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("matrix_engine::room_sync=info")).add_directive(NO_INDEX_LOG.parse().unwrap());
+/// The one tracing subscriber: the error log (warn/error, always on, privacy-filtered) plus, as before, the desktop `room-open.log`
+/// (emptied at each start; `RUST_LOG` overrides its filter) or, on iOS/Android, stderr only when `RUST_LOG` is set.
+fn init_tracing(dir: Option<&std::path::Path>) {
+    use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
+    type L = Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync>;
+    let mut layers: Vec<L> = vec![matrix_desktop::error_log::layer()];
+    let filter = |default: &str| tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default)).add_directive(NO_INDEX_LOG.parse().unwrap());
     // tracing-subscriber reports write failures with eprintln!, which panics on a closed stderr.
-    let _ = matrix_desktop::quiet_fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(file)).try_init();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if let Some(file) = dir.and_then(|d| std::fs::File::create(d.join("room-open.log")).ok()) {
+        layers.push(tracing_subscriber::fmt::layer().log_internal_errors(false).with_ansi(false).with_writer(std::sync::Mutex::new(file)).with_filter(filter("matrix_engine::room_sync=info")).boxed());
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if std::env::var_os("RUST_LOG").is_some() {
+        layers.push(tracing_subscriber::fmt::layer().log_internal_errors(false).with_writer(std::io::stderr).with_filter(filter("error")).boxed());
+    }
+    let _ = dir;
+    let _ = tracing_subscriber::registry().with(layers).try_init();
 }
 
 fn main() -> eframe::Result {
@@ -3735,9 +3746,6 @@ fn main() -> eframe::Result {
             unsafe { libc::dup2(fds[1], 2); libc::dup2(fds[1], 1); }
             let rd = unsafe { std::fs::File::from_raw_fd(fds[0]) };
             std::thread::spawn(move || std::io::BufReader::new(rd).lines().map_while(Result::ok).for_each(|l| log::info!("{l}")));
-        }
-        if std::env::var_os("RUST_LOG").is_some() {
-            let _ = matrix_desktop::quiet_fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive(NO_INDEX_LOG.parse().unwrap())).with_writer(std::io::stderr).try_init();
         }
     }
     // Updater (Windows/Linux/macOS): the Windows helper mode and `--self-test` must run before anything else.
@@ -3774,9 +3782,9 @@ fn main() -> eframe::Result {
         tiles::remove_old_cache(&d.cache);
         matrix_desktop::crash_log::report_previous(&d.data);
         matrix_desktop::crash_log::install(&d.data);
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        room_open_log(&d.data);
+        matrix_desktop::error_log::init(&d.data);
     }
+    init_tracing(dirs.as_ref().map(|d| d.data.as_path()));
     // iOS: an ambiguous migration must never fall back to a different store.
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     if let Some(d) = &mut dirs
