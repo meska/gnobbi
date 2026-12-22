@@ -39,6 +39,8 @@ impl State {
 
     pub fn set(&mut self, state: SharedState) {
         (self.items, self.more) = (state.items, state.more);
+        // A held list is shown as it is: the automatic ask for its first position counts as made (scrolling to the end or the button still page).
+        self.asked_at = 0.;
     }
 
     /// The engine's answer over what is held. A refresh reads only the newest window, so it never shortens the list: the held items older
