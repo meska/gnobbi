@@ -42,7 +42,12 @@ fn value_end(s: &str, start: usize) -> usize {
             let end = if matches!(s[inner..].chars().next(), Some('"')) { quoted(s, inner) } else { inner + s[inner..].find(')').unwrap_or(s.len() - inner) };
             if s[end..].starts_with(')') { end + 1 } else { end }
         }
-        _ => start + rest.find(|c: char| c.is_whitespace() || ",}])".contains(c)).unwrap_or(rest.len()),
+        _ => {
+            let word = |from: usize| from + s[from..].find(|c: char| c.is_whitespace() || ",}])".contains(c)).unwrap_or(s.len() - from);
+            let end = word(start);
+            // `Authorization: Bearer <token>`: the scheme is the first word, the credential is the second.
+            if matches!(s[start..end].to_ascii_lowercase().as_str(), "bearer" | "basic") && s[end..].starts_with(' ') { word(end + 1) } else { end }
+        }
     }
 }
 
@@ -341,7 +346,7 @@ mod tests {
         let ev = r.events();
         assert!(ev.contains("0199 ") && !ev.contains("0000 "));
         assert!(ev.find("0198 ").unwrap() < ev.find("0199 ").unwrap());
-        assert!(FILE_CAP * 2 < 1024 * 1024);
+        const { assert!(FILE_CAP * 2 < 1024 * 1024) };
     }
 
     #[cfg(unix)]
