@@ -222,6 +222,10 @@ impl Viewer {
 
     pub fn is_video(&self) -> bool { self.video }
 
+    /// Test hook: the full-resolution picture is in memory.
+    #[cfg(test)]
+    pub(crate) fn shows_original(&self) -> bool { self.original.is_some() }
+
     /// The file being fetched goes to the share sheet, not to a player.
     pub fn sharing(&self) -> bool { self.share }
 
@@ -1081,3 +1085,6 @@ mod play_tests;
 #[cfg(test)]
 #[path = "viewer_layout_tests.rs"]
 mod layout_tests;
+#[cfg(test)]
+#[path = "viewer_state_tests.rs"]
+mod state_tests;
