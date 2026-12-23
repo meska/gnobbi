@@ -261,6 +261,7 @@ impl RoomListWorker {
                                     original,
                                     original_allowed,
                                 } => {
+                                    matrix_domain::vtrace!("engine loop got Download id={} original={} cancelled={}", event.as_str(), original, tag.is_cancelled());
                                     if tag.is_cancelled()
                                         || media_stop.load(std::sync::atomic::Ordering::Acquire)
                                     {
@@ -287,6 +288,7 @@ impl RoomListWorker {
                                     else {
                                         continue;
                                     };
+                                    matrix_domain::vtrace!("engine loop done Download id={} original={} ok={}", event.as_str(), original, result.is_ok());
                                     MediaEvent::Downloaded { tag, event, result }
                                 }
                                 MediaCommand::OpenVideo { tag, event } => {

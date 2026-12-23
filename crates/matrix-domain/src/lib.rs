@@ -136,6 +136,12 @@ macro_rules! qeprintln {
     ($($t:tt)*) => {{ use ::std::io::Write as _; let _ = writeln!(::std::io::stderr(), $($t)*); }};
 }
 
+/// Diagnostic trace of the media viewer's loads (event ids and states only, never content): on with `GNOBBI_VTRACE=1`, to stderr.
+pub fn vtrace_on() -> bool { static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ON.get_or_init(|| std::env::var_os("GNOBBI_VTRACE").is_some()) }
+pub fn vtrace_t() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |d| d.as_secs_f64()) }
+#[macro_export]
+macro_rules! vtrace { ($($t:tt)*) => { if $crate::vtrace_on() { $crate::qeprintln!("vtrace t={:.3} {}", $crate::vtrace_t(), format!($($t)*)); } }; }
+
 /// `println!` that ignores a closed stdout (same reason as `qeprintln!`).
 #[macro_export]
 macro_rules! qprintln {

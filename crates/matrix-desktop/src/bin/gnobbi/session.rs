@@ -1626,6 +1626,7 @@ impl Session {
                     Err(_) => self.stickers.error = Some(i18n::t("Image cannot be used")),
                 }
             } else if let Some(viewer) = &mut self.viewer && viewer.id == id { viewer.set_original(ctx, result); }
+            else { matrix_domain::vtrace!("session original dropped id={} ok={} viewer={:?}", id.as_str(), result.is_ok(), self.viewer.as_ref().map(|v| v.id.as_str().to_owned())); }
             changed = true;
         }
         if let Some(rx) = &self.avatar_full && let Ok(p) = rx.try_recv() {
@@ -3758,6 +3759,7 @@ impl Session {
     }
 
     fn viewer_go(&mut self, item: &crate::viewer::Item) {
+        matrix_domain::vtrace!("session viewer_go from={:?} to={} video={}", self.viewer.as_ref().map(|v| v.id.as_str().to_owned()), item.id.as_str(), item.video);
         self.media.cancel_original();
         self.media.cancel_video_bytes();
         self.viewer_pages = 0;
@@ -3775,7 +3777,7 @@ impl Session {
     /// The original of the viewer's picture did not come and its wait is over: ask again, on the lane that drops any earlier request.
     fn viewer_retry(&mut self, ctx: &egui::Context, now: std::time::Instant) {
         let Some(viewer) = &mut self.viewer else { return };
-        if viewer.retry_due(now) && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, viewer.id.clone()); }
+        if viewer.retry_due(now) && let Some(scope) = self.draft_scope.clone() { matrix_domain::vtrace!("session retry request id={}", viewer.id.as_str()); self.media.request_original(scope, viewer.id.clone()); }
         if let Some(wait) = viewer.retry_wait(now) { ctx.request_repaint_after(wait); }
     }
 

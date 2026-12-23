@@ -194,6 +194,7 @@ impl Viewer {
     }
 
     pub fn set_original(&mut self, ctx: &egui::Context, result: Result<Preview, MediaError>) {
+        matrix_domain::vtrace!("viewer set_original id={} ok={} err={:?} tries={}", self.id.as_str(), result.is_ok(), result.as_ref().err(), self.tries);
         match result {
             Ok(p) => {
                 let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
@@ -209,7 +210,9 @@ impl Viewer {
 
     /// True once when the wait before the next automatic read of the original is over: the session asks for it again.
     pub fn retry_due(&mut self, now: Instant) -> bool {
-        self.retry_at.is_some_and(|at| at <= now) && self.retry_at.take().is_some()
+        let due = self.retry_at.is_some_and(|at| at <= now) && self.retry_at.take().is_some();
+        if due { matrix_domain::vtrace!("viewer retry_due id={} tries={}", self.id.as_str(), self.tries); }
+        due
     }
 
     /// How long until the next automatic read is due, if one waits.

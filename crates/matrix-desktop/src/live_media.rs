@@ -259,8 +259,10 @@ impl LiveMedia {
     /// Ask for the full-resolution picture of `event`, replacing any earlier original request.
     pub fn request_original(&mut self, scope: RoomScope, event: EventId) {
         let Ok(tag) = self.large_views.start(scope) else {
+            matrix_domain::vtrace!("media request_original refused (generation exhausted) id={}", event.as_str());
             return;
         };
+        matrix_domain::vtrace!("media request_original id={} replaces_unsent={}", event.as_str(), self.large_command.is_some());
         self.large = Some(event.clone());
         self.large_done = None;
         self.large_command = Some(MediaCommand::Download {
@@ -377,7 +379,7 @@ impl LiveMedia {
     pub fn flush(&mut self, sender: &mut matrix_engine::Sender<MediaCommand>) {
         if let Some(command) = self.large_command.take() {
             match sender.try_send(command) {
-                Ok(()) => (),
+                Ok(()) => matrix_domain::vtrace!("media large command sent to the engine"),
                 Err(
                     matrix_engine::TrySendError::Full(c) | matrix_engine::TrySendError::Busy(c),
                 ) => self.large_command = Some(c),
@@ -545,10 +547,12 @@ impl LiveMedia {
             _ => return false,
         };
         if self.large.as_ref() == Some(&event) && self.large_views.accepts(&tag) {
+            matrix_domain::vtrace!("media original result id={} ok={} err={:?}", event.as_str(), result.is_ok(), result.as_ref().err());
             self.large = None;
             self.large_done = Some((event, result.map(|download| download.preview)));
             return true;
         }
+        if self.large.is_some() || !self.loading { matrix_domain::vtrace!("media result not ours id={} large={:?} accepts={}", event.as_str(), self.large.as_ref().map(|e| e.as_str().to_owned()), self.large_views.accepts(&tag)); }
         if !self.loading || !self.views.accepts(&tag) || self.event.as_ref() != Some(&event) {
             return false;
         }

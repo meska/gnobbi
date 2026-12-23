@@ -311,8 +311,12 @@ pub(crate) async fn download_png(
         .get_room(&room_id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
+    let began = std::time::Instant::now();
+    matrix_domain::vtrace!("engine download start id={} original={}", event_id, original);
     cancellable(tag, async {
-        let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error)?;
+        let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error);
+        matrix_domain::vtrace!("engine event loaded id={} ok={} after_ms={}", event_id, event.is_ok(), began.elapsed().as_millis());
+        let event = event?;
         if redacted(event.raw()) {
             return Err(MediaError::NotFound);
         }
@@ -396,7 +400,9 @@ pub(crate) async fn download_png(
             .max_response_size(Some(MAX_MEDIA_BYTES));
         let bytes = fetch_cached(client, &request, config, MAX_MEDIA_BYTES)
             .await
-            .map_err(fetch_error)?;
+            .map_err(fetch_error);
+        matrix_domain::vtrace!("engine bytes loaded id={} ok={} after_ms={}", event_id, bytes.is_ok(), began.elapsed().as_millis());
+        let bytes = bytes?;
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {
