@@ -390,7 +390,7 @@ impl VerificationFlow {
     }
 
     /// Automatic protocol steps only (never a trust decision): the side that asked starts SAS when
-    /// the request is Ready; the side that received accepts the SAS the peer started. The user's
+    /// the request is Ready; either side accepts the SAS the peer started. The user's
     /// own `Accept` of the request stays explicit.
     async fn advance(&mut self) -> Result<(), VerificationError> {
         if self.failed {
@@ -404,7 +404,9 @@ impl VerificationFlow {
             if !peer_qr && self.snapshot().await?.state == VerificationState::Ready {
                 return self.perform(VerificationAction::StartSas).await;
             }
-        } else if self.sas().await.is_some_and(|sas| matches!(sas.state(), SasState::Started { .. })) {
+        }
+        // Whoever asked, a SAS the peer started is ours to accept (a SAS we started is `Created`).
+        if self.sas().await.is_some_and(|sas| matches!(sas.state(), SasState::Started { .. })) {
             return self.perform(VerificationAction::AcceptSas).await;
         }
         Ok(())

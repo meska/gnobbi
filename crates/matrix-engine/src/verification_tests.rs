@@ -609,6 +609,7 @@ fn disposable_verification_busy_via_proxy_targeted_fault_peer_cancels() {
 /// Returns both services at the comparison step (nothing confirmed yet).
 async fn services_at_comparison(
     config: &serde_json::Value,
+    receiver_first: bool,
 ) -> (
     Route,
     Route,
@@ -649,7 +650,13 @@ async fn services_at_comparison(
     b.0.send(Command::Act { target: received.target(), action: Action::Accept }).await.unwrap_or_else(|_| panic!("command rejected"));
     // Both sides are QR-capable, so the emoji flow is the user's explicit choice.
     let ready = service_snapshot("step 2b a", &mut a, |s| *s == State::Ready).await;
-    a.0.send(Command::Act { target: ready.target(), action: Action::StartSas }).await.unwrap_or_else(|_| panic!("command rejected"));
+    if receiver_first {
+        // The receiver picks the emoji first: the requester must accept it with no action of its own.
+        let ready_b = service_snapshot("step 2c b", &mut b, |s| *s == State::Ready).await;
+        b.0.send(Command::Act { target: ready_b.target(), action: Action::StartSas }).await.unwrap_or_else(|_| panic!("command rejected"));
+    } else {
+        a.0.send(Command::Act { target: ready.target(), action: Action::StartSas }).await.unwrap_or_else(|_| panic!("command rejected"));
+    }
     let left = service_snapshot("step 3 a", &mut a, |s| matches!(s, State::Compare { .. })).await;
     let right = service_snapshot("step 4 b", &mut b, |s| matches!(s, State::Compare { .. })).await;
     assert_eq!(left.state, right.state, "same decimals");
@@ -664,7 +671,7 @@ fn disposable_verification_user_request_received_by_handler_reaches_verified() {
     use crate::verification::{VerificationAction as Action, VerificationCommand as Command, VerificationState as State};
     let config = fixture();
     let tasks = runtime().block_on(async {
-        let (mut a, mut b, left, right, tasks) = services_at_comparison(&config).await;
+        let (mut a, mut b, left, right, tasks) = services_at_comparison(&config, false).await;
         a.0.send(Command::Act { target: left.target(), action: Action::Confirm }).await.unwrap_or_else(|_| panic!("command rejected"));
         b.0.send(Command::Act { target: right.target(), action: Action::Confirm }).await.unwrap_or_else(|_| panic!("command rejected"));
         let left = service_snapshot("step 5 a", &mut a, |s| *s == State::Verified).await;
@@ -678,11 +685,28 @@ fn disposable_verification_user_request_received_by_handler_reaches_verified() {
 
 #[test]
 #[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_verification_receiver_picks_emoji_first_reaches_verified() {
+    use crate::verification::{VerificationAction as Action, VerificationCommand as Command, VerificationState as State};
+    let config = fixture();
+    let tasks = runtime().block_on(async {
+        let (mut a, mut b, left, right, tasks) = services_at_comparison(&config, true).await;
+        a.0.send(Command::Act { target: left.target(), action: Action::Confirm }).await.unwrap_or_else(|_| panic!("command rejected"));
+        b.0.send(Command::Act { target: right.target(), action: Action::Confirm }).await.unwrap_or_else(|_| panic!("command rejected"));
+        let left = service_snapshot("receiver-first a", &mut a, |s| *s == State::Verified).await;
+        let right = service_snapshot("receiver-first b", &mut b, |s| *s == State::Verified).await;
+        assert!(left.device_verified && right.device_verified);
+        tasks
+    });
+    tasks.iter().for_each(|t| t.abort());
+}
+
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
 fn disposable_verification_user_request_mismatch_and_cancel_through_the_service() {
     use crate::verification::{VerificationAction as Action, VerificationCommand as Command, VerificationState as State};
     let config = fixture();
     let tasks = runtime().block_on(async {
-        let (mut a, mut b, left, _right, tasks) = services_at_comparison(&config).await;
+        let (mut a, mut b, left, _right, tasks) = services_at_comparison(&config, false).await;
         a.0.send(Command::Act { target: left.target(), action: Action::Mismatch }).await.unwrap_or_else(|_| panic!("command rejected"));
         for route in [&mut a, &mut b] {
             let s = service_snapshot("mismatch", route, |s| *s == State::Mismatched).await;
