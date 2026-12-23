@@ -80,6 +80,8 @@ mod rail;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
+mod signin_tests;
+#[cfg(test)]
 mod nav_opacity_tests;
 #[cfg(test)]
 mod menu_place_tests;
@@ -3247,7 +3249,7 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
             if !ui.is_rect_visible(r.rect) { r.scroll_to_me(None); }
         }
         // «Next»/Enter: on to the following field, on the last one sign in.
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) { // consumed: the next field must not see the same Enter and give its focus up
             match next {
                 Some(next) => ui.memory_mut(|mem| mem.request_focus(egui::Id::NULL.with(("signin-field", next)))),
                 None => enter = true,
