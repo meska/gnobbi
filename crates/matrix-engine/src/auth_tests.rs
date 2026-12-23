@@ -1217,8 +1217,9 @@ async fn room_request_status(
     body: serde_json::Value,
 ) -> (u16, String) {
     // The first room request of a fresh Synapse on a loaded host can pass the client's 10 s timeout: creating or joining a
-    // room is repeated twice (a second room, or joining again, changes nothing for the fixture); other requests are not.
-    let repeat = if path == "createRoom" || path.starts_with("join/") { 2 } else { 0 };
+    // room is repeated up to 5 times (a second room, or joining again, changes nothing for the fixture); other requests are not.
+    // A send with a transaction ID is repeated too: the server answers the same event.
+    let repeat = if path == "createRoom" || path.starts_with("join/") || path.contains("/send/") { 5 } else { 0 };
     let mut attempt = 0;
     let response = loop {
         let sent = http(config)

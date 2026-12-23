@@ -295,8 +295,8 @@ pub(crate) async fn send_sticker(
 /// per-thread counter, so it is read from the thread's own `Timeline`: replies by others after our
 /// read marker there (implicit receipts included). Servers do send per-thread counts, but only in
 /// classic sync, which the app does not use.
-// shortcut: reads at most 3 older pages of each thread (until the marker or the whole thread shows); a
-// longer unread tail counts what was read, and a page that is slow to apply is not waited for. One `Timeline` per root.
+// shortcut: reads at most 3 older pages of each thread (until the root shows); a longer thread keeps
+// the SDK's count (or none), its unread counts what was read, and a page that is slow to apply is not waited for. One `Timeline` per root.
 pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Room, rows: &mut [crate::history::HistoryEvent]) {
     use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
     let Some(me) = room.client().user_id().map(ToOwned::to_owned) else {
@@ -321,10 +321,12 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
         }
         let mut now = loaded(room, &thread).await;
         let position = |now: &crate::room_sync::Loaded| now.rows.iter().rposition(|r| markers.iter().any(|m| m.as_str() == r.event_id.as_str()));
-        // `at_start` is not reliable for threads: the whole thread is what the count says.
+        // `at_start` is not reliable for threads: the root among the rows says the whole thread was read.
         let replies = |now: &crate::room_sync::Loaded| now.rows.iter().filter(|r| r.event_id != row.event_id).count();
+        let whole = |now: &crate::room_sync::Loaded| now.rows.iter().any(|r| r.event_id == row.event_id);
+        // The SDK's number can be too low (replies that came while closed), so the thread is read to its root, marker or not.
         for _ in 0..3 {
-            if position(&now).is_some() || info.num_replies.is_some_and(|n| replies(&now) >= n as usize) || now.at_start {
+            if whole(&now) {
                 break;
             }
             // One older page and a short wait for its rows (no polling to a deadline: a refresh must not stall).
@@ -338,11 +340,9 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
                 break;
             }
         }
-        // The pages just read are a floor for the count (the SDK's own number is 0 or low when the replies came late); the SDK's thread update raises it for good.
+        // A thread read to its root gives the count; a partly read one never publishes a partial N (the SDK's own stays, raised to what was seen).
         let seen = replies(&now) as u32;
-        if seen > 0 && info.num_replies.is_none_or(|n| n < seen) {
-            info.num_replies = Some(seen);
-        }
+        info.num_replies = if whole(&now) { Some(seen).filter(|n| *n > 0) } else { info.num_replies.map(|n| n.max(seen)) };
         // Replies by others after the marker; a reply of ours reads everything before it.
         let from = position(&now).map_or(0, |i| i + 1);
         (info.unread, info.mentions) = (0, 0);
