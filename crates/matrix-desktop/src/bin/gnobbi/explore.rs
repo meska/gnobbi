@@ -238,9 +238,19 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
     ui.spacing_mut().interact_size.y = crate::metrics::button();
     let label = e.shown().to_owned();
     let extras: Vec<String> = e.extras().into_iter().cloned().collect();
-    // the picker takes what the star leaves, so they touch; below 96 pt of picker the star goes to its own line
-    crate::metrics::adaptive_row(ui, "explore-server", ui.spacing().item_spacing.x, |row| {
-        row.elastic(96., |ui| {
+    let other = e.pick == Pick::Other;
+    let side = crate::metrics::button();
+    let gap = ui.spacing().item_spacing.x;
+    let mut star_at = |ui: &mut egui::Ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+        let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
+        let active = favorite != Favorite::Off;
+        star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
+    };
+    // the picker takes what the star leaves, so they touch; on «Other server» it has a row of its own and the star ends the field's row
+    ui.horizontal(|ui| {
+        let width = if other { ui.available_width() } else { ui.available_width() - side - gap };
+        ui.allocate_ui(Vec2::new(width, side), |ui| {
             let combo = egui::ComboBox::from_id_salt("explore-server").width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).selected_text(label).show_ui(ui, |ui| {
                 let own = if e.home.is_empty() { i18n::t("Your server").to_owned() } else { e.home.clone() };
                 ui.selectable_value(&mut e.pick, Pick::Own, own);
@@ -254,16 +264,17 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
             });
             crate::metrics::clickable(combo.response);
         });
-        row.fixed(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
-            let (label, on) = if favorite == Favorite::Remove { (i18n::t("Remove from favourites"), true) } else { (i18n::t("Add to favourites"), false) };
-            let active = favorite != Favorite::Off;
-            star = crate::icons::button_at(ui, rect, ui.scope_id().with("explore-favorite"), crate::icons::Icon::Star, on, crate::metrics::get().icon, label, None, active, if active { 1. } else { 0.4 }).clicked() && active;
-        });
+        if !other {
+            star_at(ui);
+        }
     });
-    if e.pick == Pick::Other {
+    if other {
         ui.add_space(8.);
-        ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(ui.available_width()));
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - side - gap).max(20.);
+            ui.add(crate::metrics::line(&mut e.other).hint_text(i18n::t("server name")).desired_width(width));
+            star_at(ui);
+        });
     }
     ui.add_space(8.);
     ui.horizontal(|ui| {
@@ -688,7 +699,7 @@ mod tests {
             let bounds = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(if points < 200. { 150. } else { w }, 400.)); // 160 pt: the two tabs alone are wider than the dialog
             controls(ui, &mut e, &matrix_desktop::DARK);
             if !ui.ctx().will_discard() { // a pass the adaptive row throws away is laid out blind
-                assert!(points < 200. || ui.min_rect().right() <= w + 8., "{width}@{ppp}: row {} wider than the dialog {w}", ui.min_rect().right());
+                assert!(points < 200. || ui.min_rect().right() <= w + 8., "{pick:?} {width}@{ppp}: row {} wider than the dialog {w}: {:?}", ui.min_rect().right(), crate::icons::interactive_rects(ui.ctx(), ui.layer_id()));
                 crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
             }
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
@@ -803,6 +814,7 @@ mod tests {
 
     #[test]
     fn the_star_is_a_touch_target_and_disabled_for_the_own_server() {
+        crate::mobile::FORCE_TOUCH.set(true); // phone: combo, [field], [star], Rooms, Spaces
         let ctx = crate::icons::test_context();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 400.));
         for (pick, other, clickable) in [(Pick::Own, "", false), (Pick::Other, "x.org", true)] {
@@ -823,6 +835,7 @@ mod tests {
                 assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button());
             }
         }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     /// One headless frame of `controls` at `points` wide, `ppp` pixels per point, with `events`; gives the used rects, the
@@ -860,7 +873,7 @@ mod tests {
 
     #[test]
     fn a_tap_on_the_star_adds_the_server_to_the_menu_and_a_second_tap_removes_it() {
-        crate::mobile::FORCE_TOUCH.set(false);
+        crate::mobile::FORCE_TOUCH.set(true);
         let ctx = crate::icons::test_context();
         let mut e = typed(Some(1), "x.org");
         let mut store = SavedServers::default();
@@ -879,10 +892,45 @@ mod tests {
         assert!(store.for_account(1).is_empty());
         assert!(!menu(&e).iter().any(|s| s == "x.org"), "gone from the menu");
         assert_eq!((e.pick, e.other.as_str()), (Pick::Other, "x.org"), "the name goes back to the field");
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn on_the_phone_the_star_ends_the_row_of_the_server_field() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        for ppp in [1., 1.25, 1.5] {
+            let mut e = typed(Some(1), "x.org");
+            let (rects, ..) = frame(&ctx, &mut e, 436., ppp, vec![]);
+            assert_eq!(rects.len(), 5, "{ppp}: combo, field, star, Rooms, Spaces {rects:?}");
+            let (combo, field, star, rooms) = (rects[0], rects[1], rects[2], rects[3]);
+            assert!((star.center().y - field.center().y).abs() < 1., "{ppp}: same row {field:?} {star:?}");
+            assert!(star.min.x >= field.max.x, "{ppp}: star right of the field {field:?} {star:?}");
+            assert!(field.top() >= combo.bottom() && rooms.top() > field.bottom(), "{ppp}: menu above, tabs below {rects:?}");
+            assert!(star.width() >= crate::metrics::button() && star.height() >= crate::metrics::button(), "{ppp}: touch target {star:?}");
+            assert!(star.max.x <= combo.max.x + 0.5, "{ppp}: inside the row {combo:?} {star:?}");
+            assert!(field.width() > star.width(), "{ppp}: the field takes the rest {field:?}");
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn on_the_phone_the_star_stays_beside_the_menu_when_there_is_no_field() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        let mut e = Explore::new("a.org", Some(1));
+        e.saved = vec!["x.org".into()];
+        e.pick = Pick::Saved(0);
+        let (rects, ..) = frame(&ctx, &mut e, 436., 1., vec![]);
+        assert_eq!(rects.len(), 4, "{rects:?}");
+        let (combo, star) = (rects[0], rects[1]);
+        assert!((star.center().y - combo.center().y).abs() < 1. && star.min.x >= combo.max.x, "{combo:?} {star:?}");
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
     fn a_tap_on_a_disabled_star_does_nothing() {
+        crate::mobile::FORCE_TOUCH.set(true);
         let ctx = crate::icons::test_context();
         for (account, pick, other) in [(Some(1), Pick::Other, ""), (Some(1), Pick::Other, "http://x.org"), (Some(1), Pick::Other, "A.org"), (Some(1), Pick::Own, ""), (None, Pick::Other, "x.org")] {
             let mut e = Explore::new("a.org", account);
@@ -901,6 +949,7 @@ mod tests {
             }
             assert!(!e.toggle_favorite(&mut store) && store.for_account(1).is_empty());
         }
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     #[test]
@@ -1007,13 +1056,12 @@ mod tests {
     fn the_panel_puts_the_star_by_the_picker_tabs_below_on_a_phone_and_on_the_same_row_on_a_desktop() {
         for (w, h, touch) in [(436., 900., true), (436., 560., true), (1280., 800., false)] {
             let (star, combo, rooms, spaces, list, bottom, _) = panel_geometry(w, h, touch, 30);
-            assert!((star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not on the picker's row {combo:?}");
             if touch {
-                assert!((star.left() - combo.right()).abs() <= 8., "{w}x{h}: star {star:?} not next to {combo:?}");
-                assert!(rooms.top() >= combo.bottom() && spaces.top() >= combo.bottom(), "{w}x{h}: tabs {rooms:?} not under {combo:?}");
+                assert!(star.top() >= combo.bottom() && rooms.top() >= star.bottom() && spaces.top() >= star.bottom(), "{w}x{h}: star {star:?} under the picker {combo:?}, tabs {rooms:?} under the star");
                 // the list takes the rest of the dialog
                 assert!(bottom >= h - 100. && list >= (h - 32.) * 0.4, "{w}x{h}: the list stops at {bottom} with {list}");
             } else {
+                assert!((star.center().y - combo.center().y).abs() < 1., "{w}x{h}: star {star:?} not on the picker's row {combo:?}");
                 assert!((rooms.center().y - combo.center().y).abs() < 1. && (spaces.center().y - combo.center().y).abs() < 1., "{w}x{h}: tabs {rooms:?} {spaces:?} not on the picker's row {combo:?}");
                 assert!((list - 380.).abs() < 1., "{w}x{h}: a desktop list keeps its 380 pt, got {list}");
             }
