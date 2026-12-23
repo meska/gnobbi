@@ -1,4 +1,4 @@
-//! RED tests, state of ONE viewer element: «Share» only with the full content, and the retry cadence that must stay.
+//! State of ONE viewer element: «Share» only with the full content, and the retry cadence that must stay.
 use super::*;
 use eframe::egui::vec2;
 use matrix_engine::media::MediaError;

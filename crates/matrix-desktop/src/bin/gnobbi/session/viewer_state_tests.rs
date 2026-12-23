@@ -1,5 +1,5 @@
-//! RED tests, the viewer's state PER ELEMENT as the session and `LiveMedia` keep it (not the drawing). Engine answers are fed by hand.
-//! Today the viewer holds ONE slot (`Viewer::go` rebuilds it, `LiveMedia` has one `large` lane): what was read for an element left is lost.
+//! The viewer's state PER ELEMENT as the session and `LiveMedia` keep it (not the drawing). Engine answers are fed by hand.
+//! The viewer holds ONE slot (`Viewer::go` rebuilds it, `LiveMedia` has one `large` lane): what was read for an element left is not kept, coming back reads again.
 use super::*;
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::media::{DownloadedPng, MediaCommand, MediaError, MediaEvent, MediaVariant, Preview};
@@ -54,9 +54,9 @@ fn an_element_that_failed_is_asked_again_on_return_and_its_content_arrives() {
     assert_eq!(shown(&s), (id("a"), true, false), "A shows its picture");
 }
 
-/// A late result carries its event: it is for THAT element, whatever the viewer shows now, and it is not thrown away.
+/// A late result of an element left never lands on the one on screen; coming back reads the element again, once, and its content arrives.
 #[test]
-fn a_late_result_belongs_to_its_event_not_to_the_one_on_screen_and_is_kept_for_it() {
+fn a_late_result_never_lands_on_another_element_and_coming_back_reads_again() {
     let (mut s, ctx) = (session(), crate::icons::test_context());
     s.open_viewer(id("a"), false, "a.png".into());
     let a = asked(&mut s).pop().unwrap();
@@ -67,8 +67,50 @@ fn a_late_result_belongs_to_its_event_not_to_the_one_on_screen_and_is_kept_for_i
     answer(&mut s, &ctx, b, Ok(()));
     assert_eq!(shown(&s), (id("b"), true, false), "B gets its own");
     s.viewer_go(&item("a"));
-    assert_eq!(shown(&s), (id("a"), true, false), "A's late picture was kept: back on A it is there at once");
-    assert!(asked(&mut s).is_empty(), "and nothing is read a second time");
+    assert_eq!(shown(&s), (id("a"), false, false), "A's late picture was not kept");
+    let again = asked(&mut s);
+    assert_eq!(again.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>(), vec![id("a")], "back on A ONE new read of A");
+    answer(&mut s, &ctx, again.into_iter().next().unwrap(), Ok(()));
+    assert_eq!(shown(&s), (id("a"), true, false), "and its content arrives");
+}
+
+/// «Retry» through the session: a real click on the button `show_viewer` draws starts a fresh visit (one read of the same event), still bounded.
+#[test]
+fn retry_click_on_a_failed_picture_starts_one_fresh_visit_and_stays_bounded() {
+    let (mut s, ctx) = (session(), crate::icons::test_context());
+    s.open_viewer(id("a"), false, "a.png".into());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let fail_all = |s: &mut Session, mut pending: Vec<(matrix_engine::RequestTag, EventId)>| {
+        let mut reads = 0;
+        while let Some(read) = pending.pop() { reads += 1; answer(s, &ctx, read, Err(MediaError::Failed)); s.viewer_retry(&ctx, later); pending = asked(s); }
+        reads
+    };
+    let first = asked(&mut s);
+    assert_eq!(fail_all(&mut s, first), 3, "one read and two retries");
+    assert!(s.viewer.as_ref().unwrap().failed);
+    ctx.enable_accesskit();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.));
+    let mut frame = |s: &mut Session, events: Vec<egui::Event>| {
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| { s.show_viewer(ui.ctx()); });
+        out.textures_delta.clear();
+        out
+    };
+    let mut at = None;
+    for _ in 0..3 {
+        if let Some(update) = frame(&mut s, vec![]).platform_output.accesskit_update {
+            for (_, node) in update.nodes { if node.label() == Some(i18n::t("Retry")) && let Some(b) = node.bounds() { at = Some(egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32)); } }
+        }
+    }
+    let p = at.expect("the failed picture draws a Retry button");
+    let button = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(&mut s, vec![egui::Event::PointerMoved(p)]);
+    frame(&mut s, vec![button(true)]);
+    frame(&mut s, vec![button(false)]);
+    assert!(!s.viewer.as_ref().unwrap().failed, "the click clears the error");
+    let sent = asked(&mut s);
+    assert_eq!(sent.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>(), vec![id("a")], "ONE read, of the same event");
+    assert_eq!(fail_all(&mut s, sent), 3, "a fresh visit: three reads, not a fourth");
+    assert!(s.viewer.as_ref().unwrap().failed, "and the error again");
 }
 
 /// The visible element's read is never behind the app's own prefetch: with the channel to the engine full of it, the visible one goes first

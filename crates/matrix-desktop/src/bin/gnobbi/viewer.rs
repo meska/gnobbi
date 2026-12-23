@@ -210,9 +210,6 @@ impl Viewer {
         }
     }
 
-    /// The full picture arrived while the viewer was elsewhere.
-    pub fn set_texture(&mut self, tex: egui::TextureHandle) { self.original = Some(tex); }
-
     /// «Retry» after the automatic ones gave up: a fresh visit.
     pub fn again(&mut self) { self.failed = false; self.tries = 0; self.retry_at = None; }
 

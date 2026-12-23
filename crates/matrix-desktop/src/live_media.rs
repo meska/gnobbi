@@ -33,8 +33,6 @@ pub struct LiveMedia {
     large: Option<EventId>,
     large_command: Option<MediaCommand>,
     large_done: Option<(EventId, Result<Preview, MediaError>)>,
-    /// The original that finished after the viewer had moved on: kept for its own element (one, the latest) so coming back needs no new read.
-    kept: Option<(EventId, Preview)>,
     video_done: Option<(EventId, Result<VideoFile, MediaError>)>,
     /// The file the system player was opened on; deleted when replaced or when the app exits.
     playing: Option<VideoFile>,
@@ -306,10 +304,6 @@ impl LiveMedia {
     pub fn original_pending(&self) -> bool {
         self.large.is_some()
     }
-    /// The late original of an element the viewer left, once.
-    pub fn take_kept(&mut self) -> Option<(EventId, Preview)> {
-        self.kept.take()
-    }
     /// The original's command waits for the next frame to leave (the channel to the engine was full or the frame was already flushed).
     pub fn large_waiting(&self) -> bool {
         self.large_command.is_some()
@@ -562,14 +556,6 @@ impl LiveMedia {
             self.large_done = Some((event, result.map(|download| download.preview)));
             return true;
         }
-        // A late original of an element the viewer left belongs to that element: keep it, never show it on another.
-        let result = match result {
-            Ok(d) if d.variant == matrix_engine::media::MediaVariant::Original && self.large.as_ref() != Some(&event) && !(self.loading && self.event.as_ref() == Some(&event)) => {
-                self.kept = Some((event, d.preview));
-                return true;
-            }
-            other => other,
-        };
         if self.large.is_some() || !self.loading { matrix_domain::vtrace!("media result not ours id={} large={:?} accepts={}", event.as_str(), self.large.as_ref().map(|e| e.as_str().to_owned()), self.large_views.accepts(&tag)); }
         if !self.loading || !self.views.accepts(&tag) || self.event.as_ref() != Some(&event) {
             return false;
