@@ -967,6 +967,7 @@ message	Unpin	Lösen
 	Download failed	Download fehlgeschlagen
 	Report	Melden
 	Copy diagnostics	Diagnose kopieren
+	Copy log	Protokoll kopieren
 	Copy JSON source	JSON-Quelle kopieren
 	Copy room state	Raumstatus kopieren
 	Copy user	Benutzer kopieren

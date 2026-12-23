@@ -895,6 +895,7 @@ room_access	Public	Publicum
 	Not a recovery key. Check it and try again.	Non est clavis recuperationis. Inspice et iterum conare.
 	(you)	(tu)
 	Copy diagnostics	Notas diagnosticas exscribe
+	Copy log	Acta exscribe
 	Email address	Inscriptio epistulae electronicae
 	Enter a new password	Novum signum arcanum insere
 	Enter a valid email address	Inscriptionem epistulae electronicae validam insere

@@ -926,6 +926,7 @@ message	Unpin	Открепить
 	Download failed	Ошибка загрузки
 	Report	Пожаловаться
 	Copy diagnostics	Копировать диагностику
+	Copy log	Копировать журнал
 	Copy JSON source	Копировать JSON
 	Copy room state	Копировать состояние комнаты
 	Copy user	Копировать пользователя

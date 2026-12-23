@@ -56,6 +56,10 @@ pub fn show(ctx: &egui::Context, panel: Option<egui::Rect>, shown: bool, info: &
                             ui.label(RichText::new(i18n::t("Copy diagnostics")).color(rgb(t.text)));
                             crate::info::copy_button_lazy(ui, "diagnostics", i18n::t("Copy diagnostics"), info.diagnostics);
                         });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(i18n::t("Copy log")).color(rgb(t.text)));
+                            crate::info::copy_button_lazy(ui, "log", i18n::t("Copy log"), || matrix_desktop::error_log::read_log().unwrap_or_default());
+                        });
                     }
                     // Not drawn at all with the debug mode off.
                     if *debug && !info.sync.is_empty() {
