@@ -206,8 +206,11 @@ pub enum Target {
 /// Files read from disk: `(the composer they were picked in, [(name, bytes or None when unreadable / too big)])`.
 type FileBatch = (Target, Option<matrix_domain::RoomScope>, Vec<(Option<String>, Option<Vec<u8>>)>);
 
-/// Pages of older history one viewer opening (or step) may load by itself: it must not walk a whole chat for one picture.
-const VIEWER_PAGES: u8 = 2;
+/// Pages in a row without a new picture the viewer at the edge may ask for (the count restarts when a picture arrives): a chat of text only must not be walked to its start.
+const VIEWER_PAGES: u8 = 40;
+/// Retries of a failed older page for the viewer, and the pause before each (both restart when a picture arrives).
+const VIEWER_RETRIES: u8 = 3;
+const VIEWER_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// An attachment on its way out.
 pub struct Upload {
@@ -343,8 +346,13 @@ pub struct Session {
     shelf: crate::attach::Shelf<matrix_domain::RoomScope>,
     files_in: (std::sync::mpsc::Sender<FileBatch>, std::sync::mpsc::Receiver<FileBatch>),
     reads: usize,
-    /// Pages of older history the open viewer already asked for (it stops asking after `VIEWER_PAGES`).
+    /// Pages of older history the open viewer asked for since the list last grew (it stops after `VIEWER_PAGES`).
     viewer_pages: u8,
+    /// How many pictures the viewer's list had at the last tick: a different count means a page brought some.
+    viewer_seen: usize,
+    /// Since when the older page the viewer needs is `Failed`, and the retries made (`VIEWER_RETRIES`).
+    viewer_failed_at: Option<std::time::Instant>,
+    viewer_retries: u8,
     /// The full picture of the element the viewer left, read after it left: back on it, it shows at once.
     /// Cancel and progress of the sends, filled once the worker's session is up.
     send_control: matrix_engine::sending::ControlSlot,
@@ -699,6 +707,9 @@ impl Session {
             files_in: std::sync::mpsc::channel(),
             reads: 0,
             viewer_pages: 0,
+            viewer_seen: 0,
+            viewer_failed_at: None,
+            viewer_retries: 0,
             send_control,
             opening_file: None,
             opening_name: String::new(),
@@ -1822,8 +1833,16 @@ impl Session {
             (self.link_jump, self.link_started) = (None, None);
         }
         if self.pending.is_none() && self.messages.is_some() {
+            let seen = if self.viewer.is_some() { self.viewer_items().len() } else { 0 };
+            if seen != std::mem::replace(&mut self.viewer_seen, seen) {
+                (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
+            }
             let older = self.viewer_wants_older();
-            self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
+            // A failed page is asked again after a pause, a few times: the viewer is not on a chat row, so `load_older_near_top` would never retry it.
+            let failed = older && self.history.status() == matrix_desktop::HistoryStatus::Failed && self.viewer_retries < VIEWER_RETRIES;
+            let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= VIEWER_RETRY_PAUSE;
+            self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
+            if retry && self.pending.is_some() { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries + 1); }
             if older && self.pending.is_some() { self.viewer_pages += 1; }
         }
         if let (Some(request), Some((tx, _))) = (self.pending.take(), &mut self.route) {
@@ -4772,6 +4791,8 @@ mod shared_reopen_tests;
 mod shared_cache_tests;
 #[cfg(test)]
 mod viewer_state_tests;
+#[cfg(test)]
+mod viewer_paging_tests;
 
 /// A jump to a message that is not in memory pages the history in (same path for search, quotes and «Last read»); it ends at the start of the history, on a failed page, or after this many pages.
 /// How long a tapped hit waits for its room to show in the list of the account that just came forward.
