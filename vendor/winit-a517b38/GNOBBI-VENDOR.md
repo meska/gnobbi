@@ -54,3 +54,7 @@ Files: `src/platform_impl/linux/wayland/window/mod.rs`, `window/state.rs`, `even
 - `focus_window` is `request_user_attention`: no seat or serial is available, so the compositor can only mark the window urgent, not focus it.
 - Limits: maximized/fullscreen state is not restored after a remap; `unset_maximized` is sent so that wlroots < 0.17 sends the configure. Tried only on sway 1.7 (headless); Hyprland, KDE, GNOME and a real GPU were not tried.
 - Upstream: no PR; propose it only if Marco asks. Drop it when a winit release has a real hidden state on Wayland.
+
+## iOS sign-in fields type through the main view (supersedes the hidden-field responder above)
+- `ime_traits::NATIVE_CREDENTIAL_FIELDS` is `false`: no purpose asks for the hidden `WinitAutofillField` pair, so Matrix ID and Password take the keyboard on the main view like Server does. On a real iPhone with iOS 27.2.1 the typed text of the two fields backed by the native pair never reached the app, while the Server field (main view) took it. The mechanism inside UIKit is not proven; the pair was only ever tried on iOS 26.x simulators and iPhones. The main view now answers `keyboardType` (email keyboard for the Matrix ID).
+- Consequence: no Passwords AutoFill bar on the sign-in form. The pair code, `take_autofill_credentials` and the `winit_autofill_credentials` hand-over stay for Android and for a later try: turn the constant on only after typing is proven on an iOS 27 device.

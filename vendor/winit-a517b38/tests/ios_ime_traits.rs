@@ -19,17 +19,16 @@ mod window {
 #[path = "../src/platform_impl/ios/ime_traits.rs"]
 mod ime_traits;
 
-use ime_traits::{is_autofill_value, split_autofill, traits, Credential};
+use ime_traits::{is_autofill_value, split_autofill, traits};
 use window::ImePurpose::*;
 
 #[test]
-fn only_the_sign_in_fields_are_backed_by_a_native_field() {
-    assert_eq!(traits(Username).credential, Some(Credential::Username));
-    assert_eq!(traits(LoginPassword).credential, Some(Credential::Password));
-    // Composer, search, passphrase, server, terminal: the main view alone, so no Passwords bar there.
-    for p in [Normal, Password, Terminal, Url, Search] {
+fn every_field_types_through_the_main_view() {
+    // The hidden native sign-in fields take no typed text on iOS 27 (the Server field, on the main view, does), so no purpose uses them.
+    for p in [Normal, Message, Password, Terminal, Url, Search, Username, LoginPassword] {
         assert_eq!(traits(p).credential, None, "{p:?}");
     }
+    assert!(!ime_traits::NATIVE_CREDENTIAL_FIELDS);
 }
 
 #[test]

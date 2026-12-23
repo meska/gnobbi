@@ -776,6 +776,12 @@ declare_class!(
             false
         }
 
+        // The Matrix ID field: `@` on the first page (the native username field used to say so).
+        #[method(keyboardType)]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            if self.ivars().ime_traits.get().email_keyboard { UIKeyboardType::EmailAddress } else { UIKeyboardType::Default }
+        }
+
         #[method_id(textContentType)]
         fn text_content_type(&self) -> Option<Retained<NSString>> {
             // Unspecified (nil) except for the server address.

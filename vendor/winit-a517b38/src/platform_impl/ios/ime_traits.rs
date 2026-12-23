@@ -28,6 +28,10 @@ pub(super) struct Traits {
     pub email_keyboard: bool,
 }
 
+/// Off: typed text of the sign-in fields did not reach the app through the hidden native fields on a real iPhone with iOS 27.2.1, while
+/// the fields on the main view (Server) took it. shortcut: no Passwords AutoFill bar on the sign-in form until the native pair is proven on iOS 27.
+pub(super) const NATIVE_CREDENTIAL_FIELDS: bool = false;
+
 pub(super) fn traits(purpose: ImePurpose) -> Traits {
     let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential, email_keyboard: purpose == ImePurpose::Username };
     match purpose {
@@ -36,8 +40,8 @@ pub(super) fn traits(purpose: ImePurpose) -> Traits {
         ImePurpose::Url => t(false, true, true, None),
         // Other secrets (passphrase, recovery key): kept internal, no AutoFill.
         ImePurpose::Password => t(true, true, false, None),
-        ImePurpose::Username => t(false, true, false, Some(Credential::Username)),
-        ImePurpose::LoginPassword => t(true, true, false, Some(Credential::Password)),
+        ImePurpose::Username => t(false, true, false, NATIVE_CREDENTIAL_FIELDS.then_some(Credential::Username)),
+        ImePurpose::LoginPassword => t(true, true, false, NATIVE_CREDENTIAL_FIELDS.then_some(Credential::Password)),
         _ => t(false, false, false, None),
     }
 }
