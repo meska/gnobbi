@@ -86,6 +86,11 @@ pub struct DemoEvent {
     pub forwarded: bool,
 }
 
+/// «N replies» under a thread root; while the count is unknown just «Thread», never a false «0 replies».
+pub fn reply_label(n: Option<u32>) -> String {
+    n.map_or_else(|| crate::i18n::t("Thread").to_owned(), |n| crate::i18n::plural(n as u64, "{n} reply", "{n} replies"))
+}
+
 impl DemoEvent {
     /// Bubble footer text; never contains the event id.
     pub fn stamp(&self) -> String {
@@ -114,7 +119,7 @@ impl DemoEvent {
     /// «N risposte» under a thread root, with the initials for the latest author's avatar.
     pub fn thread_label(&self) -> Option<(String, String, Option<&str>)> {
         let t = self.thread.as_ref()?;
-        let mut label = crate::i18n::plural(t.num_replies as u64, "{n} reply", "{n} replies");
+        let label = reply_label(t.num_replies);
         let who = t.latest_sender.as_ref().map(|s| s.name.as_deref().unwrap_or(&s.id));
         let initials = who.unwrap_or("").trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
         Some((label, initials, t.latest_sender.as_ref().and_then(|s| s.avatar.as_deref())))

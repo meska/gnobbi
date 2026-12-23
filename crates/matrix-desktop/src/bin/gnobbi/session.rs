@@ -141,7 +141,7 @@ impl ThreadState {
         let held = h.events().len() - self.head();
         // A page that held no reply has nothing older to ask for (the root alone does not report a start).
         if held == 0 { return; }
-        let total = h.events().first().filter(|_| self.head() == 1).and_then(|e| e.thread.as_ref()).map(|t| t.num_replies as usize);
+        let total = h.events().first().filter(|_| self.head() == 1).and_then(|e| e.thread.as_ref()).and_then(|t| t.num_replies).map(|n| n as usize);
         if wants_older(first_visible, held, total, self.at_start, self.stalled, self.growing.is_some()) {
             self.growing = Some(held);
             self.want = self.want.saturating_add(50);

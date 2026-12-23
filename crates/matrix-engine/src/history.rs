@@ -449,7 +449,8 @@ mod quote_tests {
 // shortcut: the SDK gives the count and the latest reply only, so one participant; upgrade if it exposes all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadInfo {
-    pub num_replies: u32,
+    /// None while unknown: the SDK counts the replies it has stored, so a root whose thread was never loaded reads 0, which is not «0 replies».
+    pub num_replies: Option<u32>,
     pub latest_sender: Option<HistorySender>,
     /// Replies by others after our own read marker of the thread (0 while the thread is unknown).
     pub unread: u32,

@@ -16,7 +16,7 @@ fn root(replies: Option<u32>, latest: &str) -> HistoryEvent {
         audio: None,
         styles: Vec::new(), mentions: Vec::new(), highlighted: false,
         thread: replies.map(|num_replies| ThreadInfo {
-            num_replies,
+            num_replies: Some(num_replies),
             latest_sender: Some(HistorySender::new(latest, None)),
             unread: 0, mentions: 0,
         }),
@@ -56,5 +56,18 @@ fn unread_replies_show_next_to_the_count_and_clear_when_the_thread_is_read() {
     assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");
     assert!(rows.clear_thread_unread(&EventId::new("$root")));
     assert!(!rows.clear_thread_unread(&EventId::new("$root")), "nothing left to clear");
+    assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");
+}
+
+#[test]
+fn unknown_reply_count_never_reads_zero_replies() {
+    let scope = RoomScope { account_id: AccountId::new(7), room_id: RoomId::new("!r:test") };
+    let mut rows = DemoHistory::new(scope, 0);
+    let mut unknown = root(Some(1), "@bob:test");
+    unknown.thread.as_mut().unwrap().num_replies = None;
+    rows.prepend_server(vec![unknown]);
+    let label = rows.events()[0].thread_label().unwrap().0;
+    assert!(!label.contains('0') && !label.contains("repl"), "unknown count shown as «{label}»");
+    assert!(rows.refresh_server(vec![root(Some(3), "@bob:test")]), "the count arriving repaints");
     assert_eq!(rows.events()[0].thread_label().unwrap().0, "3 replies");
 }

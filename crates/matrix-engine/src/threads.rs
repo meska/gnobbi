@@ -324,7 +324,7 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
         // `at_start` is not reliable for threads: the whole thread is what the count says.
         let replies = |now: &crate::room_sync::Loaded| now.rows.iter().filter(|r| r.event_id != row.event_id).count();
         for _ in 0..3 {
-            if position(&now).is_some() || replies(&now) >= info.num_replies as usize || now.at_start {
+            if position(&now).is_some() || info.num_replies.is_some_and(|n| replies(&now) >= n as usize) || now.at_start {
                 break;
             }
             // One older page and a short wait for its rows (no polling to a deadline: a refresh must not stall).
@@ -337,6 +337,11 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
             if now.rows.len() == before {
                 break;
             }
+        }
+        // The pages just read are a floor for the count (the SDK's own number is 0 or low when the replies came late); the SDK's thread update raises it for good.
+        let seen = replies(&now) as u32;
+        if seen > 0 && info.num_replies.is_none_or(|n| n < seen) {
+            info.num_replies = Some(seen);
         }
         // Replies by others after the marker; a reply of ours reads everything before it.
         let from = position(&now).map_or(0, |i| i + 1);

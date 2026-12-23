@@ -48,7 +48,7 @@ fn disposable_thread_view_and_list_through_the_timeline() {
             "num_replies": summary.map(|s| s.num_replies), "latest": summary.and_then(|s| s.latest_body.clone())}));
         assert_eq!(replies, ["reply one", "reply two"], "only the thread's events, oldest first");
         assert_eq!(page.root.as_ref().map(|r| r.body.as_str()), Some("root"), "root from the room's timeline");
-        let counted = |page: &crate::threads::ThreadPage| page.root.as_ref().and_then(|r| r.thread.as_ref()).map(|t| t.num_replies);
+        let counted = |page: &crate::threads::ThreadPage| page.root.as_ref().and_then(|r| r.thread.as_ref()).and_then(|t| t.num_replies);
         println!("THREAD_COUNT before={:?}", counted(&page));
         // A third reply arrives while the sync runs: the root's summary must follow on its own.
         sync.sliding_round_after(async { send("bob", "thr-r3", "reply three", Some(root.clone())).await; }).await.unwrap();
@@ -119,7 +119,7 @@ fn disposable_thread_panel_long_thread_in_steps() {
         sorted.dedup();
         let probe = format!("LONG_THREAD {}", serde_json::json!({"server": config["server"], "steps": steps,
             "replies": bodies.len(), "root": page.root.as_ref().map(|r| r.body.clone()),
-            "num_replies": page.root.as_ref().and_then(|r| r.thread.as_ref()).map(|t| t.num_replies)}));
+            "num_replies": page.root.as_ref().and_then(|r| r.thread.as_ref()).and_then(|t| t.num_replies)}));
         println!("{probe}");
         assert_eq!(page.root.as_ref().map(|r| r.body.as_str()), Some("root"), "root always present");
         assert_eq!(sorted, bodies, "oldest first, no duplicates, no root among the replies");
@@ -479,7 +479,7 @@ fn disposable_thread_sticker_is_a_thread_reply_and_main_sticker_is_not() {
             let _ = sync.sliding_round().await;
             let tag = ViewRequests::new().start(scope.clone()).unwrap();
             let (p, _) = sync.open_history(tag, crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: true }).await.unwrap();
-            let ready = p.events.iter().any(|e| e.event_id == in_main) && p.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).is_some_and(|t| t.num_replies >= 1);
+            let ready = p.events.iter().any(|e| e.event_id == in_main) && p.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).is_some_and(|t| t.num_replies >= Some(1));
             main = Some(p);
             if ready { break; }
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -487,7 +487,7 @@ fn disposable_thread_sticker_is_a_thread_reply_and_main_sticker_is_not() {
         let main = main.unwrap();
         assert!(main.events.iter().any(|e| e.event_id == in_main), "main sticker is a main row");
         assert!(!main.events.iter().any(|e| e.event_id == in_thread), "thread sticker is no main row");
-        let n = main.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).map(|t| t.num_replies);
+        let n = main.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).and_then(|t| t.num_replies);
         assert_eq!(n, Some(1), "the root counts the sticker as its one reply");
     });
 }
@@ -711,7 +711,7 @@ fn disposable_thread_replies_leave_the_main_timeline() {
         for _ in 0..10 {
             let page = sync.open_history(ViewRequests::new().start(scope.clone()).unwrap(), vis).await.unwrap().0;
             bodies = page.events.iter().map(|e| e.body.clone()).collect();
-            replies = page.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).map(|t| t.num_replies);
+            replies = page.events.iter().find(|e| e.event_id == root_id).and_then(|e| e.thread.as_ref()).and_then(|t| t.num_replies);
             if replies == Some(3) && bodies.contains(&"main one".to_owned()) { break; }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             if let Ok(diffs) = sync.sliding_round().await { note(diffs); }
@@ -893,7 +893,7 @@ fn disposable_thread_reopen_does_not_wait_for_the_network() {
         }
         let after = after.expect("the reply sent while closed reaches the thread");
         assert_eq!(bodies(&after), ["one", "two", "three", "four"]);
-        assert_eq!(after.root.as_ref().and_then(|r| r.thread.as_ref()).map(|t| t.num_replies), Some(4));
+        assert_eq!(after.root.as_ref().and_then(|r| r.thread.as_ref()).and_then(|t| t.num_replies), Some(4));
         // Last on purpose: the content checks above hold even when this one fails (`fill` paginates over the network).
         assert!(frozen.0 < std::time::Duration::from_secs(3), "reopen waited {:?} for the network", frozen.0);
     });

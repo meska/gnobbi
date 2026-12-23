@@ -426,8 +426,8 @@ mod tests {
             ("reactions · reactions", { let mut e = text(); e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }]; e }),
             ("sticker · attachment mxc", super::test_media("$s:fixture.invalid", Image, "Sticker", Some(10))),
             ("reactions · reactions", { let mut e = super::test_media("$o:fixture.invalid", Image, "Image", Some(10)); e.reactions = like(); e }),
-            ("reactions · reactions", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e.reactions = like(); e }),
-            ("thread_summary · thread", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 }); e }),
+            ("reactions · reactions", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: Some(2), latest_sender: None, unread: 0, mentions: 0 }); e.reactions = like(); e }),
+            ("thread_summary · thread", { let mut e = text(); e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: Some(2), latest_sender: None, unread: 0, mentions: 0 }); e }),
             ("file_card · attachment_name", { let mut e = super::test_media("$f:fixture.invalid", File, "File", Some(10)); e.attachment_name = Some("a.pdf".into()); e }),
             ("media · attachment mxc", super::test_media("$i:fixture.invalid", Image, "Image", Some(10))),
             ("voice · audio", { let mut e = text(); e.audio = Some(matrix_engine::history::AudioInfo { duration_ms: Some(1000), size: None, voice: true, waveform: vec![] }); e }),
@@ -460,7 +460,7 @@ mod tests {
         (e.media, e.text, e.time) = (None, "see https://fixture.invalid/ now, with a few more words to make a wide bubble".into(), "12:34".into());
         e.reactions = vec![matrix_engine::history::Reaction { key: "👍".into(), count: 1, senders: vec![], mine: false, pending: false }];
         let mut thread = e.clone();
-        thread.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 2, latest_sender: None, unread: 0, mentions: 0 });
+        thread.thread = Some(matrix_engine::history::ThreadInfo { num_replies: Some(2), latest_sender: None, unread: 0, mentions: 0 });
         let mut short = e.clone();
         short.text = "ok".into();
         let mut file = super::test_media("$f:fixture.invalid", matrix_engine::history::MediaKind::File, "File", Some(10));
@@ -487,7 +487,7 @@ mod tests {
         let mut e = super::test_media("$m:fixture.invalid", File, "File", None);
         (e.media, e.text) = (None, "see https://fixture.invalid/ now".into());
         e.forwarded = true;
-        e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: 1, latest_sender: None, unread: 0, mentions: 0 });
+        e.thread = Some(matrix_engine::history::ThreadInfo { num_replies: Some(1), latest_sender: None, unread: 0, mentions: 0 });
         let (_, on) = origin_row(&e, COMBOS[2]);
         for l in ["forwarded · forwarded", "body · body", "link_preview · link_preview", "thread_summary · thread", "stamp · time/status"] {
             assert!(on.contains(l), "{l}: {on}");
@@ -1725,7 +1725,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
                             avatar(ui, 20., &pic, &initials, 9., t);
                         }
-                        if ui.link(i18n::plural(th.num_replies as u64, "{n} reply", "{n} replies")).clicked() {
+                        if ui.link(matrix_desktop::reply_label(th.num_replies)).clicked() {
                             thread = true;
                         }
                         // Mentions in the accent, the other unread replies muted; nothing once the thread is read.
