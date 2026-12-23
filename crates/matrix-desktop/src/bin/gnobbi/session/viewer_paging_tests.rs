@@ -71,6 +71,13 @@ impl Rig {
     fn items(&self) -> Vec<String> { self.s.viewer_items().iter().map(|i| i.id.as_str().to_owned()).collect() }
 }
 
+/// Lets the pauses (failed retry, page without pictures) run out.
+fn age(r: &mut Rig) {
+    let back = std::time::Duration::from_secs(40);
+    r.s.viewer_failed_at = r.s.viewer_failed_at.map(|t| t - back);
+    r.s.viewer_asked_at = r.s.viewer_asked_at.map(|t| t - back);
+}
+
 fn names(v: &[&str]) -> Vec<String> { v.iter().map(|n| format!("${n}:t.invalid")).collect() }
 
 /// (a) On the oldest loaded picture the chat is asked for older history.
@@ -116,57 +123,93 @@ fn a_page_in_flight_is_not_asked_twice() {
     for _ in 0..10 { assert!(r.drive().is_empty(), "still waiting for the first"); }
 }
 
-/// (e) Pages with no picture do not stop the viewer at the edge, and a room with endless such pages does not loop.
+/// (e) Pages with no picture do not stop the viewer at the edge, whatever their number; the pause between them keeps it from looping, and only the real start ends it.
 #[test]
-fn empty_passes_neither_block_nor_loop() {
+fn empty_pages_neither_block_nor_loop() {
     let mut r = Rig::new(&["a", "b", "c"]);
     r.s.open_viewer(id("a"), false, "a.png".into());
     let mut req = r.drive().pop().unwrap();
-    for n in 0..10 {
+    // 80 pages of text (the old ceiling was 40), one request per pause, never a burst.
+    for n in 0..80 {
         r.answer(&req, vec![event(&format!("t{n}"), false)], Some("more"));
+        assert!(r.drive().is_empty(), "page {n}: the pause is not over, nothing asked");
+        age(&mut r);
         req = r.drive().pop().unwrap_or_else(|| panic!("page {n} brought no picture and the viewer still sits at the edge: asked again"));
     }
     r.answer(&req, vec![event("o1", true)], Some("more"));
     assert_eq!(r.items(), names(&["o1", "a", "b", "c"]), "the picture behind the text arrived");
-    // Only text from here on: the asking stops by itself.
+    // Text up to the real start: asked until then, nothing after.
     let mut asked = 0;
-    while let Some(req) = r.drive().pop() {
+    loop {
+        age(&mut r);
+        let Some(req) = r.drive().pop() else { break };
         asked += 1;
-        assert!(asked < 200, "endless pagination");
-        r.answer(&req, vec![event(&format!("x{asked}"), false)], Some("more"));
+        assert!(asked < 500, "endless pagination");
+        r.answer(&req, vec![event(&format!("x{asked}"), false)], if asked < 300 { Some("more") } else { None });
     }
-    assert_eq!(asked, 40, "bounded at the cap");
+    assert_eq!(asked, 300, "walked to the start");
+    for _ in 0..20 { age(&mut r); assert!(r.drive().is_empty(), "nothing asked after the start"); }
 }
 
-/// A page that failed is asked again after a pause, a few times.
+/// A room of 250 pictures is walked back to the first one, one page at a time, the viewer staying on the picture it showed.
+#[test]
+fn a_room_of_250_pictures_is_walked_to_the_first() {
+    let first: Vec<String> = (226..=250).map(|n| format!("p{n}")).collect();
+    let mut r = Rig::new(&first.iter().map(String::as_str).collect::<Vec<_>>());
+    r.s.open_viewer(id("p226"), false, "p226.png".into());
+    let mut next: u32 = 225;
+    let mut asked = 0;
+    loop {
+        age(&mut r);
+        let sent = r.drive();
+        assert!(sent.len() <= 1, "a request per tick at most: {}", sent.len());
+        let Some(req) = sent.into_iter().next() else { break };
+        asked += 1;
+        let page: Vec<_> = (next.saturating_sub(24).max(1)..=next).map(|n| event(&format!("p{n}"), true)).collect();
+        next = next.saturating_sub(25);
+        r.answer(&req, page, if next > 0 { Some("more") } else { None });
+        let (before, shown) = (r.items().iter().position(|i| *i == r.s.viewer.as_ref().unwrap().id.as_str()).unwrap(), r.s.viewer.as_ref().unwrap().id.clone());
+        assert!(before >= 24 || next == 0, "the new pictures joined before the one shown, which kept its id");
+        for _ in 0..before { r.s.step_viewer(-1); } // the user swipes back to the oldest one
+        assert_ne!(r.s.viewer.as_ref().unwrap().id, shown);
+    }
+    assert_eq!(asked, 9);
+    let items = r.items();
+    assert_eq!((items.len(), items.first().map(String::as_str)), (250, Some("$p1:t.invalid")));
+    assert_eq!(r.s.viewer.as_ref().unwrap().id, id("p1"), "the swipes reached the first picture of the room");
+}
+
+/// A page that failed is asked again after a pause, with no ceiling on the tries (the pause grows), and never in a burst.
 #[test]
 fn a_failed_page_is_asked_again_after_a_pause_not_in_a_loop() {
     let mut r = Rig::new(&["a", "b", "c"]);
     r.s.open_viewer(id("a"), false, "a.png".into());
     let req = r.drive().pop().unwrap();
     r.fail(&req);
-    assert!(r.drive().is_empty(), "not at once");
+    for _ in 0..50 { assert!(r.drive().is_empty(), "not at once, whatever the number of ticks"); }
     let mut again = 0;
-    for _ in 0..10 {
-        r.s.viewer_failed_at = r.s.viewer_failed_at.map(|t| t - std::time::Duration::from_secs(5));
+    for _ in 0..24 {
+        age(&mut r);
         if let Some(req) = r.drive().pop() { again += 1; r.fail(&req); }
     }
-    assert_eq!(again, 3, "retried 3 times");
+    assert!(again >= 12, "{again} tries: still asked after twelve failures, the viewer at the edge does not give up while the SDK has more");
+    assert!(r.s.viewer_retry_wait().is_some_and(|w| w <= VIEWER_RETRY_MAX), "the pause is bounded");
 }
 
 /// Answers the older pages the viewer asks for, `per_page` pictures and one text each, until it stops or `max` pages; the number asked.
 fn walk(r: &mut Rig, per_page: usize, max: usize) -> usize {
     let mut asked = 0;
-    while let Some(req) = r.drive().pop() {
+    loop {
+        age(r);
+        let Some(req) = r.drive().pop() else { break };
         asked += 1;
         if asked >= max { break; }
         let ev: Vec<_> = (0..per_page).map(|k| event(&format!("p{asked}_{k}"), true)).chain(std::iter::once(event(&format!("txt{asked}"), false))).collect();
-        r.answer(&req, ev, Some("more"));
+        r.answer(&req, ev, if asked < max - 1 { Some("more") } else { None });
     }
     asked
 }
 
-fn age(r: &mut Rig) { r.s.viewer_failed_at = r.s.viewer_failed_at.map(|t| t - std::time::Duration::from_secs(5)); }
 
 /// A picture that is not in the chat's list (opened from a thread panel) asks for nothing.
 #[test]
@@ -220,23 +263,21 @@ fn a_step_of_the_user_rearms_the_retries() {
     assert!(asked > 0, "the step rearmed the retries");
 }
 
-/// The page counter restarts when an OLDER page brought pictures: 3 x 30 text pages with a picture between them go past the cap of 40.
+/// Pictures sparse among long runs of text: 3 gaps of 60 pages (1500 events each, past the old ceiling of 40) are all crossed.
 #[test]
-fn the_page_counter_restarts_when_an_older_page_brings_pictures() {
+fn sparse_pictures_behind_long_text_runs_are_reached() {
     let mut r = Rig::new(&["a", "b", "c"]);
     r.s.open_viewer(id("a"), false, "a.png".into());
-    let mut total = 0;
     for round in 0..3 {
-        for n in 0..30 {
+        for n in 0..60 {
+            age(&mut r);
             let req = r.drive().pop().unwrap_or_else(|| panic!("round {round} page {n}: stopped"));
-            total += 1;
             r.answer(&req, vec![event(&format!("t{round}_{n}"), false)], Some("more"));
         }
+        age(&mut r);
         let req = r.drive().pop().unwrap_or_else(|| panic!("round {round}: stopped before the picture"));
-        total += 1;
         r.answer(&req, vec![event(&format!("o{round}"), true)], Some("more"));
     }
-    assert!(total > 40, "{total}");
     assert_eq!(r.items().len(), 6);
 }
 
@@ -245,7 +286,7 @@ fn the_page_counter_restarts_when_an_older_page_brings_pictures() {
 fn a_new_picture_at_the_end_does_not_restart_the_counter() {
     let mut r = Rig::new(&["a", "b", "c"]);
     r.s.open_viewer(id("a"), false, "a.png".into());
-    assert_eq!(walk(&mut r, 0, 300), 40);
+    assert_eq!(walk(&mut r, 0, 30), 29, "text only, walked to the start");
     for round in 0..3 {
         r.s.history.activity(&scope());
         for q in r.drive().into_iter().filter(|q| q.before.is_none()) {
@@ -283,4 +324,31 @@ fn reopening_the_same_picture_rearms_the_retries() {
     let mut after = 0;
     for _ in 0..20 { age(&mut r); for q in r.drive() { after += 1; r.fail(&q); } }
     assert!(after >= 1, "reopening retries again");
+}
+
+/// Walking past hundreds of pictures does not keep a texture for each: the thumbnails over the budget and out of sight go; the viewer's window, the rows on screen and what is not a still stay.
+#[test]
+fn a_walk_past_hundreds_of_pictures_keeps_the_thumbnails_bounded() {
+    let ctx = egui::Context::default();
+    let mut r = Rig::new(&["a", "b", "c", "d", "e"]);
+    r.s.open_viewer(id("c"), false, "c.png".into());
+    let tex = |n: &str| ctx.load_texture(n, egui::ColorImage::filled([600, 600], egui::Color32::GRAY), Default::default());
+    for n in ["a", "b", "c", "d", "e"].into_iter().map(String::from).chain((0..400).map(|n| format!("m{n}"))) {
+        r.s.pictures.insert(id(&n), tex(&n));
+        r.s.still.insert(id(&n));
+    }
+    r.s.pictures.insert(id("gif"), tex("gif")); // moving: it has its own cap
+    r.s.heights.on_screen = vec![id("m7")];
+    let bytes = |s: &Session| s.pictures.values().map(|t| t.size()[0] * t.size()[1] * 4).sum::<usize>();
+    let cap = matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch());
+    assert!(bytes(&r.s) > 2 * cap, "the walk went over the budget");
+    r.s.trim_pictures();
+    assert!(bytes(&r.s) <= 2 * cap, "{} bytes after the trim", bytes(&r.s));
+    for kept in ["a", "b", "c", "d", "e", "m7", "gif"] { assert!(r.s.pictures.contains_key(&id(kept)), "{kept} stays"); }
+    assert_eq!(r.s.pictures.len(), 7, "the rest went");
+    // Without a viewer the chat's pictures are not touched.
+    r.s.close_viewer();
+    for n in 0..400 { r.s.pictures.insert(id(&format!("z{n}")), tex("z")); r.s.still.insert(id(&format!("z{n}"))); }
+    r.s.trim_pictures();
+    assert_eq!(r.s.pictures.len(), 407);
 }

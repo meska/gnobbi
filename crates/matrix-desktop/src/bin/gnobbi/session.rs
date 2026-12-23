@@ -206,11 +206,16 @@ pub enum Target {
 /// Files read from disk: `(the composer they were picked in, [(name, bytes or None when unreadable / too big)])`.
 type FileBatch = (Target, Option<matrix_domain::RoomScope>, Vec<(Option<String>, Option<Vec<u8>>)>);
 
-/// Pages in a row without a new picture the viewer at the edge may ask for (the count restarts when a picture arrives): a chat of text only must not be walked to its start.
-const VIEWER_PAGES: u8 = 40;
-/// Retries of a failed older page for the viewer, and the pause before each (both restart when a picture arrives).
-const VIEWER_RETRIES: u8 = 3;
+/// Pause between two older pages that brought no picture: the viewer at the edge walks any gap of text without a fixed ceiling, but not in a tight loop.
+const VIEWER_PAGE_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+/// Retries of a failed older page for the viewer (no ceiling), and the pause before each (both restart when a picture arrives or the user steps).
 const VIEWER_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+const VIEWER_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The pause before the `retries`-th new try of a failed older page: it doubles up to `VIEWER_RETRY_MAX`, so a slow server is asked at most twice a minute and the viewer never gives up while the SDK says there is more.
+fn viewer_retry_pause(retries: u8) -> std::time::Duration {
+    (VIEWER_RETRY_PAUSE * 2u32.pow(u32::from(retries.min(5)))).min(VIEWER_RETRY_MAX)
+}
 
 /// An attachment on its way out.
 pub struct Upload {
@@ -346,11 +351,11 @@ pub struct Session {
     shelf: crate::attach::Shelf<matrix_domain::RoomScope>,
     files_in: (std::sync::mpsc::Sender<FileBatch>, std::sync::mpsc::Receiver<FileBatch>),
     reads: usize,
-    /// Pages of older history the open viewer asked for since the list last grew (it stops after `VIEWER_PAGES`).
-    viewer_pages: u8,
+    /// When the open viewer last asked for an older page, since the list last grew: the next one waits `VIEWER_PAGE_PAUSE`.
+    viewer_asked_at: Option<std::time::Instant>,
     /// How many pictures the viewer's list had at the last tick: a different count means a page brought some.
     viewer_seen: usize,
-    /// Since when the older page the viewer needs is `Failed`, and the retries made (`VIEWER_RETRIES`).
+    /// Since when the older page the viewer needs is `Failed`, and the retries made.
     viewer_failed_at: Option<std::time::Instant>,
     viewer_retries: u8,
     /// The full picture of the element the viewer left, read after it left: back on it, it shows at once.
@@ -706,7 +711,7 @@ impl Session {
             shelf: Default::default(),
             files_in: std::sync::mpsc::channel(),
             reads: 0,
-            viewer_pages: 0,
+            viewer_asked_at: None,
             viewer_seen: 0,
             viewer_failed_at: None,
             viewer_retries: 0,
@@ -1631,6 +1636,7 @@ impl Session {
             self.forget_redacted();
             if let Some(wait) = self.media.retry_in() { ctx.request_repaint_after(wait); }
         }
+        self.trim_pictures();
         if let Some((id, result)) = self.media.take_original() {
             if self.sticker_from.as_ref() == Some(&id) {
                 self.sticker_from = None;
@@ -1837,16 +1843,16 @@ impl Session {
             // The counters restart only when a page OLDER than the open picture brought pictures (it moved the picture up the list).
             let seen = self.viewer.as_ref().and_then(|v| self.viewer_items().iter().position(|i| i.id == v.id)).unwrap_or(0);
             if seen > std::mem::replace(&mut self.viewer_seen, seen) {
-                (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
+                (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
             }
             let older = self.viewer_wants_older();
             // A failed page is asked again after a pause, a few times: the viewer is not on a chat row, so `load_older_near_top` would never retry it.
-            let failed = older && self.history.older_failed() && self.viewer_retries < VIEWER_RETRIES && !self.unread_pending() && self.search_jump.is_none();
+            let failed = older && self.history.older_failed() && !self.unread_pending() && self.search_jump.is_none();
             if !failed { self.viewer_failed_at = None; } // a stale pause would wake the UI at every frame
-            let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= VIEWER_RETRY_PAUSE;
+            let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= viewer_retry_pause(self.viewer_retries);
             self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
-            if retry { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries + 1); } // counted even when nothing is sent
-            if older && self.pending.is_some() { self.viewer_pages += 1; }
+            if retry { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries.saturating_add(1)); } // counted even when nothing is sent
+            if older && self.pending.is_some() { self.viewer_asked_at = Some(std::time::Instant::now()); }
         }
         if let (Some(request), Some((tx, _))) = (self.pending.take(), &mut self.route) {
             if let Err(e) = tx.try_send(request) {
@@ -3549,7 +3555,7 @@ impl Session {
         self.media.cancel_video_bytes();
         self.viewer_shared = false;
         self.media.cancel_original();
-        (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
+        (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
         // The tap is the user's Play: without an in-app player it goes straight to the system's (Linux), no viewer in between.
         if video {
@@ -3764,14 +3770,31 @@ impl Session {
         }).collect()
     }
 
-    /// Time left of the pause before the viewer asks a failed older page again (the background frame is 60 s on desktop).
+    /// Time left before the viewer may ask an older page again: the pause after a failed one, or after a page without pictures (the background frame is 60 s on desktop).
     fn viewer_retry_wait(&self) -> Option<std::time::Duration> {
-        self.viewer_failed_at.filter(|_| self.viewer_retries < VIEWER_RETRIES).map(|t| VIEWER_RETRY_PAUSE.saturating_sub(t.elapsed()))
+        let failed = self.viewer_failed_at.map(|t| viewer_retry_pause(self.viewer_retries).saturating_sub(t.elapsed()));
+        let paged = self.viewer_asked_at.filter(|t| self.viewer.is_some() && t.elapsed() < VIEWER_PAGE_PAUSE).map(|t| VIEWER_PAGE_PAUSE - t.elapsed());
+        failed.into_iter().chain(paged).min()
+    }
+
+    /// While the viewer is open every thumbnail it steps over stays in `pictures` (it frees only on room change): over twice the cap of `thumbs`, the still ones out of sight go;
+    /// the LRU hands the recent ones back and the rest is asked again if it comes into view, so a walk through hundreds of pictures holds at most ~2 caps of thumbnails.
+    fn trim_pictures(&mut self) {
+        const WINDOW: usize = 3;
+        if self.viewer.is_none() || self.pictures.len() < 32 { return; }
+        let weight = |t: &egui::TextureHandle| matrix_desktop::thumb_cache::rgba_bytes(t.size()[0], t.size()[1]);
+        if self.pictures.values().map(weight).sum::<usize>() <= 2 * matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch()) { return; }
+        let items = self.viewer_items();
+        let at = self.viewer.as_ref().and_then(|v| items.iter().position(|i| i.id == v.id)).unwrap_or(0);
+        let near = items[at.saturating_sub(WINDOW)..(at + WINDOW + 1).min(items.len())].iter().map(|i| &i.id).chain(self.viewer.iter().map(|v| &v.id));
+        let keep: std::collections::HashSet<&EventId> = near.chain(&self.heights.on_screen).chain(self.thread.iter().flat_map(|t| &t.heights.on_screen)).chain(self.windows.iter().flat_map(|(_, w)| &w.heights.on_screen)).collect();
+        let still = &self.still;
+        self.pictures.retain(|id, _| keep.contains(id) || !still.contains(id));
     }
 
     /// The viewer is near the oldest loaded picture: the chat may load an older page.
     fn viewer_wants_older(&self) -> bool {
-        viewer_asks_older(self.viewer_shared, self.viewer_pages, self.viewer.as_ref().map(|v| (v, self.viewer_items())))
+        viewer_asks_older(self.viewer_shared, self.viewer_asked_at, self.viewer.as_ref().map(|v| (v, self.viewer_items())))
     }
 
     /// Test hook: the first picture of the loaded chat.
@@ -3791,7 +3814,7 @@ impl Session {
         self.media.cancel_original();
         self.media.cancel_video_bytes();
         // The user's own step rearms the paging and the retries.
-        (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
+        (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
         #[cfg(target_os = "ios")]
         self.native_close();
@@ -4708,8 +4731,8 @@ fn settle_chat_card<T>(chat: Option<bool>, card: Option<T>, info: bool, other_pa
 }
 
 /// The viewer on the chat's first pictures asks for older history; on the shared-media grid never (the grid has its own passes).
-fn viewer_asks_older(shared: bool, pages: u8, viewer: Option<(&crate::viewer::Viewer, Vec<crate::viewer::Item>)>) -> bool {
-    !shared && pages < VIEWER_PAGES && viewer.is_some_and(|(v, items)| v.near_start(&items))
+fn viewer_asks_older(shared: bool, asked_at: Option<std::time::Instant>, viewer: Option<(&crate::viewer::Viewer, Vec<crate::viewer::Item>)>) -> bool {
+    !shared && asked_at.is_none_or(|t| t.elapsed() >= VIEWER_PAGE_PAUSE) && viewer.is_some_and(|(v, items)| v.near_start(&items))
 }
 
 #[test]
@@ -4717,8 +4740,8 @@ fn the_viewer_opened_from_the_shared_grid_never_pages_the_chat() {
     let item = |id: &str| crate::viewer::Item { id: EventId::new(id), video: false, name: String::new() };
     let items = vec![item("$new"), item("$b"), item("$old")];
     let viewer = crate::viewer::Viewer::new(EventId::new("$new"), false, String::new());
-    assert!(viewer_asks_older(false, 0, Some((&viewer, items.clone()))), "chat: first picture asks");
-    assert!(!viewer_asks_older(true, 0, Some((&viewer, items))), "grid: first picture does not");
+    assert!(viewer_asks_older(false, None, Some((&viewer, items.clone()))), "chat: first picture asks");
+    assert!(!viewer_asks_older(true, None, Some((&viewer, items))), "grid: first picture does not");
 }
 
 #[test]
