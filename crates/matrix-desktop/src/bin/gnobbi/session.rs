@@ -1842,6 +1842,7 @@ impl Session {
             let older = self.viewer_wants_older();
             // A failed page is asked again after a pause, a few times: the viewer is not on a chat row, so `load_older_near_top` would never retry it.
             let failed = older && self.history.older_failed() && self.viewer_retries < VIEWER_RETRIES && !self.unread_pending() && self.search_jump.is_none();
+            if !failed { self.viewer_failed_at = None; } // a stale pause would wake the UI at every frame
             let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= VIEWER_RETRY_PAUSE;
             self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
             if retry { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries + 1); } // counted even when nothing is sent
@@ -3548,7 +3549,7 @@ impl Session {
         self.media.cancel_video_bytes();
         self.viewer_shared = false;
         self.media.cancel_original();
-        self.viewer_pages = 0;
+        (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
         // The tap is the user's Play: without an in-app player it goes straight to the system's (Linux), no viewer in between.
         if video {

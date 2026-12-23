@@ -257,3 +257,30 @@ fn a_new_picture_at_the_end_does_not_restart_the_counter() {
     }
     assert!(r.items().len() > 3, "the new pictures are in the list");
 }
+
+#[test]
+fn closing_the_viewer_during_the_pause_stops_the_wake() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    let req = r.drive().pop().unwrap();
+    r.fail(&req);
+    r.drive();
+    assert!(r.s.viewer_retry_wait().is_some_and(|w| w <= std::time::Duration::from_secs(1)), "viewer open: the pause is running");
+    r.s.close_viewer();
+    r.drive();
+    assert_eq!(r.s.viewer_retry_wait(), None, "no viewer: no wake-up at every frame");
+}
+
+#[test]
+fn reopening_the_same_picture_rearms_the_retries() {
+    let mut r = Rig::new(&["a", "b", "c", "d", "e", "f"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    let req = r.drive().pop().unwrap();
+    r.fail(&req);
+    for _ in 0..20 { age(&mut r); if let Some(q) = r.drive().pop() { r.fail(&q); } }
+    r.s.close_viewer();
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    let mut after = 0;
+    for _ in 0..20 { age(&mut r); for q in r.drive() { after += 1; r.fail(&q); } }
+    assert!(after >= 1, "reopening retries again");
+}
