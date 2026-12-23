@@ -297,7 +297,8 @@ pub(crate) async fn send_sticker(
 /// classic sync, which the app does not use.
 // shortcut: reads at most 3 older pages of each thread (until the root shows); a longer thread keeps
 // the SDK's count (or none), its unread counts what was read, and a page that is slow to apply is not waited for. One `Timeline` per root.
-pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Room, rows: &mut [crate::history::HistoryEvent]) {
+// `to_root` false (the first emission from the cache) never goes to the network.
+pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Room, rows: &mut [crate::history::HistoryEvent], to_root: bool) {
     use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
     let Some(me) = room.client().user_id().map(ToOwned::to_owned) else {
         return;
@@ -325,7 +326,7 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
         let replies = |now: &crate::room_sync::Loaded| now.rows.iter().filter(|r| r.event_id != row.event_id).count();
         let whole = |now: &crate::room_sync::Loaded| now.rows.iter().any(|r| r.event_id == row.event_id);
         // The SDK's number can be too low (replies that came while closed), so the thread is read to its root, marker or not.
-        for _ in 0..3 {
+        for _ in 0..if to_root { 3 } else { 0 } {
             if whole(&now) {
                 break;
             }
@@ -340,9 +341,9 @@ pub(crate) async fn annotate_unread(timelines: &Timelines, room: &matrix_sdk::Ro
                 break;
             }
         }
-        // A thread read to its root gives the count; a partly read one never publishes a partial N (the SDK's own stays, raised to what was seen).
+        // A thread read to its root gives the count; a partly read one never publishes a partial N (the SDK's own stays only if not below what was seen: a lower one is known to be short).
         let seen = replies(&now) as u32;
-        info.num_replies = if whole(&now) { Some(seen).filter(|n| *n > 0) } else { info.num_replies.map(|n| n.max(seen)) };
+        info.num_replies = if whole(&now) { Some(seen).filter(|n| *n > 0) } else { info.num_replies.filter(|n| *n >= seen) };
         // Replies by others after the marker; a reply of ours reads everything before it.
         let from = position(&now).map_or(0, |i| i + 1);
         (info.unread, info.mentions) = (0, 0);

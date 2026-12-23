@@ -3440,7 +3440,7 @@ async fn saved_page(
         tokio::time::sleep(Duration::from_millis(150)).await;
         now = loaded(&room, &timeline).await;
     }
-    crate::threads::annotate_unread(timelines, &room, &mut now.rows).await;
+    crate::threads::annotate_unread(timelines, &room, &mut now.rows, false).await;
     let next = cursor(&now.rows, now.at_start);
     tracing::info!("room_open first_items source=cache ms={} rows={}", t0.elapsed().as_millis(), now.rows.len());
     Ok(crate::history::HistoryPage {
@@ -3473,7 +3473,7 @@ pub(crate) async fn open_page(
     let timeline = timelines.get(&room).await?;
     // Best effort: a failed gap keeps what is saved.
     let (mut now, _) = fill(&room, &timeline, PAGE, None).await;
-    crate::threads::annotate_unread(timelines, &room, &mut now.rows).await;
+    crate::threads::annotate_unread(timelines, &room, &mut now.rows, true).await;
     let next = cursor(&now.rows, now.at_start);
     Ok((
         crate::history::HistoryPage {
@@ -3915,7 +3915,7 @@ async fn load_history(
     // A jump's page starts at its event (more rows above it come by scrolling), else it is one page.
     let from = jump_from.map_or(now.rows.len().saturating_sub(PAGE), |at| at.min(now.rows.len().saturating_sub(PAGE)));
     let mut events: Vec<_> = now.rows.drain(from..).collect();
-    crate::threads::annotate_unread(timelines, &room, &mut events).await;
+    crate::threads::annotate_unread(timelines, &room, &mut events, true).await;
     // Rows left over older than this page still count as "more" even at the start.
     let next = cursor(&events, now.at_start && from == 0);
     // Only the newest page ends at the room's tail, where the unsent messages sit.

@@ -21,13 +21,15 @@ async fn page_to_root(client: &matrix_sdk::Client, scope: &RoomScope, account: A
         let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: next.is_none(), until: None };
         assert!(crate::room_sync::serve_history(client, &timelines, account, request, &mut out).await);
         // `serve_history` has answered when it returns: what it sent is in the channel, nothing is waited for by the clock.
-        let (mut got, mut end) = (false, false);
+        // The first emission is the cache one (never the network), the last has the root's count read to its end.
+        let (mut got, mut end, mut found) = (false, false, None);
         while let Ok(r) = results.try_recv() {
             match r.page {
                 Ok(p) => {
                     got = true;
                     if let Some(e) = p.events.iter().find(|e| e.event_id.as_str() == root) {
-                        return e.thread.as_ref().and_then(|t| t.num_replies);
+                        found = Some(e.thread.as_ref().and_then(|t| t.num_replies));
+                        continue;
                     }
                     seen.push(format!("{} rows, next {}", p.events.len(), p.next.is_some()));
                     end = p.next.is_none();
@@ -35,6 +37,9 @@ async fn page_to_root(client: &matrix_sdk::Client, scope: &RoomScope, account: A
                 }
                 Err(e) => seen.push(format!("page error {e:?}")),
             }
+        }
+        if let Some(n) = found {
+            return n;
         }
         // A failed page is asked again; the end of the room without the root is the only way out.
         if end && got {
@@ -105,7 +110,15 @@ fn thread_reply_count_after_restart_body() {
 #[cfg(unix)]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
 fn disposable_thread_reply_count_late_replies() {
-    std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(false)).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(3, false)).unwrap().join().unwrap();
+}
+
+/// A thread of 110 replies born while the client is closed (more than the 3 pages read at the restart): never a number below 110, at any read.
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_thread_reply_count_long_born_closed() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(110, false)).unwrap().join().unwrap();
 }
 
 /// A long thread (80 replies) whose count the SDK does not know: never a number below the real one (none, or 80).
@@ -113,17 +126,17 @@ fn disposable_thread_reply_count_late_replies() {
 #[cfg(unix)]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
 fn disposable_thread_reply_count_long_thread() {
-    std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(true)).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(80, true)).unwrap().join().unwrap();
 }
 
 #[cfg(unix)]
-fn late_body(long: bool) {
+fn late_body(replies: u32, long: bool) {
     use crate::{ViewRequests, persistence::AccountStore, room_sync::RoomSync};
     const PASS: &str = "synthetic-passphrase-thread-count-late";
     let config = fixture();
     let url = config["url"].as_str().unwrap().to_owned();
-    let account = AccountId::new(if long { 96 } else { 95 });
-    let stores = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(if long { "thread-count-long" } else { "thread-count-late" });
+    let account = AccountId::new(if long { 96 } else if replies > 3 { 97 } else { 95 });
+    let stores = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(if long { "thread-count-long" } else if replies > 3 { "thread-count-closed" } else { "thread-count-late" });
     use std::os::unix::fs::DirBuilderExt as _;
     let _ = std::fs::remove_dir_all(&stores);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&stores).unwrap();
@@ -140,7 +153,6 @@ fn late_body(long: bool) {
                 room_request(&config, "bob", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/{txn}"), content).await["event_id"].as_str().unwrap().to_owned()
             }
         };
-        let replies = if long { 80 } else { 3 };
         let thread = |root: String, from: u32| {
             let put = &put;
             async move {
@@ -195,8 +207,8 @@ fn late_body(long: bool) {
         for round in 0..4 {
             let _ = again.sliding_round().await;
             let n = page_to_root(&client2, &scope, account, &root).await;
-            if long {
-                assert!(n.is_none() || n == Some(80), "round {round}: a partial count {n:?} of 80");
+            if replies > 3 {
+                assert!(n.is_none() || n == Some(replies), "round {round}: a partial count {n:?} of {replies}");
             } else {
                 assert_eq!(n, Some(3), "round {round}: the replies that came while closed are all counted");
             }
