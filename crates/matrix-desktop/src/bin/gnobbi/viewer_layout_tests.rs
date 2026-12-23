@@ -211,6 +211,7 @@ fn pressed(touch: bool, label: &str) -> Vec<&'static str> {
     crate::mobile::FORCE_TOUCH.set(touch);
     let items = items();
     let mut v = Viewer::new(items[2].id.clone(), false, "m2".into());
+    v.original = Some(crate::icons::test_context().load_texture("full", egui::ColorImage::filled([4, 4], egui::Color32::GRAY), Default::default())); // Share needs the full picture
     let mut got = Vec::new();
     crate::media_cards::probe::press(vec2(1280., 800.), Some(label), |ui| {
         got.push(match v.show(ui.ctx(), None, &items, None) {
@@ -220,6 +221,7 @@ fn pressed(touch: bool, label: &str) -> Vec<&'static str> {
             Action::Close => "close",
             Action::Open => "open",
             Action::Origin => "origin",
+            Action::Retry => "retry",
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             Action::SaveAs(n) if n == "m2" => "save-m2",
             #[cfg(not(any(target_os = "ios", target_os = "android")))]

@@ -70,6 +70,8 @@ pub enum Action {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     SaveAs(String),
     Open,
+    /// The picture failed for good: ask for it again.
+    Retry,
     Go(Item),
     /// The message this item came from.
     Origin,
@@ -207,6 +209,12 @@ impl Viewer {
             },
         }
     }
+
+    /// The full picture arrived while the viewer was elsewhere.
+    pub fn set_texture(&mut self, tex: egui::TextureHandle) { self.original = Some(tex); }
+
+    /// «Retry» after the automatic ones gave up: a fresh visit.
+    pub fn again(&mut self) { self.failed = false; self.tries = 0; self.retry_at = None; }
 
     /// True once when the wait before the next automatic read of the original is over: the session asks for it again.
     pub fn retry_due(&mut self, now: Instant) -> bool {
@@ -372,7 +380,7 @@ impl Viewer {
                         if saves && sharing {
                             // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
                             let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
-                            if ui.add_enabled_ui(!(!self.video && self.original.is_none() && (self.failed || self.tries > 0)), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
+                            if ui.add_enabled_ui(self.video || self.original.is_some(), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
                                 self.opening = true;
                                 self.share = true;
                                 action = Action::Open;
@@ -391,8 +399,11 @@ impl Viewer {
                 }
                 let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
                 let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());
-                // A photo that only has its thumbnail shows that, without the error; a video that failed to play says so.
-                if self.failed && (self.video || tex.is_none()) { ui.label(i18n::t("Cannot open the content")); }
+                // A photo that failed for good says so and can be asked again, over its thumbnail if it has one.
+                if self.failed && self.original.is_none() {
+                    ui.label(i18n::t("Cannot open the content"));
+                    if !self.video && !self.avatar && ui.button(i18n::t("Retry")).clicked() { action = Action::Retry; }
+                }
                 let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
                 if let Some(tex) = tex {
@@ -995,6 +1006,7 @@ mod tests {
         // The answer to `Open` is the download of this event's file, which `open_external` then hands to the share sheet.
         crate::mobile::FORCE_TOUCH.set(true);
         let mut v = Viewer::new(EventId::new("$a"), false, "foto.png".into());
+        v.original = Some(crate::icons::test_context().load_texture("full", egui::ColorImage::filled([4, 4], egui::Color32::GRAY), Default::default()));
         let mut got = Vec::new();
         crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Share")), |ui| { got.push(v.show(ui.ctx(), None, &[], None)); });
         crate::mobile::FORCE_TOUCH.set(false);

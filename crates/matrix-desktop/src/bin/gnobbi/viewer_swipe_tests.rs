@@ -548,8 +548,8 @@ fn drawn(video: bool, failed: bool, thumbnail: bool, original: bool) -> (bool, b
 }
 
 #[test]
-fn a_photo_that_does_not_open_shows_its_thumbnail_without_the_error_and_the_placeholder_only_without_one() {
-    assert_eq!(drawn(false, true, true, false), (false, true), "thumbnail, no original: the thumbnail, no error");
+fn a_photo_that_does_not_open_shows_its_thumbnail_with_the_error_and_the_placeholder_only_without_one() {
+    assert_eq!(drawn(false, true, true, false), (true, true), "thumbnail, no original: the thumbnail and the error (with its Retry)");
     assert_eq!(drawn(false, true, false, false), (true, false), "neither: the placeholder with the error");
     assert_eq!(drawn(false, false, true, true), (false, true), "the original replaces the thumbnail");
     assert_eq!(drawn(true, true, true, false), (true, true), "a video that failed to play still says so");

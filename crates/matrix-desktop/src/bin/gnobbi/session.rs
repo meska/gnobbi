@@ -345,6 +345,8 @@ pub struct Session {
     reads: usize,
     /// Pages of older history the open viewer already asked for (it stops asking after `VIEWER_PAGES`).
     viewer_pages: u8,
+    /// The full picture of the element the viewer left, read after it left: back on it, it shows at once.
+    kept_original: Option<(EventId, egui::TextureHandle)>,
     /// Cancel and progress of the sends, filled once the worker's session is up.
     send_control: matrix_engine::sending::ControlSlot,
     /// The file a card asked to open: its download ends in the system opener, with no viewer in between.
@@ -698,6 +700,7 @@ impl Session {
             files_in: std::sync::mpsc::channel(),
             reads: 0,
             viewer_pages: 0,
+            kept_original: None,
             send_control,
             opening_file: None,
             opening_name: String::new(),
@@ -1617,6 +1620,11 @@ impl Session {
             }
             self.forget_redacted();
             if let Some(wait) = self.media.retry_in() { ctx.request_repaint_after(wait); }
+        }
+        if let Some((id, p)) = self.media.take_kept() {
+            let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
+            self.kept_original = Some((id.clone(), ctx.load_texture(format!("original-{}", id.as_str()), image, Default::default())));
+            changed = true;
         }
         if let Some((id, result)) = self.media.take_original() {
             if self.sticker_from.as_ref() == Some(&id) {
@@ -3770,7 +3778,9 @@ impl Session {
         self.video_wanted = None;
         // With a native player a swipe onto a video only shows its poster; Play opens the controller.
         if item.video && matrix_engine::native_fullscreen::step_autoplays(cfg!(target_os = "ios")) { self.viewer_video_start(&item.id); }
-        if !item.video && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, item.id.clone()); }
+        let kept = self.kept_original.take().filter(|(id, _)| *id == item.id);
+        if !item.video && let Some((_, tex)) = kept && let Some(viewer) = &mut self.viewer { viewer.set_texture(tex); }
+        else if !item.video && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, item.id.clone()); }
         self.shared_more_for_viewer();
     }
 
@@ -3787,6 +3797,8 @@ impl Session {
         if let (true, Some(shared), Some(v)) = (self.viewer_shared, &mut self.shared, &self.viewer) { shared.reveal_viewed(&v.id); }
         self.media.cancel_original();
         self.media.cancel_video_bytes();
+        self.kept_original = None;
+        self.media.take_kept();
         self.avatar_full = None;
         self.viewer = None;
         #[cfg(target_os = "ios")]
@@ -3815,6 +3827,8 @@ impl Session {
             .flatten();
         viewer.set_video(playing);
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
+        // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
+        if self.media.large_waiting() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
         for control in viewer.take_controls() {
             match control {
                 crate::viewer::Control::TogglePlay => self.video.toggle_play(),
@@ -3825,6 +3839,11 @@ impl Session {
         match action {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
             crate::viewer::Action::Close => { self.close_viewer(); }
+            crate::viewer::Action::Retry => {
+                viewer.again();
+                if let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, viewer.id.clone()); }
+                ctx.request_repaint();
+            }
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             crate::viewer::Action::SaveAs(name) => {
                 let event = viewer.id.clone();
