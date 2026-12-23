@@ -300,6 +300,9 @@ impl HistorySession {
         self.local.take()
     }
 
+    /// An older page failed (not the tail read, which `load_older` cannot retry).
+    pub fn older_failed(&self) -> bool { self.status == HistoryStatus::Failed && !self.live_failed }
+
     pub fn status(&self) -> HistoryStatus {
         if self.live_failed {
             HistoryStatus::Failed

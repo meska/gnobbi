@@ -185,9 +185,9 @@ impl Viewer {
         *self = Self::new(to.id.clone(), to.video, to.name.clone());
     }
 
-    /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for.
+    /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for (a picture not in the list, e.g. opened from a thread, never asks).
     pub fn near_start(&self, items: &[Item]) -> bool {
-        !self.avatar && items.iter().position(|i| i.id == self.id).is_none_or(|at| at < 3)
+        !self.avatar && items.iter().position(|i| i.id == self.id).is_some_and(|at| at < 3)
     }
 
     /// The picture as uploaded, when it arrives.

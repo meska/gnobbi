@@ -135,7 +135,7 @@ fn empty_passes_neither_block_nor_loop() {
         assert!(asked < 200, "endless pagination");
         r.answer(&req, vec![event(&format!("x{asked}"), false)], Some("more"));
     }
-    assert!(asked > 0 && asked < 100, "bounded: {asked}");
+    assert_eq!(asked, 40, "bounded at the cap");
 }
 
 /// A page that failed is asked again after a pause, a few times.
@@ -151,5 +151,109 @@ fn a_failed_page_is_asked_again_after_a_pause_not_in_a_loop() {
         r.s.viewer_failed_at = r.s.viewer_failed_at.map(|t| t - std::time::Duration::from_secs(5));
         if let Some(req) = r.drive().pop() { again += 1; r.fail(&req); }
     }
-    assert!((1..=5).contains(&again), "retried {again} times");
+    assert_eq!(again, 3, "retried 3 times");
+}
+
+/// Answers the older pages the viewer asks for, `per_page` pictures and one text each, until it stops or `max` pages; the number asked.
+fn walk(r: &mut Rig, per_page: usize, max: usize) -> usize {
+    let mut asked = 0;
+    while let Some(req) = r.drive().pop() {
+        asked += 1;
+        if asked >= max { break; }
+        let ev: Vec<_> = (0..per_page).map(|k| event(&format!("p{asked}_{k}"), true)).chain(std::iter::once(event(&format!("txt{asked}"), false))).collect();
+        r.answer(&req, ev, Some("more"));
+    }
+    asked
+}
+
+fn age(r: &mut Rig) { r.s.viewer_failed_at = r.s.viewer_failed_at.map(|t| t - std::time::Duration::from_secs(5)); }
+
+/// A picture that is not in the chat's list (opened from a thread panel) asks for nothing.
+#[test]
+fn a_picture_outside_the_list_asks_for_no_history() {
+    let mut r = Rig::new(&["a", "b", "c", "d", "e"]);
+    r.s.open_viewer(id("zz"), false, "zz.png".into());
+    assert_eq!(walk(&mut r, 1, 300), 0);
+}
+
+/// The tail read failed and the viewer sits at the start: no read per tick, the failed tail is not an older page to retry.
+#[test]
+fn a_failed_tail_read_is_not_hammered_by_the_viewer() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    let req = r.drive().pop().unwrap();
+    r.answer(&req, vec![event("o1", true)], None);
+    r.s.history.activity(&scope());
+    let mut reads = 0;
+    for _ in 0..200 {
+        age(&mut r);
+        for req in r.drive() { reads += 1; r.fail(&req); }
+    }
+    assert!(reads <= 3, "{reads} reads in 200 ticks");
+}
+
+/// The pause is a wake-up for the interface, not a comparison made only when something else repaints.
+#[test]
+fn the_retry_pause_wakes_the_interface() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    assert!(r.s.viewer_retry_wait().is_none(), "nothing failed");
+    let req = r.drive().pop().unwrap();
+    r.fail(&req);
+    r.drive();
+    assert!(r.s.viewer_retry_wait().is_some_and(|w| w <= VIEWER_RETRY_PAUSE), "a wake-up within the pause");
+}
+
+/// After the retries are spent the user's own step asks again.
+#[test]
+fn a_step_of_the_user_rearms_the_retries() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("b"), false, "b.png".into());
+    let req = r.drive().pop().unwrap();
+    r.fail(&req);
+    for _ in 0..20 { age(&mut r); if let Some(req) = r.drive().pop() { r.fail(&req); } }
+    assert!(r.s.viewer_retries >= 3);
+    r.s.step_viewer(-1);
+    age(&mut r);
+    let mut asked = 0;
+    for _ in 0..20 { age(&mut r); if let Some(req) = r.drive().pop() { asked += 1; r.fail(&req); } }
+    assert!(asked > 0, "the step rearmed the retries");
+}
+
+/// The page counter restarts when an OLDER page brought pictures: 3 x 30 text pages with a picture between them go past the cap of 40.
+#[test]
+fn the_page_counter_restarts_when_an_older_page_brings_pictures() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    let mut total = 0;
+    for round in 0..3 {
+        for n in 0..30 {
+            let req = r.drive().pop().unwrap_or_else(|| panic!("round {round} page {n}: stopped"));
+            total += 1;
+            r.answer(&req, vec![event(&format!("t{round}_{n}"), false)], Some("more"));
+        }
+        let req = r.drive().pop().unwrap_or_else(|| panic!("round {round}: stopped before the picture"));
+        total += 1;
+        r.answer(&req, vec![event(&format!("o{round}"), true)], Some("more"));
+    }
+    assert!(total > 40, "{total}");
+    assert_eq!(r.items().len(), 6);
+}
+
+/// A picture that arrives at the END of the chat (or a removal) is no reason to ask for older pages again.
+#[test]
+fn a_new_picture_at_the_end_does_not_restart_the_counter() {
+    let mut r = Rig::new(&["a", "b", "c"]);
+    r.s.open_viewer(id("a"), false, "a.png".into());
+    assert_eq!(walk(&mut r, 0, 300), 40);
+    for round in 0..3 {
+        r.s.history.activity(&scope());
+        for q in r.drive().into_iter().filter(|q| q.before.is_none()) {
+            let tag = q.tag.clone();
+            r.tx.try_send(HistoryResult { tag: tag.clone(), page: Ok(HistoryPage { tag, events: vec![event(&format!("new{round}"), true)], next: None, local: Vec::new() }) }).ok().unwrap();
+            r.s.drive_history();
+        }
+        assert!(r.drive().iter().all(|q| q.before.is_none()), "round {round}: an older page was asked");
+    }
+    assert!(r.items().len() > 3, "the new pictures are in the list");
 }

@@ -1100,6 +1100,7 @@ impl Session {
             changed = true;
         }
         changed |= self.drive_media(ctx);
+        if let Some(wait) = self.viewer_retry_wait() { ctx.request_repaint_after(wait); }
         changed |= self.drive_stickers(ctx);
         changed |= self.drive_avatars(ctx);
         self.refresh_poll_votes();
@@ -1833,16 +1834,17 @@ impl Session {
             (self.link_jump, self.link_started) = (None, None);
         }
         if self.pending.is_none() && self.messages.is_some() {
-            let seen = if self.viewer.is_some() { self.viewer_items().len() } else { 0 };
-            if seen != std::mem::replace(&mut self.viewer_seen, seen) {
+            // The counters restart only when a page OLDER than the open picture brought pictures (it moved the picture up the list).
+            let seen = self.viewer.as_ref().and_then(|v| self.viewer_items().iter().position(|i| i.id == v.id)).unwrap_or(0);
+            if seen > std::mem::replace(&mut self.viewer_seen, seen) {
                 (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
             }
             let older = self.viewer_wants_older();
             // A failed page is asked again after a pause, a few times: the viewer is not on a chat row, so `load_older_near_top` would never retry it.
-            let failed = older && self.history.status() == matrix_desktop::HistoryStatus::Failed && self.viewer_retries < VIEWER_RETRIES;
+            let failed = older && self.history.older_failed() && self.viewer_retries < VIEWER_RETRIES && !self.unread_pending() && self.search_jump.is_none();
             let retry = failed && self.viewer_failed_at.get_or_insert_with(std::time::Instant::now).elapsed() >= VIEWER_RETRY_PAUSE;
             self.pending = if self.unread_pending() { self.unread_history_step() } else if let Some((id, _)) = &self.search_jump { self.history.load_older_for_jump(id) } else if retry { self.history.load_older() } else { self.history.load_older_near_top(self.near_top || older, if older { 0 } else { self.first_visible }) };
-            if retry && self.pending.is_some() { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries + 1); }
+            if retry { (self.viewer_failed_at, self.viewer_retries) = (None, self.viewer_retries + 1); } // counted even when nothing is sent
             if older && self.pending.is_some() { self.viewer_pages += 1; }
         }
         if let (Some(request), Some((tx, _))) = (self.pending.take(), &mut self.route) {
@@ -3761,6 +3763,11 @@ impl Session {
         }).collect()
     }
 
+    /// Time left of the pause before the viewer asks a failed older page again (the background frame is 60 s on desktop).
+    fn viewer_retry_wait(&self) -> Option<std::time::Duration> {
+        self.viewer_failed_at.filter(|_| self.viewer_retries < VIEWER_RETRIES).map(|t| VIEWER_RETRY_PAUSE.saturating_sub(t.elapsed()))
+    }
+
     /// The viewer is near the oldest loaded picture: the chat may load an older page.
     fn viewer_wants_older(&self) -> bool {
         viewer_asks_older(self.viewer_shared, self.viewer_pages, self.viewer.as_ref().map(|v| (v, self.viewer_items())))
@@ -3782,7 +3789,8 @@ impl Session {
         matrix_domain::vtrace!("session viewer_go from={:?} to={} video={}", self.viewer.as_ref().map(|v| v.id.as_str().to_owned()), item.id.as_str(), item.video);
         self.media.cancel_original();
         self.media.cancel_video_bytes();
-        self.viewer_pages = 0;
+        // The user's own step rearms the paging and the retries.
+        (self.viewer_pages, self.viewer_failed_at, self.viewer_retries) = (0, None, 0);
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
         #[cfg(target_os = "ios")]
         self.native_close();
