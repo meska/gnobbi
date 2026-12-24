@@ -1040,3 +1040,24 @@ fn a_reader_far_from_the_end_is_not_pulled_down_when_a_message_arrived_under_the
     rig.menu_close();
     assert_eq!(rig.view_at(), held, "the reader far from the end was pulled down");
 }
+
+#[test]
+fn a_batch_of_messages_arriving_at_once_at_the_end_keeps_the_list_at_the_end() {
+    // Slow frames: several seconds of a busy room land in one frame, far more than the 200 px of slack.
+    let mut rig = glued_rig();
+    rig.events.extend((0..40).map(|i| msg(&format!("b{i}"), 3)));
+    rig.idle(40);
+    rig.assert_at_the_end("batch at the end");
+}
+
+#[test]
+fn messages_arriving_under_the_menu_and_a_batch_after_it_closes_keep_the_list_at_the_end() {
+    let mut rig = glued_rig();
+    rig.menu_open();
+    rig.events.extend((0..20).map(|i| msg(&format!("u{i}"), 3)));
+    rig.idle(10);
+    rig.lift = None;
+    rig.events.extend((0..40).map(|i| msg(&format!("v{i}"), 3)));
+    rig.idle(40);
+    rig.assert_at_the_end("batch after the menu closed");
+}

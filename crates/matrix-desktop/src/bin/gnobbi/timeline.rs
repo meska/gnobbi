@@ -1136,6 +1136,8 @@ pub struct Heights {
     /// Distance from the end at the last frame without a menu, and whether it changed while one was open (something arrived or resized under it).
     end_gap: f32,
     menu_changed: bool,
+    /// A glue to the end is still travelling (a batch of rows taller than the slack arrived): keep following until the end is reached or the reader takes over.
+    gluing: bool,
     /// A freshly opened room stays unpainted until its rows are measured and the bottom anchor holds: no guessed-height frames on screen.
     ready: bool,
     passes: u8,
@@ -2059,6 +2061,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.gaps.push(gap);
         heights.slots.push(if row_mode && new_rows.contains(&i) { 0. } else { heights.rows[i] + gap });
     }
+    let mut glued = false;
     let out = area.stick_to_bottom(!restoring && pinned.is_none()).show_viewport(ui, |ui, view| {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         if hide {
@@ -2215,8 +2218,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 ui.add_space(comp.max(0.));
                 ui.scroll_with_delta(Vec2::new(0., -comp));
             }
-        } else if pinned.is_none() && (go_bottom || follow || reglue || (changed && heights.at_bottom && !hide && !restoring)) {
+        } else if pinned.is_none() && (go_bottom || follow || reglue || heights.gluing || (changed && heights.at_bottom && !hide && !restoring)) {
             ui.scroll_to_cursor(Some(Align::BOTTOM));
+            glued = true;
         }
     });
     heights.visible = visible;
@@ -2241,7 +2245,15 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     // Frozen under a menu: whatever changes meanwhile is settled by the glue back to the end when it closes.
     let end_gap = out.content_size.y - (out.state.offset().y + out.inner_rect.height());
     if locked { heights.menu_changed |= (end_gap - heights.end_gap).abs() > 0.5; } else { (heights.end_gap, heights.menu_changed) = (end_gap, false); }
-    if !locked { heights.at_bottom = end_gap <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX; }
+    let near_end = end_gap <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX;
+    if !locked {
+        // The glue is animated and the rows below the band are only guessed: until the end is reached, a gap taller than the slack is not «scrolled up».
+        let took_over = ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging());
+        heights.gluing = (heights.gluing || glued) && !near_end && !took_over && !hide && pinned.is_none() && jump.is_none();
+        heights.at_bottom = near_end || heights.gluing;
+    } else {
+        heights.gluing = false;
+    }
     if hide {
         heights.passes += 1;
         heights.ready = !anchor_missing && open_done(changed, heights.at_bottom || restoring, heights.passes);
