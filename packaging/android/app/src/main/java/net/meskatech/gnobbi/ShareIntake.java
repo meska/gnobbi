@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 
 /** An incoming SEND / SEND_MULTIPLE: the files are copied into the app cache (the engine reads paths, not content:// URIs) and handed to the engine. */
 final class ShareIntake {
@@ -23,6 +24,10 @@ final class ShareIntake {
 
     /** A file bigger than this is not copied: the engine's upload limit (50 MB by default) is far below it. */
     static final long MAX_COPY = 256L << 20;
+
+    /** At most this many files and bytes per share, as on iOS (10 items); a sender can attach hundreds and the copies fill the cache. */
+    static final int MAX_URIS = 10;
+    static final long MAX_TOTAL = 512L << 20;
 
     static boolean isShare(Intent intent) {
         String a = intent == null ? null : intent.getAction();
@@ -45,11 +50,12 @@ final class ShareIntake {
             File dir = new File(root(app), Long.toString(System.nanoTime()));
             Native.shareBegin(text == null ? null : text.toString(), shortcut);
             int n = 0;
+            long left = MAX_TOTAL;
             for (Uri uri : uris) {
                 try {
                     String name = name(app, uri);
                     File out = new File(dir, n + "_" + name);
-                    copy(app, uri, dir, out);
+                    left -= copy(app, uri, dir, out, Math.min(MAX_COPY, left));
                     String mime = app.getContentResolver().getType(uri);
                     if (mime == null || mime.equals("*/*")) mime = type == null || type.equals("*/*") ? null : type;
                     Native.shareFile(out.getAbsolutePath(), mime, name);
@@ -86,14 +92,18 @@ final class ShareIntake {
             for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) found.add(clip.getItemAt(i).getUri());
         }
         ArrayList<Uri> out = new ArrayList<>();
-        for (Uri u : found) if (u != null && "content".equals(u.getScheme()) && !ours(ctx, u)) out.add(u);
+        for (Uri u : found) {
+            if (out.size() >= MAX_URIS) break;
+            if (u != null && "content".equals(u.getScheme()) && !ours(ctx, u)) out.add(u);
+        }
         return out;
     }
 
-    /** No authority, or an authority of a provider of this package. */
+    /** No authority, an odd one (user id, port, trailing dot: the system may still map it to our provider), or an authority of a provider of this package. */
     static boolean ours(Context ctx, Uri u) {
         String authority = u.getAuthority();
-        if (authority == null || authority.isEmpty() || authority.contains("@")) return true;
+        if (authority == null || authority.isEmpty() || authority.contains("@") || authority.contains(":") || authority.endsWith(".")) return true;
+        authority = authority.toLowerCase(Locale.ROOT);
         ProviderInfo p = ctx.getPackageManager().resolveContentProvider(authority, 0);
         return p != null && ctx.getPackageName().equals(p.packageName);
     }
@@ -117,7 +127,8 @@ final class ShareIntake {
         return n.isEmpty() || n.equals(".") || n.equals("..") ? "file" : n;
     }
 
-    private static void copy(Context ctx, Uri uri, File dir, File out) throws IOException {
+    /** Returns the bytes copied; more than `limit` fails. */
+    static long copy(Context ctx, Uri uri, File dir, File out, long limit) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no cache dir");
         long total = 0;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
@@ -126,10 +137,11 @@ final class ShareIntake {
                 byte[] buf = new byte[64 * 1024];
                 for (int r; (r = in.read(buf)) > 0; ) {
                     total += r;
-                    if (total > MAX_COPY) throw new IOException("too big");
+                    if (total > limit) throw new IOException("too big");
                     o.write(buf, 0, r);
                 }
             }
+            return total;
         } catch (IOException | RuntimeException e) {
             out.delete();
             throw e instanceof IOException ? (IOException) e : new IOException(e);

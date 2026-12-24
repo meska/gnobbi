@@ -37,6 +37,12 @@ final class Shortcuts {
         next.clear();
         int max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(ctx);
         if (tiles.size() > max) tiles = tiles.subList(0, max);
+        // Long-lived tiles can stay in the system's cache after they leave the dynamic set, so after sign-out the chat names could still be offered.
+        // Hypothesis, not proven: needs a device to confirm that the cache really kept them.
+        ArrayList<String> gone = new ArrayList<>();
+        for (ShortcutInfoCompat old : ShortcutManagerCompat.getDynamicShortcuts(ctx)) gone.add(old.getId());
+        for (ShortcutInfoCompat t : tiles) gone.remove(t.getId());
+        if (!gone.isEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(ctx, gone);
         ShortcutManagerCompat.setDynamicShortcuts(ctx, tiles);
     }
 

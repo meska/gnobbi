@@ -1,6 +1,6 @@
 #!/bin/sh
 # Unsigned GnobbiShare.appex (share extension): Rust core (crates/gnobbi-share, with crates/gnobbi-nse) + thin Swift shell (packaging/ios/share).
-# No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing is a separate step; bundle-*.sh embeds it when GNOBBI_SHARE_APPEX is set.
+# No Xcode project (like the app: packaging/ios/bundle-*.sh). Signing and embedding in PlugIns are separate steps: bundle-*.sh embeds only the NSE (GNOBBI_NSE_APPEX), nothing yet embeds this appex.
 # Usage (macOS with Rust + Xcode): packaging/ios/build-share.sh [target-dir] [device|sim]   -> target-dir/ios-share/<device|sim>/GnobbiShare.appex
 # Env: GNOBBI_SHARE_ENT (sim only: entitlements plist put in a __TEXT section, the way the simulator reads them), GNOBBI_BUILD (CFBundleVersion, default = commit count), GNOBBI_VERSION (default 1.0): must equal the app's, the signer checks.
 set -eu
