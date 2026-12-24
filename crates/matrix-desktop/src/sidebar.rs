@@ -737,10 +737,10 @@ impl Sidebar {
     }
 
     /// Indices into `rooms()` of the rows «Tutte le chat» (or, with `unread_view`, «Non lette») shows for the lowercase `needle`
-    /// in the multi-account list: the same filter as `set_query` without a space.
+    /// in the multi-account list: the same filter as `set_query` without a space (room name only, not the DM peer's MXID).
     pub fn unified_matches<'a>(&'a self, unread_view: bool, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.rooms.iter().enumerate().filter_map(move |(i, room)| {
-            let shown = (room.info.pending() || !room.info.is_space) && !self.replaced.contains(&room.scope.room_id) && (needle.is_empty() || matrix_engine::share::room_matches(&room.name, &room.info, needle)) && (!unread_view || Self::in_unread_view(room));
+            let shown = (room.info.pending() || !room.info.is_space) && !self.replaced.contains(&room.scope.room_id) && (needle.is_empty() || room.name.to_lowercase().contains(needle)) && (!unread_view || Self::in_unread_view(room));
             shown.then_some(i)
         })
     }
@@ -1517,6 +1517,25 @@ mod invite_tests {
 
     fn names(sidebar: &Sidebar) -> Vec<&str> {
         sidebar.visible_indices().iter().map(|&i| sidebar.rooms()[i].name.as_str()).collect()
+    }
+
+    /// Search by name only: the DM peer's MXID is not matched, in the list and in the multi-account list alike.
+    #[test]
+    fn the_unified_filter_and_set_query_agree_on_name_and_mxid_queries() {
+        let account = AccountId::new(1);
+        let mut sidebar = Sidebar::connected(account);
+        let dm = RoomInfo { preview: Some("x".into()), joined_members: 2, dm_user_id: Some("@bob:t.invalid".into()), ..Default::default() };
+        upsert(&mut sidebar, account, "!dm:t.invalid", "Alice", dm);
+        upsert(&mut sidebar, account, "!r:t.invalid", "Team", RoomInfo::default());
+        for query in ["", "ali", "team", "bob", "@bob:t.invalid", "zzz"] {
+            sidebar.set_query(query);
+            let unified: Vec<usize> = sidebar.unified_matches(false, &query.trim().to_lowercase()).collect();
+            let mut single = sidebar.visible.clone();
+            single.sort_unstable();
+            assert_eq!(unified, single, "query {query:?}");
+        }
+        sidebar.set_query("bob");
+        assert!(sidebar.visible.is_empty());
     }
 
     #[test]
