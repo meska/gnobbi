@@ -3828,15 +3828,13 @@ impl Session {
         let drives = matrix_engine::native_fullscreen::viewer_drives_player(self.native_state);
         #[cfg(not(target_os = "ios"))]
         let drives = true;
+        let mut to_native = false;
         for control in viewer.take_controls().into_iter().filter(|_| drives) {
             match control {
                 crate::viewer::Control::TogglePlay => self.video.toggle_play(),
                 crate::viewer::Control::ToggleMute => self.video.toggle_mute(),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
-                crate::viewer::Control::NativeFullscreen => {
-                    #[cfg(target_os = "ios")]
-                    self.native_open();
-                }
+                crate::viewer::Control::NativeFullscreen => to_native = true,
             }
         }
         match action {
@@ -3858,6 +3856,10 @@ impl Session {
             crate::viewer::Action::Origin => self.go_to_original(crate::layout::compact(ctx)),
             crate::viewer::Action::None => {}
         }
+        #[cfg(target_os = "ios")]
+        if to_native { self.native_open(); }
+        #[cfg(not(target_os = "ios"))]
+        let _ = to_native;
     }
 
     /// The viewer (and the media panel under it) closes and the room opens on the message of the item on screen, as a reply's quote does.
