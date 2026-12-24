@@ -294,6 +294,25 @@ mod tests {
         }
     }
 
+    /// Installed clients look the AppImage up by manifest key, never by file name: the published
+    /// names can change as long as the historic keys keep pointing at them.
+    #[test]
+    fn published_appimage_names_are_offered_under_the_historic_keys() {
+        let workflow = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml")).unwrap();
+        let version = "0.2.0-nightly.20261224.2400";
+        for (arch, var, key) in [("x86_64", "app", "linux-x86_64-appimage"), ("aarch64", "app_arm", "linux-aarch64-appimage")] {
+            let pattern = workflow.lines().find_map(|l| l.trim().strip_prefix(&format!("{var}=\""))).expect("asset name").trim_end_matches('"');
+            let name = pattern.replace("$VERSION", version);
+            assert_eq!(name, format!("Gnobbi-{version}-{arch}.AppImage"));
+            assert!(workflow.contains(&format!("\"{key}\":${var},")), "{key} does not publish ${var}");
+            let asset = serde_json::json!({"name": name, "url": format!("https://github.com/meska/gnobbi/releases/download/nightly/{name}"), "sha256": "0".repeat(64), "size": 1});
+            let manifest = serde_json::json!({"schema": 1, "build": 2400, "version": version, "artifacts": {key: asset}}).to_string();
+            let platform = artifact_key(&appimage(), "linux", arch).expect("supported platform");
+            let found = super::super::github::parse_manifest(manifest.as_bytes(), platform).unwrap().expect("offered");
+            assert_eq!(found.candidate.file_name, name);
+        }
+    }
+
     #[test]
     fn decision_table() {
         let now = 1_000_000;

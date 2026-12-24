@@ -44,7 +44,7 @@ jobs:
           fi
           run=true
           if [[ "$nightly" == true ]]; then
-            body="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '[.[][] | select(.tag_name == "nightly") | select(([.assets[] | select(.state == "uploaded" and .size > 0) | .name]) as $n | ["SHA256SUMS", "latest.json", "-linux-x86_64.AppImage", "-linux-x86_64.tar.gz", "-linux-aarch64.AppImage", "-linux-aarch64.tar.gz", "-linux-x86_64-glibc235.AppImage", "-linux-x86_64-glibc235.tar.gz", "-linux-aarch64-glibc235.AppImage", "-linux-aarch64-glibc235.tar.gz", "-windows-x86_64.zip", "-windows-aarch64.zip", "-macos-universal.dmg", "-android-arm64.apk"] | all(. as $s | ([$n[] | select(. == $s or (($s | startswith("-")) and endswith($s)))] | length) == 1))][0].body // ""')"
+            body="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '[.[][] | select(.tag_name == "nightly") | select(([.assets[] | select(.state == "uploaded" and .size > 0) | .name]) as $n | ["SHA256SUMS", "latest.json", "-x86_64.AppImage", "-linux-x86_64.tar.gz", "-aarch64.AppImage", "-linux-aarch64.tar.gz", "-windows-x86_64.zip", "-windows-aarch64.zip", "-macos-universal.dmg", "-android-arm64.apk"] | all(. as $s | ([$n[] | select(. == $s or (($s | startswith("-")) and endswith($s)))] | length) == 1))][0].body // ""')"
             previous="$(printf '%s\n' "$body" | sed -n 's/^commit: \([0-9a-f]\{40\}\)\r\{0,1\}$/\1/p')"
             if [[ "$previous" == "$GITHUB_SHA" ]]; then run=false; fi
           fi
@@ -88,23 +88,13 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: ubuntu-latest
-            arch: x86_64
-            machine: x86-64
-            suffix: ''
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-            machine: ARM aarch64
-            suffix: ''
-          # Old-glibc builds (2.35) for manual installs on Ubuntu 22.04 / Zorin 17; the updater never picks them (own manifest keys).
+          # 22.04 on purpose: the AppImage and the binary must start with glibc 2.35, the oldest supported.
           - runner: ubuntu-22.04
             arch: x86_64
             machine: x86-64
-            suffix: -glibc235
           - runner: ubuntu-22.04-arm
             arch: aarch64
             machine: ARM aarch64
-            suffix: -glibc235
     env:
       GNOBBI_BUILD: ${{ needs.version.outputs.build }} # same number as latest.json; also switches the updater on (build.rs)
     steps:
@@ -129,11 +119,11 @@ jobs:
           v="${{ needs.version.outputs.version }}"
           packaging/linux/build-appimage.sh out
           mkdir -p dist
-          mv "out/Gnobbi-${{ matrix.arch }}.AppImage" "dist/Gnobbi-$v-linux-${{ matrix.arch }}${{ matrix.suffix }}.AppImage"
-          tar -C target/dist -czf "dist/gnobbi-$v-linux-${{ matrix.arch }}${{ matrix.suffix }}.tar.gz" gnobbi
+          mv "out/Gnobbi-${{ matrix.arch }}.AppImage" "dist/Gnobbi-$v-${{ matrix.arch }}.AppImage"
+          tar -C target/dist -czf "dist/gnobbi-$v-linux-${{ matrix.arch }}.tar.gz" gnobbi
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.arch }}${{ matrix.suffix }}
+          name: linux-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -370,19 +360,15 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          app="Gnobbi-$VERSION-linux-x86_64.AppImage"
+          app="Gnobbi-$VERSION-x86_64.AppImage"
           tar="gnobbi-$VERSION-linux-x86_64.tar.gz"
-          app_arm="Gnobbi-$VERSION-linux-aarch64.AppImage"
+          app_arm="Gnobbi-$VERSION-aarch64.AppImage"
           tar_arm="gnobbi-$VERSION-linux-aarch64.tar.gz"
-          app_c="Gnobbi-$VERSION-linux-x86_64-glibc235.AppImage"
-          tar_c="gnobbi-$VERSION-linux-x86_64-glibc235.tar.gz"
-          app_arm_c="Gnobbi-$VERSION-linux-aarch64-glibc235.AppImage"
-          tar_arm_c="gnobbi-$VERSION-linux-aarch64-glibc235.tar.gz"
           win="gnobbi-$VERSION-windows-x86_64.zip"
           win_arm="gnobbi-$VERSION-windows-aarch64.zip"
           mac="Gnobbi-$VERSION-macos-universal.dmg"
           apk="gnobbi-$VERSION-android-arm64.apk"
-          sha256sum "$app" "$tar" "$app_arm" "$tar_arm" "$app_c" "$tar_c" "$app_arm_c" "$tar_arm_c" "$win" "$win_arm" "$mac" "$apk" > SHA256SUMS
+          sha256sum "$app" "$tar" "$app_arm" "$tar_arm" "$win" "$win_arm" "$mac" "$apk" > SHA256SUMS
           asset() {
             local name="$1" hash size
             test -s "$name"
@@ -393,9 +379,8 @@ jobs:
           jq -n --arg version "$VERSION" --argjson build "$BUILD" --arg commit "$GITHUB_SHA" --arg date "$DATE" --arg released "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson run "$GITHUB_RUN_NUMBER" \
             --argjson app "$(asset "$app")" --argjson tar "$(asset "$tar")" --argjson win "$(asset "$win")" --argjson mac "$(asset "$mac")" \
             --argjson app_arm "$(asset "$app_arm")" --argjson tar_arm "$(asset "$tar_arm")" --argjson win_arm "$(asset "$win_arm")" \
-            --argjson app_c "$(asset "$app_c")" --argjson tar_c "$(asset "$tar_c")" --argjson app_arm_c "$(asset "$app_arm_c")" --argjson tar_arm_c "$(asset "$tar_arm_c")" \
             --argjson apk "$(asset "$apk" | jq --arg s "$SIGNER_SHA256" '. + {signer_sha256:$s}')" \
-            '{schema:1,channel:"nightly",version:$version,build:$build,commit:$commit,commit_short:$commit[0:7],date:$date,released:$released,run:$run,artifacts:{"linux-x86_64-appimage":$app,"linux-x86_64-tar":$tar,"linux-aarch64-appimage":$app_arm,"linux-aarch64-tar":$tar_arm,"linux-x86_64-glibc235-appimage":$app_c,"linux-x86_64-glibc235-tar":$tar_c,"linux-aarch64-glibc235-appimage":$app_arm_c,"linux-aarch64-glibc235-tar":$tar_arm_c,"windows-x86_64-zip":$win,"windows-x64-zip":$win,"windows-aarch64-zip":$win_arm,"macos-universal-dmg":$mac,"macos-arm64-dmg":$mac,"android-arm64-apk":$apk}}' > latest.json
+            '{schema:1,channel:"nightly",version:$version,build:$build,commit:$commit,commit_short:$commit[0:7],date:$date,released:$released,run:$run,artifacts:{"linux-x86_64-appimage":$app,"linux-x86_64-tar":$tar,"linux-aarch64-appimage":$app_arm,"linux-aarch64-tar":$tar_arm,"windows-x86_64-zip":$win,"windows-x64-zip":$win,"windows-aarch64-zip":$win_arm,"macos-universal-dmg":$mac,"macos-arm64-dmg":$mac,"android-arm64-apk":$apk}}' > latest.json
           printf 'commit: %s\nbuild: %s\nrun: %s\ndate: %s\ncommit_short: %s\n' "$GITHUB_SHA" "$BUILD" "$GITHUB_RUN_NUMBER" "$DATE" "${GITHUB_SHA:0:7}" > ../notes-nightly.md
           existing="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '.[][] | select(.tag_name == "nightly") | .id')"
           for id in $existing; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done

@@ -100,7 +100,7 @@ mod tests {
         let mut v = serde_json::json!({
             "schema": 1, "build": 812, "version": "0.1.0-nightly.20261124.812", "ignored": true,
             "artifacts": {
-                "linux-x86_64-appimage": {"name": "Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage", "url": format!("{base}/Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage"), "sha256": H, "size": 1000},
+                "linux-x86_64-appimage": {"name": "Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage", "url": format!("{base}/Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage"), "sha256": H, "size": 1000},
                 "windows-x64-zip": {"name": "gnobbi-0.1.0-nightly.20261124.812-windows-x64.zip", "url": format!("{base}/gnobbi-0.1.0-nightly.20261124.812-windows-x64.zip"), "sha256": H, "size": 2000},
                 "macos-arm64-dmg": {"name": "Gnobbi-x-macos-arm64.dmg", "url": format!("{base}/Gnobbi-x-macos-arm64.dmg"), "sha256": H, "size": 3000}
             }
@@ -115,8 +115,8 @@ mod tests {
         let m = manifest(|_| {});
         let l = parse(&m, LINUX_APPIMAGE).unwrap();
         assert_eq!((l.candidate.build, l.candidate.size, l.candidate.version.as_str()), (812, 1000, "0.1.0-nightly.20261124.812"));
-        assert_eq!(l.url, "https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage");
-        assert_eq!(l.candidate.file_name, "Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage");
+        assert_eq!(l.url, "https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage");
+        assert_eq!(l.candidate.file_name, "Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage");
         assert!(parse(&m, WINDOWS_ZIP).unwrap().candidate.file_name.ends_with("-windows-x64.zip"));
         assert_eq!(parse(&m, "linux-aarch64"), None);
     }
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(parse(&k("sha256", "abc".into()), LINUX_APPIMAGE), None);
         assert_eq!(parse(&k("name", "a/../b".into()), LINUX_APPIMAGE), None);
         assert_eq!(parse(&k("url", "https://evil.example/x.AppImage".into()), LINUX_APPIMAGE), None, "url must be the nightly folder + name");
-        assert_eq!(parse(&k("url", "http://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage".into()), LINUX_APPIMAGE), None);
+        assert_eq!(parse(&k("url", "http://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage".into()), LINUX_APPIMAGE), None);
         assert!(parse_manifest(b"not json", LINUX_APPIMAGE).is_err());
         assert_eq!(parse(b"{}", LINUX_APPIMAGE), None);
     }
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(parse(&manifest(|m| m["build"] = (-3).into()), LINUX_APPIMAGE), None);
         assert_eq!(parse(&manifest(|m| m["build"] = 1.5.into()), LINUX_APPIMAGE), None);
         // The URL may not smuggle a query/fragment or a trailing slash onto the exact asset path.
-        let base = "https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage";
+        let base = "https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage";
         for u in [format!("{base}?x=1"), format!("{base}#f"), format!("{base}/"), format!(" {base}"), base.replace("github.com", "github.com.evil.test")] {
             assert_eq!(parse(&k("url", u.clone().into()), LINUX_APPIMAGE), None, "{u}");
         }
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn the_same_asset_resolves_to_one_url_whatever_the_order_of_keys() {
         let a = parse(&manifest(|_| {}), LINUX_APPIMAGE).unwrap();
-        let b = parse(br#"{"artifacts":{"linux-x86_64-appimage":{"size":1000,"sha256":"d2358579a99e69a151932fe9805328e88c226dbf8fdd72cc5aff1085931fad40","url":"https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage","name":"Gnobbi-0.1.0-nightly.20261124.812-linux-x86_64.AppImage"}},"version":"0.1.0-nightly.20261124.812","build":812,"schema":1}"#, LINUX_APPIMAGE).unwrap();
+        let b = parse(br#"{"artifacts":{"linux-x86_64-appimage":{"size":1000,"sha256":"d2358579a99e69a151932fe9805328e88c226dbf8fdd72cc5aff1085931fad40","url":"https://github.com/meska/gnobbi/releases/download/nightly/Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage","name":"Gnobbi-0.1.0-nightly.20261124.812-x86_64.AppImage"}},"version":"0.1.0-nightly.20261124.812","build":812,"schema":1}"#, LINUX_APPIMAGE).unwrap();
         assert_eq!(a, b);
     }
 
