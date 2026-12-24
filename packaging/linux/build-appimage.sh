@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds Gnobbi-<architecture>.AppImage from the dist binary (cargo build --profile dist -p matrix-desktop --features linux-vault,stt-whisper).
-# Only the binary is bundled: its direct libraries are base-system ones; GPU/Wayland/Vulkan libs are dlopen'd from the host.
+# The binary's direct libraries are base-system ones and GPU/Wayland/Vulkan libs are dlopen'd from the host. Only
+# libxkbcommon-x11 (dlopen'd for X11 windows, absent on minimal hosts) is bundled, as a fallback for hosts without it.
 # Usage: packaging/linux/build-appimage.sh [output-dir]   (needs mksquashfs; appimagetool is fetched once into $APPIMAGETOOL_DIR)
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -29,11 +30,18 @@ cp "$src/$APP_ID.metainfo.xml" "$d/usr/share/metainfo/"
 # Own licences and the third-party dependency notices ship with the package.
 mkdir -p "$d/usr/share/doc/gnobbi"
 cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$d/usr/share/doc/gnobbi/"
+mkdir -p "$d/usr/lib/fallback"
+for l in libxkbcommon-x11.so.0:libxkbcommon-x11-0 libxcb-xkb.so.1:libxcb-xkb1; do
+  cp -L "/usr/lib/$arch-linux-gnu/${l%:*}" "$d/usr/lib/fallback/"
+  cp "/usr/share/doc/${l#*:}/copyright" "$d/usr/share/doc/gnobbi/copyright.${l#*:}"
+done
 cat > "$d/AppRun" <<'L'
 #!/bin/sh
 # Native Wayland when the session has one; the profile lives in the XDG data directory.
 HERE=$(dirname "$(readlink -f "$0")")
 [ -z "${WAYLAND_DISPLAY:-}" ] || unset DISPLAY
+"${LDCONFIG:-/sbin/ldconfig}" -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0' ||
+  export LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$HERE/usr/bin/gnobbi" "$@"
 L
 chmod 755 "$d/AppRun"
