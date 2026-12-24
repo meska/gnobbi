@@ -1061,3 +1061,30 @@ fn messages_arriving_under_the_menu_and_a_batch_after_it_closes_keep_the_list_at
     rig.idle(40);
     rig.assert_at_the_end("batch after the menu closed");
 }
+
+/// Big busy rooms: rows keep arriving while the finger rests (also across one long frame). The list holds still under
+/// the finger, so the menu opens on the message that was pressed.
+#[test]
+fn rows_arriving_during_the_hold_do_not_move_the_message_out_from_under_the_finger() {
+    let mut free = wide_rig();
+    let top = free.text_rect("w28").top();
+    free.events.push(msg("late", 6));
+    free.settle();
+    assert!(free.text_rect("w28").top() < top - 50., "control: with no finger down the list follows the new row");
+    let mut still = wide_rig();
+    still.finger_down(FINGER);
+    assert!(still.hold_until_menu());
+    let pressed = still.lift.clone();
+    crate::mobile::FORCE_TOUCH.set(false);
+    // Frames of 16 ms, then one of 500 ms that is also the one the hold completes in.
+    for dt in [0.016, 0.5] {
+        let mut rig = wide_rig();
+        rig.finger_down(FINGER);
+        rig.events.push(msg("late", 6));
+        rig.touch_frame(dt, vec![]);
+        rig.events.push(msg("later", 6));
+        assert!(rig.lift.is_some() || rig.hold_until_menu(), "dt={dt}: no menu");
+        assert_eq!(rig.lift, pressed, "dt={dt}: the menu is on another message");
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+}
