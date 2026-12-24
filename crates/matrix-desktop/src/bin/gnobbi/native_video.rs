@@ -74,7 +74,7 @@ pub struct Native {
     queue: Queue,
 }
 
-/// Shows `player` (an AVPlayer) in an AVPlayerViewController over the app; `None` when it cannot (the caller then hands the file to the system).
+/// Shows `player` (an AVPlayer) in an AVPlayerViewController over the app; `None` when it cannot (then the egui viewer plays on).
 pub fn present(player: &AnyObject) -> Option<Native> {
     let mtm = MainThreadMarker::new()?;
     let top = top_controller(mtm)?;

@@ -3610,36 +3610,25 @@ impl Session {
         self.open_file(id.clone(), name);
     }
 
-    /// iOS: Play of a video in the viewer, by what the native player is doing. `false` = not a Play (Share, failed, unsupported): the caller fetches the file.
-    /// In Picture in Picture or with the controller up, Play does nothing (the PiP window's restore button brings the controller back); after a close it shows again where it stopped.
+    /// iOS: Play of a video in the viewer. The paused player of this video (after a close) shows again where it stopped; else a new one starts.
     #[cfg(target_os = "ios")]
-    fn viewer_play_native(&mut self, id: &EventId, share: bool, failed: bool) -> bool {
-        use matrix_engine::native_fullscreen::{play_action, HeldPlayer, PlayAction};
-        use matrix_desktop::video_player::PlayerState;
-        let held = match self.video.fullscreen().filter(|(key, _)| *key == id.as_str()) {
-            None => HeldPlayer::None,
-            Some((_, view)) if view.state == PlayerState::Paused => HeldPlayer::Paused,
-            Some(_) => HeldPlayer::Running,
-        };
-        let action = play_action(self.native_state, held, share, failed, self.video.supported());
-        if action == PlayAction::Fetch { return false; }
-        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
-        match action {
-            PlayAction::OpenNative => self.viewer_video_start(id),
+    fn viewer_play_native(&mut self, id: &EventId) {
+        use matrix_engine::native_fullscreen::{play_action, PlayAction};
+        let paused = self.video.fullscreen().is_some_and(|(key, view)| key == id.as_str() && view.state == matrix_desktop::video_player::PlayerState::Paused);
+        match play_action(true, paused) {
             PlayAction::ResumeNative => {
                 crate::viewer::set_playback_session();
                 self.native_play(id);
                 if self.native.is_some() { self.video.toggle_play(); }
             }
-            PlayAction::Nothing | PlayAction::Fetch => {}
+            _ => self.viewer_video_start(id),
         }
-        true
     }
 
     /// The Linux preference «System player», mirrored every frame.
     pub fn set_system_video(&mut self, on: bool) { self.video.set_system(on); }
 
-    /// iOS: shows the player in AVKit's controller; `self.native` stays `None` when AVKit cannot present it (the caller then hands the file to the system).
+    /// iOS: shows the player in AVKit's controller; if that cannot start, the egui viewer simply goes on playing it.
     #[cfg(target_os = "ios")]
     fn native_open(&mut self) {
         use matrix_engine::native_fullscreen::{Event, NativeFullscreenState as State};
@@ -3656,7 +3645,7 @@ impl Session {
         self.native_state = Default::default();
     }
 
-    /// iOS, once per frame: what the controller reports moves the state; leaving it closes the native state.
+    /// iOS, once per frame: what the controller reports moves the state; leaving it returns to the egui viewer at the same time.
     #[cfg(target_os = "ios")]
     fn drive_native(&mut self, ctx: &egui::Context) {
         use crate::native_video::Raw;
@@ -3677,7 +3666,7 @@ impl Session {
         let (state, back) = self.native_state.apply(events, || self.video.live_position().unwrap_or(0.));
         self.native_state = state;
         if let Some(time) = back {
-            // The player is the same one: it waits paused at the closing position, for the next Play.
+            // The player is the same one: it goes on from here, paused, under the egui controls.
             self.video.pause_fullscreen();
             self.video.seek(time as f32);
             self.native = None;
@@ -3891,12 +3880,12 @@ impl Session {
             }
             crate::viewer::Action::Open => {
                 #[cfg(target_os = "ios")]
-                if viewer.is_video() {
-                    let (id, share) = (viewer.id.clone(), viewer.sharing());
-                    let failed = viewer.failed || self.video_failed.contains(id.as_str());
-                    if self.viewer_play_native(&id, share, failed) { return; }
+                if viewer.video && !viewer.share && !viewer.failed && self.video.supported() && !self.video_failed.contains(viewer.id.as_str()) {
+                    viewer.opening = false;
+                    let id = viewer.id.clone();
+                    self.viewer_play_native(&id);
+                    return;
                 }
-                let Some(viewer) = &mut self.viewer else { return };
                 if let Some(scope) = self.draft_scope.clone() { viewer.failed = false; self.media.request_video(scope, viewer.id.clone()); }
             }
             crate::viewer::Action::Origin => self.go_to_original(crate::layout::compact(ctx)),

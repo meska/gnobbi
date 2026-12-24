@@ -225,14 +225,9 @@ impl Viewer {
         self.retry_at.map(|at| at.saturating_duration_since(now))
     }
 
-    pub fn is_video(&self) -> bool { self.video }
-
     /// Test hook: the full-resolution picture is in memory.
     #[cfg(test)]
     pub(crate) fn shows_original(&self) -> bool { self.original.is_some() }
-
-    /// The file being fetched goes to the share sheet, not to a player.
-    pub fn sharing(&self) -> bool { self.share }
 
     /// A picture of the chat (not a profile picture): its thumbnail can be asked for.
     pub fn is_event(&self) -> bool {
