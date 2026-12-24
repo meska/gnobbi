@@ -135,31 +135,72 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
     out
 }
 
-/// Debug mode: the room's «Cache», read only; «Copy» puts the same lines on the clipboard. `None`: still loading.
+/// Debug mode: the room's «Cache», read only, folded by default; «Copy» puts the same lines on the clipboard. `None`: still loading.
 fn cache_section(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::RoomCache>, t: &DesignTokens) {
+    cache_section_open(ui, cache, t, false);
+}
+
+fn cache_section_open(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::RoomCache>, t: &DesignTokens, open: bool) {
     ui.add_space(12.);
-    ui.horizontal(|ui| {
-        ui.add_space(16.);
-        ui.label(RichText::new(i18n::t("Cache")).strong().color(rgb(t.text)));
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 18, top: 0, bottom: 0 }).show(ui, |ui| {
+        // Unindented: the rows use the width the rest of the page uses.
+        egui::CollapsingHeader::new(RichText::new(i18n::t("Cache")).strong().color(rgb(t.text))).id_salt("cache").default_open(open).show_unindented(ui, |ui| cache_body(ui, cache, t));
     });
+}
+
+fn cache_body(ui: &mut egui::Ui, cache: Option<&matrix_engine::room_cache::RoomCache>, t: &DesignTokens) {
     let Some(cache) = cache else {
         ui.vertical_centered(|ui| ui.spinner());
         return;
     };
     let rows = crate::cache_rows::rows(cache, &chrono::Local, matrix_desktop::time_fmt::active());
-    egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 18, top: 0, bottom: 0 }).show(ui, |ui| {
-        for (label, value) in &rows {
-            let mut job = egui::text::LayoutJob::default();
-            job.append(&format!("{label}: "), 0., egui::TextFormat { font_id: FontId::proportional(12.), color: rgb(t.secondary), ..Default::default() });
-            job.append(value, 0., egui::TextFormat { font_id: FontId::proportional(12.), color: rgb(t.text), ..Default::default() });
-            ui.add(egui::Label::new(job).wrap());
+    // Two columns for every row: label (grey) left, value right; an event shows its shortened ID (tap copies the whole one), the date under it.
+    egui::Grid::new("cache-rows").num_columns(2).spacing([12., 4.]).min_row_height(0.).show(ui, |ui| {
+        for row in &rows {
+            ui.label(RichText::new(&row.label).size(12.).color(rgb(t.secondary)));
+            match &row.event {
+                Some(id) => event_cell(ui, &row.label, id, &row.date, t),
+                None => { ui.label(RichText::new(&row.value).size(12.).color(rgb(t.text))); }
+            }
+            ui.end_row();
         }
     });
     ui.add_space(8.);
-    ui.horizontal(|ui| {
-        ui.add_space(16.);
-        copy_button(ui, "cache", &crate::cache_rows::summary(&rows));
+    copy_button(ui, "cache", &crate::cache_rows::summary(&rows));
+}
+
+/// A known event: its ID cut in the middle on one line, the date under it; a click copies the whole ID and the ID takes the copy button's accent and, where there is room beside it, its check for `COPIED_FOR`.
+fn event_cell(ui: &mut egui::Ui, label: &str, id: &str, date: &str, t: &DesignTokens) {
+    let key = ui.id().with(("cache-id", label));
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let click: Option<f64> = ctx.data(|d| d.get_temp(key));
+    let done = copy_icon_at(click, now) == crate::icons::Icon::Check;
+    let ink = if done { ui.visuals().hyperlink_color } else { rgb(t.text) };
+    let width = ui.available_width();
+    let cell = ui.vertical(|ui| {
+        let id_rect = ui.add(egui::Label::new(RichText::new(crate::cache_rows::shorten_id(id)).monospace().size(12.).color(ink)).truncate()).rect;
+        // The check only where there is room beside the ID; the accent alone otherwise.
+        let size = crate::metrics::get().icon;
+        if done && width - id_rect.width() >= size + 4. {
+            crate::icons::paint(ui.painter(), egui::pos2(id_rect.right() + 4. + size / 2., id_rect.center().y), crate::icons::Icon::Check, false, size, ink);
+        }
+        if !date.is_empty() {
+            ui.label(RichText::new(date).size(12.).color(rgb(t.secondary)));
+        }
     });
+    // The whole cell is the target, not just the text.
+    let resp = ui.interact(cell.response.rect, key.with("hit"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, if done { i18n::t("Copied") } else { label }));
+    if resp.clicked() {
+        crate::touch_menu::copy_message(&ctx, id.to_owned());
+        crate::mobile::haptic_tick();
+        ctx.data_mut(|d| d.insert_temp(key, now));
+        ctx.request_repaint();
+    }
+    if done {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(COPIED_FOR - (now - click.unwrap_or(now))));
+    }
 }
 
 /// One stretch of the topic drawn in a single style; `url` makes it a link.
@@ -1292,38 +1333,58 @@ mod developer_tests {
         assert!(super::user_copy(true, "@a:t", Some(&p), None, None).is_some());
     }
 
-    #[test]
-    fn cache_long_events_stay_inside_panel_padding() {
-        let id = format!("${}", "abcdef0123456789".repeat(7));
+    fn long_cache() -> (String, matrix_engine::room_cache::RoomCache) {
+        let id = format!("${}", "abcdef0123456789".repeat(3));
         let event = matrix_engine::room_cache::KnownEvent { event_id: id.clone(), ts: Some(0) };
-        let cache = matrix_engine::room_cache::RoomCache { first: Some(event.clone()), last: Some(event), ..Default::default() };
-        for width in [300., 436.] {
-            for zoom in [1., 1.25, 1.5] {
+        (id, matrix_engine::room_cache::RoomCache { in_memory: 579, on_disk: 1432, first: Some(event.clone()), last: Some(event), indexed: Some(907), ..Default::default() })
+    }
+
+    /// The real section, opened, as the panel draws it: `interact` is the height the app gives its buttons (32 desktop, 44 touch).
+    fn cache_frame(ctx: &egui::Context, width: f32, interact: f32, events: Vec<egui::Event>, cache: &matrix_engine::room_cache::RoomCache) -> egui::FullOutput {
+        ctx.global_style_mut(|s| s.spacing.interact_size.y = interact);
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| super::cache_section_open(ui, Some(cache), &matrix_desktop::Theme::Dark.tokens(), true));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn texts(out: &egui::FullOutput) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>, egui::Pos2)> {
+        out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((s.clip_rect, t.galley.clone(), t.pos)),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn cache_events_stay_on_one_line_in_two_aligned_compact_columns() {
+        let (id, cache) = long_cache();
+        let short = crate::cache_rows::shorten_id(&id);
+        for width in [291., 340., 436.] {
+            for interact in [32., 44.] {
                 let ctx = crate::icons::test_context();
-                ctx.set_zoom_factor(zoom);
-                let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1200.))), ..Default::default() };
-                let mut first = ctx.run_ui(raw(), |ui| super::cache_section(ui, Some(&cache), &matrix_desktop::Theme::Dark.tokens()));
-                first.textures_delta.clear();
-                let mut out = ctx.run_ui(raw(), |ui| {
-                    super::cache_section(ui, Some(&cache), &matrix_desktop::Theme::Dark.tokens());
-                });
-                out.textures_delta.clear();
-                let top = |prefix: &str| out.shapes.iter().find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text().starts_with(prefix) => Some(t.pos.y),
-                    _ => None,
-                }).expect(prefix);
-                let gap = top("Events on disk:") - top("Events in memory:");
-                assert!(gap <= 24., "cache rows are too far apart: {gap}");
-                let values: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text().contains(&id) => Some((s.clip_rect, t)),
-                    _ => None,
-                }).collect();
-                assert_eq!(values.len(), 2);
-                for (clip, text) in values {
-                    for row in &text.galley.rows {
-                        let rect = row.rect().translate(text.pos.to_vec2());
+                cache_frame(&ctx, width, interact, vec![], &cache);
+                let out = cache_frame(&ctx, width, interact, vec![], &cache);
+                let texts = texts(&out);
+                let find = |prefix: &str| texts.iter().find(|(_, g, _)| g.text().starts_with(prefix)).map(|(_, _, p)| *p).expect(prefix);
+                let (mem, disk, first_ev, last_ev) = (find("Events in memory"), find("Events on disk"), find("First known event"), find("Last known event"));
+                // One label column; the rows are close (the text is 12, not the 32 or 44 of a button).
+                assert!(mem.x == disk.x && mem.x == first_ev.x, "width={width}");
+                assert!(disk.y - mem.y <= 22., "width={width} interact={interact} pitch {}", disk.y - mem.y);
+                let ids: Vec<_> = texts.iter().filter(|(_, g, _)| g.text() == short).collect();
+                assert_eq!(ids.len(), 2, "{short}");
+                for (_, g, pos) in &ids {
+                    // 291 = a 436 phone at 150 %: the ID is whole and on one line.
+                    assert!(g.rows.len() == 1 && !g.elided, "width={width} interact={interact}: the ID is cut or wrapped");
+                    assert!(pos.x > mem.x && pos.x == ids[0].2.x);
+                }
+                // Two lines per event (ID, date): the second event starts right after.
+                assert!(last_ev.y - first_ev.y <= 44., "width={width} interact={interact}");
+                assert!(texts.iter().all(|(_, g, _)| !g.text().contains(&id)), "the whole ID is painted");
+                for (clip, galley, pos) in texts {
+                    for row in &galley.rows {
+                        let rect = row.rect().translate(pos.to_vec2());
                         if rect.width() == 0. { continue; }
-                        assert!(rect.left() >= 16. - 0.1 && rect.right() <= width - 16. + 0.1, "width={width} zoom={zoom} rect={rect:?}");
+                        assert!(rect.left() >= 16. - 0.1 && rect.right() <= width - 16. + 0.1, "width={width} rect={rect:?}");
                         assert!(clip.contains_rect(rect), "clipped {rect:?} by {clip:?}");
                     }
                 }
@@ -1332,12 +1393,47 @@ mod developer_tests {
     }
 
     #[test]
-    fn cache_section_has_every_row_and_copy_only_with_the_switch_on() {
-        let (on, off) = (painted(true), painted(false));
-        for text in ["Cache", "Events in memory:", "Events on disk:", "First known event:", "Last known event:", "Back token:", "Forward token:", "Start of history reached:", "Indexed messages:", "Copy", "41"] {
-            assert!(on.contains(text), "{text} missing with the switch on: {on}");
+    fn a_tap_on_a_cache_event_copies_the_whole_id_and_shows_it() {
+        use egui::{Event, Modifiers, PointerButton};
+        let (id, cache) = long_cache();
+        let short = crate::cache_rows::shorten_id(&id);
+        let ctx = crate::icons::test_context();
+        let first = cache_frame(&ctx, 300., 44., vec![], &cache);
+        let target = texts(&first).iter().find(|(_, g, _)| g.text() == short).map(|(_, g, p)| *p + g.rect.center().to_vec2()).expect("the ID");
+        let tap = |pressed| vec![Event::PointerMoved(target), Event::PointerButton { pos: target, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let mut copied = Vec::new();
+        let (mut before, mut after) = (None, None);
+        for step in 0..5 {
+            let events = match step { 2 => tap(true), 3 => tap(false), _ => vec![] };
+            let out = cache_frame(&ctx, 300., 44., events, &cache);
+            copied.extend(out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }));
+            let ink = texts(&out).iter().find(|(_, g, _)| g.text() == short).map(|(_, g, _)| g.job.sections[0].format.color).expect("the ID");
+            if step == 1 { before = Some(ink); }
+            if step == 4 { after = Some(ink); }
         }
-        assert!(!off.contains("Events in memory") && !off.split('|').any(|t| t == "Cache" || t == "Copy"), "cache shown with the switch off: {off}");
+        assert_eq!(copied, [id], "the whole ID, once, not the shortened one");
+        assert_ne!(before, after, "the ID shows no sign of the copy");
+        assert_eq!(after, Some(ctx.global_style().visuals.hyperlink_color));
+    }
+
+    #[test]
+    fn cache_section_is_folded_and_shown_only_with_the_switch_on() {
+        let (on, off) = (painted(true), painted(false));
+        assert!(on.split('|').any(|t| t == "Cache"), "header missing with the switch on: {on}");
+        assert!(!on.contains("Events in memory"), "the section opens by itself: {on}");
+        assert!(!off.split('|').any(|t| t == "Cache"), "cache shown with the switch off: {off}");
+    }
+
+    #[test]
+    fn cache_body_has_every_row_and_copy() {
+        let cache = matrix_engine::room_cache::RoomCache { in_memory: 7, on_disk: 41, ..Default::default() };
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 900.))), ..Default::default() }, |ui| super::cache_body(ui, Some(&cache), &matrix_desktop::Theme::Dark.tokens()));
+        out.textures_delta.clear();
+        let painted: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
+        for text in ["Events in memory", "Events on disk", "First known event", "Last known event", "Back token", "Forward token", "Start of history reached", "Indexed messages", "7", "41"] {
+            assert!(painted.iter().any(|p| p == text), "{text} missing: {painted:?}");
+        }
     }
 
     #[test]
