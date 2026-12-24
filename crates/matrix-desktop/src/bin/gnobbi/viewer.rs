@@ -125,6 +125,8 @@ pub enum Control {
     TogglePlay,
     ToggleMute,
     Seek(f32),
+    /// iOS: the Fullscreen icon hands the same player to AVKit.
+    NativeFullscreen,
 }
 
 #[cfg(target_os = "macos")]
@@ -252,6 +254,11 @@ impl Viewer {
         self.playing = playing;
     }
 
+    /// The Fullscreen icon: AVKit on iOS (`native`), else the viewer's own fullscreen.
+    fn fullscreen_pressed(&mut self, native: bool) {
+        if native { self.controls.push(Control::NativeFullscreen); } else { self.fullscreen = !self.fullscreen; }
+    }
+
     /// What the controls asked since the last call.
     pub fn take_controls(&mut self) -> Vec<Control> {
         std::mem::take(&mut self.controls)
@@ -321,7 +328,7 @@ impl Viewer {
             self.controls.push(Control::ToggleMute);
         }
         if self.apple_controls() && fullscreen_button(ui, expand, self.fullscreen) {
-            self.fullscreen = !self.fullscreen;
+            self.fullscreen_pressed(cfg!(target_os = "ios"));
             #[cfg(target_os = "macos")]
             if self.fullscreen {
                 let prior = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -710,6 +717,17 @@ pub fn reveal(path: PathBuf) -> std::sync::mpsc::Receiver<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fullscreen_button_asks_for_the_native_player_on_ios_and_toggles_elsewhere() {
+        let mut v = Viewer::new(EventId::new("$v"), true, "v.mp4".into());
+        v.fullscreen_pressed(true);
+        assert_eq!(v.take_controls(), vec![Control::NativeFullscreen]);
+        assert!(!v.fullscreen);
+        v.fullscreen_pressed(false);
+        assert!(v.take_controls().is_empty());
+        assert!(v.fullscreen);
+    }
+
     use super::*;
     use eframe::egui::vec2;
 

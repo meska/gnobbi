@@ -1,5 +1,16 @@
 //! Platform-independent lifecycle; native AVKit owns video orientation and aspect.
 
+/// The native controller offers no Picture in Picture: the in-app viewer is the one player the user returns to.
+pub const ALLOWS_PIP: bool = false;
+
+/// One player at a time: while the native controller is up (or Picture in Picture holds the player) the viewer neither draws nor commands it.
+pub fn viewer_drives_player(state: NativeFullscreenState) -> bool { state == NativeFullscreenState::Closed }
+
+/// Where the viewer goes on after the native controller closes at `time`: a clip closed on its last frame starts over on the next Play.
+pub fn resume_position(time: f64, duration: f64) -> f64 {
+    if duration > 0.0 && time >= duration - 0.25 { 0.0 } else { time }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NativeFullscreenState {
     #[default]

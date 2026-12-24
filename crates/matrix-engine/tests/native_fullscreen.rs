@@ -112,3 +112,36 @@ fn player_that_cannot_start_falls_back_and_stays_closed() {
 fn dismissed_while_opening_returns_to_viewer() {
     assert_eq!(NativeFullscreenState::Opening.apply([Event::Dismissed(0.0)], || 0.0), (Closed, Some(0.0)));
 }
+
+use matrix_engine::native_fullscreen::{resume_position, viewer_drives_player, ALLOWS_PIP};
+
+#[test]
+fn one_player_at_a_time_the_viewer_commands_only_when_native_is_closed() {
+    assert!(viewer_drives_player(Closed));
+    for state in [NativeFullscreenState::Opening, Playing, PictureInPicture] {
+        assert!(!viewer_drives_player(state));
+    }
+}
+
+#[test]
+fn picture_in_picture_is_hidden() {
+    assert!(!ALLOWS_PIP);
+}
+
+#[test]
+fn a_pip_that_was_already_active_closes_to_the_in_app_viewer_once() {
+    // Native closed from PiP: one seek, then the viewer drives again and nothing reopens by itself.
+    let (state, back) = frame(PictureInPicture, &[Event::PipStopped(0.0), Event::PipStopped(0.0), Event::Dismissed(0.0)]);
+    assert_eq!((state, back), (Closed, Some(9.0)));
+    assert!(viewer_drives_player(state));
+}
+
+#[test]
+fn the_viewer_resumes_where_the_native_player_stopped_and_restarts_after_the_end() {
+    assert_eq!(resume_position(42.5, 100.0), 42.5);
+    assert_eq!(resume_position(0.0, 100.0), 0.0);
+    // Closed on the last frame: the next Play starts over, it does not sit at the end.
+    assert_eq!(resume_position(100.0, 100.0), 0.0);
+    assert_eq!(resume_position(99.9, 100.0), 0.0);
+    assert_eq!(resume_position(5.0, 0.0), 5.0);
+}

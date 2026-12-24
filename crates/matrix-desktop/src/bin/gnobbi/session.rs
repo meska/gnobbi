@@ -3595,8 +3595,6 @@ impl Session {
         crate::viewer::set_playback_session();
         self.video_started = false;
         self.video.open_fullscreen(id.as_str());
-        #[cfg(target_os = "ios")]
-        self.native_open();
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
@@ -3643,7 +3641,8 @@ impl Session {
         if let Some(time) = back {
             // The player is the same one: it goes on from here, paused, under the egui controls.
             self.video.pause_fullscreen();
-            self.video.seek(time as f32);
+            let duration = self.video.fullscreen().map_or(0., |(_, view)| f64::from(view.duration));
+            self.video.seek(matrix_engine::native_fullscreen::resume_position(time, duration) as f32);
             self.native = None;
             ctx.request_repaint();
             return;
@@ -3825,11 +3824,19 @@ impl Session {
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
         if self.media.large_waiting() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
-        for control in viewer.take_controls() {
+        #[cfg(target_os = "ios")]
+        let drives = matrix_engine::native_fullscreen::viewer_drives_player(self.native_state);
+        #[cfg(not(target_os = "ios"))]
+        let drives = true;
+        for control in viewer.take_controls().into_iter().filter(|_| drives) {
             match control {
                 crate::viewer::Control::TogglePlay => self.video.toggle_play(),
                 crate::viewer::Control::ToggleMute => self.video.toggle_mute(),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
+                crate::viewer::Control::NativeFullscreen => {
+                    #[cfg(target_os = "ios")]
+                    self.native_open();
+                }
             }
         }
         match action {

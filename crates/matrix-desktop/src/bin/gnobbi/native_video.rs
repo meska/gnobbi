@@ -86,8 +86,8 @@ pub fn present(player: &AnyObject) -> Option<Native> {
     unsafe {
         let _: () = msg_send![&*controller, setPlayer: player];
         let _: () = msg_send![&*controller, setShowsPlaybackControls: Bool::YES];
-        let _: () = msg_send![&*controller, setAllowsPictureInPicturePlayback: Bool::YES];
-        let _: () = msg_send![&*controller, setCanStartPictureInPictureAutomaticallyFromInline: Bool::YES];
+        let _: () = msg_send![&*controller, setAllowsPictureInPicturePlayback: Bool::new(matrix_engine::native_fullscreen::ALLOWS_PIP)];
+        let _: () = msg_send![&*controller, setCanStartPictureInPictureAutomaticallyFromInline: Bool::new(matrix_engine::native_fullscreen::ALLOWS_PIP)];
         let _: () = msg_send![&*controller, setDelegate: &*delegate];
         let _: () = msg_send![&*controller, setModalPresentationStyle: 0isize]; // UIModalPresentationFullScreen: rotates with the app, safe area by AVKit
     }
