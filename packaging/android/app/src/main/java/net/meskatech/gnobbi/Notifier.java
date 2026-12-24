@@ -15,6 +15,7 @@ final class Notifier {
     static final String CHANNEL_ID = "messages";
     static final String EXTRA_ACCOUNT = "gnobbi_account";
     static final String EXTRA_ROOM = "room_id";
+    static final String EXTRA_EVENT = "event_id";
 
     private Notifier() {}
 
@@ -27,7 +28,8 @@ final class Notifier {
         Intent open = new Intent(ctx, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_ACCOUNT, p.account)
-                .putExtra(EXTRA_ROOM, p.roomId);
+                .putExtra(EXTRA_ROOM, p.roomId)
+                .putExtra(EXTRA_EVENT, p.eventId);
         // PendingIntent identity ignores extras: a distinct request code per account+room keeps targets apart.
         int code = (p.account + '\0' + p.roomId).hashCode();
         PendingIntent tap = PendingIntent.getActivity(ctx, code, open,

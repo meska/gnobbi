@@ -4,7 +4,7 @@ use matrix_domain::{
 };
 
 fn msg(content: PreviewContent, sender: Option<&str>, direct: bool) -> MessagePreview {
-    MessagePreview { content, sender: sender.map(Into::into), direct, sender_avatar: None }
+    MessagePreview { content, sender: sender.map(Into::into), direct, sender_avatar: None, event_id: None }
 }
 fn text(t: &str) -> MessagePreview {
     msg(PreviewContent::Text(t.into()), Some("Anna"), true)

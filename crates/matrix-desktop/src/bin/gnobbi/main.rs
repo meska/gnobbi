@@ -843,6 +843,10 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true)) {
             session.reading.0 = false;
         }
+        let mut tapped = None;
+        if matrix_desktop::notifications::tap_waiting() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         // Catalog id and the other accounts' names: read once the account is signed in (the catalog file is small).
         if let Some(d) = &self.dirs {
             let mut catalog = None;
@@ -866,17 +870,30 @@ impl eframe::App for App {
                 }
             }
             let names: Vec<String> = std::iter::once(&session.account_name).chain(self.parked.iter().map(|p| &p.session.account_name)).cloned().collect();
-            let ids: Vec<_> = std::iter::once(session.catalog_id).chain(self.parked.iter().map(|p| p.session.catalog_id)).flatten().collect();
             for (i, s) in std::iter::once(&mut *session).chain(self.parked.iter_mut().map(|p| &mut p.session)).enumerate() {
                 s.peers = names.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, n)| n.clone()).collect();
             }
-            // A click on the alert of an account that is gone: the window comes forward, one line says why.
-            if ids.len() == names.len() && matrix_desktop::notifications::drop_early_click_of_gone_account(&ids) {
-                session.notice = Some(i18n::t("Account no longer connected").to_owned());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        let ids: Vec<_> = std::iter::once(session.catalog_id).chain(self.parked.iter().map(|p| p.session.catalog_id)).flatten().collect();
+        let all_known = ids.len() == 1 + self.parked.len();
+        // A tapped notification goes to its account's session; the window comes forward also to say why it cannot.
+        use matrix_desktop::notifications::Tap;
+        if let Some(tap) = matrix_desktop::notifications::take_tap(&ids, all_known, std::time::Instant::now()) {
+            match tap {
+                Tap::Open(target) => match self.parked.iter().position(|p| target.catalog.is_some() && p.session.catalog_id == target.catalog) {
+                    Some(i) => {
+                        self.parked[i].session.open_target(target);
+                        tapped = Some(i);
+                    }
+                    None => session.open_target(target),
+                },
+                Tap::AccountGone => session.tap_failed(false, "Account no longer connected"),
+                Tap::Expired => session.tap_failed(false, "Message not available"),
             }
+            // Hidden to the tray or minimized: a bare Focus would leave the window out of sight.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if matrix_desktop::push::take_granted() && self.dirs.as_ref().is_some_and(matrix_desktop::push::grant_default) {
@@ -919,7 +936,7 @@ impl eframe::App for App {
                 wake = Some(i);
             }
         }
-        self.wake = wake;
+        self.wake = tapped.or(wake);
         self.selection_step();
     }
 
@@ -2316,6 +2333,20 @@ impl App {
         {
             let (mut close, mut out) = (false, info::ThreadOut::default());
             let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
+            // The notified reply: scrolled to and lit once the thread's page holds it.
+            let mut jump = None;
+            if th.loaded && let Some((id, history)) = s.thread_flash.as_ref().zip(th.history.as_ref())
+                && let Some(i) = history.events().iter().position(|e| e.id.id == matrix_domain::TimelineId::Server(id.clone()))
+            {
+                jump = Some(i);
+                s.flash.set_target(id.clone(), None);
+                s.thread_flash = None;
+            }
+            let (now, still) = (std::time::Instant::now(), mobile::reduce_motion());
+            s.flash.clear_if_over(now, still);
+            if let Some(after) = s.flash.repaint_in(now, still) { ui.ctx().request_repaint_after(after); }
+            acts.flash = s.flash.lit(now, still).cloned();
+            acts.flash_alpha = acts.flash.as_ref().map_or(0., |id| s.flash.opacity_for(id, now, still));
             let members = s.sidebar.selected().map_or(3, |r| r.info.joined_members);
             let recording = s.recording(&session::Target::Thread);
             let w = self.prefs.thread_width.map_or(320., |w| w as f32);
@@ -2328,7 +2359,8 @@ impl App {
             let shown = panel.show_separator_line(false).frame(bar(t)).show(ui, |ui| {
                 ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
                 ui.style_mut().visuals.widgets.active.fg_stroke = active;
-                out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut s.stickers, &mut acts, &mut close, t);
+                out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut s.stickers, &mut acts, &mut close, t, jump);
+                if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, std::time::Instant::now()); }
             });
             ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
             ui.style_mut().visuals.widgets.active.fg_stroke = active;
@@ -3618,6 +3650,12 @@ fn main() -> eframe::Result {
         }
     }
     matrix_desktop::notifications::init();
+    // Test hook (debug/test-hooks builds only): a cold start from a tapped notification.
+    if let Ok(payload) = matrix_desktop::hooks::var("GNOBBI_EGUI_TAP")
+        && let Err(e) = matrix_desktop::notifications::tap_from_json(&payload)
+    {
+        matrix_domain::qeprintln!("Gnobbi: notification tap rejected: {e:?}");
+    }
     // A `matrix:` link is not an option: taken out first, validated by the engine, carried out once the rooms are there.
     let (args, raw_link) = matrix_desktop::take_matrix_link(std::env::args().skip(1).collect());
     let link = raw_link.clone().and_then(|raw| matrix_engine::matrix_link::parse_matrix_link(&raw).map_err(|_| matrix_domain::qeprintln!("Gnobbi: ignored matrix link")).ok());

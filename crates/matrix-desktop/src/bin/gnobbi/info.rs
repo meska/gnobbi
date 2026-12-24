@@ -667,7 +667,7 @@ fn thread_head_pad(button: f32) -> i8 {
     ((crate::rail::HEAD - button) / 2.).clamp(0., 10.) as i8
 }
 
-pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, stickers: &mut crate::stickers::Panel, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens) -> ThreadOut {
+pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures: &crate::timeline::Pictures, avatars: &crate::timeline::Avatars, members: u64, recording: Option<u64>, stickers: &mut crate::stickers::Panel, acts: &mut crate::timeline::Acts, close: &mut bool, t: &DesignTokens, jump: Option<usize>) -> ThreadOut {
     let mut out = ThreadOut::default();
     crate::layout_boxes::mark(ui, ui.max_rect(), crate::layout_boxes::Kind::Panel);
     egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, thread_head_pad(crate::metrics::button())))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -709,7 +709,7 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
         };
         let top = ui.max_rect().center_top();
         let head = th.head();
-        let (first, _, menu, save, _) = ui.push_id(("thread", th.root.as_str()), |ui| crate::timeline::show(ui, 0, history.events(), history, &mut th.heights, pictures, avatars, acts, members, &Default::default(), t, None, Some(head))).inner;
+        let (first, _, menu, save, _) = ui.push_id(("thread", th.root.as_str()), |ui| crate::timeline::show(ui, 0, history.events(), history, &mut th.heights, pictures, avatars, acts, members, &Default::default(), t, jump, Some(head))).inner;
         // The finger that opened the reply menu must not also activate the file on release.
         if crate::mobile::touch() && (th.menu.is_some() || acts.held.is_some()) {
             acts.open_file = None;
@@ -1153,7 +1153,7 @@ mod tests {
             let mut clicked = None;
             crate::media_cards::probe::press(egui::vec2(320., 460.), Some(label), |ui| {
                 let mut acts = crate::timeline::Acts { saved: saved.then(|| id.clone()).into_iter().collect(), ..Default::default() };
-                let out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT);
+                let out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT, None);
                 clicked = Some((out, acts));
             });
             clicked.unwrap()
@@ -1176,7 +1176,7 @@ mod tests {
         let close_y = || {
             let mut th = pdf_thread();
             let bounds = crate::media_cards::probe::bounds(egui::vec2(436., 460.), |ui| {
-                thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut Default::default(), &mut false, &matrix_desktop::LIGHT);
+                thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut Default::default(), &mut false, &matrix_desktop::LIGHT, None);
             });
             bounds.iter().find(|(_, name, _)| name == "Close thread").map(|(_, _, r)| r.center().y).expect("close button")
         };
@@ -1215,7 +1215,7 @@ mod tests {
             let mut acts = crate::timeline::Acts::default();
             let mut out = ThreadOut::default();
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(320., 460.))), time: Some(time), events, ..Default::default() }, |ui| {
-                out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT);
+                out = thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut acts, &mut false, &matrix_desktop::LIGHT, None);
             });
             output.textures_delta.clear();
             (acts, out.save, th.menu.as_ref().map(|(id, _)| id.clone()), th.reply_to.clone(), output.platform_output.accesskit_update)

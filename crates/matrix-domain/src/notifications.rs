@@ -42,6 +42,8 @@ pub struct MessagePreview {
     pub direct: bool,
     /// mxc of the sender's profile picture, when known.
     pub sender_avatar: Option<String>,
+    /// The message's event id: where a tap on the alert goes.
+    pub event_id: Option<String>,
 }
 
 fn clean(text: &str) -> String {
@@ -206,6 +208,7 @@ impl NotificationPolicy {
         (self.enabled && scope.account_id == self.account).then(|| Notification {
             body: notification_body(preview.as_ref(), self.message_preview, self.count_preview),
             scope: scope.clone(),
+            event: preview.as_ref().and_then(|p| p.event_id.clone()).map(crate::EventId::new),
             origin: None,
             sender: preview.as_ref().and_then(|p| p.sender.clone()),
             sender_avatar: preview.as_ref().and_then(|p| p.sender_avatar.clone()),
@@ -220,6 +223,7 @@ pub struct Notification {
     body: String,
     /// The room the alert is about (the worker's own account ID).
     scope: RoomScope,
+    event: Option<crate::EventId>,
     /// Catalog ID and display name of the account it came from; set by the window.
     origin: Option<(AccountId, String)>,
     sender: Option<String>,
@@ -236,6 +240,10 @@ impl Notification {
     /// Where a click goes: the catalog account (None when unnamed) and the room.
     pub fn target(&self) -> (Option<AccountId>, &RoomScope) {
         (self.origin.as_ref().map(|(id, _)| *id), &self.scope)
+    }
+    /// The message the alert is about (none for invites).
+    pub fn event(&self) -> Option<&crate::EventId> {
+        self.event.as_ref()
     }
     /// Sender, recipient and room of this alert, formatted by `notification_title`.
     pub fn titled(mut self, account_name: &str, account_id: &str, room_name: Option<&str>, other_accounts: &[&str]) -> Self {

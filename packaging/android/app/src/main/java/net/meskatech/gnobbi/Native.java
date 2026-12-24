@@ -31,7 +31,7 @@ final class Native {
 
     private static native void nativeOnUnifiedEndpoint(String endpoint);
 
-    private static native void nativeOnOpen(String account, String room);
+    private static native void nativeOnOpen(String account, String room, String event);
 
     private static native void nativeShareBegin(String text, String shortcut);
 
@@ -96,11 +96,11 @@ final class Native {
         }
     }
 
-    /** Tells the engine which account and room a notification tap asked for (cold start, background or foreground). */
-    static void onOpen(String account, String room) {
+    /** Tells the engine which account, room and message a notification tap asked for (cold start, background or foreground). */
+    static void onOpen(String account, String room, String event) {
         try {
             System.loadLibrary("gnobbi");
-            nativeOnOpen(account, room);
+            nativeOnOpen(account, room, event);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "tap not delivered to the engine: native side unavailable");
         }

@@ -363,10 +363,10 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnOpen<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>) {
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnOpen<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>) {
         env.with_env(|env| -> jni::errors::Result<()> {
-            let (account, room) = (text(env, &account)?, text(env, &room)?);
-            matrix_domain::qeprintln!("Gnobbi: notification tap accepted={}", crate::notifications::open_from_push(&account, &room));
+            let (account, room, event) = (text(env, &account)?, text(env, &room)?, text(env, &event)?);
+            matrix_domain::qeprintln!("Gnobbi: notification tap accepted={}", crate::notifications::open_from_push(&account, &room, &event));
             Ok(())
         })
         .resolve::<LogErrorAndDefault>()

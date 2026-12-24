@@ -24,6 +24,18 @@ pub(crate) struct PendingSave {
     answer: std::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
 }
 
+/// A tapped notification not yet on screen.
+struct PendingOpen {
+    target: matrix_desktop::notifications::OpenTarget,
+    since: std::time::Instant,
+    /// The list's user picks when last looked: a change means the user went elsewhere.
+    picks: u64,
+    opened: bool,
+    /// When the event lookup may be sent (again); `resolved` once it answered.
+    ask_after: Option<std::time::Instant>,
+    resolved: bool,
+}
+
 /// The open thread: its page as last read, and the line being typed.
 pub struct ThreadState {
     pub root: EventId,
@@ -257,7 +269,11 @@ pub struct Session {
     /// Display names of the other connected accounts, set by the window (a title names the recipient only with 2+ accounts).
     pub peers: Vec<String>,
     /// A notification click waiting for its room: when it came and how many rooms the user had opened by then.
-    pending_click: Option<(std::time::Instant, u64)>,
+    pending_open: Option<PendingOpen>,
+    /// The jump of a notification tap and when the tap arrived: it waits for the sync, not for the history's start.
+    tap_jump: Option<(EventId, std::time::Instant)>,
+    /// The notified reply, to light in the thread panel once it is there.
+    pub thread_flash: Option<EventId>,
     pub sidebar: matrix_desktop::Sidebar,
     /// The room «Esci» was picked for: the confirmation modal is open on it.
     pub leave_ask: Option<matrix_domain::RoomScope>,
@@ -680,7 +696,9 @@ impl Session {
             account: None,
             catalog_id: None,
             peers: Vec::new(),
-            pending_click: None,
+            pending_open: None,
+            tap_jump: None,
+            thread_flash: None,
             history: HistorySession::new(),
             windows: Default::default(),
             pending: None,
@@ -1052,22 +1070,6 @@ impl Session {
             }
             v.flush(tx);
         }
-        // A click on an alert opens its room (once it is in the list).
-        let click = self.notify.as_ref().and_then(|h| h.take_click()).map(|(_, scope)| scope);
-        if let Some(scope) = click.or_else(|| self.catalog_id.and_then(|id| matrix_desktop::notifications::take_early_click(Some(id)))) {
-            // Same jump as a search hit inside a thread: the room opens with the thread panel on its root.
-            if let matrix_desktop::notifications::TapRoute::Thread { scope: room, root, .. } = matrix_desktop::notifications::route_tap(scope.clone()) {
-                self.jump_after_open = Some((room, (EventId::new(root), true)));
-            }
-            self.pending_select = Some(scope);
-            self.pending_click = Some((std::time::Instant::now(), self.sidebar.picks()));
-            // A click that launched the app must not lose to the room restored from the last run.
-            self.restoring = false;
-            // Hidden to the tray or minimized: a bare Focus would leave the window out of sight.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
         if let Some((hit, since)) = self.hit_wait.take()
             && !self.open_message_hit(&hit)
             && since.elapsed() < HIT_WAIT
@@ -1075,6 +1077,10 @@ impl Session {
             self.hit_wait = Some((hit, since));
         }
         changed |= self.drive_history();
+        // The wait for a tapped notification ends on time also when nothing else wakes the window.
+        if self.pending_open.is_some() || self.tap_jump.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         changed |= self.drive_windows(ctx);
         // The privacy option is the read-receipts one (`reading.2`).
         let now = std::time::Instant::now();
@@ -1715,6 +1721,7 @@ impl Session {
             (self.members_page, self.member_order_fresh) = (false, false);
             self.member_query.clear();
             self.thread = None;
+            self.thread_flash = None;
             self.upload_limit = None;
             crate::pick::UPLOAD_LIMIT.store(50 << 20, std::sync::atomic::Ordering::Relaxed);
             self.search_sent.clear();
@@ -1821,10 +1828,17 @@ impl Session {
             self.jump_counted = jumping;
         }
         let link_waited = self.link_started.map(|t| t.elapsed());
+        if self.tap_jump.as_ref().is_some_and(|(tapped, _)| self.search_jump.as_ref().is_none_or(|(id, _)| id != tapped)) {
+            self.tap_jump = None;
+        }
         if let Some((id, _)) = &self.search_jump {
             let found = self.messages.as_ref().is_some_and(|m| m.events().iter().any(|e| e.id.id == TimelineId::Server(id.clone())));
             let link = self.link_jump.as_ref() == Some(id);
-            if jump_unavailable(self.history.status(), self.jump_pages, found, link_waited.filter(|_| link)) {
+            let unavailable = match &self.tap_jump {
+                Some((_, since)) => tap_unavailable(self.history.status(), found, since.elapsed()),
+                None => jump_unavailable(self.history.status(), self.jump_pages, found, link_waited.filter(|_| link)),
+            };
+            if unavailable {
                 self.search_jump = None;
                 self.jump_term = None;
                 self.notice = Some(i18n::t(match (link, link_waited.is_some_and(link_expired)) { (true, true) => "Link timed out", (true, false) => "Message not found or inaccessible", _ => "Message not available" }).to_owned());
@@ -1922,6 +1936,82 @@ impl Session {
         }
     }
 
+    /// Opens what a tapped notification points at, as soon as the account's list and timeline allow it.
+    pub fn open_target(&mut self, target: matrix_desktop::notifications::OpenTarget) {
+        // A tap that launched the app must not lose to the room restored from the last run.
+        self.restoring = false;
+        self.room_error = None;
+        self.pending_open = Some(PendingOpen { target, since: std::time::Instant::now(), picks: self.sidebar.picks(), opened: false, ask_after: None, resolved: false });
+    }
+
+    /// One line, never silence: in the list while the room is not there, over the chat once it is.
+    pub fn tap_failed(&mut self, in_room: bool, line: &str) {
+        let line = Some(i18n::t(line).to_owned());
+        if in_room { self.notice = line; } else { self.room_error = line; }
+    }
+
+    fn follow_tap(&mut self) -> bool {
+        let Some(mut p) = self.pending_open.take() else { return false };
+        let scope = p.target.scope.clone();
+        let mut changed = false;
+        if p.since.elapsed() >= LINK_LIMIT {
+            self.tap_failed(p.opened, "Message not available");
+            return true;
+        }
+        // A room the user opened meanwhile ends the wait.
+        if self.sidebar.picks() != p.picks || p.opened && self.sidebar.selected().is_none_or(|r| r.scope != scope) {
+            return false;
+        }
+        if !p.opened && self.open_room(&scope) {
+            (p.opened, p.picks, changed) = (true, self.sidebar.picks(), true);
+            (self.opened, self.profile, self.chat_profile, self.info_open) = (true, None, None, false);
+        }
+        // The timeline follows the list one frame later.
+        if !p.opened || self.draft_scope.as_ref() != Some(&scope) {
+            self.pending_open = Some(p);
+            return changed;
+        }
+        let jump = match (&p.target.thread, &p.target.event) {
+            (Some(root), _) => (root.clone(), true),
+            (None, Some(event)) if p.resolved => (event.clone(), false),
+            (None, Some(event)) => {
+                // Whether it replies in a thread: the payload does not always say (extension failed, Android, local alerts).
+                let now = std::time::Instant::now();
+                if p.ask_after.is_none_or(|at| now >= at) {
+                    self.op_queue.push(OperationCommand::EventExists { scope, event_id: event.as_str().to_owned() });
+                    p.ask_after = Some(now + std::time::Duration::from_secs(25));
+                }
+                self.pending_open = Some(p);
+                return changed;
+            }
+            (None, None) => return true,
+        };
+        self.cancel_unread_search();
+        self.heights.restore = None;
+        (self.link_check, self.link_jump, self.link_started, self.jump_after_open, self.jump_term) = (None, None, None, None, None);
+        (self.info_open, self.search_open, self.notice) = (false, false, None);
+        if !jump.1 { self.thread = None; }
+        self.thread_flash = p.target.event.filter(|event| jump.1 && *event != jump.0);
+        self.tap_jump = Some((jump.0.clone(), p.since));
+        self.search_jump = Some(jump);
+        true
+    }
+
+    /// The SDK's answer on the notified event. A failure is asked again until the tap expires (the app just started).
+    fn tap_event_checked(&mut self, scope: &matrix_domain::RoomScope, event_id: &str, exists: bool, thread_root: Option<&str>) -> bool {
+        let Some(p) = &mut self.pending_open else { return false };
+        if p.ask_after.is_none() || p.target.scope != *scope || p.target.event.as_ref().is_none_or(|e| e.as_str() != event_id) {
+            return false;
+        }
+        if exists {
+            p.target.thread = thread_root.map(EventId::new);
+            p.resolved = true;
+        } else {
+            p.ask_after = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+        }
+        true
+    }
+
     fn drive_operations(&mut self) -> bool {
         let mut changed = self.follow_pending_open();
         changed |= self.restore_or_remember_room();
@@ -1952,19 +2042,12 @@ impl Session {
     fn follow_pending_open(&mut self) -> bool {
         let mut changed = false;
         // The new room shows up in the list with the next sync: select it as soon as it does.
-        // A click's room that never shows up, or a room the user opened meanwhile, ends the wait.
-        if let Some((since, picks)) = self.pending_click
-            && (since.elapsed() > std::time::Duration::from_secs(30) || self.sidebar.picks() != picks)
-        {
-            self.pending_click = None;
-            self.pending_select = None;
-        }
+        changed |= self.follow_tap();
         if let Some(scope) = self.pending_select.clone()
             && self.open_room(&scope)
         {
             self.pending_select = None;
             self.opened = true;
-            self.pending_click = None;
             self.profile = None;
             self.chat_profile = None;
             self.info_open = false;
@@ -2818,7 +2901,10 @@ impl Session {
             }
             return changed;
         }
-        if let OperationResult::EventChecked { scope, event_id, exists } = &result {
+        if let OperationResult::EventChecked { scope, event_id, exists, thread_root } = &result {
+            if self.tap_event_checked(scope, event_id, *exists, thread_root.as_deref()) {
+                return true;
+            }
             if self.link_check.as_ref().is_some_and(|(s, e)| s == scope && e.as_str() == event_id) {
                 self.link_event_checked(scope, *exists);
                 return true;
@@ -4818,6 +4904,11 @@ fn jump_gave_up(status: matrix_desktop::HistoryStatus, pages: u8) -> bool {
     matches!(status, matrix_desktop::HistoryStatus::Start | matrix_desktop::HistoryStatus::Failed) || pages >= JUMP_MAX_PAGES
 }
 
+/// A tapped notification is often newer than what has synced: only a failed page or the time limit gives up.
+fn tap_unavailable(status: matrix_desktop::HistoryStatus, found: bool, waited: std::time::Duration) -> bool {
+    !found && (matches!(status, matrix_desktop::HistoryStatus::Failed) || link_expired(waited))
+}
+
 /// The one-line error: the paging is over and the target still is not in memory (a target already in memory never errors).
 /// `link_waited`: time since the open of a link's jump (no page cap then, only `LINK_LIMIT`).
 fn jump_unavailable(status: matrix_desktop::HistoryStatus, pages: u8, found: bool, link_waited: Option<std::time::Duration>) -> bool {
@@ -5434,6 +5525,104 @@ mod leave_tests {
     }
 
     fn bots() -> RoomScope { scope("!bots:t.invalid") }
+
+    const OTHER: &str = "!other:t.invalid";
+
+    fn tap(s: &mut Session, room: &str, event: &str, thread: Option<&str>) {
+        s.open_target(matrix_desktop::notifications::OpenTarget { catalog: None, scope: scope(room), event: Some(EventId::new(event)), thread: thread.map(EventId::new) });
+    }
+    fn frames(s: &mut Session) {
+        let ctx = egui::Context::default();
+        for _ in 0..3 { s.poll(&ctx, false, false); }
+    }
+    fn looked_up(s: &mut Session, event: &str, exists: bool, root: Option<&str>) {
+        s.handle_result(OperationResult::EventChecked { scope: scope(OTHER), event_id: event.into(), exists, thread_root: root.map(str::to_owned) });
+        frames(s);
+    }
+    fn row(s: &mut Session, id: &str) {
+        s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(id), name: id.into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
+    }
+    fn open_room_is(s: &Session, id: &str) -> bool { s.sidebar.selected().is_some_and(|r| r.scope == scope(id)) }
+
+    #[test]
+    fn a_cold_start_tap_waits_for_the_list_and_keeps_its_jump() {
+        let mut s = session();
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1)); // launched by the tap: no list yet
+        tap(&mut s, OTHER, "$reply", Some("$root"));
+        frames(&mut s);
+        assert!(s.search_jump.is_none() && s.room_error.is_none());
+        // The list's first row is another room, auto-selected before the tapped one is opened.
+        row(&mut s, "!bots:t.invalid");
+        row(&mut s, OTHER);
+        frames(&mut s);
+        assert!(open_room_is(&s, OTHER));
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)), "thread: the panel opens on the root");
+        assert_eq!(s.thread_flash, Some(EventId::new("$reply")));
+    }
+
+    #[test]
+    fn a_tap_on_a_plain_message_jumps_to_it_without_a_thread() {
+        let mut s = session();
+        frames(&mut s);
+        tap(&mut s, OTHER, "$msg", None);
+        frames(&mut s);
+        assert!(open_room_is(&s, OTHER) && s.search_jump.is_none(), "first ask whether it replies in a thread");
+        looked_up(&mut s, "$msg", true, None);
+        assert_eq!(s.search_jump, Some((EventId::new("$msg"), false)));
+        assert!(s.thread_flash.is_none() && s.thread.is_none() && s.notice.is_none());
+    }
+
+    #[test]
+    fn a_tap_without_thread_root_takes_it_from_the_event_also_after_a_failed_lookup() {
+        let mut s = session();
+        assert!(s.open_room(&scope(OTHER)));
+        frames(&mut s); // the room is already on screen
+        tap(&mut s, OTHER, "$reply", None);
+        frames(&mut s);
+        looked_up(&mut s, "$reply", false, None);
+        assert!(s.search_jump.is_none() && s.notice.is_none(), "asked again, not given up");
+        s.pending_open.as_mut().unwrap().ask_after = Some(std::time::Instant::now());
+        frames(&mut s);
+        looked_up(&mut s, "$reply", true, Some("$root"));
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
+        assert_eq!(s.thread_flash, Some(EventId::new("$reply")));
+    }
+
+    #[test]
+    fn a_tap_that_cannot_be_opened_says_so() {
+        let mut s = session();
+        frames(&mut s);
+        tap(&mut s, "!not-synced:t.invalid", "$msg", None);
+        s.pending_open.as_mut().unwrap().since -= LINK_LIMIT;
+        frames(&mut s);
+        assert_eq!(s.room_error.as_deref(), Some(i18n::t("Message not available")));
+        assert!(s.pending_open.is_none());
+        // Room there, event not: the line goes over the chat.
+        tap(&mut s, OTHER, "$gone", None);
+        frames(&mut s);
+        looked_up(&mut s, "$gone", false, None);
+        s.pending_open.as_mut().unwrap().since -= LINK_LIMIT;
+        frames(&mut s);
+        assert_eq!(s.notice.as_deref(), Some(i18n::t("Message not available")));
+    }
+
+    #[test]
+    fn a_room_the_user_opens_meanwhile_drops_the_tap() {
+        let mut s = session();
+        frames(&mut s);
+        tap(&mut s, "!not-synced:t.invalid", "$msg", None);
+        assert!(s.open_room(&scope(OTHER)));
+        frames(&mut s);
+        assert!(s.pending_open.is_none() && s.room_error.is_none() && open_room_is(&s, OTHER));
+    }
+
+    #[test]
+    fn a_tapped_message_not_synced_yet_is_not_given_up_at_the_history_start() {
+        use matrix_desktop::HistoryStatus::{Failed, Start};
+        assert!(!tap_unavailable(Start, false, std::time::Duration::ZERO));
+        assert!(tap_unavailable(Failed, false, std::time::Duration::ZERO) && tap_unavailable(Start, false, LINK_LIMIT));
+        assert!(!tap_unavailable(Failed, true, LINK_LIMIT));
+    }
 
     #[test]
     fn a_window_draws_and_stays_while_its_room_is_listed_and_closes_when_it_is_gone() {
@@ -6225,7 +6414,7 @@ mod leave_tests {
         let mut s = session();
         s.open_link_event(bots(), "$gone:t.invalid");
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "nothing pages before the SDK has answered");
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$gone:t.invalid".into(), exists: false });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$gone:t.invalid".into(), exists: false, thread_root: None });
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none(), "no jump, so no page");
         assert_eq!(s.notice.as_deref(), Some(i18n::t("Message not found or inaccessible")));
         assert_eq!(s.sidebar.selected().map(|r| r.scope.clone()), Some(bots()), "the room is open");
@@ -6237,9 +6426,9 @@ mod leave_tests {
         let mut s = session();
         s.open_link_event(bots(), "$here:t.invalid");
         // an answer for another event is not this link's
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$other:t.invalid".into(), exists: true });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$other:t.invalid".into(), exists: true, thread_root: None });
         assert!(s.search_jump.is_none() && s.jump_after_open.is_none());
-        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$here:t.invalid".into(), exists: true });
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$here:t.invalid".into(), exists: true, thread_root: None });
         assert!(s.search_jump.is_some() || s.jump_after_open.is_some());
         assert!(s.notice.is_none());
     }

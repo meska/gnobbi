@@ -709,6 +709,8 @@ pub enum OperationResult {
         scope: RoomScope,
         event_id: String,
         exists: bool,
+        /// The root of the thread the event replies in.
+        thread_root: Option<String>,
     },
     MemberRights {
         scope: RoomScope,
@@ -2380,13 +2382,31 @@ async fn server_read_receipt(client: &matrix_sdk::Client, room: &matrix_sdk::Roo
     }).next_back()
 }
 
-/// One SDK fetch (`Room::event`, bounded) of an event of a joined room of this account: it exists and the account can read it.
+/// One SDK fetch (`Room::event`, bounded) of an event of a joined room of this account. `None`: it is not there or cannot
+/// be read; `Some` carries the thread root it replies in, if any (`m.relates_to` is readable on encrypted events too).
 #[cfg(feature = "sdk")]
-pub(crate) async fn event_exists(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, event_id: &str) -> bool {
+pub(crate) async fn event_exists(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope, event_id: &str) -> Option<Option<String>> {
     use matrix_sdk::ruma::{EventId, RoomId};
-    let (Ok(room_id), Ok(event_id)) = (RoomId::parse(scope.room_id.as_str()), EventId::parse(event_id)) else { return false };
-    let Some(room) = client.get_room(&room_id).filter(|_| scope.account_id == account) else { return false };
-    matches!(tokio::time::timeout(std::time::Duration::from_secs(20), room.event(&event_id, None)).await, Ok(Ok(_)))
+    let (room_id, event_id) = (RoomId::parse(scope.room_id.as_str()).ok()?, EventId::parse(event_id).ok()?);
+    let room = client.get_room(&room_id).filter(|_| scope.account_id == account)?;
+    let event = tokio::time::timeout(std::time::Duration::from_secs(20), room.event(&event_id, None)).await.ok()?.ok()?;
+    let content = event.raw().get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();
+    Some(thread_root_of(&content))
+}
+
+#[cfg(feature = "sdk")]
+fn thread_root_of(content: &serde_json::Value) -> Option<String> {
+    let relation = &content["m.relates_to"];
+    relation["event_id"].as_str().filter(|_| relation["rel_type"] == "m.thread").map(str::to_owned)
+}
+
+#[cfg(all(test, feature = "sdk"))]
+#[test]
+fn thread_root_is_read_only_from_a_thread_relation() {
+    let relation = |kind: &str| serde_json::json!({"m.relates_to": {"rel_type": kind, "event_id": "$root"}});
+    assert_eq!(thread_root_of(&relation("m.thread")).as_deref(), Some("$root"));
+    assert_eq!(thread_root_of(&relation("m.replace")), None);
+    assert_eq!(thread_root_of(&serde_json::json!({"body": "x"})), None);
 }
 
 #[cfg(feature = "sdk")]

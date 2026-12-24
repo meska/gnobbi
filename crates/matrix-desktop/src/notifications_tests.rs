@@ -65,7 +65,7 @@ fn isolated_os_notification_roundtrip() {
     let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
     assert_eq!(std::env::var("MATRIX_NOTIFICATION_TEST_BUS").unwrap(), bus);
     let expected = std::env::var("MATRIX_NOTIFICATION_EXPECT").unwrap();
-    let result = deliver_os(alert(), None, &Click::default());
+    let result = deliver_os(alert(), None);
     if expected == "timeout" {
         assert_eq!(result, Err(NotificationError::Timeout));
     } else if expected == "unavailable" {
@@ -80,7 +80,7 @@ fn isolated_os_notification_roundtrip() {
 #[ignore = "private D-Bus only; run with the recorder of the notification_bus script"]
 fn isolated_os_notification_carries_the_avatar_as_image_data() {
     let picture = crate::notification_avatar::shrink((8, 8, vec![255; 8 * 8 * 4]));
-    assert_eq!(deliver_os(alert(), picture, &Click::default()), Ok(()));
+    assert_eq!(deliver_os(alert(), picture), Ok(()));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn saved_message_preview_switch_reaches_the_alert_body_and_defaults_to_on() {
         let mut policy = NotificationPolicy::new(scope.account_id);
         policy.set_enabled(true);
         policy.set_message_preview(crate::Preferences { message_preview: on, ..Default::default() }.message_preview);
-        let preview = MessagePreview { content: PreviewContent::Text("ciao".into()), sender: None, direct: true, sender_avatar: None };
+        let preview = MessagePreview { content: PreviewContent::Text("ciao".into()), sender: None, direct: true, sender_avatar: None, event_id: None };
         policy.alert(&scope, Some(preview)).unwrap().body()
     };
     assert_eq!(body(true), "ciao");
@@ -138,41 +138,72 @@ fn saved_message_preview_switch_reaches_the_alert_body_and_defaults_to_on() {
 }
 
 #[test]
-fn delivered_alert_names_its_account_and_a_click_is_handed_back_once() {
-    let click = Click::default();
-    let slot = click.clone();
+fn delivered_alert_names_its_account_and_room() {
     let (sender, receiver) = mpsc::channel();
-    let worker = NotificationWorker::spawn_clicks(click, move |notification, _| {
+    let worker = NotificationWorker::spawn_with(move |notification, _| {
         let (account, scope) = notification.target();
-        sender
-            .send((notification.title().to_owned(), account))
-            .unwrap();
-        // What the OS adapter does when the user clicks the alert.
-        *slot.lock().unwrap() = Some((account, scope.clone()));
+        sender.send((notification.title().to_owned(), account, scope.room_id.clone())).unwrap();
         Ok(())
     })
     .unwrap();
-    let handle = worker.handle();
-    assert!(handle.take_click().is_none());
-    let alert = alert().from_account(AccountId::new(7), "gnobbi-test-bob".into());
-    assert!(handle.submit(alert));
-    let (title, account) = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(
-        (title.as_str(), account),
-        ("gnobbi-test-bob", Some(AccountId::new(7)))
-    );
-    let end = std::time::Instant::now() + Duration::from_secs(2);
-    let clicked = loop {
-        if let Some(c) = handle.take_click() {
-            break c;
-        }
-        assert!(std::time::Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(clicked.0, Some(AccountId::new(7)));
-    assert_eq!(clicked.1.room_id, RoomId::new("!secret:fixture.invalid"));
-    assert!(handle.take_click().is_none(), "a click is taken once");
+    assert!(worker.handle().submit(alert().from_account(AccountId::new(7), "gnobbi-test-bob".into())));
+    let (title, account, room) = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!((title.as_str(), account), ("gnobbi-test-bob", Some(AccountId::new(7))));
+    assert_eq!(room, RoomId::new("!secret:fixture.invalid"));
     worker.shutdown().unwrap();
+}
+
+fn payload<'a>(fields: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name| fields.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned())
+}
+
+#[test]
+fn a_tapped_payload_routes_to_account_room_event_and_thread() {
+    let want = |catalog: u64, event: Option<&str>, thread: Option<&str>| OpenTarget {
+        catalog: (catalog != 0).then(|| AccountId::new(catalog)),
+        scope: RoomScope { account_id: AccountId::new(7), room_id: RoomId::new("!r:s") },
+        event: event.map(matrix_domain::EventId::new),
+        thread: thread.map(matrix_domain::EventId::new),
+    };
+    // Rewritten by the extension (or one of our alerts): a thread reply.
+    assert_eq!(parse_tap(payload(&[("gnobbi", "3:7:!r:s"), ("event_id", "$e"), ("thread_root", "$root")])), Ok(want(3, Some("$e"), Some("$root"))));
+    // The plain remote push (extension failed): account + room, no thread.
+    assert_eq!(parse_tap(payload(&[("gnobbi_account", "3:7:accounts/3"), ("room_id", "!r:s"), ("event_id", "$e")])), Ok(want(3, Some("$e"), None)));
+    assert_eq!(parse_tap(payload(&[("gnobbi", "0:7:!r:s")])), Ok(want(0, None, None)));
+    // Bad event ids are dropped, the room still opens.
+    assert_eq!(parse_tap(payload(&[("gnobbi", "3:7:!r:s"), ("event_id", "e"), ("thread_root", "")])), Ok(want(3, None, None)));
+    for bad in [&[][..], &[("gnobbi", "no-separator")], &[("gnobbi_account", "x:7:d"), ("room_id", "!r:s")], &[("gnobbi_account", "0:7:d"), ("room_id", "!r:s")], &[("room_id", "!r:s")]] {
+        assert_eq!(parse_tap(payload(bad)), Err(TargetError::BadAccount), "{bad:?}");
+    }
+    for bad in [&[("gnobbi", "3:7:notaroom")][..], &[("gnobbi_account", "3:7:d"), ("room_id", "x")], &[("gnobbi_account", "3:7:d")]] {
+        assert_eq!(parse_tap(payload(bad)), Err(TargetError::BadRoom), "{bad:?}");
+    }
+}
+
+// One test owns the process-wide tap slot (parallel tests would race).
+#[test]
+fn a_tap_waits_for_its_account_and_says_when_it_cannot_be_taken() {
+    let (three, four) = (AccountId::new(3), AccountId::new(4));
+    let now = std::time::Instant::now();
+    let later = now + Duration::from_secs(60);
+    assert_eq!(tap_from_json("not json"), Err(TargetError::BadAccount));
+    assert_eq!(take_tap(&[three], true, now), None);
+    // Cold start: nobody signed in yet, then the wrong account first.
+    assert_eq!(tap_from_json(r#"{"gnobbi":"3:7:!r:fixture.invalid","event_id":"$e"}"#), Ok(()));
+    assert_eq!(take_tap(&[], false, now), None);
+    assert_eq!(take_tap(&[four], false, now), None);
+    assert!(matches!(take_tap(&[four, three], true, now), Some(Tap::Open(t)) if t.catalog == Some(three)));
+    assert_eq!(tap_from_json(r#"{"gnobbi":"0:7:!r:fixture.invalid"}"#), Ok(()));
+    assert!(matches!(take_tap(&[], false, now), Some(Tap::Open(t)) if t.catalog.is_none()), "no catalog id: the shown account");
+    assert_eq!(take_tap(&[three], true, now), None, "taken once");
+    // Android: a local alert's extras, event included.
+    assert!(!open_from_push("0:7:profile", "!r:fixture.invalid", "$e"));
+    assert!(!open_from_push("3:7:accounts/3", "notaroom", "$e"));
+    assert!(open_from_push("9:7:accounts/9", "!r:fixture.invalid", "$e"));
+    assert_eq!(take_tap(&[three], true, now), Some(Tap::AccountGone));
+    assert!(open_from_push("9:7:accounts/9", "!r:fixture.invalid", ""));
+    assert_eq!(take_tap(&[three], false, later), Some(Tap::Expired));
+    assert!(!tap_waiting());
 }
 
 #[test]
@@ -210,21 +241,6 @@ fn tap_on_a_plain_remote_push_opens_that_account_and_room() {
     for bad in [("x:7:d", "!r:s"), ("0:7:d", "!r:s"), ("3:x:d", "!r:s"), ("3", "!r:s"), ("3:7:d", ""), ("3:7:d", "notaroom")] {
         assert_eq!(parse_remote(bad.0, bad.1), None, "{bad:?}");
     }
-}
-
-#[test]
-fn android_tap_reaches_the_account_that_owns_the_room_and_malformed_extras_are_dropped() {
-    assert!(!open_from_push("0:7:profile", "!r:fixture.invalid"));
-    assert!(!open_from_push("3:7:accounts/3", "notaroom"));
-    assert_eq!(take_early_click(Some(AccountId::new(3))), None);
-    assert!(open_from_push("3:7:accounts/3", "!r:fixture.invalid"));
-    // Another account's session does not take it; the owner does, once.
-    assert_eq!(take_early_click(Some(AccountId::new(4))), None);
-    assert_eq!(take_early_click(Some(AccountId::new(3))).map(|s| s.room_id.as_str().to_owned()), Some("!r:fixture.invalid".into()));
-    assert_eq!(take_early_click(Some(AccountId::new(3))), None);
-    // A tap for an account that is gone is dropped.
-    assert!(open_from_push("9:7:accounts/9", "!r:fixture.invalid"));
-    assert!(drop_early_click_of_gone_account(&[AccountId::new(3)]));
 }
 
 /// `(identifier, thread id, gnobbi key)`: an empty key or thread is an absent one.
@@ -351,39 +367,6 @@ fn push_is_silent_only_for_the_room_on_screen() {
     set_visible(Some((Some(AccountId::new(3)), other)));
     assert!(!is_visible("3:7:accounts/3", "!r:fixture.invalid"));
     set_visible(None);
-}
-
-#[test]
-fn tap_with_thread_root_opens_the_thread_and_without_it_only_the_chat() {
-    let scope = RoomScope { account_id: AccountId::new(7), room_id: RoomId::new("!r:fixture.invalid") };
-    remember_thread_tap("!r:fixture.invalid", Some("$root"), Some("$reply"));
-    assert_eq!(route_tap(scope.clone()), TapRoute::Thread { scope: scope.clone(), root: "$root".into(), event: "$reply".into() });
-    // Taken once.
-    assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope.clone()));
-    // No thread_root, a malformed one, or another room's hint: the chat alone.
-    for (room, root, event) in [("!r:fixture.invalid", None, Some("$e")), ("!r:fixture.invalid", Some("root"), Some("$e")), ("!r:fixture.invalid", Some("$root"), None), ("!other:s", Some("$root"), Some("$e"))] {
-        remember_thread_tap(room, root, event);
-        assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope.clone()), "{room} {root:?} {event:?}");
-    }
-    thread_tap_edge_cases_root_equal_to_event_empty_ids_and_hint_replaced_by_a_plain_tap();
-}
-
-// Not a #[test]: THREAD_TAP is a process-wide static, so it runs inside the one test that owns it (parallel tests would race).
-fn thread_tap_edge_cases_root_equal_to_event_empty_ids_and_hint_replaced_by_a_plain_tap() {
-    let scope = RoomScope { account_id: AccountId::new(7), room_id: RoomId::new("!r:fixture.invalid") };
-    // root == event: still a thread route on that id.
-    remember_thread_tap("!r:fixture.invalid", Some("$same"), Some("$same"));
-    assert_eq!(route_tap(scope.clone()), TapRoute::Thread { scope: scope.clone(), root: "$same".into(), event: "$same".into() });
-    // empty strings are not event ids.
-    remember_thread_tap("!r:fixture.invalid", Some(""), Some(""));
-    assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope.clone()));
-    // a thread tap not consumed, then a plain tap on the same room: the plain one wins (no stale thread).
-    remember_thread_tap("!r:fixture.invalid", Some("$root"), Some("$e"));
-    remember_thread_tap("!r:fixture.invalid", None, None);
-    assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope.clone()));
-    // a hint for another room is not consumed by this room's route and does not leak into it.
-    remember_thread_tap("!other:s", Some("$root"), Some("$e"));
-    assert_eq!(route_tap(scope.clone()), TapRoute::Chat(scope));
 }
 
 #[test]

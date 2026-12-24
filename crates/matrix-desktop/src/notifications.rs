@@ -1,5 +1,5 @@
 //! Bounded local OS notification adapter, separate from the Matrix runtime.
-use matrix_domain::{AccountId, RoomScope, notifications::Notification};
+use matrix_domain::{AccountId, EventId, RoomScope, notifications::Notification};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -7,7 +7,7 @@ use std::sync::{
 };
 use crate::notification_avatar::{self as avatar, Avatar};
 use matrix_engine::avatar::AvatarPicture;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Controls of the «Notifiche locali» panel, in Tab order; the keyboard focus lives in every build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,12 +42,8 @@ pub fn reading(window_active: bool, selected: Option<&RoomScope>, alert: &RoomSc
     window_active && selected == Some(alert)
 }
 
-/// The last clicked alert: its catalog account (None: the shown one) and room.
-type Click = Arc<Mutex<Option<(Option<AccountId>, RoomScope)>>>;
-
 #[derive(Clone)]
 pub struct NotificationHandle {
-    click: Click,
     sender: mpsc::SyncSender<(u64, Notification, Option<mpsc::Receiver<AvatarPicture>>)>,
     revision: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
@@ -67,10 +63,6 @@ impl NotificationHandle {
     pub fn cancel_pending(&self) {
         self.revision.fetch_add(1, Ordering::AcqRel);
     }
-    /// The alert the user clicked since the last call, if any (only the latest is kept).
-    pub fn take_click(&self) -> Option<(Option<AccountId>, RoomScope)> {
-        self.click.lock().ok()?.take()
-    }
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
@@ -88,18 +80,16 @@ impl NotificationWorker {
         if let Some(dir) = avatar::dir() {
             avatar::sweep(&dir, Duration::from_secs(24 * 3600));
         }
-        let click = Click::default();
-        let slot = click.clone();
-        Self::spawn_clicks(click, move |n, a| deliver_os(n, a, &slot))
+        Self::spawn_delivery(deliver_os)
     }
     #[cfg(test)]
     fn spawn_with<F>(deliver: F) -> std::io::Result<Self>
     where
         F: FnMut(Notification, Option<Avatar>) -> Result<(), NotificationError> + Send + 'static,
     {
-        Self::spawn_clicks(Click::default(), deliver)
+        Self::spawn_delivery(deliver)
     }
-    fn spawn_clicks<F>(click: Click, mut deliver: F) -> std::io::Result<Self>
+    fn spawn_delivery<F>(mut deliver: F) -> std::io::Result<Self>
     where
         F: FnMut(Notification, Option<Avatar>) -> Result<(), NotificationError> + Send + 'static,
     {
@@ -130,7 +120,6 @@ impl NotificationWorker {
             })?;
         Ok(Self {
             handle: NotificationHandle {
-                click,
                 sender,
                 revision,
                 failed,
@@ -169,7 +158,7 @@ mod linux {
     use std::collections::HashMap;
     use zbus::{blocking::{Connection, Proxy}, zvariant::Value};
 
-    type Ids = Arc<Mutex<HashMap<RoomScope, (u32, Option<AccountId>)>>>;
+    type Ids = Arc<Mutex<HashMap<RoomScope, (u32, Option<AccountId>, Option<EventId>)>>>;
     pub struct Bus {
         proxy: Proxy<'static>,
         ids: Ids,
@@ -177,7 +166,7 @@ mod linux {
     }
     static BUS: Mutex<Option<Bus>> = Mutex::new(None);
 
-    fn connect(click: &Click) -> Result<Bus, NotificationError> {
+    fn connect() -> Result<Bus, NotificationError> {
         let conn = Connection::session().map_err(|_| NotificationError::Unavailable)?;
         let proxy = Proxy::new(
             &conn,
@@ -193,7 +182,7 @@ mod linux {
             .any(|c| c == "body-markup");
         let signals = proxy.receive_signal("ActionInvoked").map_err(|_| NotificationError::Unavailable)?;
         let ids = Ids::default();
-        let (slot, known) = (click.clone(), ids.clone());
+        let known = ids.clone();
         std::thread::spawn(move || {
             for message in signals {
                 let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else { continue };
@@ -201,11 +190,10 @@ mod linux {
                     continue;
                 }
                 let target = known.lock().ok().and_then(|ids| {
-                    ids.iter().find(|(_, (known, _))| *known == id).map(|(scope, (_, account))| (*account, scope.clone()))
+                    ids.iter().find(|(_, (known, ..))| *known == id).map(|(scope, (_, account, event))| OpenTarget { catalog: *account, scope: scope.clone(), event: event.clone(), thread: None })
                 });
-                if let (Some(target), Ok(mut slot)) = (target, slot.lock()) {
-                    *slot = Some(target);
-                    matrix_engine::wake::now();
+                if let Some(target) = target {
+                    push_tap(target);
                 }
             }
         });
@@ -217,17 +205,17 @@ mod linux {
         body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
     }
 
-    pub fn deliver(notification: Notification, picture: Option<Avatar>, click: &Click) -> Result<(), NotificationError> {
+    pub fn deliver(notification: Notification, picture: Option<Avatar>) -> Result<(), NotificationError> {
         let mut guard = BUS.lock().map_err(|_| NotificationError::Worker)?;
         if guard.is_none() {
-            *guard = Some(connect(click)?);
+            *guard = Some(connect()?);
         }
         let bus = guard.as_ref().expect("connected above");
         let (account, scope) = {
             let (account, scope) = notification.target();
             (account, scope.clone())
         };
-        let replaces = bus.ids.lock().ok().and_then(|ids| ids.get(&scope).map(|(id, _)| *id)).unwrap_or(0);
+        let replaces = bus.ids.lock().ok().and_then(|ids| ids.get(&scope).map(|(id, ..)| *id)).unwrap_or(0);
         let body = notification.body();
         let body = if bus.markup { escape(&body) } else { body };
         let mut hints = HashMap::from([
@@ -248,7 +236,7 @@ mod linux {
             Ok(id) => {
                 if let Ok(mut ids) = bus.ids.lock() {
                     // shortcut: one id per room ever alerted; upgrade if rooms become unbounded.
-                    ids.insert(scope, (id, account));
+                    ids.insert(scope, (id, account, notification.event().cloned()));
                 }
                 Ok(())
             }
@@ -260,8 +248,8 @@ mod linux {
     }
 }
 #[cfg(target_os = "linux")]
-fn deliver_os(notification: Notification, picture: Option<Avatar>, click: &Click) -> Result<(), NotificationError> {
-    linux::deliver(notification, picture, click)
+fn deliver_os(notification: Notification, picture: Option<Avatar>) -> Result<(), NotificationError> {
+    linux::deliver(notification, picture)
 }
 /// What an alert carries so a click can be understood by a process that did not raise it (the app was
 /// closed and the click launched it): the account and the room, as `<account>:<room id>`. Also the OS
@@ -271,7 +259,6 @@ fn deliver_os(notification: Notification, picture: Option<Avatar>, click: &Click
 fn target_key(catalog: Option<AccountId>, scope: &RoomScope) -> String {
     format!("{}:{}:{}", catalog.map_or(0, |a| a.as_u64()), scope.account_id.as_u64(), scope.room_id.as_str())
 }
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
 fn parse_target(key: &str) -> Option<(Option<AccountId>, RoomScope)> {
     let (catalog, rest) = key.split_once(':')?;
     let (account, room) = rest.split_once(':')?;
@@ -282,7 +269,6 @@ fn parse_target(key: &str) -> Option<(Option<AccountId>, RoomScope)> {
 
 /// A tap on a remote push the extension did not rewrite: the payload carries `gnobbi_account` (`<catalog>:<worker>:<dir>`,
 /// see `matrix_engine::push`) and Sygnal's `room_id`.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
 fn parse_remote(account: &str, room: &str) -> Option<(Option<AccountId>, RoomScope)> {
     let mut parts = account.splitn(3, ':');
     let (catalog, worker) = (parts.next()?, parts.next()?);
@@ -361,52 +347,86 @@ pub fn set_badge(unread: u64, active: bool) {
     let _ = (unread, active);
 }
 
-/// Where a tap lands: the room alone, or its thread panel opened on `root` with the notified `event` in it.
+/// Where a tap on a notification goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TapRoute {
-    Chat(RoomScope),
-    Thread { scope: RoomScope, root: String, event: String },
+pub struct OpenTarget {
+    /// Catalog account; None (unknown): the shown one.
+    pub catalog: Option<AccountId>,
+    pub scope: RoomScope,
+    pub event: Option<EventId>,
+    /// Thread root when the payload carries it; otherwise the app reads it from the event.
+    pub thread: Option<EventId>,
 }
 
-/// The push's `thread_root` / `event_id` of the last tap, with its room: read by the session that opens the room.
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-static THREAD_TAP: Mutex<Option<(String, String, String)>> = Mutex::new(None);
-
-/// A tap's `userInfo` on a push inside a thread. Both ids must be event ids (`$...`); anything else is a plain chat tap.
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-fn remember_thread_tap(room: &str, root: Option<&str>, event: Option<&str>) {
-    let hint = root.zip(event).filter(|(r, e)| r.starts_with('$') && e.starts_with('$')).map(|(r, e)| (room.to_owned(), r.to_owned(), e.to_owned()));
-    *THREAD_TAP.lock().unwrap_or_else(|e| e.into_inner()) = hint;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetError {
+    BadAccount,
+    BadRoom,
 }
 
-/// The route for a tap that opens `scope`; consumes the thread hint when it names that room.
-pub fn route_tap(scope: RoomScope) -> TapRoute {
-    #[cfg(any(target_os = "macos", target_os = "ios", test))]
-    if let Ok(mut hint) = THREAD_TAP.lock()
-        && let Some((_, root, event)) = hint.take_if(|(room, ..)| room == scope.room_id.as_str())
-    {
-        return TapRoute::Thread { scope, root, event };
+/// The payload of a tapped alert: `gnobbi` (our alerts and pushes the extension rewrote), else `gnobbi_account` + `room_id`;
+/// `event_id` and `thread_root` count only as event ids (`$...`), otherwise the room opens alone.
+pub fn parse_tap(field: impl Fn(&str) -> Option<String>) -> Result<OpenTarget, TargetError> {
+    let (catalog, scope) = match field("gnobbi") {
+        Some(key) => parse_target(&key).ok_or(TargetError::BadAccount)?,
+        None => {
+            let account = field("gnobbi_account").ok_or(TargetError::BadAccount)?;
+            let room = field("room_id").filter(|r| r.starts_with('!')).ok_or(TargetError::BadRoom)?;
+            parse_remote(&account, &room).ok_or(TargetError::BadAccount)?
+        }
+    };
+    if !scope.room_id.as_str().starts_with('!') {
+        return Err(TargetError::BadRoom);
     }
-    TapRoute::Chat(scope)
+    let event = |name: &str| field(name).filter(|id| id.starts_with('$')).map(EventId::new);
+    Ok(OpenTarget { catalog, scope, event: event("event_id"), thread: event("thread_root") })
 }
 
-/// A click that reached the process before (or without) the session that owns it: kept here until that account polls.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
-static EARLY_CLICK: Mutex<Option<(Option<AccountId>, RoomScope)>> = Mutex::new(None);
+/// The last tap not yet taken by the window: it can arrive before any account is signed in (the tap launched the app).
+static TAP: Mutex<Option<(Instant, OpenTarget)>> = Mutex::new(None);
+const TAP_LIMIT: Duration = Duration::from_secs(45);
 
-/// The alert clicked while no live session knew it (a click that launched the app), if it belongs to the
-/// catalog account `account`. An alert with no catalog id (unknown) goes to the first asker.
-pub fn take_early_click(account: Option<AccountId>) -> Option<RoomScope> {
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
-    {
-        let mut early = EARLY_CLICK.lock().ok()?;
-        return early.take_if(|(owner, _)| owner.is_none() || *owner == account).map(|(_, scope)| scope);
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", test)))]
-    {
-        let _ = account;
-        None
-    }
+pub fn push_tap(target: OpenTarget) {
+    *TAP.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), target));
+    matrix_engine::wake::now();
+}
+
+pub fn tap_waiting() -> bool {
+    TAP.lock().is_ok_and(|t| t.is_some())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Tap {
+    Open(OpenTarget),
+    /// The account of the alert is not connected any more.
+    AccountGone,
+    /// No account could take it in time.
+    Expired,
+}
+
+/// The pending tap once its account is there. `accounts`: catalog ids signed in so far; `all`: every session has one.
+pub fn take_tap(accounts: &[AccountId], all: bool, now: Instant) -> Option<Tap> {
+    let mut slot = TAP.lock().unwrap_or_else(|e| e.into_inner());
+    let (since, target) = slot.as_ref()?;
+    // An alert with no catalog id goes to the account shown.
+    let tap = if target.catalog.is_none_or(|c| accounts.contains(&c)) {
+        Tap::Open(target.clone())
+    } else if all && !accounts.is_empty() {
+        Tap::AccountGone
+    } else if now.saturating_duration_since(*since) >= TAP_LIMIT {
+        Tap::Expired
+    } else {
+        return None;
+    };
+    *slot = None;
+    Some(tap)
+}
+
+/// Test hook (`GNOBBI_EGUI_TAP`): a cold start from a tap, with the payload as a JSON object.
+pub fn tap_from_json(json: &str) -> Result<(), TargetError> {
+    let payload: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    push_tap(parse_tap(|name| payload.get(name)?.as_str().map(str::to_owned))?);
+    Ok(())
 }
 
 /// The room on screen in a focused window (catalog account, room), as the shown session last said; None when nothing is.
@@ -465,24 +485,17 @@ mod android {
     }
 }
 
-/// Android: a tap on a local notification reaches the process as intent extras (`gnobbi_account`, `room_id`), also when the
-/// app was closed. Same slot and validation as an iOS tap on a remote push; false when the extras are malformed.
+/// Android: a tap on a local notification reaches the process as intent extras (`gnobbi_account`, `room_id`, `event_id`),
+/// also when the app was closed. Same validation as an iOS tap on a remote push; false when the extras are malformed.
 #[cfg(any(target_os = "android", test))]
-pub fn open_from_push(account: &str, room: &str) -> bool {
-    let Some(target) = parse_remote(account, room) else { return false };
-    *EARLY_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(target);
-    matrix_engine::wake::now();
-    true
-}
-
-/// True (and the click dropped) when the pending early click names a catalog account that is not in `known`.
-pub fn drop_early_click_of_gone_account(known: &[AccountId]) -> bool {
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", test))]
-    if let Ok(mut early) = EARLY_CLICK.lock() {
-        return early.take_if(|(owner, _)| owner.is_some_and(|o| !known.contains(&o))).is_some();
-    }
-    let _ = known;
-    false
+pub fn open_from_push(account: &str, room: &str, event: &str) -> bool {
+    let target = parse_tap(|name| match name {
+        "gnobbi_account" => Some(account.to_owned()),
+        "room_id" => Some(room.to_owned()),
+        "event_id" => Some(event.to_owned()),
+        _ => None,
+    });
+    target.map(push_tap).is_ok()
 }
 
 /// Call at process start: macOS hands a click that launched the app to the delegate, which must exist by then.
@@ -493,8 +506,7 @@ pub fn init() {
 
 /// macOS: UNUserNotificationCenter (the AppKit/NSUserNotification path is deprecated). One live alert
 /// per room (same request identifier replaces the previous one); a click reaches the delegate, which
-/// fills the `Click` slot of the session that raised it (as on Linux) or, when that session does not
-/// exist (the click launched the app), `EARLY_CLICK`. Needs a bundled, signed app: without a bundle id
+/// leaves it for the window (`push_tap`, also when the click launched the app). Needs a bundled, signed app: without a bundle id
 /// (`cargo run`) the center would abort the process, so the alert is reported unavailable instead.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod macos {
@@ -503,13 +515,9 @@ mod macos {
     use objc2::{AnyThread, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
     use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL};
     use objc2_user_notifications::*;
-    use std::collections::HashMap;
     use std::sync::Once;
 
     const KEY: &str = "gnobbi";
-    // Each room maps to the `Click` slot of the worker (= account session) that alerted: the delegate is one per process.
-    static SLOTS: Mutex<Option<HashMap<String, Click>>> = Mutex::new(None);
-
     define_class!(
         #[unsafe(super(NSObject))]
         #[name = "GnobbiNotificationDelegate"]
@@ -521,22 +529,14 @@ mod macos {
             fn did_receive(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
                 let info = response.notification().request().content().userInfo();
                 let text = |name: &str| info.objectForKey(&NSString::from_str(name)).and_then(|v| v.downcast::<NSString>().ok()).map(|k| k.to_string());
-                let key = text(KEY);
-                let target = match &key {
-                    Some(key) => parse_target(key),
-                    None => text("gnobbi_account").zip(text("room_id")).and_then(|(account, room)| parse_remote(&account, &room)),
-                };
-                if let Some((catalog, scope)) = target {
-                    remember_thread_tap(scope.room_id.as_str(), text("thread_root").as_deref(), text("event_id").as_deref());
-                    // Opening the chat reads it: its other delivered alerts (thread ones too, same thread id) go with the tapped one.
-                    clear_rooms(catalog, vec![scope.clone()]);
-                    let key = target_key(catalog, &scope);
-                    let slot = SLOTS.lock().ok().and_then(|slots| slots.as_ref()?.get(&key).cloned());
-                    match slot.as_ref().map(|slot| slot.lock()) {
-                        Some(Ok(mut slot)) => *slot = Some((catalog, scope)),
-                        _ => *EARLY_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some((catalog, scope)),
+                match parse_tap(text) {
+                    Ok(target) => {
+                        matrix_domain::qeprintln!("Gnobbi: notification tap event={} thread={}", target.event.is_some(), target.thread.is_some());
+                        // Opening the chat reads it: its other delivered alerts (thread ones too, same thread id) go with the tapped one.
+                        clear_rooms(target.catalog, vec![target.scope.clone()]);
+                        push_tap(target);
                     }
-                    matrix_engine::wake::now();
+                    Err(e) => matrix_domain::qeprintln!("Gnobbi: notification tap rejected: {e:?}"),
                 }
                 done.call(());
             }
@@ -645,7 +645,7 @@ mod macos {
         UNUserNotificationCenter::currentNotificationCenter().setBadgeCount_withCompletionHandler(unread.min(i32::MAX as u64) as isize, None);
     }
 
-    pub fn deliver(notification: Notification, picture: Option<Avatar>, click: &Click) -> Result<(), NotificationError> {
+    pub fn deliver(notification: Notification, picture: Option<Avatar>) -> Result<(), NotificationError> {
         if NSBundle::mainBundle().bundleIdentifier().is_none() {
             return Err(NotificationError::Unavailable);
         }
@@ -655,8 +655,6 @@ mod macos {
         let (catalog, scope) = notification.target();
         let key_text = target_key(catalog, scope);
         let key = NSString::from_str(&key_text);
-        // shortcut: one slot per room ever alerted; upgrade if rooms become unbounded.
-        SLOTS.lock().map_err(|_| NotificationError::Worker)?.get_or_insert_with(HashMap::new).insert(key_text, click.clone()); // a re-added account has a new worker
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(notification.title()));
         if let Some(room) = notification.subtitle() {
@@ -666,7 +664,8 @@ mod macos {
         content.setThreadIdentifier(&NSString::from_str(scope.room_id.as_str())); // groups by room, and lets a read match the exact thread
         #[cfg(target_os = "ios")]
         content.setSound(Some(&objc2_user_notifications::UNNotificationSound::defaultSound()));
-        let info = NSDictionary::from_retained_objects(&[&*NSString::from_str(KEY)], &[key.clone()]);
+        let event = notification.event().map_or("", |e| e.as_str());
+        let info = NSDictionary::from_retained_objects(&[&*NSString::from_str(KEY), &*NSString::from_str("event_id")], &[key.clone(), NSString::from_str(event)]);
         // SAFETY: the setter's untyped dictionary is the same object; only the generic parameters differ.
         unsafe { content.setUserInfo(&Retained::cast_unchecked::<NSDictionary>(info)) };
         // Thumbnail attachment (the left icon of a notification is the app's, only Communication Notifications can replace it).
@@ -697,11 +696,11 @@ mod macos {
 }
 /// Blocking platform boundary: only the notification worker may call this.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-fn deliver_os(notification: Notification, picture: Option<Avatar>, click: &Click) -> Result<(), NotificationError> {
-    macos::deliver(notification, picture, click)
+fn deliver_os(notification: Notification, picture: Option<Avatar>) -> Result<(), NotificationError> {
+    macos::deliver(notification, picture)
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
-fn deliver_os(_: Notification, _: Option<Avatar>, _: &Click) -> Result<(), NotificationError> {
+fn deliver_os(_: Notification, _: Option<Avatar>) -> Result<(), NotificationError> {
     Err(NotificationError::Unavailable)
 }
 

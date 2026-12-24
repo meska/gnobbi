@@ -212,7 +212,9 @@ public class MainActivity extends NativeActivity {
         if (account == null || room == null) return;
         intent.removeExtra(Notifier.EXTRA_ACCOUNT);
         intent.removeExtra(Notifier.EXTRA_ROOM);
-        Native.onOpen(account, room);
+        String event = intent.getStringExtra(Notifier.EXTRA_EVENT);
+        intent.removeExtra(Notifier.EXTRA_EVENT);
+        Native.onOpen(account, room, event == null ? "" : event);
     }
 
     @Override

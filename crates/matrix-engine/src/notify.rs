@@ -122,7 +122,8 @@ pub(crate) async fn watch(client: &Client, account: matrix_domain::AccountId, al
                                 None => None,
                             };
                             let direct = room.is_direct().await.unwrap_or(false);
-                            Some(MessagePreview { content: content_of(event), sender: name, direct, sender_avatar })
+                            let event_id = event.get_field::<String>("event_id").ok().flatten();
+                            Some(MessagePreview { content: content_of(event), sender: name, direct, sender_avatar, event_id })
                         }
                         RawAnySyncOrStrippedTimelineEvent::Stripped(_) => None,
                     };

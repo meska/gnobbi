@@ -830,8 +830,8 @@ impl RoomListWorker {
                                     OperationResult::PollVotes { scope, event_id, votes }
                                 }
                                 OperationCommand::EventExists { scope, event_id } => {
-                                    let exists = crate::operations::event_exists(&operation_client, account, &scope, &event_id).await;
-                                    OperationResult::EventChecked { scope, event_id, exists }
+                                    let found = crate::operations::event_exists(&operation_client, account, &scope, &event_id).await;
+                                    OperationResult::EventChecked { scope, event_id, exists: found.is_some(), thread_root: found.flatten() }
                                 }
                                 OperationCommand::MemberRights { scope, user_id } => {
                                     let result = crate::operations::load_member_rights(
