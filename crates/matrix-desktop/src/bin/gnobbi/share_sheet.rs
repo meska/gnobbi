@@ -136,7 +136,7 @@ pub fn show(ctx: &egui::Context, s: &mut Sheet, t: &DesignTokens) -> Option<Acti
             }
         }));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
-            ui.add_enabled_ui(!busy, |ui| targets(ui, s, t));
+            ui.add_enabled_ui(Phase::Pick == s.phase, |ui| targets(ui, s, t));
         }));
     });
     action
@@ -263,6 +263,7 @@ fn progress(ui: &mut egui::Ui, done: f32, t: &DesignTokens) {
 /// The caption field and the round Send button (a ring while sending, «Retry» after a failure). True when Send was pressed.
 fn footer(ui: &mut egui::Ui, s: &mut Sheet, side: f32, t: &DesignTokens) -> bool {
     let busy = matches!(s.phase, Phase::Sending(_));
+    let editable = Phase::Pick == s.phase; // a retry sends the original jobs: neither the ticks nor the caption can change after a failure
     let line = ui.text_style_height(&egui::TextStyle::Body);
     let mut pressed = false;
     // The row is measured first: one text line is as tall as the button, the field grows up to four, the button stays at the bottom.
@@ -298,7 +299,7 @@ fn footer(ui: &mut egui::Ui, s: &mut Sheet, side: f32, t: &DesignTokens) -> bool
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, label));
         pressed = resp.clicked();
     }
-    ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| ui.add_enabled_ui(!busy, |ui| {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| ui.add_enabled_ui(editable, |ui| {
         egui::ScrollArea::vertical().id_salt("share-caption-scroll").max_height(field.height()).show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut s.caption).id(egui::Id::unique("share-caption")).ime_purpose(egui::IMEPurpose::Message).desired_rows(1).desired_width(field.width())
                 .hint_text(i18n::t("Caption")).align(crate::dir::align(egui::Align2::LEFT_TOP)).margin(egui::Margin::symmetric(10, ((side - line) / 2.) as i8)));
@@ -426,10 +427,30 @@ mod tests {
                 // Nothing ticked: Send does nothing. A tap on a row ticks it, then Send answers.
                 assert_eq!(run(&ctx, &mut s, screen, tap(send.center())).0, None);
                 run(&ctx, &mut s, screen, tap(row.center()));
+                if state == "error" {
+                    assert!(s.selected.is_empty(), "after a failure a tap ticks nothing");
+                    s.selected = vec!["0".into()];
+                }
                 assert_eq!(s.selected, ["0"], "{screen:?} {state}");
                 assert_eq!(run(&ctx, &mut s, screen, tap(send.center())).0, Some(Action::Send));
             }
         }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn after_a_failure_the_ticks_cannot_change_because_retry_sends_the_original_jobs() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let screen = Vec2::new(402., 800.);
+        let ctx = crate::icons::test_context();
+        let mut s = fixture(&ctx, "error");
+        let before = s.selected.clone();
+        let (_, [_, _, row]) = run(&ctx, &mut s, screen, vec![]);
+        run(&ctx, &mut s, screen, tap(row.unwrap().center()));
+        assert_eq!(s.selected, before);
+        s.phase = Phase::Pick;
+        run(&ctx, &mut s, screen, tap(row.unwrap().center()));
+        assert_ne!(s.selected, before, "while picking the same tap still ticks");
         crate::mobile::FORCE_TOUCH.set(false);
     }
 }

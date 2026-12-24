@@ -19,11 +19,14 @@ use std::time::{Duration, Instant};
 const TILES: usize = 6;
 /// A Direct Share tile that is not found in the lists after this long is given up (the account may be gone).
 const WANT_FOR: Duration = Duration::from_secs(20);
+/// Messages on their way that make no progress for this long (no network, account gone) end as failed: the sheet gets its buttons back.
+const STALL: Duration = Duration::from_secs(120);
 
 /// A message to send: `file` is its attachment (path, display name), `body` the text or the caption.
 #[derive(Clone)]
 struct Job {
-    slot: usize,
+    /// The account's user id, not its slot: the slots swap under an open sheet; the slot is looked up again each time (`slot_of`).
+    user: String,
     scope: RoomScope,
     body: String,
     file: Option<(std::path::PathBuf, String)>,
@@ -37,6 +40,34 @@ struct Sending {
     waiting: Vec<(TransactionId, Job)>,
     failed: Vec<Job>,
     total: usize,
+    /// How many jobs were open the last time that number changed, and when.
+    seen: Option<(usize, Instant)>,
+}
+
+impl Sending {
+    /// Jobs of an account that is gone, or that make no progress for `STALL`, end as failed (they would wait for ever).
+    fn reap(&mut self, users: &[String], now: Instant) {
+        let gone = |j: &Job| !users.contains(&j.user);
+        let (lost, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, j)| gone(j));
+        self.waiting = waiting;
+        self.failed.extend(lost.into_iter().map(|(_, j)| j));
+        if self.held.as_ref().is_some_and(|(_, j)| gone(j)) {
+            self.failed.extend(self.held.take().map(|(_, j)| j));
+        }
+        let open = self.queue.len() + self.waiting.len() + self.held.iter().count();
+        match self.seen {
+            Some((n, since)) if n == open && open > 0 && now.saturating_duration_since(since) > STALL => {
+                self.failed.extend(self.waiting.drain(..).map(|(_, j)| j).chain(self.held.take().map(|(_, j)| j)).chain(self.queue.drain(..)));
+            }
+            Some((n, _)) if n == open => {}
+            _ => self.seen = Some((open, now)),
+        }
+    }
+}
+
+/// The slot the account of a job has now.
+fn slot_of(users: &[String], job: &Job) -> Option<usize> {
+    users.iter().position(|u| *u == job.user)
 }
 
 pub struct Flow {
@@ -95,18 +126,18 @@ fn caption(draft: &ShareDraft, typed: &str) -> String {
 }
 
 /// One job per chat and file: the caption goes with the first file of each chat; no files: the text is the message.
-fn jobs(draft: &ShareDraft, names: &[String], typed: &str, chats: &[(usize, RoomScope)]) -> VecDeque<Job> {
+fn jobs(draft: &ShareDraft, names: &[String], typed: &str, chats: &[(String, RoomScope)]) -> VecDeque<Job> {
     let caption = caption(draft, typed);
     chats
         .iter()
-        .flat_map(|(slot, scope)| {
-            let (slot, scope, caption) = (*slot, scope.clone(), caption.clone());
+        .flat_map(|(user, scope)| {
+            let (user, scope, caption) = (user.clone(), scope.clone(), caption.clone());
             let files: Vec<Option<(std::path::PathBuf, String)>> = if draft.attachments.is_empty() {
                 vec![None]
             } else {
                 draft.attachments.iter().zip(names).map(|(a, n)| Some((std::path::PathBuf::from(&a.uri), n.clone()))).collect()
             };
-            files.into_iter().enumerate().map(move |(i, file)| Job { slot, scope: scope.clone(), body: if i == 0 { caption.clone() } else { String::new() }, file })
+            files.into_iter().enumerate().map(move |(i, file)| Job { user: user.clone(), scope: scope.clone(), body: if i == 0 { caption.clone() } else { String::new() }, file })
         })
         .collect()
 }
@@ -176,7 +207,9 @@ impl App {
         if let Some(((user, room), since)) = flow.want.clone() {
             let found = sessions.iter().enumerate().find_map(|(slot, s)| (users[slot] == user).then(|| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| key(&users[slot], &r.scope))).flatten());
             if let Some(k) = found {
-                flow.sheet.selected = vec![k];
+                if matches!(flow.sheet.phase, Phase::Pick) && !flow.sheet.selected.contains(&k) {
+                    flow.sheet.selected.push(k); // added to what was ticked meanwhile, not instead of it
+                }
                 flow.want = None;
             } else if since.elapsed() > WANT_FOR {
                 flow.want = None;
@@ -185,26 +218,28 @@ impl App {
     }
 
     /// The scope of each ticked chat.
-    fn share_chats(&self, selected: &[String]) -> Vec<(usize, RoomScope)> {
+    fn share_chats(&self, selected: &[String]) -> Vec<(String, RoomScope)> {
         let sessions = self.share_sessions();
         let users: Vec<String> = sessions.iter().map(|s| user_id(s)).collect();
         selected
             .iter()
             .filter_map(|k| {
                 let (slot, room) = locate(&users, k)?;
-                sessions.get(slot)?.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| (slot, r.scope.clone()))
+                sessions.get(slot)?.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room).map(|r| (users[slot].clone(), r.scope.clone()))
             })
             .collect()
     }
 
     /// Moves the queue on: hands requests to the accounts, collects how they ended. Some(true): everything went; Some(false): some did not.
     fn share_drive(&mut self, sending: &mut Sending) -> Option<bool> {
+        let users: Vec<String> = self.share_sessions().iter().map(|s| user_id(s)).collect();
+        sending.reap(&users, Instant::now());
         loop {
             let (req, job) = match sending.held.take() {
                 Some(held) => held,
                 None => {
                     let Some(job) = sending.queue.pop_front() else { break };
-                    let limit = self.share_session_mut(job.slot).map_or(0, |s| s.share_limit());
+                    let limit = slot_of(&users, &job).and_then(|n| self.share_session_mut(n)).map_or(0, |s| s.share_limit());
                     match request(&job, limit) {
                         Some(r) => (r, job),
                         None => { sending.failed.push(job); continue }
@@ -212,7 +247,7 @@ impl App {
                 }
             };
             let id = req.transaction_id.clone();
-            match self.share_session_mut(job.slot).map(|s| s.share_try_send(req)) {
+            match slot_of(&users, &job).and_then(|n| self.share_session_mut(n)).map(|s| s.share_try_send(req)) {
                 Some(Ok(None)) => sending.waiting.push((id, job)),
                 Some(Ok(Some(back))) => { sending.held = Some((back, job)); break; }
                 _ => sending.failed.push(job),
@@ -290,6 +325,7 @@ impl App {
                     }
                 };
                 sending.total = sending.queue.len();
+                sending.seen = None;
                 if sending.total > 0 {
                     f.sheet.phase = Phase::Sending(0.);
                     f.sending = Some(sending);
@@ -407,14 +443,14 @@ mod tests {
     #[test]
     fn text_alone_is_the_message_and_the_typed_line_follows_it() {
         let (d, n) = draft(Some("see this"), &[]);
-        let q = jobs(&d, &n, "  hello ", &[(0, scope("a")), (1, scope("b"))]);
-        assert_eq!(q.iter().map(|j| (j.slot, j.body.as_str(), j.file.is_some())).collect::<Vec<_>>(), [(0, "see this\nhello", false), (1, "see this\nhello", false)]);
+        let q = jobs(&d, &n, "  hello ", &[("@a".into(), scope("a")), ("@b".into(), scope("b"))]);
+        assert_eq!(q.iter().map(|j| (j.user.as_str(), j.body.as_str(), j.file.is_some())).collect::<Vec<_>>(), [("@a", "see this\nhello", false), ("@b", "see this\nhello", false)]);
     }
 
     #[test]
     fn caption_goes_with_the_first_file_of_each_chat_only() {
         let (d, n) = draft(Some("trip"), &["a.png", "b.png"]);
-        let q = jobs(&d, &n, "", &[(0, scope("a")), (0, scope("b"))]);
+        let q = jobs(&d, &n, "", &[("@a".into(), scope("a")), ("@a".into(), scope("b"))]);
         let sent: Vec<_> = q.iter().map(|j| (j.scope.room_id.as_str().to_owned(), j.body.as_str(), j.file.as_ref().map(|f| f.1.as_str()))).collect();
         assert_eq!(sent, [("!a:t.invalid".to_owned(), "trip", Some("a.png")), ("!a:t.invalid".to_owned(), "", Some("b.png")), ("!b:t.invalid".to_owned(), "trip", Some("a.png")), ("!b:t.invalid".to_owned(), "", Some("b.png"))]);
     }
@@ -425,7 +461,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("x.bin");
         std::fs::write(&file, [1u8; 10]).unwrap();
-        let job = |p: &std::path::Path| Job { slot: 0, scope: scope("a"), body: "c".into(), file: Some((p.to_path_buf(), "x.bin".into())) };
+        let job = |p: &std::path::Path| Job { user: "@a".into(), scope: scope("a"), body: "c".into(), file: Some((p.to_path_buf(), "x.bin".into())) };
         let sent = request(&job(&file), 10).unwrap();
         assert_eq!((sent.body.as_str(), sent.attachment.unwrap().data.len()), ("c", 10));
         assert!(request(&job(&file), 9).is_none(), "over the limit");
@@ -450,5 +486,33 @@ mod tests {
         assert_eq!(locate(&users("@a:t.invalid", "@b:t.invalid"), &ticked), Some((1, "!shared:t.invalid")));
         assert_eq!(locate(&users("@b:t.invalid", "@a:t.invalid"), &ticked), Some((0, "!shared:t.invalid")));
         assert_eq!(locate(&users("@a:t.invalid", "@c:t.invalid"), &ticked), None, "the account is gone");
+    }
+
+    fn job(user: &str) -> Job {
+        Job { user: user.into(), scope: scope("a"), body: String::new(), file: None }
+    }
+
+    #[test]
+    fn a_job_finds_its_account_again_after_the_slots_swap() {
+        let users = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
+        let q = jobs(&draft(Some("hi"), &[]).0, &[], "", &[("@b".into(), scope("x")), ("@a".into(), scope("y"))]);
+        // Halfway through the queue a notification swaps the accounts: each job still goes out of its own account.
+        assert_eq!(slot_of(&users("@a", "@b"), &q[0]), Some(1));
+        assert_eq!(slot_of(&users("@b", "@a"), &q[0]), Some(0));
+        assert_eq!(slot_of(&users("@b", "@a"), &q[1]), Some(1));
+        assert_eq!(slot_of(&users("@b", "@c"), &q[1]), None, "the account is gone");
+    }
+
+    #[test]
+    fn the_sheet_does_not_stay_in_sending_when_the_account_is_gone_or_nothing_moves() {
+        let (users, now) = (vec!["@a".to_owned()], Instant::now());
+        let tx = || TransactionId::new("t".to_owned());
+        let mut s = Sending { queue: [job("@a")].into(), waiting: vec![(tx(), job("@b")), (tx(), job("@a"))], ..Default::default() };
+        s.reap(&users, now);
+        assert_eq!((s.failed.len(), s.waiting.len(), s.queue.len()), (1, 1, 1), "the waiting job of the gone account failed");
+        s.reap(&users, now + STALL / 2);
+        assert_eq!(s.failed.len(), 1, "still within the wait");
+        s.reap(&users, now + STALL + Duration::from_secs(1));
+        assert_eq!((s.failed.len(), s.waiting.len(), s.queue.len()), (3, 0, 0), "no progress: all of it ends as failed");
     }
 }
