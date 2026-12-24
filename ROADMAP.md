@@ -21,6 +21,15 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Media viewer: an item that cannot be opened shows a tile with Retry while swiping keeps working; failed originals are retried automatically; an icon in the bar goes to the message, and closing the viewer scrolls the media panel to the picture; older history keeps loading at the end of the list.
+- Android: images from the keyboard (GIF, WebP, PNG) can be sent from the composer.
+- iOS: the video Fullscreen icon opens the native player and the viewer resumes where it closed; sign-in fields take typing again on iOS 27.
+- Threads: the reply count stays unknown until the server has counted, instead of showing 0.
+- Verification: the emoji flow started by the other device is accepted.
+- Media, files and links: the Back icon sits on the same row as the tabs.
+- Explore rooms on a phone: the server field and the star share one row.
+- Email moved to the Account page.
+- Debug mode: the Cache section is folded and compact.
 - Share into Gnobbi from other apps: the «Share to…» sheet on Android (with Direct Share tiles) and a share extension on iOS; search chats of every account, add a caption, send.
 - Release builds for Linux and Windows on ARM64 and a universal macOS dmg; the updater picks the asset for your architecture.
 - Spaces: «Organise spaces» lists the spaces of every account in one saved order with the account marked on each row.
@@ -79,32 +88,5 @@
 - The spaces rail lists spaces of all accounts when the unified list is on; "Show rooms of all accounts" keeps the merged list when another account is picked.
 - Android: Save as and key export write to a chosen document; the copied recovery key is cleared from the clipboard.
 - Invitation screen shows the sender's picture; the recovery screen appears only when the server has something to recover.
-- Forward messages to other chats, including files and pictures in encrypted rooms.
-- Link previews under messages, with a switch in Settings; encrypted rooms stay off.
-- Report a message or a room, with an optional reason and an option to ignore the user.
-- Poll bubbles redesigned: option rows, percentages, thin bars, screen-reader labels.
-- Full emoji catalog with groups, search and recents.
-- New gnome avatar parts; gnomes are drawn on the device.
-- Thumbnails and previews cached in an encrypted store with a size and age limit.
-- Reactions inside text and caption bubbles.
-- Room info tabs for Media, Files and Links.
-- Automatic media download limits by type and network.
-- Android: direct APK with in-app update; microphone permission asked on first use.
-- iOS: notifications show the sender's picture; the shared file is removed after the sheet closes.
-- Windows: no console window flashes at start.
-- Linux: no second menu entry when an AppImage manager is already set up.
-- About page in Settings.
-- Update button under the chat list when a new version is available.
-- Unified chat list for all accounts, with a setting to switch it off; Unread and All chats count every account.
-- Global message search over a local encrypted index; matching messages appear under the chat list.
-- Send feedback from the account menu and Settings, with a diagnostics line prefilled.
-- Animated GIF, WebP and APNG stickers and pictures; GIFs are sent animated.
-- Avatar editor with pinch, twist and pan on touch screens.
-- Touch lists: taps register on release, a fling-stopping touch is not a tap; long press on a chat opens the room menu.
-- Mention suggestions with member photos; emoji and sticker drawer in the composer.
-- Member card with a large picture, opened from senders and mentions in the chat.
-- Sticker packs: create and manage, picker with recents, favourites and search, editor.
-- Reactions under messages, with counts and who reacted; touch message menu with quick reactions.
-- Desktop releases built on GitHub Actions; the updater reads the newest GitHub Release.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-24
