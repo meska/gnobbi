@@ -1,6 +1,6 @@
 //! Last-panic breadcrumb: `crash-last.txt` in the data dir (the App Group on iOS) so a crash is
 //! diagnosable without App Store Connect. Only version, SHA, thread, panic location and a capped
-//! message/backtrace: no account or room data is added by us.
+//! message/backtrace: message and backtrace pass the error log's privacy filter.
 use std::path::{Path, PathBuf};
 
 const LAST: &str = "crash-last.txt";
@@ -9,6 +9,7 @@ const CAP: usize = 6000;
 
 fn render(msg: &str, loc: &str, thread: &str, bt: &str) -> String {
     let b = &crate::build_info::BUILD_INFO;
+    let (msg, bt) = (crate::error_log::redact(&crate::error_log::strip_quoted(msg)), crate::error_log::redact(bt));
     let mut s = format!("Gnobbi {} build {} sha {}\nthread: {thread}\nat: {loc}\nmessage: {msg}\n{bt}", b.version, b.build, b.git_sha);
     s.truncate(s.floor_char_boundary(CAP));
     s

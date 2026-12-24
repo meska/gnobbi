@@ -3318,7 +3318,7 @@ impl Session {
         if data.len() as u64 > self.upload_limit.unwrap_or(50 << 20) { return; }
         if self.draft_scope.as_ref() == Some(scope) {
             if !self.attachment.as_ref().is_some_and(|p| p.items.iter().any(|i| i.name == NAME)) { self.add_attachment(&Target::Room, NAME.into(), data); }
-        } else {
+        } else if !self.shelf.has(scope, NAME) {
             self.shelf.add(scope.clone(), NAME.into(), data);
         }
     }
@@ -7910,6 +7910,13 @@ mod restore_tests {
         assert_eq!(s.attachment.is_some(), has, "no log, no file");
         s.attach_log(&scope(B));
         assert_eq!(s.attachment.as_ref().map_or(0, |p| p.items.len()), usize::from(has), "a second click adds nothing");
+        // Same for a room that is not the open one: its file waits on the shelf, once.
+        s.draft_scope = None;
+        s.attachment = None;
+        s.attach_log(&scope(B));
+        s.attach_log(&scope(B));
+        s.shelf.switch(&mut s.attachment, None, Some(&scope(B)));
+        assert_eq!(s.attachment.as_ref().map_or(0, |p| p.items.len()), usize::from(has), "one file on the shelf");
         let _ = std::fs::remove_dir_all(&d);
     }
 

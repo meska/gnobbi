@@ -3,7 +3,7 @@
 //! through «Send feedback». No UI toolkit, no new dependency (tracing-subscriber, chrono and build_info are already here).
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 use tracing_subscriber::{Layer, Registry, filter::LevelFilter};
 
 const CUR: &str = "error-log.0.txt";
@@ -20,43 +20,80 @@ const KEYS: &[&str] = &[
     "password", "passphrase", "token", "secret", "key", "authorization", "recovery",
 ];
 
-/// Value of a sensitive field, from `start`: a quoted string, `Some(..)` or a bare word.
-fn value_end(s: &str, start: usize) -> usize {
-    fn quoted(s: &str, at: usize) -> usize {
-        let q = s.as_bytes()[at];
-        let mut esc = false;
-        for (i, c) in s[at + 1..].char_indices() {
-            match c {
-                '\\' if !esc => esc = true,
-                c if c as u32 == q as u32 && !esc => return at + 1 + i + 1,
-                _ => esc = false,
-            }
+/// End (exclusive) of the quoted string opening at `at`; `esc` backslashes precede its quotes (0 plain, 1+ inside an
+/// already escaped string). The end of `s` when it never closes.
+fn quoted_end(s: &str, at: usize, esc: usize) -> usize {
+    let b = s.as_bytes();
+    let mut run = 0;
+    for i in at + 1..b.len() {
+        if b[i] == b[at] && (if esc == 0 { run % 2 == 0 } else { run == esc }) {
+            return i + 1;
         }
-        s.len()
+        run = if b[i] == b'\\' { run + 1 } else { 0 };
     }
+    s.len()
+}
+
+/// End of the bracketed value opening at `at`, brackets inside strings ignored; the end of the line when it never closes.
+fn balanced_end(s: &str, at: usize) -> usize {
+    let (mut depth, mut i) = (0usize, at);
+    while i < s.len() {
+        match s.as_bytes()[i] {
+            b'"' | b'\'' => {
+                i = quoted_end(s, i, 0);
+                continue;
+            }
+            b'{' | b'[' | b'(' => depth += 1,
+            b'}' | b']' | b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    at + s[at..].find('\n').unwrap_or(s.len() - at)
+}
+
+/// End of a bare value: the next ` ident=` field or the end of the line (names and messages have spaces and commas).
+fn bare_end(s: &str, start: usize) -> usize {
+    let line = &s[start..start + s[start..].find('\n').unwrap_or(s.len() - start)];
+    let field = |i: usize| {
+        let rest = &line[i + 1..];
+        let n = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
+        n > 0 && rest[n..].starts_with('=')
+    };
+    start + line.match_indices(' ').map(|(i, _)| i).find(|&i| field(i)).unwrap_or(line.len())
+}
+
+/// Value of the sensitive field whose key starts at `key`, from `start`: a quoted string, a `{..}`/`[..]`/`Some(..)`
+/// block, a URL parameter or a bare run.
+fn value_end(s: &str, key: usize, start: usize) -> usize {
     let rest = &s[start..];
-    match rest.chars().next() {
-        Some('"' | '\'') => quoted(s, start),
-        _ if rest.starts_with("Some(") => {
-            let inner = start + 5;
-            let end = if matches!(s[inner..].chars().next(), Some('"')) { quoted(s, inner) } else { inner + s[inner..].find(')').unwrap_or(s.len() - inner) };
-            if s[end..].starts_with(')') { end + 1 } else { end }
+    let esc = rest.len() - rest.trim_start_matches('\\').len();
+    match rest[esc..].chars().next() {
+        Some('"' | '\'') => quoted_end(s, start + esc, esc),
+        Some('{' | '[') => balanced_end(s, start),
+        _ if rest.starts_with("Some(") => balanced_end(s, start + 4),
+        // Inside a URL a value cannot hold spaces.
+        _ if s[..key].rsplit(char::is_whitespace).next().is_some_and(|w| w.contains("://")) => {
+            start + rest.find(|c: char| c.is_whitespace() || c == '&').unwrap_or(rest.len())
         }
-        _ => {
-            let word = |from: usize| from + s[from..].find(|c: char| c.is_whitespace() || ",}])".contains(c)).unwrap_or(s.len() - from);
-            let end = word(start);
-            // `Authorization: Bearer <token>`: the scheme is the first word, the credential is the second.
-            if matches!(s[start..end].to_ascii_lowercase().as_str(), "bearer" | "basic") && s[end..].starts_with(' ') { word(end + 1) } else { end }
-        }
+        _ => bare_end(s, start),
     }
 }
 
 fn redact_keys(s: &str) -> String {
     let lower = s.to_ascii_lowercase(); // same byte offsets as `s`
+    let b = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let (mut last, mut i) = (0, 0);
     while i < s.len() {
-        if !s.is_char_boundary(i) || (i > 0 && s.as_bytes()[i - 1].is_ascii_alphanumeric()) {
+        // A key starts a word, or a camelCase part (`accessToken`).
+        let inside_word = i > 0 && b[i - 1].is_ascii_alphanumeric() && !(b[i - 1].is_ascii_lowercase() && b[i].is_ascii_uppercase());
+        if !s.is_char_boundary(i) || inside_word {
             i += 1;
             continue;
         }
@@ -65,8 +102,13 @@ fn redact_keys(s: &str) -> String {
             continue;
         };
         let mut j = i + k.len();
-        if matches!(s[j..].chars().next(), Some('"' | '\'')) {
+        if lower[j..].starts_with('s') {
             j += 1;
+        }
+        // Closing quote of a quoted key, possibly escaped (`\"body\":`).
+        let q = j + s[j..].len() - s[j..].trim_start_matches('\\').len();
+        if matches!(s[q..].chars().next(), Some('"' | '\'')) {
+            j = q + 1;
         }
         let sep = s[j..].chars().next();
         if !matches!(sep, Some('=' | ':')) || (sep == Some(':') && s[j + 1..].starts_with(':')) {
@@ -75,7 +117,7 @@ fn redact_keys(s: &str) -> String {
         }
         j += 1;
         j += s[j..].len() - s[j..].trim_start_matches(' ').len();
-        let end = value_end(s, j);
+        let end = value_end(s, i, j);
         out.push_str(&s[last..j]);
         out.push_str("<redacted>");
         last = end;
@@ -109,15 +151,19 @@ fn redact_word(w: &str, after_bearer: bool) -> Option<String> {
             redact_word(&seg, false).unwrap_or(seg)
         }).collect();
         format!("{scheme}://{auth}{}{cut}", path.join("/"))
-    } else if core.len() > 1 && core.starts_with('@') && core.contains(':') {
-        "<mxid>".to_owned()
+    } else if let Some(p) = core.find('@').filter(|&p| (p == 0 || core[..p].ends_with(['/', ':'])) && core[p + 1..].contains(':')) {
+        // Also inside a path or glued to a label: the server needs no dot (`/profile/@a:localhost/x`).
+        let after = core[p..].find('/').map_or("", |n| &core[p + n..]);
+        format!("{}<mxid>{}", &core[..p], redact_word(after, false).as_deref().unwrap_or(after))
     } else if core.len() > 1 && core.starts_with('#') && core.contains(':') {
         "<alias>".to_owned()
     } else if core.len() > 1 && (core.starts_with('!') || core.starts_with('$')) {
         format!("{}{}", &core[..1], shorten(core[1..].split(':').next().unwrap_or("")))
     } else if core.find('@').is_some_and(|p| p > 0 && core[p..].contains('.')) {
         "<email>".to_owned()
-    } else if core.len() >= 32 && core.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/_-".contains(&b)) && core.bytes().any(|b| b.is_ascii_digit()) {
+    } else if core.len() >= 32 && core.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/_-".contains(&b))
+        && (core.bytes().any(|b| b.is_ascii_digit()) || core.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
         "<secret>".to_owned()
     } else {
         return None;
@@ -186,8 +232,14 @@ fn redact_homes(s: &str) -> String {
     for marker in ["/Users/", "/home/", "\\Users\\"] {
         let mut from = 0;
         while let Some(p) = s[from..].find(marker) {
-            let a = from + p + marker.len();
-            let b = a + s[a..].find(|c: char| matches!(c, '/' | '\\') || c.is_whitespace()).unwrap_or(s.len() - a);
+            let mut a = from + p + marker.len();
+            a += s[a..].len() - s[a..].trim_start_matches('\\').len(); // Debug-escaped `\\Users\\name`
+            let word = |c: char| matches!(c, '/' | '\\') || c.is_whitespace();
+            let mut b = a + s[a..].find(word).unwrap_or(s.len() - a);
+            // Windows account names have spaces: go up to the next separator when the line has one.
+            if marker.starts_with('\\') && let Some(n) = s[a..].find(['/', '\\', '\n', '"']).filter(|&n| s[a + n..].starts_with(['/', '\\'])) {
+                b = a + n;
+            }
             s.replace_range(a..b, "~");
             from = a + 1;
         }
@@ -226,7 +278,10 @@ impl Ring {
     fn append(&mut self, text: &str) {
         let n = text.len() as u64;
         if self.len > 0 && self.len + n > self.cap {
-            let _ = std::fs::rename(self.dir.join(CUR), self.dir.join(PREV));
+            // A failed rename empties the file instead: the cap holds anyway.
+            if std::fs::rename(self.dir.join(CUR), self.dir.join(PREV)).is_err() {
+                let _ = open_private(&self.dir.join(CUR), false);
+            }
             self.len = 0;
         }
         if let Ok(mut f) = open_private(&self.dir.join(CUR), true) && f.write_all(text.as_bytes()).is_ok() {
@@ -252,6 +307,15 @@ static CONTEXT: Mutex<String> = Mutex::new(String::new());
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Panic messages quote the offending data between backticks (`byte index .. of `<text>``): drop it all.
+pub(crate) fn strip_quoted(msg: &str) -> String {
+    match (msg.find('`'), msg.rfind('`')) {
+        (Some(a), Some(b)) if a < b => format!("{}`…`{}", &msg[..a], &msg[b + 1..]),
+        (Some(a), _) => format!("{}`…", &msg[..a]),
+        _ => msg.to_owned(),
+    }
 }
 
 /// Cuts an event to a few dozen lines, filters it, stamps it.
@@ -291,10 +355,16 @@ pub fn init(dir: &Path) {
     std::panic::set_hook(Box::new(move |info| {
         let msg = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
         let loc = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let msg = strip_quoted(&msg);
         let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
         let bt = std::backtrace::Backtrace::force_capture();
-        // try_lock: a panic inside `record` must not deadlock here.
-        if let Ok(mut g) = RING.try_lock() && let Some(r) = g.as_mut() {
+        // try_lock: a panic inside `record` must not deadlock here; a poisoned ring is still writable.
+        let ring = match RING.try_lock() {
+            Ok(g) => Some(g),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(mut g) = ring && let Some(r) = g.as_mut() {
             r.append(&format_event(&format!("PANIC thread {thread} at {loc}: {msg}\n{bt}")));
         }
         prev(info);
@@ -303,7 +373,7 @@ pub fn init(dir: &Path) {
 
 /// Theme, zoom and the local account label (not the MXID) for the header of `read_log`.
 pub fn set_context(theme: &str, zoom: f32, account_label: Option<&str>) {
-    *lock(&CONTEXT) = format!("Theme: {theme}\nZoom: {zoom:.2}\nAccount: {}\n", account_label.unwrap_or("-"));
+    *lock(&CONTEXT) = format!("Theme: {theme}\nZoom: {zoom:.2}\nAccount: {}\n", account_label.map_or_else(|| "-".to_owned(), redact));
 }
 
 fn header() -> String {

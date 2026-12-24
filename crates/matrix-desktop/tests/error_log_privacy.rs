@@ -67,6 +67,18 @@ const SECRETS: &[(&str, &str, &str)] = &[
     ("home folder", "aliceprivata", "open failed /Users/aliceprivata/Library/app.db"),
     ("media file name", "vacanze_segrete.jpg", "upload failed filename=\"vacanze_segrete.jpg\""),
     ("search query", "termineprivato", "search failed query=\"termineprivato\""),
+    ("json content object", "come stai", r#"bad event failed {"content":{"body":"ciao mario, come stai","msgtype":"m.text"}}"#),
+    ("json file key", "SEGRETOK", r#"failed {"file":{"key":{"alg":"A256CTR","k":"SEGRETOK","kty":"oct"}}}"#),
+    ("unquoted multiword body", "come stai", "send failed body=ciao come stai room=!abcdefghijklmnop:x.it"),
+    ("unquoted multiword name", "Rossi", "profile failed display_name=Mario Rossi"),
+    ("escaped json", "segreto mio", r#"failed error="bad json {\"body\":\"segreto mio\"}""#),
+    ("list value", "secondo", r#"failed names=["primo", "secondo"]"#),
+    ("camelCase token", "abcTOKENdef", "failed accessToken=abcTOKENdef"),
+    ("long token without digits", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ", "failed: sent abcdefghijklmnopqrstuvwxyzABCDEFGHIJ to server"),
+    ("mxid localhost in path", "mario", "failed GET /_matrix/client/v3/profile/@mario:localhost/displayname"),
+    ("mxid glued", "mario", "failed user:@mario:localhost"),
+    ("windows home with space", "Rossi", r"failed open C:\Users\Marco Rossi\AppData\x.db"),
+    ("windows home escaped", "Rossi", r"failed open C:\\Users\\Marco Rossi\\AppData"),
 ];
 
 #[test]
@@ -139,6 +151,14 @@ fn panic_message_is_filtered_and_written_before_the_panic_unwinds() {
     let _ = std::panic::catch_unwind(|| std::panic::panic_any(42u8));
     let disk = on_disk();
     assert!(!disk.contains("StringPayloadSecret@x.example") && disk.matches("PANIC").count() >= 3, "{disk}");
+}
+
+#[test]
+fn backtick_quoted_text_of_a_panic_stays_off_the_disk() {
+    let _g = guard();
+    let _ = std::panic::catch_unwind(|| panic!("byte index 5 is not a char boundary of `ciao segretissimo`"));
+    let disk = on_disk();
+    assert!(disk.contains("char boundary") && !disk.contains("segretissimo"), "{disk}");
 }
 
 #[test]

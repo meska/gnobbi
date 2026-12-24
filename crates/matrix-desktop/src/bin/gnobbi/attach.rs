@@ -16,6 +16,15 @@ pub struct Item {
     thumb: Option<Option<egui::TextureHandle>>,
     /// The thumbnail of a GIF/WebP/APNG moves.
     anim: crate::animation::Owned,
+    /// UTF-8 text (the error log, a note): a click on its box shows it before it goes out.
+    text: bool,
+}
+
+impl Item {
+    fn new(name: String, data: Vec<u8>) -> Self {
+        let text = std::str::from_utf8(&data).is_ok_and(|s| !s.contains('\0'));
+        Self { name, data, thumb: None, anim: Default::default(), text }
+    }
 }
 
 #[derive(Default)]
@@ -25,18 +34,20 @@ pub struct Pending {
     pub as_file: bool,
     /// A recorded voice note (one item, no card).
     pub voice: Option<Voice>,
+    /// The text file open for reading.
+    pub shown: Option<usize>,
 }
 
 impl Pending {
     pub fn single(name: String, data: Vec<u8>, voice: Option<Voice>) -> Self {
-        Self { items: vec![Item { name, data, thumb: None, anim: Default::default() }], as_file: false, voice }
+        Self { items: vec![Item::new(name, data)], as_file: false, voice, shown: None }
     }
 
     /// Adds a file; false when the album is full.
     pub fn push(&mut self, name: String, data: Vec<u8>) -> bool {
         let room = self.items.len() < MAX_ITEMS && self.voice.is_none();
         if room {
-            self.items.push(Item { name, data, thumb: None, anim: Default::default() });
+            self.items.push(Item::new(name, data));
         }
         room
     }
@@ -89,6 +100,11 @@ impl<K: std::hash::Hash + Eq> Shelf<K> {
         *current = new.and_then(|k| self.0.remove(k));
     }
 
+    /// Whether `room` already has a parked file of this name.
+    pub fn has(&self, room: &K, name: &str) -> bool {
+        self.0.get(room).is_some_and(|p| p.items.iter().any(|i| i.name == name))
+    }
+
     /// A file for a room that is not open; false when its album is full.
     pub fn add(&mut self, room: K, name: String, data: Vec<u8>) -> bool {
         match self.0.get_mut(&room) {
@@ -130,7 +146,14 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
         });
         ui.horizontal_wrapped(|ui| {
             for i in 0..pending.items.len() {
-                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+                let text = pending.items[i].text;
+                let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(side), if text { egui::Sense::click() } else { egui::Sense::hover() });
+                if text {
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &pending.items[i].name));
+                    if resp.clicked() {
+                        pending.shown = Some(i);
+                    }
+                }
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 8., crate::list::rgb(t.selected));
                 if let Some(tex) = pending.thumb(ui.ctx(), i) {
@@ -157,7 +180,10 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
                 hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, i18n::t("Remove attachment")));
                 painter.circle_filled(close.center(), 11., egui::Color32::from_black_alpha(150));
                 painter.text(close.center(), egui::Align2::CENTER_CENTER, Icon::X.ch(), egui::FontId::new(m.icon * 0.7, crate::icons::family(false)), egui::Color32::WHITE);
-                acts.remove = acts.remove.or(hit.clicked().then_some(i));
+                if hit.clicked() {
+                    acts.remove = acts.remove.or(Some(i));
+                    pending.shown = None;
+                }
             }
             if pending.items.len() < MAX_ITEMS {
                 let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
@@ -180,7 +206,36 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
             });
         }
     });
+    read_text(ui, pending);
     acts
+}
+
+/// The open text file, read-only: what will be sent, line by line (only the visible ones are laid out).
+fn read_text(ui: &mut egui::Ui, pending: &mut Pending) {
+    let Some(item) = pending.shown.and_then(|i| pending.items.get(i)) else { return };
+    let content = String::from_utf8_lossy(&item.data);
+    let lines: Vec<&str> = content.lines().collect();
+    let mut close = false;
+    let frame = egui::Frame::popup(&ui.ctx().global_style()).inner_margin(16);
+    let modal = egui::Modal::new(ui.id().with("attach-text")).frame(frame).show(ui.ctx(), |ui| crate::dir::scope(ui, |ui| {
+        let screen = ui.ctx().content_rect().size();
+        ui.set_width((screen.x - 64.).min(720.));
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = crate::info::close_icon(ui, i18n::t("Close")).clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(egui::RichText::new(&item.name).strong()).truncate()));
+            });
+        });
+        let row = ui.text_style_height(&egui::TextStyle::Monospace);
+        egui::ScrollArea::both().max_height(screen.y * 0.7).auto_shrink([false, true]).show_rows(ui, row, lines.len(), |ui, rows| {
+            for line in &lines[rows] {
+                ui.add(egui::Label::new(egui::RichText::new(*line).monospace()).extend());
+            }
+        });
+    }));
+    if close || modal.should_close() {
+        pending.shown = None;
+    }
 }
 
 /// One row of the attach menu, the same popup on every screen: each row with its icon and its name.
@@ -262,6 +317,33 @@ mod tests {
         assert!(!p.push("x.png".into(), vec![1]));
         let out = p.into_attachments();
         assert!(out[0].voice.is_some() && out[0].album.is_none() && out[0].delivery == Delivery::Original);
+    }
+
+    #[test]
+    fn a_click_on_a_pending_text_file_shows_its_content() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let mut p = Pending::single("gnobbi-log.txt".into(), b"first line\nsecond line".to_vec(), None);
+        let frame = |p: &mut Pending, events| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { card(ui, p, &t, false); });
+            out.textures_delta.clear();
+            out
+        };
+        let texts = |out: &egui::FullOutput| out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect::<Vec<_>>();
+        frame(&mut p, vec![]);
+        let out = frame(&mut p, vec![]);
+        assert!(!texts(&out).iter().any(|s| s == "second line"));
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let b = nodes.iter().find(|(_, n)| n.label() == Some("gnobbi-log.txt") && n.role() == egui::accesskit::Role::Button).and_then(|(_, n)| n.bounds()).expect("the file box is a button");
+        let pos = egui::pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut p, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(&mut p, vec![button(false)]);
+        frame(&mut p, vec![]);
+        let out = frame(&mut p, vec![]);
+        assert!(texts(&out).iter().any(|s| s == "second line"), "{:?}", texts(&out));
     }
 
     #[test]

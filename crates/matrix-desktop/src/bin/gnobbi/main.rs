@@ -244,7 +244,7 @@ struct App {
     theme: Theme,
     tokens: DesignTokens,
     /// What `visuals` was last built for: rebuilt only when it changes.
-    applied: Option<(Theme, u32, matrix_desktop::TextSize, matrix_desktop::Density, u32, u32)>,
+    applied: Option<(Option<u64>, Theme, u32, matrix_desktop::TextSize, matrix_desktop::Density, u32, u32)>,
     /// OS text scale (1.0 when unknown), read at start and when the window regains focus.
     system_scale: f32,
     was_focused: bool,
@@ -777,12 +777,15 @@ impl App {
         self.was_focused = focused;
         self.theme = self.prefs.effective_theme(system_dark, hour);
         self.tokens = self.theme.tokens_with(self.prefs.effective_accent());
-        let key = (self.theme, self.tokens.accent, self.prefs.text_size, self.prefs.density, self.system_scale.to_bits(), (ctx.content_rect().width() * ctx.zoom_factor()).round() as u32); // the width: a rotation changes the zoom the screen allows
+        let account = self.rail_account.as_ref().map(|a| a.1);
+        let key = (account, self.theme, self.tokens.accent, self.prefs.text_size, self.prefs.density, self.system_scale.to_bits(), (ctx.content_rect().width() * ctx.zoom_factor()).round() as u32); // the width: a rotation changes the zoom the screen allows
         if self.applied != Some(key) {
             ctx.set_visuals(visuals(&self.tokens, self.theme.is_dark()));
             #[cfg(target_os = "android")]
             mobile::set_bar_icons(!self.theme.is_dark());
             metrics::apply(ctx, &self.prefs, self.system_scale);
+            // The error log header: the catalog number of the account, never its name.
+            matrix_desktop::error_log::set_context(&format!("{:?}", self.theme), self.prefs.text_size.zoom(self.system_scale), account.map(|id| format!("#{id}")).as_deref());
             if mobile::touch() { touch_list::apply_touch(ctx); }
             self.applied = Some(key);
         }
@@ -1115,6 +1118,7 @@ impl eframe::App for App {
                     && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx)
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
+                    && ![session.attachment.as_ref(), session.thread.as_ref().and_then(|th| th.attachment.as_ref())].into_iter().flatten().any(|p| p.shown.is_some())
                 {
                     if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false); }
                     else if session.quick_open { session.quick_open = false; }
