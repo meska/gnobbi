@@ -3596,33 +3596,8 @@ impl Session {
         self.video_started = false;
         self.video.open_fullscreen(id.as_str());
         #[cfg(target_os = "ios")]
-        self.native_play(id);
-        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
-    }
-
-    /// iOS: the controller over the player; when AVKit cannot show it, the viewer does not play it behind the user's back: the system's viewer gets the file.
-    #[cfg(target_os = "ios")]
-    fn native_play(&mut self, id: &EventId) {
         self.native_open();
-        if self.native.is_some() { return; }
-        self.video.close_fullscreen();
-        let name = self.viewer.as_ref().map(|v| v.name.clone()).unwrap_or_default();
-        self.open_file(id.clone(), name);
-    }
-
-    /// iOS: Play of a video in the viewer. The paused player of this video (after a close) shows again where it stopped; else a new one starts.
-    #[cfg(target_os = "ios")]
-    fn viewer_play_native(&mut self, id: &EventId) {
-        use matrix_engine::native_fullscreen::{play_action, PlayAction};
-        let paused = self.video.fullscreen().is_some_and(|(key, view)| key == id.as_str() && view.state == matrix_desktop::video_player::PlayerState::Paused);
-        match play_action(true, paused) {
-            PlayAction::ResumeNative => {
-                crate::viewer::set_playback_session();
-                self.native_play(id);
-                if self.native.is_some() { self.video.toggle_play(); }
-            }
-            _ => self.viewer_video_start(id),
-        }
+        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
     /// The Linux preference «System player», mirrored every frame.
@@ -3809,8 +3784,7 @@ impl Session {
         self.native_close();
         self.video.close_fullscreen();
         self.video_wanted = None;
-        // With a native player a swipe onto a video only shows its poster; Play opens the controller.
-        if item.video && matrix_engine::native_fullscreen::step_autoplays(cfg!(target_os = "ios")) { self.viewer_video_start(&item.id); }
+        if item.video { self.viewer_video_start(&item.id); }
         if !item.video && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, item.id.clone()); }
         self.shared_more_for_viewer();
     }
@@ -3847,14 +3821,7 @@ impl Session {
             self.media.video_transfer().filter(matches_viewer).or(progress)
         } else { progress }.map(|(_, got, total)| (*got, *total));
         let Some(viewer) = &mut self.viewer else { return };
-        #[cfg(target_os = "ios")]
-        let native = Some(self.native_state);
-        #[cfg(not(target_os = "ios"))]
-        let native = None;
-        let playing = matrix_engine::native_fullscreen::viewer_draws_player(native)
-            .then(|| self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)))
-            .flatten();
-        viewer.set_video(playing);
+        viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
         if self.media.large_waiting() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
@@ -3879,13 +3846,6 @@ impl Session {
                 self.save(ctx, event, &name);
             }
             crate::viewer::Action::Open => {
-                #[cfg(target_os = "ios")]
-                if viewer.video && !viewer.share && !viewer.failed && self.video.supported() && !self.video_failed.contains(viewer.id.as_str()) {
-                    viewer.opening = false;
-                    let id = viewer.id.clone();
-                    self.viewer_play_native(&id);
-                    return;
-                }
                 if let Some(scope) = self.draft_scope.clone() { viewer.failed = false; self.media.request_video(scope, viewer.id.clone()); }
             }
             crate::viewer::Action::Origin => self.go_to_original(crate::layout::compact(ctx)),
