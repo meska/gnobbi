@@ -145,3 +145,56 @@ fn the_viewer_resumes_where_the_native_player_stopped_and_restarts_after_the_end
     assert_eq!(resume_position(99.9, 100.0), 0.0);
     assert_eq!(resume_position(5.0, 0.0), 5.0);
 }
+
+// QA edge cases of the iOS fullscreen hand-over (open/close cycles, positions, one player).
+mod fullscreen_edges {
+    use super::*;
+    use matrix_engine::native_fullscreen::{resume_position, viewer_drives_player};
+
+    /// One open from the viewer's Fullscreen icon, then a close at `at`; returns where the viewer resumes.
+    fn cycle(duration: f64, at: f64) -> f64 {
+        let (s, _) = Closed.transition(Event::OpenRequested);
+        let (s, _) = s.transition(Event::Started);
+        assert!(!viewer_drives_player(s), "viewer must not command the player while AVKit is up");
+        let (s, back) = s.apply([Event::Dismissed(0.)], || at);
+        assert!(viewer_drives_player(s));
+        resume_position(back.expect("a close always goes back"), duration)
+    }
+
+    #[test]
+    fn repeated_open_close_never_drifts_or_sticks() {
+        for _ in 0..1000 { assert_eq!(cycle(100., 12.5), 12.5); }
+    }
+
+    #[test]
+    fn position_zero_paused_start_and_end() {
+        assert_eq!(cycle(100., 0.), 0.);
+        assert_eq!(cycle(100., 100.), 0.);
+        assert_eq!(cycle(100., 99.8), 0.);
+        assert_eq!(cycle(100., 99.0), 99.0);
+    }
+
+    #[test]
+    fn unknown_duration_while_buffering_keeps_position() {
+        for d in [0., -1., f64::NAN] { assert_eq!(cycle(d, 7.), 7.); }
+    }
+
+    #[test]
+    fn garbage_player_position_resumes_at_zero() {
+        for at in [f64::NAN, f64::INFINITY, -3.] { assert_eq!(cycle(100., at), 0.); }
+    }
+
+    #[test]
+    fn a_second_open_request_while_native_is_up_is_ignored() {
+        let (s, _) = Closed.transition(Event::OpenRequested);
+        let (s, _) = s.transition(Event::Started);
+        assert_eq!(s.transition(Event::OpenRequested), (s, Outcome::None));
+    }
+
+    #[test]
+    fn pip_events_that_cannot_arrive_still_end_closed_and_driving() {
+        let (s, back) = frame(Closed, &[Event::PipStarted, Event::PipStopped(0.), Event::RestoreFromPip]);
+        assert_eq!((s, back), (Closed, None));
+        assert!(viewer_drives_player(s));
+    }
+}
