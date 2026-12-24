@@ -239,7 +239,7 @@ impl Notification {
     }
     /// Where a click goes: the catalog account (None when unnamed) and the room.
     pub fn target(&self) -> (Option<AccountId>, &RoomScope) {
-        (self.origin.as_ref().map(|(id, _)| *id), &self.scope)
+        (self.origin.as_ref().map(|(id, _)| *id).filter(|id| id.as_u64() != 0), &self.scope)
     }
     /// The message the alert is about (none for invites).
     pub fn event(&self) -> Option<&crate::EventId> {

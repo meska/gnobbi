@@ -880,7 +880,8 @@ impl eframe::App for App {
         use matrix_desktop::notifications::Tap;
         if let Some(tap) = matrix_desktop::notifications::take_tap(&ids, all_known, std::time::Instant::now()) {
             match tap {
-                Tap::Open(target) => match self.parked.iter().position(|p| target.catalog.is_some() && p.session.catalog_id == target.catalog) {
+                // No catalog id on both sides is a match too: the `--signin` account, also once parked.
+                Tap::Open(target) => match self.parked.iter().position(|p| p.session.catalog_id == target.catalog).filter(|_| session.catalog_id != target.catalog) {
                     Some(i) => {
                         self.parked[i].session.open_target(target);
                         tapped = Some(i);

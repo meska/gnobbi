@@ -1033,14 +1033,14 @@ impl Session {
                     let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope)
                         || self.windows.iter().any(|(s, w)| *s == scope && w.reading.0);
                     if !reading
-                        && let (Some(alert), Some(handle), Some(account)) = (self.notifications.alert(&scope, message), &self.notify, self.account)
+                        && let (Some(alert), Some(handle), Some(_)) = (self.notifications.alert(&scope, message), &self.notify, self.account)
                     {
                         let name = if self.account_name.is_empty() { "Gnobbi".to_owned() } else { crate::list::clean_single_line(&self.account_name) };
                         let user = self.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).unwrap_or_default();
                         let room_row = self.sidebar.rooms().iter().find(|r| r.scope == scope);
                         let room = room_row.map(|r| r.name.clone());
                         let peers: Vec<&str> = self.peers.iter().map(String::as_str).collect();
-                        let alert = alert.from_account(self.catalog_id.unwrap_or(account), name.clone()).titled(&name, &user, room.as_deref(), &peers);
+                        let alert = alert.from_account(self.alert_account(), name.clone()).titled(&name, &user, room.as_deref(), &peers);
                         // The picture is fetched by the existing avatar source (cache first); the notification worker waits for it briefly.
                         let picture = alert.avatar_mxc(room_row.and_then(|r| r.info.avatar.as_deref())).and_then(|mxc| {
                             let (tx, rx) = std::sync::mpsc::channel();
@@ -1934,6 +1934,11 @@ impl Session {
         if self.pending.is_none() {
             self.pending = self.history.load_older();
         }
+    }
+
+    /// The account an alert names: the catalog one, else 0 (unnamed). Never the worker's id, the same in every store.
+    fn alert_account(&self) -> matrix_domain::AccountId {
+        self.catalog_id.unwrap_or(matrix_domain::AccountId::new(0))
     }
 
     /// Opens what a tapped notification points at, as soon as the account's list and timeline allow it.
@@ -5567,6 +5572,10 @@ mod leave_tests {
         tap(&mut s, OTHER, "$msg", None);
         frames(&mut s);
         assert!(open_room_is(&s, OTHER) && s.search_jump.is_none(), "first ask whether it replies in a thread");
+        s.handle_result(OperationResult::EventChecked { scope: bots(), event_id: "$msg".into(), exists: true, thread_root: None });
+        looked_up(&mut s, "$other", true, None);
+        assert!(s.search_jump.is_none(), "another room's or event's answer is not this tap's");
+        s.thread = Some(ThreadState::open(EventId::new("$t"), None)); // a plain jump closes it
         looked_up(&mut s, "$msg", true, None);
         assert_eq!(s.search_jump, Some((EventId::new("$msg"), false)));
         assert!(s.thread_flash.is_none() && s.thread.is_none() && s.notice.is_none());
@@ -5614,6 +5623,81 @@ mod leave_tests {
         assert!(s.open_room(&scope(OTHER)));
         frames(&mut s);
         assert!(s.pending_open.is_none() && s.room_error.is_none() && open_room_is(&s, OTHER));
+    }
+
+    /// Two sessions in the real window; a tap on the other room, drawn for a few frames.
+    fn app_tap(shown: Option<u64>, parked: Option<Option<u64>>, catalog: impl FnOnce(&Session) -> Option<AccountId>) -> crate::App {
+        use eframe::App as _;
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // the pending tap is process-wide
+        let mut app = crate::App::new(None, std::env::temp_dir().join("gnobbi-tap-app"), None, None, false);
+        let make = |id: Option<u64>| {
+            let mut s = session();
+            (s.account, s.catalog_id) = (Some(AccountId::new(1)), id.map(AccountId::new));
+            s
+        };
+        app.session = Some(make(shown));
+        if let Some(id) = parked {
+            app.parked.push(crate::Parked { root: "parked".into(), session: make(id), recorded: false });
+        }
+        let target = app.parked.first().map_or(app.session.as_ref(), |p| Some(&p.session)).unwrap();
+        matrix_desktop::notifications::push_tap(matrix_desktop::notifications::OpenTarget { catalog: catalog(target), scope: scope(OTHER), event: None, thread: None });
+        let (ctx, mut frame) = (crate::icons::test_context(), eframe::Frame::_new_kittest());
+        for _ in 0..10 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+            out.textures_delta.clear();
+        }
+        assert!(!matrix_desktop::notifications::tap_waiting());
+        app
+    }
+
+    #[test]
+    fn a_click_on_the_alert_of_an_account_outside_the_catalog_opens_its_room() {
+        // What the delivered alert carries, not the worker's id.
+        let app = app_tap(None, None, |s| {
+            let mut policy = matrix_domain::notifications::NotificationPolicy::new(AccountId::new(1));
+            policy.set_enabled(true);
+            let alert = policy.alert(&scope(OTHER), None).expect("alert").from_account(s.alert_account(), "x".into());
+            alert.target().0
+        });
+        assert!(open_room_is(app.session.as_ref().unwrap(), OTHER));
+    }
+
+    #[test]
+    fn a_tap_for_a_parked_account_brings_it_forward_on_its_room() {
+        for (shown, parked) in [(Some(3), Some(4)), (Some(3), None)] {
+            let app = app_tap(shown, Some(parked), |s| s.catalog_id);
+            let s = app.session.as_ref().unwrap();
+            assert_eq!(s.catalog_id, parked.map(AccountId::new));
+            assert!(open_room_is(s, OTHER));
+        }
+    }
+
+    #[test]
+    fn a_cold_start_tap_wins_over_the_room_of_the_last_run() {
+        let mut s = session();
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        (s.restoring, s.last_room) = (true, Some("!bots:t.invalid".into()));
+        tap(&mut s, OTHER, "$reply", Some("$root"));
+        row(&mut s, "!first:t.invalid");
+        row(&mut s, "!bots:t.invalid");
+        frames(&mut s);
+        assert!(!open_room_is(&s, "!bots:t.invalid"), "the last run's room must not come up while the tapped one syncs");
+        row(&mut s, OTHER);
+        frames(&mut s);
+        assert!(open_room_is(&s, OTHER));
+    }
+
+    #[test]
+    fn a_tap_jump_waits_for_its_message_at_the_history_start() {
+        let mut s = session();
+        s.rest_in(&scope(OTHER), 3);
+        frames(&mut s);
+        tap(&mut s, OTHER, "$new", Some("$root"));
+        frames(&mut s);
+        assert!(s.history_status() == matrix_desktop::HistoryStatus::Start);
+        assert_eq!(s.search_jump, Some((EventId::new("$root"), true)));
+        assert!(s.notice.is_none());
     }
 
     #[test]
