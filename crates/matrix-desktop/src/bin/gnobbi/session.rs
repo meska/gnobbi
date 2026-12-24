@@ -1870,12 +1870,27 @@ impl Session {
     /// Test fixture: this room open with its timeline already loaded (rows, nothing in flight), as the app sits at rest.
     #[cfg(test)]
     pub fn rest_in(&mut self, scope: &matrix_domain::RoomScope, rows: usize) {
+        self.rest_in_with(scope, rows, None);
+    }
+
+    /// `rest_in` with older history behind the loaded rows (`next` is the page cursor).
+    #[cfg(test)]
+    pub fn rest_in_with(&mut self, scope: &matrix_domain::RoomScope, rows: usize, next: Option<String>) {
         use matrix_engine::history::{HistoryPage, HistoryResult};
         self.account = Some(scope.account_id.clone());
         assert!(self.sidebar.select(scope));
         let tag = self.history.select(Some(scope.clone())).expect("request").tag;
-        self.history.apply(HistoryResult { tag: tag.clone(), page: Ok(HistoryPage { tag, events: vec![], next: None, local: vec![] }) });
+        self.history.apply(HistoryResult { tag: tag.clone(), page: Ok(HistoryPage { tag, events: vec![], next, local: vec![] }) });
         self.messages = Some(DemoHistory::new(scope.clone(), rows));
+    }
+
+    /// The open room's history requests go to the returned end instead of the engine.
+    #[cfg(test)]
+    pub fn capture_history(&mut self) -> (matrix_engine::Receiver<matrix_engine::history::HistoryRequest>, matrix_engine::Sender<matrix_engine::history::HistoryResult>) {
+        let (tx, rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(8).unwrap());
+        let (results_tx, results) = matrix_engine::bounded(std::num::NonZeroUsize::new(8).unwrap());
+        self.route = Some((tx, results));
+        (rx, results_tx)
     }
 
     /// Where the open room's history request stands, for the loading feedback.

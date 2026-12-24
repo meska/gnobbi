@@ -2587,6 +2587,12 @@ impl App {
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }
                 }
+                // The older page's own line sits above the first row, out of sight: a jump shows its wait over the chat.
+                if s.search_jump.is_some() {
+                    let band = egui::Rect::from_min_size(timeline_view.left_top() + egui::vec2(0., 8.), egui::vec2(timeline_view.width(), 32.));
+                    loading::status_line(ui, band, loading::Line::Busy { slow: false }, true, 1., loading::motion(ui), t);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                }
                 // The touch menu is open: it follows its bubble, and the chat under it takes nothing (the finger that opened it is still down).
                 let (menu, save, thread) = match &mut s.lift {
                     Some(lift) => {
@@ -4233,6 +4239,71 @@ mod tests {
         for shown in ["Recipes", "Weekend trip", "Write a message"] { assert!(on_screen(shown), "«{shown}» is not on screen: {texts:?}"); }
         for gone in ["Loading messages…", "Account unavailable"] { assert!(!on_screen(gone), "«{gone}» is on screen: {texts:?}"); }
         assert!(passes <= 2 * 20, "{passes} passes in 20 s without input: the app repaints while idle");
+    }
+
+    /// A tap on a pin far back: one request goes to that event (however often it is tapped), the wait is on screen
+    /// while it runs, and a message that is not there ends in the one-line error.
+    #[test]
+    fn a_jump_out_of_memory_asks_once_shows_the_wait_and_reports_a_miss() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-jump-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:t.invalid") };
+        session.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope.clone(), name: "Recipes".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+        session.rest_in_with(&scope, 300, Some("$oldest-loaded".into()));
+        let (mut requests, mut results) = session.capture_history();
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        let mut clock = 0.;
+        let mut texts = |app: &mut App| {
+            fn walk(shape: &egui::epaint::Shape, into: &mut Vec<String>) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                    egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                    _ => {}
+                }
+            }
+            let mut v = Vec::new();
+            for _ in 0..4 {
+                clock += 0.5;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { app.logic(ui.ctx(), &mut frame); app.ui(ui, &mut frame); });
+                out.textures_delta.clear();
+                v.clear();
+                out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+            }
+            v
+        };
+        texts(&mut app);
+        // The read of the room's tail at opening is answered, so older history can be asked for.
+        while let Ok(r) = requests.try_recv() {
+            let tag = r.tag;
+            results.try_send(matrix_engine::history::HistoryResult { tag: tag.clone(), page: Ok(matrix_engine::history::HistoryPage { tag, events: vec![], next: None, local: vec![] }) }).map_err(|_| ()).unwrap();
+        }
+        texts(&mut app);
+        let tap = |app: &mut App| app.session.as_mut().unwrap().jump_to("$pinned-old");
+        tap(&mut app);
+        texts(&mut app);
+        tap(&mut app);
+        let shown = texts(&mut app);
+        let request = requests.try_recv().expect("a page is asked");
+        assert_eq!(request.until.as_ref().map(|e| e.as_str()), Some("$pinned-old"));
+        assert!(requests.try_recv().is_err(), "the second tap asks nothing more");
+        assert!(shown.iter().any(|t| t == i18n::t("Loading messages…")), "no sign of the wait: {shown:?}");
+        let tag = request.tag;
+        results.try_send(matrix_engine::history::HistoryResult { tag, page: Err(matrix_engine::history::HistoryError::Unavailable) }).map_err(|_| ()).unwrap();
+        let shown = texts(&mut app);
+        assert!(shown.iter().any(|t| t == i18n::t("Message not available")), "the miss is silent: {shown:?}");
     }
 
     /// Link not found after 60 s, account shown with no list yet and no room open: the line is painted in that very frame (not left for the next room), and goes after 6 s.

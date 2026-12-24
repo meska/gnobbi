@@ -3336,6 +3336,35 @@ async fn status_row(
     })
 }
 
+/// One page back of `limit` events, waiting until the timeline shows them. Returns whether the start was reached.
+async fn page_back(
+    timeline: &matrix_sdk_ui::timeline::Timeline,
+    limit: u16,
+    thread: Option<&matrix_sdk::event_cache::ThreadEventCache>,
+) -> Result<bool, ()> {
+    let step_started = std::time::Instant::now();
+    let items_before = timeline.items().await.len();
+    // A thread timeline pages through its event cache, which is what `Timeline::paginate_backwards` does
+    // for it; going there ourselves tells whether the page brought events (the timeline does not).
+    let paged = match thread {
+        Some(cache) => cache.pagination().run_backwards_once(limit).await.map(|o| (o.reached_start, !o.events.is_empty())).map_err(|_| ()),
+        None => timeline.paginate_backwards(limit).await.map(|reached| (reached, true)).map_err(|_| ()),
+    };
+    tracing::info!("paginate_backwards source=network ms={} ok={}", step_started.elapsed().as_millis(), paged.is_ok());
+    let (reached_start, added) = paged?;
+    // The timeline applies the cache updates in its own task: wait for its items to change, but only when
+    // the page brought events (an empty one has nothing to wait for). Poll the item count, never `loaded`:
+    // that converts every row and, on this single-thread runtime, starved the very task that applies the
+    // page, so the deadline passed with the rows already there and a second page was asked for until the
+    // request timed out. Reaching the start adds its marker at once, so only a count change counts.
+    // shortcut: polling with a deadline, upgrade to the timeline's diff stream if it flickers.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(if reached_start { 400 } else { 3000 });
+    while added && timeline.items().await.len() == items_before && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(reached_start)
+}
+
 /// Grow the timeline backwards until at least `want` rows are loaded or the room starts.
 /// Saved chunks come first, then the server; a failed server step still returns what the
 /// saved chunks added.
@@ -3351,32 +3380,12 @@ pub(crate) async fn fill(
         if now.rows.len() >= want || now.at_start {
             return (now, Ok(()));
         }
-        let step_started = std::time::Instant::now();
-        let items_before = timeline.items().await.len();
-        // A thread timeline pages through its event cache, which is what `Timeline::paginate_backwards` does
-        // for it; going there ourselves tells whether the page brought events (the timeline does not).
-        let paged = match thread {
-            Some(cache) => cache.pagination().run_backwards_once(PAGE as u16).await.map(|o| (o.reached_start, !o.events.is_empty())).map_err(|_| ()),
-            None => timeline.paginate_backwards(PAGE as u16).await.map(|reached| (reached, true)).map_err(|_| ()),
-        };
-        tracing::info!("paginate_backwards source=network ms={} ok={}", step_started.elapsed().as_millis(), paged.is_ok());
-        let Ok((reached_start, added)) = paged else {
+        let Ok(reached_start) = page_back(timeline, PAGE as u16, thread).await else {
             return (
                 loaded(room, timeline).await,
                 Err(crate::history::HistoryError::Transport),
             );
         };
-        // The timeline applies the cache updates in its own task: wait for its items to change, but only when
-        // the page brought events (an empty one has nothing to wait for). Poll the item count, never `loaded`:
-        // that converts every row and, on this single-thread runtime, starved the very task that applies the
-        // page, so the deadline passed with the rows already there and a second page was asked for until the
-        // request timed out. Reaching the start adds its marker at once, so only a count change counts.
-        // shortcut: polling with a deadline, upgrade to the timeline's diff stream if it flickers.
-        let deadline = tokio::time::Instant::now()
-            + Duration::from_millis(if reached_start { 400 } else { 3000 });
-        while added && timeline.items().await.len() == items_before && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
         now = loaded(room, timeline).await;
         // The server has nothing older. A thread has no start marker of its own, so without this it paged on to the step
         // limit while the rows it wanted did not exist.
@@ -3601,8 +3610,11 @@ pub(crate) async fn fetch_history(
 /// How long one jump request may keep paging for its event (its own deadline: the 15 s of a plain page is for one page).
 const JUMP_FILL: Duration = Duration::from_secs(45);
 
-/// Most rows one jump keeps loaded (as before: 40 pages of 25); past it the target is "not available".
-const JUMP_MAX_ROWS: usize = 1_000;
+/// Events one jump page asks for (servers may answer with fewer).
+const JUMP_PAGE: u16 = 500;
+
+/// Most rows one jump keeps loaded (memory); past it the target is "not available".
+const JUMP_MAX_ROWS: usize = 10_000;
 
 /// Whether a jump still pages back: time and loaded rows both bound it.
 fn jump_continues(elapsed: Duration, rows: usize) -> bool {
@@ -3904,14 +3916,27 @@ async fn load_history(
         }
         // A jump: keep paging back, inside this request, until the event is among the rows older than the anchor.
         let goal = |rows: &[crate::history::HistoryEvent], shown: usize| until.as_ref().and_then(|u| rows[..shown].iter().position(|e| e.event_id == *u));
-        let started = std::time::Instant::now();
-        while until.is_some() && goal(&now.rows, shown).is_none() && !now.at_start && jump_continues(started.elapsed(), now.rows.len()) && !tag.is_cancelled() {
-            let step;
-            (now, step) = fill(&room, &timeline, now.rows.len() + 4 * PAGE, None).await;
-            step?;
+        if let Some(until) = &until && goal(&now.rows, shown).is_none() && !now.at_start {
+            let target = matrix_sdk::ruma::EventId::parse(until.as_str()).map_err(|_| HistoryError::Unavailable)?;
+            let started = std::time::Instant::now();
+            let mut items = timeline.items().await.len();
+            // Big pages, and the rows are converted once at the end: converting them after every page made a jump quadratic.
+            while timeline.item_by_event_id(&target).await.is_none() && jump_continues(started.elapsed(), items) && !tag.is_cancelled() {
+                let reached_start = page_back(&timeline, JUMP_PAGE, None).await.map_err(|_| HistoryError::Transport)?;
+                items = timeline.items().await.len();
+                if reached_start {
+                    break;
+                }
+            }
+            // Over the row cap without it: an error now, not one page per request until the UI's page limit.
+            if items >= JUMP_MAX_ROWS && timeline.item_by_event_id(&target).await.is_none() {
+                return Err(HistoryError::Unavailable);
+            }
+            now = loaded(&room, &timeline).await;
             shown = at(&now.rows).ok_or(HistoryError::Unavailable)?;
         }
-        jump_from = goal(&now.rows, shown);
+        // Start of the history without the event: hand over everything, so "nothing older" ends the jump at once.
+        jump_from = goal(&now.rows, shown).or((until.is_some() && now.at_start).then_some(0));
         now.rows.truncate(shown);
     }
     if tag.is_cancelled() {

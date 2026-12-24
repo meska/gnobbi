@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- Toccando un messaggio fissato (o una risposta, un risultato di ricerca) molto vecchio in una stanza grande ora si arriva al messaggio, con l'attesa visibile.
+
 ## 0.3.0 - 2026-12-24
 
 - Condivisione verso Gnobbi dalle altre app su Android e iOS, con scelta di account e chat.

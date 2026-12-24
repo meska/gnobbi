@@ -29,7 +29,10 @@ use matrix_engine::{
 use std::time::{Duration, Instant};
 
 /// Messages after the target: more than any sync window or page.
-const FAR: usize = 160;
+/// `FAR=1500` is the deep case (a pin from weeks ago): same limit.
+fn far() -> usize {
+    std::env::var("FAR").ok().and_then(|n| n.parse().ok()).unwrap_or(160)
+}
 const JUMP_LIMIT: Duration = Duration::from_secs(20);
 
 fn env(name: &str) -> String {
@@ -90,7 +93,7 @@ fn a_message_far_back_is_reached_by_the_pages_the_app_asks_for() {
         };
         // The target, then FAR more messages after it than one page (and than the sync's own window).
         let target = ra.send(RoomMessageEventContent::text_plain("targetvecchio")).await.unwrap().response.event_id;
-        for i in 0..FAR {
+        for i in 0..far() {
             ra.send(RoomMessageEventContent::text_plain(format!("riempitivo {i}"))).await.unwrap();
         }
         // Two readers that start syncing only now, as an app started after the messages came: the room
@@ -125,7 +128,7 @@ async fn jump_to(client: &Client, account: AccountId, room_id: &matrix_sdk::ruma
     let hidden = ReadVisibility { window_focused: false, room_foreground: false, bottom_gap_px: 0.0, public_receipts: true };
     let opened = loop {
         let (page, _) = sync.open_history(views.start(scope.clone()).unwrap(), hidden).await.unwrap();
-        if page.events.last().is_some_and(|e| e.body == format!("riempitivo {}", FAR - 1)) {
+        if page.events.last().is_some_and(|e| e.body == format!("riempitivo {}", far() - 1)) {
             break page;
         }
         assert!(started.elapsed() < Duration::from_secs(40), "rows of account {account:?}");
@@ -133,16 +136,23 @@ async fn jump_to(client: &Client, account: AccountId, room_id: &matrix_sdk::ruma
     };
     let before = opened.next.clone().expect("the room has more than the opened page");
     let asked = Instant::now();
-    let page = tokio::time::timeout(JUMP_LIMIT, sync.history_until(views.start(scope).unwrap(), before, matrix_domain::EventId::new(target.as_str())))
+    let page = tokio::time::timeout(JUMP_LIMIT, sync.history_until(views.start(scope.clone()).unwrap(), before.clone(), matrix_domain::EventId::new(target.as_str())))
         .await
         .unwrap_or_else(|_| panic!("the jump of account {account:?} took more than {JUMP_LIMIT:?}"))
         .unwrap();
     assert!(page.events.iter().any(|e| e.event_id.as_str() == target.as_str()), "the page holds the target");
     // Older page, then the opened one: the messages are all there, once, in the order they were sent.
     let bodies: Vec<&str> = page.events.iter().chain(opened.events.iter()).filter(|e| !e.status).map(|e| e.body.as_str()).collect();
-    let sent: Vec<String> = std::iter::once("targetvecchio".to_owned()).chain((0..FAR).map(|i| format!("riempitivo {i}"))).collect();
+    let sent: Vec<String> = std::iter::once("targetvecchio".to_owned()).chain((0..far()).map(|i| format!("riempitivo {i}"))).collect();
     assert_eq!(bodies, sent.iter().map(String::as_str).collect::<Vec<_>>(), "no message missing, doubled or out of order");
     let ids: std::collections::BTreeSet<_> = opened.events.iter().chain(page.events.iter()).map(|e| e.event_id.as_str()).collect();
     assert_eq!(ids.len(), opened.events.len() + page.events.len(), "the jump's rows continue the opened page, no overlap");
-    (asked.elapsed(), page.events.len())
+    let took = asked.elapsed();
+    // An event that is not there: the answer ends the jump (start of the history), which the app says in one line.
+    let missing = tokio::time::timeout(JUMP_LIMIT, sync.history_until(views.start(scope).unwrap(), before, matrix_domain::EventId::new("$missing:t.invalid")))
+        .await
+        .expect("a miss is answered")
+        .unwrap();
+    assert!(missing.next.is_none() && missing.events.iter().all(|e| e.event_id.as_str() != "$missing:t.invalid"), "the miss says there is nothing older");
+    (took, page.events.len())
 }
