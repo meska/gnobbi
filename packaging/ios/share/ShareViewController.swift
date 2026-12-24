@@ -11,7 +11,7 @@ import os
 private let group = "group.net.meskatech.gnobbi"
 private let keychainService = "gnobbi.sdk-protection-v1"
 private let log = Logger(subsystem: "net.meskatech.gnobbi.share", category: "share")
-/// The Rust side holds a file whole in memory (about 4.5x its size, measured on the simulator): above this the share goes to the app instead.
+/// The Rust side holds a file whole in memory (about 4.5x its size, measured on the simulator): above this the file is skipped (counted in `skipped`); the Rust side refuses it too.
 private let maxBytes = 10 * 1024 * 1024
 private let maxItems = 10
 

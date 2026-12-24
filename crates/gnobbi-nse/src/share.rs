@@ -22,6 +22,8 @@ use std::{
 const HOLDER: &str = "gnobbi-share";
 /// The system lets a share extension live a long time, but the user is waiting: give up after this.
 const BUDGET: Duration = Duration::from_secs(60);
+/// Same cap as the iOS extension (the file is held whole in memory); checked here too so the FFI cannot be handed a bigger one.
+const MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Sends `file` (read whole: the extension caps size before calling) to `room_id`. Returns the event id.
 pub fn send_image(
@@ -35,6 +37,9 @@ pub fn send_image(
 ) -> Result<String, Fail> {
     let rid = <&RoomId>::try_from(room_id).map_err(|_| Fail::BadInput)?;
     let mime: mime::Mime = mime.parse().map_err(|_| Fail::BadInput)?;
+    if std::fs::metadata(file).map_err(|_| Fail::BadInput)?.len() > MAX_BYTES {
+        return Err(Fail::BadInput);
+    }
     let data = std::fs::read(file).map_err(|_| Fail::BadInput)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -78,14 +83,14 @@ pub fn send_image(
                     })),
                     false,
                 );
-                {
-                    let _lock = client
-                        .encryption()
-                        .spin_lock_store(Some(10_000))
-                        .await
-                        .map_err(|_| Fail::Store)?;
-                    ss.sync_once().await.map_err(|_| Fail::Net)?;
-                }
+                // Held until the block ends (also on error): matrix-sdk 0.20 locks the store only inside preshare_room_key
+                // (room/mod.rs:2504), not around query_keys or encrypt_room_event_raw (room/futures.rs:418). Reentrant: the SDK's own take nests.
+                let _lock = client
+                    .encryption()
+                    .spin_lock_store(Some(10_000))
+                    .await
+                    .map_err(|_| Fail::Store)?;
+                ss.sync_once().await.map_err(|_| Fail::Net)?;
                 phase("synced");
                 let room = client.get_room(rid).ok_or(Fail::Net)?;
                 let caption = caption
@@ -161,4 +166,18 @@ pub fn hold_lock(dir: &Path, pass: &str, holder: &str, secs: u64) -> Result<(), 
             tokio::time::sleep(Duration::from_secs(secs)).await;
             Ok(())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_file_over_cap_before_any_network() {
+        let f = std::env::temp_dir().join(format!("gnobbi-share-cap-{}", std::process::id()));
+        std::fs::File::create(&f).unwrap().set_len(MAX_BYTES + 1).unwrap();
+        let r = send_image(Path::new("/nonexistent"), "", "!r:example.org", &f, "a.bin", "application/octet-stream", None);
+        std::fs::remove_file(&f).ok();
+        assert!(matches!(r, Err(Fail::BadInput)));
+    }
 }
