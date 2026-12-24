@@ -83,9 +83,15 @@ public class MainActivity extends NativeActivity {
         super.onPause();
     }
 
+    /** NativeActivity.onCreate forces an unspecified state over the manifest, and Android then opens the keyboard for ImeView's focus. */
+    static void keyboardClosedOnEntry(android.view.Window w) {
+        w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        keyboardClosedOnEntry(getWindow());
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
             Native.onPermission();
         } else if (state == null) { // cold start only; after two refusals Android stops showing the dialog by itself
