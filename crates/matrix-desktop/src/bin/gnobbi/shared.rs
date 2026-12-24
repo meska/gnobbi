@@ -128,21 +128,16 @@ fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
 
 pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, saved: &std::collections::HashSet<EventId>, cols: usize, t: &DesignTokens) -> Out {
     let mut out = Out::default();
-    ui.add_space(8.);
+    // One row: the «‹» (no title: the tabs name the page), then the three tabs sharing what is left.
     ui.horizontal(|ui| {
-        ui.add_space(8.);
+        ui.add_space(4.);
         if crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
             out.back = true;
         }
-        ui.add(egui::Label::new(RichText::new(i18n::t("Media, files and links")).heading()).truncate());
-    });
-    ui.add_space(8.);
-    ui.horizontal(|ui| {
-        ui.add_space(12.);
-        let w = (ui.available_width() - 12. - 2. * ui.spacing().item_spacing.x) / 3.;
+        let w = ((ui.available_width() - 12. - 2. * ui.spacing().item_spacing.x) / 3.).max(0.);
         for tab in [SharedTab::Media, SharedTab::Files, SharedTab::Links] {
             let on = st.tab == tab;
-            if ui.add(egui::Button::new(tab_label(tab)).selected(on).min_size(Vec2::new(w, crate::mobile::target(crate::metrics::button())))).clicked() && !on {
+            if ui.add(egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on).min_size(Vec2::new(w, crate::mobile::target(crate::metrics::button())))).clicked() && !on {
                 out.tab = Some(tab);
             }
         }
@@ -289,6 +284,26 @@ mod tests {
             assert_eq!(out.reveal, saved.then(|| id.clone()));
             assert!(out.open.is_none());
         }
+    }
+
+    #[test]
+    fn head_is_one_row_with_back_and_three_tabs_and_no_title() {
+        let mut st = State::new(scope(), SharedTab::Media);
+        let ctx = crate::icons::test_context();
+        let mut rects = vec![];
+        let mut out = Out::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(420., 460.))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            out = show(ui, &mut st, &Default::default(), None, &Default::default(), 5, &matrix_desktop::LIGHT);
+            rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
+        });
+        output.textures_delta.clear();
+        let row: Vec<_> = rects.iter().take(4).collect();
+        assert_eq!(row.len(), 4, "back + 3 tabs");
+        assert!(row.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5), "left to right, no overlap");
+        assert!(row.iter().all(|r| (r.center().y - row[0].center().y).abs() < 1.), "one row");
+        assert!(row[0].top() < 12., "no empty band above");
+        assert!(!out.back);
     }
 
     /// Draws the panel for a few frames over `st` (a phone-sized or desktop-sized screen), scrolling to the end first when `scroll`: whether it asked for more.
