@@ -74,11 +74,24 @@ fn as_map(pairs: &[(String, String)]) -> std::collections::HashMap<&str, &str> {
         .collect()
 }
 
-/// Saves `value` under the gnobbi name for a key; refuses to touch an existing entry.
-fn store_new(key: &Key, value: &[u8]) -> Result<(), VaultError> {
+/// Connects and asks to unlock the default collection: it stays locked until a client asks,
+/// even when unprotected. A protected one makes the provider show its own prompt; this
+/// blocks until that is answered. A refusal is left to the callers' own locked checks.
+fn open_service() -> Result<secret_service::blocking::SecretService<'static>, VaultError> {
     let service =
         secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
             .map_err(|_| VaultError::Unavailable)?;
+    if let Ok(collection) = service.get_default_collection()
+        && collection.is_locked().unwrap_or(false)
+    {
+        let _ = collection.unlock();
+    }
+    Ok(service)
+}
+
+/// Saves `value` under the gnobbi name for a key; refuses to touch an existing entry.
+fn store_new(key: &Key, value: &[u8]) -> Result<(), VaultError> {
+    let service = open_service()?;
     let collection = service
         .get_default_collection()
         .map_err(|_| VaultError::Unavailable)?;
@@ -131,9 +144,7 @@ pub fn delete_store_secret(path: &std::path::Path) -> Result<(), VaultError> {
 }
 
 fn delete_key(key: &Key) -> Result<(), VaultError> {
-    let service =
-        secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
-            .map_err(|_| VaultError::Unavailable)?;
+    let service = open_service()?;
     let pairs = attributes("gnobbi", key)?;
     let items = service
         .search_items(as_map(&pairs))
@@ -166,9 +177,7 @@ fn read_entry(application: &str, key: &Key) -> Result<Secret, VaultError> {
 }
 
 fn read_raw(application: &str, key: &Key) -> Result<zeroize::Zeroizing<Vec<u8>>, VaultError> {
-    let service =
-        secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
-            .map_err(|_| VaultError::Unavailable)?;
+    let service = open_service()?;
     let pairs = attributes(application, key)?;
     let items = service
         .search_items(as_map(&pairs))

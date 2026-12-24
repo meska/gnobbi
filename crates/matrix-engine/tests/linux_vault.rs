@@ -7,8 +7,42 @@ use matrix_engine::{
 use std::path::PathBuf;
 
 #[test]
-#[ignore = "requires disposable Secret Service on an isolated bus"]
-fn locked_vault_never_prompts_or_replaces_a_key() {
+#[ignore = "requires an isolated bus with an unprotected (no password) default keyring"]
+fn locked_unprotected_vault_is_unlocked_without_replacing_a_key() {
+    assert_eq!(
+        std::env::var("DIME_VAULT_FIXTURE").as_deref(),
+        Ok("isolated")
+    );
+    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("locked");
+    std::fs::create_dir(&root).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let store = AccountStore::create(&root, AccountId::new(1)).unwrap();
+    ProtectionVault::new(&store).create().unwrap();
+    let empty = AccountStore::create(&root, AccountId::new(2)).unwrap();
+    let service =
+        secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+            .unwrap();
+    let collection = service.get_default_collection().unwrap();
+    let lock = || {
+        collection.lock().unwrap();
+        assert!(collection.is_locked().unwrap());
+    };
+    lock();
+    assert!(ProtectionVault::new(&store).read().is_ok());
+    assert!(!collection.is_locked().unwrap());
+    lock();
+    assert!(matches!(
+        ProtectionVault::new(&store).create(),
+        Err(VaultError::AlreadyExists)
+    ));
+    lock();
+    assert!(ProtectionVault::new(&empty).create().is_ok());
+}
+
+#[test]
+#[ignore = "requires a password-protected keyring and no prompter"]
+fn locked_protected_vault_without_a_prompter_fails_closed() {
     assert_eq!(
         std::env::var("DIME_VAULT_FIXTURE").as_deref(),
         Ok("isolated")

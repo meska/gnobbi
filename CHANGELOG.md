@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - Toccando un messaggio fissato (o una risposta, un risultato di ricerca) molto vecchio in una stanza grande ora si arriva al messaggio, con l'attesa visibile.
+- Linux: il portachiavi di sistema bloccato viene sbloccato all'avvio (se è protetto da password compare la sua richiesta), invece di mostrare «Account non disponibile».
 
 ## 0.3.0 - 2026-12-24
 

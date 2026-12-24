@@ -6,7 +6,7 @@ use crate::{AccountCatalog, AppDirs, Platform, app_dirs};
 use matrix_domain::AccountId;
 use matrix_engine::auth::{AccountSession, AuthError};
 use matrix_engine::recovery::RecoveryError;
-use matrix_engine::signin::{Secret, SignInError, SignInProfile, forget_secrets, platform_source};
+use matrix_engine::signin::{VAULT_READ_TIMEOUT, Secret, SignInError, SignInProfile, forget_secrets, platform_source};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,6 @@ use zeroize::Zeroizing;
 
 const MAX_SECRET: usize = 4096;
 const MAX_CA: u64 = 1 << 20;
-const VAULT_WAIT: Duration = Duration::from_secs(10);
 const WHOAMI_WAIT: Duration = Duration::from_secs(3);
 const SECRET_IN_ARGV: &str = "secrets are not accepted as arguments; use --password-stdin";
 
@@ -346,7 +345,7 @@ async fn restore(root: PathBuf, ca: Option<Vec<u8>>) -> Result<Option<AccountSes
         return Ok(None);
     }
     let source: std::sync::Arc<_> = platform_source().ok_or(SignInError::Vault(matrix_engine::signin::VaultError::Unavailable))?.into();
-    profile.unlock_vault_timed(source, ca, VAULT_WAIT).await.map(Some)
+    profile.unlock_vault_timed(source, ca, VAULT_READ_TIMEOUT).await.map(Some)
 }
 
 struct Checked {

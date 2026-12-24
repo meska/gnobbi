@@ -620,11 +620,14 @@ fn route(
     )
 }
 /// Upper bound for one OS-vault read; a locked or absent keyring must not stall start-up.
-#[cfg(not(target_os = "ios"))]
-const VAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(not(any(target_os = "ios", target_os = "linux")))]
+pub const VAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+// The Secret Service may be waiting for the user to type the keyring password in its prompt.
+#[cfg(target_os = "linux")]
+pub const VAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 // Migrating ambiguous legacy items may require several expensive authenticated decryptions.
 #[cfg(target_os = "ios")]
-const VAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub const VAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 impl PendingSignIn {
     /// Ask for credentials while keeping the old sealed profile intact until login succeeds.
     pub fn with_password_login(mut self) -> Self {
