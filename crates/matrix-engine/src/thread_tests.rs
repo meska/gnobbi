@@ -271,6 +271,48 @@ fn disposable_thread_reply_echo_shows_while_the_server_is_slow_then_once() {
     worker.shutdown().unwrap();
 }
 
+/// The popup's Inspect is answered while a read marker is still waiting for the (frozen) server. Run:
+/// `python3 the auth_smoke script --filter disposable_inspect_answers [--server tuwunel]`
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_inspect_answers_while_a_read_marker_waits_for_the_server() {
+    use crate::{ViewRequests, operations::{OperationCommand, OperationResult}};
+    let config = fixture();
+    let (mut worker, _rooms, room) = ready_worker(&config);
+    let target = runtime().block_on(async {
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/zi-target"), serde_json::json!({"msgtype":"m.text","body":"target"})).await["event_id"].as_str().unwrap().to_owned()
+    });
+    let scope = RoomScope { account_id: AccountId::new(22), room_id: RoomId::new(room.clone()) };
+    let target = matrix_domain::EventId::new(target);
+    let (mut ops, mut results) = worker.take_operation_route().unwrap();
+    runtime().block_on(async {
+        let mut views = ViewRequests::new();
+        let mut inspect = async |ops: &mut crate::Sender<OperationCommand>, secs: u64| {
+            let tag = views.start(scope.clone()).unwrap();
+            assert!(ops.send(OperationCommand::Inspect { tag, target: target.clone() }).await.is_ok());
+            let end = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+            loop {
+                match tokio::time::timeout_at(end, results.recv()).await {
+                    Ok(Some(OperationResult::Inspected { details, .. })) => break Some(details.is_ok()),
+                    Ok(Some(_)) => {}
+                    _ => break None,
+                }
+            }
+        };
+        let mut warm = false;
+        for _ in 0..15 {
+            if inspect(&mut ops, 8).await == Some(true) { warm = true; break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        assert!(warm, "the target is in the room view");
+        let _paused = PausedServer::new(&config);
+        assert!(ops.send(OperationCommand::MarkRoom { scope: scope.clone(), read: false, public: true, main_only: false }).await.is_ok());
+        assert_eq!(inspect(&mut ops, 3).await, Some(true), "the read marker must not hold the popup's Inspect");
+    });
+    worker.shutdown().unwrap();
+}
+
 /// A thread page through the worker; a `ThreadSent` met on the way is kept in `sent`. None when no page came in `secs`.
 async fn read_thread(
     views: &mut crate::ViewRequests,

@@ -493,6 +493,7 @@ impl RoomListWorker {
                         let mut joining = std::collections::HashSet::<String>::new();
                         let mut sticker_edits = crate::stickers::EditQueue::default();
                         let mut typing_notices = crate::stickers::EditQueue::default();
+                        let mut read_marks = crate::stickers::EditQueue::default();
                         // Live location: the shares of the open room, and the user's own running shares by room.
                         let mut live_seen: Option<(RoomScope, crate::live_location::Shares)> = None;
                         let mut live_own = std::collections::HashMap::<String, crate::live_location::LiveShare>::new();
@@ -868,17 +869,14 @@ impl RoomListWorker {
                                     public,
                                     main_only,
                                 } => {
-                                    let result = crate::operations::mark_room(
-                                        &operation_client,
-                                        &operation_timelines,
-                                        account,
-                                        &scope,
-                                        read,
-                                        public,
-                                        main_only,
-                                    )
-                                    .await;
-                                    OperationResult::RoomMarked { scope, result }
+                                    // Aside and in order: on a big room or a slow server the marker takes many seconds, and awaited
+                                    // here it left every command behind it (the popup's Inspect) unread.
+                                    let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
+                                    joins.spawn(read_marks.push(async move {
+                                        let result = crate::operations::mark_room(&client, &timelines, account, &scope, read, public, main_only).await;
+                                        OperationResult::RoomMarked { scope, result }
+                                    }));
+                                    continue;
                                 }
                                 OperationCommand::ReadMarkers { scope } => {
                                     let markers = crate::read_progress::markers(&operation_client, &operation_timelines, account, &scope).await;
@@ -902,8 +900,13 @@ impl RoomListWorker {
                                     OperationResult::PresencePublished
                                 }
                                 OperationCommand::MarkReadTo { scope, target, public } => {
-                                    let result = crate::read_progress::advance(&operation_client, &operation_timelines, account, &scope, &target, public).await;
-                                    OperationResult::ReadAdvanced { scope, result }
+                                    // Same receipts as `MarkRoom`, same queue.
+                                    let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
+                                    joins.spawn(read_marks.push(async move {
+                                        let result = crate::read_progress::advance(&client, &timelines, account, &scope, &target, public).await;
+                                        OperationResult::ReadAdvanced { scope, result }
+                                    }));
+                                    continue;
                                 }
                                 OperationCommand::StartDm { user_id } => {
                                     let result = crate::operations::start_dm(

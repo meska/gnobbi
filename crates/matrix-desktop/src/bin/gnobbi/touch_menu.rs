@@ -740,6 +740,9 @@ fn more_button(ui: &mut egui::Ui, rect: Rect, id: egui::Id, open: bool, label: &
 pub const MORE_ID: &str = "message-menu-react-more";
 /// Space between the emoji of the right-click menu.
 pub const QUICK_GAP: f32 = 2.;
+/// Longest wait for the engine's answer before the veil gives up with an error: the engine's own timeout does not run while its command loop or thread is busy.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Where the right-click block opened (its top left): computed once, when the engine has answered.
 pub fn origin_id() -> egui::Id {
     egui::Id::new("message-menu-origin")
@@ -849,7 +852,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         ctx.set_transform_layer(lift_layer(), egui::emath::TSTransform::IDENTITY);
         ctx.data_mut(|d| d.insert_temp(lift_clip_id(), None::<Rect>));
     };
-    if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && s.ops.inspection_error().is_some() {
+    let unanswered = lift.shown.is_none() && now.duration_since(lift.opened) >= ANSWER_WAIT && entries(s).is_none();
+    if s.menu.is_some() && s.ops.selection() == Some(&lift.id) && (unanswered || s.ops.inspection_error().is_some()) {
         matrix_desktop::menu_trace!("popup closed: inspection error after {:.3}s", now.duration_since(lift.opened).as_secs_f64());
         s.close_menu(); // the engine offers nothing for this event: let the bubble down
         s.room_error = Some(i18n::t("Operation failed, try again").into()); // said, not silent
@@ -1780,6 +1784,21 @@ mod tests {
         let tag = s.ops.selection_tag().unwrap().clone();
         assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Err(OperationError::Transport) }));
         s.lift = Some(Lift::new(id, Rect::from_min_size(egui::pos2(50., 300.), vec2(200., 40.)), Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 700.)), false));
+        let ctx = crate::icons::test_context();
+        let t = matrix_desktop::DARK;
+        let mut out = ctx.run_ui(Default::default(), |ui| show(ui.ctx(), &mut s, &t));
+        out.textures_delta.clear();
+        assert!(s.menu.is_none());
+        assert!(s.room_error.is_some(), "the closing is said, not silent");
+    }
+
+    #[test]
+    fn an_unanswered_inspect_never_leaves_a_mute_veil() {
+        let (mut s, id, dir) = session_with_menu("inspect-silent");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut lift = Lift::new(id, Rect::from_min_size(egui::pos2(50., 300.), vec2(200., 40.)), Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 700.)), false);
+        lift.opened = Instant::now() - ANSWER_WAIT;
+        s.lift = Some(lift);
         let ctx = crate::icons::test_context();
         let t = matrix_desktop::DARK;
         let mut out = ctx.run_ui(Default::default(), |ui| show(ui.ctx(), &mut s, &t));
