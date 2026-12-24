@@ -2,6 +2,14 @@
 
 ## Non ancora rilasciato
 
+## 0.3.0 - 2026-12-24
+
+- Condivisione verso Gnobbi dalle altre app su Android e iOS, con scelta di account e chat.
+- Messaggi: inoltro, sticker animati, pacchetti sticker e GIF, posizione su mappa.
+- Video: riproduzione nella chat su Linux e schermo intero con il lettore di sistema su iOS.
+- Download automatico dei media regolabile per tipo e rete.
+- Elenco degli spazi unico per tutti gli account.
+- Nuovi pacchetti: Linux e Windows ARM64, APK Android, dmg macOS universale.
 - Linux: l'AppImage non si chiude più all'avvio sui sistemi senza la libreria `libxkbcommon-x11`.
 - Aggiunta la gestione degli account da CLI: login, logout, stato, aggiornamento e rotazione della chiave di recupero, con output JSON e codici di uscita per gli script. Vedi la [guida](ACCOUNT_CLI.md).
 - Aggiunta la trascrizione dei messaggi vocali, eseguita sul dispositivo: l'audio non viene inviato a nessun servizio esterno. Il modello di riconoscimento si scarica solo dopo il tuo consenso.

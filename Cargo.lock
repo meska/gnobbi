@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-nse"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "matrix-sdk",
  "matrix-sdk-store-encryption",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-share"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gnobbi-nse",
  "matrix-domain",
@@ -2826,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-video-gst"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -4057,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "matrix-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -4120,14 +4120,14 @@ dependencies = [
 
 [[package]]
 name = "matrix-domain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "matrix-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dispatch2",
  "eyeball-im",

@@ -18,7 +18,7 @@ android {
         targetSdk = 36
         // tools/android-build.sh passes the real values: code = git rev-list --count (same build number as iOS), name = workspace version.
         versionCode = (findProperty("gnobbiVersionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("gnobbiVersionName") as String?) ?: "0.2"
+        versionName = (findProperty("gnobbiVersionName") as String?) ?: "0.3"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     // Same application id (and signing key) for both: `play` goes to the Play Store and has no updater; `direct` is the GitHub APK,
