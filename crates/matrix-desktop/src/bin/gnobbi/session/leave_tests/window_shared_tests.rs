@@ -5,10 +5,10 @@ use super::*;
 use matrix_engine::media::MediaCommand;
 use matrix_engine::operations::{SharedItem, SharedKind, SharedState};
 
-type Shown = Vec<(String, egui::Pos2)>;
+pub(super) type Shown = Vec<(String, egui::Pos2)>;
 
 /// The window's Info panel open, the main window's too (on its own room), the queue empty. Returns the last frame.
-fn window_info() -> (Session, egui::Context, Shown) {
+pub(super) fn window_info() -> (Session, egui::Context, Shown) {
     let (mut s, ctx) = (session(), crate::icons::test_context());
     s.sidebar.select_outside_view(&other());
     s.drive_history();
@@ -50,7 +50,7 @@ fn download(s: &mut Session) -> Option<(RoomScope, bool)> {
     match rx.try_recv() { Ok(MediaCommand::Download { tag, original, .. }) => Some((tag.scope().clone(), original)), _ => None }
 }
 
-fn main_window_is_as_before(s: &Session) {
+pub(super) fn main_window_is_as_before(s: &Session) {
     assert_eq!((s.sidebar.selected().map(|r| r.scope.clone()), s.draft_scope.clone(), s.info_open, s.search_open), (Some(other()), Some(other()), true, false), "the main window changed");
 }
 

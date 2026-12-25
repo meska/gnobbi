@@ -123,7 +123,7 @@ pub fn viewport_id(root: &std::path::Path, scope: &RoomScope) -> egui::ViewportI
 
 /// Draws the open windows of one account. Returns a link the user clicked (the app confirms it).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::path::Path, variant: wallpaper::Variant, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
+pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::path::Path, prefs: &matrix_desktop::Preferences, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
     if let Some(scope) = s.windows.take_raise() {
         ctx.send_viewport_cmd_to(viewport_id(root, &scope), egui::ViewportCommand::Focus);
     }
@@ -143,6 +143,16 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         };
         let name = crate::list::clean_single_line(&room.name);
         let (unread, members, tombstoned) = (room.unread, room.info.joined_members, room.info.tombstoned);
+        // «Status messages» and «Hide deleted messages», as the main window applies them to its own timeline.
+        if let Some(messages) = &mut w.messages {
+            let hide = s.status_choices.get(scope.room_id.as_str()).hides(prefs.show_status);
+            // Not `||`: both projections must run.
+            if messages.set_hide_redacted(prefs.hide_redacted) | messages.set_hide_status(hide) {
+                let restore = w.heights.restore.take();
+                w.heights = Default::default();
+                w.heights.restore = restore;
+            }
+        }
         let readers = w.messages.as_ref().map(|m| m.readers_by_row(&room.info.public_read_receipts)).unwrap_or_default();
         let builder = egui::ViewportBuilder::default();
         #[cfg(target_os = "macos")]
@@ -195,7 +205,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 // Three columns: the panel is as narrow as a phone.
                 link = link.take().or(s.shared_view(ui, 300., crate::shared::columns(true), t));
             } else if w.info_open {
-                let mut media = false;
+                let (mut media, mut edit, mut report, mut upgrade_clicked, mut ask_version) = (false, false, false, false, false);
                 crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) else { return };
                     let members = s.members.as_ref().filter(|m| m.scope == *scope);
@@ -209,8 +219,22 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, None, &s.avatars, t);
                     link = link.take().or(out.open_link);
                     media = out.shared;
-                    if status != was { s.status_choices.set(&room_id, status); }
+                    edit = out.edit;
+                    report = out.report;
+                    upgrade_clicked = out.upgrade;
+                    ask_version = room.info.upgradable_from.is_some();
+                    if status != was {
+                        s.status_choices.set(&room_id, status);
+                        ui.ctx().request_repaint(); // the timeline is filtered at the start of the next frame
+                    }
                 }));
+                if edit {
+                    s.open_edit_of(scope);
+                    if let Some(e) = &mut s.edit { e.in_window = true; }
+                }
+                if report { s.report = Some(crate::report::Dialog { in_window: true, ..crate::report::Dialog::new(scope.clone(), None, String::new()) }); }
+                if upgrade_clicked { s.upgrade = Some(crate::upgrade::Dialog { scope: scope.clone(), busy: false, error: None, in_window: true }); }
+                if ask_version { s.ask_recommended_version(); }
                 if media { s.open_shared_in(scope.clone(), matrix_engine::operations::SharedTab::Media, true); }
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
@@ -223,7 +247,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 }));
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| crate::dir::scope(ui, |ui| {
-                wallpaper::paint(ui, ui.max_rect(), t, variant);
+                wallpaper::paint(ui, ui.max_rect(), t, prefs.wallpaper);
                 let Some(messages) = &w.messages else { return };
                 w.heights.fetch = w.fetch();
                 w.heights.request = w.history.requests();
@@ -243,11 +267,18 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 w.activity(scope);
             }
             if s.viewer_in_window() && s.window_view() == Some(scope) { s.show_viewer(ui.ctx()); }
+            crate::roomedit::window(ui.ctx(), s, Some(scope));
+            crate::report::window(ui.ctx(), s, Some(scope), t);
+            crate::upgrade::window(ui.ctx(), s, Some(scope), t);
         });
     }
     for scope in closed {
         if s.recording(&crate::session::Target::Window(scope.clone())).is_some() { s.stop_recording(false); }
         if s.window_view() == Some(&scope) { s.close_shared(scope.clone()); }
+        // Its dialogs would be left open with nobody drawing them.
+        if s.edit.as_ref().is_some_and(|d| d.in_window && d.scope == scope) { s.edit = None; }
+        if s.report.as_ref().is_some_and(|d| d.in_window && d.scope == scope) { s.report = None; }
+        if s.upgrade.as_ref().is_some_and(|d| d.in_window && d.scope == scope) { s.upgrade = None; }
         if let Some(w) = windows.close(&scope) {
             s.return_draft(scope, w.draft);
         }

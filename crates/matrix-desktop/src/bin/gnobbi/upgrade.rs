@@ -8,10 +8,13 @@ pub struct Dialog {
     pub scope: RoomScope,
     pub busy: bool,
     pub error: Option<&'static str>,
+    /// Opened from a separate window of `scope`: drawn there, and the main window does not follow to the new room.
+    pub in_window: bool,
 }
 
-pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTokens) {
-    let Some(d) = &mut s.upgrade else { return };
+/// `here`: the separate window being drawn, `None` for the main one.
+pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, here: Option<&RoomScope>, t: &DesignTokens) {
+    let Some(d) = s.upgrade.as_mut().filter(|d| d.in_window.then_some(&d.scope) == here) else { return };
     let (mut go, mut cancel) = (false, false);
     let modal = egui::Modal::new(egui::Id::new("upgrade-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| crate::dir::scope(ui, |ui| {
         ui.set_width(crate::dir::fit(ui, 340.) - 20.);

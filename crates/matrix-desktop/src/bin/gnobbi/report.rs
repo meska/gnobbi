@@ -12,6 +12,8 @@ pub struct Dialog {
     pub ignore: bool,
     pub busy: bool,
     pub error: Option<&'static str>,
+    /// Opened from a separate window of `scope`: drawn there, not in the main window.
+    pub in_window: bool,
 }
 
 impl Dialog {
@@ -21,12 +23,13 @@ impl Dialog {
     }
 
     pub fn new(scope: RoomScope, event: Option<String>, sender: String) -> Self {
-        Self { scope, event, sender, reason: String::new(), ignore: false, busy: false, error: None }
+        Self { scope, event, sender, reason: String::new(), ignore: false, busy: false, error: None, in_window: false }
     }
 }
 
-pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignTokens) {
-    let Some(d) = &mut s.report else { return };
+/// `here`: the separate window being drawn, `None` for the main one.
+pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, here: Option<&RoomScope>, t: &DesignTokens) {
+    let Some(d) = s.report.as_mut().filter(|d| d.in_window.then_some(&d.scope) == here) else { return };
     let (send, cancel) = body(ctx, d, t);
     if cancel {
         s.report = None;

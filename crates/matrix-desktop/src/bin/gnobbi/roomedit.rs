@@ -8,6 +8,14 @@ fn pickable(a: &matrix_engine::operations::AccessInfo) -> bool {
     a.can_change && a.offered.contains(&a.current)
 }
 
+/// The form where it was asked: `here` is the separate window being drawn, `None` the main one.
+pub fn window(ctx: &egui::Context, s: &mut Session, here: Option<&matrix_domain::RoomScope>) {
+    let Some(e) = s.edit.as_ref().filter(|e| e.in_window.then_some(&e.scope) == here) else { return };
+    let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == e.scope) else { return };
+    let (rights, title) = (room.info.edit_rights, i18n::t(if room.info.is_space { "Edit space" } else { "Edit room" }));
+    show(ctx, s, rights, title);
+}
+
 pub fn show(ctx: &egui::Context, s: &mut Session, rights: matrix_engine::EditRights, title: &str) {
     let (mut save, mut close, mut list) = (false, false, None);
     let Some(e): Option<&mut RoomEdit> = s.edit.as_mut() else { return };

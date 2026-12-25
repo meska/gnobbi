@@ -1053,7 +1053,7 @@ impl eframe::App for App {
             if let Some(path) = dropped.first() {
                 // With the account window open a dropped picture is the profile photo (kept for «Salva»), otherwise an attachment.
                 match &mut session.verification {
-                    _ if session.edit.is_some() => {
+                    _ if session.main_edit() => {
                         if let Some(e) = &mut session.edit {
                             e.avatar = Some(path.clone());
                         }
@@ -1095,7 +1095,7 @@ impl eframe::App for App {
                     }
                 }
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                    && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && session.edit.is_none()
+                    && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
                     if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false); }
@@ -1112,7 +1112,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -2238,7 +2238,7 @@ impl App {
                 s.ask_recommended_version();
             }
             if out.upgrade && let Some(s) = &mut self.session {
-                s.upgrade = Some(upgrade::Dialog { scope: room_scope.clone(), busy: false, error: None });
+                s.upgrade = Some(upgrade::Dialog { scope: room_scope.clone(), busy: false, error: None, in_window: false });
             }
             if out.shared && let Some(s) = &mut self.session {
                 s.open_shared(matrix_engine::operations::SharedTab::Media);
@@ -2410,11 +2410,10 @@ impl App {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     fn chat_windows(&mut self, ctx: &egui::Context, t: &DesignTokens) {
         if mobile::touch() { return; }
-        let wallpaper = self.prefs.wallpaper;
         let mut link = None;
-        if let Some(s) = &mut self.session { link = chat_window::show(ctx, s, &self.root, wallpaper, t); }
+        if let Some(s) = &mut self.session { link = chat_window::show(ctx, s, &self.root, &self.prefs, t); }
         for p in &mut self.parked {
-            link = chat_window::show(ctx, &mut p.session, &p.root, wallpaper, t).or(link);
+            link = chat_window::show(ctx, &mut p.session, &p.root, &self.prefs, t).or(link);
         }
         if link.is_some() { self.pending_web = link; }
     }
@@ -2738,8 +2737,8 @@ impl App {
             list::sticker_sheet(ui.ctx(), s);
             space::delete_window(ui.ctx(), s, t);
             members::windows(ui.ctx(), s, t);
-            report::window(ui.ctx(), s, t);
-            upgrade::window(ui.ctx(), s, t);
+            report::window(ui.ctx(), s, None, t);
+            upgrade::window(ui.ctx(), s, None, t);
         }
         for p in &mut self.parked {
             list::leave_modal(ui.ctx(), &mut p.session);
@@ -2843,11 +2842,8 @@ impl App {
         {
             self.pending_web = Some(url);
         }
-        if let Some(s) = &mut self.session
-            && s.edit.is_some()
-            && let Some((rights, is_space)) = s.edit.as_ref().and_then(|e| s.sidebar.rooms().iter().find(|r| r.scope == e.scope)).map(|r| (r.info.edit_rights, r.info.is_space))
-        {
-            roomedit::show(ui.ctx(), s, rights, if is_space { i18n::t("Edit space") } else { i18n::t("Edit room") });
+        if let Some(s) = &mut self.session {
+            roomedit::window(ui.ctx(), s, None);
         }
         if let Some(dirs) = &self.dirs {
             let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();

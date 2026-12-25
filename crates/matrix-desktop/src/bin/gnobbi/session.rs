@@ -164,6 +164,8 @@ impl ThreadState {
 
 /// «Modifica stanza» form: what is typed, the picture dropped on it and whether the last try failed.
 pub struct RoomEdit {
+    /// Opened from a separate window of `scope`: drawn there, not in the main window.
+    pub in_window: bool,
     pub name: String,
     pub topic: String,
     pub avatar: Option<std::path::PathBuf>,
@@ -2870,8 +2872,8 @@ impl Session {
             OperationResult::RoomUpgraded { result } => {
                 match result {
                     Ok(scope) => {
-                        self.upgrade = None;
-                        self.pending_select = Some(scope.clone());
+                        // Asked from a separate window: the main one stays on its room.
+                        if !self.upgrade.take().is_some_and(|d| d.in_window) { self.pending_select = Some(scope.clone()); }
                         self.notice = Some(i18n::t("Room upgraded").to_owned());
                     }
                     Err(e) => {
@@ -3481,11 +3483,16 @@ impl Session {
         if let Some(scope) = self.sidebar.selected().map(|r| r.scope.clone()) { self.open_edit_of(&scope); }
     }
 
+    /// «Modifica» is open in the main window (not in a room's separate one).
+    pub fn main_edit(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| !e.in_window)
+    }
+
     /// «Modifica» of a room or of a space.
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
         let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
-        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0, listing: false });
+        self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0, listing: false, in_window: false });
         self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
         self.op_queue.push(OperationCommand::Visibility { scope: scope.clone(), set: None });
     }
@@ -5925,7 +5932,7 @@ mod leave_tests {
         s.open_window(bots());
         let mut frame = |s: &mut Session| {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), crate::wallpaper::Variant::None, &matrix_desktop::DARK); });
+            let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
             out.textures_delta.clear();
         };
         frame(&mut s);
@@ -5951,7 +5958,7 @@ mod leave_tests {
             }
         }
         input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.)));
-        let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), crate::wallpaper::Variant::None, &matrix_desktop::DARK); });
+        let mut out = ctx.run_ui(input, |ui| { crate::chat_window::show(ui.ctx(), s, std::path::Path::new("root"), &matrix_desktop::Preferences::default(), &matrix_desktop::DARK); });
         out.textures_delta.clear();
         let mut found = Vec::new();
         out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
@@ -6196,6 +6203,7 @@ mod leave_tests {
     fn other() -> RoomScope { scope("!other:t.invalid") }
 
     mod window_shared_tests;
+    mod window_dialog_tests;
 
     fn image_row(id: &str) -> matrix_desktop::DemoEvent {
         crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))
@@ -7055,7 +7063,7 @@ mod leave_tests {
 
     #[test]
     fn the_edit_form_closes_only_when_every_write_worked() {
-        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: None, pending, listing: false };
+        let edit = |pending| RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: true, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: None, pending, listing: false, in_window: false };
         let access = |ok: bool| OperationResult::Access { scope: bots(), result: if ok { Ok(matrix_engine::operations::AccessInfo { current: "knock".into(), offered: vec![], can_change: true }) } else { Err(OperationError::Forbidden) } };
         // Name saved, rule refused: the form stays open with «Failed», in either order.
         let mut s = session();
@@ -7089,7 +7097,7 @@ mod leave_tests {
         use matrix_engine::operations::{AccessInfo, VisibilityInfo};
         let (mut s, ctx) = (session(), crate::icons::test_context());
         ctx.enable_accesskit();
-        let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0, listing: false };
+        let mut e = RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: current.into(), visibility: None, pending: 0, listing: false, in_window: false };
         e.access = Some(AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: access_can_change });
         e.visibility = if current == "test-missing-endpoint" { Some(Err(matrix_engine::operations::OperationError::NotFound)) } else { listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change })) };
         s.edit = Some(e);
@@ -7111,7 +7119,7 @@ mod leave_tests {
     #[test]
     fn directory_write_error_is_not_lost_when_save_is_pressed() {
         let mut s = session();
-        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false });
+        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false, in_window: false });
         s.set_visibility(true);
         s.save_edit();
         s.handle_result(OperationResult::Visibility { scope: bots(), result: Err(OperationError::Forbidden) });
@@ -7122,7 +7130,7 @@ mod leave_tests {
     #[test]
     fn one_directory_write_at_a_time_and_cancel_drops_the_answer() {
         let mut s = session();
-        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false });
+        s.edit = Some(RoomEdit { name: "n".into(), topic: String::new(), avatar: None, failed: false, busy: false, scope: bots(), original: ("n".into(), String::new()), access: None, join: String::new(), visibility: Some(Ok(matrix_engine::operations::VisibilityInfo { listed: false, can_change: true })), pending: 0, listing: false, in_window: false });
         let before = s.op_queue.len();
         s.set_visibility(true);
         s.set_visibility(false);
