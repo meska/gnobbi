@@ -226,6 +226,10 @@ pub struct Panel {
     was_open: bool,
     pub local: Local,
     section: Option<Section>,
+    /// Pass of the last drawn frame: a gap means the drawer was closed and is opening again.
+    drawn: u64,
+    /// The first sticker went into a pack that did not exist yet: show it once it arrives.
+    new_pack: bool,
     query: String,
     /// Changes asked by the user, taken by the session.
     pub edits: Vec<PackEdit>,
@@ -656,7 +660,7 @@ fn first_section(local: &Local, packs: &[StickerPack], gif: bool) -> Section {
     }
 }
 
-/// The tab to show once a sticker is saved: its pack; with no pack yet (new account) `None`, so the opening rule applies.
+/// The tab to show once a sticker is saved: its pack; with no pack yet `None`, until the new pack arrives (`Panel::new_pack`).
 fn section_after_save(target: Option<&str>) -> Option<Section> {
     target.map(|id| Section::Pack(id.to_owned()))
 }
@@ -666,6 +670,15 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32, head: crate::emoji_picker::Head) {
     panel.open = true;
     let gif = ui.data(|d| d.get_temp::<bool>(egui::Id::new(GIF_ID))).unwrap_or(false);
+    let pass = ui.ctx().cumulative_pass_nr();
+    if pass > panel.drawn + 1 {
+        // Reopened: an empty Recent or Favourites chosen by hand does not stay while the opening rule finds content.
+        let (recent, favourites) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &panel.local.favourites) };
+        if match panel.section { Some(Section::Recent) => recent.is_empty(), Some(Section::Favourites) => favourites.is_empty(), _ => false } {
+            panel.section = None;
+        }
+    }
+    panel.drawn = pass;
     take_paste(ui, panel);
     ui.set_width(w);
     let slot = crate::metrics::button();
@@ -697,6 +710,10 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         }
     };
     let own: Vec<(String, String)> = packs.iter().filter(|p| p.own).map(|p| (p.id.clone(), p.name.clone())).collect();
+    if panel.new_pack && !gif && let Some((id, _)) = own.first() {
+        panel.section = Some(Section::Pack(id.clone()));
+        panel.new_pack = false;
+    }
     let query = panel.query.trim().to_lowercase();
     let known = |s: &Section| match s {
         Section::Pack(id) => packs.iter().any(|p| p.id == *id),
@@ -779,6 +796,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     }
     if picked.is_some() {
         panel.section = picked;
+        panel.new_pack = false;
         panel.query.clear();
     }
     match act {
@@ -929,6 +947,7 @@ fn editor(ctx: &egui::Context, panel: &mut Panel, t: &DesignTokens) {
     }));
     if save && let Some(Editor { ready, animated, code, .. }) = panel.editor.take() {
         panel.section = if is_anim { None } else { section_after_save(target.as_deref()) };
+        panel.new_pack = !is_anim && target.is_none();
         let default_name = i18n::t("Stickers").to_owned();
         if let Some(a) = animated {
             panel.edit(PackEdit::AddAnimated { pack: target, default_name, shortcode: code, bytes: a.bytes, mimetype: a.mimetype.to_owned(), width: a.width, height: a.height });
@@ -1862,8 +1881,7 @@ mod tests {
         assert_eq!((range.sorted_cursors()[0].index.0, range.sorted_cursors()[1].index.0), (0, "sticker2".len()));
     }
 
-    #[test]
-    fn saving_uses_the_name_as_it_is_and_the_offered_one_when_untouched() {
+    fn press_save(ctx: &egui::Context, panel: &mut Panel) {
         fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
             match shape {
                 egui::Shape::Text(s) if s.galley.text() == label => Some(s.visual_bounding_rect().center()),
@@ -1871,6 +1889,54 @@ mod tests {
                 _ => None,
             }
         }
+        let out = draw_editor(ctx, panel, Vec::new());
+        let pos = out.shapes.iter().find_map(|c| find(&c.shape, i18n::t("Save"))).expect("Save button drawn");
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)], Vec::new()] {
+            draw_editor(ctx, panel, events);
+        }
+    }
+
+    /// Cells drawn with the drawer open (two frames, the second one counted).
+    fn shown(panel: &mut Panel, ctx: &egui::Context) -> usize {
+        frame(ctx, 390., panel, Vec::new());
+        frame(ctx, 390., panel, Vec::new()).1.len()
+    }
+
+    fn closed(ctx: &egui::Context) {
+        for _ in 0..3 { ctx.run_ui(Default::default(), |_| {}).textures_delta.clear(); }
+    }
+
+    #[test]
+    fn reopening_drops_an_empty_recent_chosen_by_hand_but_keeps_a_full_one() {
+        let ctx = crate::icons::test_context();
+        let mut panel = Panel { packs: Some(Ok(vec![pack("a")])), section: Some(Section::Recent), ..Default::default() };
+        assert_eq!(shown(&mut panel, &ctx), 0, "chosen by hand while open: stays, empty");
+        closed(&ctx);
+        assert_eq!(shown(&mut panel, &ctx), 7, "reopened: the first pack");
+        panel.local.recent.push(sticker(1));
+        panel.section = Some(Section::Recent);
+        closed(&ctx);
+        assert_eq!(shown(&mut panel, &ctx), 1, "a full Recent is kept");
+    }
+
+    #[test]
+    fn the_first_own_sticker_shows_its_new_pack_even_with_recent_full() {
+        let ctx = crate::icons::test_context();
+        let mut panel = Panel { packs: Some(Ok(Vec::new())), ..Default::default() };
+        panel.local.recent.push(sticker(1));
+        assert_eq!(shown(&mut panel, &ctx), 1);
+        panel.add_rgba(8, 8, vec![255; 8 * 8 * 4]);
+        draw_editor(&ctx, &mut panel, Vec::new());
+        press_save(&ctx, &mut panel);
+        // The drawer may be closed while the pack is uploaded.
+        closed(&ctx);
+        panel.packs = Some(Ok(vec![pack("new")]));
+        assert_eq!(shown(&mut panel, &ctx), 7);
+    }
+
+    #[test]
+    fn saving_uses_the_name_as_it_is_and_the_offered_one_when_untouched() {
         let ctx = crate::icons::test_context();
         for typed in [None, Some("gatto")] {
             let mut panel = Panel::default();
@@ -1881,12 +1947,7 @@ mod tests {
                 let e = panel.editor.as_mut().unwrap();
                 (e.code, e.edited) = (name.into(), true);
             }
-            let out = draw_editor(&ctx, &mut panel, Vec::new());
-            let pos = out.shapes.iter().find_map(|c| find(&c.shape, i18n::t("Save"))).expect("Save button drawn");
-            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)], Vec::new()] {
-                draw_editor(&ctx, &mut panel, events);
-            }
+            press_save(&ctx, &mut panel);
             let [PackEdit::Add { pack, shortcode, .. }] = panel.edits.as_slice() else { panic!("expected one Add, got {} edits", panel.edits.len()) };
             assert_eq!((pack.as_deref(), shortcode.as_str()), (Some("a"), typed.unwrap_or("sticker2")));
             assert!(panel.editor.is_none() && panel.busy);
