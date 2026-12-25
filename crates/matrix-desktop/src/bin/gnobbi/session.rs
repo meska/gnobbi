@@ -1528,7 +1528,7 @@ impl Session {
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
             // The viewer's own picture first: its thumbnail is what shows if the original does not open.
-            if let Some(v) = self.viewer.as_ref().filter(|v| v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
+            if let Some(v) = self.viewer.as_ref().filter(|v| !v.in_window && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             for (id, kind) in files {
                 if kind == matrix_desktop::auto_download::Kind::Photo && (!self.pictures.contains_key(&id) || (self.media.loading() && self.media.event() == Some(&id))) { continue; }
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
@@ -1581,6 +1581,7 @@ impl Session {
                 let on_screen: Vec<_> = grid.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
                 videos.extend(grid.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
+                if let Some(v) = self.viewer.as_ref().filter(|v| v.in_window && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             }
             if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
                 wanted.insert(0, id);
@@ -3919,7 +3920,7 @@ impl Session {
         #[cfg(target_os = "ios")]
         self.drive_native(ctx);
         let seen = std::mem::take(&mut self.video_seen);
-        self.video.frame(ctx, if crate::suspend::is_suspended() || self.viewer.is_some() { &[] } else { &seen });
+        self.video.frame(ctx, if crate::suspend::is_suspended() || (self.viewer.is_some() && !self.viewer_in_window()) { &[] } else { &seen });
         // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
         if cfg!(target_os = "linux") && let Some(viewer) = &self.viewer
             && let Some((key, view)) = self.video.fullscreen() && key == viewer.id.as_str() {

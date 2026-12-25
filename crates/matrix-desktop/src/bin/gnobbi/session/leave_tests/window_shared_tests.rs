@@ -135,6 +135,32 @@ fn a_thumbnail_clicked_in_a_window_opens_the_viewer_there_with_the_window_room()
     main_window_is_as_before(&s);
 }
 
+#[test]
+fn the_window_viewer_thumbnail_is_asked_with_the_window_room_never_the_main_one() {
+    for room_change in [false, true] {
+        let (mut s, ctx, _) = window_media();
+        s.media_route = None;
+        feed_picture(&mut s);
+        window_frame(&ctx, &mut s, vec![]);
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        click_at(&ctx, &mut s, text_at(&shown, i18n::t("Media")) + egui::vec2(-20., 60.));
+        assert!(s.viewer_in_window(), "setup: the viewer is the window's");
+        assert_eq!(download(&mut s), Some((bots(), true)), "setup: the original leaves first");
+        if room_change {
+            row(&mut s, "!third:t.invalid");
+            s.sidebar.select_outside_view(&scope("!third:t.invalid"));
+            s.drive_history();
+            s.queue_lookups();
+        }
+        // A cell never painted in the grid: only the viewer wants its thumbnail.
+        s.shared.as_mut().unwrap().visible.clear();
+        while download(&mut s).is_some() {}
+        s.drive_media(&ctx);
+        let reads: Vec<_> = std::iter::from_fn(|| download(&mut s)).collect();
+        assert_eq!(reads, [(bots(), false)], "room change in the main window: {room_change}");
+    }
+}
+
 // Regression, green before the fix: the main window's view works as it did and a window closing does not take it away.
 #[test]
 fn media_of_the_main_window_works_as_before_beside_a_window() {
