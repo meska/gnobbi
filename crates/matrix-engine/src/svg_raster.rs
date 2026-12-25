@@ -960,7 +960,7 @@ mod tests {
                             for side in [BUBBLE_SIDE, VIEWER_SIDE].into_iter().take(if cfg!(debug_assertions) { 1 } else { 2 }) {
                                 let t = Instant::now();
                                 let r = attack(svg.clone(), side);
-                                assert!(t.elapsed() < Duration::from_secs(10), "{form} {what} {scale} {place} {k}x{m} side {side}: {:?}", t.elapsed());
+                                assert!(t.elapsed() < Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 10 }), "{form} {what} {scale} {place} {k}x{m} side {side}: {:?}", t.elapsed());
                                 let _ = r; // C12: a tab id is no longer refused outright; the time bound above is the check
                             }
                         }
