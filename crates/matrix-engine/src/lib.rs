@@ -12,6 +12,8 @@ pub use matrix_sdk as sdk;
 pub use matrix_sdk_ui as sdk_ui;
 #[cfg(feature = "sdk")]
 pub mod svg_raster;
+#[cfg(all(test, feature = "sdk"))]
+mod svg_hostile_tests;
 #[cfg(feature = "sdk")]
 pub mod accounts;
 #[cfg(feature = "sdk")]
