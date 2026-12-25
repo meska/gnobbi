@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - Chiusura dell'app dopo un uso lungo: la lista delle stanze non accumula più dati interni che potevano farla chiudere con un errore.
+- Sondaggi: nella pagina dei risultati lo swipe dal bordo e Esc (anche mentre carica) chiudono la pagina, senza aprire la lista delle chat.
 - Chat diretta: richiederla più volte di seguito per la stessa persona non crea più stanze doppie.
 - Posizione su mappa: con il mouse si ingrandisce anche con i pulsanti e con `+`/`-`, le frecce spostano la mappa, e la finestra di invio su desktop riparte dall'ultimo punto e zoom inviati se il sistema non fornisce una posizione.
 - Chat: il testo che stai leggendo resta fermo quando compare «Nuovi messaggi», cambia la riga della data o arrivano messaggi più vecchi con il menu di un messaggio aperto.

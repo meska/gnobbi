@@ -1980,6 +1980,12 @@ impl App {
                 mobile::cancel_back_drag(ui.ctx());
                 None
             }
+            // The opaque poll-results page is on top: the swipe closes it and goes no further.
+            Some(s) if drag.is_some() && s.poll_votes.is_some() => {
+                s.poll_votes = None;
+                mobile::cancel_back_drag(ui.ctx());
+                None
+            }
             _ => drag,
         };
         if let Some(mobile::BackDrag::Released(back)) = drag {
@@ -2815,6 +2821,12 @@ impl App {
                 s.poll_open = false;
                 if let (Some(draft), Some(scope)) = (done, s.draft_scope.clone()) { s.send_poll(scope, draft); }
             }
+        }
+        if let Some(s) = &mut self.session
+            && s.poll_votes.as_ref().is_some_and(|p| p.votes.is_none())
+            && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            s.poll_votes = None; // not answered yet: nothing to show, Esc still backs out
         }
         if let Some(s) = &mut self.session
             && let Some(screen) = &mut s.poll_votes
@@ -4226,6 +4238,58 @@ mod tests {
                 assert!((button.center().y - centre).abs() <= 1., "button {} vs avatar {centre} ({width}, {status:?})", button.center().y);
             }
         }
+    }
+
+    /// The edge swipe with the poll-results page open closes the page and leaves the chat where it is (no list behind it).
+    #[test]
+    fn edge_swipe_closes_the_poll_votes_page_and_goes_no_further() {
+        use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-votes-swipe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.draft_scope = Some(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:t.invalid") });
+        session.open_poll_votes(EventId::new("$poll"));
+        assert!(session.poll_votes.is_some());
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let button = |x: f32, pressed| egui::Event::PointerButton { pos: egui::pos2(x, 300.), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let moved = |x: f32| egui::Event::PointerMoved(egui::pos2(x, 300.));
+        let mut last = None;
+        for events in [vec![moved(5.), button(5., true)], vec![moved(105.)], vec![moved(205.)], vec![button(205., false)]] {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| last = app.back_swipe(ui, true));
+            out.textures_delta.clear();
+        }
+        assert_eq!(last, None, "the swipe stops at the page");
+        assert!(app.session.as_ref().unwrap().poll_votes.is_none(), "page closed");
+        assert!(!app.list_open, "the chat list did not open behind it");
+    }
+
+    /// Esc while the poll-results page still waits for the voters backs out of it.
+    #[test]
+    fn escape_backs_out_of_poll_votes_before_the_answer() {
+        use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-votes-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.draft_scope = Some(RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!a:t.invalid") });
+        session.open_poll_votes(EventId::new("$poll"));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 800.))), events: vec![esc], ..Default::default() };
+        let t = app.tokens;
+        let mut out = ctx.run_ui(input, |ui| app.overlays(ui, &t));
+        out.textures_delta.clear();
+        assert!(app.session.as_ref().unwrap().poll_votes.is_none(), "page closed");
     }
 
     /// The app at rest, as a user sees it (room list with two rooms, one open with its messages loaded, no input, nothing animated), must not keep
