@@ -92,6 +92,8 @@ name = "sdk_smoke"
 required-features = ["sdk"]
 
 [dev-dependencies]
+# The version matrix-sdk-ui uses: src/stable_waker.rs is tested on the real cell.
+async_cell = "=0.2.3"
 tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }
 futures-util = { version = "=0.3.34", default-features = false }
 # Fake homeserver and paused clock of tests/sync_flapping.rs.

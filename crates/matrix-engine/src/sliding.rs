@@ -216,7 +216,8 @@ pub async fn run(
     let (entries, controller) = list.entries_with_dynamic_adapters(usize::from(u16::MAX));
     // Joined and invited rooms (not left or banned), sorted by the SDK.
     controller.set_filter(Box::new(new_filter_non_left()));
-    tokio::pin!(entries);
+    // Also keeps the SDK from growing a waker chain that overflows the stack (see stable_waker).
+    let mut entries = crate::stable_waker::StableWaker::new(Box::pin(entries));
     let mut listed = Vector::new();
     let mut last_order = Vec::new();
     let mut state = service.state();

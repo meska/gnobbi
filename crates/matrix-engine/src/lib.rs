@@ -75,6 +75,8 @@ pub mod share;
 #[cfg(feature = "sdk")]
 pub mod sliding;
 #[cfg(feature = "sdk")]
+mod stable_waker;
+#[cfg(feature = "sdk")]
 mod read_progress;
 #[cfg(feature = "sdk")]
 mod typing;
