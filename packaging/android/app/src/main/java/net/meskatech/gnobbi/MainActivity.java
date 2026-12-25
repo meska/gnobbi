@@ -99,6 +99,7 @@ public class MainActivity extends NativeActivity {
         }
         ImeView ime = new ImeView(this, new ImeView.Sink() {
             public void text(String s) { Native.onText(s); }
+            public void paste(String s) { Native.onPaste(s); }
             public void key(int code) { Native.onKey(code); }
             public void autofill(String user, String password) { Native.onAutofill(user, password); }
             public boolean content(String mime, byte[] bytes) { return Native.onContent(mime, bytes); }
@@ -373,6 +374,24 @@ public class MainActivity extends NativeActivity {
     /** Called over JNI for the text egui copies (`ctx.copy_text`): plain clip, not flagged sensitive. */
     public boolean copyText(String text) {
         return copy(this, text, false);
+    }
+
+    /** Called over JNI by egui's paste and by ImeView: the clipboard's text, null when it holds none. */
+    public String clipboardText() {
+        return clipboardText(this);
+    }
+
+    // getText only: coerceToText would open a copied file's provider or paste its content:// address.
+    static String clipboardText(Context context) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm.getPrimaryClip();
+            CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+            return text == null || text.length() == 0 ? null : text.toString();
+        } catch (RuntimeException e) {
+            Log.w("Gnobbi", "paste failed: " + e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     // The secret clip carries a random label as marker; the wipe runs only if the primary clip still has it (the text is never kept or compared).

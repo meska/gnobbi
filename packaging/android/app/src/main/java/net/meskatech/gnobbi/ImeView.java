@@ -42,6 +42,9 @@ final class ImeView extends View {
 
         void key(int keyCode);
 
+        /** The keyboard's «Paste»: the system clipboard's text. */
+        default void paste(String s) {}
+
         /** The Autofill service filled the form: a null value was not part of the answer. */
         void autofill(String user, String password);
 
@@ -174,8 +177,23 @@ final class ImeView extends View {
 
             @Override
             public boolean sendKeyEvent(KeyEvent e) {
-                if (e.getAction() == KeyEvent.ACTION_DOWN) sink.key(e.getKeyCode());
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+                int code = e.getKeyCode();
+                if (code == KeyEvent.KEYCODE_PASTE || (code == KeyEvent.KEYCODE_V && e.isCtrlPressed())) paste();
+                else sink.key(code);
                 return true;
+            }
+
+            @Override
+            public boolean performContextMenuAction(int id) {
+                if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.performContextMenuAction(id);
+                paste();
+                return true;
+            }
+
+            private void paste() {
+                String text = MainActivity.clipboardText(getContext());
+                if (text != null) sink.paste(text);
             }
         };
         return InputConnectionCompat.createWrapper(base, out, (info, flags, opts) -> commit(info, flags));

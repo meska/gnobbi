@@ -72,6 +72,8 @@ final class Native {
 
     private static native void nativeOnKey(int keyCode);
 
+    private static native void nativeOnPaste(String text);
+
     private static native boolean nativeOnContent(String mime, byte[] bytes);
 
     private static native void nativeOnAutofill(String user, String password);
@@ -154,6 +156,16 @@ final class Native {
             nativeOnText(text);
         } catch (UnsatisfiedLinkError e) {
             Log.w("Gnobbi", "text not delivered to the engine: native side unavailable");
+        }
+    }
+
+    /** The keyboard's «Paste»: the clipboard text for the focused field. */
+    static void onPaste(String text) {
+        try {
+            System.loadLibrary("gnobbi");
+            nativeOnPaste(text);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w("Gnobbi", "paste not delivered to the engine: native side unavailable"); // never the text
         }
     }
 

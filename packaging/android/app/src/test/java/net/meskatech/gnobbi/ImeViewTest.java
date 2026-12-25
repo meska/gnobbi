@@ -24,6 +24,7 @@ public class ImeViewTest {
     private InputConnection connection() {
         ImeView v = new ImeView(ApplicationProvider.getApplicationContext(), new ImeView.Sink() {
             public void text(String s) { got.add("t:" + s); }
+            public void paste(String s) { got.add("p:" + s); }
             public void key(int code) { got.add("k:" + code); }
             public void autofill(String u, String p) { got.add("a:" + u + "/" + p); }
         });
@@ -49,6 +50,28 @@ public class ImeViewTest {
         assertEquals(0, ei.inputType & android.text.InputType.TYPE_MASK_VARIATION); // password variations hide the emoji key
         assertNotEquals(0, ei.inputType & android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         assertNotEquals(0, ei.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING); // secret fields share this view
+    }
+
+    /** The keyboard's own «Paste» button: the text of the system clipboard must reach the engine. */
+    @Test public void theKeyboardPasteActionDeliversTheSystemClipboard() {
+        android.content.Context app = ApplicationProvider.getApplicationContext();
+        ((android.content.ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE))
+                .setPrimaryClip(android.content.ClipData.newPlainText("", "da fuori"));
+        assertTrue(connection().performContextMenuAction(android.R.id.paste));
+        assertEquals(List.of("p:da fuori"), got);
+    }
+
+    @Test public void pasteKeysDeliverTheClipboardAndAnEmptyOneDeliversNothing() {
+        android.content.Context app = ApplicationProvider.getApplicationContext();
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        InputConnection c = connection();
+        c.performContextMenuAction(android.R.id.pasteAsPlainText); // nothing copied yet
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("", "x"));
+        c.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_PASTE));
+        c.sendKeyEvent(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON));
+        assertEquals(List.of("p:x", "p:x"), got);
+        cm.setPrimaryClip(android.content.ClipData.newRawUri("", android.net.Uri.parse("content://a/b")));
+        assertNull(MainActivity.clipboardText(app)); // a copied file is not pasted as its address
     }
 
     @Test public void editingKeysAndDeletesBecomeKeys() {

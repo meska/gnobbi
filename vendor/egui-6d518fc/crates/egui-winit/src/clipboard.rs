@@ -29,6 +29,10 @@ use crate::clipboard_bridge::{
     PasteTransfer,
 };
 
+/// Android has no backend here: the app, which owns the activity, registers the system clipboard's text reader.
+#[cfg(target_os = "android")]
+pub static ANDROID_TEXT: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
 /// Handles interfacing with the OS clipboard.
 ///
 /// If the "clipboard" feature is off, or we cannot connect to the OS clipboard,
@@ -317,6 +321,12 @@ impl Clipboard {
         #[cfg(target_os = "ios")]
         if let Some(text) = ios_pasteboard::get() {
             return Some(text);
+        }
+
+        // Android: the system clipboard only; the in-process copy would paste something older than what was copied elsewhere.
+        #[cfg(target_os = "android")]
+        if let Some(read) = ANDROID_TEXT.get() {
+            return read();
         }
 
         Some(self.clipboard.clone())

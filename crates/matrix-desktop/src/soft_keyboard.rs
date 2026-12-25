@@ -7,6 +7,8 @@ use std::sync::Mutex;
 pub enum Input {
     Text(String),
     Key(Key),
+    /// The system clipboard's text, from the keyboard's «Paste».
+    Paste(String),
     /// The system Autofill service filled the sign-in form: (user, password), None when that field was not part of the answer.
     Autofill(Option<String>, Option<String>),
 }
@@ -77,6 +79,12 @@ pub fn text(s: &str) {
     }
 }
 
+pub fn paste(s: &str) {
+    if !s.is_empty() {
+        push(Input::Paste(s.to_owned()));
+    }
+}
+
 pub fn autofill(user: Option<String>, password: Option<String>) {
     if user.is_some() || password.is_some() {
         push(Input::Autofill(user, password));
@@ -112,6 +120,15 @@ mod android {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnText<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, s: JString<'l>) {
         env.with_env(|env| -> jni::errors::Result<()> {
             super::text(&s.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeOnPaste<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, s: JString<'l>) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            super::paste(&s.try_to_string(env)?);
             Ok(())
         })
         .resolve::<LogErrorAndDefault>()
@@ -164,8 +181,11 @@ mod tests {
         key(67);
         key(66);
         key(999);
+        paste("");
+        paste("da\nfuori");
         let got = take();
-        assert_eq!(got.len(), 8);
+        assert_eq!(got.len(), 9);
+        assert_eq!(got[8], Input::Paste("da\nfuori".into()));
         assert_eq!(got[0], Input::Text("€".into()));
         assert_eq!(got[4], Input::Text("👍".into()));
         assert_eq!(got[5], Input::Text("👨‍👩‍👧".into()));

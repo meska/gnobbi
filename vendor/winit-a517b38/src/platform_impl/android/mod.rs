@@ -446,6 +446,21 @@ impl<T: 'static> EventLoop<T> {
                             &mut self.combining_accent,
                         );
 
+                        // Android sends no modifier events: take them from each key's meta state, or Ctrl+V types «v».
+                        let meta = key.meta_state();
+                        let mut mods = crate::keyboard::ModifiersState::empty();
+                        mods.set(crate::keyboard::ModifiersState::SHIFT, meta.shift_on());
+                        mods.set(crate::keyboard::ModifiersState::CONTROL, meta.ctrl_on());
+                        mods.set(crate::keyboard::ModifiersState::ALT, meta.alt_on());
+                        mods.set(crate::keyboard::ModifiersState::SUPER, meta.meta_on());
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::ModifiersChanged(mods.into()),
+                            },
+                            self.window_target(),
+                        );
+
                         let logical_key = keycodes::to_logical(key_char, keycode);
                         let text = if state == event::ElementState::Pressed {
                             logical_key.to_text().map(smol_str::SmolStr::new)

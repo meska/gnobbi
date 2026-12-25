@@ -18,6 +18,8 @@ mod frame_times;
 mod layout_boxes;
 mod sync_state;
 mod password;
+#[cfg(any(target_os = "android", test))]
+mod paste_menu;
 mod email;
 mod forgot;
 mod chat_window;
@@ -953,6 +955,7 @@ impl eframe::App for App {
                 match input {
                     Input::Text(t) => raw.events.push(egui::Event::Text(t)),
                     Input::Key(k) => raw.events.extend(soft_key_events(k)),
+                    Input::Paste(t) => raw.events.push(egui::Event::Paste(t)),
                     // The same hand-over as iOS Passwords AutoFill: sign_in_form applies it.
                     Input::Autofill(user, password) => ctx.data_mut(|d| { d.insert_temp(egui::Id::new("winit_autofill_credentials"), (user, password)); }),
                 }
@@ -997,6 +1000,8 @@ impl eframe::App for App {
             if let Some(gap) = LAST_FRAME.with(|l| l.replace(Some(now))).map(|t| now - t) && gap > Duration::from_millis(1000) { matrix_desktop::menu_trace!("frame gap {:.3}s since the previous frame", gap.as_secs_f64()); }
         }
         let ctx = ui.ctx().clone();
+        #[cfg(target_os = "android")]
+        paste_menu::show(ui);
         layout_boxes::set(&ctx, self.prefs.debug && self.prefs.layout_boxes);
         if self.shot.is_some() && matrix_desktop::hooks::var_os("GNOBBI_EGUI_A11Y_DUMP").is_some() { ctx.keep_accesskit_update(); }
         self.refresh(&ctx);
@@ -3284,8 +3289,8 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
                 ui.data_mut(|d| d.insert_temp(eye_id, !shown));
             }
         }
-        // Right click. On iOS the long press opens the system edit menu on the view (winit), which pastes into every field.
-        #[cfg(not(target_os = "ios"))]
+        // Right click. Phones have their own menu on every field: iOS the system one (winit), Android `paste_menu`.
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         r.context_menu(|ui| {
             if ui.button(i18n::t_ctx("menu", "Paste")).clicked() {
                 ui.memory_mut(|mem| mem.request_focus(r.id));
@@ -3787,6 +3792,10 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
         let (dirs, root, trust, link, multi) = slot.lock().unwrap().take().expect("creator runs once");
         register_emoji_font(&cc.egui_ctx);
+        #[cfg(target_os = "android")]
+        {
+            let _ = eframe::egui_winit::clipboard::ANDROID_TEXT.set(paste_menu::system_text);
+        }
         icons::register(&cc.egui_ctx);
         // Every worker that feeds the UI (engine channels, tray, notification taps) wakes it here: no tick while idle.
         let waker = cc.egui_ctx.clone();

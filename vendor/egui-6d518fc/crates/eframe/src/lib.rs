@@ -155,6 +155,10 @@ compile_error!("`accesskit` feature is only available with `android-game-activit
 // Re-export all useful libraries:
 pub use {egui, egui::emath, egui::epaint};
 
+// Android: the app registers the system clipboard reader in `egui_winit::clipboard`.
+#[cfg(target_os = "android")]
+pub use egui_winit;
+
 #[cfg(feature = "glow")]
 pub use {egui_glow, glow};
 
