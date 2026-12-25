@@ -2294,10 +2294,12 @@ impl Session {
     /// Asks the reply counts of the thread roots on screen (the engine keeps them: asking again is free).
     fn queue_thread_counts(&mut self) {
         let now = std::time::Instant::now();
-        if let Some(scope) = &self.draft_scope
-            && let Some(roots) = self.thread_ask.due(now)
-        {
-            self.op_queue.push(OperationCommand::ThreadCounts { scope: scope.clone(), roots });
+        match &self.draft_scope {
+            Some(scope) => if let Some(roots) = self.thread_ask.due(now) {
+                self.op_queue.push(OperationCommand::ThreadCounts { scope: scope.clone(), roots });
+            },
+            // No room open: a pending ask would wake the app forever.
+            None => self.thread_ask = Default::default(),
         }
         for (scope, w) in self.windows.iter_mut() {
             if let Some(roots) = w.threads.due(now) {
@@ -5606,6 +5608,15 @@ mod leave_tests {
         s.thread_ask.again = Some(std::time::Instant::now());
         assert_eq!(asked(&mut s), [vec![root]], "after news from sync");
         assert!(asked(&mut s).is_empty());
+    }
+
+    /// News from sync arms one more ask; with the room closed it must not keep waking the app.
+    #[test]
+    fn a_closed_room_leaves_no_thread_count_wakeup() {
+        let mut s = session();
+        s.thread_ask.again = Some(std::time::Instant::now() + matrix_desktop::SETTLE);
+        s.queue_thread_counts();
+        assert!(s.thread_ask.again.is_none() && s.op_queue.is_empty());
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
