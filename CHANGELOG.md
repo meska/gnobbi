@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- iPhone: nel login (e in «aggiungi account» e «cambia password») torna la barra «Passwords» per compilare con le password salvate, e la scrittura nei campi continua a funzionare.
 - Finestra separata di una chat: «Media, file e link» ora si apre dentro la finestra, con il visualizzatore delle immagini.
 - Android: ora si incolla il testo copiato in altre app, in tutti i campi (tocco lungo → «Incolla», tasto Incolla della tastiera, Ctrl+V).
 - Menu del messaggio: «Copia» su un'immagine la mette negli appunti (con didascalia: «Copia» resta il testo, «Copia immagine» l'immagine). Su Android la voce non c'è.

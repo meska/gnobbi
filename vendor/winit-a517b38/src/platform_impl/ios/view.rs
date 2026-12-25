@@ -34,7 +34,7 @@ fn nslog(message: &str) {
 use super::ime::{downcast_position, downcast_range, WinitTextPosition, WinitTextRange};
 use super::ime_document::ImeDocument;
 use super::ime_floating_cursor::{FloatingCursor, Step};
-use super::ime_traits::{is_autofill_value, split_autofill, traits, Credential, Traits};
+use super::ime_traits::{forwards_to_view, split_autofill, traits, Credential, Traits};
 use super::image_insertion::{ImageInsertions, MAX_BYTES, valid_dimensions};
 use super::window::WinitUIWindow;
 use crate::dpi::PhysicalPosition;
@@ -133,15 +133,35 @@ declare_class!(
             false
         }
 
-        // What the person types goes to egui through the main view, exactly as for any other field. Typed characters never
-        // reach the hidden field's own text, so nothing stale piles up in it; a whole value in one go is Passwords AutoFill.
-        #[method(insertText:)]
-        fn insert_text(&self, text: &NSString) {
-            if is_autofill_value(*self.ivars(), &text.to_string()) {
-                let _: () = unsafe { msg_send![super(self), insertText: text] };
+        // The field is its own delegate: the keyboard never calls a `UITextField` subclass's `-insertText:`, it asks this first.
+        // Typed text goes to egui through the main view and is refused here, so nothing stale piles up in the hidden field;
+        // a whole value in one go is Passwords AutoFill and is accepted.
+        #[method(textField:shouldChangeCharactersInRange:replacementString:)]
+        fn should_change(&self, _field: &AnyObject, _range: NSRange, text: &NSString) -> bool {
+            let typed = forwards_to_view(*self.ivars(), &text.to_string());
+            if typed {
+                if let Some(view) = self.view() {
+                    view.handle_insert_text(text);
+                }
+            }
+            !typed
+        }
+
+        // Return/«Next» only reaches the delegate.
+        #[method(textFieldShouldReturn:)]
+        fn should_return(&self, _field: &AnyObject) -> bool {
+            if let Some(view) = self.view() {
+                view.handle_insert_text(&NSString::from_str("\n"));
+            }
+            false
+        }
+
+        // Whatever way AutoFill writes its value, the field's text changes. A composition (marked text) is not a value yet.
+        #[method(textFieldDidChangeSelection:)]
+        fn did_change_selection(&self, _field: &AnyObject) {
+            let composing: Option<Retained<UITextRange>> = unsafe { msg_send_id![self, markedTextRange] };
+            if composing.is_none() && unsafe { self.text() }.is_some_and(|t| t.to_string().chars().count() > 1) {
                 self.collect_soon();
-            } else if let Some(view) = self.view() {
-                view.handle_insert_text(text);
             }
         }
 
@@ -154,13 +174,13 @@ declare_class!(
             }
         }
 
-        // Test hook, debug builds only: GNOBBI_AF_INJECT=<text> is inserted into the password field once, as one value, 25 s after it
+        // Test hook, debug builds only: GNOBBI_AF_INJECT=<text> is written into the password field once, as one value, 25 s after it
         // exists (simulates AutoFill delivering username + password together, which the simulator never does).
         #[method(gnobbiInject)]
         fn gnobbi_inject(&self) {
             if cfg!(debug_assertions) && *self.ivars() {
                 if let Ok(value) = std::env::var("GNOBBI_AF_INJECT") {
-                    let _: () = unsafe { msg_send![self, insertText: &*NSString::from_str(&value)] };
+                    let _: () = unsafe { msg_send![self, setText: Some(&*NSString::from_str(&value))] };
                 }
             }
         }
@@ -1259,6 +1279,8 @@ impl WinitView {
                     }];
                     field.setAlpha(0.02);
                     set_real_traits(&field, secure);
+                    // Weak in UIKit: no retain cycle.
+                    let _: () = msg_send![&*field, setDelegate: &*field];
                     if cfg!(debug_assertions) && secure && std::env::var_os("GNOBBI_AF_INJECT").is_some() {
                         let _: () = msg_send![&*field, performSelector: sel!(gnobbiInject), withObject: None::<&AnyObject>, afterDelay: 25.0f64];
                     }

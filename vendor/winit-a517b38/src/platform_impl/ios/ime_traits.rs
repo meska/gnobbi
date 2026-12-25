@@ -28,10 +28,6 @@ pub(super) struct Traits {
     pub email_keyboard: bool,
 }
 
-/// Off: typed text of the sign-in fields did not reach the app through the hidden native fields on a real iPhone with iOS 27.2.1, while
-/// the fields on the main view (Server) took it. shortcut: no Passwords AutoFill bar on the sign-in form until the native pair is proven on iOS 27.
-pub(super) const NATIVE_CREDENTIAL_FIELDS: bool = false;
-
 pub(super) fn traits(purpose: ImePurpose) -> Traits {
     let t = |secret, raw, url, credential| Traits { images: purpose == ImePurpose::Message, search: purpose == ImePurpose::Search, secret, raw, url, credential, email_keyboard: purpose == ImePurpose::Username };
     match purpose {
@@ -40,8 +36,8 @@ pub(super) fn traits(purpose: ImePurpose) -> Traits {
         ImePurpose::Url => t(false, true, true, None),
         // Other secrets (passphrase, recovery key): kept internal, no AutoFill.
         ImePurpose::Password => t(true, true, false, None),
-        ImePurpose::Username => t(false, true, false, NATIVE_CREDENTIAL_FIELDS.then_some(Credential::Username)),
-        ImePurpose::LoginPassword => t(true, true, false, NATIVE_CREDENTIAL_FIELDS.then_some(Credential::Password)),
+        ImePurpose::Username => t(false, true, false, Some(Credential::Username)),
+        ImePurpose::LoginPassword => t(true, true, false, Some(Credential::Password)),
         _ => t(false, false, false, None),
     }
 }
@@ -59,9 +55,15 @@ pub(super) fn split_autofill(user: Option<String>, pass: Option<String>, last_us
     (user, pass)
 }
 
-/// Whether a multi-character `insertText:` on a sign-in proxy is a whole AutoFill value (replaces the form field) or keyboard text.
+/// Whether a multi-character change of a sign-in proxy is a whole AutoFill value (replaces the form field) or keyboard text.
 /// The email keyboard inserts its `.com`/`.it`... shortcuts in one go: on the username proxy a dotted text without `@`/`:` (never a
 /// Matrix ID) is typed text and appends. shortcut: a saved username that starts with `.` and has no `@`/`:` counts as typed.
 pub(super) fn is_autofill_value(password_field: bool, text: &str) -> bool {
     text.chars().count() > 1 && (password_field || !(text.starts_with('.') && !text.contains(['@', ':'])))
+}
+
+/// Whether what a sign-in proxy is about to receive is typing, to send to the main view. A whole AutoFill value stays in the
+/// native field until it is collected; an empty replacement is a deletion, handled by `deleteBackward`.
+pub(super) fn forwards_to_view(password_field: bool, text: &str) -> bool {
+    !text.is_empty() && !is_autofill_value(password_field, text)
 }

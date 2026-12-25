@@ -19,16 +19,26 @@ mod window {
 #[path = "../src/platform_impl/ios/ime_traits.rs"]
 mod ime_traits;
 
-use ime_traits::{is_autofill_value, split_autofill, traits};
+use ime_traits::{forwards_to_view, is_autofill_value, split_autofill, traits, Credential};
 use window::ImePurpose::*;
 
 #[test]
-fn every_field_types_through_the_main_view() {
-    // The hidden native sign-in fields take no typed text on iOS 27 (the Server field, on the main view, does), so no purpose uses them.
-    for p in [Normal, Message, Password, Terminal, Url, Search, Username, LoginPassword] {
+fn only_the_sign_in_fields_use_the_native_pair() {
+    assert_eq!(traits(Username).credential, Some(Credential::Username));
+    assert_eq!(traits(LoginPassword).credential, Some(Credential::Password));
+    for p in [Normal, Message, Password, Terminal, Url, Search] {
         assert_eq!(traits(p).credential, None, "{p:?}");
     }
-    assert!(!ime_traits::NATIVE_CREDENTIAL_FIELDS);
+}
+
+#[test]
+fn typed_text_is_forwarded_and_autofill_stays_in_the_native_field() {
+    for password in [false, true] {
+        assert!(forwards_to_view(password, "a"));
+        assert!(!forwards_to_view(password, "hunter2"), "whole value: AutoFill");
+        assert!(!forwards_to_view(password, ""), "deletion: left to UIKit");
+    }
+    assert!(forwards_to_view(false, ".com"), "email keyboard shortcut is typed text");
 }
 
 #[test]
@@ -113,9 +123,23 @@ fn email_keyboard_shortcut_appends_and_autofill_still_replaces() {
 #[test]
 fn proxy_keyboard_is_wired_to_the_tested_traits() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
-    // Override and real trait both read `field_traits(..).email_keyboard`, and the proxy gate is `is_autofill_value`.
+    // Override and real trait both read `field_traits(..).email_keyboard`.
     assert!(src.matches("field_traits(*self.ivars()).email_keyboard").count() == 1);
     assert!(src.contains("field_traits(secure).email_keyboard"));
     assert!(src.contains("sel!(setKeyboardType:)"));
-    assert!(src.contains("is_autofill_value(*self.ivars(), &text.to_string())"));
+}
+
+// UIKit never calls a `UITextField` subclass's `-insertText:` for keyboard input: typing must be read from the delegate.
+#[test]
+fn typing_is_read_from_the_field_delegate() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/platform_impl/ios/view.rs")).unwrap();
+    for needle in [
+        "#[method(textField:shouldChangeCharactersInRange:replacementString:)]",
+        "#[method(textFieldShouldReturn:)]",
+        "#[method(textFieldDidChangeSelection:)]",
+        "setDelegate: &*field",
+        "forwards_to_view(*self.ivars(), &text.to_string())",
+    ] {
+        assert!(src.contains(needle), "{needle}");
+    }
 }
