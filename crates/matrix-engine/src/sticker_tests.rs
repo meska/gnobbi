@@ -417,6 +417,39 @@ fn disposable_a_shared_pack_is_joinable_by_link_but_not_listed_and_unsharing_clo
 
 #[test]
 #[ignore = "requires disposable Synapse"]
+fn disposable_a_failed_unshare_write_leaves_the_pack_shared_and_retryable() {
+    use crate::stickers::{PackEdit, edit};
+    runtime().block_on(async {
+        let config = fixture();
+        let alice = login(&config, "alice", 332).await.client.unwrap();
+        edit(&alice, PackEdit::Create { name: "Interrotto".into() }).await.expect("pack created");
+        let listed = room_request(&config, "alice", reqwest::Method::GET, "user/@alice:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({})).await;
+        let room = listed["rooms"].as_array().unwrap().last().unwrap().as_str().unwrap().to_owned();
+        crate::room_sync::RoomSync::sliding_catch_up(&alice).await.unwrap();
+        edit(&alice, PackEdit::Share { pack: format!("{room}/"), on: true }).await.expect("shared");
+        // One of the two writes of "Smetti" is refused: bob may change the join rules but not the history visibility.
+        // (The creator cannot be demoted, so a second editor plays the part.)
+        room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        let path = format!("rooms/{room}/state/m.room.power_levels/");
+        let mut levels = room_request(&config, "alice", reqwest::Method::GET, &path, serde_json::json!({})).await;
+        levels["events"]["m.room.join_rules"] = 50.into();
+        levels["events"]["m.room.history_visibility"] = 100.into();
+        levels["events"]["m.image_pack"] = 50.into();
+        levels["events"]["im.ponies.room_emotes"] = 50.into();
+        levels["users"]["@bob:matrix-desktop.test"] = 50.into();
+        room_request(&config, "alice", reqwest::Method::PUT, &path, levels).await;
+        room_request(&config, "bob", reqwest::Method::PUT, "user/@bob:matrix-desktop.test/account_data/chat.gnobbi.pack_rooms", serde_json::json!({"rooms": [room]})).await;
+        let bob = login(&config, "bob", 333).await.client.unwrap();
+        crate::room_sync::RoomSync::sliding_catch_up(&bob).await.unwrap();
+        let refused = edit(&bob, PackEdit::Share { pack: format!("{room}/"), on: false }).await.expect_err("refused write");
+        let rule = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/state/m.room.join_rules/"), serde_json::json!({})).await;
+        assert_eq!(rule["join_rule"], "public", "still reads as shared, so \"Smetti\" stays on offer ({refused:?})");
+        eprintln!("STICKER PACK UNSHARE FAILURE ok");
+    });
+}
+
+#[test]
+#[ignore = "requires disposable Synapse"]
 fn disposable_room_packs_are_offered_until_one_is_enabled_in_plain_and_encrypted_rooms() {
     use crate::stickers::{PackEdit, edit, packs, room_packs};
     runtime().block_on(async {

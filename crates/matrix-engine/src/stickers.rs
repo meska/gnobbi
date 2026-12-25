@@ -604,10 +604,12 @@ mod sdk {
             return Err(OperationError::Unsupported);
         }
         let room = client.get_room(&room).ok_or(OperationError::Unavailable)?;
-        // Readable by id without joining (the sheet of a pack link) only while shared; closing first so no new access slips in.
+        // Readable by id without joining (the sheet of a pack link) only while shared.
         let (rule, history) = if on { ("public", "world_readable") } else { ("invite", "shared") };
-        timed(async { room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": rule})).await }).await?;
-        timed(async { room.send_state_event_raw("m.room.history_visibility", "", json!({"history_visibility": history})).await }).await.map(drop)
+        let join = || timed(async { room.send_state_event_raw("m.room.join_rules", "", json!({"join_rule": rule})).await });
+        let visibility = || timed(async { room.send_state_event_raw("m.room.history_visibility", "", json!({"history_visibility": history})).await });
+        // Closing writes history first: if a write fails the join rule is still public, so the pack reads as shared and can be retried.
+        if on { join().await?; visibility().await.map(drop) } else { visibility().await?; join().await.map(drop) }
     }
 
     /// The room a link or an address names, with the servers to join through.
