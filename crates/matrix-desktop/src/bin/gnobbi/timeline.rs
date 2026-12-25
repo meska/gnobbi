@@ -379,7 +379,7 @@ mod tests {
         let (pictures, avatars, tokens) = (super::Pictures::default(), Default::default(), matrix_desktop::Theme::Dark.tokens());
         let mut save = false;
         let (_, tip) = crate::media_cards::probe::press(egui::vec2(360., 300.), Some(label), |ui| {
-            save |= super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens).1;
+            save |= super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, &[], &[], &tokens).1;
         });
         (acts, save, tip)
     }
@@ -396,7 +396,7 @@ mod tests {
             let tokens = matrix_desktop::Theme::Dark.tokens();
             let mut rect = egui::Rect::NOTHING;
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| {
-                super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &tokens);
+                super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &tokens);
                 rect = ui.min_rect();
             });
             out.textures_delta.clear();
@@ -430,7 +430,7 @@ mod tests {
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let mut rect = egui::Rect::NOTHING;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() }, |ui| {
-            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut acts, Some("Anna"), (false, false), false, None, album, &[], &tokens);
+            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut acts, Some("Anna"), (false, false), false, album, &[], &tokens);
             rect = ui.min_rect();
         });
         out.textures_delta.clear();
@@ -535,7 +535,7 @@ mod tests {
         let mut acts = super::Acts::default();
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() }, |ui| {
-            super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &tokens);
+            super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &tokens);
         });
         out.textures_delta.clear();
         out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect::<Vec<_>>().join("|")
@@ -548,7 +548,7 @@ mod tests {
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() }, |ui| {
             if let Some(on) = on { crate::layout_boxes::set(&ui.ctx().clone(), on); }
-            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &tokens);
+            super::row(ui, e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, &[], &[], &tokens);
             used = ui.min_rect();
             widgets = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
@@ -661,7 +661,7 @@ mod tests {
                 (e.attachment_name, e.outgoing) = (Some(name.into()), outgoing);
                 acts.saved.insert(matrix_domain::EventId::new("$f"));
                 let (pictures, avatars) = (super::Pictures::default(), Default::default());
-                ui.with_layout(crate::dir::col(), |ui| { *save |= super::row(ui, &e, &pictures, &avatars, acts, None, (false, false), false, None, &[], &[], &tokens).1; });
+                ui.with_layout(crate::dir::col(), |ui| { *save |= super::row(ui, &e, &pictures, &avatars, acts, None, (false, false), false, &[], &[], &tokens).1; });
             };
             let what = format!("row, {width} pt, outgoing={outgoing}");
             let nodes = crate::media_cards::probe::bounds(egui::vec2(width, 300.), |ui| draw(&mut super::Acts::default(), &mut false, ui));
@@ -682,7 +682,7 @@ mod tests {
             let mut acts = super::Acts::default();
             acts.auto = Some(super::AutoView::default());
             let draw = |acts: &mut super::Acts, ui: &mut egui::Ui| {
-                super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+                super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, &[], &[], &matrix_desktop::DARK);
             };
             let nodes = crate::media_cards::probe::bounds(egui::vec2(width, 600.), |ui| draw(&mut acts, ui));
             assert!(nodes.iter().any(|(button, name, r)| *button && name == i18n::t("Download") && r.width() >= 40. && r.height() >= 40.), "{width}: {nodes:?}");
@@ -702,7 +702,7 @@ mod tests {
                 let (mut tile, mut icon, mut text) = (egui::Rect::NOTHING, None, String::new());
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
                 let mut out = ctx.run_ui(input, |ui| {
-                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, &[], &[], &matrix_desktop::DARK);
                 });
                 for s in &out.shapes {
                     match &s.shape {
@@ -717,7 +717,7 @@ mod tests {
                 assert!((c - tile.center()).length() < 1., "{kind:?} at {width}: icon {c:?} not centred in {tile:?}");
                 assert!(!text.contains("Image") && !text.contains("Video"), "{kind:?} at {width}: text {text:?}");
                 let (buttons, _) = crate::media_cards::probe::press(egui::vec2(width, 600.), None, |ui| {
-                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::DARK);
+                    super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, &[], &[], &matrix_desktop::DARK);
                 });
                 let name = i18n::t(if kind == Video { "Video" } else { "Image" });
                 assert!(buttons.iter().any(|b| *b == name), "{kind:?} at {width}: no accessible «{name}» in {buttons:?}");
@@ -739,7 +739,7 @@ mod tests {
                     let ctx = crate::icons::test_context();
                     let mut e = super::test_media("$p", kind, if kind == Video { "Video" } else { "Image" }, None);
                     e.media.as_mut().unwrap().dims = dims;
-                    let draw = |ui: &mut egui::Ui| { super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::DARK); };
+                    let draw = |ui: &mut egui::Ui| { super::row(ui, &e, &super::Pictures::default(), &Default::default(), &mut super::Acts::default(), None, (false, false), false, &[], &[], &matrix_desktop::DARK); };
                     let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
                     let mut out = ctx.run_ui(input, |ui| draw(ui));
                     out.textures_delta.clear();
@@ -770,7 +770,7 @@ mod tests {
         let e = super::test_media("$p", Image, "Image", Some(1 << 20));
         let (pictures, avatars, tokens) = (super::Pictures::default(), Default::default(), matrix_desktop::Theme::Dark.tokens());
         let mut acts = super::Acts::default();
-        let (buttons, _) = crate::media_cards::probe::press(egui::vec2(360., 300.), None, |ui| { super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, None, &[], &[], &tokens); });
+        let (buttons, _) = crate::media_cards::probe::press(egui::vec2(360., 300.), None, |ui| { super::row(ui, &e, &pictures, &avatars, &mut acts, None, (false, false), false, &[], &[], &tokens); });
         for own in [i18n::t("Open"), i18n::t("Save"), i18n::t("Show in folder"), i18n::t("Cancel"), i18n::t("Download")] {
             assert!(!buttons.iter().any(|b| b == own), "a picture has no «{own}» icon: {buttons:?}");
         }
@@ -789,7 +789,7 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360., 300.))), events: if press { vec![] } else { events }, ..Default::default() };
                 let mut acts = super::Acts::default();
                 acts.press = press.then_some(at);
-                let mut out = ctx.run_ui(input, |ui| { opened = opened.or(super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::DARK).0); });
+                let mut out = ctx.run_ui(input, |ui| { opened = opened.or(super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::DARK).0); });
                 out.textures_delta.clear();
             }
             assert!(opened.is_some(), "long press: {press}");
@@ -855,7 +855,7 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
             let mut acts = super::Acts::default();
             let mut out = ctx.run_ui(input, |ui| {
-                saved |= super::row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], if dark { &matrix_desktop::DARK } else { &matrix_desktop::LIGHT }).1;
+                saved |= super::row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], if dark { &matrix_desktop::DARK } else { &matrix_desktop::LIGHT }).1;
             });
             viewer |= acts.picture.is_some();
             for s in &out.shapes {
@@ -890,7 +890,7 @@ mod tests {
             };
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
             let mut acts = super::Acts::default();
-            let mut out = ctx.run_ui(input, |ui| { super::row(ui, e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT); });
+            let mut out = ctx.run_ui(input, |ui| { super::row(ui, e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT); });
             (sheet, viewer) = (sheet | acts.sticker.is_some(), viewer | acts.picture.is_some());
             for s in &out.shapes {
                 if let Shape::Rect(r) = &s.shape && r.rect.width() >= 30. && r.rect.height() >= 30. && r.corner_radius == egui::CornerRadius::same(8) { media = r.rect; }
@@ -992,7 +992,7 @@ mod tests {
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), ..Default::default() };
                 let mut out = ctx.run_ui(input, |ui| {
-                    super::row(ui, &e, &pictures, &Default::default(), &mut super::Acts::default(), None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT);
+                    super::row(ui, &e, &pictures, &Default::default(), &mut super::Acts::default(), None, (false, false), false, &[], &[], &matrix_desktop::LIGHT);
                     bubble = ui.min_rect(); // the row's rect: it ends where the bubble does, give or take the foot's spacing
                 });
                 (pill, named) = (None, false);
@@ -1205,6 +1205,8 @@ pub struct Heights {
     pub retry: bool,
     /// A jump landed on this row: it is held at the middle of the view while the rows around it are measured (they were guessed), until the heights stop changing or the reader scrolls (an older page arriving does not release it). (id, frames laid out, still frames)
     pin: Option<(matrix_domain::EventId, u8, u8)>,
+    /// The last frame's anchor row and the height of its date and «New messages» lines.
+    lead: Option<(matrix_domain::EventId, f32)>,
 }
 
 impl Heights {
@@ -1286,12 +1288,7 @@ fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatar
     }
 }
 
-fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, day: Option<&str>, album: &[DemoEvent], readers: &[crate::touch_menu::Reader], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
-    if let Some(day) = day {
-        ui.add_space(8.);
-        ui.vertical_centered(|ui| ui.label(RichText::new(day).size(11.).color(rgb(t.secondary))));
-        ui.add_space(8.);
-    }
+fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, album: &[DemoEvent], readers: &[crate::touch_menu::Reader], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
     if e.status {
         // Quiet centred line: small round avatar + grey text, no bubble.
         let font = egui::FontId::proportional(11.);
@@ -2030,16 +2027,12 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("phone-composer-height"))).unwrap_or(0.)
     } else { 0. };
     let tail = obscured.max(GAP);
-    let page_at_bottom = !hide && prepended > 0 && heights.at_bottom;
+    // Under a menu an older page is taken like one above a reader who scrolled up: its rows take no space this frame and their measured height is added to the offset at the end of the frame (a guessed height would stay on the bubble once they are in view).
+    let page_under_menu = !hide && prepended > 0 && acts.lift.is_some();
+    let page_at_bottom = !page_under_menu && !hide && prepended > 0 && heights.at_bottom;
     if page_at_bottom {
         // An older page arrived while at the bottom: stay at the bottom (egui would paint this frame at the old offset).
-        // Under a menu the list keeps the distance from the end it had (`at_bottom` has 200 px of slack).
-        area = area.vertical_scroll_offset(if acts.lift.is_some() {
-            // Under a menu: the offset the reader holds plus the rows added on top (the end, and the view height, may have changed this frame too).
-            heights.offset + top_of(&heights.rows, new_rows.end) - top_of(&heights.rows, new_rows.start)
-        } else {
-            top_of(&heights.rows, events.len()) + tail - ui.available_height()
-        });
+        area = area.vertical_scroll_offset(top_of(&heights.rows, events.len()) + tail - ui.available_height());
     }
     if hide && let Some((id, offset)) = heights.restore.clone() {
         // Saved position: set the offset from the heights known so far, hidden, and re-set it until the rows stop changing; no event in the room yet -> bottom.
@@ -2059,7 +2052,8 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     }
     let pinned = heights.pin.as_ref().and_then(|(id, ..)| position(id));
     // Scrolled up (not at the bottom, not opening, not jumping): rows above the reader keep the space they had and the difference is added to the offset at the end of the frame (see below).
-    let row_mode = !hide && heights.ready && !heights.at_bottom && !heights.go_bottom && jump.is_none() && pinned.is_none() && !events.is_empty();
+    let row_mode = !hide && heights.ready && (!heights.at_bottom || page_under_menu) && !heights.go_bottom && jump.is_none() && pinned.is_none() && !events.is_empty();
+    let previous_lead = heights.lead.take();
     // Animated scrolling would turn the compensation into a target and stop the fling: `scroll_with_delta` on a plain area keeps the velocity.
     area = area.animated(!row_mode);
     if let Some(at) = pinned {
@@ -2073,8 +2067,8 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     heights.len = events.len();
     let reglue = !locked && heights.menu_changed;
     if locked {
-        // A requested offset also zeroes the velocity that the drag the menu stopped has just handed over; an older page arriving at the end keeps the end offset computed above.
-        if !page_at_bottom { area = area.vertical_scroll_offset(heights.offset); }
+        // A requested offset also zeroes the velocity that the drag the menu stopped has just handed over.
+        area = area.vertical_scroll_offset(heights.offset);
     }
     let go_bottom = heights.go_bottom;
     let now = std::time::Instant::now();
@@ -2140,14 +2134,34 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             }
             above_n = above_n.min(n - 1);
         }
-        // One row, drawn into `ui` where the cursor is; returns its height.
-        let mut draw = |ui: &mut egui::Ui, i: usize, e: &DemoEvent, acts: &mut Acts| -> f32 {
+        let mut lead_delta = 0.;
+        // One row, drawn into `ui` where the cursor is; returns the painted height and that of the date and «New messages» lines over the bubble.
+        let mut draw = |ui: &mut egui::Ui, i: usize, e: &DemoEvent, acts: &mut Acts, lead_slot: Option<f32>| {
         let top = ui.cursor().top();
-        if heights.divider.as_ref().is_some_and(|d| e.id.id == matrix_domain::TimelineId::Server(d.clone())) {
-            new_messages_line(ui, t);
-        }
+        let divider = heights.divider.as_ref().is_some_and(|d| e.id.id == matrix_domain::TimelineId::Server(d.clone()));
+        let day = history.day_separator(if let Role::Leader(start) = roles[i] { start } else { i });
+        let paint_lead = |ui: &mut egui::Ui| {
+            if divider { new_messages_line(ui, t); }
+            if let Some(day) = day.as_deref() {
+                ui.add_space(8.);
+                ui.vertical_centered(|ui| ui.label(RichText::new(day).size(11.).color(rgb(t.secondary))));
+                ui.add_space(8.);
+            }
+            ui.cursor().top() - top
+        };
+        // On the anchor the lines keep the space they had this frame (like the rows above it): the difference goes to the offset.
+        let lead = if let Some(slot) = lead_slot {
+            let lead = if divider || day.is_some() {
+                let rect = ui.available_rect_before_wrap();
+                let clip = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), slot)).intersect(ui.clip_rect());
+                let mut child = ui.new_child(egui::UiBuilder::new().id_salt("anchor lead").max_rect(rect).layout(*ui.layout()));
+                child.set_clip_rect(clip);
+                paint_lead(&mut child)
+            } else { 0. };
+            ui.add_space(slot);
+            lead
+        } else { paint_lead(ui) };
         // Sender name on the first bubble of a group; deleted rows (no bubble) keep the name rule of the history.
-        let day_row = if let Role::Leader(start) = roles[i] { start } else { i };
         let album_of = |i: usize| if let Role::Leader(start) = roles[i] { &events[start..=i] } else { &[][..] };
         let label = if e.redacted { history.sender_label(i, members) } else { (members > 2 && !e.outgoing && !above(i)).then(|| e.sender.as_ref().map(|s| s.name.clone().unwrap_or_else(|| s.id.clone()))).flatten() };
         #[cfg(debug_assertions)]
@@ -2160,7 +2174,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         let lifted = acts.lift.as_ref().is_some_and(|(id, _)| *id == e.id);
         let (opened, wants_save, wants_thread) = ui.scope(|ui| {
             if lifted { ui.set_invisible(); }
-            row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, history.day_separator(day_row).as_deref(), album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t)
+            row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t)
         }).inner;
         #[cfg(debug_assertions)]
         let opened = if hooked {
@@ -2179,7 +2193,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             ui.set_min_width(line.width());
             ui.set_max_width(line.width());
             let mut inert = Acts { #[cfg(feature = "stt-whisper")] speech: acts.speech.frame(), now_playing: acts.now_playing.clone(), lift: Some(lift), wishes: acts.wishes.clone(), ..Default::default() };
-            row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, None, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
+            row(ui, e, pictures, avatars, &mut inert, label.as_deref(), (above(i), below(i)), members > 2, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t);
             });
         }
         if let (true, matrix_domain::TimelineId::Server(id)) = (wants_thread, &e.id.id) {
@@ -2196,7 +2210,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().right(), ui.cursor().top()));
                 ui.scroll_to_rect(rect.translate(Vec2::new(0., obscured.min(view.height()) / 2.)), Some(Align::Center));
             }
-            measured
+            (measured, lead)
         };
         for (i, e) in events.iter().enumerate() {
             if hidden(i) { continue; }
@@ -2210,7 +2224,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                     let clip = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), slot)).intersect(ui.clip_rect());
                     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("above", i)).max_rect(ui.available_rect_before_wrap()).layout(*ui.layout()));
                     child.set_clip_rect(clip);
-                    heights.rows[i] = draw(&mut child, i, e, acts);
+                    heights.rows[i] = draw(&mut child, i, e, acts, None).0;
                 }
                 ui.add_space(slot);
                 y += slot;
@@ -2218,14 +2232,26 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             }
             let h = heights.rows[i];
             // Out of the band (400 px around the view) a row is only space; it is measured when it comes in.
-            if jump != Some(i) && (y + h < view.min.y - 400. || y > view.max.y + 400.) {
+            let painted = if jump != Some(i) && (y + h < view.min.y - 400. || y > view.max.y + 400.) {
                 ui.add_space(h + gap);
+                h
             } else {
-                let measured = draw(ui, i, e, acts);
-                changed |= (measured - h).abs() > 0.5;
-                heights.rows[i] = measured;
+                let anchor_id = match &e.id.id {
+                    matrix_domain::TimelineId::Server(id) if row_mode && i == above_n => Some(id),
+                    _ => None,
+                };
+                let lead_slot = previous_lead.as_ref().and_then(|(id, lead)| (Some(id) == anchor_id).then_some(*lead));
+                let (painted, lead) = draw(ui, i, e, acts, lead_slot);
+                let delta = lead - lead_slot.unwrap_or(lead);
+                if let Some(id) = anchor_id {
+                    lead_delta = delta;
+                    heights.lead = Some((id.clone(), lead));
+                }
+                changed |= (painted + delta - h).abs() > 0.5;
+                heights.rows[i] = painted + delta;
                 ui.add_space(gap);
-            }
+                painted
+            };
             if !seen_first && y + h >= view.min.y {
                 first = i;
                 seen_first = true;
@@ -2238,13 +2264,13 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 let from = if let Role::Leader(start) = roles[i] { start } else { i };
                 on_screen.extend(events[from..=i].iter().filter_map(|e| if let matrix_domain::TimelineId::Server(id) = &e.id.id { Some(id.clone()) } else { None }));
             }
-            y += heights.rows[i] + gap;
+            y += painted + gap;
         }
         ui.add_space(tail);
         if row_mode {
             heights.tops.clear();
             heights.tops.extend((0..above_n).map(|i| heights.rows[i] + heights.gaps[i]));
-            let comp = compensation(&heights.slots, &heights.tops, above_n, 0.);
+            let comp = compensation(&heights.slots, &heights.tops, above_n, lead_delta);
             if comp.abs() > 0.5 {
                 // The room for the offset to grow into this frame; the fling keeps its speed (the area is not animated).
                 ui.add_space(comp.max(0.));

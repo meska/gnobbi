@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Chat: il testo che stai leggendo resta fermo quando compare «Nuovi messaggi», cambia la riga della data o arrivano messaggi più vecchi con il menu di un messaggio aperto.
 - Android: con l'app chiusa la notifica mostra mittente e testo del messaggio invece di restare generica.
 - Accesso: se il server non risponde o il profilo locale non è disponibile, il messaggio non chiede più di controllare le credenziali.
 - Toccando un messaggio fissato (o una risposta, un risultato di ricerca) molto vecchio in una stanza grande ora si arriva al messaggio, con l'attesa visibile.

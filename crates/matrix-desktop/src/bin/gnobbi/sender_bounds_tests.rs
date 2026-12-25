@@ -26,7 +26,7 @@ fn bounds(width: f32, scale: f32, touch: bool, label: &str, elided: Option<bool>
             egui::ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, _| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 ui.set_max_width(ui.clip_rect().width().min(ui.available_width()));
-                row(ui, &e, &Pictures::new(), &Default::default(), &mut acts, Some(label), (false, false), true, None, &[], &[], &matrix_desktop::LIGHT);
+                row(ui, &e, &Pictures::new(), &Default::default(), &mut acts, Some(label), (false, false), true, &[], &[], &matrix_desktop::LIGHT);
             });
         });
         let bubble = acts.lift_rect.expect("bubble");

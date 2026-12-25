@@ -1088,3 +1088,78 @@ fn rows_arriving_during_the_hold_do_not_move_the_message_out_from_under_the_fing
         crate::mobile::FORCE_TOUCH.set(false);
     }
 }
+
+// ---- A date line or «New messages» over the anchored row ------------------------------
+
+impl Rig {
+    fn painted_drift(&mut self, text: &str, before: f32) -> f32 {
+        (0..12).map(|_| {
+            self.frame(vec![]);
+            (self.text_rect(text).top() - before).abs()
+        }).fold(0., f32::max)
+    }
+}
+
+#[test]
+fn the_unread_divider_keeps_the_anchor_text_still_from_the_first_frame() {
+    for touch in [false, true] {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let mut rig = Rig::new(ROWS);
+        if touch {
+            rig.size = egui::vec2(360., 740.);
+            crate::touch_list::apply_touch(&rig.ctx);
+            rig.ctx.set_zoom_factor(1.15);
+            rig.settle();
+        }
+        rig.scrolled_up(600.);
+        let at = rig.anchor_index();
+        let name = format!("m{at} line 1");
+        let before = rig.text_rect(&name).top();
+        rig.heights.divider = Some(eid(&rig.events[at]));
+        let added = rig.painted_drift(&name, before);
+        rig.heights.divider = None;
+        let removed = rig.painted_drift(&name, before);
+        assert!(added.max(removed) <= 1., "touch={touch}: anchor drift with divider: added {added}px, removed {removed}px");
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+#[test]
+fn a_same_day_prepend_keeps_the_old_first_rows_text_still_from_the_first_frame() {
+    let mut drift = Vec::new();
+    for offset in [0., 40.] {
+        let mut rig = Rig::new(ROWS);
+        rig.scrolled_up(4000.);
+        if offset > 0. { rig.wheel(-offset); }
+        assert_eq!(rig.anchor_index(), 0);
+        assert!((rig.heights.offset - offset).abs() <= 1.);
+        let name = "m0 line 1";
+        let before = rig.text_rect(name).top();
+        rig.events.splice(0..0, (0..10).map(|i| msg(&format!("old{i}"), 2)));
+        drift.push(rig.painted_drift(name, before));
+    }
+    assert!(drift.iter().all(|d| *d <= 1.), "anchor drift at offsets 0px and 40px: {drift:?}");
+}
+
+#[test]
+fn an_older_page_under_the_open_menu_in_a_short_room_does_not_move_the_bubble() {
+    for (rows, wheel) in [(5, 0.), (7, 0.), (9, 0.), (9, 60.)] {
+        let mut rig = Rig::new(rows);
+        rig.events = (0..rows).map(|i| msg(&format!("w{i}"), 1)).map(|mut e| { e.text.push_str(&" lorem ipsum dolor".repeat(8)); e }).collect();
+        rig.settle();
+        rig.settle();
+        if wheel > 0. { rig.wheel(wheel); }
+        // The finger goes on the last row: in a short room (200, 200) may be empty.
+        let finger = egui::pos2(200., rig.text_rect(&format!("w{} ", rows - 1)).center().y);
+        rig.finger_down(finger);
+        assert!(rig.hold_until_menu(), "{rows} rows, wheel {wheel}: the menu never opened");
+        rig.finger_up(finger);
+        rig.idle(10);
+        let before = rig.bubble_top();
+        rig.events.splice(0..0, (0..10).map(|i| msg(&format!("old{i}"), 3)));
+        for k in 0..20 {
+            rig.touch_frame(0.016, vec![]);
+            assert!((rig.bubble_top() - before).abs() <= 0.5, "{rows} rows, wheel {wheel}: the page moved the lifted bubble by {}px (frame {k})", rig.bubble_top() - before);
+        }
+    }
+}

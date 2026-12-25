@@ -26,7 +26,7 @@ fn photo_rows(width: f32, scale: f32, touch: bool) -> Vec<(Rect, Rect, Rect)> {
                 ui.allocate_exact_size(vec2(ui.available_width(), TOP), egui::Sense::hover());
                 for (i, e) in events.iter().enumerate() {
                     let mut acts = Acts { lift: Some((e.id.clone(), 0.)), ..Default::default() };
-                    row(ui, e, &pictures, &Default::default(), &mut acts, None, (i == 1, i == 0), true, None, &[], &[], &matrix_desktop::LIGHT);
+                    row(ui, e, &pictures, &Default::default(), &mut acts, None, (i == 1, i == 0), true, &[], &[], &matrix_desktop::LIGHT);
                     bubbles.push(acts.lift_rect.unwrap());
                 }
             });
@@ -92,7 +92,7 @@ fn small_photo_save(dims: (u32, u32), loaded: bool) {
         let mut acts = Acts { lift: Some((e.id.clone(), 0.)), ..Default::default() };
         let mut saved = false;
         let mut out = ctx.run_ui(input, |ui| {
-            saved = row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT).1;
+            saved = row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT).1;
         });
         out.textures_delta.clear();
         if frame == 1 {

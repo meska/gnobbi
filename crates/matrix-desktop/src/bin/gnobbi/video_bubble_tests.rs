@@ -89,7 +89,7 @@ fn run(case: Case, width: f32, click: Option<Pos2>) -> Frame {
         acts.transfer = case.running.map(|got| (id.clone(), got, case.size.or(Some(VIDEO_BYTES))));
         let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.))), events, ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
-            row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, None, &[], &[], &matrix_desktop::LIGHT);
+            row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT);
         });
         out.textures_delta.clear();
         let mut f = Frame { texts: Vec::new(), tiles: Vec::new(), discs: Vec::new(), pictures: 0, acts };
