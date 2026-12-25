@@ -34,6 +34,7 @@ use crate::AppDirs;
 use std::{
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub const FLAG: &str = "--update-helper";
@@ -150,7 +151,7 @@ pub fn validate(helper_exe: &Path, req: &Request) -> Result<Paths, String> {
 
 /// The transaction proper, after the parent is gone. `link` makes the backup, `mv` is the one
 /// replacing move (`MoveFileExW` in production), `spawn` starts the target.
-pub fn execute<L, M, S>(dirs: &AppDirs, helper_exe: &Path, req: &Request, link: L, mv: M, spawn: S) -> Result<(), String>
+pub fn execute<L, M, S>(dirs: &AppDirs, helper_exe: &Path, req: &Request, link: L, mv: M, spawn: S, sleep: &dyn Fn(Duration)) -> Result<(), String>
 where
     L: Fn(&Path, &Path) -> io::Result<()>,
     M: Fn(&Path, &Path) -> io::Result<()>,
@@ -158,11 +159,12 @@ where
 {
     let early = validate(helper_exe, req)?;
     let lock = install::Lock::acquire(&early.target)?;
-    execute_locked(&lock, dirs, helper_exe, req, link, mv, spawn)
+    execute_locked(&lock, dirs, helper_exe, req, link, mv, spawn, sleep)
 }
 
 /// [`execute`] for a caller that already holds the lock (the helper takes it before `READY`).
-pub(super) fn execute_locked<L, M, S>(_lock: &install::Lock, dirs: &AppDirs, helper_exe: &Path, req: &Request, link: L, mv: M, spawn: S) -> Result<(), String>
+#[allow(clippy::too_many_arguments)]
+pub(super) fn execute_locked<L, M, S>(_lock: &install::Lock, dirs: &AppDirs, helper_exe: &Path, req: &Request, link: L, mv: M, spawn: S, sleep: &dyn Fn(Duration)) -> Result<(), String>
 where
     L: Fn(&Path, &Path) -> io::Result<()>,
     M: Fn(&Path, &Path) -> io::Result<()>,
@@ -170,6 +172,8 @@ where
 {
     // Validated again under the lock.
     let paths = validate(helper_exe, req)?;
+    // The same single atomic move, repeated while something holds a file for a moment.
+    let mv = |a: &Path, b: &Path| install::retry_busy(install::BUSY, sleep, || mv(a, b));
     match &req.job {
         Job::Install { ready } => install_job(dirs, &paths, ready, link, mv, spawn),
         Job::Restore => restore_job(dirs, &paths, mv, spawn),
@@ -190,7 +194,7 @@ fn install_job(dirs: &AppDirs, paths: &Paths, ready: &Ready, link: impl Fn(&Path
         // The move is one rename: a failure leaves the target as it was. Only if the name is
         // gone is `prev` the sole copy, and then it and the marker stay.
         if install::regular(&paths.target).unwrap_or(false) {
-            return Err(install::cleanup(dirs, paths, to, &rm, install::message(&e)));
+            return Err(install::cleanup(dirs, paths, to, &rm, install::busy_message(&e, &paths.target, install::BUSY)));
         }
         return Err(install::failed(crate::i18n::t("placement failed and restore failed")));
     }
@@ -210,9 +214,21 @@ fn restore_job(dirs: &AppDirs, paths: &Paths, mv: impl Fn(&Path, &Path) -> io::R
     let Some(pending) = startup::pending(dirs).filter(|p| p.attempts >= 2) else {
         return Err(install::failed(crate::i18n::t("no pending restore")));
     };
-    mv(&paths.prev, &paths.target).map_err(|e| install::message(&e))?;
+    mv(&paths.prev, &paths.target).map_err(|e| install::busy_message(&e, &paths.target, install::BUSY))?;
     startup::finish_restore(dirs, &pending);
     spawn(&paths.target).map_err(|e| install::message(&e))
+}
+
+/// The app has already left: keeps the cause for the next start and brings the app back. Install
+/// only: relaunching after a failed restore would run the rejected build, restore, and loop.
+pub fn report_failure(dirs: &AppDirs, req: &Request, line: &str, relaunch: impl Fn(&Path) -> io::Result<()>) {
+    let Job::Install { ready } = &req.job else { return };
+    if let Err(e) = startup::save_failure(dirs, ready.build, line) {
+        matrix_domain::qeprintln!("update: outcome not saved: {e} ({line})");
+    }
+    if let Err(e) = relaunch(&req.target) {
+        matrix_domain::qeprintln!("update: relaunch failed: {e}");
+    }
 }
 
 /// Deferred cleanup of finished helper copies: our exact name pattern, regular files only. A
@@ -269,21 +285,26 @@ fn run_helper(args: &[String]) -> Result<(), String> {
     // The parent leaves only after this line; from here on it is a waiting handle, not a pid.
     matrix_domain::qprintln!("{READY}");
     std::io::stdout().flush().map_err(|e| install::message(&e))?;
-    let result = parent.wait(60_000).map_err(|e| install::message(&e)).and_then(|()| {
-        // No argv: ours are the helper's, not the app's.
-        let spawn = |t: &Path| std::process::Command::new(t).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map(drop);
-        execute_locked(&lock, &dirs, &me, &req, |a, b| std::fs::hard_link(a, b), win::move_replace, spawn)
+    // No argv: ours are the helper's, not the app's.
+    let spawn = |t: &Path| std::process::Command::new(t).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map(drop);
+    let waited = parent.wait(60_000);
+    let parent_gone = waited.is_ok();
+    let result = waited.map_err(|e| install::message(&e)).and_then(|()| {
+        execute_locked(&lock, &dirs, &me, &req, |a, b| std::fs::hard_link(a, b), win::move_replace, spawn, &std::thread::sleep)
     });
-    if let (Err(e), Job::Install { ready }) = (&result, &req.job) {
-        // The app is gone: the next start shows why nothing happened.
-        if let Err(io) = startup::save_outcome(&dirs, startup::OUTCOME_FAILED, ready.build) {
-            matrix_domain::qeprintln!("update: outcome not saved: {io} ({e})");
-        }
+    drop(lock);
+    if let Err(line) = &result {
+        // A parent that never left is still on screen: no second copy.
+        report_failure(&dirs, &req, line, |t| if parent_gone { spawn(t) } else { Ok(()) });
     }
     result
 }
 
 const READY: &str = "READY";
+
+#[cfg(all(test, windows))]
+#[path = "helper_win_tests.rs"]
+mod win_tests;
 
 /// True when the helper's first stdout line is the handshake.
 pub fn handshake_ok(first_line: &str) -> bool {
@@ -298,7 +319,6 @@ mod win {
         os::windows::ffi::OsStrExt,
         process::Stdio,
         sync::mpsc,
-        time::Duration,
     };
     use windows::{
         Win32::{
@@ -361,7 +381,11 @@ mod win {
             io::copy(&mut src, &mut dst)?;
             dst.sync_all()?;
             drop(dst);
-            let mut child = crate::no_console_window(std::process::Command::new(&copy).args(req.to_args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).spawn()?;
+            // The copy was just written: an antivirus may still hold it.
+            let mut command = std::process::Command::new(&copy);
+            command.args(req.to_args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            crate::no_console_window(&mut command);
+            let mut child = install::retry_busy(install::BUSY, &std::thread::sleep, || command.spawn())?;
             let out = child.stdout.take().ok_or_else(|| io::Error::other(crate::i18n::t("helper without channel")))?;
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
@@ -381,6 +405,6 @@ mod win {
         if result.is_err() {
             let _ = std::fs::remove_file(&copy);
         }
-        result.map_err(|e| install::message(&e))
+        result.map_err(|e| install::busy_message(&e, &copy, install::BUSY))
     }
 }

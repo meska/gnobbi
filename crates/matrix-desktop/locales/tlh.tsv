@@ -673,6 +673,7 @@ room_access	Invite only	rItlu'DI' neH
 	gnobbi-keys.txt	gnobbi-keys.txt
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	helper not ready	QaHwI' Qapbe'
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} lo’lu’taH: latlh Gnobbi ghap antivirus yISoQmoH, ’ej yInIDqa’
 	helper out of place	QaHwI' Daq Qagh
 	helper without channel	QaHwI' rarHa'
 	installer not available	jomwI' tu'lu'be'

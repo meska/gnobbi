@@ -617,6 +617,7 @@ menu	Bring All to Front	すべてを手前に移動
 	running binary differs from the target	実行中のバイナリが対象と異なります
 	helper without channel	チャンネルのないヘルパー
 	helper not ready	ヘルパーの準備ができていません
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} は使用中です。他の Gnobbi またはウイルス対策ソフトを閉じて、もう一度お試しください
 	Update available · {version}	アップデートがあります · {version}
 	New version available · Update	新しいバージョンがあります · 更新
 	Update available, version {version}	アップデートがあります（バージョン {version}）

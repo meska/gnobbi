@@ -732,6 +732,7 @@ room_access	Invite only	Solo invitatu
 	gnobbi-keys.txt	gnobbi-keys.txt
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	helper not ready	adiutor non paratus
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} in usu est: claude alia exemplaria Gnobbi vel antivirus, deinde iterum conare
 	helper out of place	adiutor in loco alieno
 	helper without channel	adiutor sine canali
 	installer not available	installator non praesto

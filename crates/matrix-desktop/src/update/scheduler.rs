@@ -140,12 +140,20 @@ mod online {
     pub fn check(rt: &tokio::runtime::Runtime, dirs: &AppDirs, state: &Mutex<UpdateState>, channel: &Channel, prefs: &mut Preferences) {
         let Ok(keys) = UpdateKeys::parse(KEYS) else { return matrix_domain::qeprintln!("update: bad embedded keys") };
         let seam = Seam { keys: &keys, build: crate::build_info::BUILD_INFO.build, host: check::UPDATE_HOST, now: SystemTime::now() };
+        record_check(rt, dirs, state, channel, prefs, &seam);
+    }
+
+    pub(super) fn record_check(rt: &tokio::runtime::Runtime, dirs: &AppDirs, state: &Mutex<UpdateState>, channel: &Channel, prefs: &mut Preferences, seam: &Seam) {
         // A panic (e.g. TLS not initialised) must not silently end the thread: the row shows an error.
-        let Ok(offer) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_offer(rt, dirs, state, channel, prefs, &seam))) else {
+        let Ok(offer) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_offer(rt, dirs, state, channel, prefs, seam))) else {
             state.lock().unwrap_or_else(|p| p.into_inner()).check_error = Some(install::failed(""));
             return;
         };
-        state.lock().unwrap_or_else(|p| p.into_inner()).available = offer;
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        // A failed check says nothing about the offer already on screen: «Update» keeps working.
+        if s.check_error.is_none() {
+            s.available = offer;
+        }
     }
 
     /// «Aggiorna»: download, verify, stage; the caller installs. `Err` is one line for the UI.

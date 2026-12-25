@@ -610,6 +610,7 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	folder not writable	المجلد غير قابل للكتابة
 	gnobbi-keys.txt	gnobbi-keys.txt
 	helper not ready	البرنامج المساعد غير جاهز
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} قيد الاستخدام: أغلق نسخ Gnobbi الأخرى أو مضاد الفيروسات ثم أعد المحاولة
 	helper out of place	البرنامج المساعد في موقع خاطئ
 	helper without channel	البرنامج المساعد بلا قناة
 	invalid binary to update	ملف تنفيذي غير صالح للتحديث

@@ -618,6 +618,7 @@ menu	Bring All to Front	Traer todo al frente
 	running binary differs from the target	el binario en ejecución difiere del destino
 	helper without channel	asistente sin canal
 	helper not ready	asistente no listo
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} está en uso: cierra otras copias de Gnobbi o el antivirus e inténtalo de nuevo
 	Update available · {version}	Actualización disponible · {version}
 	New version available · Update	Nueva versión disponible · Actualizar
 	Update available, version {version}	Actualización disponible, versión {version}

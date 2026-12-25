@@ -691,6 +691,7 @@ menu	Bring All to Front	Lägg alla överst
 	running binary differs from the target	den körande programfilen skiljer sig från målet
 	helper without channel	hjälpprogram utan kanal
 	helper not ready	hjälpprogrammet är inte redo
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} används: stäng andra kopior av Gnobbi eller antivirusprogrammet och försök igen
 
 # update
 	Update available · {version}	Uppdatering tillgänglig · {version}

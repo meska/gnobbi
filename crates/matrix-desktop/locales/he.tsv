@@ -610,6 +610,7 @@ menu	Bring All to Front	העברת הכול לחזית
 	folder not writable	לא ניתן לכתוב בתיקייה
 	gnobbi-keys.txt	gnobbi-keys.txt
 	helper not ready	תוכנית העזר אינה מוכנה
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} בשימוש: סגרו עותקים אחרים של Gnobbi או את האנטי־וירוס ונסו שוב
 	helper out of place	תוכנית העזר אינה במקומה
 	helper without channel	תוכנית העזר ללא ערוץ
 	invalid binary to update	קובץ הפעלה לא תקין לעדכון

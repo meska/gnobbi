@@ -691,6 +691,7 @@ menu	Bring All to Front	Всички най-отпред
 	running binary differs from the target	работещият файл се различава от целевия
 	helper without channel	помощник без канал
 	helper not ready	помощникът не е готов
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} се използва: затворете другите копия на Gnobbi или антивирусната и опитайте отново
 
 # update
 	Update available · {version}	Налична е актуализация · {version}

@@ -691,6 +691,7 @@ menu	Bring All to Front	全部置于前面
 	running binary differs from the target	正在运行的程序与目标不一致
 	helper without channel	辅助程序没有渠道
 	helper not ready	辅助程序未就绪
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} 正在被使用：请关闭其他 Gnobbi 或杀毒软件后重试
 
 # update
 	Update available · {version}	有可用更新 · {version}

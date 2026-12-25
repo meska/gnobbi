@@ -9,9 +9,10 @@ use super::{
 use crate::AppDirs;
 use sha2::{Digest, Sha256};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 struct Fx {
@@ -51,7 +52,7 @@ impl Fx {
         std::fs::read_to_string(p).unwrap()
     }
     fn run(&self, link: impl Fn(&Path, &Path) -> io::Result<()>, mv: impl Fn(&Path, &Path) -> io::Result<()>, spawn: impl Fn(&Path) -> io::Result<()>) -> Result<(), String> {
-        helper::execute(&self.dirs, &self.helper, &self.req, link, mv, spawn)
+        helper::execute(&self.dirs, &self.helper, &self.req, link, mv, spawn, &|_| {})
     }
 }
 
@@ -207,7 +208,7 @@ fn restore_needs_the_marker_and_two_failed_starts() {
     std::fs::write(fx.prev(), b"old").unwrap();
     std::fs::write(fx.target(), b"bad").unwrap();
     let restore = Request { job: Job::Restore, ..fx.req.clone() };
-    let run = |mvs: &Cell<u32>| helper::execute(&fx.dirs, &fx.helper, &restore, link, |a, b| { mvs.set(mvs.get() + 1); mv(a, b) }, ok);
+    let run = |mvs: &Cell<u32>| helper::execute(&fx.dirs, &fx.helper, &restore, link, |a, b| { mvs.set(mvs.get() + 1); mv(a, b) }, ok, &|_| {});
     let mvs = Cell::new(0);
     assert!(run(&mvs).unwrap_err().contains("no pending restore"));
     startup::write_pending(&fx.dirs, &Pending { from_build: 8, to_build: 9, attempts: 1 }).unwrap();
@@ -274,4 +275,119 @@ fn restore_reports_an_unreadable_target_instead_of_hiding_it_as_missing_backup()
     let req = Request { target: target.clone(), job: Job::Restore, parent: 4242 };
     let err = helper::validate(&dir.join("blocked.exe").join(".gnobbi-helper-4242-1.exe"), &req).unwrap_err();
     assert!(err.starts_with("Update failed: ") && !err.contains("not found") && err.lines().count() == 1, "{err}");
+}
+
+/// A move that fails `fails` times with the OS `code`, then works; the waits are recorded, not slept.
+fn flaky(fx: &Fx, code: i32, fails: u32) -> (Result<(), String>, u32, Vec<Duration>) {
+    let tries = Cell::new(0);
+    let waits = RefCell::new(Vec::new());
+    let mv = |a: &Path, b: &Path| {
+        tries.set(tries.get() + 1);
+        if tries.get() <= fails { Err(io::Error::from_raw_os_error(code)) } else { mv(a, b) }
+    };
+    let r = helper::execute(&fx.dirs, &fx.helper, &fx.req, link, mv, ok, &|d| waits.borrow_mut().push(d));
+    (r, tries.get(), waits.into_inner())
+}
+
+#[test]
+fn a_briefly_held_file_is_retried_until_the_move_works() {
+    for code in [32, 5] {
+        let fx = fixture(&format!("retry-{code}"));
+        let (r, tries, waits) = flaky(&fx, code, 3);
+        r.unwrap();
+        assert_eq!((tries, waits.len()), (4, 3), "code {code}");
+        assert_eq!(fx.text(fx.target()), "new");
+        assert_eq!(fx.text(&fx.prev()), "old");
+    }
+}
+
+#[test]
+fn a_file_held_for_good_ends_in_one_line_with_the_target_intact() {
+    for code in [32, 5] {
+        let fx = fixture(&format!("held-{code}"));
+        let (r, tries, waits) = flaky(&fx, code, u32::MAX);
+        let e = r.unwrap_err();
+        assert!(e.starts_with("Update failed: gnobbi.exe is in use") && e.lines().count() == 1, "{e}");
+        assert!(!e.contains(&*fx.target().parent().unwrap().to_string_lossy()), "no full path: {e}");
+        let total: Duration = waits.iter().sum();
+        assert!(tries > 1 && (10..=15).contains(&total.as_secs()), "{tries} tries, {total:?}");
+        assert_eq!(fx.text(fx.target()), "old");
+        assert!(!fx.prev().exists() && !fx.marker().exists() && fx.ready.path.exists());
+    }
+}
+
+#[test]
+fn any_other_code_is_not_retried() {
+    let fx = fixture("othercode");
+    let (r, tries, waits) = flaky(&fx, 2, u32::MAX);
+    assert!(r.unwrap_err().starts_with("Update failed: "));
+    assert_eq!((tries, waits.len()), (1, 0));
+    assert_eq!(fx.text(fx.target()), "old");
+}
+
+#[test]
+fn the_staging_flush_is_retried_only_for_the_given_codes() {
+    let fx = fixture("flush");
+    let run = |codes: &[i32], fails: u32| {
+        let tries = Cell::new(0);
+        let r = super::install::reverify_with(&fx.ready.path, &fx.ready, codes, &|_| {}, |_| {
+            tries.set(tries.get() + 1);
+            if tries.get() <= fails { Err(io::Error::from_raw_os_error(32)) } else { Ok(()) }
+        });
+        (r, tries.get())
+    };
+    assert_eq!(run(super::install::BUSY, 2), (Ok(()), 3));
+    let (r, _) = run(super::install::BUSY, u32::MAX);
+    assert!(r.unwrap_err().starts_with("Update failed: .gnobbi.9.1.0.new is in use"));
+    assert_eq!(run(&[], u32::MAX).1, 1, "off Windows the number means something else");
+}
+
+/// The app is gone when the helper fails: the cause is kept for the next start, which the helper makes happen.
+#[test]
+fn a_failed_install_brings_the_app_back_with_the_cause() {
+    let fx = fixture("report");
+    let started = RefCell::new(Vec::new());
+    let relaunch = |t: &Path| { started.borrow_mut().push(t.to_path_buf()); Ok(()) };
+    let line = "Update failed: gnobbi.exe is in use";
+    helper::report_failure(&fx.dirs, &fx.req, line, relaunch);
+    assert_eq!(*started.borrow(), [fx.target().to_path_buf()]);
+    assert_eq!(startup::take_failure(&fx.dirs).as_deref(), Some(line));
+    assert_eq!(startup::take_failure(&fx.dirs), None, "shown once");
+    helper::report_failure(&fx.dirs, &Request { job: Job::Restore, ..fx.req.clone() }, line, relaunch);
+    assert_eq!(started.borrow().len(), 1, "no relaunch loop after a failed restore");
+}
+
+#[test]
+fn a_leftover_backup_stops_before_any_move() {
+    let fx = fixture("stale-prev");
+    std::fs::write(fx.prev(), b"older").unwrap();
+    let (r, tries, waits) = flaky(&fx, 32, 0);
+    assert!(r.unwrap_err().contains("gnobbi.exe.prev"));
+    assert_eq!((tries, waits.len()), (0, 0));
+    assert_eq!((fx.text(fx.target()), fx.text(&fx.prev())), ("old".into(), "older".into()));
+}
+
+#[test]
+fn the_retry_budget_is_ten_attempts() {
+    let fx = fixture("budget-in");
+    let (r, tries, _) = flaky(&fx, 32, 9);
+    r.unwrap();
+    assert_eq!(tries, 10);
+    let fx = fixture("budget-out");
+    let (r, tries, _) = flaky(&fx, 32, 10);
+    assert!(r.is_err());
+    assert_eq!((tries, fx.text(fx.target())), (10, "old".into()));
+}
+
+#[test]
+#[ignore = "known gap: starting the freshly moved build is not retried"]
+fn a_briefly_held_new_build_is_still_started() {
+    let fx = fixture("spawn-busy");
+    let tries = Cell::new(0);
+    let spawn = |_: &Path| {
+        tries.set(tries.get() + 1);
+        if tries.get() == 1 { Err(io::Error::from_raw_os_error(32)) } else { Ok(()) }
+    };
+    fx.run(link, mv, spawn).unwrap();
+    assert_eq!(fx.text(fx.target()), "new");
 }

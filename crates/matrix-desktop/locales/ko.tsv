@@ -618,6 +618,7 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	running binary differs from the target	실행 중인 바이너리가 대상과 다름
 	helper without channel	채널 없는 도우미
 	helper not ready	도우미가 준비되지 않음
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name}을(를) 사용 중입니다. 다른 Gnobbi 또는 백신 프로그램을 닫고 다시 시도하세요
 	Update available · {version}	업데이트 가능 · {version}
 	New version available · Update	새 버전 사용 가능 · 업데이트
 	Update available, version {version}	업데이트 가능, 버전 {version}

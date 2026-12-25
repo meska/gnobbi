@@ -644,6 +644,7 @@ menu	Paste	Incola
 	gnobbi-keys.txt	gnobbi-keys.txt
 	gnobbi-recovery-key.txt	gnobbi-recovery-key.txt
 	helper not ready	helper no pronto
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} el xe in uso: sara su chealtre copie de Gnobbi o l’antivirus e riprova
 	helper out of place	helper fora posto
 	helper without channel	helper sensa canale
 	image	imàxine

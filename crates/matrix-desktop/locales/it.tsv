@@ -807,6 +807,7 @@ message	Unpin	Sgancia
 	running binary differs from the target	binario in esecuzione diverso dal target
 	helper without channel	helper senza canale
 	helper not ready	helper non pronto
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} è in uso: chiudi le altre copie di Gnobbi o l’antivirus e riprova
 
 # update
 	Update available · {version}	Aggiornamento disponibile · {version}

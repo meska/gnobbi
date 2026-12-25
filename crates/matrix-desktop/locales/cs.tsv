@@ -617,6 +617,7 @@ menu	Bring All to Front	Všechna okna do popředí
 	running binary differs from the target	spuštěný binární soubor se liší od cílového
 	helper without channel	pomocník bez kanálu
 	helper not ready	pomocník není připraven
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} se používá: zavřete ostatní kopie Gnobbi nebo antivirus a zkuste to znovu
 	Update available · {version}	Dostupná aktualizace · {version}
 	New version available · Update	Je dostupná nová verze · Aktualizovat
 	Update available, version {version}	Dostupná aktualizace, verze {version}

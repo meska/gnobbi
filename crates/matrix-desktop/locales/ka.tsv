@@ -691,6 +691,7 @@ menu	Bring All to Front	ყველა წინ
 	running binary differs from the target	გაშვებული ფაილი განსხვავდება სამიზნისგან
 	helper without channel	დამხმარე არხის გარეშე
 	helper not ready	დამხმარე მზად არ არის
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} გამოიყენება: დახურეთ Gnobbi-ის სხვა ასლები ან ანტივირუსი და სცადეთ ხელახლა
 
 # update
 	Update available · {version}	ხელმისაწვდომია განახლება · {version}

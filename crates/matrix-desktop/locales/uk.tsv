@@ -691,6 +691,7 @@ menu	Bring All to Front	Усі вікна на передній план
 	running binary differs from the target	запущений файл відрізняється від цільового
 	helper without channel	помічник без каналу
 	helper not ready	помічник не готовий
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} використовується: закрийте інші копії Gnobbi або антивірус і спробуйте ще раз
 
 # update
 	Update available · {version}	Доступне оновлення · {version}

@@ -107,6 +107,21 @@ pub fn take_outcome(dirs: &AppDirs) -> Option<(String, u64)> {
     Some(o)
 }
 
+/// The stored line of a helper failure, once. Other outcomes are left where they are.
+pub fn take_failure(dirs: &AppDirs) -> Option<String> {
+    let map = read_settings(dirs);
+    let o = map.get("update_outcome").filter(|o| o.get("result").and_then(Value::as_str) == Some(OUTCOME_FAILED))?;
+    let line = o.get("cause").and_then(Value::as_str).map_or_else(|| super::outcome_line(OUTCOME_FAILED, ""), str::to_owned);
+    take_outcome(dirs)?;
+    Some(line)
+}
+
+pub(super) fn save_failure(dirs: &AppDirs, build: u64, line: &str) -> std::io::Result<()> {
+    update_settings(dirs, |m| {
+        m.insert("update_outcome".into(), json!({ "result": OUTCOME_FAILED, "build": build, "cause": line }));
+    })
+}
+
 pub(super) fn save_outcome(dirs: &AppDirs, result: &str, build: u64) -> std::io::Result<()> {
     update_settings(dirs, |m| {
         m.insert("update_outcome".into(), json!({ "result": result, "build": build }));
@@ -323,5 +338,9 @@ pub fn run_at_start() {
     }
     if cfg!(windows) {
         super::helper::cleanup_stale(&target);
+    }
+    // The helper failed after the app had left and started it again: the row says why.
+    if let Some(line) = take_failure(&dirs) {
+        super::shared_state().lock().unwrap_or_else(|e| e.into_inner()).error = Some(line);
     }
 }

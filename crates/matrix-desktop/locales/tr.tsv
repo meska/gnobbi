@@ -618,6 +618,7 @@ menu	Bring All to Front	Tümünü öne getir
 	running binary differs from the target	çalışan ikili dosya hedeften farklı
 	helper without channel	kanalsız yardımcı
 	helper not ready	yardımcı hazır değil
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} kullanımda: diğer Gnobbi kopyalarını veya antivirüsü kapatıp yeniden deneyin
 	Update available · {version}	Güncelleme var · {version}
 	New version available · Update	Yeni sürüm mevcut · Güncelle
 	Update available, version {version}	Güncelleme var, sürüm {version}

@@ -691,6 +691,7 @@ menu	Bring All to Front	Alle nach vorne bringen
 	running binary differs from the target	laufende Binärdatei weicht vom Ziel ab
 	helper without channel	Helper ohne Kanal
 	helper not ready	Helper nicht bereit
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} wird verwendet: Andere Gnobbi-Instanzen oder den Virenscanner schließen und erneut versuchen
 
 # update
 	Update available · {version}	Update verfügbar · {version}

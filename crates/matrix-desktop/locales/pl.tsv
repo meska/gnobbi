@@ -617,6 +617,7 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	running binary differs from the target	uruchomiony plik binarny różni się od docelowego
 	helper without channel	pomocnik bez kanału
 	helper not ready	pomocnik nie jest gotowy
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	Plik {name} jest w użyciu: zamknij inne kopie Gnobbi lub program antywirusowy i spróbuj ponownie
 	Update available · {version}	Dostępna aktualizacja · {version}
 	New version available · Update	Dostępna nowa wersja · Aktualizuj
 	Update available, version {version}	Dostępna aktualizacja, wersja {version}

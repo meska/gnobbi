@@ -18,7 +18,7 @@ use super::{
     verify::{self, Candidate, UpdateError},
 };
 use crate::AppDirs;
-use std::{io, path::{Path, PathBuf}};
+use std::{io, path::{Path, PathBuf}, time::Duration};
 
 /// Target, verified staging and backup of one transaction; all three in the target folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,8 +313,45 @@ pub(super) fn install_apk(ready: &Ready, open: impl FnOnce(&Path) -> i32) -> Str
     }
 }
 
+/// Windows `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`: an antivirus or indexer still holds a
+/// file we just wrote. Elsewhere the numbers mean other things (32 is EPIPE): see [`busy_codes`].
+pub(super) const BUSY: &[i32] = &[5, 32];
+
+pub(super) fn busy_codes() -> &'static [i32] {
+    if cfg!(windows) { BUSY } else { &[] }
+}
+
+const BACKOFF_MS: [u64; 9] = [100, 200, 400, 800, 1600, 2000, 2000, 2000, 2000];
+
+/// Runs `op` again, with a bounded backoff (about 11 s in all), while it fails with one of `codes`.
+pub(super) fn retry_busy<T>(codes: &[i32], sleep: &dyn Fn(Duration), mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for ms in BACKOFF_MS {
+        match op() {
+            Err(e) if e.raw_os_error().is_some_and(|c| codes.contains(&c)) => sleep(Duration::from_millis(ms)),
+            done => return done,
+        }
+    }
+    op()
+}
+
+/// [`message`], but a file still held after the retries is named (never with its full path).
+pub(super) fn busy_message(e: &io::Error, path: &Path, codes: &[i32]) -> String {
+    if !e.raw_os_error().is_some_and(|c| codes.contains(&c)) {
+        return message(e);
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    failed(&crate::i18n::t("{name} is in use: close other copies of Gnobbi or the antivirus, then try again").replace("{name}", &name))
+}
+
 /// Size and hash again, immediately before the swap, then the bytes to the disk.
 pub(super) fn reverify(new: &Path, ready: &Ready) -> Result<(), String> {
+    reverify_with(new, ready, busy_codes(), &std::thread::sleep, |p| {
+        // write(true) without truncate: Windows FlushFileBuffers is denied on a read-only handle.
+        std::fs::OpenOptions::new().write(true).open(p).and_then(|f| f.sync_all())
+    })
+}
+
+pub(super) fn reverify_with(new: &Path, ready: &Ready, codes: &[i32], sleep: &dyn Fn(Duration), mut flush: impl FnMut(&Path) -> io::Result<()>) -> Result<(), String> {
     let candidate = Candidate {
         version: ready.version.clone(),
         build: ready.build,
@@ -329,8 +366,7 @@ pub(super) fn reverify(new: &Path, ready: &Ready) -> Result<(), String> {
         }
         return Err(describe(e));
     }
-    // write(true) without truncate: Windows FlushFileBuffers is denied on a read-only handle.
-    std::fs::OpenOptions::new().write(true).open(new).and_then(|f| f.sync_all()).map_err(|e| message(&e))
+    retry_busy(codes, sleep, || flush(new)).map_err(|e| busy_message(&e, new, codes))
 }
 
 fn describe(e: UpdateError) -> String {

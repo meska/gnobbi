@@ -618,6 +618,7 @@ menu	Bring All to Front	Tout ramener au premier plan
 	running binary differs from the target	le binaire en cours d’exécution diffère de la cible
 	helper without channel	assistant sans canal
 	helper not ready	assistant non prêt
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	{name} est utilisé : fermez les autres copies de Gnobbi ou l’antivirus, puis réessayez
 	Update available · {version}	Mise à jour disponible · {version}
 	New version available · Update	Nouvelle version disponible · Mettre à jour
 	Update available, version {version}	Mise à jour disponible, version {version}

@@ -1,7 +1,7 @@
 //! HTTP end to end through the scheduler seam (`online::check_and_stage_with`, `tick`): real signed
 //! manifests (throw-away key, tests/fixtures/update/e2e/gen.sh) served by a `TcpListener` thread
 //! that logs every request. No internet. Linux x86_64 only: the platform key is the AppImage one.
-use super::{online::{Seam, check_and_stage_with}, *};
+use super::{online::{Seam, check_and_stage_with, record_check}, *};
 use crate::update::verify::{MAX_MANIFEST_BYTES, UpdateKeys};
 use std::{io::{Read, Write}, net::TcpListener, path::PathBuf};
 
@@ -65,6 +65,13 @@ impl Rig {
         check_and_stage_with(&rt, &self.dirs, &self.state, &self.channel, &mut Preferences::load(&self.dirs), &seam, &|| {});
     }
     fn prefs(&self) -> Preferences { Preferences::load(&self.dirs) }
+    /// The scheduler's own step: check and record the offer, download nothing.
+    fn check(&self) {
+        let keys = UpdateKeys::parse(&String::from_utf8(fx("e2e.pub")).unwrap()).unwrap();
+        let seam = Seam { keys: &keys, build: "41", host: "gnobbi.meskatech.net", now: UNIX_EPOCH + Duration::from_secs(1_796_496_000 - 10 * 86_400) };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        record_check(&rt, &self.dirs, &self.state, &self.channel, &mut self.prefs(), &seam);
+    }
     /// Staging leftovers next to the target.
     fn staging(&self) -> Vec<String> {
         std::fs::read_dir(&self.root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".gnobbi.")).collect()
@@ -266,4 +273,17 @@ fn running_build_equal_or_newer_than_the_offer_downloads_nothing() {
     let r = Rig::new("older", "/dl", files("ok.json", "ok.minisig", good("Gnobbi-x86_64-42.AppImage")));
     r.go_as("41");
     assert!(r.server.asked("AppImage"));
+}
+
+/// A failed periodic check must not take the offer away: «Update» stays on screen and must work.
+#[test]
+fn a_failed_check_keeps_the_offer() {
+    let r = Rig::new("keep-offer", "/dl", files("ok.json", "ok.minisig", good("Gnobbi-x86_64-42.AppImage")));
+    r.check();
+    assert!(r.state.lock().unwrap().available.is_some());
+    Preferences { update_base: Some("http://127.0.0.1:1/dl".into()), ..r.prefs() }.save(&r.dirs).unwrap();
+    r.check();
+    let st = r.state.lock().unwrap();
+    assert!(st.check_error.is_some(), "the check did fail");
+    assert_eq!(st.available.as_ref().map(|o| o.build), Some(42));
 }

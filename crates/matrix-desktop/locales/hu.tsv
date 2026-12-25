@@ -618,6 +618,7 @@ menu	Bring All to Front	Összes előtérbe hozása
 	running binary differs from the target	a futó bináris eltér a céltól
 	helper without channel	segéd csatorna nélkül
 	helper not ready	a segéd nem áll készen
+	{name} is in use: close other copies of Gnobbi or the antivirus, then try again	A(z) {name} használatban van: zárja be a Gnobbi többi példányát vagy a víruskeresőt, majd próbálja újra
 	Update available · {version}	Frissítés érhető el · {version}
 	New version available · Update	Új verzió érhető el · Frissítés
 	Update available, version {version}	Frissítés érhető el, verzió: {version}
