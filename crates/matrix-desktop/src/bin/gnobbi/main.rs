@@ -2616,6 +2616,8 @@ impl App {
                 let (first, near_top, menu, save, thread) = ui.push_id(room.map(|r| r.scope.room_id.as_str()), |ui| timeline::show(ui, room.map_or(0, |r| r.unread), messages.events(), messages, &mut s.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, jump, None)).inner;
                 if let (true, Some(id)) = (acts.open_previous, &previous) { s.open_chain_room(id); }
                 s.video_seen = acts.video_seen.iter().map(|id| id.as_str().to_owned()).collect();
+                s.thread_ask.seen = std::mem::take(&mut acts.thread_seen);
+                if s.thread_ask.changed() { ui.ctx().request_repaint(); }
                 if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, now); }
                 if jump.is_some() && let Some((root, open_thread)) = s.search_jump.take() {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }

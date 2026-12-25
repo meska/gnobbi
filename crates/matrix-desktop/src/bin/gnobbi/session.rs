@@ -445,6 +445,8 @@ pub struct Session {
     native_state: matrix_engine::native_fullscreen::NativeFullscreenState,
     /// The downloaded video bubbles drawn on screen last frame.
     pub video_seen: Vec<String>,
+    /// The thread roots of the open room.
+    pub thread_ask: ThreadAsk,
     /// The video the viewer waits for the bytes of, to play it with sound.
     video_wanted: Option<EventId>,
     /// Videos whose bytes could not be had: not asked again.
@@ -636,6 +638,39 @@ pub struct Session {
     pub phrase: String,
 }
 
+/// The thread roots one chat view shows, and which of them it last asked the reply count of.
+#[derive(Default)]
+pub struct ThreadAsk {
+    /// Set after drawing: the roots on screen and whether each has a count.
+    pub seen: Vec<(EventId, bool)>,
+    sent: Vec<(EventId, bool)>,
+    /// A sync brought something: ask once more, for the rows the live read does not reach.
+    again: Option<std::time::Instant>,
+}
+
+impl ThreadAsk {
+    pub fn activity(&mut self) {
+        self.again.get_or_insert_with(|| std::time::Instant::now() + matrix_desktop::SETTLE);
+    }
+
+    /// The view changed since the last ask: another frame must run to send it.
+    pub fn changed(&self) -> bool {
+        self.seen != self.sent
+    }
+
+    fn due(&mut self, now: std::time::Instant) -> Option<Vec<EventId>> {
+        let again = self.again.is_some_and(|at| at <= now);
+        if again {
+            self.again = None;
+        }
+        if !again && !self.changed() {
+            return None;
+        }
+        self.sent.clone_from(&self.seen);
+        (!self.seen.is_empty()).then(|| self.seen.iter().map(|(id, _)| id.clone()).collect())
+    }
+}
+
 /// The open room and the windows on `scope` read it again.
 fn history_activity(history: &mut HistorySession, windows: &mut matrix_desktop::chat_windows::ChatWindows<crate::chat_window::ChatWindow>, scope: &matrix_domain::RoomScope) {
     history.activity(scope);
@@ -779,6 +814,7 @@ impl Session {
             #[cfg(target_os = "ios")]
             native_state: Default::default(),
             video_seen: Vec::new(),
+            thread_ask: Default::default(),
             video_wanted: None,
             video_failed: Default::default(),
             video_started: false,
@@ -1016,6 +1052,9 @@ impl Session {
                         th.activity(&scope, self.draft_scope.as_ref());
                     }
                     self.room_activity(&scope);
+                    if self.draft_scope.as_ref() == Some(&scope) {
+                        self.thread_ask.activity();
+                    }
                     if self.roles_stale.as_ref() == Some(&scope) {
                         self.roles_stale = None;
                         self.members_requested = None;
@@ -1115,6 +1154,9 @@ impl Session {
         changed |= self.drive_stickers(ctx);
         changed |= self.drive_avatars(ctx);
         self.refresh_poll_votes();
+        if self.thread_ask.again.is_some() || self.windows.iter_mut().any(|(_, w)| w.threads.again.is_some()) {
+            ctx.request_repaint_after(matrix_desktop::SETTLE);
+        }
         // Commands the engine did not take yet (a full route takes one per pass) and that never answer, so nothing else wakes the app; ends when the queues are empty.
         if self.op_route.is_some() && (self.op_pending.is_some() || !self.op_queue.is_empty()) || self.route.is_some() && self.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -1708,6 +1750,7 @@ impl Session {
             self.messages = Some(DemoHistory::new(request.tag.scope().clone(), 0));
             self.close_viewer();
             self.video_seen.clear();
+            self.thread_ask = Default::default();
             self.media.clear();
             self.close_shared(request.tag.scope().clone());
             self.audio = None;
@@ -2026,6 +2069,7 @@ impl Session {
         self.clear_read_alerts();
         self.queue_lookups();
         self.queue_thread_requests();
+        self.queue_thread_counts();
         self.queue_aliases_load();
         self.send_next_command();
         for result in self.take_results() {
@@ -2244,6 +2288,21 @@ impl Session {
             // The old server's or term's rows must not show under the new request.
             if self.explore.is_some() { self.public_rooms = matrix_engine::search::SearchState::Idle; }
             self.rooms_sent = wanted;
+        }
+    }
+
+    /// Asks the reply counts of the thread roots on screen (the engine keeps them: asking again is free).
+    fn queue_thread_counts(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(scope) = &self.draft_scope
+            && let Some(roots) = self.thread_ask.due(now)
+        {
+            self.op_queue.push(OperationCommand::ThreadCounts { scope: scope.clone(), roots });
+        }
+        for (scope, w) in self.windows.iter_mut() {
+            if let Some(roots) = w.threads.due(now) {
+                self.op_queue.push(OperationCommand::ThreadCounts { scope: scope.clone(), roots });
+            }
         }
     }
 
@@ -2931,6 +2990,19 @@ impl Session {
         if let OperationResult::ReadMarkers { scope, markers } = result {
             self.unread_markers(&scope, markers);
             changed = true;
+            return changed;
+        }
+        if let OperationResult::ThreadCount { scope, root, count } = &result {
+            if self.draft_scope.as_ref() == Some(scope) {
+                self.history.note_thread_count(root, *count);
+                changed |= self.messages.as_mut().is_some_and(|m| m.set_thread_count(root, *count));
+            }
+            for (s, w) in self.windows.iter_mut() {
+                if s == scope {
+                    w.history.note_thread_count(root, *count);
+                    changed |= w.messages.as_mut().is_some_and(|m| m.set_thread_count(root, *count));
+                }
+            }
             return changed;
         }
         if let OperationResult::ThreadFollow { root, following, .. } = &result {
@@ -5515,6 +5587,25 @@ mod leave_tests {
             s.drive_video(&ctx);
             assert!(s.video.fullscreen().is_none());
         }
+    }
+
+    /// The reply count is asked when a root shows, not again while the same roots stay, and again once a sync brought news.
+    #[test]
+    fn thread_counts_are_asked_for_the_roots_on_screen_once() {
+        let mut s = session();
+        s.draft_scope = Some(bots());
+        let asked = |s: &mut Session| {
+            s.queue_thread_counts();
+            std::mem::take(&mut s.op_queue).into_iter().filter_map(|c| match c { OperationCommand::ThreadCounts { roots, .. } => Some(roots), _ => None }).collect::<Vec<_>>()
+        };
+        assert!(asked(&mut s).is_empty(), "no root on screen: nothing asked");
+        let root = EventId::new("$root:t.invalid");
+        s.thread_ask.seen = vec![(root.clone(), false)];
+        assert_eq!(asked(&mut s), [vec![root.clone()]]);
+        assert!(asked(&mut s).is_empty(), "the next frames ask nothing");
+        s.thread_ask.again = Some(std::time::Instant::now());
+        assert_eq!(asked(&mut s), [vec![root]], "after news from sync");
+        assert!(asked(&mut s).is_empty());
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».

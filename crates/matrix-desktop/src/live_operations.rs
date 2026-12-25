@@ -360,6 +360,7 @@ impl LiveOperations {
             | OperationResult::Moderated { .. }
             | OperationResult::Thread { .. }
             | OperationResult::ThreadRead { .. }
+            | OperationResult::ThreadCount { .. }
             | OperationResult::ThreadFollow { .. }
             | OperationResult::ThreadSent { .. }
             | OperationResult::StickerPacks { .. }

@@ -825,6 +825,22 @@ impl RoomListWorker {
                                     let result = crate::operations::upgrade_room(&operation_client, account, &scope).await;
                                     OperationResult::RoomUpgraded { result }
                                 }
+                                OperationCommand::ThreadCounts { scope, roots } => {
+                                    let room = (scope.account_id == account)
+                                        .then(|| matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).ok())
+                                        .flatten()
+                                        .and_then(|id| operation_client.get_room(&id))
+                                        .filter(|r| r.state() == RoomState::Joined);
+                                    let Some(room) = room else { continue };
+                                    for root in roots {
+                                        let (timelines, room, scope) = (operation_timelines.clone(), room.clone(), scope.clone());
+                                        joins.spawn(async move {
+                                            let count = crate::threads::count(&timelines, &room, &root).await;
+                                            OperationResult::ThreadCount { scope, root, count }
+                                        });
+                                    }
+                                    continue;
+                                }
                                 OperationCommand::PollVotes { scope, event_id } => {
                                     let votes = crate::poll_votes::poll_votes_in(&operation_client, &operation_timelines, account, &scope, &event_id).await;
                                     OperationResult::PollVotes { scope, event_id, votes }
@@ -2676,6 +2692,7 @@ pub(crate) const PAGE: usize = 25;
 pub(crate) struct Timelines(
     std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<TimelineKey, std::sync::Arc<matrix_sdk_ui::timeline::Timeline>>>>,
     pub(crate) crate::sending::VideoContext,
+    pub(crate) crate::thread_counts::ThreadCounts,
 );
 
 /// A room's own timeline (no root) or one of its threads.
@@ -2683,7 +2700,7 @@ type TimelineKey = (matrix_sdk::ruma::OwnedRoomId, Option<matrix_sdk::ruma::Owne
 
 impl Timelines {
     fn new(store: Option<&crate::persistence::AccountStore>) -> Self {
-        Self(Default::default(), crate::sending::VideoContext::for_store(store))
+        Self(Default::default(), crate::sending::VideoContext::for_store(store), Default::default())
     }
     pub(crate) async fn get(
         &self,
@@ -2768,7 +2785,8 @@ async fn thread_info(
         TimelineDetails::Ready(e) => Some(history_sender(room, &e.sender).await),
         _ => None,
     };
-    Some(crate::history::ThreadInfo { num_replies: Some(summary.num_replies).filter(|n| *n > 0), latest_sender, unread: 0, mentions: 0 })
+    // The SDK's number can be low: `annotate_unread` and `ThreadCounts` give the true one.
+    Some(crate::history::ThreadInfo { num_replies: None, latest_sender, unread: 0, mentions: 0 })
 }
 
 /// The rows of `loaded`, for the disposable-server tests in `tests/`.

@@ -174,7 +174,10 @@ fn disposable_thread_panel_fifty_replies_and_paging_backwards() {
         let page = room.open_until(50, 50, 20).await;
         let expected: Vec<String> = (0..50).map(|i| format!("reply {i:03}")).collect();
         assert_eq!(panel_bodies(&page), expected, "50 replies, oldest first");
-        assert_eq!(page.root.as_ref().and_then(|r| r.thread.as_ref()).and_then(|t| t.num_replies), Some(50));
+        // The panel reads the cache alone and the root may be older than the replies read: the count is asked for.
+        let (client, timelines) = room.alice.live_handles_for_test();
+        let joined = client.get_room(&matrix_sdk::ruma::RoomId::parse(room.scope.room_id.as_str()).unwrap()).unwrap();
+        assert_eq!(crate::threads::count(&timelines, &joined, &page.root.as_ref().unwrap().event_id).await, Some(50));
         let (cached, took) = room.open(0).await;
         assert_eq!(panel_bodies(&cached), expected);
         assert!(took.as_millis() < 100, "cache-only answer took {took:?}");

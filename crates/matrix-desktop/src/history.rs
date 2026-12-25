@@ -162,6 +162,12 @@ impl DemoHistory {
         row.and_then(|r| r.thread.as_mut()).is_some_and(|t| std::mem::take(&mut t.mentions) + std::mem::take(&mut t.unread) > 0)
     }
 
+    /// The engine's answer on a root's reply count; true when the row changed.
+    pub fn set_thread_count(&mut self, root: &EventId, count: Option<u32>) -> bool {
+        let row = self.events.iter_mut().find(|row| row.id.id == TimelineId::Server(root.clone()));
+        row.and_then(|r| r.thread.as_mut()).is_some_and(|t| std::mem::replace(&mut t.num_replies, count) != count)
+    }
+
     pub fn row(&self, id: &EventId) -> Option<&DemoEvent> {
         self.events.iter().find(|row| row.id.id == TimelineId::Server(id.clone()))
     }

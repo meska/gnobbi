@@ -39,7 +39,9 @@ async fn page_to_root(client: &matrix_sdk::Client, scope: &RoomScope, account: A
             }
         }
         if let Some(n) = found {
-            return n;
+            // The page reads the cache alone: a view that shows the root asks for its count.
+            let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).unwrap()).unwrap();
+            return crate::threads::count(&timelines, &room, &matrix_domain::EventId::new(root)).await.or(n);
         }
         // A failed page is asked again; the end of the room without the root is the only way out.
         if end && got {
@@ -113,7 +115,7 @@ fn disposable_thread_reply_count_late_replies() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(3, false)).unwrap().join().unwrap();
 }
 
-/// A thread of 110 replies born while the client is closed (more than the 3 pages read at the restart): never a number below 110, at any read.
+/// A thread of 110 replies born while the client is closed (more than the 3 pages read at the restart): the server's 110, at any read.
 #[test]
 #[cfg(unix)]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
@@ -121,7 +123,7 @@ fn disposable_thread_reply_count_long_born_closed() {
     std::thread::Builder::new().stack_size(512 << 20).spawn(|| late_body(110, false)).unwrap().join().unwrap();
 }
 
-/// A long thread (80 replies) whose count the SDK does not know: never a number below the real one (none, or 80).
+/// A long thread (80 replies) whose count the SDK does not know: the server's 80.
 #[test]
 #[cfg(unix)]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
@@ -207,11 +209,7 @@ fn late_body(replies: u32, long: bool) {
         for round in 0..4 {
             let _ = again.sliding_round().await;
             let n = page_to_root(&client2, &scope, account, &root).await;
-            if replies > 3 {
-                assert!(n.is_none() || n == Some(replies), "round {round}: a partial count {n:?} of {replies}");
-            } else {
-                assert_eq!(n, Some(3), "round {round}: the replies that came while closed are all counted");
-            }
+            assert_eq!(n, Some(replies), "round {round}: the server's count, replies that came while closed included");
         }
     });
     std::fs::remove_dir_all(&stores).unwrap();
@@ -284,4 +282,47 @@ fn history_crosses_a_long_thread_body() {
             assert!(found, "round {round}: the first message is not reached: {seen:?}");
         }
     });
+}
+
+fn count_key() -> (matrix_sdk::ruma::OwnedRoomId, matrix_sdk::ruma::OwnedEventId) {
+    (matrix_sdk::ruma::RoomId::parse("!r:fixture.invalid").unwrap(), matrix_sdk::ruma::EventId::parse("$root:fixture.invalid").unwrap())
+}
+
+/// One request per root: none while in flight or while the answer is fresh, one more after a new reply or 10 minutes.
+#[test]
+fn thread_count_is_asked_once_until_it_changes() {
+    let (counts, key, sig, now) = (crate::thread_counts::ThreadCounts::default(), count_key(), (0, None), std::time::Instant::now());
+    let after = |secs| now + std::time::Duration::from_secs(secs);
+    assert!(counts.claim(&key, &sig, now));
+    assert!(!counts.claim(&key, &sig, now), "one request in flight");
+    assert!(!counts.claim(&key, &(1, None), now), "one request in flight, whatever arrived meanwhile");
+    assert_eq!(counts.cached(&key, &sig, now), None);
+    counts.store(&key, Ok(Some(110)), now);
+    assert_eq!(counts.cached(&key, &sig, after(599)), Some(110));
+    assert!(!counts.claim(&key, &sig, after(599)));
+    assert_eq!(counts.cached(&key, &(1, None), now), None, "a new reply drops the old number");
+    assert_eq!(counts.cached(&key, &sig, after(600)), None);
+    assert!(counts.claim(&key, &sig, after(600)));
+    counts.store(&key, Ok(Some(111)), after(600));
+    assert!(counts.claim(&key, &(1, None), after(601)));
+}
+
+/// A failing server is tried three times with a growing wait; an answer without a count is final. A new reply starts over.
+#[test]
+fn thread_count_failures_stop() {
+    let (counts, key, sig, now) = (crate::thread_counts::ThreadCounts::default(), count_key(), (0, None), std::time::Instant::now());
+    let after = |secs| now + std::time::Duration::from_secs(secs);
+    for (at, wait) in [(0, 30), (30, 120), (150, 600)] {
+        assert!(counts.claim(&key, &sig, after(at)), "at {at}");
+        counts.store(&key, Err(()), after(at));
+        assert!(!counts.claim(&key, &sig, after(at + wait - 1)), "too early after {at}");
+    }
+    assert!(!counts.claim(&key, &sig, after(100_000)), "three tries, then stop");
+    for (replies, answer) in [(1, None), (2, Some(0))] {
+        let sig = (replies, None);
+        assert!(counts.claim(&key, &sig, now), "a new reply starts over");
+        counts.store(&key, Ok(answer), now);
+        assert!(!counts.claim(&key, &sig, after(100_000)), "no summary: not asked again");
+        assert_eq!(counts.cached(&key, &sig, now), None);
+    }
 }

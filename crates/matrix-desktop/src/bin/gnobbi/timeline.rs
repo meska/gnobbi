@@ -53,6 +53,8 @@ pub struct Acts {
     pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
     /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
     pub video_seen: Vec<matrix_domain::EventId>,
+    /// Set by `show`: the thread roots drawn this frame (and whether they have a count).
+    pub thread_seen: Vec<(matrix_domain::EventId, bool)>,
     /// The name or picture of a sender (or a mention) was clicked: the member to show.
     pub profile: Option<String>,
     /// The quote of a reply was clicked: the original to scroll to.
@@ -283,6 +285,34 @@ mod tests {
             for events in [vec![egui::Event::PointerMoved(at)], vec![b(true)], vec![b(false)], vec![]] { frame(events, &mut acts); }
         }
         (at.is_some(), acts.open_previous)
+    }
+
+    /// Only the thread roots near the view are reported: their counts are the ones asked to the server.
+    #[test]
+    fn only_thread_roots_on_screen_are_reported() {
+        use matrix_domain::{AccountId, RoomId, RoomScope};
+        let ctx = crate::icons::test_context();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!new:t.invalid") };
+        let row = |i: usize| matrix_engine::history::HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: matrix_domain::EventId::new(format!("$e{i}:t.invalid")), body: format!("row {i}"),
+            outgoing: false, timestamp_ms: 0, sender: matrix_engine::history::HistorySender::new("@anna:t.invalid", Some("Anna")), video: None, audio: None,
+            styles: Vec::new(), mentions: Vec::new(), highlighted: false, thread_root: None, reply_to: None, status: false, status_row: None,
+            thread: (i == 0 || i == 99).then_some(matrix_engine::history::ThreadInfo { num_replies: None, latest_sender: None, unread: 0, mentions: 0 }),
+            reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        };
+        let mut history = matrix_desktop::DemoHistory::new(scope, 0);
+        history.prepend_server((0..100).map(row).collect());
+        let bottom = matrix_domain::EventId::new("$e99:t.invalid");
+        let (mut heights, pictures, avatars, readers) = (super::Heights::default(), Default::default(), Default::default(), Default::default());
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            let mut acts = super::Acts::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 600.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { super::show(ui, 0, history.events(), &history, &mut heights, &pictures, &avatars, &mut acts, 2, &readers, &matrix_desktop::LIGHT, None, None); });
+            out.textures_delta.clear();
+            seen = acts.thread_seen;
+        }
+        assert_eq!(seen, [(bottom, false)], "the root far above the view is not asked");
     }
 
     #[test]
@@ -1720,6 +1750,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     dev_tag(ui, dev, y, "link_preview · link_preview", t);
                 }
                 if let Some(th) = &e.thread {
+                    // Rows are drawn a little beyond the view; the hidden frames of an opening room do not count.
+                    if ui.is_visible() && let matrix_domain::TimelineId::Server(id) = &e.id.id { acts.thread_seen.push((id.clone(), th.num_replies.is_some())); }
                     let y = ui.cursor().top();
                     ui.horizontal(|ui| {
                         if let Some(s) = &th.latest_sender {

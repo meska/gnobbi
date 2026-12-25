@@ -81,6 +81,8 @@ mod typing;
 #[cfg(feature = "sdk")]
 pub mod threads;
 #[cfg(feature = "sdk")]
+mod thread_counts;
+#[cfg(feature = "sdk")]
 pub mod timeline_mirror;
 #[cfg(feature = "sdk")]
 pub mod user_search;

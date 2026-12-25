@@ -502,6 +502,8 @@ pub enum OperationCommand {
         /// «Conferme di lettura»: `m.read` when public, `m.read.private` otherwise. Never no receipt.
         public: bool,
     },
+    /// Reply counts of the thread roots a view shows; one `OperationResult::ThreadCount` per root.
+    ThreadCounts { scope: RoomScope, roots: Vec<EventId> },
     /// Follow state of a thread (`set` None = just ask); answered with `OperationResult::ThreadFollow`.
     ThreadFollow { scope: RoomScope, root: EventId, set: Option<bool> },
     /// Account-wide ignore (`ignore`) or unignore of `user_id`.
@@ -676,6 +678,8 @@ pub enum OperationResult {
         target: EventId,
         result: Result<bool, OperationError>,
     },
+    /// `None` = not known (yet).
+    ThreadCount { scope: RoomScope, root: EventId, count: Option<u32> },
     /// `None` = the server has no thread subscriptions.
     ThreadFollow { scope: RoomScope, root: EventId, following: Option<bool> },
     Profile {

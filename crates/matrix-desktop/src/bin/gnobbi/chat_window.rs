@@ -20,6 +20,7 @@ pub struct ChatWindow {
     pub messages: Option<DemoHistory>,
     pub heights: timeline::Heights,
     pub first_visible: usize,
+    pub threads: crate::session::ThreadAsk,
     pub near_top: bool,
     pub draft: String,
     pub mentions: Vec<matrix_engine::sending::Mention>,
@@ -43,7 +44,7 @@ impl ChatWindow {
         let mut history = HistorySession::new();
         let pending = history.select(Some(scope.clone()));
         let messages = pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
-        Self { history, pending, messages, heights: Default::default(), first_visible: 0, near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default() }
+        Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default() }
     }
 
     /// A page or live read that belongs to this window's history.
@@ -64,6 +65,7 @@ impl ChatWindow {
 
     pub fn activity(&mut self, scope: &RoomScope) {
         self.history.activity(scope);
+        self.threads.activity();
         self.read_dirty = true;
         self.read_after = Some(Instant::now() + READ_DEBOUNCE);
     }
@@ -220,6 +222,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 let mut acts = timeline::Acts { auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
                 let (first, near_top, ..) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
                 (w.first_visible, w.near_top) = (first, near_top);
+                w.threads.seen = std::mem::take(&mut acts.thread_seen);
+                if w.threads.changed() { ui.ctx().request_repaint(); }
                 if std::mem::take(&mut w.heights.retry) && w.pending.is_none() {
                     w.pending = w.history.load_older();
                 }

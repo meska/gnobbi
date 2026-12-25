@@ -170,6 +170,13 @@ impl HistorySession {
             }
         }
     }
+    /// The row got this count outside a page: a later read with another one must hand the row over again.
+    pub fn note_thread_count(&mut self, root: &EventId, count: Option<u32>) {
+        if let Some((_, Some(thread), ..)) = self.seen.get_mut(root) {
+            thread.0 = count;
+        }
+    }
+
     /// Coalesce only the selected view; later selection fetches its own current page.
     pub fn activity(&mut self, scope: &RoomScope) {
         if self.scope.as_ref() == Some(scope) {
