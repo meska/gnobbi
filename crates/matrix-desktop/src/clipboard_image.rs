@@ -49,6 +49,7 @@ fn write(_: usize, _: usize, _: Vec<u8>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use matrix_engine::media::MediaError;
 
     #[test]
     fn pixels_pass_untouched_and_a_wrong_length_is_refused() {
@@ -57,5 +58,84 @@ mod tests {
         for (w, h, len) in [(2, 2, 8), (1, 1, 5), (0, 0, 0), (u32::MAX, u32::MAX, 4)] {
             assert_eq!(pixels(p(w, h, len)), None, "{w}x{h}, {len} bytes");
         }
+    }
+
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+
+    fn file(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
+        let rgba = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 0, 0, 255]));
+        let image = image::DynamicImage::ImageRgba8(rgba);
+        let image = if format == Jpeg { image.into_rgb8().into() } else { image };
+        let mut out = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    /// The original's bytes as the engine decodes them for the large view and «Copy».
+    async fn decode(data: Vec<u8>, mime: &str) -> Result<Preview, MediaError> {
+        use matrix_engine::media_sdk::{LARGE_VIEW_SIDE, decode_within};
+        let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fixture.invalid") };
+        let mut views = matrix_engine::ViewRequests::new(); // dropping it cancels the tag
+        let tag = views.start(scope).unwrap();
+        decode_within(data, mime, &tag, (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)).await
+    }
+
+    #[tokio::test]
+    async fn every_picture_format_reaches_the_clipboard_as_rgba() {
+        for (format, mime) in [(Png, "image/png"), (Jpeg, "image/jpeg"), (Gif, "image/gif"), (WebP, "image/webp")] {
+            // Wider than the bubble's 320x240: the clipboard must get the original size.
+            let (w, h, rgba) = pixels(decode(file(format, 640, 480), mime).await.unwrap()).unwrap();
+            assert_eq!((w, h, rgba.len()), (640, 480, 640 * 480 * 4), "{mime}");
+            let [r, g, b, a] = [rgba[0], rgba[1], rgba[2], rgba[3]];
+            assert!(r > 250 && g < 5 && b < 5 && a == 255, "{mime}: {:?}", [r, g, b, a]);
+        }
+    }
+
+    #[tokio::test]
+    async fn transparency_is_kept_and_a_huge_side_is_bounded() {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 40])).write_to(&mut out, Png).unwrap();
+        assert_eq!(pixels(decode(out.into_inner(), "image/png").await.unwrap()).unwrap().2[..4], [10, 20, 30, 40]);
+        let (w, h, _) = pixels(decode(file(Png, 5000, 10), "image/png").await.unwrap()).unwrap();
+        assert_eq!((w, h), (4096, 8));
+    }
+
+    #[tokio::test]
+    async fn broken_empty_or_oversized_bytes_never_become_a_bitmap() {
+        use matrix_engine::media::{MAX_IMAGE_PIXELS, MAX_MEDIA_BYTES};
+        let png = file(Png, 64, 64);
+        assert!(8001 * 5000 > MAX_IMAGE_PIXELS);
+        for (case, data, mime, expected) in [
+            ("empty", Vec::new(), "image/png", MediaError::InvalidImage),
+            ("garbage", vec![0x5a; 4096], "image/png", MediaError::InvalidImage),
+            ("truncated", png[..png.len() / 2].to_vec(), "image/png", MediaError::InvalidImage),
+            ("wrong mime", png.clone(), "image/jpeg", MediaError::InvalidImage),
+            ("not a picture type", png, "image/svg+xml", MediaError::UnsupportedType),
+            ("too many pixels", file(Png, 8001, 5000), "image/png", MediaError::TooLarge),
+            ("too many bytes", vec![0; MAX_MEDIA_BYTES + 1], "image/png", MediaError::TooLarge),
+        ] {
+            assert_eq!(decode(data, mime).await.err(), Some(expected), "{case}");
+        }
+    }
+
+    #[test]
+    fn copy_labels_and_toasts_are_translated() {
+        for lang in ["it", "vec", "la", "tlh"] {
+            for text in ["Copy image", "Image copied", "Copy failed", "Image cannot be used"] {
+                assert_ne!(crate::i18n::tr(lang, "", text), text, "{lang}: {text}");
+            }
+        }
+    }
+
+    /// Run under `xvfb-run`: another process (xclip) reads what «Copy» put on the clipboard.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "requires private display"]
+    fn another_program_reads_the_copied_picture() {
+        let rgba = [[255, 0, 0, 255], [0, 255, 0, 128]].concat();
+        assert!(copy(Preview { width: 2, height: 1, rgba: rgba.clone(), anim: None }));
+        let out = std::process::Command::new("xclip").args(["-selection", "clipboard", "-t", "image/png", "-o"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(image::load_from_memory(&out.stdout).unwrap().into_rgba8().into_raw(), rgba);
     }
 }

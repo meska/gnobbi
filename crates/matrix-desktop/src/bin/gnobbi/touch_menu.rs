@@ -1442,6 +1442,7 @@ mod tests {
             (MediaKind::Image, "Holiday", true, vec!["Copy", "Copy image", "Save"]),
             (MediaKind::Image, "", false, vec!["Save"]),
             (MediaKind::Video, "", true, vec![]),
+            (MediaKind::Audio, "", true, vec![]),
             (MediaKind::File, "", true, vec![]),
         ] {
             let mut e = crate::timeline::test_media("$c", kind, "Media", Some(1024));
@@ -1462,6 +1463,48 @@ mod tests {
             assert_eq!(labels, expected, "{kind:?}, caption {caption:?}, shown {shown}");
             s.close_menu();
         }
+        // No picture to copy: plain text (its «Copy» is the text), a deleted one, one that cannot be decrypted.
+        for (what, redacted, utd) in [("text", false, false), ("redacted", true, false), ("undecryptable", false, true)] {
+            let mut e = crate::timeline::test_media("$c", MediaKind::Image, "Media", Some(1024));
+            let TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            (e.text, e.redacted, e.utd) = ("Holiday".into(), redacted, utd);
+            if what == "text" {
+                e.media = None;
+            }
+            let id = e.id.clone();
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            s.pictures.insert(target.clone(), ctx.load_texture("c", egui::ColorImage::filled([1, 1], egui::Color32::RED), Default::default()));
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions: Default::default() }) }));
+            assert!(shown_picture(&s).is_none(), "{what}");
+            let rows = entries(&s).map(|(_, rows)| rows).unwrap_or_default();
+            assert!(!rows.iter().any(|(a, _)| *a == Action::CopyImage), "{what}");
+            s.close_menu();
+        }
+    }
+
+    #[test]
+    fn copy_entries_are_named_buttons_for_screen_readers_in_the_phone_menu() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let items = [(Action::Copy, false), (Action::CopyImage, false)];
+        for language in ["en", "it"] {
+            use matrix_desktop::i18n::{Preference, apply};
+            apply(Preference::Fixed(language), None);
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 800.));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let content = Content { react: false, grid: false, own: &|_| false, items: &items, readers: &[], avatars: &Default::default(), scroll: false, cell: CELL, row: ROW, gap: 0., picker: 0. };
+                block(ui, &content, &t);
+            });
+            out.textures_delta.clear();
+            let nodes = out.platform_output.accesskit_update.expect("accessibility tree").nodes;
+            let names: Vec<_> = nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Button).filter_map(|(_, n)| n.label()).collect();
+            let expected: &[&str] = if language == "it" { &["Copia", "Copia immagine"] } else { &["Copy", "Copy image"] };
+            assert!(expected.iter().all(|e| names.contains(e)), "{language}: {names:?}");
+        }
+        matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed("en"), None);
     }
 
     #[test]

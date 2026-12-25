@@ -6864,6 +6864,39 @@ mod leave_tests {
         assert!(s.sticker_ask.is_none() && saves(&s) == 0, "no AddMessage, no original requested");
     }
 
+    /// «Copy» from the tap to the toast, with the engine's answers played on the media route.
+    #[test]
+    fn copy_picture_answers_with_a_toast_and_a_stale_answer_says_nothing() {
+        use matrix_engine::media::{DownloadedPng, MediaCommand, MediaError, MediaEvent, MediaVariant, Preview};
+        let (ctx, mut s) = (crate::icons::test_context(), session());
+        s.draft_scope = Some(bots());
+        let (commands, mut asked) = matrix_engine::bounded::<MediaCommand>(std::num::NonZeroUsize::new(8).unwrap());
+        let (mut answers, events) = matrix_engine::bounded::<MediaEvent>(std::num::NonZeroUsize::new(8).unwrap());
+        s.media_route = Some((commands, events));
+        let picture = |len| DownloadedPng { variant: MediaVariant::Original, bytes: Vec::new(), preview: Preview { width: 1, height: 1, rgba: vec![255; len], anim: None } };
+        for (answer, later_copy, expected) in [
+            (Err(MediaError::Failed), false, Some("Copy failed")),
+            (Err(MediaError::InvalidImage), false, Some("Image cannot be used")),
+            (Err(MediaError::UnsupportedType), false, Some("Image cannot be used")),
+            (Err(MediaError::TooLarge), false, Some("Copy failed")),
+            // Bytes that do not match the size never reach the clipboard.
+            (Ok(picture(3)), false, Some("Copy failed")),
+            (Err(MediaError::Failed), true, None),
+        ] {
+            s.notice = None;
+            s.copy_picture(EventId::new("$pic:t.invalid"));
+            s.drive_media(&ctx);
+            let Ok(MediaCommand::Download { tag, event, original: true, .. }) = asked.try_recv() else { panic!("the original is asked for") };
+            if later_copy {
+                crate::touch_menu::note_copy();
+            }
+            assert!(answers.try_send(MediaEvent::Downloaded { tag, event, result: answer }).is_ok());
+            s.drive_media(&ctx);
+            assert_eq!(s.notice.as_deref(), expected.map(i18n::t));
+        }
+        assert_eq!(saves(&s), 0, "a copy adds no sticker");
+    }
+
     #[test]
     fn save_after_the_question_sends_the_edit_and_a_plain_picture_never_asks() {
         let (ctx, mut s) = (crate::icons::test_context(), session());
