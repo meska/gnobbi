@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Posizione su mappa: con il mouse si ingrandisce anche con i pulsanti e con `+`/`-`, le frecce spostano la mappa, e la finestra di invio su desktop riparte dall'ultimo punto e zoom inviati se il sistema non fornisce una posizione.
 - Chat: il testo che stai leggendo resta fermo quando compare «Nuovi messaggi», cambia la riga della data o arrivano messaggi più vecchi con il menu di un messaggio aperto.
 - Android: con l'app chiusa la notifica mostra mittente e testo del messaggio invece di restare generica.
 - Accesso: se il server non risponde o il profilo locale non è disponibile, il messaggio non chiede più di controllare le credenziali.
