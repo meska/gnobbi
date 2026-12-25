@@ -5,6 +5,10 @@
 pub const MAX_FRAMES: usize = 200;
 /// Longest side of a frame, in pixels.
 pub const MAX_SIDE: u32 = 512;
+/// What a wider source is shrunk to: 200 frames of 16:9 stay within [`MAX_BYTES`].
+const SHRUNK_SIDE: u32 = 360;
+/// Longest side accepted from a picture another client sent; over [`MAX_SIDE`] the frames are shrunk.
+pub const MAX_SOURCE_SIDE: u32 = 4 * MAX_SIDE;
 /// All decoded frames together (they live in memory as RGBA).
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Shortest delay played: browsers do the same with the 0-10 ms files that are common in the wild.
@@ -51,9 +55,12 @@ pub enum NoAnim {
 }
 
 /// All frames of an animated GIF, WebP or APNG; `None` when it is not animated, is over a limit or is broken.
+/// Sources wider than [`MAX_SIDE`] (up to [`MAX_SOURCE_SIDE`]) are shrunk while decoding.
 #[cfg(feature = "sdk")]
 pub fn decode(data: &[u8]) -> Option<Frames> {
-    probe(data, MAX_SIDE, MAX_SIDE, false).ok()
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let fit = if w.max(h) > MAX_SIDE { SHRUNK_SIDE } else { MAX_SIDE };
+    probe(data, MAX_SOURCE_SIDE, fit, false).ok()
 }
 
 /// Like [`decode`] but accepts frames up to `max_side` and shrinks each one, as soon as it is decoded, to fit `fit` px
@@ -94,15 +101,20 @@ fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames,
     if width == 0 || height == 0 {
         return Err(NoAnim::Broken);
     }
+    // The app's default log filter only lets this target through.
+    let over = |frames: usize| {
+        tracing::warn!(target: "matrix_engine::room_sync", frames, width, height, "animation over a limit: shown still");
+        NoAnim::OverLimit
+    };
     // One frame over the memory limit is refused before any frame is decoded.
     if width as usize * height as usize * 4 > MAX_BYTES {
-        return Err(NoAnim::OverLimit);
+        return Err(over(0));
     }
     // A single big picture is not an animation: only a second frame makes the side limit a real over-limit.
     let mut frames = frames;
     if width > max_side || height > max_side {
         let two = !tell_why || (frames.next().is_some() && frames.next().is_some());
-        return Err(if two { NoAnim::OverLimit } else { NoAnim::NotAnimated });
+        return Err(if two { over(0) } else { NoAnim::NotAnimated });
     }
     let scale = (f64::from(fit) / f64::from(width.max(height))).min(1.0);
     let (w, h) = (((f64::from(width) * scale).round() as u32).clamp(1, width), ((f64::from(height) * scale).round() as u32).clamp(1, height));
@@ -116,13 +128,13 @@ fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames,
             return Err(NoAnim::Broken);
         }
         if scaled {
-            buffer = image::imageops::resize(&buffer, w, h, image::imageops::FilterType::Lanczos3);
+            // Box filter: Lanczos over 150 frames outlasts the download deadline on a slow build.
+            buffer = image::imageops::thumbnail(&buffer, w, h);
         }
         bytes += buffer.as_raw().len();
         // Stops while decoding: a hostile file never gets to fill memory.
         if rgba.len() >= MAX_FRAMES || bytes > MAX_BYTES {
-            tracing::debug!(frames = rgba.len(), bytes, width, height, "animation over a limit: shown still");
-            return Err(NoAnim::OverLimit);
+            return Err(over(rgba.len()));
         }
         delays_ms.push((n / d.max(1)).max(MIN_DELAY_MS));
         rgba.push(buffer.into_raw());
@@ -176,6 +188,33 @@ mod tests {
         let f = decode(&out).expect("150 frames at 400x225 must animate");
         assert_eq!((f.rgba.len(), f.width, f.height), (150, w, h));
         assert!(f.bytes() <= MAX_BYTES);
+    }
+
+    fn sized_gif(w: u32, h: u32, n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 30);
+            for i in 0..n {
+                let img = image::RgbaImage::from_pixel(w, h, image::Rgba([(i % 2) as u8 * 255, 0, 0, 255]));
+                encoder.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(40, 1))).unwrap();
+            }
+        }
+        out
+    }
+
+    /// Pictures from other clients are not shrunk before sending: wider than the frame side they still play, shrunk here.
+    #[test]
+    fn wide_gif_from_another_client_is_shrunk_and_animates() {
+        let f = decode(&sized_gif(640, 360, 150)).expect("640x360x150 must animate");
+        assert_eq!((f.rgba.len(), f.width, f.height, f.scaled), (150, 360, 203, true));
+        assert!(f.bytes() <= MAX_BYTES);
+    }
+
+    #[test]
+    fn shrunk_gifs_keep_the_frame_memory_and_side_limits() {
+        assert!(decode(&sized_gif(640, 640, 200)).is_none(), "200 frames of 360x360 are over 64 MiB");
+        assert!(decode(&sized_gif(640, 360, MAX_FRAMES + 1)).is_none());
+        assert!(decode(&sized_gif(MAX_SOURCE_SIDE + 1, 8, 2)).is_none());
     }
 
     #[test]

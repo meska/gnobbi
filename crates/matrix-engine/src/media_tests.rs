@@ -1555,14 +1555,24 @@ fn media_store_takes_only_images_and_a_poisoned_entry_is_a_miss() {
 }
 
 /// GIFs sent by another member of a group, read as the timeline reads them (`original: false`, automatic original allowed
-/// when `info.size` is declared and within the cap). `FIXTURE_GIF_DIR` holds the files listed below.
+/// when `info.size` is declared and within the cap), including ones wider than a sticker.
 #[test]
-#[ignore = "requires a disposable homeserver (FIXTURE_AUTH_CONFIG) and FIXTURE_GIF_DIR"]
+#[ignore = "requires a disposable homeserver (FIXTURE_AUTH_CONFIG)"]
 fn disposable_group_gif_from_another_member_keeps_its_frames() {
     use matrix_sdk::ruma::{api::client::room::create_room, events::room::encryption::RoomEncryptionEventContent, events::InitialStateEvent};
     runtime().block_on(async {
         let config = fixture();
-        let dir = std::path::PathBuf::from(std::env::var("FIXTURE_GIF_DIR").expect("gif dir"));
+        let gif = |w: u32, h: u32, n: u8| {
+            let mut out = Vec::new();
+            {
+                let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 30);
+                for i in 0..n {
+                    let pixels = image::RgbaImage::from_pixel(w, h, image::Rgba([(i % 2) * 255, 0, 0, 255]));
+                    encoder.encode_frame(image::Frame::new(pixels)).unwrap();
+                }
+            }
+            out
+        };
         let alice = login(&config, "alice", 26).await;
         let bob = login(&config, "bob", 27).await;
         let (a, b) = (alice.client.clone().unwrap(), bob.client.clone().unwrap());
@@ -1581,21 +1591,10 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
             for client in [&a, &b] { crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap(); }
             let room = b.get_room(&room_id).unwrap();
             room.sync_members().await.unwrap();
-            // (file, msgtype, mimetype, declare info.size, extra info)
-            for (file, msgtype, mime, sized) in [
-                ("small_40f.gif", "m.image", "image/gif", true),
-                ("final_factory.gif", "m.image", "image/gif", true),
-                ("wide_10f.gif", "m.image", "image/gif", true),
-                ("clip_150f_640px.gif", "m.image", "image/gif", true),
-                ("small_40f.gif", "m.image", "image/gif", false),
-                ("gifv.mp4", "m.video", "video/mp4", true),
-            ] {
-                let bytes = std::fs::read(dir.join(file)).unwrap();
-                let size = bytes.len();
-                let mut info = serde_json::json!({"mimetype": mime});
-                if sized { info["size"] = size.into(); }
-                if msgtype == "m.video" { info["fi.mau.gif"] = true.into(); info["fi.mau.autoplay"] = true.into(); info["fi.mau.loop"] = true.into(); }
-                let mut content = serde_json::json!({"msgtype": msgtype, "body": file, "info": info});
+            for (file, bytes) in [("small.gif", gif(240, 134, 40)), ("wide.gif", gif(640, 360, 10)), ("wide_150f.gif", gif(640, 360, 150))] {
+                let (mime, size) = ("image/gif", bytes.len());
+                let info = serde_json::json!({"mimetype": mime, "size": size});
+                let mut content = serde_json::json!({"msgtype": "m.image", "body": file, "info": info});
                 if encrypted {
                     let mut reader = std::io::Cursor::new(&bytes);
                     let uploaded = b.upload_encrypted_file(&mut reader).await.unwrap();
@@ -1608,7 +1607,7 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
                 let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id.as_str()) };
                 let mut requests = crate::ViewRequests::new();
                 let tag = requests.start(scope).unwrap();
-                let allowed = sized && size <= crate::media::MAX_MEDIA_BYTES;
+                let allowed = size <= crate::media::MAX_MEDIA_BYTES;
                 let got = crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed).await;
                 let (frames, text) = match &got {
                     Ok(d) => {
@@ -1617,7 +1616,7 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
                     }
                     Err(e) => (0, format!("errore {e:?}")),
                 };
-                let line = format!("RESULT encrypted={encrypted} {file} {msgtype} bytes={size} sized={sized}: {text}");
+                let line = format!("RESULT encrypted={encrypted} {file} bytes={size}: {text}");
                 println!("{line}");
                 if frames < 2 { bad.push(line); }
             }

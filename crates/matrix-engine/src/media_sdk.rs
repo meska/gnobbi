@@ -328,8 +328,13 @@ pub(crate) async fn download_png(
                 (file.url.clone(), Some(file))
             }
         };
-        // A server thumbnail of a GIF (or sticker WebP) is a still: those go for the original, capped while received.
-        let animated = mime == "image/gif" || (mime == "image/webp" && event.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker"));
+        // A server thumbnail of a GIF/WebP/APNG is a still: when the original may be read, go for it, capped while
+        // received. Otherwise (over the download limit or the user's settings) the still thumbnail is what is shown.
+        let may_move = crate::history::can_animate(Some(&mime));
+        let animated = may_move && original_allowed;
+        if may_move && !original && !original_allowed {
+            tracing::warn!(target: "matrix_engine::room_sync", %event_id, "original not downloaded (limit or settings): shown still");
+        }
         if !original && encrypted_file.is_none() && !animated {
             // Server thumbnail first; any miss (404, over the cap, not an image) falls back to the original.
             let request = matrix_sdk::media::MediaRequestParameters {
@@ -492,7 +497,7 @@ pub(crate) fn decodable_mime(mime: &str) -> bool {
 
 fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
     match mime {
-        "image/png" => Some(image::ImageFormat::Png),
+        "image/png" | "image/apng" => Some(image::ImageFormat::Png),
         "image/jpeg" => Some(image::ImageFormat::Jpeg),
         "image/webp" => Some(image::ImageFormat::WebP),
         "image/gif" => Some(image::ImageFormat::Gif),

@@ -2440,7 +2440,18 @@ mod cached_image_animation_tests {
         use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
         use crate::media::MediaVariant::{Original, Thumbnail};
 
-        for (index, original) in [include_bytes!("../tests/fixtures/two-frame.webp").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice(), include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice()].into_iter().enumerate() {
+        let webp = include_bytes!("../tests/fixtures/two-frame.webp").as_slice();
+        let apng = include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice();
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for red in [0, 255] {
+                encoder.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(640, 360, image::Rgba([red, 0, 0, 255])))).unwrap();
+            }
+        }
+        let cases = [(webp, "image/webp"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"),
+            (&gif, "image/gif"), (&gif, "image/gif"), (apng, "image/apng")];
+        for (index, (original, mime)) in cases.into_iter().enumerate() {
             let encrypt = |bytes: &[u8], uri| {
                 let mut input = std::io::Cursor::new(bytes);
                 let mut encryptor = matrix_sdk_crypto::AttachmentEncryptor::new(&mut input);
@@ -2455,7 +2466,7 @@ mod cached_image_animation_tests {
             let (thumb_cipher, thumb_file) = encrypt(&thumb_bytes, owned_mxc_uri!("mxc://fixture.invalid/thumb"));
             let (original_cipher, original_file) = encrypt(original, owned_mxc_uri!("mxc://fixture.invalid/original"));
             let event = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
-                "content":{"msgtype":"m.image", "body":"synthetic", "file":original_file, "info":{"mimetype":if index == 0 { "image/webp" } else { "image/png" }, "size":if index == 2 { 26 << 20 } else { original.len() }, "thumbnail_file":thumb_file}}});
+                "content":{"msgtype":"m.image", "body":"synthetic", "file":original_file, "info":{"mimetype":mime, "size":if index == 2 { 26 << 20 } else { original.len() }, "thumbnail_file":thumb_file}}});
             let sync = serde_json::json!({"pos":"1", "lists":{"all_rooms":{"count":1}}, "extensions":{}, "rooms":{"!image:fixture.invalid":{"initial":true, "joined_count":1, "required_state":[{"type":"m.room.member", "state_key":"@alice:fixture.invalid", "sender":"@alice:fixture.invalid", "event_id":"$member", "origin_server_ts":1, "content":{"membership":"join"}}], "timeline":[]}}});
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
@@ -2492,7 +2503,23 @@ mod cached_image_animation_tests {
             let tag = views.start(scope.clone()).unwrap();
             let id = EventId::new("$image");
             let mut cache = MediaCache::new(1024 * 1024);
-            let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5).await;
+            let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5 && index != 7).await;
+            // Animated types with a readable original go straight to it: a thumbnail is a still.
+            if matches!(index, 0 | 6 | 8) {
+                let got = result.unwrap();
+                assert_eq!(got.variant, Original, "case {index}");
+                let anim = got.preview.anim.expect("animates");
+                assert_eq!((anim.rgba.len(), anim.width.max(anim.height) <= 512), (2, true), "case {index}");
+                server.abort();
+                continue;
+            }
+            // Over the download limit (or not allowed): a still, never the original.
+            if index == 7 {
+                assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0);
+                assert_eq!(result.expect("a still").variant, Thumbnail);
+                server.abort();
+                continue;
+            }
             assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/thumb")).count(), 1);
             if index == 4 || index == 5 {
                 assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 0);
