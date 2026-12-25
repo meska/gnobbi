@@ -340,7 +340,8 @@ pub(super) fn busy_message(e: &io::Error, path: &Path, codes: &[i32]) -> String 
         return message(e);
     }
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    failed(&crate::i18n::t("{name} is in use: close other copies of Gnobbi or the antivirus, then try again").replace("{name}", &name))
+    let line = failed(&crate::i18n::t("{name} is in use: close other copies of Gnobbi or the antivirus, then try again").replace("{name}", &name));
+    format!("{line} (os error {})", e.raw_os_error().unwrap_or_default())
 }
 
 /// Size and hash again, immediately before the swap, then the bytes to the disk.

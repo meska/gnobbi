@@ -175,7 +175,7 @@ where
     // The same single atomic move, repeated while something holds a file for a moment.
     let mv = |a: &Path, b: &Path| install::retry_busy(install::BUSY, sleep, || mv(a, b));
     match &req.job {
-        Job::Install { ready } => install_job(dirs, &paths, ready, link, mv, spawn),
+        Job::Install { ready } => install_job(dirs, &paths, ready, link, mv, |t: &Path| install::retry_busy(install::BUSY, sleep, || spawn(t))),
         Job::Restore => restore_job(dirs, &paths, mv, spawn),
     }
 }
@@ -202,7 +202,7 @@ fn install_job(dirs: &AppDirs, paths: &Paths, ready: &Ready, link: impl Fn(&Path
     if let Err(e) = spawn(&paths.target) {
         // New build did not start: `prev` moves back (and is consumed), then the marker goes.
         return Err(match mv(&paths.prev, &paths.target) {
-            Ok(()) => install::cleanup(dirs, paths, to, &rm, install::message(&e)),
+            Ok(()) => install::cleanup(dirs, paths, to, &rm, install::busy_message(&e, &paths.target, install::BUSY)),
             Err(_) => install::failed(crate::i18n::t("start failed and restore failed")),
         });
     }
@@ -364,6 +364,23 @@ mod win {
         unsafe { MoveFileExW(PCWSTR(f.as_ptr()), PCWSTR(t.as_ptr()), MOVEFILE_REPLACE_EXISTING) }.map_err(os_error)
     }
 
+    /// Writes `copy` and starts it. Only the retried start can say "in use": a folder that
+    /// refuses the write is not writable.
+    pub(super) fn spawn_copy(me: &Path, copy: &Path, args: Vec<std::ffi::OsString>) -> Result<std::process::Child, String> {
+        let write = || -> io::Result<()> {
+            let mut src = std::fs::File::open(me)?;
+            let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(copy)?;
+            io::copy(&mut src, &mut dst)?;
+            dst.sync_all()
+        };
+        write().map_err(|e| install::message(&e))?;
+        // The copy was just written: an antivirus may still hold it.
+        let mut command = std::process::Command::new(copy);
+        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        crate::no_console_window(&mut command);
+        install::retry_busy(install::BUSY, &std::thread::sleep, || command.spawn()).map_err(|e| install::busy_message(&e, copy, install::BUSY))
+    }
+
     /// Copies this exe, starts the copy as helper and waits for `READY`. On any failure the
     /// copy is removed (after killing the child) and the caller keeps running.
     pub fn start(req: &Request) -> Result<(), String> {
@@ -375,17 +392,10 @@ mod win {
         }
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let copy = me.with_file_name(format!("{PREFIX}{}-{nonce}.exe", std::process::id()));
+        let mut child = spawn_copy(&me, &copy, req.to_args()).inspect_err(|_| {
+            let _ = std::fs::remove_file(&copy);
+        })?;
         let result = (|| {
-            let mut src = std::fs::File::open(&me)?;
-            let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?;
-            io::copy(&mut src, &mut dst)?;
-            dst.sync_all()?;
-            drop(dst);
-            // The copy was just written: an antivirus may still hold it.
-            let mut command = std::process::Command::new(&copy);
-            command.args(req.to_args()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-            crate::no_console_window(&mut command);
-            let mut child = install::retry_busy(install::BUSY, &std::thread::sleep, || command.spawn())?;
             let out = child.stdout.take().ok_or_else(|| io::Error::other(crate::i18n::t("helper without channel")))?;
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
@@ -405,6 +415,6 @@ mod win {
         if result.is_err() {
             let _ = std::fs::remove_file(&copy);
         }
-        result.map_err(|e| install::busy_message(&e, &copy, install::BUSY))
+        result.map_err(|e: io::Error| install::message(&e))
     }
 }

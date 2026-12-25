@@ -256,3 +256,12 @@ fn every_outcome_line_is_shown_once() {
         assert_eq!(take_outcome(&e.dirs), None, "{result}: second open shows nothing");
     }
 }
+
+#[test]
+fn a_saved_failure_reaches_the_update_row_as_one_line() {
+    let e = env("failure-row");
+    save_failure(&e.dirs, 11, "Update failed: error\nsecond line").unwrap();
+    let state = std::sync::Mutex::new(super::stage::UpdateState::default());
+    show_failure(&e.dirs, &state);
+    assert_eq!(state.lock().unwrap().error.as_deref(), Some("Update failed: error"));
+}

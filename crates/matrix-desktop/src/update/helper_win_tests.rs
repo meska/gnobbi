@@ -91,16 +91,14 @@ fn a_parent_that_stays_times_out_and_one_that_left_does_not() {
 }
 
 #[test]
-#[ignore = "known gap: a folder without write permission is reported as a file in use"]
 fn a_denied_folder_is_not_reported_as_a_file_in_use() {
     let d = dir("denied");
     let user = std::env::var("USERNAME").unwrap();
     let acl = |args: &[&str]| assert!(Command::new("icacls").arg(&d).args(args).status().unwrap().success());
     acl(&["/deny", &format!("{user}:(WD)")]);
-    let e = std::fs::OpenOptions::new().write(true).create_new(true).open(d.join(".gnobbi-helper-1-1.exe")).unwrap_err();
+    let got = win::spawn_copy(&std::env::current_exe().unwrap(), &d.join(".gnobbi-helper-1-1.exe"), Vec::new());
     acl(&["/remove:d", &user]);
-    // What `win::start` does with that error.
-    let line = install::busy_message(&e, &d.join(".gnobbi-helper-1-1.exe"), install::BUSY);
-    println!("{e} -> {line}");
-    assert_eq!(line, install::message(&e));
+    let line = got.map(drop).unwrap_err();
+    println!("{line}");
+    assert_eq!(line, install::message(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
 }

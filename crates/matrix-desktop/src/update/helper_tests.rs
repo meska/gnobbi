@@ -309,6 +309,7 @@ fn a_file_held_for_good_ends_in_one_line_with_the_target_intact() {
         let e = r.unwrap_err();
         assert!(e.starts_with("Update failed: gnobbi.exe is in use") && e.lines().count() == 1, "{e}");
         assert!(!e.contains(&*fx.target().parent().unwrap().to_string_lossy()), "no full path: {e}");
+        assert!(e.ends_with(&format!(" (os error {code})")), "{e}");
         let total: Duration = waits.iter().sum();
         assert!(tries > 1 && (10..=15).contains(&total.as_secs()), "{tries} tries, {total:?}");
         assert_eq!(fx.text(fx.target()), "old");
@@ -380,7 +381,6 @@ fn the_retry_budget_is_ten_attempts() {
 }
 
 #[test]
-#[ignore = "known gap: starting the freshly moved build is not retried"]
 fn a_briefly_held_new_build_is_still_started() {
     let fx = fixture("spawn-busy");
     let tries = Cell::new(0);
@@ -390,4 +390,13 @@ fn a_briefly_held_new_build_is_still_started() {
     };
     fx.run(link, mv, spawn).unwrap();
     assert_eq!(fx.text(fx.target()), "new");
+}
+
+#[test]
+fn a_new_build_held_for_good_is_rolled_back_in_one_line() {
+    let fx = fixture("spawn-held");
+    let e = fx.run(link, mv, |_| Err(io::Error::from_raw_os_error(32))).unwrap_err();
+    assert!(e.starts_with("Update failed: gnobbi.exe is in use") && e.ends_with("(os error 32)") && e.lines().count() == 1, "{e}");
+    assert_eq!(fx.text(fx.target()), "old");
+    assert!(!fx.prev().exists() && !fx.marker().exists());
 }
