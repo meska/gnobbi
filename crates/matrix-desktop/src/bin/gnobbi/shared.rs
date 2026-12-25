@@ -21,6 +21,8 @@ fn side(width: f32, cols: usize) -> f32 {
 pub struct State {
     pub scope: matrix_domain::RoomScope,
     pub tab: SharedTab,
+    /// Shown by the separate window of `scope`, not by the main one.
+    pub in_window: bool,
     pub items: Vec<SharedItem>,
     pub more: MoreHits,
     /// Pictures on screen this frame: the thumbnails the session asks for first.
@@ -34,7 +36,7 @@ pub struct State {
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: SharedTab) -> Self {
-        Self { scope, tab, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1., reveal: None, lit: None }
+        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1., reveal: None, lit: None }
     }
 
     pub fn set(&mut self, state: SharedState) {

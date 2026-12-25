@@ -1533,8 +1533,8 @@ impl Session {
                 if kind == matrix_desktop::auto_download::Kind::Photo && (!self.pictures.contains_key(&id) || (self.media.loading() && self.media.event() == Some(&id))) { continue; }
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
             }
-            // The grid's pictures on screen come first.
-            if let Some(shared) = self.shared.as_ref().filter(|s| s.tab == SharedTab::Media) {
+            // The grid's pictures on screen come first (a window's view is picked with that window, below).
+            if let Some(shared) = self.shared.as_ref().filter(|s| !s.in_window && s.tab == SharedTab::Media) {
                 let on_screen: Vec<_> = shared.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
                 videos.extend(shared.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
@@ -1549,7 +1549,7 @@ impl Session {
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
                 let row = messages.events().iter().chain(thread.iter().copied()).find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id));
-                let size = self.shared.as_ref().filter(|s| s.tab == SharedTab::Media && s.visible.contains(&id))
+                let size = self.shared.as_ref().filter(|s| !s.in_window && s.tab == SharedTab::Media && s.visible.contains(&id))
                     .and_then(|s| s.items.iter().find(|item| item.event_id == id.as_str()).map(|item| item.size))
                     .or_else(|| row.map(media_size));
                 self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
@@ -1562,7 +1562,7 @@ impl Session {
             let Some(messages) = &w.messages else { continue };
             let on_screen = w.heights.on_screen.iter().collect();
             let media = &self.media;
-            let MediaPick { videos, mut wanted, files } = pick_media(messages.events().iter().rev(), &on_screen, policy, net, |id| media.fetched(id));
+            let MediaPick { mut videos, mut wanted, files } = pick_media(messages.events().iter().rev(), &on_screen, policy, net, |id| media.fetched(id));
             for (id, kind) in files {
                 if kind == matrix_desktop::auto_download::Kind::Photo && self.pictures.contains_key(&id) && !(self.media.loading() && self.media.event() == Some(&id)) && self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
             }
@@ -1576,6 +1576,12 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
+            let grid = self.shared.as_ref().filter(|s| s.in_window && s.tab == SharedTab::Media && s.scope == *scope);
+            if let Some(grid) = grid {
+                let on_screen: Vec<_> = grid.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
+                videos.extend(grid.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
+                wanted.splice(0..0, on_screen);
+            }
             if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
                 wanted.insert(0, id);
             }
@@ -1585,7 +1591,8 @@ impl Session {
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
                 let row = messages.events().iter().find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id));
-                self.media.authorize_inline_original(row.is_some_and(|e| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, media_size(e))));
+                let size = grid.and_then(|s| s.items.iter().find(|item| item.event_id == id.as_str())).map(|item| item.size).or_else(|| row.map(media_size));
+                self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
                 self.media.refreshed(&id);
             }
         }
@@ -1771,17 +1778,21 @@ impl Session {
             self.read_dirty = true;
             self.read_after = None;
             self.messages = Some(DemoHistory::new(request.tag.scope().clone(), 0));
-            self.close_viewer();
+            if !self.viewer_in_window() { self.close_viewer(); }
             self.video_seen.clear();
             self.thread_ask = Default::default();
             self.media.clear();
-            self.close_shared(request.tag.scope().clone());
+            // The original a window's viewer waits for went with the clear: ask again.
+            if let Some(v) = self.viewer.as_ref().filter(|v| v.in_window && v.waits_original())
+                && let Some(scope) = self.media_scope(&v.id) { self.media.request_original(scope, v.id.clone()); }
+            if self.window_view().is_none() { self.close_shared(request.tag.scope().clone()); }
             self.audio = None;
             self.audio_seek = None;
             // The windows keep the pictures of their rows.
             let kept: std::collections::HashSet<&EventId> = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref()).flat_map(|m| m.events()).filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id), _ => None }).collect();
-            self.pictures.retain(|id, _| kept.contains(id));
-            crate::animation::retain(|k| kept.iter().any(|id| id.as_str() == k));
+            let grid: std::collections::HashSet<&str> = self.shared.iter().filter(|s| s.in_window).flat_map(|s| &s.items).map(|i| i.event_id.as_str()).collect();
+            self.pictures.retain(|id, _| kept.contains(id) || grid.contains(id.as_str()));
+            crate::animation::retain(|k| grid.contains(k) || kept.iter().any(|id| id.as_str() == k));
             self.members = None;
             self.members_failed = false;
             (self.members_page, self.member_order_fresh) = (false, false);
@@ -1799,7 +1810,7 @@ impl Session {
             self.pending = Some(request);
             changed = true;
         } else if scope.is_none() && self.messages.take().is_some() {
-            self.close_viewer();
+            if !self.viewer_in_window() { self.close_viewer(); }
             self.video_seen.clear();
             self.media.clear();
             changed = true;
@@ -2264,7 +2275,7 @@ impl Session {
 
     /// Queues the members read and the message, user and room searches that follow the UI state.
     fn queue_lookups(&mut self) {
-        if !self.info_open && let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) {
+        if !self.info_open && let Some(scope) = self.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) {
             self.close_shared(scope);
         }
         let joined = self.sidebar.selected().map_or(0, |r| r.info.joined_members);
@@ -3739,6 +3750,8 @@ impl Session {
     pub fn open_shared_viewer(&mut self, id: EventId, video: bool, name: String) {
         self.open_viewer(id, video, name);
         self.viewer_shared = self.viewer.is_some();
+        let in_window = self.window_view().is_some();
+        if let Some(viewer) = &mut self.viewer { viewer.in_window = in_window; }
         self.shared_more_for_viewer();
     }
 
@@ -3753,7 +3766,7 @@ impl Session {
     }
 
     pub fn open_viewer(&mut self, id: EventId, video: bool, name: String) {
-        let Some(scope) = self.draft_scope.clone() else { return };
+        let Some(scope) = self.media_scope(&id) else { return };
         self.close_viewer();
         self.media.cancel_video_bytes();
         self.viewer_shared = false;
@@ -3895,11 +3908,12 @@ impl Session {
                 }
             }
         }
-        if let Some(scope) = self.draft_scope.clone()
-            && let Some(key) = self.video_wanted.iter().map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
+        if let Some(key) = self.video_wanted.iter().map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
                 .find(|key| !self.video.has(key) && !self.video_failed.contains(key))
+            && let id = EventId::new(&key)
+            && let Some(scope) = self.media_scope(&id)
         {
-            self.media.request_video_bytes(scope, EventId::new(&key));
+            self.media.request_video_bytes(scope, id);
         }
         // Nothing plays in the bubbles while the app sleeps or the viewer covers them.
         #[cfg(target_os = "ios")]
@@ -3987,14 +4001,15 @@ impl Session {
         self.video.close_fullscreen();
         self.video_wanted = None;
         if item.video { self.viewer_video_start(&item.id); }
-        if !item.video && let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, item.id.clone()); }
+        if !item.video && let Some(scope) = self.media_scope(&item.id) { self.media.request_original(scope, item.id.clone()); }
         self.shared_more_for_viewer();
     }
 
     /// The original of the viewer's picture did not come and its wait is over: ask again, on the lane that drops any earlier request.
     fn viewer_retry(&mut self, ctx: &egui::Context, now: std::time::Instant) {
+        let scope = self.viewer.as_ref().and_then(|v| self.media_scope(&v.id));
         let Some(viewer) = &mut self.viewer else { return };
-        if viewer.retry_due(now) && let Some(scope) = self.draft_scope.clone() { matrix_domain::vtrace!("session retry request id={}", viewer.id.as_str()); self.media.request_original(scope, viewer.id.clone()); }
+        if viewer.retry_due(now) && let Some(scope) = scope { matrix_domain::vtrace!("session retry request id={}", viewer.id.as_str()); self.media.request_original(scope, viewer.id.clone()); }
         if let Some(wait) = viewer.retry_wait(now) { ctx.request_repaint_after(wait); }
     }
 
@@ -4045,7 +4060,8 @@ impl Session {
             crate::viewer::Action::Close => { self.close_viewer(); }
             crate::viewer::Action::Retry => {
                 viewer.again();
-                if let Some(scope) = self.draft_scope.clone() { self.media.request_original(scope, viewer.id.clone()); }
+                let id = viewer.id.clone();
+                if let Some(scope) = self.media_scope(&id) { self.media.request_original(scope, id); }
                 ctx.request_repaint();
             }
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -4054,7 +4070,9 @@ impl Session {
                 self.save(ctx, event, &name);
             }
             crate::viewer::Action::Open => {
-                if let Some(scope) = self.draft_scope.clone() { viewer.failed = false; self.media.request_video(scope, viewer.id.clone()); }
+                viewer.failed = false;
+                let id = viewer.id.clone();
+                if let Some(scope) = self.media_scope(&id) { self.media.request_video(scope, id); }
             }
             crate::viewer::Action::Origin => self.go_to_original(crate::layout::compact(ctx)),
             crate::viewer::Action::None => {}
@@ -4072,7 +4090,7 @@ impl Session {
         // Read before the panel closes: only its items know the thread root.
         let root = self.shared.as_ref().and_then(|s| s.items.iter().find(|i| i.event_id == id.as_str())).and_then(|i| i.thread_root.clone());
         self.close_viewer();
-        if let Some(scope) = self.shared.as_ref().map(|s| s.scope.clone()) { self.close_shared(scope); }
+        if let Some(scope) = self.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) { self.close_shared(scope); }
         if one_column { self.info_open = false; }
         let open = |t: &ThreadState| t.root != id && (t.history.as_ref().is_some_and(|h| h.row(&id).is_some()) || root.as_deref() == Some(t.root.as_str()));
         match self.thread.as_ref().filter(|t| open(t)) {
@@ -4088,11 +4106,33 @@ impl Session {
         self.jump_term = None;
     }
 
+    /// The separate window that shows the media view, if one does.
+    pub fn window_view(&self) -> Option<&matrix_domain::RoomScope> {
+        self.shared.as_ref().filter(|s| s.in_window).map(|s| &s.scope)
+    }
+
+    /// The open viewer belongs to a separate window: it is drawn there, and the main window leaves it alone.
+    pub fn viewer_in_window(&self) -> bool {
+        self.viewer.as_ref().is_some_and(|v| v.in_window)
+    }
+
+    /// Room a media action on `event` goes to: the window's for an item of the window's media view, else the open room.
+    fn media_scope(&self, event: &EventId) -> Option<matrix_domain::RoomScope> {
+        self.shared.as_ref().filter(|s| s.in_window && s.items.iter().any(|i| i.event_id == event.as_str())).map(|s| s.scope.clone()).or_else(|| self.draft_scope.clone())
+    }
+
     /// Opens «Media, files and links» of the open room (on its first tab, or on `tab`).
     pub fn open_shared(&mut self, tab: SharedTab) {
         let Some(scope) = self.draft_scope.clone() else { return };
+        self.open_shared_in(scope, tab, false);
+    }
+
+    /// One view per account (the engine reads one list at a time): the last one opened, in the main window or in a room's own, wins.
+    pub fn open_shared_in(&mut self, scope: matrix_domain::RoomScope, tab: SharedTab, in_window: bool) {
+        if self.viewer_in_window() && !(in_window && self.window_view() == Some(&scope)) { self.close_viewer(); }
         self.forget_redacted();
         let mut shared = crate::shared::State::new(scope.clone(), tab);
+        shared.in_window = in_window;
         // A live list is not read again: the engine goes on from its token. Any other (missing, failed, after a gap) is read from the newest page.
         self.shared_tick += 1;
         let held = self.shared_cache.get_mut(&(scope.clone(), tab)).map(|h| { h.used = self.shared_tick; &*h });
@@ -4153,15 +4193,35 @@ impl Session {
 
     /// Closes it; the engine stops reading for it.
     pub fn close_shared(&mut self, scope: matrix_domain::RoomScope) {
+        if self.viewer_in_window() { self.close_viewer(); }
         if self.shared.take().is_some() {
             self.viewer_shared = false;
             self.op_queue.push(OperationCommand::SharedMedia { scope, tab: None, resume: None });
         }
     }
 
+    /// Draws «Media, files and links» in the panel of the window that owns it and applies what was done there. Returns a clicked link.
+    pub fn shared_view(&mut self, ui: &mut egui::Ui, width: f32, cols: usize, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
+        let mut st = self.shared.take()?;
+        let (transfer, saved, scope, tab, in_window) = (self.transfer(), self.saved_ids(), st.scope.clone(), st.tab, st.in_window);
+        let mut out = crate::shared::Out::default();
+        crate::dir::panel_end("shared").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| out = crate::shared::show(ui, &mut st, &self.pictures, transfer, &saved, cols, t)));
+        self.shared = Some(st);
+        if out.back { self.close_shared(scope); return None; }
+        if let Some(next) = out.tab.filter(|n| *n != tab) { self.open_shared_in(scope, next, in_window); }
+        if let Some((id, video, name)) = out.picture { self.open_shared_viewer(id, video, name); }
+        if let Some((id, name)) = out.open { self.open_file(id, name); }
+        if let Some((id, name)) = out.share { self.share_file(id, name); }
+        if let Some((id, name)) = out.save { self.save(ui.ctx(), id, &name); }
+        if let Some(id) = out.reveal { self.reveal_file(&id); }
+        if out.cancel { self.cancel_transfer(); }
+        if out.more { self.more_shared(); }
+        out.link
+    }
+
     /// On desktop the three attachment actions ask first; mobile stages as before.
     pub fn save(&mut self, _ctx: &egui::Context, event: EventId, name: &str) {
-        let Some(scope) = self.draft_scope.clone() else { return };
+        let Some(scope) = self.media_scope(&event) else { return };
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             if self.pending_save.is_some() { return; }
@@ -4584,7 +4644,7 @@ impl Session {
     pub fn file_request(&self) -> Option<bool> { self.opening_file.as_ref().map(|_| self.opening_share) }
 
     fn fetch_file(&mut self, event: EventId, name: String, share: bool) {
-        let Some(scope) = self.draft_scope.clone() else { return };
+        let Some(scope) = self.media_scope(&event) else { return };
         self.opening_share = share;
         self.media.cancel_original();
         self.opening_file = Some(event.clone());

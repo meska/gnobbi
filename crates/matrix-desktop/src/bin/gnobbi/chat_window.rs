@@ -188,8 +188,14 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 w.poll_open = false;
                 if let Some(draft) = done { s.send_poll(scope.clone(), draft); }
             }
+            // Info closed (or search opened) over the media view: it goes, and the engine stops reading for it.
+            if !w.info_open && s.window_view() == Some(scope) { s.close_shared(scope.clone()); }
             // Info and search of this window's room, inside the window (the main window's panels and flags stay as they are).
-            if w.info_open {
+            if w.info_open && s.window_view() == Some(scope) {
+                // Three columns: the panel is as narrow as a phone.
+                link = link.take().or(s.shared_view(ui, 300., crate::shared::columns(true), t));
+            } else if w.info_open {
+                let mut media = false;
                 crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) else { return };
                     let members = s.members.as_ref().filter(|m| m.scope == *scope);
@@ -202,8 +208,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let mut aliases = crate::info::AliasView { data: None, error: None, input: &mut alias_input, action: None };
                     let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, None, &s.avatars, t);
                     link = link.take().or(out.open_link);
+                    media = out.shared;
                     if status != was { s.status_choices.set(&room_id, status); }
                 }));
+                if media { s.open_shared_in(scope.clone(), matrix_engine::operations::SharedTab::Media, true); }
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
                 crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -234,10 +242,12 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 s.send_to(scope.clone(), body, w.attachment.take(), std::mem::take(&mut w.mentions));
                 w.activity(scope);
             }
+            if s.viewer_in_window() && s.window_view() == Some(scope) { s.show_viewer(ui.ctx()); }
         });
     }
     for scope in closed {
         if s.recording(&crate::session::Target::Window(scope.clone())).is_some() { s.stop_recording(false); }
+        if s.window_view() == Some(&scope) { s.close_shared(scope.clone()); }
         if let Some(w) = windows.close(&scope) {
             s.return_draft(scope, w.draft);
         }

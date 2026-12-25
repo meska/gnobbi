@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Finestra separata di una chat: «Media, file e link» ora si apre dentro la finestra, con il visualizzatore delle immagini.
 - Android: ora si incolla il testo copiato in altre app, in tutti i campi (tocco lungo → «Incolla», tasto Incolla della tastiera, Ctrl+V).
 - Menu del messaggio: «Copia» su un'immagine la mette negli appunti (con didascalia: «Copia» resta il testo, «Copia immagine» l'immagine). Su Android la voce non c'è.
 - Spazi nella barra laterale: quando la lista è tagliata (per esempio con la tastiera aperta) sfuma verso lo sfondo invece di finire con un taglio netto.

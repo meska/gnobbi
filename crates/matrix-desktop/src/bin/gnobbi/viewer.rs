@@ -142,6 +142,8 @@ impl Drop for FullscreenRestore {
 pub struct Viewer {
     pub id: EventId,
     video: bool,
+    /// Opened from a separate window's media view: drawn there, without the jump to the message (a window has none).
+    pub in_window: bool,
     /// A profile picture: not an event's media, so nothing to save or open.
     avatar: bool,
     pub name: String,
@@ -174,7 +176,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, avatar: false, name, original: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, in_window: false, avatar: false, name, original: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -184,7 +186,7 @@ impl Viewer {
 
     /// Shows another picture of the chat from the start: normal size, its own original on the way.
     pub fn go(&mut self, to: &Item) {
-        *self = Self::new(to.id.clone(), to.video, to.name.clone());
+        *self = Self { in_window: self.in_window, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
     }
 
     /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for (a picture not in the list, e.g. opened from a thread, never asks).
@@ -230,6 +232,9 @@ impl Viewer {
     /// Test hook: the full-resolution picture is in memory.
     #[cfg(test)]
     pub(crate) fn shows_original(&self) -> bool { self.original.is_some() }
+
+    /// A picture whose original has not come yet.
+    pub fn waits_original(&self) -> bool { !self.video && self.original.is_none() }
 
     /// A picture of the chat (not a profile picture): its thumbnail can be asked for.
     pub fn is_event(&self) -> bool {
@@ -386,7 +391,7 @@ impl Viewer {
                             }
                         } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
                     }
-                    if !self.avatar && crate::icons::button(ui, crate::icons::Icon::ArrowSquareOut, false, i18n::t("Message")).clicked() { action = Action::Origin; }
+                    if !self.avatar && !self.in_window && crate::icons::button(ui, crate::icons::Icon::ArrowSquareOut, false, i18n::t("Message")).clicked() { action = Action::Origin; }
                     if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
                         self.opening = true;
                         self.share = false;

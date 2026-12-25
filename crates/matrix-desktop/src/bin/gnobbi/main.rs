@@ -1107,12 +1107,12 @@ impl eframe::App for App {
                     else if session.profile.is_some() { session.profile = None; }
                     else if session.members_page { session.members_page = false; }
                     else if session.info_open {
-                        if let Some(scope) = session.shared.as_ref().map(|s| s.scope.clone()) { session.close_shared(scope); } else { session.info_open = false; }
+                        if let Some(scope) = session.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) { session.close_shared(scope); } else { session.info_open = false; }
                     }
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || session.viewer.is_some() {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.edit.is_some() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -1223,7 +1223,7 @@ impl eframe::App for App {
             if !go { self.sign_in(ui, &t); }
         }
         if self.open_failed() { self.sign_out_step(&ctx); }
-        if let Some(s) = &mut self.session { s.show_viewer(&ctx); }
+        if let Some(s) = &mut self.session && !s.viewer_in_window() { s.show_viewer(&ctx); }
         if let Some(s) = &mut self.session {
             #[cfg(debug_assertions)]
             stickers::fixture(&ctx, &mut s.stickers, &mut s.avatars);
@@ -2031,7 +2031,7 @@ impl App {
                 if self.list_open && room.is_some() && let Some(top) = side {
                     match top {
                         Side::Member => s.profile = None,
-                        Side::Info => if s.members_page { s.members_page = false } else if let Some(scope) = s.shared.as_ref().map(|x| x.scope.clone()) { s.close_shared(scope); } else { s.info_open = false },
+                        Side::Info => if s.members_page { s.members_page = false } else if let Some(scope) = s.shared.as_ref().filter(|x| !x.in_window).map(|x| x.scope.clone()) { s.close_shared(scope); } else { s.info_open = false },
                         Side::Search => s.search_open = false,
                         Side::Thread => s.thread = None,
                     }
@@ -2175,7 +2175,7 @@ impl App {
                 s.member_query.clear();
             }
         }
-        if self.session.as_ref().is_some_and(|s| s.info_open && s.shared.is_some() && (!single || side == Some(Side::Info)) && s.sidebar.selected().is_some()) {
+        if self.session.as_ref().is_some_and(|s| s.info_open && s.shared.as_ref().is_some_and(|x| !x.in_window) && (!single || side == Some(Side::Info)) && s.sidebar.selected().is_some()) {
             self.shared_panel(ui, t, single);
             return;
         }
@@ -2249,22 +2249,9 @@ impl App {
     /// «Media, files and links» in place of the info panel.
     fn shared_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool) {
         let Some(s) = &mut self.session else { return };
-        let Some(mut st) = s.shared.take() else { return };
-        let (transfer, saved, scope, tab) = (s.transfer(), s.saved_ids(), st.scope.clone(), st.tab);
-        let mut out = shared::Out::default();
-        let cols = shared::columns(single);
-        dir::panel_end("shared").exact_size(if single { ui.available_width() } else { 420. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| out = shared::show(ui, &mut st, &s.pictures, transfer, &saved, cols, t)));
-        s.shared = Some(st);
-        if out.back { s.close_shared(scope); return; }
-        if let Some(tab) = out.tab.filter(|n| *n != tab) { s.open_shared(tab); }
-        if let Some((id, video, name)) = out.picture { s.open_shared_viewer(id, video, name); }
-        if let Some((id, name)) = out.open { s.open_file(id, name); }
-        if let Some((id, name)) = out.share { s.share_file(id, name); }
-        if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
-        if let Some(id) = out.reveal { s.reveal_file(&id); }
-        if out.cancel { s.cancel_transfer(); }
-        if out.more { s.more_shared(); }
-        if out.link.is_some() { self.pending_web = out.link; }
+        let width = if single { ui.available_width() } else { 420. };
+        let link = s.shared_view(ui, width, shared::columns(single), t);
+        if link.is_some() { self.pending_web = link; }
     }
 
     /// The member card panel (right).
