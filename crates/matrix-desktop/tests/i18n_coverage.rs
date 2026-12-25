@@ -91,11 +91,11 @@ fn finds_literal_calls_only() {
 }
 
 #[test]
-fn picker_tab_labels_exist_in_every_catalog() {
+fn picker_and_shared_tab_labels_exist_in_every_catalog() {
     for l in LANGUAGES.iter().filter(|l| l.code != "en") {
         let (catalog, errors) = parse(l.source, l.plural_forms);
         assert!(errors.is_empty(), "{}: {errors:?}", l.code);
-        for key in ["Emoji", "Sticker", "GIF"] {
+        for key in ["Emoji", "Sticker", "GIF", "Photos", "Videos"] {
             assert!(catalog.get("").is_some_and(|rows| rows.contains_key(key)), "{}: {key}", l.code);
         }
     }

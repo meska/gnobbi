@@ -65,7 +65,7 @@ type Open = fn(&mut Session);
 fn pages() -> [(&'static str, &'static str, Open); 6] {
     [
         ("info", "Back", |s| s.info_open = true),
-        ("media", "Back", |s| { s.info_open = true; s.open_shared(matrix_engine::operations::SharedTab::Media); }),
+        ("media", "Back", |s| { s.info_open = true; s.open_shared(crate::shared::Tab::Photos); }),
         ("members", "Back", |s| { s.info_open = true; s.members_page = true; s.members = Some(crate::members::MemberList::new(s.draft_scope.clone().unwrap(), Vec::new(), "@a:t.invalid", &Default::default(), Default::default())); }),
         ("member card", "Close card", |s| { s.info_open = true; s.profile = Some(("@b:t.invalid".into(), matrix_engine::operations::UserProfile { user_id: "@b:t.invalid".into(), name: "Bea".into(), avatar: None, verified: None, ignored: None })); }),
         ("search", "Back", |s| s.search_open = true),

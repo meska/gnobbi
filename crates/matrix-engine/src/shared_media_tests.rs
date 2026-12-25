@@ -35,6 +35,20 @@ fn each_tab_takes_only_its_own_messages() {
 }
 
 #[test]
+fn stickers_and_gifs_are_listed_with_the_pictures() {
+    let sticker = json!({"type":"m.sticker","event_id":"$st","sender":"@al:s","origin_server_ts":11,"content":{"body":"ciao","url":"mxc://s/st","info":{"mimetype":"image/webp","size":9}}});
+    let gif = msg("$gif", json!({"msgtype":"m.image","body":"a.gif","url":"mxc://s/g","info":{"mimetype":"image/gif"}}));
+    for e in [&sticker, &gif] {
+        assert_eq!(classify(SharedTab::Media, e).map(|i| i.kind), Some(SharedKind::Image));
+        assert!(classify(SharedTab::Files, e).is_none() && classify(SharedTab::Links, e).is_none());
+    }
+    let live = live_of(false, std::slice::from_ref(&sticker));
+    assert_eq!(live.added.iter().map(|(t, i)| (*t, i.event_id.as_str())).collect::<Vec<_>>(), [(SharedTab::Media, "$st")]);
+    // A plain room's server must not drop them.
+    assert_eq!(filter(SharedTab::Media, false).types, Some(vec!["m.room.message".to_owned(), "m.sticker".to_owned()]));
+}
+
+#[test]
 fn redacted_messages_and_edits_are_never_listed() {
     let mut gone = msg("$gone", json!({"msgtype":"m.image","body":"a.png"}));
     gone["unsigned"] = json!({"redacted_because": {"type": "m.room.redaction"}});
@@ -54,7 +68,7 @@ fn urls_need_a_scheme_and_a_host() {
 #[test]
 fn only_a_plain_room_lets_the_server_filter() {
     let plain = filter(SharedTab::Media, false);
-    assert_eq!(plain.types, Some(vec!["m.room.message".to_owned()]));
+    assert_eq!(plain.types, Some(vec!["m.room.message".to_owned(), "m.sticker".to_owned()]));
     assert_eq!(plain.url_filter, Some(UrlFilter::EventsWithUrl));
     assert_eq!(filter(SharedTab::Files, false).url_filter, Some(UrlFilter::EventsWithUrl));
     // A link has no `url` key: the body is read here.

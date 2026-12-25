@@ -13,6 +13,34 @@ pub fn columns(single: bool) -> usize {
 
 const GAP: f32 = 2.;
 
+/// The tabs of the panel. Photos and videos are two views of the engine's one media list, so switching between them asks for nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Photos,
+    Videos,
+    Files,
+    Links,
+}
+
+impl Tab {
+    pub fn list(self) -> SharedTab {
+        match self {
+            Tab::Photos | Tab::Videos => SharedTab::Media,
+            Tab::Files => SharedTab::Files,
+            Tab::Links => SharedTab::Links,
+        }
+    }
+
+    /// Whether an item of the list is on this tab (stickers and GIFs are images).
+    fn holds(self, kind: SharedKind) -> bool {
+        match self {
+            Tab::Photos => kind == SharedKind::Image,
+            Tab::Videos => kind == SharedKind::Video,
+            Tab::Files | Tab::Links => true,
+        }
+    }
+}
+
 /// Side of a grid cell for `width` points and `cols` columns.
 fn side(width: f32, cols: usize) -> f32 {
     ((width - GAP * (cols as f32 - 1.)) / cols as f32).floor().max(1.)
@@ -20,7 +48,7 @@ fn side(width: f32, cols: usize) -> f32 {
 
 pub struct State {
     pub scope: matrix_domain::RoomScope,
-    pub tab: SharedTab,
+    pub tab: Tab,
     /// Shown by the separate window of `scope`, not by the main one.
     pub in_window: bool,
     pub items: Vec<SharedItem>,
@@ -35,7 +63,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(scope: matrix_domain::RoomScope, tab: SharedTab) -> Self {
+    pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
         Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1., reveal: None, lit: None }
     }
 
@@ -82,9 +110,14 @@ impl State {
         self.reveal = self.items.iter().any(|i| i.event_id == id.as_str()).then(|| id.clone());
     }
 
-    /// The pictures and videos in the order of the grid: what the viewer steps through.
+    /// The other view of the held media list. Its scroll is its own and starts at the top, so the switch itself asks for no older items.
+    pub fn switch(&mut self, tab: Tab) {
+        (self.tab, self.asked_at, self.reveal) = (tab, 0., None);
+    }
+
+    /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
     pub fn viewer_items(&self) -> Vec<crate::viewer::Item> {
-        self.items.iter().filter(|i| matches!(i.kind, SharedKind::Image | SharedKind::Video)).map(|i| item(i)).collect()
+        self.items.iter().filter(|i| self.tab.holds(i.kind) && matches!(i.kind, SharedKind::Image | SharedKind::Video)).map(item).collect()
     }
 }
 
@@ -101,7 +134,7 @@ fn picture_name(i: &SharedItem) -> String {
 #[derive(Default)]
 pub struct Out {
     pub back: bool,
-    pub tab: Option<SharedTab>,
+    pub tab: Option<Tab>,
     pub picture: Option<(EventId, bool, String)>,
     pub open: Option<(EventId, String)>,
     /// The Export icon of a touch card.
@@ -113,11 +146,12 @@ pub struct Out {
     pub more: bool,
 }
 
-fn tab_label(tab: SharedTab) -> &'static str {
+fn tab_label(tab: Tab) -> &'static str {
     match tab {
-        SharedTab::Media => i18n::t("Media"),
-        SharedTab::Files => i18n::t("Files"),
-        SharedTab::Links => i18n::t("Links"),
+        Tab::Photos => i18n::t("Photos"),
+        Tab::Videos => i18n::t("Videos"),
+        Tab::Files => i18n::t("Files"),
+        Tab::Links => i18n::t("Links"),
     }
 }
 
@@ -130,14 +164,14 @@ fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
 
 pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, saved: &std::collections::HashSet<EventId>, cols: usize, t: &DesignTokens) -> Out {
     let mut out = Out::default();
-    // One row: the «‹» (no title: the tabs name the page), then the three tabs sharing what is left.
+    // One row: the «‹» (no title: the tabs name the page), then the four tabs sharing what is left.
     ui.horizontal(|ui| {
         ui.add_space(4.);
         if crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked() {
             out.back = true;
         }
-        let w = ((ui.available_width() - 12. - 2. * ui.spacing().item_spacing.x) / 3.).max(0.);
-        for tab in [SharedTab::Media, SharedTab::Files, SharedTab::Links] {
+        let w = ((ui.available_width() - 12. - 3. * ui.spacing().item_spacing.x) / 4.).max(0.);
+        for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
             let on = st.tab == tab;
             if ui.add(egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on).min_size(Vec2::new(w, crate::mobile::target(crate::metrics::button())))).clicked() && !on {
                 out.tab = Some(tab);
@@ -146,14 +180,16 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     });
     ui.add_space(8.);
     st.visible.clear();
-    let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let tab = st.tab;
+    let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).show(ui, |ui| {
         ui.add_space(2.);
         let width = ui.available_width();
         match st.tab {
-            SharedTab::Media => {
+            Tab::Photos | Tab::Videos => {
                 let s = side(width, cols);
                 ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-                for row in st.items.chunks(cols) {
+                let shown: Vec<&SharedItem> = st.items.iter().filter(|i| tab.holds(i.kind)).collect();
+                for row in shown.chunks(cols) {
                     ui.horizontal(|ui| {
                         for i in row {
                             let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
@@ -181,7 +217,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                     });
                 }
             }
-            SharedTab::Files => {
+            Tab::Files => {
                 for i in &st.items {
                     let id = EventId::new(&i.event_id);
                     ui.add_space(6.);
@@ -202,7 +238,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                     ui.separator();
                 }
             }
-            SharedTab::Links => {
+            Tab::Links => {
                 for i in &st.items {
                     let url = i.url.as_deref().and_then(matrix_desktop::SafeWebUrl::parse);
                     let row = ui.scope(|ui| {
@@ -241,7 +277,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                     if ui.add(egui::Button::new(label).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() { out.more = true; }
                 });
             }
-            MoreHits::None if st.items.is_empty() => {
+            MoreHits::None if !st.items.iter().any(|i| tab.holds(i.kind)) => {
                 ui.vertical_centered(|ui| ui.label(RichText::new(i18n::t("No results")).color(rgb(t.secondary))));
             }
             MoreHits::None => {}
@@ -272,7 +308,7 @@ mod tests {
 
     #[test]
     fn files_tab_exposes_the_saved_pdf_in_its_folder() {
-        let mut st = State::new(scope(), SharedTab::Files);
+        let mut st = State::new(scope(), Tab::Files);
         st.more = MoreHits::None;
         let id = EventId::new("$pdf");
         st.items.push(SharedItem { name: "relazione.pdf".into(), ..picture("$pdf", SharedKind::File) });
@@ -289,8 +325,8 @@ mod tests {
     }
 
     #[test]
-    fn head_is_one_row_with_back_and_three_tabs_and_no_title() {
-        let mut st = State::new(scope(), SharedTab::Media);
+    fn head_is_one_row_with_back_and_four_tabs_and_no_title() {
+        let mut st = State::new(scope(), Tab::Photos);
         let ctx = crate::icons::test_context();
         let mut rects = vec![];
         let mut out = Out::default();
@@ -300,8 +336,8 @@ mod tests {
             rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
         });
         output.textures_delta.clear();
-        let row: Vec<_> = rects.iter().take(4).collect();
-        assert_eq!(row.len(), 4, "back + 3 tabs");
+        let row: Vec<_> = rects.iter().take(5).collect();
+        assert_eq!(row.len(), 5, "back + 4 tabs");
         assert!(row.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5), "left to right, no overlap");
         assert!(row.iter().all(|r| (r.center().y - row[0].center().y).abs() < 1.), "one row");
         assert!(row[0].top() < 12., "no empty band above");
@@ -329,12 +365,12 @@ mod tests {
     #[test]
     fn shared_list_from_the_cache_asks_for_no_pass_by_itself() {
         for (n, size, cols) in [(0, egui::vec2(436., 900.), 3), (3, egui::vec2(436., 900.), 3), (20, egui::vec2(420., 800.), 5)] {
-            let mut st = State::new(scope(), SharedTab::Media);
+            let mut st = State::new(scope(), Tab::Photos);
             st.set(held(n));
             assert!(!asks_more(&mut st, size, cols, false), "{n} items: a pass was asked for");
             assert_ne!(st.more, MoreHits::Loading, "{n} items");
         }
-        let mut st = State::new(scope(), SharedTab::Media);
+        let mut st = State::new(scope(), Tab::Photos);
         st.set(held(60));
         assert!(asks_more(&mut st, egui::vec2(436., 900.), 3, true), "scrolled to the end, the next pass is asked for");
     }
@@ -368,7 +404,7 @@ mod tests {
 
     /// The «File» tab with one file, one of its icons pressed: what the panel reported.
     fn files_pressed(running: Option<(EventId, u64, Option<u64>)>, label: &str) -> (Out, Vec<String>) {
-        let mut st = State::new(scope(), SharedTab::Files);
+        let mut st = State::new(scope(), Tab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("a.pdf".into(), Some(1 << 20));
         st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });
@@ -397,16 +433,19 @@ mod tests {
 
     #[test]
     fn a_tap_on_a_cell_opens_that_picture_and_a_tap_on_a_link_opens_the_link() {
-        let mut st = State::new(scope(), SharedTab::Media);
+        let mut st = State::new(scope(), Tab::Photos);
         let mut clip = picture("$clip", SharedKind::Video);
         clip.duration_ms = Some(65_000);
         st.set(SharedState { items: vec![picture("$a", SharedKind::Image), clip, picture("$b", SharedKind::Image)], more: MoreHits::None, next: None });
-        let opened: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.picture).collect();
-        assert_eq!(opened.iter().map(|(id, video, _)| (id.as_str(), *video)).collect::<std::collections::BTreeSet<_>>(), [("$a", false), ("$clip", true), ("$b", false)].into());
-        // Three pictures on screen: their thumbnails are the first to be asked for.
-        assert_eq!(st.visible.len(), 3);
+        for (tab, want) in [(Tab::Photos, vec![("$a", false), ("$b", false)]), (Tab::Videos, vec![("$clip", true)])] {
+            st.tab = tab;
+            let opened: Vec<_> = taps(&mut st, 3).into_iter().filter_map(|o| o.picture).collect();
+            assert_eq!(opened.iter().map(|(id, video, _)| (id.as_str(), *video)).collect::<std::collections::BTreeSet<_>>(), want.iter().copied().collect(), "{tab:?}");
+            // What is on screen is what the thumbnails are asked for first.
+            assert_eq!(st.visible.len(), want.len(), "{tab:?}");
+        }
 
-        let mut st = State::new(scope(), SharedTab::Links);
+        let mut st = State::new(scope(), Tab::Links);
         let mut link = picture("$l", SharedKind::Link);
         (link.name, link.url) = ("guarda https://example.org/x".into(), Some("https://example.org/x".into()));
         st.set(SharedState { items: vec![link], more: MoreHits::None, next: None });
@@ -426,7 +465,7 @@ mod tests {
 
     #[test]
     fn a_cell_whose_media_is_gone_leaves_the_grid_and_the_others_keep_their_order() {
-        let mut st = State::new(scope(), SharedTab::Media);
+        let mut st = State::new(scope(), Tab::Photos);
         st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None, next: None });
         let drawn = |st: &mut State| {
             crate::media_cards::probe::press(egui::vec2(360., 700.), None, |ui| { show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
@@ -440,18 +479,35 @@ mod tests {
     }
 
     #[test]
-    fn the_viewer_steps_through_pictures_and_videos_in_grid_order_and_skips_the_rest() {
-        let mut st = State::new(scope(), SharedTab::Media);
-        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$doc", SharedKind::File), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image)], more: MoreHits::None, next: None });
-        let items = st.viewer_items();
-        assert_eq!(items.iter().map(|i| (i.id.as_str(), i.video)).collect::<Vec<_>>(), [("$new", false), ("$clip", true), ("$old", false)]);
-        assert_eq!(items[0].name, i18n::t("image"));
+    fn the_viewer_steps_only_through_the_tab_it_was_opened_from() {
+        let mut st = State::new(scope(), Tab::Photos);
+        st.set(SharedState { items: vec![picture("$new", SharedKind::Image), picture("$clip", SharedKind::Video), picture("$old", SharedKind::Image), picture("$clip2", SharedKind::Video)], more: MoreHits::None, next: None });
+        let ids = |st: &State| st.viewer_items().iter().map(|i| (i.id.as_str().to_owned(), i.video)).collect::<Vec<_>>();
+        assert_eq!(ids(&st), [("$new".into(), false), ("$old".into(), false)]);
+        assert_eq!(st.viewer_items()[0].name, i18n::t("image"));
+        st.tab = Tab::Videos;
+        assert_eq!(ids(&st), [("$clip".into(), true), ("$clip2".into(), true)]);
+    }
+
+    #[test]
+    fn a_tab_with_nothing_of_its_kind_says_no_results() {
+        for (tab, held) in [(Tab::Videos, SharedKind::Image), (Tab::Photos, SharedKind::Video)] {
+            let mut st = State::new(scope(), tab);
+            st.set(SharedState { items: vec![picture("$a", held)], more: MoreHits::None, next: None });
+            let ctx = crate::icons::test_context();
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(436., 700.))), ..Default::default() }, |ui| {
+                show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
+            });
+            output.textures_delta.clear();
+            let said = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(x) if x.galley.text() == i18n::t("No results")));
+            assert!(said && st.visible.is_empty(), "{tab:?}");
+        }
     }
 
     #[test]
     fn the_export_icon_of_a_file_in_the_panel_reports_the_share() {
         crate::mobile::FORCE_TOUCH.set(true);
-        let mut st = State::new(scope(), SharedTab::Files);
+        let mut st = State::new(scope(), Tab::Files);
         let mut file = picture("$f", SharedKind::File);
         (file.name, file.size) = ("relazione.pdf".into(), Some(1 << 20));
         st.set(SharedState { items: vec![file], more: MoreHits::None, next: None });

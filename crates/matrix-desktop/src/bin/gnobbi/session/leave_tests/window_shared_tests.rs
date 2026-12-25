@@ -2,6 +2,7 @@
 //! room, and leave the main window alone. Behaviour only: real `chat_window::show` frames and clicks, no new field named.
 //! `main.rs` (what the main window draws, its Esc and Back) is not reachable from here.
 use super::*;
+use crate::shared::Tab;
 use matrix_engine::media::MediaCommand;
 use matrix_engine::operations::{SharedItem, SharedKind, SharedState};
 
@@ -55,18 +56,36 @@ pub(super) fn main_window_is_as_before(s: &Session) {
 }
 
 #[test]
-fn media_in_a_window_opens_the_three_tabs_of_the_window_room_inside_it() {
+fn media_in_a_window_opens_the_four_tabs_of_the_window_room_inside_it() {
     let (mut s, ctx, shown) = window_media();
     assert_eq!(asked(&s), [(bots(), Some(SharedTab::Media))]);
-    for tab in ["Media", "Files", "Links"] { text_at(&shown, i18n::t(tab)); }
-    for (label, tab) in [("Files", SharedTab::Files), ("Links", SharedTab::Links), ("Media", SharedTab::Media)] {
+    for tab in ["Photos", "Videos", "Files", "Links"] { text_at(&shown, i18n::t(tab)); }
+    for (label, tab) in [("Files", Tab::Files), ("Links", Tab::Links), ("Photos", Tab::Photos)] {
         let shown = window_frame(&ctx, &mut s, vec![]);
         s.op_queue.clear();
         click_at(&ctx, &mut s, text_at(&shown, i18n::t(label)));
-        assert_eq!(asked(&s), [(bots(), Some(tab))], "tab {label}");
+        assert_eq!(asked(&s), [(bots(), Some(tab.list()))], "tab {label}");
         assert_eq!(s.shared.as_ref().map(|x| (x.scope.clone(), x.tab)), Some((bots(), tab)));
     }
+    for (label, tab) in [("Videos", Tab::Videos), ("Photos", Tab::Photos)] {
+        let shown = window_frame(&ctx, &mut s, vec![]);
+        s.op_queue.clear();
+        click_at(&ctx, &mut s, text_at(&shown, i18n::t(label)));
+        assert_eq!(asked(&s), [], "tab {label}: a switch asked the engine");
+        assert_eq!(s.shared.as_ref().map(|x| (x.tab, x.in_window)), Some((tab, true)), "tab {label}");
+    }
     main_window_is_as_before(&s);
+}
+
+#[test]
+fn the_other_view_of_a_held_list_goes_to_whoever_asks_for_it() {
+    let (mut s, _, _) = window_media();
+    s.op_queue.clear();
+    for (tab, in_window) in [(Tab::Videos, false), (Tab::Photos, true)] {
+        s.open_shared_in(bots(), tab, in_window);
+        assert_eq!(s.shared.as_ref().map(|x| (x.tab, x.in_window)), Some((tab, in_window)));
+    }
+    assert_eq!(asked(&s), []);
 }
 
 #[test]
@@ -126,7 +145,7 @@ fn a_thumbnail_clicked_in_a_window_opens_the_viewer_there_with_the_window_room()
     s.drive_media(&ctx);
     assert_eq!(download(&mut s), Some((bots(), false)), "the grid's thumbnail is asked with the window's room");
     // The first cell of the grid sits under the first tab.
-    let tab = text_at(&shown, i18n::t("Media"));
+    let tab = text_at(&shown, i18n::t("Photos"));
     click_at(&ctx, &mut s, tab + egui::vec2(-20., 60.));
     assert!(s.viewer.is_some(), "the click on the thumbnail opens no viewer");
     let shown = window_frame(&ctx, &mut s, vec![]);
@@ -143,7 +162,7 @@ fn the_window_viewer_thumbnail_is_asked_with_the_window_room_never_the_main_one(
         feed_picture(&mut s);
         window_frame(&ctx, &mut s, vec![]);
         let shown = window_frame(&ctx, &mut s, vec![]);
-        click_at(&ctx, &mut s, text_at(&shown, i18n::t("Media")) + egui::vec2(-20., 60.));
+        click_at(&ctx, &mut s, text_at(&shown, i18n::t("Photos")) + egui::vec2(-20., 60.));
         assert!(s.viewer_in_window(), "setup: the viewer is the window's");
         assert_eq!(download(&mut s), Some((bots(), true)), "setup: the original leaves first");
         if room_change {
@@ -165,7 +184,7 @@ fn the_window_viewer_thumbnail_is_asked_with_the_window_room_never_the_main_one(
 #[test]
 fn media_of_the_main_window_works_as_before_beside_a_window() {
     let (mut s, ctx, _) = window_info();
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     window_frame(&ctx, &mut s, vec![]);
     s.queue_lookups();
     assert_eq!(s.shared.as_ref().map(|x| x.scope.clone()), Some(other()));

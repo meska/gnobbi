@@ -1715,10 +1715,10 @@ impl App {
                 // Test hook: the card of the first other member opened as a click on a sender in the chat does.
                 "chat-profile" if s.profile.is_none() && let Some(user) = s.members.as_ref().and_then(|l| l.rows().iter().find(|m| m.user_id != s.user).map(|m| m.user_id.clone())) => s.open_profile_from_chat(user),
                 "search" => s.search_open = true,
-                // Test hook: «Media, files and links» (GNOBBI_EGUI_SHARED_TAB=files|links picks the tab) 30 s after the hook's own send, once it is in the room.
+                // Test hook: «Media, files and links» (GNOBBI_EGUI_SHARED_TAB=videos|files|links picks the tab) 30 s after the hook's own send, once it is in the room.
                 "shared" if s.shared.is_none() && self.hook_sent && self.hook_menu_at.is_some_and(|t| t.elapsed().as_secs() >= 30) => {
                     s.info_open = true;
-                    s.open_shared(match matrix_desktop::hooks::var("GNOBBI_EGUI_SHARED_TAB").as_deref() { Ok("files") => matrix_engine::operations::SharedTab::Files, Ok("links") => matrix_engine::operations::SharedTab::Links, _ => matrix_engine::operations::SharedTab::Media });
+                    s.open_shared(match matrix_desktop::hooks::var("GNOBBI_EGUI_SHARED_TAB").as_deref() { Ok("videos") => shared::Tab::Videos, Ok("files") => shared::Tab::Files, Ok("links") => shared::Tab::Links, _ => shared::Tab::Photos });
                 }
                 // Test hook: GNOBBI_EGUI_TERM=<text> typed in the room list's field after GNOBBI_EGUI_TERM_AFTER seconds, so the index has filled (the messages of every room are searched for real).
                 "list-search" | "list-search-open" if s.query.is_empty() && self.shot.as_ref().is_some_and(|(_, t0)| t0.elapsed().as_secs() >= matrix_desktop::hooks::var("GNOBBI_EGUI_TERM_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) => {
@@ -2257,7 +2257,7 @@ impl App {
                 s.upgrade = Some(upgrade::Dialog { scope: room_scope.clone(), busy: false, error: None, in_window: false });
             }
             if out.shared && let Some(s) = &mut self.session {
-                s.open_shared(matrix_engine::operations::SharedTab::Media);
+                s.open_shared(shared::Tab::Photos);
             }
         }
     }

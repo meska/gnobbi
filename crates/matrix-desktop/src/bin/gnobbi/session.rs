@@ -1550,7 +1550,7 @@ impl Session {
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
             }
             // The grid's pictures on screen come first (a window's view is picked with that window, below).
-            if let Some(shared) = self.shared.as_ref().filter(|s| !s.in_window && s.tab == SharedTab::Media) {
+            if let Some(shared) = self.shared.as_ref().filter(|s| !s.in_window && s.tab.list() == SharedTab::Media) {
                 let on_screen: Vec<_> = shared.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
                 videos.extend(shared.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
@@ -1565,7 +1565,7 @@ impl Session {
             }
             if self.media.next_inline(scope.clone(), wanted) && let Some(id) = self.media.event().cloned() {
                 let row = messages.events().iter().chain(thread.iter().copied()).find(|e| matches!(&e.id.id, TimelineId::Server(i) if *i == id));
-                let size = self.shared.as_ref().filter(|s| !s.in_window && s.tab == SharedTab::Media && s.visible.contains(&id))
+                let size = self.shared.as_ref().filter(|s| !s.in_window && s.tab.list() == SharedTab::Media && s.visible.contains(&id))
                     .and_then(|s| s.items.iter().find(|item| item.event_id == id.as_str()).map(|item| item.size))
                     .or_else(|| row.map(media_size));
                 self.media.authorize_inline_original(size.is_some_and(|size| policy.original_allowed(matrix_desktop::auto_download::Kind::Photo, net, size)));
@@ -1592,7 +1592,7 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
-            let grid = self.shared.as_ref().filter(|s| s.in_window && s.tab == SharedTab::Media && s.scope == *scope);
+            let grid = self.shared.as_ref().filter(|s| s.in_window && s.tab.list() == SharedTab::Media && s.scope == *scope);
             if let Some(grid) = grid {
                 let on_screen: Vec<_> = grid.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
                 videos.extend(grid.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
@@ -3190,7 +3190,7 @@ impl Session {
             return changed;
         }
         if let OperationResult::SharedMedia { scope, tab, state } = result {
-            if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab == tab) {
+            if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab.list() == tab) {
                 let ok = matches!(state.more, MoreHits::Available | MoreHits::None);
                 let next = state.next.clone();
                 shared.refresh(state);
@@ -4341,17 +4341,23 @@ impl Session {
     }
 
     /// Opens «Media, files and links» of the open room (on its first tab, or on `tab`).
-    pub fn open_shared(&mut self, tab: SharedTab) {
+    pub fn open_shared(&mut self, tab: crate::shared::Tab) {
         let Some(scope) = self.draft_scope.clone() else { return };
         self.open_shared_in(scope, tab, false);
     }
 
     /// One view per account (the engine reads one list at a time): the last one opened, in the main window or in a room's own, wins.
-    pub fn open_shared_in(&mut self, scope: matrix_domain::RoomScope, tab: SharedTab, in_window: bool) {
+    pub fn open_shared_in(&mut self, scope: matrix_domain::RoomScope, tab: crate::shared::Tab, in_window: bool) {
         if self.viewer_shared && self.viewer_in_window() && !(in_window && self.window_view() == Some(&scope)) { self.close_viewer(); }
         self.forget_redacted();
+        // Photos and videos are two views of one held list: nothing to ask the engine, and a read in flight goes on.
+        if let Some(shared) = self.shared.as_mut().filter(|s| s.scope == scope && s.tab != tab && s.tab.list() == tab.list()) {
+            shared.in_window = in_window;
+            return shared.switch(tab);
+        }
         let mut shared = crate::shared::State::new(scope.clone(), tab);
         shared.in_window = in_window;
+        let tab = tab.list();
         // A live list is not read again: the engine goes on from its token. Any other (missing, failed, after a gap) is read from the newest page.
         self.shared_tick += 1;
         let held = self.shared_cache.get_mut(&(scope.clone(), tab)).map(|h| { h.used = self.shared_tick; &*h });
@@ -4369,7 +4375,7 @@ impl Session {
         self.shared_cache.clear();
         if let Some(shared) = self.shared.as_mut() {
             (shared.items, shared.more) = (Vec::new(), MoreHits::Loading);
-            self.op_queue.push(OperationCommand::SharedMedia { scope: shared.scope.clone(), tab: Some(shared.tab), resume: None });
+            self.op_queue.push(OperationCommand::SharedMedia { scope: shared.scope.clone(), tab: Some(shared.tab.list()), resume: None });
         }
     }
 
@@ -4379,7 +4385,7 @@ impl Session {
             self.shared_cache.retain(|(sc, _), _| sc != scope);
             if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope) {
                 (shared.items, shared.more) = (Vec::new(), MoreHits::Loading);
-                self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(shared.tab), resume: None });
+                self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(shared.tab.list()), resume: None });
             }
             return;
         }
@@ -4387,7 +4393,7 @@ impl Session {
             matrix_engine::shared_media::apply_live(&mut held.state.items, *tab, live);
         }
         if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope) {
-            matrix_engine::shared_media::apply_live(&mut shared.items, shared.tab, live);
+            matrix_engine::shared_media::apply_live(&mut shared.items, shared.tab.list(), live);
         }
     }
 
@@ -6694,10 +6700,10 @@ mod leave_tests {
 
     #[test]
     fn closing_the_shared_viewer_asks_the_panel_for_the_item_on_screen() {
-        use matrix_engine::operations::{SharedItem, SharedKind, SharedTab};
+        use matrix_engine::operations::{SharedItem, SharedKind};
         let mut s = session();
         s.draft_scope = Some(bots());
-        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        let mut st = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
         let ids = ["$a", "$b", "$c", "$d", "$e"];
         for (n, id) in ids.iter().enumerate() {
             let kind = if n == 2 { SharedKind::Video } else { SharedKind::Image };
@@ -6705,13 +6711,14 @@ mod leave_tests {
         }
         s.shared = Some(st);
         let reveal = |s: &Session| s.shared.as_ref().unwrap().reveal.clone();
-        // Opened on the first, forward past the video, back one, closed there: that item, not the one it opened on.
+        // Opened on a photo, forward over the video ($c is not in this tab), back one, closed there: that item.
         s.open_shared_viewer(EventId::new("$a"), false, "a".into());
         s.step_viewer(3); s.step_viewer(-1);
         assert!(s.close_viewer());
-        assert_eq!(reveal(&s), Some(EventId::new("$c")));
+        assert_eq!(reveal(&s), Some(EventId::new("$d")));
+        assert_eq!(s.shared.as_ref().unwrap().tab, crate::shared::Tab::Photos, "closing keeps the tab");
         // Edges: last item, then first.
-        for (open, by, want) in [("$a", 4, "$e"), ("$e", 1, "$e"), ("$c", -2, "$a"), ("$a", -1, "$a")] {
+        for (open, by, want) in [("$a", 3, "$e"), ("$e", 1, "$e"), ("$d", -2, "$a"), ("$a", -1, "$a")] {
             s.shared.as_mut().unwrap().reveal = None;
             s.open_shared_viewer(EventId::new(open), false, "x".into());
             s.step_viewer(by);
@@ -6759,11 +6766,11 @@ mod leave_tests {
 
     #[test]
     fn the_message_icon_of_a_thread_item_opens_its_thread_and_a_main_item_closes_a_hidden_one() {
-        use matrix_engine::operations::{SharedItem, SharedKind, SharedTab};
+        use matrix_engine::operations::{SharedItem, SharedKind};
         let mut s = session();
         s.draft_scope = Some(bots());
         let item = |id: &str, root: Option<&str>| SharedItem { event_id: id.into(), kind: SharedKind::Image, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: root.map(str::to_owned) };
-        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        let mut st = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
         st.items = vec![item("$in:t.invalid", Some("$root")), item("$main:t.invalid", None)];
         s.shared = Some(st);
         s.open_shared_viewer(EventId::new("$in:t.invalid"), false, "a.png".into());
@@ -6774,7 +6781,7 @@ mod leave_tests {
         s.search_jump = None;
         s.thread = Some(ThreadState::open(EventId::new("$root"), None));
         s.thread.as_mut().unwrap().draft = "typed".into();
-        let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+        let mut st = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
         st.items = vec![item("$in:t.invalid", Some("$root"))];
         s.shared = Some(st);
         s.open_shared_viewer(EventId::new("$in:t.invalid"), false, "a.png".into());
@@ -6784,7 +6791,7 @@ mod leave_tests {
         // A main-timeline item with another thread open: one column closes it, two keep it.
         for (one_column, thread_stays) in [(false, true), (true, false)] {
             s.thread = Some(ThreadState::open(EventId::new("$other"), None));
-            let mut st = crate::shared::State::new(bots(), SharedTab::Media);
+            let mut st = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
             st.items = vec![item("$main:t.invalid", None)];
             s.shared = Some(st);
             s.open_shared_viewer(EventId::new("$main:t.invalid"), false, "m.png".into());

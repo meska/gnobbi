@@ -96,7 +96,7 @@ fn a_picture_clicked_in_a_window_opens_its_viewer_there() {
     row(&mut s, "!third:t.invalid");
     s.sidebar.select_outside_view(&scope("!third:t.invalid"));
     s.drive_history();
-    s.open_shared(SharedTab::Media);
+    s.open_shared(crate::shared::Tab::Photos);
     s.close_shared(scope("!third:t.invalid"));
     assert!(s.viewer_in_window(), "the main window closed the window's viewer");
     s.sidebar.apply_diff(RoomListDiff::Remove(bots()));

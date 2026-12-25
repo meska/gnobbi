@@ -3,6 +3,7 @@
 //! fed by hand, as `handle_result` receives them. A background refresh on reopen is allowed (it is how news arrive); the engine's own page counter is not covered here.
 //! An encrypted room reaches the session already decrypted and filtered by the engine (`shared_media::pass`): same path, run on both ids.
 use super::*;
+use crate::shared::Tab;
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::operations::{SharedItem, SharedKind, SharedState};
 
@@ -33,9 +34,9 @@ fn session(room: &str) -> Session {
 fn ids(s: &Session) -> Vec<String> { s.shared.as_ref().map(|x| x.items.iter().map(|i| i.event_id.clone()).collect()).unwrap_or_default() }
 
 /// The tab as the engine ends its first pass: `shown` items, more history available.
-fn read(s: &mut Session, room: &str, tab: SharedTab, kind: SharedKind, shown: &[&str]) {
+fn read(s: &mut Session, room: &str, tab: Tab, kind: SharedKind, shown: &[&str]) {
     s.open_shared(tab);
-    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(room), tab, state: state(shown, kind, MoreHits::Available) }));
+    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(room), tab: tab.list(), state: state(shown, kind, MoreHits::Available) }));
     assert_eq!(ids(s), shown, "first read shows what the engine found");
 }
 
@@ -48,7 +49,7 @@ fn shared_grid_requests_thumbnails_even_when_originals_are_disallowed() {
         let mut s = session(PLAIN);
         s.media_route = None;
         s.messages = Some(matrix_desktop::DemoHistory::new(scope(PLAIN), 0));
-        read(&mut s, PLAIN, SharedTab::Media, SharedKind::Image, &["$image"]);
+        read(&mut s, PLAIN, Tab::Photos, SharedKind::Image, &["$image"]);
         s.shared.as_mut().unwrap().visible = vec![EventId::new("$image")];
         s.shared.as_mut().unwrap().items[0].size = size;
         s.auto.0.set(Kind::Photo, Network::Wifi, limit);
@@ -65,9 +66,9 @@ fn shared_grid_requests_thumbnails_even_when_originals_are_disallowed() {
 fn reopening_the_media_tab_shows_the_list_at_once_without_a_spinner() {
     each_room(|room| {
         let mut s = session(room);
-        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$b", "$a"]);
+        read(&mut s, room, Tab::Photos, SharedKind::Image, &["$c", "$b", "$a"]);
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: reopened list is empty until the engine answers");
         assert_ne!(s.shared.as_ref().unwrap().more, MoreHits::Loading, "{room}: the whole tab is a spinner again");
     });
@@ -76,10 +77,10 @@ fn reopening_the_media_tab_shows_the_list_at_once_without_a_spinner() {
 #[test]
 fn files_and_links_tabs_keep_their_own_list_when_reopened() {
     each_room(|room| {
-        for (tab, kind) in [(SharedTab::Files, SharedKind::File), (SharedTab::Links, SharedKind::Link)] {
+        for (tab, kind) in [(Tab::Files, SharedKind::File), (Tab::Links, SharedKind::Link)] {
             let mut s = session(room);
             read(&mut s, room, tab, kind, &["$y", "$x"]);
-            s.open_shared(SharedTab::Media); // tab change away ...
+            s.open_shared(Tab::Photos); // tab change away ...
             s.open_shared(tab); // ... and back
             assert_eq!(ids(&s), ["$y", "$x"], "{room}: {tab:?} restarts from empty");
         }
@@ -90,9 +91,9 @@ fn files_and_links_tabs_keep_their_own_list_when_reopened() {
 fn a_media_that_arrived_since_shows_up_over_the_cached_list() {
     each_room(|room| {
         let mut s = session(room);
-        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$b", "$a"]);
+        read(&mut s, room, Tab::Photos, SharedKind::Image, &["$b", "$a"]);
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$b", "$a"], "{room}: cache not shown");
         s.handle_result(OperationResult::SharedMedia { scope: scope(room), tab: SharedTab::Media, state: state(&["$new", "$b", "$a"], SharedKind::Image, MoreHits::Available) });
         assert_eq!(ids(&s), ["$new", "$b", "$a"]);
@@ -103,15 +104,15 @@ fn a_media_that_arrived_since_shows_up_over_the_cached_list() {
 fn a_redacted_media_is_gone_after_the_refresh_and_never_comes_back_from_the_cache() {
     each_room(|room| {
         let mut s = session(room);
-        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$gone", "$a"]);
+        read(&mut s, room, Tab::Photos, SharedKind::Image, &["$c", "$gone", "$a"]);
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$gone", "$a"], "{room}: cache not shown");
         s.handle_result(OperationResult::SharedMedia { scope: scope(room), tab: SharedTab::Media, state: state(&["$c", "$a"], SharedKind::Image, MoreHits::Available) });
         assert_eq!(ids(&s), ["$c", "$a"]);
         // The refresh replaces the cache: the next reopening must not bring the redacted one back.
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: the redacted media came back from the cache");
     });
 }
@@ -119,10 +120,10 @@ fn a_redacted_media_is_gone_after_the_refresh_and_never_comes_back_from_the_cach
 #[test]
 fn another_room_never_shows_the_cache_of_this_one() {
     let mut s = session(PLAIN);
-    read(&mut s, PLAIN, SharedTab::Media, SharedKind::Image, &["$a"]);
+    read(&mut s, PLAIN, Tab::Photos, SharedKind::Image, &["$a"]);
     s.close_shared(scope(PLAIN));
     s.draft_scope = Some(scope(ENCRYPTED));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert!(ids(&s).is_empty());
 }
 
@@ -140,14 +141,14 @@ fn feed(s: &mut Session, room: &str, st: SharedState) {
 fn a_failed_refresh_after_reopening_keeps_the_list_and_the_cache() {
     each_room(|room| {
         let mut s = session(room);
-        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$b", "$a"]);
+        read(&mut s, room, Tab::Photos, SharedKind::Image, &["$c", "$b", "$a"]);
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
         assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the list was emptied");
         assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: no Retry");
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$b", "$a"], "{room}: the cache was lost");
         assert_ne!(s.shared.as_ref().unwrap().more, MoreHits::Failed, "{room}: the cache keeps a failure");
     });
@@ -158,10 +159,10 @@ fn a_refresh_of_the_first_window_keeps_the_deep_list_and_more_adds_no_duplicates
     let room = PLAIN;
     let mut s = session(room);
     let deep = numbered("$e", 90);
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     feed(&mut s, room, state_of(&deep, MoreHits::Available));
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     // The refresh: the newest 30, one new in front, e010 redacted inside the window.
     let mut window: Vec<String> = deep[..30].iter().filter(|i| *i != "$e010").cloned().collect();
     window.insert(0, "$new".into());
@@ -175,7 +176,7 @@ fn a_refresh_of_the_first_window_keeps_the_deep_list_and_more_adds_no_duplicates
     feed(&mut s, room, state_of(&reread, MoreHits::Available));
     assert_eq!(ids(&s), want, "duplicates or lost order after «more»");
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert_eq!(ids(&s), want, "the cache holds the same list");
 }
 
@@ -183,16 +184,16 @@ fn a_refresh_of_the_first_window_keeps_the_deep_list_and_more_adds_no_duplicates
 fn a_redaction_seen_while_the_panel_was_closed_is_not_shown_on_reopening() {
     each_room(|room| {
         let mut s = session(room);
-        read(&mut s, room, SharedTab::Media, SharedKind::Image, &["$c", "$gone", "$a"]);
+        read(&mut s, room, Tab::Photos, SharedKind::Image, &["$c", "$gone", "$a"]);
         s.close_shared(scope(room));
         let mut row = crate::timeline::test_media("$gone", matrix_engine::history::MediaKind::Image, "Image", None);
         row.redacted = true;
         s.messages = Some(DemoHistory::seeded(scope(room), row));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: the redacted media is shown until the engine answers");
         feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None }); // offline
         s.close_shared(scope(room));
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$c", "$a"], "{room}: it came back from the cache");
     });
 }
@@ -203,10 +204,10 @@ fn st_ts(ids: &[(&str, u64)], more: MoreHits) -> SharedState {
 fn more_of(s: &Session) -> MoreHits { s.shared.as_ref().unwrap().more }
 fn reopened(room: &str, held: SharedState) -> Session {
     let mut s = session(room);
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     feed(&mut s, room, held);
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     s
 }
 
@@ -220,7 +221,7 @@ fn retry_after_a_failed_refresh_keeps_the_list_and_the_cache() {
     assert_eq!((ids(&s), more_of(&s)), (vec!["$c".into(), "$b".into(), "$a".into()], MoreHits::Loading));
     feed(&mut s, room, SharedState { items: vec![], more: MoreHits::Failed, next: None });
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert_eq!(ids(&s), ["$c", "$b", "$a"], "the cache survived");
 }
 
@@ -239,7 +240,7 @@ fn a_complete_answer_replaces_the_list_so_a_redacted_item_leaves() {
     feed(&mut s, room, st_ts(&[("$c", 30), ("$b", 20)], MoreHits::None));
     assert_eq!(ids(&s), ["$c", "$b"]);
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert_eq!(ids(&s), ["$c", "$b"], "not back from the cache");
     let mut s = reopened(room, st_ts(&[("$gone2", 20), ("$gone1", 10)], MoreHits::None));
     feed(&mut s, room, st_ts(&[("$new", 40)], MoreHits::None));
@@ -266,7 +267,7 @@ fn gone(id: &str) -> SharedLive { SharedLive { redacted: vec![id.into()], ..Defa
 
 fn held_list(room: &str) -> Session {
     let mut s = session(room);
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     feed(&mut s, room, token(st_ts(&[("$c", 30), ("$b", 20), ("$a", 10)], MoreHits::Available)));
     s
 }
@@ -279,7 +280,7 @@ fn reopening_after_news_from_the_sync_asks_the_engine_for_no_list() {
         news(&mut s, room, added("$new", 40));
         news(&mut s, room, gone("$b"));
         s.op_queue.clear();
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert_eq!(ids(&s), ["$new", "$c", "$a"], "{room}");
         assert_eq!(list_queries(&s), 0, "{room}: the list was read again");
         assert!(matches!(&s.op_queue[..], [OperationCommand::SharedMedia { resume: Some(held), .. }] if held.next.as_deref() == Some("t_older")), "{room}: older history must go on from the saved token");
@@ -292,7 +293,7 @@ fn news_reach_the_open_panel_and_a_redaction_far_back_leaves_it() {
     let room = PLAIN;
     let mut s = session(room);
     let deep = numbered("$e", 90);
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     feed(&mut s, room, token(state_of(&deep, MoreHits::Available)));
     news(&mut s, room, SharedLive { redacted: vec!["$e085".into()], ..added("$new", 5000) });
     assert_eq!(ids(&s).len(), 90);
@@ -303,7 +304,7 @@ fn news_reach_the_open_panel_and_a_redaction_far_back_leaves_it() {
     assert_eq!(ids(&s).len(), 90);
     assert_eq!(list_queries(&s), 1, "only the first pass");
     s.close_shared(scope(room));
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert_eq!((ids(&s)[0].as_str(), ids(&s).len()), ("$new", 90));
 }
 
@@ -314,7 +315,7 @@ fn a_gap_in_the_sync_makes_the_next_opening_read_again_and_shows_nothing_held() 
         s.close_shared(scope(room));
         news(&mut s, room, SharedLive { stale: true, ..Default::default() });
         s.op_queue.clear();
-        s.open_shared(SharedTab::Media);
+        s.open_shared(Tab::Photos);
         assert!(ids(&s).is_empty(), "{room}: a list from before the gap is shown");
         assert_eq!(list_queries(&s), 1, "{room}: no new read after the gap");
         // With the panel open the gap clears the list and reads again.
@@ -342,7 +343,7 @@ fn a_new_engine_trusts_no_held_list() {
     s.close_shared(scope(room));
     s.forget_shared_lists();
     s.op_queue.clear();
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert!(ids(&s).is_empty());
     assert_eq!(list_queries(&s), 1, "the list was not read again");
 }

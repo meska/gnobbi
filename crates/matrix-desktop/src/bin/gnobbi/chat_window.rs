@@ -311,7 +311,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 if out.report { s.report = Some(crate::report::Dialog { in_window: true, ..crate::report::Dialog::new(scope.clone(), None, String::new()) }); }
                 if out.upgrade { s.upgrade = Some(crate::upgrade::Dialog { scope: scope.clone(), busy: false, error: None, in_window: true }); }
                 if ask_version { s.ask_recommended_version(); }
-                if out.shared { s.open_shared_in(scope.clone(), matrix_engine::operations::SharedTab::Media, true); }
+                if out.shared { s.open_shared_in(scope.clone(), crate::shared::Tab::Photos, true); }
                 if let Some(admin) = &mut w.info.admin { crate::members::dialogs(ui.ctx(), s, admin, t); }
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);

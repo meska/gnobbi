@@ -8,6 +8,7 @@
 - Esc con il visualizzatore o un menu della lista chat aperto chiude solo quello: il pannello info e «Media, file e link» restano aperti.
 - Finestra separata di una chat: ora rispondono i clic su foto e video, file (apri, scarica, salva), messaggi vocali, reazioni e nome di chi scrive (la sua scheda si apre nella finestra).
 - Telefono: messaggi fissati, avvisi e testata della chat si vedono solo nella chat; info, «Media, file e link», membri, ricerca e thread sono pagine a sé, ognuna con il suo «indietro».
+- «Media, file e link»: la scheda Media è divisa in «Foto» (con GIF e sticker) e «Video»; il visualizzatore scorre solo fra gli elementi della scheda da cui è aperto.
 
 ## 0.3.1 - 2026-12-26
 

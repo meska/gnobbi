@@ -2,6 +2,7 @@
 //! it, that accounts never share it, and that the held lists are bounded (least recently used goes first, whatever the cap is).
 //! The cap itself is not named here: the tests flood the cache and look at what stays.
 use super::*;
+use crate::shared::Tab;
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::operations::{SharedItem, SharedKind, SharedLive, SharedState};
 
@@ -34,7 +35,7 @@ fn feed(s: &mut Session, sc: &RoomScope, state: SharedState) {
 /// The room's Media tab read once, then closed.
 fn read_and_close(s: &mut Session, sc: &RoomScope, items: &[(&str, u64)]) {
     s.draft_scope = Some(sc.clone());
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     feed(s, sc, st(items, MoreHits::Available));
     s.close_shared(sc.clone());
 }
@@ -42,7 +43,7 @@ fn read_and_close(s: &mut Session, sc: &RoomScope, items: &[(&str, u64)]) {
 fn reopen(s: &mut Session, sc: &RoomScope) {
     s.draft_scope = Some(sc.clone());
     s.op_queue.clear();
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
 }
 
 /// Commands that make the engine read history from the newest page.
@@ -66,7 +67,7 @@ fn the_second_opening_shows_the_list_with_no_spinner_and_asks_for_no_fresh_read(
 fn an_empty_pass_with_more_history_is_held_and_reopens_without_a_fresh_read() {
     let (mut s, sc) = (session(), scope_of(1, "!enc:t.invalid"));
     s.draft_scope = Some(sc.clone());
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     let mut state = st(&[], MoreHits::Available);
     state.next = Some("t1".into());
     feed(&mut s, &sc, state);
@@ -196,14 +197,46 @@ fn the_cap_counts_every_tab_of_every_room() {
     for i in 0..3000 {
         let sc = scope_of(1, &format!("!room{i}:t.invalid"));
         s.draft_scope = Some(sc.clone());
-        for tab in [SharedTab::Media, SharedTab::Files, SharedTab::Links] {
+        for tab in [Tab::Photos, Tab::Files, Tab::Links] {
             s.open_shared(tab);
-            s.handle_result(OperationResult::SharedMedia { scope: sc.clone(), tab, state: st(&[("$x", 1)], MoreHits::Available) });
+            s.handle_result(OperationResult::SharedMedia { scope: sc.clone(), tab: tab.list(), state: st(&[("$x", 1)], MoreHits::Available) });
         }
         s.close_shared(sc);
         s.op_queue.clear();
     }
     assert!(s.shared_cache.len() < 9000, "unbounded: {} lists held", s.shared_cache.len());
+}
+
+// ---- photos and videos: one list, two views ----
+
+#[test]
+fn switching_between_photos_and_videos_asks_the_engine_nothing_and_news_and_redactions_reach_the_right_tab() {
+    let (mut s, sc) = (session(), scope_of(1, "!r:t.invalid"));
+    s.draft_scope = Some(sc.clone());
+    s.open_shared(Tab::Photos);
+    let clip = |id: &str, ts| SharedItem { kind: SharedKind::Video, ..item(id, ts) };
+    s.op_queue.clear();
+    // Still reading: the switch must not restart it.
+    s.open_shared(Tab::Videos);
+    assert!(s.op_queue.is_empty(), "a switch asked the engine");
+    assert_eq!(more(&s), MoreHits::Loading);
+    feed(&mut s, &sc, SharedState { items: vec![clip("$v", 20), item("$p", 10)], more: MoreHits::Available, next: Some("t".into()) });
+    let shown = |s: &Session| s.shared.as_ref().unwrap().viewer_items().iter().map(|i| i.id.as_str().to_owned()).collect::<Vec<_>>();
+    assert_eq!(shown(&s), ["$v"]);
+    news(&mut s, &sc, SharedLive { added: vec![(SharedTab::Media, clip("$v2", 30)), (SharedTab::Media, item("$p2", 40))], ..Default::default() });
+    assert_eq!(shown(&s), ["$v2", "$v"]);
+    s.op_queue.clear();
+    s.open_shared(Tab::Photos);
+    assert!(s.op_queue.is_empty());
+    assert_eq!(shown(&s), ["$p2", "$p"]);
+    news(&mut s, &sc, SharedLive { redacted: vec!["$p2".into(), "$v".into()], ..Default::default() });
+    assert_eq!(shown(&s), ["$p"]);
+    s.close_shared(sc.clone());
+    s.op_queue.clear();
+    s.open_shared(Tab::Videos);
+    assert_eq!(shown(&s), ["$v2"]);
+    assert_ne!(more(&s), MoreHits::Loading, "the videos of a list already read show at once");
+    assert_eq!(fresh_reads(&s), 0);
 }
 
 // ---- no regression: the same panel, whatever the cache does ----
@@ -212,7 +245,7 @@ fn the_cap_counts_every_tab_of_every_room() {
 fn only_a_first_opening_and_the_next_pages_show_the_spinner() {
     let (mut s, sc) = (session(), scope_of(1, "!r:t.invalid"));
     s.draft_scope = Some(sc.clone());
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     assert_eq!((more(&s), ids(&s).is_empty()), (MoreHits::Loading, true), "first opening, nothing held: spinner");
     feed(&mut s, &sc, st(&[("$b", 20), ("$a", 10)], MoreHits::Available));
     assert_eq!(more(&s), MoreHits::Available, "the list is shown, «More» is a button");
@@ -246,7 +279,7 @@ fn closing_the_viewer_scrolls_the_reopened_grid_to_the_item_last_seen() {
 fn the_message_icon_of_a_thread_item_still_opens_its_thread_when_the_list_came_from_the_cache() {
     let (mut s, sc) = (session(), scope_of(1, "!r:t.invalid"));
     s.draft_scope = Some(sc.clone());
-    s.open_shared(SharedTab::Media);
+    s.open_shared(Tab::Photos);
     let mut in_thread = item("$in", 20);
     in_thread.thread_root = Some("$root".into());
     feed(&mut s, &sc, SharedState { items: vec![in_thread, item("$main", 10)], more: MoreHits::Available, next: Some("t".into()) });

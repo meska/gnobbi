@@ -43,14 +43,20 @@ fn first_url(body: &str) -> Option<&str> {
 
 /// What `event` is on `tab`, if anything. Redacted messages and edits are never listed.
 pub fn classify(tab: SharedTab, event: &Value) -> Option<SharedItem> {
-    if event["type"] != "m.room.message" || is_edit(event) || !event["unsigned"]["redacted_because"].is_null() {
+    if is_edit(event) || !event["unsigned"]["redacted_because"].is_null() {
         return None;
     }
     let content = &event["content"];
+    // A sticker is an event type of its own, with no `msgtype`: it is listed with the pictures.
+    let msgtype = match event["type"].as_str()? {
+        "m.room.message" => content["msgtype"].as_str()?,
+        "m.sticker" => "m.sticker",
+        _ => return None,
+    };
     let info = &content["info"];
     let body = content["body"].as_str()?;
-    let (kind, name, url) = match (tab, content["msgtype"].as_str()?) {
-        (SharedTab::Media, "m.image") => (SharedKind::Image, None, None),
+    let (kind, name, url) = match (tab, msgtype) {
+        (SharedTab::Media, "m.image" | "m.sticker") => (SharedKind::Image, None, None),
         (SharedTab::Media, "m.video") => (SharedKind::Video, None, None),
         (SharedTab::Files, "m.file") => (SharedKind::File, None, None),
         // A voice note is a message, not a file.
@@ -78,7 +84,11 @@ pub fn classify(tab: SharedTab, event: &Value) -> Option<SharedItem> {
 pub fn filter(tab: SharedTab, encrypted: bool) -> RoomEventFilter {
     let mut filter = RoomEventFilter::default();
     if !encrypted {
-        filter.types = Some(vec!["m.room.message".to_owned()]);
+        let mut types = vec!["m.room.message".to_owned()];
+        if tab == SharedTab::Media {
+            types.push("m.sticker".to_owned());
+        }
+        filter.types = Some(types);
         if tab != SharedTab::Links {
             filter.url_filter = Some(UrlFilter::EventsWithUrl);
         }
