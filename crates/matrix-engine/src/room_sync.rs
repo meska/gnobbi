@@ -3363,6 +3363,18 @@ async fn status_row(
     })
 }
 
+/// The oldest event the room's cache holds that the room's own timeline lists (no thread reply, edit or reaction).
+async fn oldest_shown(room: &matrix_sdk::Room) -> Option<matrix_sdk::ruma::OwnedEventId> {
+    let (cache, _drop_handles) = room.client().event_cache()?.room(room.room_id()).await.ok()?;
+    let events = cache.events().await.ok()?;
+    events.iter().find(|e| {
+        let raw = e.raw();
+        let kind = raw.get_field::<String>("type").ok().flatten();
+        let related = raw.get_field::<serde_json::Value>("content").ok().flatten().is_some_and(|c| !c["m.relates_to"]["rel_type"].is_null());
+        !related && (matches!(kind.as_deref(), Some("m.room.message" | "m.room.encrypted" | "m.sticker" | "org.matrix.msc3381.poll.start")) || raw.get_field::<String>("state_key").ok().flatten().is_some())
+    })?.event_id().map(ToOwned::to_owned)
+}
+
 /// One page back of `limit` events, waiting until the timeline shows them. Returns whether the start was reached.
 async fn page_back(
     timeline: &matrix_sdk_ui::timeline::Timeline,
@@ -3379,15 +3391,26 @@ async fn page_back(
     };
     tracing::info!("paginate_backwards source=network ms={} ok={}", step_started.elapsed().as_millis(), paged.is_ok());
     let (reached_start, added) = paged?;
-    // The timeline applies the cache updates in its own task: wait for its items to change, but only when
-    // the page brought events (an empty one has nothing to wait for). Poll the item count, never `loaded`:
-    // that converts every row and, on this single-thread runtime, starved the very task that applies the
-    // page, so the deadline passed with the rows already there and a second page was asked for until the
-    // request timed out. Reaching the start adds its marker at once, so only a count change counts.
+    // The timeline applies the cache updates in its own task, and on the last page the SDK adds the start marker
+    // before the events are in: wait for the events themselves. Returning early lost them and said "nothing older".
+    // Ask by ID, never through `loaded`: that converts every row and, on this single-thread runtime, starved the
+    // very task that applies the page.
     // shortcut: polling with a deadline, upgrade to the timeline's diff stream if it flickers.
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(if reached_start { 400 } else { 3000 });
-    while added && timeline.items().await.len() == items_before && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    match thread {
+        None => {
+            if let Some(oldest) = oldest_shown(timeline.room()).await {
+                while timeline.item_by_event_id(&oldest).await.is_none() && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
+        // A thread has no marker: its count changes only when the events are in.
+        Some(_) => {
+            while added && timeline.items().await.len() == items_before && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
     }
     Ok(reached_start)
 }
@@ -3401,10 +3424,12 @@ pub(crate) async fn fill(
     want: usize,
     thread: Option<&matrix_sdk::event_cache::ThreadEventCache>,
 ) -> (Loaded, Result<(), crate::history::HistoryError>) {
-    // shortcut: at most 10 steps of one page for a long absence, then the newest part is shown.
+    // shortcut: at most 10 steps of one page for a long absence, then the newest part is shown. Pages that show
+    // nothing (all thread replies) go on, to 200 steps: a page with no older row would read as "nothing older".
     let mut now = loaded(room, timeline).await;
-    for _ in 0..10 {
-        if now.rows.len() >= want || now.at_start {
+    let had = now.rows.len();
+    for step in 0..200 {
+        if now.rows.len() >= want || now.at_start || (step >= 10 && now.rows.len() > had) {
             return (now, Ok(()));
         }
         let Ok(reached_start) = page_back(timeline, PAGE as u16, thread).await else {

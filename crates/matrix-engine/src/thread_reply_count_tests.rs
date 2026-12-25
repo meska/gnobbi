@@ -216,3 +216,72 @@ fn late_body(replies: u32, long: bool) {
     });
     std::fs::remove_dir_all(&stores).unwrap();
 }
+
+/// Scrolling back crosses a thread longer than many pages of hidden replies and reaches the first message:
+/// no page fails, and none says "nothing older" before that message.
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_history_crosses_a_long_thread() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(history_crosses_a_long_thread_body).unwrap().join().unwrap();
+}
+
+#[cfg(unix)]
+fn history_crosses_a_long_thread_body() {
+    use crate::{ViewRequests, room_sync::Timelines};
+    /// More than the 10 pages one request reads at most.
+    const REPLIES: u32 = 300;
+    let config = fixture();
+    let url = config["url"].as_str().unwrap().to_owned();
+    let account = AccountId::new(94);
+    runtime().block_on(async {
+        let room = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"invite":["@bob:matrix-desktop.test"]})).await["room_id"].as_str().unwrap().to_owned();
+        room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        let put = |txn: String, content: serde_json::Value| {
+            let (config, room) = (config.clone(), room.clone());
+            async move {
+                room_request(&config, "bob", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/{txn}"), content).await["event_id"].as_str().unwrap().to_owned()
+            }
+        };
+        let text = |body: String| serde_json::json!({"msgtype":"m.text","body":body});
+        let hello = put("hello".into(), text("hello".into())).await;
+        let root = put("root".into(), text("root".into())).await;
+        for n in 1..=REPLIES {
+            let mut content = text(format!("reply {n}"));
+            content["m.relates_to"] = serde_json::json!({"rel_type":"m.thread","event_id":root,"is_falling_back":true,"m.in_reply_to":{"event_id":root}});
+            put(format!("r{n}"), content).await;
+        }
+        for n in 0..30 {
+            put(format!("fill{n}"), text(format!("filler {n}"))).await;
+        }
+        let scope = RoomScope { account_id: account, room_id: RoomId::new(room.clone()) };
+        // Each round is a new device with nothing saved. A plain SDK client, not the app's: that one also pages rooms
+        // in the background and, on a fast disk, loads the whole room before the first request.
+        for round in 0..3 {
+            let client = matrix_sdk::Client::builder().homeserver_url(&url).http_client(http(&config))
+                .with_threading_support(matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: true })
+                .build().await.unwrap();
+            client.matrix_auth().login_username("@alice:matrix-desktop.test", config["alice_password"].as_str().unwrap()).send().await.unwrap();
+            client.sync_once(Default::default()).await.unwrap();
+            let timelines = Timelines::default();
+            // Kept alive: a dropped one cancels its requests.
+            let mut views = ViewRequests::new();
+            let (mut next, mut seen, mut found) = (None::<String>, Vec::new(), false);
+            for _ in 0..16 {
+                let (mut out, mut results) = crate::bounded(std::num::NonZeroUsize::new(4).unwrap());
+                let request = crate::history::HistoryRequest { tag: views.start(scope.clone()).unwrap(), before: next.clone(), open: false, until: None };
+                assert!(crate::room_sync::serve_history(&client, &timelines, account, request, &mut out).await);
+                let mut end = false;
+                while let Ok(r) = results.try_recv() {
+                    let page = r.page.unwrap_or_else(|e| panic!("round {round}: page error {e:?} after {seen:?}"));
+                    seen.push(format!("{} rows, next {}", page.events.len(), page.next.is_some()));
+                    found |= page.events.iter().any(|e| e.event_id.as_str() == hello);
+                    end = page.next.is_none();
+                    next = page.next.or(next);
+                }
+                if end { break; }
+            }
+            assert!(found, "round {round}: the first message is not reached: {seen:?}");
+        }
+    });
+}
