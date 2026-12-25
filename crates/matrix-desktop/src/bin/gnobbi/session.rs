@@ -1244,6 +1244,14 @@ impl Session {
         self.sticker_from = Some(id);
     }
 
+    /// «Copy» on a picture: its original (from the engine's caches), then the clipboard.
+    pub fn copy_picture(&mut self, id: EventId) {
+        let Some(scope) = self.draft_scope.clone() else { return };
+        crate::touch_menu::note_copy();
+        self.sticker_from = None;
+        self.media.request_copy(scope, id, crate::touch_menu::copy_generation());
+    }
+
     /// Pins or unpins a message of the open room; the bar and the list change when the SDK cache does.
     pub fn set_pin(&mut self, event: EventId, on: bool) {
         if let Some(scope) = self.draft_scope.clone() {
@@ -1689,7 +1697,19 @@ impl Session {
         }
         self.trim_pictures();
         if let Some((id, result)) = self.media.take_original() {
-            if self.sticker_from.as_ref() == Some(&id) {
+            if let Some(generation) = self.media.take_copy() {
+                // A later copy wins over this answer.
+                if generation == crate::touch_menu::copy_generation() {
+                    use matrix_engine::media::MediaError;
+                    let line = match result {
+                        Ok(p) => if matrix_desktop::clipboard_image::copy(p) { i18n::t("Image copied") } else { i18n::t("Copy failed") },
+                        Err(MediaError::InvalidImage | MediaError::UnsupportedType) => i18n::t("Image cannot be used"),
+                        Err(_) => i18n::t("Copy failed"),
+                    };
+                    self.notice_shown = None;
+                    self.notice = Some(line.to_owned());
+                }
+            } else if self.sticker_from.as_ref() == Some(&id) {
                 self.sticker_from = None;
                 match result {
                     Ok(p) => self.stickers.add_rgba(p.width, p.height, p.rgba),

@@ -33,6 +33,8 @@ pub struct LiveMedia {
     large: Option<EventId>,
     large_command: Option<MediaCommand>,
     large_done: Option<(EventId, Result<Preview, MediaError>)>,
+    /// The original on the lane is for «Copy»: the clipboard generation of that tap.
+    copy: Option<u64>,
     video_done: Option<(EventId, Result<VideoFile, MediaError>)>,
     /// The file the system player was opened on; deleted when replaced or when the app exits.
     playing: Option<VideoFile>,
@@ -258,6 +260,7 @@ impl LiveMedia {
     }
     /// Ask for the full-resolution picture of `event`, replacing any earlier original request.
     pub fn request_original(&mut self, scope: RoomScope, event: EventId) {
+        self.copy = None;
         let Ok(tag) = self.large_views.start(scope) else {
             matrix_domain::vtrace!("media request_original refused (generation exhausted) id={}", event.as_str());
             return;
@@ -272,8 +275,19 @@ impl LiveMedia {
             original_allowed: true,
         });
     }
+    /// `request_original` for the clipboard; any later use of the lane forgets that it was a copy.
+    pub fn request_copy(&mut self, scope: RoomScope, event: EventId, generation: u64) {
+        self.cancel_original();
+        self.request_original(scope, event);
+        self.copy = Some(generation);
+    }
+    /// Read with the answer of `take_original`: the generation given to `request_copy`, once.
+    pub fn take_copy(&mut self) -> Option<u64> {
+        self.copy.take()
+    }
     /// Ask for the original video of `event` as a private temp file, on the large view's lane.
     pub fn request_video(&mut self, scope: RoomScope, event: EventId) {
+        self.copy = None;
         let Ok(tag) = self.large_views.start(scope) else {
             return;
         };
@@ -300,6 +314,7 @@ impl LiveMedia {
         self.large_done = None;
         self.video_done = None;
         self.large_command = None;
+        self.copy = None;
     }
     pub fn original_pending(&self) -> bool {
         self.large.is_some()
@@ -716,6 +731,23 @@ mod tests {
             Some((e, Err(MediaError::TooLarge))) if e == event
         ));
         assert!(media.take_video().is_none());
+    }
+
+    #[test]
+    fn a_copy_given_up_does_not_take_the_next_original_of_the_same_picture() {
+        let mut media = LiveMedia::default();
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let event = EventId::new("$pic:fixture.invalid");
+        media.request_copy(scope.clone(), event.clone(), 3);
+        assert_eq!(media.take_copy(), Some(3));
+        for other in [LiveMedia::request_original, LiveMedia::request_video] {
+            media.request_copy(scope.clone(), event.clone(), 3);
+            other(&mut media, scope.clone(), event.clone());
+            assert_eq!(media.take_copy(), None);
+        }
+        media.request_copy(scope, event, 3);
+        media.cancel_original();
+        assert_eq!(media.take_copy(), None);
     }
 
     #[test]

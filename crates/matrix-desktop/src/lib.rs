@@ -37,6 +37,7 @@ mod models_tests_extra_cases;
 #[cfg(test)]
 mod verified_download_tests;
 pub mod crash_log;
+pub mod clipboard_image;
 pub mod composer_image;
 pub mod paste_files;
 

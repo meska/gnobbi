@@ -128,6 +128,8 @@ pub enum Action {
     /// Takes back the first tap on «Close poll».
     Cancel,
     Report,
+    /// The picture of a captioned message («Copy» is its caption).
+    CopyImage,
     /// Debug mode: the message's raw JSON onto the clipboard.
     CopyJson,
     Delete,
@@ -141,7 +143,7 @@ impl Action {
             Action::Forward => Icon::ShareFat,
             Action::Pin => Icon::PushPin,
             Action::Unpin => Icon::PushPinSlash,
-            Action::Copy => Icon::Copy,
+            Action::Copy | Action::CopyImage => Icon::Copy,
             Action::Edit => Icon::PencilSimple,
             Action::Sticker | Action::Gif => Icon::Sticker,
             Action::Share => Icon::Export,
@@ -165,6 +167,7 @@ impl Action {
             (Action::Pin, _) => i18n::t("Pin"),
             (Action::Unpin, _) => i18n::t_ctx("message", "Unpin"),
             (Action::Copy, _) => i18n::t("Copy"),
+            (Action::CopyImage, _) => i18n::t("Copy image"),
             (Action::Edit, _) => i18n::t("Edit"),
             (Action::Sticker, _) => i18n::t("Add to my stickers"),
             (Action::Gif, _) => i18n::t("Add to my GIFs"),
@@ -243,8 +246,11 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
     let e = selected(s);
     // An undecryptable row's text is the placeholder, not a message: nothing to copy or pin.
     let utd = e.is_some_and(|e| e.utd);
-    let text = e.is_some_and(|e| !e.redacted && !e.utd && e.poll.is_none() && !e.text.trim().is_empty());
+    let text = e.is_some_and(has_text);
     let mut list = actions(p, text, picture(s).is_some(), s.ops.can_end_poll(e.and_then(|e| e.poll.as_ref())), pin(s).filter(|_| !utd));
+    if matrix_desktop::clipboard_image::SUPPORTED && shown_picture(s).is_some() {
+        with_copy_image(&mut list, text);
+    }
     #[cfg(feature = "stt-whisper")]
     if let Some(e) = e.filter(|e| crate::transcription::eligible(e))
         && let Some(action) = crate::transcription::menu(crate::transcription::support(), s.speech.rows.get(&e.id))
@@ -266,6 +272,23 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
         with_json(&mut list);
     }
     Some((p, with_state(list, s.confirm_delete, s.confirm_end_poll)))
+}
+
+fn has_text(e: &matrix_desktop::DemoEvent) -> bool {
+    !e.redacted && !e.utd && e.poll.is_none() && !e.text.trim().is_empty()
+}
+
+/// The selected picture or sticker once it is on screen: the only one whose image can be copied.
+fn shown_picture(s: &Session) -> Option<matrix_domain::EventId> {
+    selected(s).filter(|e| !e.redacted && !e.utd)?;
+    picture(s).filter(|id| s.pictures.contains_key(id))
+}
+
+/// A bare picture gets «Copy»; a captioned one keeps it for the caption and adds «Copy image» after it.
+fn with_copy_image(list: &mut Vec<Action>, text: bool) {
+    let (entry, after_copy) = if text { (Action::CopyImage, list.iter().position(|a| *a == Action::Copy)) } else { (Action::Copy, None) };
+    let at = after_copy.map(|i| i + 1).or_else(|| list.iter().position(|a| matches!(a, Action::Edit | Action::Save | Action::Delete))).unwrap_or(list.len());
+    list.insert(at, entry);
 }
 
 /// «Copy JSON source» goes right after «Report» (else before «Delete», which stays last).
@@ -471,8 +494,11 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
             s.close_menu();
             s.forward = from.map(|(scope, event)| crate::forward_picker::Open::new(scope, event));
         }
-        Action::Copy => {
-            if let Some(e) = selected(s) {
+        Action::Copy | Action::CopyImage => {
+            let image = shown_picture(s).filter(|_| action == Action::CopyImage || !selected(s).is_some_and(has_text));
+            if let Some(id) = image {
+                s.copy_picture(id);
+            } else if let Some(e) = selected(s) {
                 copy_message(ctx, e.text.clone());
             }
             s.close_menu();
@@ -1397,6 +1423,44 @@ mod tests {
             } else {
                 s.close_menu();
             }
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn copy_image_is_offered_only_on_a_shown_picture() {
+        use matrix_domain::TimelineId;
+        use matrix_engine::operations::{MessageDetails, OperationResult};
+        use matrix_engine::history::MediaKind;
+        let dir = std::env::temp_dir().join(format!("gnobbi-copy-pic-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        for (kind, caption, shown, expected) in [
+            (MediaKind::Image, "", true, vec!["Copy", "Save"]),
+            (MediaKind::Image, "Holiday", true, vec!["Copy", "Copy image", "Save"]),
+            (MediaKind::Image, "", false, vec!["Save"]),
+            (MediaKind::Video, "", true, vec![]),
+            (MediaKind::File, "", true, vec![]),
+        ] {
+            let mut e = crate::timeline::test_media("$c", kind, "Media", Some(1024));
+            e.text = caption.into();
+            let TimelineId::Server(target) = e.id.id.clone() else { unreachable!() };
+            let id = e.id.clone();
+            s.draft_scope = Some(id.scope.clone());
+            s.messages = Some(matrix_desktop::DemoHistory::seeded(id.scope.clone(), e));
+            s.pictures.clear();
+            if shown {
+                s.pictures.insert(target.clone(), ctx.load_texture("c", egui::ColorImage::filled([1, 1], egui::Color32::RED), Default::default()));
+            }
+            assert!(s.ops.select(id));
+            let tag = s.ops.selection_tag().unwrap().clone();
+            assert!(s.ops.apply(OperationResult::Inspected { tag, target, details: Ok(MessageDetails { body: String::new(), permissions: Default::default() }) }));
+            let (_, rows) = entries(&s).unwrap();
+            let labels: Vec<_> = rows.iter().map(|(a, c)| a.label(*c)).filter(|l| l.starts_with("Copy") || *l == "Save").collect();
+            assert_eq!(labels, expected, "{kind:?}, caption {caption:?}, shown {shown}");
+            s.close_menu();
         }
     }
 
