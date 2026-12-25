@@ -218,15 +218,29 @@ pub fn shown(sender: &str, sender_id: &str, room: Option<&str>, body: &str) -> S
 /// HTTP client of the extension: no redirects, HTTPS only unless the sealed homeserver is `http://` (only loopback can be, see
 /// matrix-engine `http_builder_for`; the host is not checked here because the only writer of `session.sealed` goes through
 /// `HomeserverUrl` in persistence.rs). Same settings as the SDK default otherwise (platform TLS roots, TLS >= 1.2, UA).
-fn http_for(homeserver: &str) -> Result<matrix_sdk::reqwest::Client, Fail> {
+/// `embedded_roots` (Android): the platform verifier is never initialised in a process the push started, so TLS verifies
+/// against the embedded Mozilla roots, like matrix-engine's `secure_http_builder`.
+fn http_for(homeserver: &str, embedded_roots: bool) -> Result<matrix_sdk::reqwest::Client, Fail> {
     use matrix_sdk::reqwest;
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    if embedded_roots {
+        builder = builder.tls_certs_only(
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|der| reqwest::Certificate::from_der(der).ok()),
+        );
+    }
+    builder
         .user_agent("matrix-rust-sdk")
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .redirect(reqwest::redirect::Policy::none())
         .https_only(!homeserver.starts_with("http://"))
         .build()
-        .map_err(|_| Fail::Store)
+        .map_err(|e| log_fail("http client", format_args!("{e:?}"), Fail::Store))
+}
+
+/// Logs why a read failed and returns `fail`. SDK errors only: never keys, tokens or message text.
+fn log_fail(step: &str, why: impl std::fmt::Display, fail: Fail) -> Fail {
+    log::warn!("push read: {step} failed: {why}");
+    fail
 }
 
 /// The extensions' "lite" client: real crypto store, in-memory state store, session restored from `session.sealed`.
@@ -234,12 +248,12 @@ pub(crate) async fn lite_client(dir: &Path, pass: &str, holder: &str) -> Result<
     let (homeserver, session) = unseal(dir, pass)?;
     let crypto = SqliteCryptoStore::open(dir, Some(pass))
         .await
-        .map_err(|_| Fail::Store)?;
+        .map_err(|e| log_fail("crypto store open", e, Fail::Store))?;
     let lock = CrossProcessLockConfig::MultiProcess {
         holder_name: holder.into(),
     };
     let client = Client::builder()
-        .http_client(http_for(&homeserver)?)
+        .http_client(http_for(&homeserver, cfg!(target_os = "android"))?)
         .homeserver_url(homeserver)
         .disable_well_known_lookup(true)
         // The extension has little memory and never reads the event cache.
@@ -253,11 +267,11 @@ pub(crate) async fn lite_client(dir: &Path, pass: &str, holder: &str) -> Result<
         .store_config(StoreConfig::new(lock).crypto_store(crypto))
         .build()
         .await
-        .map_err(|_| Fail::Store)?;
+        .map_err(|e| log_fail("client build", e, Fail::Store))?;
     client
         .restore_session(session)
         .await
-        .map_err(|_| Fail::Store)?;
+        .map_err(|e| log_fail("session restore", e, Fail::Store))?;
     Ok(client)
 }
 
@@ -337,7 +351,14 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
                 eid.to_owned(),
             ))
             .await
-            .map_err(|_| Fail::Net)?
+            .map_err(|e| {
+                // Without the URL (it carries the room and event ids); Debug keeps the TLS / DNS cause.
+                let why = match e {
+                    matrix_sdk::HttpError::Reqwest(e) => format!("{:?}", e.without_url()),
+                    e => e.to_string(),
+                };
+                log_fail("event request", why, Fail::Net)
+            })?
             .event;
         let plain: Value = serde_json::from_str(raw.json().get()).map_err(|_| Fail::Net)?;
         if plain["type"] != "m.room.encrypted" {
@@ -470,8 +491,10 @@ fn run_inner(
         .block_on(async {
             tokio::time::timeout(budget, fetch(&dir, pass, room_id, event_id, avatar))
                 .await
-                .unwrap_or(Err(Fail::Net))
+                .unwrap_or_else(|e| Err(log_fail("time budget", e, Fail::Net)))
         })
+        // Also the failures with no detail of their own (unseal).
+        .inspect_err(|f| log::warn!("push read: no content ({f:?})"))
 }
 
 /// The room name when the room is a group: any name that is not the sender's own (same rule as the body prefix in [`shown`]).
@@ -609,7 +632,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let (target, target_hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
         let (hs, hs_hits) = serve(format!("HTTP/1.1 302 Found\r\nlocation: {target}/x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"));
-        let r = http_for(&hs).unwrap().get(&hs).send().await.unwrap();
+        let r = http_for(&hs, false).unwrap().get(&hs).send().await.unwrap();
         assert_eq!(r.status().as_u16(), 302);
         assert_eq!(hs_hits.load(Ordering::SeqCst), 1);
         assert_eq!(target_hits.load(Ordering::SeqCst), 0);
@@ -671,8 +694,27 @@ mod tests {
     async fn https_homeserver_never_sends_plain_http() {
         use std::sync::atomic::Ordering;
         let (url, hits) = serve("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n".into());
-        assert!(http_for("https://hs.example").unwrap().get(&url).send().await.is_err());
+        assert!(http_for("https://hs.example", false).unwrap().get(&url).send().await.is_err());
         assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    /// Android: the platform verifier is never initialised in a process the push started. Stand-in on Linux: a child
+    /// process without any system root, where the platform TLS client cannot be built either.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn android_client_needs_no_platform_tls() {
+        if std::env::var_os("NSE_NO_SYSTEM_ROOTS").is_some() {
+            assert!(http_for("https://hs.example", false).is_err(), "stand-in broken: platform TLS still works");
+            assert!(http_for("https://hs.example", true).is_ok(), "embedded roots not used");
+            return;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::android_client_needs_no_platform_tls"])
+            .envs([("NSE_NO_SYSTEM_ROOTS", "1"), ("SSL_CERT_FILE", "/nonexistent"), ("SSL_CERT_DIR", "/nonexistent")])
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && out.contains("1 passed"), "{out}");
     }
 
     #[test]

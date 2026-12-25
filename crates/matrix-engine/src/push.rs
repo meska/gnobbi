@@ -236,7 +236,10 @@ fn ids_of(s: &PushSettings) -> PusherIds {
 #[cfg(all(feature = "android-vault", target_os = "android"))]
 pub fn read_cold(data_dir: &std::path::Path, account: &str, room: &str, event: &str, budget: Duration) -> Result<Outcome, Fail> {
     let store = data_dir.join(gnobbi_nse::store_path(account).ok_or(Fail::BadInput)?);
-    let secret = crate::android_vault::read_secret(&store).map_err(|_| Fail::Store)?;
+    let secret = crate::android_vault::read_secret(&store).map_err(|e| {
+        log::warn!("push read: vault failed: {e:?}");
+        Fail::Store
+    })?;
     gnobbi_nse::run_for(budget, data_dir, account, &secret.0, room, event)
 }
 

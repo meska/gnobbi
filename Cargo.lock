@@ -2802,12 +2802,14 @@ dependencies = [
 name = "gnobbi-nse"
 version = "0.3.0"
 dependencies = [
+ "log",
  "matrix-sdk",
  "matrix-sdk-store-encryption",
  "mime",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "webpki-root-certs",
 ]
 
 [[package]]
@@ -4136,6 +4138,7 @@ dependencies = [
  "gnobbi-nse",
  "image",
  "jni 0.22.5",
+ "log",
  "matrix-domain",
  "matrix-sdk",
  "matrix-sdk-base",

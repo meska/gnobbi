@@ -73,6 +73,7 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 # Android: reqwest's platform verifier needs JNI and Java classes the NativeActivity app does not have, so TLS uses the embedded Mozilla roots.
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "=1.0.12"
+log = "0.4"
 jni = { version = "=0.22.5", optional = true }
 ndk-context = { version = "=0.1.1", optional = true }
 getrandom = { version = "=0.4.4", optional = true }

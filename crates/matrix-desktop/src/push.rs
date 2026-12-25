@@ -303,6 +303,8 @@ mod android {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeAlert<'l>(
         mut env: EnvUnowned<'l>, _: JClass<'l>, context: JObject<'l>, files_dir: JString<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>,
     ) -> JString<'l> {
+        // A process started by the push has not run android_main, so no logger yet: without this the reason a read failed is lost.
+        android_logger::init_once(android_logger::Config::default().with_tag("gnobbi").with_max_level(log::LevelFilter::Info));
         env.with_env(|env| -> jni::errors::Result<JString<'l>> {
             // R1: the service's Context for the vault, in the engine's own slot (never ndk_context, which android-activity initializes itself).
             if !matrix_engine::push::context_ready() {
@@ -313,7 +315,7 @@ mod android {
             }
             let (files_dir, account, room, event) = (text(env, &files_dir)?, text(env, &account)?, text(env, &room)?, text(env, &event)?);
             let alert = alert_for(&files_dir, &account, &room, &event);
-            matrix_domain::qeprintln!("Gnobbi: push alert kind={}", alert.wire().chars().next().unwrap_or('G'));
+            log::info!("push alert kind={}", alert.wire().chars().next().unwrap_or('G'));
             env.new_string(alert.wire())
         })
         .resolve::<LogErrorAndDefault>()

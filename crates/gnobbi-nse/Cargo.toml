@@ -11,11 +11,15 @@ license.workspace = true
 crate-type = ["lib", "staticlib"]
 
 [dependencies]
+# Why a read failed (never keys or text): the Android app sends it to logcat, the iOS extension has no logger.
+log = "0.4"
 matrix-sdk = { version = "=0.20.0", default-features = false, features = ["e2e-encryption", "bundled-sqlite", "rustls-aws-lc-rs"] }
 matrix-sdk-store-encryption = "=0.20.0"
 mime = "=0.3.18"
 serde_json = "=1.0.157"
 tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time", "macros"] }
+# Embedded Mozilla roots for Android (see `http_for`).
+webpki-root-certs = "=1.0.12"
 
 [dev-dependencies]
 sha2 = "=0.10.9"
