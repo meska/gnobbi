@@ -1959,7 +1959,7 @@ impl Session {
         let Some(mut p) = self.pending_open.take() else { return false };
         let scope = p.target.scope.clone();
         let mut changed = false;
-        if p.since.elapsed() >= LINK_LIMIT {
+        if click_wait_over(&mut p.since, std::time::Instant::now(), !self.sidebar.rooms().is_empty()) {
             self.tap_failed(p.opened, "Message not available");
             return true;
         }
@@ -4905,6 +4905,14 @@ impl Session {
 fn link_expired(waited: std::time::Duration) -> bool {
     waited >= LINK_LIMIT
 }
+/// A tapped notification waits `LINK_LIMIT` from when the room list is there: a cold start (sign-in, recovery, first sync) can outlast it.
+// shortcut: an account with no rooms at all waits without the error line; use a «list loaded» flag if the sidebar gets one.
+fn click_wait_over(since: &mut std::time::Instant, now: std::time::Instant, list_ready: bool) -> bool {
+    if !list_ready {
+        *since = now;
+    }
+    now.duration_since(*since) >= LINK_LIMIT
+}
 fn jump_gave_up(status: matrix_desktop::HistoryStatus, pages: u8) -> bool {
     matches!(status, matrix_desktop::HistoryStatus::Start | matrix_desktop::HistoryStatus::Failed) || pages >= JUMP_MAX_PAGES
 }
@@ -5563,6 +5571,23 @@ mod leave_tests {
         assert!(open_room_is(&s, OTHER));
         assert_eq!(s.search_jump, Some((EventId::new("$root"), true)), "thread: the panel opens on the root");
         assert_eq!(s.thread_flash, Some(EventId::new("$reply")));
+    }
+
+    #[test]
+    fn the_tap_time_limit_runs_only_once_the_room_list_is_there() {
+        let mut s = session();
+        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        tap(&mut s, "!not-synced:t.invalid", "$msg", None);
+        s.pending_open.as_mut().unwrap().since -= LINK_LIMIT; // sign-in and first sync outlast the limit
+        frames(&mut s);
+        assert!(s.pending_open.is_some() && s.room_error.is_none(), "no list yet: still waiting");
+        row(&mut s, OTHER);
+        frames(&mut s);
+        assert!(s.pending_open.is_some() && s.room_error.is_none(), "the limit starts with the list");
+        s.pending_open.as_mut().unwrap().since -= LINK_LIMIT;
+        frames(&mut s);
+        assert!(s.pending_open.is_none());
+        assert_eq!(s.room_error.as_deref(), Some(i18n::t("Message not available")));
     }
 
     #[test]
