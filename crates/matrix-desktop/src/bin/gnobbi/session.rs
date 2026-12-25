@@ -6134,6 +6134,8 @@ mod leave_tests {
 
     fn other() -> RoomScope { scope("!other:t.invalid") }
 
+    mod window_shared_tests;
+
     fn image_row(id: &str) -> matrix_desktop::DemoEvent {
         crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))
     }
