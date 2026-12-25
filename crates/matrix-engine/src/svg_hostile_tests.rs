@@ -71,7 +71,7 @@ fn nested_entities_are_refused() {
         assert_eq!(run("billion laughs", svg.into_bytes(), 512).unwrap_err(), SvgError::Invalid);
     }
     let elems = format!(r#"<!DOCTYPE svg [<!ENTITY a "{}">]>{}"#, "<g/>".repeat(10_000), doc(&"&a;".repeat(1000)));
-    assert_eq!(run("entity elements", elems.into_bytes(), 512).unwrap_err(), SvgError::TooManyNodes);
+    assert_eq!(run("entity elements", elems.into_bytes(), 512).unwrap_err(), SvgError::TooExpensive);
 }
 
 #[test]
@@ -148,7 +148,6 @@ fn malformed_and_oddly_encoded_input_never_panics() {
 }
 
 #[test]
-#[ignore = "open flaw: entities referenced at the top level expand without bound (1 MB of input: 4 GB of memory, 34 s)"]
 fn flat_entity_expansion_is_refused() {
     let head = format!(r#"<!DOCTYPE svg [<!ENTITY a "{}">]>"#, "a".repeat(100_000));
     let refs = "&a;".repeat(2000); // 106 KB of input, 200 MB of text
@@ -160,9 +159,41 @@ fn flat_entity_expansion_is_refused() {
     assert!(accepted.is_empty(), "200 MB expanded and accepted: {accepted:?}");
 }
 
+#[test]
+fn entity_expansion_cannot_hide_behind_the_declarations() {
+    let big = "a".repeat(100_000);
+    let refs = "&a;".repeat(2000);
+    for dtd in [
+        format!(r#"<!ENTITY a "{big}<!ENTITY">"#), // the value holds the keyword
+        format!(r#"<!ENTITY % a '{big}'>"#),       // the reader takes it as a general entity
+        format!(r#"<!ENTITY a "{}"><!ENTITY b "{big}">"#, "&b;".repeat(200)),
+    ] {
+        let svg = format!("<!DOCTYPE svg [{dtd}]>{}", doc(&format!("<desc>{refs}</desc>")));
+        assert_eq!(run("disguised entity", svg.into_bytes(), 64).unwrap_err(), SvgError::TooExpensive);
+    }
+}
+
+/// Illustrator declares its namespaces (and sometimes styles) as entities.
+#[test]
+fn an_illustrator_export_with_entities_is_drawn() {
+    let svg = r##"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+    <!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+    <!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">
+    <!ENTITY ns_svg "http://www.w3.org/2000/svg">
+    <!ENTITY ns_xlink "http://www.w3.org/1999/xlink">
+    <!ENTITY st0 "fill:#f00;">
+]>
+<svg xmlns:x="&ns_extend;" xmlns:i="&ns_ai;" xmlns="&ns_svg;" xmlns:xlink="&ns_xlink;" width="10" height="10">
+"##.to_owned()
+        + r#"<rect width="10" height="10" style="&st0;"/>"#.repeat(2000).as_str()
+        + "</svg>";
+    let img = run("illustrator", svg.into_bytes(), 64).unwrap();
+    assert_eq!(img.get_pixel(5, 5).0, [255, 0, 0, 255]);
+}
+
 /// The panic is caught by `render_svg` (the result is `Invalid`), but it is still reported by the panic hook.
 #[test]
-#[ignore = "open flaw: a pattern in a drawing of 1e-45 units panics inside tiny-skia"]
 fn a_pattern_in_a_vanishing_drawing_does_not_panic() {
     static PANICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     std::panic::set_hook(Box::new(|i| {
@@ -172,6 +203,8 @@ fn a_pattern_in_a_vanishing_drawing_does_not_panic() {
     }));
     let svg = format!(r##"<svg {NS} width="1e-45" height="1e-45"><pattern id="p" width="50%" height="50%"><rect width="1" height="1"/></pattern><rect width="100%" height="100%" fill="url(#p)"/></svg>"##);
     let _ = run("vanishing pattern", svg.into_bytes(), 64);
+    let boxed = format!(r##"<svg {NS} width="100" height="100" viewBox="0,0 1e-45 1e-45"><pattern id="p" width="50%" height="50%"><rect width="1" height="1"/></pattern><rect width="100%" height="100%" fill="url(#p)"/></svg>"##);
+    let _ = run("vanishing viewBox", boxed.into_bytes(), 64);
     let _ = std::panic::take_hook();
     assert!(!PANICKED.load(std::sync::atomic::Ordering::SeqCst), "tiny-skia panicked");
 }

@@ -29,6 +29,9 @@ const MAX_CLASS_BYTES: usize = 256;
 const MAX_STYLE_ATTR_BYTES: usize = 4096;
 const MAX_ATTRS_PER_TAG: usize = 1024;
 const MAX_XMLNS: usize = 256;
+/// Entities declared in a DTD (the reader looks each reference up one by one), and the bytes all references may expand to.
+const MAX_ENTITIES: usize = 256;
+const MAX_ENTITY_BYTES: usize = MAX_INPUT_BYTES;
 /// Pixel rows crossed by the edges of all paths, and the sum of their squares per row (many edges alive on one row cost more than linearly): about 1.3 s and 1 s.
 const MAX_EDGE_ROWS: f64 = 4e6;
 const MAX_EDGE_SQ: f64 = 4e10;
@@ -45,6 +48,8 @@ const PROBE_SIDE: u32 = 64;
 pub const BUBBLE_SIDE: u32 = 512;
 pub const VIEWER_SIDE: u32 = 2048;
 const MAX_SIDE: u32 = 4096;
+/// Smallest width or height of a drawing, in its own units.
+const MIN_SIZE: f32 = 1e-3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SvgError {
@@ -99,6 +104,29 @@ fn style_ids<'a>(xml: &'a roxmltree::Document<'a>) -> Vec<&'a str> {
 /// Before the reader: it is quadratic in the attributes of an element and the namespaces in scope (a value cannot hold `<`, so `=` between two `<` bounds the attributes).
 fn raw_ok(text: &str) -> bool {
     text.matches("xmlns").count() <= MAX_XMLNS && text.split('<').all(|t| t.matches('=').count() <= MAX_ATTRS_PER_TAG)
+}
+
+/// The reader has no bound on entity expansion, so it is bounded here: every `&` times the longest declared value,
+/// times 256 if values refer to each other (roxmltree stops at 255 references inside one).
+fn entities_ok(text: &str) -> bool {
+    if text.matches("<!ENTITY").count() > MAX_ENTITIES {
+        return false;
+    }
+    let (mut longest, mut nested) = (0, 1);
+    // from each declaration to the end of the file, never split at the next one: a value may hold `<!ENTITY`
+    for (at, key) in text.match_indices("<!ENTITY") {
+        let d = text[at + key.len()..].trim_start_matches(WS);
+        let d = d.strip_prefix('%').unwrap_or(d).trim_start_matches(WS);
+        let d = d.trim_start_matches(|c| !WS.contains(&c)).trim_start_matches(WS); // past the name
+        if let Some(q) = d.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+            let value = d[1..].split(q).next().unwrap_or_default();
+            longest = longest.max(value.len());
+            if value.contains('&') {
+                nested = 256;
+            }
+        }
+    }
+    text.matches('&').count().saturating_mul(longest).saturating_mul(nested) <= MAX_ENTITY_BYTES
 }
 
 /// A selector with a combinator (descendant, `>`, `+`, `~`) is tried against every ancestor: only `.c`, `tag`, `tag.c`, `#id`, `*` and comma lists are accepted.
@@ -419,6 +447,14 @@ fn style_ok<'a>(xml: &roxmltree::Document<'a>, ids: &HashMap<&str, Node>) -> boo
     })
 }
 
+/// A `width`, `height` or `viewBox` size that nobody draws: boxes relative to it underflow to empty while usvg converts, and tiny-skia panics.
+// shortcut: only the drawing's own size is checked; a single shape that small with a pattern still panics (caught, `Invalid`) until tiny-skia stops unwrapping
+fn vanishing(root: Node) -> bool {
+    let tiny = |v: &str| v.trim().trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').parse::<f32>().is_ok_and(|v| v > 0.0 && v < MIN_SIZE);
+    let view_box = root.attribute("viewBox").into_iter().flat_map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).skip(2));
+    ["width", "height"].iter().filter_map(|a| root.attribute(*a)).chain(view_box).any(tiny)
+}
+
 /// Rasterises so the longer side is `max_side` px (1..=4096), keeping the aspect ratio; a drawing too heavy for it comes out smaller (down to the bubble size).
 pub fn render_svg(bytes: &[u8], max_side: u32) -> Result<image::RgbaImage, SvgError> {
     if !(1..=MAX_SIDE).contains(&max_side) {
@@ -428,7 +464,7 @@ pub fn render_svg(bytes: &[u8], max_side: u32) -> Result<image::RgbaImage, SvgEr
         return Err(SvgError::InputTooLarge);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| SvgError::Invalid)?; // no from_data: it would gunzip without a bound
-    if !raw_ok(text) {
+    if !raw_ok(text) || !entities_ok(text) {
         return Err(SvgError::TooExpensive);
     }
     // Parsing and conversion recurse; whatever the caller's stack, they run on one sized for the node limit.
@@ -489,6 +525,9 @@ fn render(text: &str, max_side: u32) -> Result<image::RgbaImage, SvgError> {
     }
     if !style_ok(&xml, &ids) {
         return Err(SvgError::TooExpensive);
+    }
+    if vanishing(xml.root_element()) {
+        return Err(SvgError::Invalid);
     }
     let tree = usvg::Tree::from_xmltree(&xml, &options(), &resolvers()).map_err(|_| SvgError::Invalid)?;
     let (w, h) = (tree.size().width(), tree.size().height());
