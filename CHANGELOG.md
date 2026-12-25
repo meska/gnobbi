@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Visualizzatore: se una foto non si apre, errore e «Riprova» stanno sulla stessa riga, centrati e con margine.
 - iPhone: nel login (e in «aggiungi account» e «cambia password») torna la barra «Passwords» per compilare con le password salvate, e la scrittura nei campi continua a funzionare.
 - Finestra separata di una chat: «Media, file e link» ora si apre dentro la finestra, con il visualizzatore delle immagini.
 - Android: ora si incolla il testo copiato in altre app, in tutti i campi (tocco lungo → «Incolla», tasto Incolla della tastiera, Ctrl+V).

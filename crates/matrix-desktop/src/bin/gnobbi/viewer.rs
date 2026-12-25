@@ -37,6 +37,22 @@ pub fn titlebar_strip(ui: &mut egui::Ui, fill: egui::Color32) {
     });
 }
 
+/// The error line of a failed picture, centred, with «Retry» (if `retry`) beside it; true when pressed. The button goes under it only when both do not fit.
+fn failure(ui: &mut egui::Ui, retry: bool) -> bool {
+    let (text, label, side) = (i18n::t("Cannot open the content"), i18n::t("Retry"), crate::metrics::button());
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
+        crate::dir::wrapped(ui, crate::dir::rtl(), |ui| {
+            let width = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.into(), style.resolve(ui.style()), egui::Color32::WHITE).size().x;
+            let button = if retry { (width(label, egui::TextStyle::Button) + 2. * ui.spacing().button_padding.x).max(side) + ui.spacing().item_spacing.x } else { 0. };
+            let free = ui.available_width() - width(text, egui::TextStyle::Body) - button;
+            if retry { ui.set_row_height(side); }
+            ui.add_space((free / 2.).floor().max(0.));
+            ui.label(text);
+            retry && ui.add(egui::Button::new(label).min_size(egui::Vec2::splat(side))).clicked()
+        }).inner
+    }).inner
+}
+
 /// The window area the viewer may cover: all of it, minus the macOS titlebar strip.
 fn frame(window: egui::Rect, titlebar: bool) -> egui::Rect {
     egui::Rect::from_min_max(window.min + egui::vec2(0., if titlebar { TITLEBAR } else { 0. }), window.max)
@@ -405,8 +421,7 @@ impl Viewer {
                 let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());
                 // A photo that failed for good says so and can be asked again, over its thumbnail if it has one.
                 if self.failed && self.original.is_none() {
-                    ui.label(i18n::t("Cannot open the content"));
-                    if !self.video && !self.avatar && ui.button(i18n::t("Retry")).clicked() { action = Action::Retry; }
+                    if failure(ui, !self.video && !self.avatar) { action = Action::Retry; }
                 }
                 let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
@@ -983,6 +998,32 @@ mod tests {
         let out = crate::media_cards::probe::bounds(vec2(width, 800.), |ui| { v.show(ui.ctx(), None, &[], None); });
         crate::mobile::FORCE_TOUCH.set(false);
         out
+    }
+
+    /// The error and «Retry» share one centred row on a 436 pt phone at zoom 100/125/150 and on the desktop, mirrored in a right-to-left language.
+    #[test]
+    fn a_failed_picture_says_so_and_offers_retry_on_the_same_row() {
+        use matrix_desktop::i18n;
+        for lang in ["en", "it", "ar"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for (touch, width) in [(true, 436.), (true, 436. / 1.25), (true, 436. / 1.5), (false, 1280.)] {
+                crate::mobile::FORCE_TOUCH.set(touch);
+                let mut v = Viewer::new(EventId::new("$a"), false, "foto.png".into());
+                v.failed = true;
+                let out = crate::media_cards::probe::bounds(vec2(width, 800.), |ui| { v.show(ui.ctx(), None, &[], None); });
+                let side = crate::metrics::button();
+                crate::mobile::FORCE_TOUCH.set(false);
+                let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+                let (text, retry) = (find(i18n::t("Cannot open the content")), find(i18n::t("Retry")));
+                let case = format!("{lang} {width} {text:?} {retry:?}");
+                assert!((text.center().y - retry.center().y).abs() < 1., "same row: {case}");
+                assert!(if lang == "ar" { retry.right() <= text.left() } else { retry.left() >= text.right() }, "beside: {case}");
+                let row = text.union(retry);
+                assert!(row.left() >= 8. && row.right() <= width - 8. && (row.center().x - width / 2.).abs() < 2., "centred inside the margins: {case}");
+                assert!(retry.height() >= side - 0.5 && retry.height() <= side + 0.5 && retry.width() >= side - 0.5, "compact touch target: {case}");
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
     }
 
     #[test]
