@@ -31,7 +31,7 @@ async fn svg_receive(
     }
     let media = media.unwrap_or_else(|| panic!("{event} never became a media row: {last}"));
     let tag = views.start(scope.clone()).unwrap();
-    let got = crate::media_sdk::download_png(client, scope.account_id, &tag, &matrix_domain::EventId::new(event), original).await;
+    let got = crate::media_sdk::download_png(client, scope.account_id, &tag, &matrix_domain::EventId::new(event), original, true).await;
     (media, got)
 }
 
