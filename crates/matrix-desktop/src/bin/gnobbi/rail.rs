@@ -414,6 +414,8 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     let (unread_rooms, all) = totals;
     let (unread_view, in_space) = (sidebar.unread_view(), sidebar.active_space().is_some());
     ui.spacing_mut().item_spacing.y = 0.;
+    // egui's own edge fade (only where the list is cut), up to the rail's full colour: its half-strength default still reads as a hard cut.
+    ui.spacing_mut().scroll.fade = egui::style::ScrollFadeStyle { strength: 1., size: crate::metrics::SCROLL_FADE };
     egui::ScrollArea::vertical().max_height(ui.available_height() - 2. * ITEM - 4.).auto_shrink(false).show(ui, |ui| {
         ui.add_space(4.);
         if item(ui, avatars, t, Icon::Unread, i18n::t("Unread"), unread_rooms, unread_view).clicked() {
@@ -1381,6 +1383,69 @@ mod tests {
         choose(&mut state, &mut shown, &rows[0], &list);
         assert!(state.foreign.is_none());
         assert_eq!(shown.active_space().map(|s| s.room_id.clone()), Some(RoomId::new("!work:x")));
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The rail in its real frame, `height` tall: the painted shapes of a frame after `events`.
+    fn frame(ctx: &egui::Context, sidebar: &mut Sidebar, state: &mut State, t: &DesignTokens, height: f32, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(WIDTH, height))), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| show(ui, sidebar, &Default::default(), state, 1, None, (0, 0), &[], t));
+        });
+        out.textures_delta.clear();
+        out.shapes
+    }
+
+    /// The gradients from the rail's own colour to nothing, as (solid edge y, clear edge y).
+    fn fades(shapes: &[egui::epaint::ClippedShape], t: &DesignTokens) -> Vec<(f32, f32)> {
+        let bg = crate::chat_background(t);
+        shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Mesh(m) if m.vertices.len() == 4 => {
+                let solid = m.vertices.iter().find(|v| v.color == bg)?;
+                let clear = m.vertices.iter().find(|v| v.color == egui::Color32::TRANSPARENT)?;
+                Some((solid.pos.y, clear.pos.y))
+            }
+            _ => None,
+        }).collect()
+    }
+
+    fn label(shapes: &[egui::epaint::ClippedShape], text: &str) -> egui::Rect {
+        shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(s) if s.galley.text() == text => Some(s.visual_bounding_rect()),
+            _ => None,
+        }).unwrap_or_else(|| panic!("no «{text}»"))
+    }
+
+    #[test]
+    fn a_cut_space_list_fades_into_the_rail_above_the_fixed_buttons() {
+        let names = ["a", "b", "c", "d", "e", "f"];
+        let rooms: Vec<(&str, u64, Option<&[&str]>)> = names.iter().map(|n| (*n, 0, Some(&[][..]))).collect();
+        for (touch, t) in [(true, matrix_desktop::DARK), (true, matrix_desktop::LIGHT), (true, matrix_desktop::NIGHT), (false, matrix_desktop::DARK)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let (mut s, mut state) = (sidebar(&rooms), State::default());
+            // Tall: everything fits, nothing is dimmed.
+            frame(&ctx, &mut s, &mut state, &t, 900., vec![]);
+            let tall = frame(&ctx, &mut s, &mut state, &t, 900., vec![]);
+            assert_eq!(fades(&tall, &t), [], "touch={touch}: fits");
+            // Short (the keyboard is up): one fade, ending where the list ends, clear of both buttons.
+            frame(&ctx, &mut s, &mut state, &t, 400., vec![]);
+            let short = frame(&ctx, &mut s, &mut state, &t, 400., vec![]);
+            let cut = fades(&short, &t);
+            assert_eq!(cut.len(), 1, "touch={touch}: {cut:?}");
+            let (solid, clear) = cut[0];
+            assert_eq!(solid - clear, crate::metrics::SCROLL_FADE, "touch={touch}: bottom edge");
+            let (spaces, settings) = (label(&short, i18n::t("Spaces")), label(&short, i18n::t("Settings")));
+            assert!(solid <= spaces.top() - 41. && spaces.bottom() < settings.top(), "touch={touch}: fade to {solid}, buttons {spaces:?} {settings:?}");
+            // The buttons stay where they are, fade or not, and take a tap.
+            assert_eq!(900. - label(&tall, i18n::t("Settings")).top(), 400. - settings.top());
+            let at = spaces.center();
+            let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&ctx, &mut s, &mut state, &t, 400., vec![egui::Event::PointerMoved(at), press(true)]);
+            frame(&ctx, &mut s, &mut state, &t, 400., vec![press(false)]);
+            assert!(state.edit, "touch={touch}: «Spaces» opens");
+        }
         crate::mobile::FORCE_TOUCH.set(false);
     }
 

@@ -12,6 +12,9 @@ pub fn get() -> Metrics {
     Density::ALL[LEVEL.load(Ordering::Relaxed) as usize].metrics()
 }
 
+/// Height of the fade over the cut end of a list.
+pub const SCROLL_FADE: f32 = 32.;
+
 /// Side of a button or icon slot: the standard height, 44 on touch.
 pub fn button() -> f32 {
     crate::mobile::target(get().button)

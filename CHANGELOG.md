@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Spazi nella barra laterale: quando la lista è tagliata (per esempio con la tastiera aperta) sfuma verso lo sfondo invece di finire con un taglio netto.
 - Chiusura dell'app dopo un uso lungo: la lista delle stanze non accumula più dati interni che potevano farla chiudere con un errore.
 - Sondaggi: i risultati aperti si aggiornano anche quando cambia solo chi ha votato cosa, a conteggi invariati.
 - Sondaggi: nella pagina dei risultati lo swipe dal bordo e Esc (anche mentre carica) chiudono la pagina, senza aprire la lista delle chat.
