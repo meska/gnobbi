@@ -1553,3 +1553,75 @@ fn media_store_takes_only_images_and_a_poisoned_entry_is_a_miss() {
         server.abort();
     });
 }
+
+/// GIFs sent by another member of a group, read as the timeline reads them (`original: false`, automatic original allowed
+/// when `info.size` is declared and within the cap). `FIXTURE_GIF_DIR` holds the files listed below.
+#[test]
+#[ignore = "requires a disposable homeserver (FIXTURE_AUTH_CONFIG) and FIXTURE_GIF_DIR"]
+fn disposable_group_gif_from_another_member_keeps_its_frames() {
+    use matrix_sdk::ruma::{api::client::room::create_room, events::room::encryption::RoomEncryptionEventContent, events::InitialStateEvent};
+    runtime().block_on(async {
+        let config = fixture();
+        let dir = std::path::PathBuf::from(std::env::var("FIXTURE_GIF_DIR").expect("gif dir"));
+        let alice = login(&config, "alice", 26).await;
+        let bob = login(&config, "bob", 27).await;
+        let (a, b) = (alice.client.clone().unwrap(), bob.client.clone().unwrap());
+        for client in [&a, &b] { client.encryption().wait_for_e2ee_initialization_tasks().await; }
+        let mut bad = Vec::new();
+        for encrypted in [false, true] {
+            let mut request = create_room::v3::Request::new();
+            request.invite = vec![a.user_id().unwrap().to_owned()];
+            if encrypted {
+                request.initial_state = vec![InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any()];
+            }
+            let room_id = b.create_room(request).await.unwrap().room_id().to_owned();
+            crate::room_sync::RoomSync::sliding_catch_up(&a).await.unwrap();
+            // a loaded fixture can miss the client's 10 s timeout once: joining again changes nothing
+            if a.join_room_by_id(&room_id).await.is_err() { a.join_room_by_id(&room_id).await.unwrap(); }
+            for client in [&a, &b] { crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap(); }
+            let room = b.get_room(&room_id).unwrap();
+            room.sync_members().await.unwrap();
+            // (file, msgtype, mimetype, declare info.size, extra info)
+            for (file, msgtype, mime, sized) in [
+                ("small_40f.gif", "m.image", "image/gif", true),
+                ("final_factory.gif", "m.image", "image/gif", true),
+                ("wide_10f.gif", "m.image", "image/gif", true),
+                ("clip_150f_640px.gif", "m.image", "image/gif", true),
+                ("small_40f.gif", "m.image", "image/gif", false),
+                ("gifv.mp4", "m.video", "video/mp4", true),
+            ] {
+                let bytes = std::fs::read(dir.join(file)).unwrap();
+                let size = bytes.len();
+                let mut info = serde_json::json!({"mimetype": mime});
+                if sized { info["size"] = size.into(); }
+                if msgtype == "m.video" { info["fi.mau.gif"] = true.into(); info["fi.mau.autoplay"] = true.into(); info["fi.mau.loop"] = true.into(); }
+                let mut content = serde_json::json!({"msgtype": msgtype, "body": file, "info": info});
+                if encrypted {
+                    let mut reader = std::io::Cursor::new(&bytes);
+                    let uploaded = b.upload_encrypted_file(&mut reader).await.unwrap();
+                    content["file"] = serde_json::to_value(uploaded).unwrap();
+                } else {
+                    content["url"] = b.media().upload(&mime.parse().unwrap(), bytes, None).await.unwrap().content_uri.to_string().into();
+                }
+                let sent = room.send_raw("m.room.message", content).await.unwrap().response.event_id;
+                crate::room_sync::RoomSync::sliding_catch_up(&a).await.unwrap();
+                let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id.as_str()) };
+                let mut requests = crate::ViewRequests::new();
+                let tag = requests.start(scope).unwrap();
+                let allowed = sized && size <= crate::media::MAX_MEDIA_BYTES;
+                let got = crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed).await;
+                let (frames, text) = match &got {
+                    Ok(d) => {
+                        let frames = d.preview.anim.as_ref().map_or(1, |x| x.rgba.len());
+                        (frames, format!("{:?} {}x{} frames={frames}", d.variant, d.preview.width, d.preview.height))
+                    }
+                    Err(e) => (0, format!("errore {e:?}")),
+                };
+                let line = format!("RESULT encrypted={encrypted} {file} {msgtype} bytes={size} sized={sized}: {text}");
+                println!("{line}");
+                if frames < 2 { bad.push(line); }
+            }
+        }
+        assert!(bad.is_empty(), "shown without animation:\n{}", bad.join("\n"));
+    });
+}
