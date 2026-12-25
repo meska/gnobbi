@@ -55,24 +55,25 @@ pub enum NoAnim {
 }
 
 /// All frames of an animated GIF, WebP or APNG; `None` when it is not animated, is over a limit or is broken.
-/// Sources wider than [`MAX_SIDE`] (up to [`MAX_SOURCE_SIDE`]) are shrunk while decoding.
+/// Sources wider than [`MAX_SIDE`] (up to [`MAX_SOURCE_SIDE`]) are shrunk while decoding, further if the frames do not fit [`MAX_BYTES`].
 #[cfg(feature = "sdk")]
 pub fn decode(data: &[u8]) -> Option<Frames> {
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?.into_dimensions().ok()?;
     let fit = if w.max(h) > MAX_SIDE { SHRUNK_SIDE } else { MAX_SIDE };
-    probe(data, MAX_SOURCE_SIDE, fit, false).ok()
+    probe(data, MAX_SOURCE_SIDE, Some(fit), false).ok()
 }
 
 /// Like [`decode`] but accepts frames up to `max_side` and shrinks each one, as soon as it is decoded, to fit `fit` px
 /// (aspect kept, never enlarged). The frame count and memory limits count the shrunk frames. Tells why it gave up.
 #[cfg(feature = "sdk")]
 pub fn decode_up_to(data: &[u8], max_side: u32, fit: u32) -> Result<Frames, NoAnim> {
-    probe(data, max_side, fit, true)
+    probe(data, max_side, Some(fit), true)
 }
 
-/// `tell_why`: decode up to two full frames to tell a big still from a big animation (only the sticker path needs it).
+/// `tell_why`: decode up to two full frames to tell a big still from a big animation (only the sticker path needs it);
+/// without it, frames over [`MAX_BYTES`] are decoded once more, smaller. `fit`: `None` is that second pass.
 #[cfg(feature = "sdk")]
-fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames, NoAnim> {
+fn probe(data: &[u8], max_side: u32, fit: Option<u32>, tell_why: bool) -> Result<Frames, NoAnim> {
     use image::{AnimationDecoder, ImageDecoder, ImageFormat, codecs};
     let cursor = std::io::Cursor::new(data);
     let broken = |_| NoAnim::Broken;
@@ -116,8 +117,18 @@ fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames,
         let two = !tell_why || (frames.next().is_some() && frames.next().is_some());
         return Err(if two { over(0) } else { NoAnim::NotAnimated });
     }
-    let scale = (f64::from(fit) / f64::from(width.max(height))).min(1.0);
-    let (w, h) = (((f64::from(width) * scale).round() as u32).clamp(1, width), ((f64::from(height) * scale).round() as u32).clamp(1, height));
+    let scale = match fit {
+        Some(fit) => f64::from(fit) / f64::from(width.max(height)),
+        // The area that lets MAX_FRAMES frames fit: this pass cannot run out of memory.
+        None => (MAX_BYTES as f64 / (4 * MAX_FRAMES) as f64 / (f64::from(width) * f64::from(height))).sqrt(),
+    }
+    .min(1.0);
+    // The second pass rounds down, or the area could end up just over.
+    let side = |n: u32| {
+        let px = f64::from(n) * scale;
+        (if fit.is_some() { px.round() } else { px.floor() } as u32).clamp(1, n)
+    };
+    let (w, h) = (side(width), side(height));
     let scaled = (w, h) != (width, height);
     let (mut rgba, mut delays_ms, mut bytes) = (Vec::new(), Vec::new(), 0usize);
     for frame in frames {
@@ -133,6 +144,10 @@ fn probe(data: &[u8], max_side: u32, fit: u32, tell_why: bool) -> Result<Frames,
         }
         bytes += buffer.as_raw().len();
         // Stops while decoding: a hostile file never gets to fill memory.
+        if bytes > MAX_BYTES && rgba.len() < MAX_FRAMES && fit.is_some() && !tell_why {
+            drop(rgba); // never two sets of frames in memory
+            return probe(data, max_side, None, tell_why);
+        }
         if rgba.len() >= MAX_FRAMES || bytes > MAX_BYTES {
             return Err(over(rgba.len()));
         }
@@ -210,9 +225,19 @@ mod tests {
         assert!(f.bytes() <= MAX_BYTES);
     }
 
+    /// Over the memory limit at the usual size: shrunk further, down to what 200 frames need, never left still.
     #[test]
-    fn shrunk_gifs_keep_the_frame_memory_and_side_limits() {
-        assert!(decode(&sized_gif(640, 640, 200)).is_none(), "200 frames of 360x360 are over 64 MiB");
+    fn gifs_over_the_memory_limit_are_shrunk_until_they_fit() {
+        for (w, h, n) in [(480, 480, 100), (498, 280, 150), (498, 280, MAX_FRAMES), (640, 640, MAX_FRAMES)] {
+            let f = decode(&sized_gif(w, h, n)).unwrap_or_else(|| panic!("{w}x{h}x{n} must animate"));
+            assert_eq!((f.rgba.len(), f.scaled), (n, true), "{w}x{h}x{n}");
+            assert!(f.width < w && f.height < h && f.bytes() <= MAX_BYTES, "{w}x{h}x{n}: {}x{} {}B", f.width, f.height, f.bytes());
+        }
+    }
+
+    #[test]
+    fn shrunk_gifs_keep_the_frame_and_side_limits() {
+        assert!(decode(&sized_gif(640, 640, MAX_FRAMES + 1)).is_none());
         assert!(decode(&sized_gif(640, 360, MAX_FRAMES + 1)).is_none());
         assert!(decode(&sized_gif(MAX_SOURCE_SIDE + 1, 8, 2)).is_none());
     }
