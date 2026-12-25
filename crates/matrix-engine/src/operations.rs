@@ -1236,6 +1236,7 @@ pub(crate) async fn mark_room(
 
 /// Direct chat: the SDK writes `m.direct`; an existing DM with the user is returned instead of a duplicate.
 /// A user the server does not know stops here (`Unavailable`) so no orphan room is created.
+/// Callers run it one at a time per account: it does not guard against concurrent calls.
 #[cfg(feature = "sdk")]
 pub async fn start_dm(
     client: &matrix_sdk::Client,
@@ -1257,16 +1258,27 @@ pub async fn start_dm(
     }
     let room = match reusable {
         Some(room) => room,
-        None => timeout_create(async {
-            // Only NotFound stops: other profile failures (private profiles, network) fall through to create_dm.
-            if let Err(e) = client.account().fetch_user_profile_of(&user).await
-                && is_not_found(&e)
-            {
-                return Err(e);
-            }
-            client.create_dm(&user).await
-        })
-        .await?,
+        None => {
+            let room = timeout_create(async {
+                // Only NotFound stops: other profile failures (private profiles, network) fall through to create_dm.
+                if let Err(e) = client.account().fetch_user_profile_of(&user).await
+                    && is_not_found(&e)
+                {
+                    return Err(e);
+                }
+                client.create_dm(&user).await
+            })
+            .await?;
+            // m.direct reaches the store with the next sync: return only once get_dm_rooms sees the room, or the next start makes a second one.
+            // Bounded; on expiry the room is still returned (outside timeout_create, so a created room never becomes Transport).
+            let seen = async {
+                while !client.get_dm_rooms(&user).any(|r| r.room_id() == room.room_id()) {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), seen).await;
+            room
+        }
     };
     Ok(RoomScope {
         account_id: account,
