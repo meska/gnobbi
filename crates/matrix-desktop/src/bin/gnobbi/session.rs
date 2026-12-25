@@ -282,6 +282,8 @@ pub struct Session {
     pub room_error: Option<String>,
     /// A position was sent and the server has not answered yet (up to the engine's wait): the room shows «Sending location…».
     pub location_pending: bool,
+    /// The last place sent from this account's map, for its next opening. Memory only: it leaves with the session.
+    pub last_place: Option<crate::location::Place>,
     /// Live location: the shares of the room on screen and the user's own running one.
     pub live: crate::live_location::Shares,
     /// `room_error` shows a failed read receipt: a later receipt that gets through clears it, errors of other operations stay.
@@ -939,6 +941,7 @@ impl Session {
             left_open: false,
             room_error: None,
             location_pending: false,
+            last_place: None,
             live: crate::live_location::Shares::new(),
             receipt_error: false,
             stickers: crate::stickers::Panel::load(sticker_file),

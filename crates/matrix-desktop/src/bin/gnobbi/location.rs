@@ -73,6 +73,9 @@ pub fn seed(ctx: &egui::Context, outcome: Outcome) {
     let _ = ctx;
 }
 
+/// The last place sent in a session: the point and the map zoom. Memory only, never written to disk.
+pub type Place = (Fix, f64);
+
 /// The point of the `location` hook.
 pub fn sample() -> Outcome {
     Outcome::Fix(Fix { lat: 45.4642, lon: 9.19, accuracy: Some(12.) })
@@ -293,7 +296,7 @@ mod tests {
     use super::*;
 
     /// The tests share the statics: one at a time.
-    static ONE: Mutex<()> = Mutex::new(());
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
 
     #[test]
     fn an_answer_is_kept_only_while_reading() {

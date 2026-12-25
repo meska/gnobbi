@@ -1,11 +1,12 @@
 //! The full-screen map that chooses the point to send (`map_pick` is its look, `map_view` its projection). The centre of the
-//! map is the point: drag pans, pinch, double tap and the wheel zoom, «Send» sends the centre. Untouched, the point is the
+//! map is the point: drag pans; pinch, double tap, the wheel, the mouse's two buttons and, on a focused map, `+`/`-` zoom; the
+//! arrows pan a focused map. The desktop dialog reopens on the last sent point and zoom (memory only). «Send» sends the centre. Untouched, the point is the
 //! reading (event `m.self`, with its accuracy); once the map was moved it is a chosen place (`m.pin`, no accuracy).
 //! Phone: opened by a tap on the panel's map, «Back» returns to the panel with nothing sent. Desktop: this IS the dialog; it
 //! starts from the system's position when one arrives and from a neutral world view otherwise.
 //! Tiles: the app's own in-memory store (`crate::tiles`, shared with the bubbles), only those in view. With «Load maps
 //! automatically» off nothing is requested until the user taps «Show map».
-use super::{Outcome, STATE, State, lock};
+use super::{Outcome, Place, STATE, State, lock};
 use crate::map_pick::{self, Action, Gps, Picker, Tiles};
 use crate::map_view::{MIN_ZOOM, MapView};
 use crate::session::Session;
@@ -31,6 +32,10 @@ struct Dialog {
     loading: bool,
     /// Opened from the phone's panel: «Back» returns to it, and its reading stays.
     panel: bool,
+    /// The session's last sent place is not applied yet (first frame).
+    fresh: bool,
+    /// The map is on the last sent place: it can be sent again as it is.
+    remembered: bool,
 }
 
 thread_local! {
@@ -46,7 +51,7 @@ pub fn open(fix: Option<Fix>, panel: bool) {
     let at = fix.unwrap_or(NEUTRAL);
     let zoom = if fix.is_some() { READING_ZOOM } else { MIN_ZOOM };
     let view = MapView::new(at.lat, at.lon, zoom, 400., 600.);
-    DIALOG.with(|d| *d.borrow_mut() = Some(Dialog { view, gps: fix, no_gps: false, consent: false, loading: true, panel }));
+    DIALOG.with(|d| *d.borrow_mut() = Some(Dialog { view, gps: fix, no_gps: false, consent: false, loading: true, panel, fresh: !panel && fix.is_none(), remembered: false }));
 }
 
 /// What a frame ended with.
@@ -79,6 +84,12 @@ impl Dialog {
         let (here, there) = (self.view.to_pixel(gps.lat, gps.lon), self.view.to_pixel(center.lat, center.lon));
         let halo = gps.accuracy.map_or(0., |u| u / metres_per_point(gps.lat, self.view.zoom()));
         Gps::At { offset: vec2((here.0 - there.0) as f32, (here.1 - there.1) as f32), halo: halo as f32, distance: metres_between(&gps, &center) }
+    }
+
+    /// Starts on the place last sent from this session (the point and the zoom).
+    fn restore(&mut self, (fix, zoom): Place) {
+        self.view = MapView::new(fix.lat, fix.lon, zoom, 400., 600.);
+        self.remembered = true;
     }
 
     /// The system's answer, on desktop: the starting point unless the user already moved the map.
@@ -149,6 +160,16 @@ fn frame(ctx: &egui::Context, d: &mut Dialog, t: &matrix_desktop::DesignTokens) 
     d.loading = missing.get();
 
     let map = &out.map;
+    if !crate::mobile::touch() && (map.clicked() || map.drag_started()) {
+        map.request_focus();
+    }
+    let mut keys = (Vec2::ZERO, 0i8);
+    if map.has_focus() {
+        // The map keeps the arrows while it has the focus (Tab and Esc still leave it).
+        let keep = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ctx.memory_mut(|m| m.set_focus_lock_filter(map.id, keep));
+        keys = ctx.input(keys_pressed);
+    }
     let focus = |p: Pos2| (f64::from(p.x - map.rect.left()), f64::from(p.y - map.rect.top()));
     let before = (d.view.point(), d.view.zoom());
     if map.dragged() {
@@ -170,6 +191,17 @@ fn frame(ctx: &egui::Context, d: &mut Dialog, t: &matrix_desktop::DesignTokens) 
             d.view.wheel(x, y, f64::from(scroll));
         }
     }
+    let (pan, mut steps) = keys;
+    if pan != Vec2::ZERO {
+        // An arrow shows what is that way: the map slides the opposite one.
+        d.view.pan(f64::from(-pan.x), f64::from(-pan.y));
+    }
+    if let Some(Action::Zoom(step)) = out.action {
+        steps += step;
+    }
+    if steps != 0 {
+        d.view.set_zoom(d.view.zoom() + f64::from(steps));
+    }
     if before != (d.view.point(), d.view.zoom()) {
         ctx.request_repaint(); // the tiles are painted from the state at the start of the frame
     }
@@ -177,7 +209,7 @@ fn frame(ctx: &egui::Context, d: &mut Dialog, t: &matrix_desktop::DesignTokens) 
     let done = match out.action {
         Some(Action::Close) => Some(Done::Close),
         // With no reading, only a point the user chose is sent.
-        Some(Action::Send) if d.gps.is_some() || d.view.moved() => Some(Done::Send(d.center(), d.moved())),
+        Some(Action::Send) if d.gps.is_some() || d.view.moved() || d.remembered => Some(Done::Send(d.center(), d.moved())),
         Some(Action::Locate) => {
             if d.gps.is_some() {
                 d.view.recenter();
@@ -193,6 +225,14 @@ fn frame(ctx: &egui::Context, d: &mut Dialog, t: &matrix_desktop::DesignTokens) 
     (done, out.link)
 }
 
+/// What the keys asked of a focused map: the arrows as points to pan, `+`/`-` as levels.
+fn keys_pressed(i: &egui::InputState) -> (Vec2, i8) {
+    let down = |k| f32::from(u8::from(i.key_pressed(k)));
+    let pan = vec2(down(egui::Key::ArrowRight) - down(egui::Key::ArrowLeft), down(egui::Key::ArrowDown) - down(egui::Key::ArrowUp)) * 80.;
+    let zoom = i8::from(i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)) - i8::from(i.key_pressed(egui::Key::Minus));
+    (pan, zoom)
+}
+
 /// The page to open when the credit was clicked, if it was.
 pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignTokens) -> Option<SafeWebUrl> {
     let mut sent = None;
@@ -200,15 +240,20 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
     DIALOG.with(|cell| {
         let mut slot = cell.borrow_mut();
         let Some(dialog) = slot.as_mut() else { return };
+        if std::mem::take(&mut dialog.fresh)
+            && let Some(place) = s.last_place
+        {
+            dialog.restore(place);
+        }
         if !dialog.panel {
-            dialog.take_reading();
+            dialog.take_reading(); // after the restore: a reading wins over the remembered place
         }
         let panel = dialog.panel;
         let (done, url) = frame(ctx, dialog, t);
         link = url;
         match done {
             Some(Done::Send(fix, moved)) => {
-                sent = Some((fix, moved));
+                sent = Some((fix, moved, dialog.view.zoom()));
                 *slot = None;
                 *lock(&STATE) = State::Idle;
             }
@@ -221,7 +266,10 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
             None => {}
         }
     });
-    if let Some((fix, moved)) = sent {
+    if let Some((fix, moved, zoom)) = sent {
+        if s.draft_scope.is_some() {
+            s.last_place = Some((fix, zoom)); // only when the send is queued
+        }
         s.send_location(fix, moved);
     }
     link
@@ -235,7 +283,7 @@ mod tests {
     const FAKE: Fix = Fix { lat: -12.3456, lon: 78.9012, accuracy: Some(25.) };
 
     fn dialog() -> Dialog {
-        Dialog { view: MapView::new(FAKE.lat, FAKE.lon, READING_ZOOM, 400., 600.), gps: Some(FAKE), no_gps: false, consent: false, loading: true, panel: true }
+        Dialog { view: MapView::new(FAKE.lat, FAKE.lon, READING_ZOOM, 400., 600.), gps: Some(FAKE), no_gps: false, consent: false, loading: true, panel: true, fresh: false, remembered: false }
     }
 
     /// Frames with the given pointer events (three idle ones first); the first thing the dialog ended with.
@@ -522,6 +570,161 @@ mod tests {
             assert!(d.view.wanted(true).iter().any(|k| crate::tiles::asked(*k)), "{size:?}: «Show map» must start the tiles");
             teardown();
         }
+    }
+
+    fn key(k: egui::Key) -> Vec<Vec<egui::Event>> {
+        vec![vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], vec![]]
+    }
+
+    #[test]
+    fn a_mouse_gets_zoom_buttons_that_keep_the_centre() {
+        crate::tiles::hold_downloads(true);
+        let size = SIZES[1];
+        let ctx = crate::icons::test_context();
+        let mut d = dialog();
+        run_at(&ctx, &mut d, size, vec![]);
+        let (plus, minus) = (rect(&ctx, "map-pick-zoom-in"), rect(&ctx, "map-pick-zoom-out"));
+        assert_eq!(run_at(&ctx, &mut d, size, tap(plus.center())), None);
+        assert_eq!((d.view.zoom(), d.view.moved()), (READING_ZOOM + 1., false));
+        run_at(&ctx, &mut d, size, tap(minus.center()));
+        run_at(&ctx, &mut d, size, tap(minus.center()));
+        assert_eq!((d.view.zoom(), d.view.moved()), (READING_ZOOM - 1., false));
+        crate::tiles::hold_downloads(false);
+    }
+
+    #[test]
+    fn a_focused_map_takes_the_arrows_and_plus_minus_and_tab_leaves_it() {
+        crate::tiles::hold_downloads(true);
+        let size = SIZES[1];
+        let ctx = crate::icons::test_context();
+        let mut d = dialog();
+        run_at(&ctx, &mut d, size, vec![]);
+        run_at(&ctx, &mut d, size, key(egui::Key::ArrowRight));
+        assert!(!d.view.moved(), "without focus the arrows are not the map's");
+        let map = rect(&ctx, "map-pick-map");
+        run_at(&ctx, &mut d, size, tap(map.center()));
+        for (k, east, north) in [(egui::Key::ArrowRight, 1., 0.), (egui::Key::ArrowLeft, -1., 0.), (egui::Key::ArrowUp, 0., 1.), (egui::Key::ArrowDown, 0., -1.)] {
+            for n in 0..3 {
+                let before = d.view.point();
+                run_at(&ctx, &mut d, size, key(k));
+                let after = d.view.point();
+                assert!((after.1 - before.1) * east > 0. || east == 0., "{k:?} #{n}: lon {} -> {}", before.1, after.1);
+                assert!((after.0 - before.0) * north > 0. || north == 0., "{k:?} #{n}: lat {} -> {}", before.0, after.0);
+            }
+        }
+        let z = d.view.zoom();
+        run_at(&ctx, &mut d, size, key(egui::Key::Plus));
+        assert_eq!(d.view.zoom(), z + 1.);
+        run_at(&ctx, &mut d, size, key(egui::Key::Minus));
+        assert_eq!(d.view.zoom(), z);
+        run_at(&ctx, &mut d, size, key(egui::Key::Tab));
+        let at = d.view.point();
+        run_at(&ctx, &mut d, size, key(egui::Key::ArrowRight));
+        assert_eq!(d.view.point(), at, "Tab took the focus out of the map");
+        crate::tiles::hold_downloads(false);
+    }
+
+    /// The desktop dialog through `show`, with real sessions in a temporary folder. `STATE` is one for the process.
+    struct Rig {
+        ctx: egui::Context,
+        dir: std::path::PathBuf,
+        _state: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Rig {
+        fn new(name: &str) -> Rig {
+            let _state = lock(&super::super::tests::ONE);
+            *lock(&STATE) = State::Idle;
+            crate::tiles::hold_downloads(true);
+            let dir = std::env::temp_dir().join(format!("gnobbi-locmap-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Rig { ctx: crate::icons::test_context(), dir, _state }
+        }
+
+        fn session(&self, account: &str) -> Session {
+            let d = &self.dir;
+            let dirs = matrix_desktop::AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+            let mut s = Session::start(&dirs, d.join(account), None).expect("session");
+            s.draft_scope = Some(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:t.invalid") });
+            s
+        }
+
+        fn run(&self, s: &mut Session, events: Vec<Vec<egui::Event>>) {
+            for events in std::iter::repeat_n(Vec::new(), 3).chain(events) {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZES[1])), events, ..Default::default() };
+                let mut out = self.ctx.run_ui(input, |ui| drop(show(ui.ctx(), s, &matrix_desktop::DARK)));
+                out.textures_delta.clear();
+            }
+        }
+
+        /// Moves the map, zooms in twice with the wheel-free double tap and sends: the point and zoom that went out.
+        fn pick_and_send(&self, s: &mut Session) -> ((f64, f64), f64) {
+            open(None, false);
+            self.run(s, vec![]);
+            let map = rect(&self.ctx, "map-pick-map");
+            self.run(s, drag(map.center(), vec2(80., 50.)));
+            DIALOG.with(|d| d.borrow_mut().as_mut().unwrap().view.set_zoom(11.));
+            let sent = here();
+            self.run(s, tap(rect(&self.ctx, "map-pick-send").center()));
+            assert!(!active(), "the dialog closed on Send");
+            sent
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            DIALOG.with(|d| *d.borrow_mut() = None);
+            crate::tiles::hold_downloads(false);
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Point and zoom of the open dialog.
+    fn here() -> ((f64, f64), f64) {
+        DIALOG.with(|d| d.borrow().as_ref().map(|d| (d.view.point(), d.view.zoom())).unwrap())
+    }
+
+    fn assert_at(want: ((f64, f64), f64)) {
+        let got = here();
+        assert!((got.0.0 - want.0.0).abs() < 1e-6 && (got.0.1 - want.0.1).abs() < 1e-6 && got.1 == want.1, "{got:?}, expected {want:?}");
+    }
+
+    #[test]
+    fn the_dialog_reopens_on_the_last_sent_point_and_zoom_of_that_account_only() {
+        let rig = Rig::new("reopen");
+        let (mut a, mut b) = (rig.session("a"), rig.session("b"));
+        let sent = rig.pick_and_send(&mut a);
+        open(None, false);
+        rig.run(&mut a, vec![]);
+        assert_at(sent);
+        // What is on screen can be sent again as it is.
+        rig.run(&mut a, tap(rect(&rig.ctx, "map-pick-send").center()));
+        assert!(!active());
+        open(None, false);
+        rig.run(&mut b, vec![]);
+        assert_at(((NEUTRAL.lat, NEUTRAL.lon), MIN_ZOOM));
+    }
+
+    #[test]
+    fn a_system_reading_wins_over_the_remembered_place() {
+        let rig = Rig::new("reading");
+        let mut s = rig.session("a");
+        rig.pick_and_send(&mut s);
+        open(None, false);
+        *lock(&STATE) = State::Done(Outcome::Fix(FAKE));
+        rig.run(&mut s, vec![]);
+        assert_at(((FAKE.lat, FAKE.lon), READING_ZOOM));
+    }
+
+    #[test]
+    fn a_point_that_was_not_queued_is_not_remembered() {
+        let rig = Rig::new("unqueued");
+        let mut s = rig.session("a");
+        s.draft_scope = None;
+        rig.pick_and_send(&mut s);
+        open(None, false);
+        rig.run(&mut s, vec![]);
+        assert_at(((NEUTRAL.lat, NEUTRAL.lon), MIN_ZOOM));
     }
 
     #[test]

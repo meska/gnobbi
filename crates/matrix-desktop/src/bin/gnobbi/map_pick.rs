@@ -54,6 +54,8 @@ pub enum Action {
     Locate,
     /// The consent to load this map.
     ShowMap,
+    /// One level in (1) or out (-1).
+    Zoom(i8),
 }
 
 pub struct Out {
@@ -208,6 +210,17 @@ fn body(ui: &mut egui::Ui, rect: Rect, safe: Rect, s: &Picker, tiles: impl FnOnc
             let d = Vec2::splat(9.);
             ui.painter().line_segment([r.center() - d + vec2(1.6, -1.6), r.center() + d + vec2(1.6, -1.6)], egui::Stroke::new(2.4, rgb(t.surface)));
             ui.painter().line_segment([r.center() - d, r.center() + d], egui::Stroke::new(1.8, ink));
+        }
+    }
+
+    // With a mouse there is no pinch: the two zoom buttons, stacked over «Current location».
+    if !crate::mobile::touch() {
+        for (step, up, icon, name, id) in [(1, 2., Icon::Plus, i18n::t("Zoom in"), "map-pick-zoom-in"), (-1, 1., Icon::Minus, i18n::t("Zoom out"), "map-pick-zoom-out")] {
+            let r = r.translate(vec2(0., -up * (fab + 8.)));
+            if float(ui, r, egui::Id::unique(id), true, name, t).clicked() {
+                action = Some(Action::Zoom(step));
+            }
+            crate::icons::paint(ui.painter(), r.center(), icon, false, 20., rgb(t.text));
         }
     }
 
@@ -413,7 +426,7 @@ mod tests {
                 assert!(map.bottom() <= send.top() && map.contains_rect(locate) && map.height() >= 160., "{screen:?} {state}: the bar is under the map: {map:?} {send:?}");
                 assert!(send.height() >= 44. && locate.width() >= 44. && locate.height() >= 44., "{screen:?} {state}: touch targets");
                 // The pin's point is free: no control covers the centre of the map.
-                for name in ["map-pick-locate", "map-pick-back", "map-pick-show", "map-pick-loading"] {
+                for name in ["map-pick-locate", "map-pick-zoom-in", "map-pick-zoom-out", "map-pick-back", "map-pick-show", "map-pick-loading"] {
                     assert!(rect(name).is_none_or(|r| !r.contains(map.center()) && !r.intersects(Rect::from_center_size(map.center() - vec2(0., STEM / 2.), vec2(2. * HEAD, STEM + 2. * HEAD)))), "{screen:?} {state}: {name} covers the pin");
                 }
                 assert_eq!(run(&ctx, &s, screen, tap(send.center())).0, Some(Action::Send), "{screen:?} {state}");

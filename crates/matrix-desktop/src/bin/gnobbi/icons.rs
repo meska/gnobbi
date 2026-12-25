@@ -29,6 +29,7 @@ icons! {
     CaretLeft = 0xe138 "caret-left",
     X = 0xe4f6 "x",
     Plus = 0xe3d4 "plus",
+    Minus = 0xe32a "minus",
     PencilSimple = 0xe3b4 "pencil-simple",
     Check = 0xe182 "check",
     SignOut = 0xe42a "sign-out",
