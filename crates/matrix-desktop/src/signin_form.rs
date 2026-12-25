@@ -111,15 +111,15 @@ impl FormStatus {
                 t("The server answered with an error: check the address (e.g. https://matrix.example.org).")
             }
             Tls | InvalidTrustRoot => t("Invalid server certificate (TLS)."),
-            Discovery => t("Server unreachable or not answering."),
+            // Transport and Storage: the credentials were never judged, so do not ask to check them.
+            Discovery | Authentication(matrix_engine::auth::AuthError::Transport) => {
+                t("Server unreachable or not answering.")
+            }
             Authentication(matrix_engine::auth::AuthError::CredentialsRejected) => {
                 t("Credentials not accepted. Try again.")
             }
             Authentication(matrix_engine::auth::AuthError::RateLimited) => {
                 t("Too many attempts: try again in a moment.")
-            }
-            Authentication(_) => {
-                t("Sign-in/unlock failed. Check the credentials and try again.")
             }
             Vault(Locked) => t("System keychain is locked. Unlock it and try again."),
             Vault(Unavailable) => t("System keychain unavailable."),
@@ -131,9 +131,16 @@ impl FormStatus {
             ProfileBusy => t("Profile already open in another instance. Close it and restart."),
             // Mobile (also an iPhone app on a Mac): the user chose no path, so «check the path» is no action; neither is reopening the same folder.
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            Storage | InvalidStorePath => t("Local profile unavailable."),
+            Storage | InvalidStorePath | Authentication(matrix_engine::auth::AuthError::Storage) => {
+                t("Local profile unavailable.")
+            }
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            Storage | InvalidStorePath => t("Local profile unavailable. Close and check the profile path."),
+            Storage | InvalidStorePath | Authentication(matrix_engine::auth::AuthError::Storage) => {
+                t("Local profile unavailable. Close and check the profile path.")
+            }
+            Authentication(_) => {
+                t("Sign-in/unlock failed. Check the credentials and try again.")
+            }
             // Unclassified: the detail goes to the log (see `apply`), not to a misleading specific message.
             _ => t("Unexpected error. Details are in the log."),
         })
@@ -433,6 +440,16 @@ mod classification_tests {
             .map(|v| message(E::Vault(v)).unwrap())
             .collect();
         assert_eq!(texts.len(), 5);
+    }
+
+    #[test]
+    fn a_sign_in_that_never_reached_a_verdict_does_not_blame_the_credentials() {
+        use matrix_engine::auth::AuthError::*;
+        let check = Some(t("Sign-in/unlock failed. Check the credentials and try again."));
+        assert_eq!(message(E::Authentication(LoginFailed)), check);
+        assert_eq!(message(E::Authentication(CredentialsRejected)), Some(t("Credentials not accepted. Try again.")));
+        assert_eq!(message(E::Authentication(Transport)), message(E::Discovery));
+        assert_eq!(message(E::Authentication(Storage)), message(E::Storage));
     }
 
     #[test]
