@@ -326,3 +326,82 @@ fn thread_count_failures_stop() {
         assert_eq!(counts.cached(&key, &sig, now), None);
     }
 }
+
+/// Asks the count as a view does, frame after frame, and checks that nothing goes on the wire.
+#[cfg(unix)]
+async fn assert_count_from_memory(relay: &CountingRelay, timelines: &crate::room_sync::Timelines, room: &matrix_sdk::Room, root: &matrix_domain::EventId, want: Option<u32>) {
+    // What the SDK started on its own (after a sync) ends first.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let before = relay.total();
+    for frame in 0..200 {
+        assert_eq!(crate::threads::count(timelines, room, root).await, want, "frame {frame}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(relay.total() - before, 0, "bytes exchanged with the server while only drawing");
+}
+
+/// The count is asked to the server once: redrawing sends nothing, a live reply makes it one more.
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; run with tools/auth_smoke.py"]
+fn disposable_thread_reply_count_live_without_new_requests() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| count_requests_body(30)).unwrap().join().unwrap();
+}
+
+/// A root the server bundles no summary for: no number (never 0), and the server is not asked again.
+#[test]
+#[cfg(unix)]
+#[ignore = "requires disposable homeserver; run with tools/auth_smoke.py"]
+fn disposable_thread_reply_count_without_summary() {
+    std::thread::Builder::new().stack_size(512 << 20).spawn(|| count_requests_body(0)).unwrap().join().unwrap();
+}
+
+#[cfg(unix)]
+fn count_requests_body(replies: u32) {
+    use crate::{persistence::AccountStore, room_sync::RoomSync};
+    const PASS: &str = "synthetic-passphrase-thread-count-requests";
+    let config = fixture();
+    let account = AccountId::new(93);
+    let stores = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(format!("thread-count-requests-{replies}"));
+    use std::os::unix::fs::DirBuilderExt as _;
+    let _ = std::fs::remove_dir_all(&stores);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&stores).unwrap();
+    runtime().block_on(async {
+        let relay = CountingRelay::start(config["url"].as_str().unwrap()).await;
+        let room = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"invite":["@bob:matrix-desktop.test"]})).await["room_id"].as_str().unwrap().to_owned();
+        room_request(&config, "bob", reqwest::Method::POST, &format!("join/{room}"), serde_json::json!({})).await;
+        let put = |txn: String, thread: Option<String>| {
+            let (config, room) = (config.clone(), room.clone());
+            async move {
+                let mut content = serde_json::json!({"msgtype":"m.text","body":txn});
+                if let Some(root) = thread {
+                    content["m.relates_to"] = serde_json::json!({"rel_type":"m.thread","event_id":root,"is_falling_back":true,"m.in_reply_to":{"event_id":root}});
+                }
+                room_request(&config, "bob", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/{txn}"), content).await["event_id"].as_str().unwrap().to_owned()
+            }
+        };
+        let root = put("root".into(), None).await;
+        for n in 1..=replies { put(format!("r{n}"), Some(root.clone())).await; }
+        for n in 0..30 { put(format!("fill{n}"), None).await; }
+        let store = AccountStore::create(&stores, account).unwrap();
+        let session = store.password_login_with_http(HomeserverUrl::parse(&relay.url()).unwrap(), "@alice:matrix-desktop.test",
+            config["alice_password"].as_str().unwrap(), PASS, http(&config)).await.unwrap();
+        let mut sync = RoomSync::new(session);
+        for _ in 0..3 { let _ = sync.sliding_round().await; }
+        let (client, timelines) = sync.live_handles_for_test();
+        let joined = client.get_room(&matrix_sdk::ruma::RoomId::parse(room.as_str()).unwrap()).unwrap();
+        let id = matrix_domain::EventId::new(root.as_str());
+        let want = (replies > 0).then_some(replies);
+        let before = relay.total();
+        assert_eq!(crate::threads::count(&timelines, &joined, &id).await, want);
+        assert!(relay.total() > before, "control: the first ask reaches the server through the counted relay");
+        assert_count_from_memory(&relay, &timelines, &joined, &id, want).await;
+        if replies > 0 {
+            put("live".into(), Some(root.clone())).await;
+            for _ in 0..3 { let _ = sync.sliding_round().await; }
+            assert_eq!(crate::threads::count(&timelines, &joined, &id).await, Some(replies + 1), "a live reply counts");
+            assert_count_from_memory(&relay, &timelines, &joined, &id, Some(replies + 1)).await;
+        }
+    });
+    std::fs::remove_dir_all(&stores).unwrap();
+}
