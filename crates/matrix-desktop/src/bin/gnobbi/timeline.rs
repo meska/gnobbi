@@ -462,7 +462,7 @@ mod tests {
             ("media · attachment mxc", super::test_media("$i:fixture.invalid", Image, "Image", Some(10))),
             ("voice · audio", { let mut e = text(); e.audio = Some(matrix_engine::history::AudioInfo { duration_ms: Some(1000), size: None, voice: true, waveform: vec![] }); e }),
             ("place · location", { let mut e = text(); e.location = matrix_domain::Fix::new(45., 9., None); e }),
-            ("poll · poll", { let mut e = text(); e.poll = Some(matrix_domain::Poll { question: "Q".into(), answers: vec![matrix_domain::PollAnswer { id: "a".into(), text: "A".into(), votes: 0, own: false }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 0, can_end: false }); e }),
+            ("poll · poll", { let mut e = text(); e.poll = Some(matrix_domain::Poll { question: "Q".into(), answers: vec![matrix_domain::PollAnswer { id: "a".into(), text: "A".into(), votes: 0, own: false, voted_by: Vec::new() }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 0, can_end: false }); e }),
         ];
         for (label, e) in &cases {
             let (off, off_text) = origin_row(e, COMBOS[0]);

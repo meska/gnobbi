@@ -793,7 +793,7 @@ fn a_room_with_threads_is_read_once_more_after_new_rows() {
 fn live_refresh_publishes_a_poll_whose_votes_or_end_changed_with_the_same_body() {
     let poll = |votes, ended| matrix_domain::Poll {
         question: "same text".into(),
-        answers: vec![matrix_domain::PollAnswer { id: "a1".into(), text: "Si".into(), votes, own: votes > 0 }],
+        answers: vec![matrix_domain::PollAnswer { id: "a1".into(), text: "Si".into(), votes, own: votes > 0, voted_by: Vec::new() }],
         max_selections: 1,
         multiple: false,
         disclosed: true,

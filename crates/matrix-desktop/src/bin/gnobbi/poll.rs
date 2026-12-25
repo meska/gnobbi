@@ -106,7 +106,7 @@ pub fn demo(ctx: &egui::Context, pane_fill: egui::Color32, t: &DesignTokens) {
     let Some(skip) = view.strip_prefix("poll-demo") else { return };
     let skip: usize = skip.trim_start_matches('-').parse().unwrap_or(0);
     use matrix_domain::PollAnswer;
-    let answer = |text: &str, votes, own| PollAnswer { id: text.into(), text: text.into(), votes, own };
+    let answer = |text: &str, votes, own| PollAnswer { id: text.into(), text: text.into(), votes, own, voted_by: Vec::new() };
     // In an RTL interface the polls of the first column are Arabic, the others stay Italian: both directions in one shot.
     let poll = |question: &str, own: [bool; 3], multiple, disclosed: bool, ended: bool| Poll {
         question: if crate::dir::rtl() && (!disclosed || ended) { "متى نلتقي؟".into() } else { question.into() },
@@ -207,7 +207,7 @@ mod tests {
     use super::*;
 
     fn poll(own: bool, ended: bool) -> Poll {
-        let a = |text: &str, votes, own| matrix_domain::PollAnswer { id: text.into(), text: text.into(), votes, own };
+        let a = |text: &str, votes, own| matrix_domain::PollAnswer { id: text.into(), text: text.into(), votes, own, voted_by: Vec::new() };
         Poll { question: "Q".into(), answers: vec![a("short", 3, own), a("a much longer option that has to wrap on two lines at least", 1, false)], max_selections: 1, multiple: false, disclosed: true, ended, voters: 4, can_end: false }
     }
 

@@ -340,7 +340,7 @@ fn selecting_another_message_preserves_queued_write() {
 }
 
 fn poll(multiple: bool, ended: bool, own: &[&str]) -> matrix_domain::Poll {
-    let a = |id: &str| matrix_domain::PollAnswer { id: id.into(), text: id.into(), votes: 1, own: own.contains(&id) };
+    let a = |id: &str| matrix_domain::PollAnswer { id: id.into(), text: id.into(), votes: 1, own: own.contains(&id), voted_by: Vec::new() };
     matrix_domain::Poll {
         question: "q".into(),
         answers: vec![a("a"), a("b"), a("c")],

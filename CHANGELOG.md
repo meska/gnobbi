@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - Chiusura dell'app dopo un uso lungo: la lista delle stanze non accumula più dati interni che potevano farla chiudere con un errore.
+- Sondaggi: i risultati aperti si aggiornano anche quando cambia solo chi ha votato cosa, a conteggi invariati.
 - Sondaggi: nella pagina dei risultati lo swipe dal bordo e Esc (anche mentre carica) chiudono la pagina, senza aprire la lista delle chat.
 - Chat diretta: richiederla più volte di seguito per la stessa persona non crea più stanze doppie.
 - Posizione su mappa: con il mouse si ingrandisce anche con i pulsanti e con `+`/`-`, le frecce spostano la mappa, e la finestra di invio su desktop riparte dall'ultimo punto e zoom inviati se il sistema non fornisce una posizione.

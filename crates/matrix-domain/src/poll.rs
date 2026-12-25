@@ -24,6 +24,8 @@ pub struct PollAnswer {
     pub text: String,
     pub votes: u32,
     pub own: bool,
+    /// Who counted for this option (user ids, sorted): lets a swap of two votes with equal counts show as a change.
+    pub voted_by: Vec<String>,
 }
 
 impl Poll {
@@ -147,7 +149,7 @@ mod tests {
         let answers = votes
             .iter()
             .enumerate()
-            .map(|(i, (v, own))| PollAnswer { id: (i + 1).to_string(), text: format!("O{}", i + 1), votes: *v, own: *own })
+            .map(|(i, (v, own))| PollAnswer { id: (i + 1).to_string(), text: format!("O{}", i + 1), votes: *v, own: *own, voted_by: Vec::new() })
             .collect();
         Poll {
             question: "Q".into(),

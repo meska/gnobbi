@@ -3253,6 +3253,7 @@ pub(crate) fn poll_from_parts<'a>(
                 text: text.to_owned(),
                 votes: who.len() as u32,
                 own: who.iter().any(|u| u.as_str() == own_user),
+                voted_by: { let mut by: Vec<String> = who.iter().map(ToString::to_string).collect(); by.sort(); by },
             }
         })
         .collect();

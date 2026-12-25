@@ -72,7 +72,7 @@ mod tests {
     use matrix_domain::PollAnswer;
 
     fn poll(own: bool) -> Poll {
-        Poll { question: "Q".into(), answers: vec![PollAnswer { id: "a".into(), text: "A".into(), votes: 1, own }, PollAnswer { id: "b".into(), text: "B".into(), votes: 1, own: false }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 2, can_end: false }
+        Poll { question: "Q".into(), answers: vec![PollAnswer { id: "a".into(), text: "A".into(), votes: 1, own, voted_by: Vec::new() }, PollAnswer { id: "b".into(), text: "B".into(), votes: 1, own: false, voted_by: Vec::new() }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 2, can_end: false }
     }
 
     #[test]
@@ -127,7 +127,7 @@ mod tests {
 
     fn with_votes(votes: &[u32], voters: u32) -> Poll {
         let mut p = poll(true);
-        p.answers = votes.iter().enumerate().map(|(i, v)| PollAnswer { id: i.to_string(), text: format!("O{i}"), votes: *v, own: i == 0 }).collect();
+        p.answers = votes.iter().enumerate().map(|(i, v)| PollAnswer { id: i.to_string(), text: format!("O{i}"), votes: *v, own: i == 0, voted_by: Vec::new() }).collect();
         p.voters = voters;
         p
     }

@@ -455,6 +455,14 @@ mod poll_mapping {
     }
 
     #[test]
+    fn two_swapped_votes_with_equal_counts_still_differ() {
+        let before = poll(true, 1, false, false, &[("a", &["@anna:x"]), ("b", &["@bob:x"])]);
+        let after = poll(true, 1, false, false, &[("a", &["@bob:x"]), ("b", &["@anna:x"])]);
+        assert_eq!(before.answers.iter().map(|a| a.votes).collect::<Vec<_>>(), after.answers.iter().map(|a| a.votes).collect::<Vec<_>>());
+        assert_ne!(before, after);
+    }
+
+    #[test]
     fn undisclosed_closed_and_can_end() {
         let open = poll(false, 1, false, true, &[]);
         assert!(!open.disclosed && !open.results_visible() && open.can_end);
