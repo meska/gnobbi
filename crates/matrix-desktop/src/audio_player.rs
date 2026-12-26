@@ -1,5 +1,6 @@
 //! In-app playback of a decoded voice note: a sample cursor the cpal callback pulls from.
 //! Tests drive the cursor directly, so Play/Pause and the progress need no audio device.
+use crate::audio_session::Hold;
 use std::sync::{Arc, Mutex};
 
 /// Cursor over decoded mono samples. `rate` is the note's own (Opus decodes at 48 kHz).
@@ -30,6 +31,11 @@ impl Player {
 
     pub fn is_playing(&self) -> bool {
         self.playing
+    }
+
+    /// Sound is coming out, or will as soon as the drag in progress is released.
+    pub fn active(&self) -> bool {
+        self.playing || (self.scrubbing && self.resume && !self.samples.is_empty())
     }
 
     pub fn finished(&self) -> bool {
@@ -121,8 +127,10 @@ pub fn x_to_secs(x: f32, width: f32, duration_secs: f32) -> f32 {
 
 /// The cpal output stream plus the shared cursor: dropping it stops the sound.
 pub struct AudioOutput {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
     player: Arc<Mutex<Player>>,
+    /// The audio session, while the note is active. After `stream`: drop order matters.
+    hold: Option<Hold>,
 }
 
 fn no_out() -> &'static str {
@@ -135,6 +143,8 @@ impl AudioOutput {
     pub fn start(player: Player) -> Result<Self, &'static str> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let rate = player.rate();
+        // Before the device is read and the stream starts: the note plays in Playback.
+        let hold = player.active().then(Hold::voice);
         let player = Arc::new(Mutex::new(player));
         let device = cpal::default_host().default_output_device().ok_or(no_out())?;
         let supported = device.default_output_config().map_err(|_| no_out())?;
@@ -151,9 +161,27 @@ impl AudioOutput {
         }?;
         stream.play().map_err(|_| no_out())?;
         Ok(Self {
-            _stream: stream,
+            stream,
             player,
+            hold,
         })
+    }
+
+    /// Follows Play/Pause and the end of the note: on iOS an idle note stops its stream and gives the audio
+    /// session back. Returns whether the note is active.
+    pub fn sync(&mut self) -> bool {
+        use cpal::traits::StreamTrait;
+        let active = self.player.lock().unwrap_or_else(|e| e.into_inner()).active();
+        if active != self.hold.is_some() {
+            if active {
+                self.hold = Some(Hold::voice());
+                if cfg!(target_os = "ios") { let _ = self.stream.play(); }
+            } else {
+                if cfg!(target_os = "ios") { let _ = self.stream.pause(); }
+                self.hold = None;
+            }
+        }
+        active
     }
 
     /// The shared cursor: the UI reads the playhead and toggles Play/Pause through it.
@@ -216,6 +244,20 @@ mod tests {
         player.toggle();
         assert_eq!(player.pull(&mut out), 4);
         assert!((player.progress() - 0.8).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_note_is_active_until_paused_or_finished_and_stays_so_during_a_drag() {
+        let mut player = note(4);
+        assert!(player.active());
+        player.toggle();
+        assert!(!player.active());
+        player.toggle();
+        player.begin_scrub();
+        assert!(player.active(), "a drag does not give the session back");
+        player.end_scrub();
+        player.pull(&mut [0.0; 8]);
+        assert!(!player.active());
     }
 
     #[test]

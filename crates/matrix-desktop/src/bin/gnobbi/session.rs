@@ -1686,6 +1686,11 @@ impl Session {
             }
             changed = true;
         }
+        // The end of a note is only seen by polling: frames keep coming while it is active.
+        // shortcut: no frames in background, so a note ending there gives the session back on return; use a timer if it matters.
+        if let Some((_, out)) = &mut self.audio && out.sync() && cfg!(target_os = "ios") {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         self.poll_save();
         if let Some((tx, rx)) = &mut self.media_route {
@@ -4990,10 +4995,11 @@ impl Session {
 
     /// Play / pause of a voice note; the first press downloads and decodes it, which starts it.
     pub fn play_audio(&mut self, id: EventId) {
-        if let Some((current, out)) = &self.audio
+        if let Some((current, out)) = &mut self.audio
             && *current == id
         {
             out.player().lock().unwrap_or_else(|e| e.into_inner()).toggle();
+            out.sync();
         } else if let Some(scope) = self.media_scope(&id) {
             self.audio = None;
             if self.audio_seek.as_ref().is_some_and(|s| s.id != id) { self.audio_seek = None; }
@@ -5012,7 +5018,7 @@ impl Session {
             }
             return;
         }
-        let Some((_, out)) = &self.audio else { return };
+        let Some((_, out)) = &mut self.audio else { return };
         let player = out.player();
         let mut p = player.lock().unwrap_or_else(|e| e.into_inner());
         let secs = matrix_desktop::audio_player::x_to_secs(frac, 1., p.duration_ms() as f32 / 1000.);
@@ -5021,6 +5027,8 @@ impl Session {
             Move | Click => p.seek_secs(secs),
             End => { if !frac.is_nan() { p.seek_secs(secs); } p.end_scrub(); }
         }
+        drop(p);
+        out.sync();
     }
 
     /// (note, playing, progress, waveform) of the loaded note.

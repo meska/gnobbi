@@ -18,7 +18,7 @@ thread_local! { static SESSIONS: RefCell<Vec<matrix_desktop::video_player::Audio
 fn apply_audio_session(muted: bool) {
     let session = audio_session(muted);
     #[cfg(target_os = "ios")]
-    crate::viewer::set_audio_session(session);
+    matrix_desktop::audio_session::set_video(session);
     #[cfg(test)]
     SESSIONS.with_borrow_mut(|s| s.push(session));
     #[cfg(not(any(target_os = "ios", test)))]

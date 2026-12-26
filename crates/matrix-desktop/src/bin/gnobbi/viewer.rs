@@ -607,25 +607,6 @@ fn seek_to(x: f32, span: egui::Rangef, length: f64) -> f64 {
     f64::from(((x - span.min) / (span.max - span.min).max(1.)).clamp(0., 1.)) * length
 }
 
-/// `Ambient` mixes with the audio of other apps (the video is muted); `Playback` takes it over and ignores the silent switch,
-/// like any video player with its sound on.
-#[cfg(target_os = "ios")]
-pub(crate) fn set_audio_session(session: matrix_desktop::video_player::AudioSession) {
-    use matrix_desktop::video_player::AudioSession;
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryAmbient, AVAudioSessionCategoryPlayback};
-    // SAFETY: plain AVAudioSession calls on the shared session.
-    unsafe {
-        let shared = AVAudioSession::sharedInstance();
-        let category = match session {
-            AudioSession::Ambient => AVAudioSessionCategoryAmbient,
-            AudioSession::Playback => AVAudioSessionCategoryPlayback,
-        };
-        if let Some(category) = category && shared.setCategory_error(category).is_ok() {
-            let _ = shared.setActive_error(true);
-        }
-    }
-}
-
 /// Opens `path` with the system's program for it; the answer (did it start) comes on the channel.
 /// iOS has no external opener process (and UIKit wants the main thread): the share sheet offers the file to other apps.
 /// Android does the same through `Intent.ACTION_SEND`.

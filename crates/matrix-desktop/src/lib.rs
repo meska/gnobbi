@@ -1,5 +1,6 @@
 //! App layer shared by the egui frontend (bin `gnobbi`): state, preferences, projections; no UI toolkit.
 
+pub mod audio_session;
 pub mod build_info;
 #[cfg(target_os = "linux")]
 pub mod linux_video_protocol;

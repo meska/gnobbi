@@ -3,6 +3,7 @@ use cpal::{
     FromSample, Sample, SampleFormat, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use crate::audio_session::Hold;
 use std::sync::{Arc, Mutex};
 
 pub struct Recorder {
@@ -11,6 +12,8 @@ pub struct Recorder {
     rate: u32,
     max: usize,
     started: std::time::Instant,
+    /// The audio session stays the recorder's. After `_stream`: drop order matters.
+    _hold: Hold,
 }
 
 /// Mono mix of interleaved frames, appended as i16.
@@ -105,6 +108,8 @@ fn no_mic() -> &'static str {
 impl Recorder {
     /// Starts capturing from the default input device; the error is the one line shown to the user.
     pub fn start(upload_limit: u64, _repaint: impl Fn() + Send + 'static) -> Result<Self, &'static str> {
+        // A failed start drops it, which gives the session back.
+        let hold = Hold::recording();
         #[cfg(target_os = "ios")]
         prepare_session(_repaint)?;
         let device = cpal::default_host().default_input_device().ok_or(no_mic())?;
@@ -147,6 +152,7 @@ impl Recorder {
             rate,
             max,
             started: std::time::Instant::now(),
+            _hold: hold,
         })
     }
 

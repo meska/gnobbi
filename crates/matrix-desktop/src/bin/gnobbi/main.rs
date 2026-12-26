@@ -3682,6 +3682,8 @@ fn main() -> eframe::Result {
         use std::os::fd::FromRawFd;
         #[cfg(target_os = "ios")]
         let _ = oslog::OsLogger::new("app.gnobbi").level_filter(log::LevelFilter::Info).init();
+        #[cfg(target_os = "ios")]
+        matrix_desktop::audio_session::start();
         let mut fds = [0; 2];
         if unsafe { libc::pipe(fds.as_mut_ptr()) } == 0 {
             unsafe { libc::dup2(fds[1], 2); libc::dup2(fds[1], 1); }
