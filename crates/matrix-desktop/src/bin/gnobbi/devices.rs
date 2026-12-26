@@ -679,10 +679,15 @@ mod tests {
                 let found = rects(width, touch, |ctx| show(ctx, &mut v, &crate::avatar::Avatar::Missing, &mut rail, &mut f, &matrix_desktop::DARK));
                 let what = format!("{lang} {width}");
                 let of = |role: &str, label: &str| found.iter().find(|(r, l, _)| r == role && l == label).unwrap_or_else(|| panic!("{what}: no {role} «{label}» in {found:?}")).2;
-                let close = of("Button", i18n::t("Close"));
-                let head = close.center().x;
-                // The drawer: from the rail (or the screen edge on a phone) to 30 past the centre of its X, mirrored in RTL.
-                let (left, right) = if crate::dir::rtl() { (head - 30., width) } else { (0., head + 30.) };
+                // A phone page closes with «‹» and is the whole screen. Wide, the drawer runs from the rail to 30 past the centre of
+                // its X, mirrored in RTL.
+                let (left, right) = if touch {
+                    of("Button", i18n::t("Back"));
+                    (0., width)
+                } else {
+                    let head = of("Button", i18n::t("Close")).center().x;
+                    if crate::dir::rtl() { (head - 30., width) } else { (0., head + 30.) }
+                };
                 let mut fields: Vec<egui::Rect> = found.iter().filter(|(r, _, _)| r == "PasswordInput").map(|(_, _, b)| *b).collect();
                 assert_eq!(fields.len(), 2, "{what}: {found:?}");
                 // accesskit hands the nodes out in no particular order: export is the upper field.
