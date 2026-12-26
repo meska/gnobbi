@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Chat su desktop: una foto con didascalia lunga non allarga più la conversazione, e i messaggi non finiscono più tagliati a destra.
 - Telefono: con il pannello di emoji, sticker e GIF aperto i messaggi non si leggono più sotto il pannello quando si scorre la chat.
 - Sticker e GIF: con l'orologio selezionato si vedono tutti, con gli ultimi usati davanti.
 - iPhone: i video aperti nel visualizzatore partono muti e non fermano la musica; l'icona dell'altoparlante attiva l'audio, anche a tutto schermo.
