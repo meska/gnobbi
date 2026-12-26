@@ -39,6 +39,14 @@ pub fn bar_slot() -> f32 {
     crate::metrics::button().max(44.)
 }
 
+/// `recent` (newest use first) followed by everything else of `all` (pack order), each url only once.
+/// A recent item that no pack has any more stays in front: it is saved locally and still shown.
+#[cfg_attr(not(test), allow(dead_code))] // the panel does not use it yet
+pub fn recent_first<T>(recent: impl IntoIterator<Item = T>, all: impl IntoIterator<Item = T>, url: impl Fn(&T) -> &str) -> Vec<T> {
+    let mut seen = std::collections::HashSet::new();
+    recent.into_iter().chain(all).filter(|item| seen.insert(url(item).to_owned())).collect()
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Section {
     Recent,
@@ -1684,6 +1692,21 @@ mod tests {
         assert!(in_packs(&Some(Ok(vec![mine.clone()])), &url));
         assert!(!in_packs(&Some(Ok(vec![mine])), "mxc://t/other"));
         assert!(!in_packs(&None, &url) && !in_packs(&Some(Err(())), &url), "nothing known yet: offered");
+    }
+
+    #[test]
+    fn recent_first_then_the_rest_of_the_packs_each_url_once() {
+        let run = |recent: &[usize], all: &[usize]| {
+            let (recent, all): (Vec<_>, Vec<_>) = (recent.iter().map(|&n| sticker(n)).collect(), all.iter().map(|&n| sticker(n)).collect());
+            recent_first(&recent, &all, |s| &s.url).iter().map(|s| s.url.clone()).collect::<Vec<_>>()
+        };
+        let urls = |n: &[usize]| n.iter().map(|&n| sticker(n).url).collect::<Vec<_>>();
+        assert_eq!(run(&[], &[1, 2, 3]), urls(&[1, 2, 3]), "no recent");
+        assert_eq!(run(&[3, 1], &[1, 2, 3]), urls(&[3, 1, 2]), "order of use, then pack order");
+        assert_eq!(run(&[9, 2], &[1, 2]), urls(&[9, 2, 1]), "a recent one outside the packs stays in front");
+        assert_eq!(run(&[2, 2], &[1, 2, 1, 3]), urls(&[2, 1, 3]), "duplicates");
+        assert_eq!(run(&[2, 1], &[]), urls(&[2, 1]), "no packs");
+        assert!(run(&[], &[]).is_empty());
     }
 
     #[test]
