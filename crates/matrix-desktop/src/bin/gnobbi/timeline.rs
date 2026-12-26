@@ -1994,6 +1994,22 @@ fn split_id<'a>(label: &'a str, id: &str) -> (&'a str, bool) {
 }
 
 /// «New messages»: accent label and a thin accent line to the right edge, above the first unread row.
+/// Gap over the floating date, and roughly its height: a row ending higher up is hidden behind it.
+const DAY_TOP: f32 = 8.;
+const DAY_UNDER: f32 = 20.;
+
+/// The date of a day, on its own surface: the line between two days and the one held at the top while reading back.
+fn day_pill(painter: &egui::Painter, day: &str, t: &DesignTokens) -> (std::sync::Arc<egui::Galley>, Vec2) {
+    let galley = painter.layout_no_wrap(day.to_owned(), egui::FontId::proportional(12.), rgb(t.text));
+    let size = galley.size() + Vec2::new(20., 6.);
+    (galley, size)
+}
+
+fn paint_day_pill(painter: &egui::Painter, rect: egui::Rect, galley: std::sync::Arc<egui::Galley>, t: &DesignTokens) {
+    painter.rect(rect, rect.height() / 2., rgb(t.surface), egui::Stroke::new(1., rgb(t.border)), egui::StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() / 2., galley, rgb(t.text));
+}
+
 fn new_messages_line(ui: &mut egui::Ui, t: &DesignTokens) {
     let accent = rgb(t.accent);
     let label = i18n::t("New messages");
@@ -2130,6 +2146,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.slots.push(if row_mode && new_rows.contains(&i) { 0. } else { heights.rows[i] + gap });
     }
     let mut glued = false;
+    // The day of the first row under the floating date, and where the lines between days were painted.
+    let mut top_ms = None;
+    let day_lines = std::cell::RefCell::new(Vec::new());
     let out = area.stick_to_bottom(!restoring && pinned.is_none()).show_viewport(ui, |ui, view| {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         if hide {
@@ -2186,7 +2205,11 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if divider { new_messages_line(ui, t); }
             if let Some(day) = day.as_deref() {
                 ui.add_space(8.);
-                ui.vertical_centered(|ui| ui.label(RichText::new(day).size(11.).color(rgb(t.secondary))));
+                let (galley, size) = day_pill(ui.painter(), day, t);
+                let (rect, resp) = ui.vertical_centered(|ui| ui.allocate_exact_size(size, egui::Sense::hover())).inner;
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, day));
+                paint_day_pill(ui.painter(), rect, galley, t);
+                day_lines.borrow_mut().push((rect, day.to_owned()));
                 ui.add_space(8.);
             }
             ui.cursor().top() - top
@@ -2307,6 +2330,9 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 on_screen.extend(events[from..=i].iter().filter_map(|e| if let matrix_domain::TimelineId::Server(id) = &e.id.id { Some(id.clone()) } else { None }));
             }
             y += painted + gap;
+            if top_ms.is_none() && ui.cursor().top() > ui.clip_rect().top() + DAY_TOP + DAY_UNDER {
+                top_ms = Some(events[if let Role::Leader(start) = roles[i] { start } else { i }].timestamp_ms);
+            }
         }
         ui.add_space(tail);
         if row_mode {
@@ -2373,6 +2399,18 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     if heights.at_bottom {
         heights.go_bottom = false;
     } else if heights.ready && !events.is_empty() {
+        // Scrolled back: the day being read stays written at the top, unless its own line is in view.
+        // Spoken by the lines between days: this copy is paint only.
+        if let Some(ms) = top_ms {
+            let painter = ui.painter().with_clip_rect(out.inner_rect);
+            let day = matrix_desktop::time_fmt::day_label(ms);
+            let (galley, size) = day_pill(&painter, &day, t);
+            let rect = egui::Rect::from_min_size(egui::pos2(out.inner_rect.center().x - size.x / 2., out.inner_rect.top() + DAY_TOP), size);
+            // Not over another line, nor twice when the day's own line is in view (start of the history).
+            if !day_lines.borrow().iter().any(|(line, of)| line.intersects(rect) || (*of == day && line.intersects(out.inner_rect))) {
+                paint_day_pill(&painter, rect, galley, t);
+            }
+        }
         // Round button, bottom right above the composer: more to read below. No text; the screen-reader name is the only label.
         let c = crate::dir::flip_pos(out.inner_rect, out.inner_rect.right_bottom() - Vec2::new(36., 36. + obscured));
         let resp = ui.interact(egui::Rect::from_center_size(c, Vec2::splat(40.)), ui.id().with("to-bottom"), egui::Sense::click());
