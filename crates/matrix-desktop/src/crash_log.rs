@@ -9,7 +9,7 @@ const CAP: usize = 6000;
 
 fn render(msg: &str, loc: &str, thread: &str, bt: &str) -> String {
     let b = &crate::build_info::BUILD_INFO;
-    let (msg, bt) = (crate::error_log::redact(&crate::error_log::strip_quoted(msg)), crate::error_log::redact(bt));
+    let (msg, bt) = (crate::error_log::redact(&crate::error_log::strip_quoted(crate::error_log::clip(msg))), crate::error_log::redact(bt));
     let mut s = format!("Gnobbi {} build {} sha {}\nthread: {thread}\nat: {loc}\nmessage: {msg}\n{bt}", b.version, b.build, b.git_sha);
     s.truncate(s.floor_char_boundary(CAP));
     s

@@ -10,15 +10,18 @@ const CUR: &str = "error-log.0.txt";
 const PREV: &str = "error-log.1.txt";
 /// Per file: the two files together stay under 768 KiB (the task's 512 KiB–1 MiB window).
 const FILE_CAP: u64 = 384 * 1024;
-/// One event: a few dozen lines at most.
-const MAX_LINES: usize = 40;
 const MAX_EVENT_BYTES: usize = 4000;
+/// Raw text given to the filter per event, so its cost stays bounded whatever others wrote into it.
+const MAX_RAW_BYTES: usize = 16 * 1024;
 
 /// Field names whose value is user content or a secret; matched after a non-alphanumeric char (`display_name`, `access_token`, `room_key`).
 const KEYS: &[&str] = &[
     "body", "formatted_body", "text", "content", "caption", "filename", "description", "title", "topic", "name", "displayname", "query", "term",
     "password", "passphrase", "token", "secret", "key", "authorization", "recovery",
 ];
+
+/// One event, and one `{..}` value: a few dozen lines at most.
+const MAX_LINES: usize = 40;
 
 /// End (exclusive) of the quoted string opening at `at`; `esc` backslashes precede its quotes (0 plain, 1+ inside an
 /// already escaped string). The end of `s` when it never closes.
@@ -34,13 +37,15 @@ fn quoted_end(s: &str, at: usize, esc: usize) -> usize {
     s.len()
 }
 
-/// End of the bracketed value opening at `at`, brackets inside strings ignored; the end of the line when it never closes.
+/// End of the bracketed value opening at `at`, brackets inside strings ignored; the end of the line when it does not
+/// close within `MAX_LINES` lines (reading to the end of the text for every field would be quadratic).
 fn balanced_end(s: &str, at: usize) -> usize {
+    let head = &s[..s[at..].match_indices('\n').nth(MAX_LINES - 1).map_or(s.len(), |(n, _)| at + n)];
     let (mut depth, mut i) = (0usize, at);
-    while i < s.len() {
-        match s.as_bytes()[i] {
+    while i < head.len() {
+        match head.as_bytes()[i] {
             b'"' | b'\'' => {
-                i = quoted_end(s, i, 0);
+                i = quoted_end(head, i, 0);
                 continue;
             }
             b'{' | b'[' | b'(' => depth += 1,
@@ -77,10 +82,13 @@ fn value_end(s: &str, key: usize, start: usize) -> usize {
         Some('"' | '\'') => quoted_end(s, start + esc, esc),
         Some('{' | '[') => balanced_end(s, start),
         _ if rest.starts_with("Some(") => balanced_end(s, start + 4),
-        // Inside a URL a value cannot hold spaces.
-        _ if s[..key].rsplit(char::is_whitespace).next().is_some_and(|w| w.contains("://")) => {
+        // A URL query parameter (`?key=`, `&access_token=`) cannot hold spaces.
+        _ if s[..key].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_-.".contains(c)).ends_with(['?', '&'])
+            && s[..key].rsplit(char::is_whitespace).next().is_some_and(|w| w.contains("://")) => {
             start + rest.find(|c: char| c.is_whitespace() || c == '&').unwrap_or(rest.len())
         }
+        // shortcut: a bare value stops at ` ident=` or the newline, and `body: Standard {..}` loses the server's errcode
+        // and message; parse the field's shape if real logs show either.
         _ => bare_end(s, start),
     }
 }
@@ -137,6 +145,8 @@ fn shorten(id: &str) -> String {
 fn redact_word(w: &str, after_bearer: bool) -> Option<String> {
     let core = w.trim_end_matches(['.', ':', '!', '?']);
     let tail = &w[core.len()..];
+    // Also inside a path or glued to a label: the server needs no dot (`/profile/@a:localhost/x`).
+    let mxid = |s: &str| s.find('@').filter(|&p| (p == 0 || s[..p].ends_with(['/', ':'])) && s[p + 1..].contains(':'));
     let new = if after_bearer {
         "<secret>".to_owned()
     } else if let Some((scheme, rest)) = core.split_once("://") {
@@ -151,10 +161,16 @@ fn redact_word(w: &str, after_bearer: bool) -> Option<String> {
             redact_word(&seg, false).unwrap_or(seg)
         }).collect();
         format!("{scheme}://{auth}{}{cut}", path.join("/"))
-    } else if let Some(p) = core.find('@').filter(|&p| (p == 0 || core[..p].ends_with(['/', ':'])) && core[p + 1..].contains(':')) {
-        // Also inside a path or glued to a label: the server needs no dot (`/profile/@a:localhost/x`).
-        let after = core[p..].find('/').map_or("", |n| &core[p + n..]);
-        format!("{}<mxid>{}", &core[..p], redact_word(after, false).as_deref().unwrap_or(after))
+    } else if mxid(core).is_some() {
+        // A loop, not recursion: one word can hold thousands of `/@a:b` and a stack overflow cannot be caught.
+        let (mut out, mut rest) = (String::new(), core);
+        while let Some(p) = mxid(rest) {
+            out.push_str(&rest[..p]);
+            out.push_str("<mxid>");
+            rest = rest[p..].find('/').map_or("", |n| &rest[p + n..]);
+        }
+        // No MXID is left in `rest`, so this call cannot come back here with it.
+        out + redact_word(rest, false).as_deref().unwrap_or(rest)
     } else if core.len() > 1 && core.starts_with('#') && core.contains(':') {
         "<alias>".to_owned()
     } else if core.len() > 1 && (core.starts_with('!') || core.starts_with('$')) {
@@ -309,18 +325,42 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Panic messages quote the offending data between backticks (`byte index .. of `<text>``): drop it all.
+/// Panic and serde messages quote the offending data (`byte index .. of `<text>``, `unknown variant `<text>``,
+/// `invalid type: string "<text>"`): drop it all.
 pub(crate) fn strip_quoted(msg: &str) -> String {
-    match (msg.find('`'), msg.rfind('`')) {
+    let t = match (msg.find('`'), msg.rfind('`')) {
         (Some(a), Some(b)) if a < b => format!("{}`…`{}", &msg[..a], &msg[b + 1..]),
         (Some(a), _) => format!("{}`…", &msg[..a]),
         _ => msg.to_owned(),
+    };
+    let (mut out, mut last) = (String::with_capacity(t.len()), 0);
+    for (i, m) in t.match_indices("string ") {
+        let at = i + m.len();
+        // Escaped quotes when the error is itself inside a Debug string.
+        let esc = t[at..].len() - t[at..].trim_start_matches('\\').len();
+        if at >= last && t[at + esc..].starts_with('"') {
+            out.push_str(&t[last..at]);
+            out.push_str("\"…\"");
+            last = quoted_end(&t, at + esc, esc);
+        }
     }
+    out + &t[last..]
+}
+
+/// The first `MAX_LINES` lines within `MAX_RAW_BYTES`. A byte cut goes back to a line (else word) boundary: half a
+/// token would pass the filter as a plain word.
+pub(crate) fn clip(raw: &str) -> &str {
+    let t = &raw[..raw.match_indices('\n').nth(MAX_LINES - 1).map_or(raw.len(), |(i, _)| i)];
+    if t.len() <= MAX_RAW_BYTES {
+        return t;
+    }
+    let t = &t[..t.floor_char_boundary(MAX_RAW_BYTES)];
+    &t[..t.rfind('\n').or_else(|| t.rfind(char::is_whitespace)).unwrap_or(0)]
 }
 
 /// Cuts an event to a few dozen lines, filters it, stamps it.
 fn format_event(raw: &str) -> String {
-    let mut t = redact(raw.trim_end()).lines().take(MAX_LINES).collect::<Vec<_>>().join("\n");
+    let mut t = redact(&strip_quoted(clip(raw.trim_end())));
     t.truncate(t.floor_char_boundary(MAX_EVENT_BYTES));
     format!("{} {t}\n", chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"))
 }
@@ -442,6 +482,29 @@ mod tests {
         assert!(r.events().is_empty());
         let e = format_event(&"line\n".repeat(500));
         assert!(e.lines().count() <= MAX_LINES && e.len() <= MAX_EVENT_BYTES + 30);
+    }
+
+    #[test]
+    fn a_word_of_thousands_of_mxids_does_not_overflow_a_small_stack() {
+        let word = "/@a:b".repeat(20_000);
+        let t = std::thread::Builder::new().stack_size(512 << 10).spawn(move || redact(&word)).unwrap().join().unwrap();
+        assert!(!t.contains("@a:b") && t.starts_with("/<mxid>/<mxid>"), "{}", &t[..40]);
+    }
+
+    #[test]
+    fn the_raw_text_is_cut_before_the_filter_and_drops_the_split_word() {
+        let at = std::time::Instant::now();
+        format_event(&"key=[\n".repeat(50_000));
+        assert!(at.elapsed().as_millis() < 200, "{:?}", at.elapsed());
+        let token = "Tok3n".repeat(8);
+        let long = format!("{}{token} tail", "a ".repeat(MAX_RAW_BYTES / 2 - 10));
+        assert!(clip(&long).ends_with('a') && !clip(&long).contains("Tok3n"));
+    }
+
+    #[test]
+    fn a_block_that_does_not_close_within_the_line_budget_ends_with_its_line() {
+        assert_eq!(balanced_end(&format!("[\n{}]", "x\n".repeat(MAX_LINES * 2)), 0), 1);
+        assert_eq!(balanced_end("[\nx\n] y", 0), 5);
     }
 
     #[test]

@@ -78,6 +78,10 @@ const SECRETS: &[(&str, &str, &str)] = &[
     ("mxid localhost in path", "mario", "failed GET /_matrix/client/v3/profile/@mario:localhost/displayname"),
     ("mxid glued", "mario", "failed user:@mario:localhost"),
     ("windows home with space", "Rossi", r"failed open C:\Users\Marco Rossi\AppData\x.db"),
+    ("field glued to a url", "dopoUrl segreto", "send failed u=https://h.it/x,body=ciao dopoUrl segreto"),
+    ("serde string", "serde corpo segreto", "failed invalid type: string \"serde corpo segreto\", expected u64"),
+    ("serde string escaped", "serde annidato segreto", r#"failed error=Error("invalid type: string \"serde annidato segreto\", expected u64", line: 1)"#),
+    ("serde variant", "variante segreta", "failed unknown variant `variante segreta`, expected `a`"),
     ("windows home escaped", "Rossi", r"failed open C:\\Users\\Marco Rossi\\AppData"),
 ];
 
