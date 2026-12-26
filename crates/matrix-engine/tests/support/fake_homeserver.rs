@@ -34,6 +34,8 @@ struct State {
     mute: bool,
     pos: u64,
     rate_limited_join: bool,
+    /// Sliding sync lists this joined room.
+    room: Option<&'static str>,
     log: Vec<(Duration, String)>,
 }
 
@@ -56,6 +58,7 @@ impl Fake {
                 mute: false,
                 pos: 0,
                 rate_limited_join: false,
+                room: None,
                 log: Vec::new(),
             })),
             cut: Arc::new(Notify::new()),
@@ -72,6 +75,11 @@ impl Fake {
 
     pub fn rate_limit_join(&self) {
         self.state.lock().unwrap().rate_limited_join = true;
+    }
+
+    /// One joined room in every sliding answer; its `/members` is never answered.
+    pub fn join_room(&self, room: &'static str) {
+        self.state.lock().unwrap().room = Some(room);
     }
 
     pub fn set_sync(&self, mode: SyncMode) {
@@ -128,6 +136,12 @@ impl Fake {
                 r#"{"user_id":"@a:fake.test","device_id":"D"}"#.to_owned(),
             )),
             "sliding" => self.sliding(&path).await,
+            "members" => {
+                self.note(format!("{method} members -> held"));
+                sleep(Duration::from_secs(86400)).await;
+                None
+            }
+            "profile" => Some((200, r#"{"displayname":"Bob"}"#.to_owned())),
             "join" if self.state.lock().unwrap().rate_limited_join => Some((
                 429,
                 r#"{"errcode":"M_LIMIT_EXCEEDED","error":"Slow down","retry_after_ms":300000}"#.to_owned(),
@@ -197,15 +211,21 @@ impl Fake {
             tokio::select! { _ = sleep(timeout) => {}, _ = self.cut.notified() => return None }
             self.hold_if_mute().await;
         }
-        let pos = {
+        let (pos, room) = {
             let mut state = self.state.lock().unwrap();
             state.pos += 1;
-            state.pos
+            (state.pos, state.room)
         };
+        let rooms = room.map_or(String::new(), |id| {
+            format!(
+                r#""{id}":{{"joined_count":2,"required_state":[{{"type":"m.room.create","state_key":"","sender":"@a:fake.test","event_id":"$c","origin_server_ts":1,"content":{{"room_version":"10","creator":"@a:fake.test"}}}},{{"type":"m.room.power_levels","state_key":"","sender":"@a:fake.test","event_id":"$p","origin_server_ts":1,"content":{{"users":{{"@a:fake.test":100}}}}}}]}}"#
+            )
+        });
+        let count = usize::from(room.is_some());
         Some((
             200,
             format!(
-                r#"{{"pos":"{pos}","lists":{{"all_rooms":{{"count":0}}}},"rooms":{{}},"extensions":{{}}}}"#
+                r#"{{"pos":"{pos}","lists":{{"all_rooms":{{"count":{count}}}}},"rooms":{{{rooms}}},"extensions":{{}}}}"#
             ),
         ))
     }
@@ -229,6 +249,10 @@ fn kind(path: &str) -> &'static str {
         "versions"
     } else if path.contains("/account/whoami") {
         "whoami"
+    } else if path.contains("/members") {
+        "members"
+    } else if path.contains("/profile/") {
+        "profile"
     } else if path.contains("/join/") {
         "join"
     } else if path.contains("/sync") {

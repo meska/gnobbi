@@ -735,6 +735,53 @@ fn a_local_echo_shows_the_true_text_on_its_own_attachment() {
     assert_eq!((img.caption(), img.filename(), matches!(img.source, matrix_sdk::ruma::events::room::MediaSource::Plain(ref u) if u.as_str() == "mxc://t/own")), (Some("look"), "a.png", true));
 }
 
+#[path = "../tests/support/fake_homeserver.rs"]
+mod fake_homeserver;
+
+#[test]
+fn a_profile_answers_while_members_is_still_pending() {
+    use crate::operations::{OperationCommand, OperationResult};
+    runtime().block_on(async {
+        let fake = fake_homeserver::Fake::start().await;
+        fake.join_room("!r:fake.test");
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(&fake.url)
+            .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+            .build()
+            .await
+            .unwrap();
+        client.matrix_auth().login_username("a", "x").send().await.unwrap();
+        client.set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
+        let account = matrix_domain::AccountId::new(57);
+        let session = AccountSession { account_id: account, client: Some(client), store: None };
+        let (mut worker, mut rooms) = RoomListWorker::spawn(move || async move { Ok(session) }).unwrap();
+        let (mut commands, mut results) = worker.take_operation_route().unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !matches!(rooms.recv().await.unwrap(), RoomListEvent::Diff(crate::RoomListDiff::Upsert(_))) {}
+        })
+        .await
+        .expect("room listed");
+        tokio::spawn(async move { while rooms.recv().await.is_some() {} });
+        let scope = RoomScope { account_id: account, room_id: RoomId::new("!r:fake.test") };
+        let user_id = "@b:fake.test".to_owned();
+        assert!(commands.send(OperationCommand::Members { scope: scope.clone() }).await.is_ok());
+        assert!(commands.send(OperationCommand::MemberRights { scope, user_id: user_id.clone() }).await.is_ok());
+        assert!(commands.send(OperationCommand::Profile { user_id }).await.is_ok());
+        let name = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let OperationResult::Profile { result, .. } = results.recv().await.unwrap() {
+                    break result.map(|p| p.name);
+                }
+            }
+        })
+        .await
+        .expect("the profile waited for /members");
+        assert_eq!(name.as_deref(), Ok("Bob"));
+        assert!(fake.count("members -> held") > 0, "{:?}", fake.log());
+        worker.shutdown().unwrap();
+    });
+}
+
 #[test]
 fn a_jump_stops_at_the_row_cap_or_the_time_cap() {
     assert!(jump_continues(Duration::ZERO, JUMP_MAX_ROWS - 1));

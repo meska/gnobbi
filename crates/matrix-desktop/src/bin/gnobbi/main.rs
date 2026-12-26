@@ -2261,28 +2261,26 @@ impl App {
             && let Some((id, profile)) = s.profile.clone()
         {
             let (mut close, mut flip, mut moderation, mut action) = (false, None, None, None);
-            let (rights, failed, busy) = (s.rights.clone(), s.moderation_failed, s.moderating);
+            let (rights, failed, busy, load_failed) = (s.rights.clone(), s.moderation_failed, s.moderating, s.profile_failed);
             let me = id == s.user;
             let can_verify = s.verification.as_ref().is_some_and(|v| v.can_begin());
-            let picture = s.profile_picture(profile.as_ref().and_then(|p| p.avatar.as_deref()));
-            let copy_json = info::user_copy(s.developer, &id, profile.as_ref(), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
-            dir::panel_end("member").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, profile.as_ref(), rights.as_ref(), failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t)));
+            let picture = s.profile_picture(profile.avatar.as_deref());
+            let copy_json = info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
+            dir::panel_end("member").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t)));
             match action {
                 Some(info::ProfileAction::Message) => s.start_dm(id.clone()),
                 Some(info::ProfileAction::Mention) => {
-                    if let Some(p) = &profile {
-                        s.mention_profile(id.clone(), &p.name);
-                        let composer = egui::Id::unique("composer-text");
-                        let mut state = egui::TextEdit::load_state(ui.ctx(), composer).unwrap_or_default();
-                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(s.draft.chars().count()))));
-                        state.store(ui.ctx(), composer);
-                        ui.ctx().memory_mut(|m| m.request_focus(composer));
-                        (s.info_open, s.chat_profile) = (false, None);
-                        close = true;
-                    }
+                    s.mention_profile(id.clone(), &profile.name);
+                    let composer = egui::Id::unique("composer-text");
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), composer).unwrap_or_default();
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(s.draft.chars().count()))));
+                    state.store(ui.ctx(), composer);
+                    ui.ctx().memory_mut(|m| m.request_focus(composer));
+                    (s.info_open, s.chat_profile) = (false, None);
+                    close = true;
                 }
                 Some(info::ProfileAction::Picture) => {
-                    if let Some(p) = &profile && let Some(mxc) = &p.avatar { s.open_avatar_viewer(mxc, p.name.clone()); }
+                    if let Some(mxc) = &profile.avatar { s.open_avatar_viewer(mxc, profile.name.clone()); }
                 }
                 Some(info::ProfileAction::Verify) => { if let Some(v) = &mut s.verification { v.begin_user(id.clone()); } }
                 Some(info::ProfileAction::ReadReceipt) => {

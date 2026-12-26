@@ -511,7 +511,10 @@ pub struct Session {
     /// Somebody can see the app (focused, not minimized or hidden, not in the background): the only time peers' presence is read.
     pub watching: bool,
     /// Member whose card is open and what the engine answered about them.
-    pub profile: Option<(String, Option<matrix_engine::operations::UserProfile>)>,
+    /// Open member card: seeded with what is known locally, then filled as the answers arrive.
+    pub profile: Option<(String, matrix_engine::operations::UserProfile)>,
+    /// A read for the open card failed.
+    pub profile_failed: bool,
     /// What the user may do to the member of the open card, and the confirmation step of the action asked.
     pub rights: Option<matrix_engine::operations::MemberRights>,
     pub moderation_failed: bool,
@@ -859,6 +862,7 @@ impl Session {
             watching: false,
             space_placed: None,
             profile: None,
+            profile_failed: false,
             rights: None,
             moderation_failed: false,
             moderating: false,
@@ -1380,7 +1384,7 @@ impl Session {
                 source.request(mxc, self.avatar_chan.0.clone());
             }
         }
-        if let Some((_, Some(p))) = &self.profile && let Some(mxc) = &p.avatar && self.avatar_wanted(&matrix_engine::avatar::large_key(mxc)) {
+        if let Some((_, p)) = &self.profile && let Some(mxc) = &p.avatar && self.avatar_wanted(&matrix_engine::avatar::large_key(mxc)) {
             self.avatars.insert(matrix_engine::avatar::large_key(mxc), Avatar::Loading);
             source.request_large(mxc.clone(), self.avatar_chan.0.clone());
         }
@@ -2610,9 +2614,11 @@ impl Session {
     fn result_members_and_moderation(&mut self, result: &OperationResult) -> Option<bool> {
         let mut changed = false;
         match result {
-            OperationResult::MemberRights { user_id, result, .. } => {
-                if self.profile.as_ref().is_some_and(|(open, _)| open == user_id) {
+            OperationResult::MemberRights { scope, user_id, result } => {
+                // Reads run side by side: a late one of another room must not give its rights to this card.
+                if self.draft_scope.as_ref() == Some(scope) && self.profile.as_ref().is_some_and(|(open, _)| open == user_id) {
                     self.rights = result.clone().ok();
+                    self.profile_failed |= result.is_err();
                     changed = true;
                 }
                 return Some(changed);
@@ -2862,24 +2868,47 @@ impl Session {
                 return Some(true);
             }
             OperationResult::Profile { user_id, result } => {
-                if let Some((open, slot)) = &mut self.profile
+                if let Some((open, p)) = &mut self.profile
                     && open == user_id
                 {
-                    *slot = result.clone().ok();
+                    match result {
+                        Ok(new) => {
+                            // A server without a name or picture for them keeps the ones of the room.
+                            if new.name != new.user_id { p.name.clone_from(&new.name); }
+                            if new.avatar.is_some() { p.avatar.clone_from(&new.avatar); }
+                        }
+                        Err(_) => self.profile_failed = true,
+                    }
+                    changed = true;
+                }
+                return Some(changed);
+            }
+            OperationResult::Identity { user_id, verified } => {
+                if let Some((open, p)) = &mut self.profile
+                    && open == user_id
+                {
+                    p.verified = *verified;
                     changed = true;
                 }
                 return Some(changed);
             }
             OperationResult::Ignored { user_id, ignore, result: Ok(_) } => {
-                if let Some((open, Some(p))) = &mut self.profile
+                if let Some((open, p)) = &mut self.profile
                     && open == user_id
                 {
-                    p.ignored = *ignore;
+                    p.ignored = Some(*ignore);
                     changed = true;
                 }
                 return Some(changed);
             }
-            OperationResult::Ignored { .. } => return Some(changed),
+            // The ignore list could not be read or written.
+            OperationResult::Ignored { user_id, .. } => {
+                if self.profile.as_ref().is_some_and(|(open, _)| open == user_id) {
+                    self.profile_failed = true;
+                    changed = true;
+                }
+                return Some(changed);
+            }
             OperationResult::RoomVersionAdvice { result } => {
                 self.recommended_version = result.clone().ok();
                 self.version_asked &= result.is_ok();
@@ -3640,7 +3669,28 @@ impl Session {
             self.op_queue.push(OperationCommand::MemberRights { scope, user_id: user_id.clone() });
         }
         self.op_queue.push(OperationCommand::Profile { user_id: user_id.clone() });
-        self.profile = Some((user_id, None));
+        self.profile_failed = false;
+        let known = self.known_user(&user_id);
+        self.profile = Some((user_id, known));
+    }
+
+    /// Name and picture of `user_id` as the member lists or the loaded messages already have them.
+    fn known_user(&self, user_id: &str) -> matrix_engine::operations::UserProfile {
+        let lists = self.members.iter().chain(self.space_view.iter().filter_map(|v| v.members.as_ref()));
+        let member = lists.flat_map(|l| l.rows()).find(|m| m.user_id == user_id);
+        let thread = self.thread.iter().filter_map(|th| th.history.as_ref());
+        let windows = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref());
+        let sender = self.messages.iter().chain(thread).chain(windows)
+            .flat_map(|h| h.events().iter().rev())
+            .filter_map(|e| e.sender.as_ref())
+            .find(|s| s.id == user_id);
+        matrix_engine::operations::UserProfile {
+            user_id: user_id.to_owned(),
+            name: member.map(|m| m.name.clone()).or_else(|| sender.and_then(|s| s.name.clone())).unwrap_or_else(|| user_id.to_owned()),
+            avatar: member.and_then(|m| m.avatar.clone()).or_else(|| sender.and_then(|s| s.avatar.clone())),
+            verified: None,
+            ignored: None,
+        }
     }
 
     pub fn moderate(&mut self, user_id: String, action: matrix_engine::operations::Moderation) {
@@ -5423,6 +5473,36 @@ mod leave_tests {
         assert_eq!(owner_of(&b, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&window));
         assert_eq!(owner_of(&a, rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), Some(&main));
         assert_eq!(owner_of(&EventId::new("$z"), rooms.iter().map(|(s, ids)| (*s, ids.iter().copied()))), None);
+    }
+
+    #[test]
+    fn a_member_card_shows_local_data_then_each_answer_as_it_arrives() {
+        use matrix_engine::operations::{Member, UserProfile};
+        let mut s = session();
+        let id = "@bob:t.invalid";
+        s.draft_scope = Some(scope("!r:x"));
+        let bob = Member { user_id: id.into(), name: "Bob".into(), avatar: Some("mxc://t.invalid/b".into()), role: Default::default() };
+        s.members = Some(crate::members::MemberList::new(scope("!r:x"), vec![bob], "@me:t.invalid", &Default::default(), (0, 0, 0)));
+        s.open_profile(id.into());
+        let shown = |s: &Session| s.profile.as_ref().map(|(_, p)| (p.name.clone(), p.avatar.is_some(), p.verified, p.ignored)).expect("card");
+        assert_eq!(shown(&s), ("Bob".into(), true, None, None), "local data before any answer");
+
+        // The rights (which wait for `/members`) have not answered: identity and profile show all the same.
+        assert!(s.handle_result(OperationResult::Identity { user_id: id.into(), verified: Some(true) }));
+        let server = UserProfile { user_id: id.into(), name: "Robert".into(), avatar: None, verified: None, ignored: None };
+        assert!(s.handle_result(OperationResult::Profile { user_id: id.into(), result: Ok(server) }));
+        assert_eq!(shown(&s), ("Robert".into(), true, Some(true), None));
+        assert!(s.handle_result(OperationResult::Ignored { user_id: id.into(), ignore: true, result: Ok(()) }));
+        assert_eq!(shown(&s).3, Some(true));
+
+        s.open_profile(id.into());
+        assert!(s.handle_result(OperationResult::Profile { user_id: id.into(), result: Err(OperationError::Transport) }));
+        assert_eq!(shown(&s).0, "Bob", "a failed read leaves the card as it was");
+        assert!(s.profile_failed);
+        s.open_profile(id.into());
+        assert!(!s.profile_failed, "opening again clears the error");
+        assert!(s.handle_result(OperationResult::Ignored { user_id: id.into(), ignore: false, result: Err(OperationError::Transport) }));
+        assert!(s.profile_failed && shown(&s).3.is_none(), "an unreadable ignore list is an error line, not «off»");
     }
 
     #[test]

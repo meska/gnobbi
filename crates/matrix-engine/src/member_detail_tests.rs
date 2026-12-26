@@ -2,7 +2,7 @@
 // carol=plain user). The engine functions behind each action of the profile, as the UI calls them. Included by auth_tests.
 use crate::operations::{
     MemberPermissions, Moderation, OperationError, banned_members, member_permissions, load_member_rights as md_rights, moderate as md_moderate, set_ignored,
-    start_dm, user_profile,
+    start_dm, user_ignored, user_profile, user_verified,
 };
 use matrix_sdk::ruma::{self, api::client::uiaa, events::room::message::RoomMessageEventContent};
 
@@ -211,7 +211,7 @@ fn live_member_detail_actions_on_a_real_homeserver() {
         md_step("3. ignore / unignore");
         let ignored = |c: &matrix_sdk::Client, who: &str| {
             let (c, who) = (c.clone(), who.to_owned());
-            async move { user_profile(&c, &who).await.map(|p| p.ignored) }
+            async move { user_ignored(&c, &who).await }
         };
         assert_eq!(ignored(&bob, &c_id).await, Ok(false));
         assert_eq!(set_ignored(&bob, &c_id, true).await, Ok(()));
@@ -231,7 +231,7 @@ fn live_member_detail_actions_on_a_real_homeserver() {
 
         md_step("4. profile: names, avatar absent, avatar empty string");
         let p = user_profile(&alice, &b_id).await.unwrap();
-        assert_eq!((p.name.as_str(), p.avatar.clone(), p.ignored), ("Bob Moderatore", None, false));
+        assert_eq!((p.name.as_str(), p.avatar.clone()), ("Bob Moderatore", None));
         let p = user_profile(&bob, &c_id).await.unwrap();
         let c_name = p.name.clone();
         assert!(c_name != c_id && !c_name.is_empty(), "the fixture gives carol a display name: {c_name:?}");
@@ -286,19 +286,19 @@ fn live_member_detail_actions_on_a_real_homeserver() {
         }
 
         md_step("5. verification: no identity, unverified, verified, oneself");
-        assert_eq!(user_profile(&bob, &a_id).await.unwrap().verified, None, "no cross-signing: no identity");
+        assert_eq!(user_verified(&bob, &a_id).await, None, "no cross-signing: no identity");
         let bob_session = AccountSession { account_id: account, client: Some(bob.clone()), store: None };
         assert_eq!(bob_session.request_user_verification(&a_id).await.err(), Some(crate::verification::VerificationError::UnknownDevice), "nothing to verify against");
         assert_eq!(bob_session.request_user_verification("not a user").await.err(), Some(crate::verification::VerificationError::InvalidTarget));
         md_bootstrap(&carol, c_uid.localpart(), config["carol_password"].as_str().unwrap()).await;
         md_bootstrap(&bob, b_uid.localpart(), config["bob_password"].as_str().unwrap()).await;
-        md_until("bob sees carol's identity", async || user_profile(&bob, &c_id).await.map(|p| p.verified.is_some()).unwrap_or(false)).await;
-        assert_eq!(user_profile(&bob, &c_id).await.unwrap().verified, Some(false), "identity exists, not verified");
+        md_until("bob sees carol's identity", async || user_verified(&bob, &c_id).await.is_some()).await;
+        assert_eq!(user_verified(&bob, &c_id).await, Some(false), "identity exists, not verified");
         assert!(bob_session.request_user_verification(&c_id).await.is_ok(), "request sent");
-        println!("VERIFY self profile.verified = {:?}", user_profile(&bob, &b_id).await.map(|p| p.verified));
+        println!("VERIFY self profile.verified = {:?}", user_verified(&bob, &b_id).await);
         let identity = bob.encryption().get_user_identity(&c_uid).await.unwrap().expect("identity cached");
         identity.verify().await.unwrap();
-        md_until("carol shows as verified", async || user_profile(&bob, &c_id).await.map(|p| p.verified) == Ok(Some(true))).await;
+        md_until("carol shows as verified", async || user_verified(&bob, &c_id).await == Some(true)).await;
 
         md_step("6. Invia messaggio: new DM, then the existing one");
         let dm = start_dm(&bob, account, &c_id).await.unwrap();

@@ -515,7 +515,7 @@ pub enum ProfileAction { Message, Mention, Verify, ReadReceipt, Picture }
 const PICTURE: f32 = 104.;
 
 /// A member's card; returns the new ignore state when flipped.
-pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operations::UserProfile>, rights: Option<&matrix_engine::operations::MemberRights>, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
+pub fn card(ui: &mut egui::Ui, id: &str, p: &matrix_engine::operations::UserProfile, rights: Option<&matrix_engine::operations::MemberRights>, load_failed: bool, failed: bool, busy: bool, dm_failed: bool, me: bool, can_verify: bool, picture: &crate::avatar::Avatar, action: &mut Option<ProfileAction>, confirm: &mut Option<&'static str>, moderation: &mut Option<matrix_engine::operations::Moderation>, close: &mut bool, copy_json: Option<&str>, t: &DesignTokens) -> Option<bool> {
     let mut flip = None;
     ui.add_space(16.);
     ui.horizontal(|ui| {
@@ -524,11 +524,6 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
             *close = true;
         }
     });
-    let Some(p) = profile else {
-        ui.add_space(16.);
-        ui.vertical_centered(|ui| ui.spinner());
-        return None;
-    };
     ui.horizontal(|ui| {
         ui.add_space(16.);
         ui.with_layout(crate::dir::col(), |ui| {
@@ -564,6 +559,7 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
                 Some(false) => ui.label(RichText::new(i18n::t("Not verified")).color(rgb(t.error))),
                 None => ui.label(""),
             };
+            if load_failed { ui.colored_label(rgb(t.error), i18n::t("Operation refused or unavailable")); }
             if !me {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(i18n::t("Message")).clicked() { *action = Some(ProfileAction::Message); }
@@ -574,8 +570,10 @@ pub fn card(ui: &mut egui::Ui, id: &str, profile: Option<&matrix_engine::operati
                 if dm_failed { ui.colored_label(rgb(t.error), i18n::t("Chat unavailable")); }
             }
             ui.add_space(8.);
-            let mut ignored = p.ignored;
-            if crate::settings::switch(ui, i18n::t("Ignore"), &mut ignored, t) {
+            // No switch before the list is read: «off» would be a guess.
+            if let Some(mut ignored) = p.ignored
+                && crate::settings::switch(ui, i18n::t("Ignore"), &mut ignored, t)
+            {
                 flip = Some(ignored);
             }
             if let Some(r) = rights {
@@ -1072,7 +1070,7 @@ mod copy_button_tests {
 
     #[test]
     fn user_json_has_the_card_fields_and_nothing_secret() {
-        let p = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: Some("mxc://t/x".into()), verified: Some(true), ignored: false };
+        let p = matrix_engine::operations::UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: Some("mxc://t/x".into()), verified: Some(true), ignored: Some(false) };
         let r = matrix_engine::operations::MemberRights { role: matrix_domain::role::MemberRole::Moderator, level: Some(75), ..Default::default() };
         let v: serde_json::Value = serde_json::from_str(&user_json("@a:t", &p, Some(&r), Some(matrix_engine::presence::Presence::Online))).unwrap();
         assert_eq!((v["user_id"].as_str(), v["display_name"].as_str(), v["avatar"].as_str()), (Some("@a:t"), Some("Ann"), Some("mxc://t/x")));
@@ -1294,7 +1292,7 @@ mod developer_tests {
     /// Every text the real room panel (`show`) and member card (`card`) paint with the switch `on`.
     fn painted(on: bool) -> String {
         let room = matrix_desktop::SidebarRoom { scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!a:x") }, name: "a".into(), initials: String::new(), preview: String::new(), time: "", color: 0, unread: 0, info: Default::default() };
-        let profile = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
+        let profile = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: Some(false) };
         let tokens = matrix_desktop::Theme::Dark.tokens();
         let cache = matrix_engine::room_cache::RoomCache { in_memory: 7, on_disk: 41, ..Default::default() };
         let ctx = crate::icons::test_context();
@@ -1308,7 +1306,7 @@ mod developer_tests {
                     super::show(ui, &room, None, false, None, None, "@me:t", &mut view, (&mut status, 0), false, on.then_some(Some(&cache)), &Default::default(), &tokens);
                 } else {
                     let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
-                    super::card(ui, "@a:t", Some(&profile), None, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
+                    super::card(ui, "@a:t", &profile, None, false, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, json.as_deref(), &tokens);
                 }
             });
             out.textures_delta.clear();
@@ -1327,8 +1325,23 @@ mod developer_tests {
     }
 
     #[test]
+    fn a_card_with_a_failed_read_shows_one_line_and_no_unknown_state() {
+        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: None };
+        let ctx = crate::icons::test_context();
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 900.))), ..Default::default() }, |ui| {
+            let (mut action, mut confirm, mut moderation, mut close) = (None, None, None, false);
+            super::card(ui, "@a:t", &p, None, true, false, false, false, false, false, &crate::avatar::Avatar::Missing, &mut action, &mut confirm, &mut moderation, &mut close, None, &matrix_desktop::Theme::Dark.tokens());
+        });
+        out.textures_delta.clear();
+        let painted: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
+        assert!(painted.iter().any(|t| t == "Ann"), "the known name stays: {painted:?}");
+        assert!(painted.iter().any(|t| t == "Operation refused or unavailable"), "{painted:?}");
+        assert!(!painted.iter().any(|t| t == "Ignore"), "no switch before the list is read: {painted:?}");
+    }
+
+    #[test]
     fn user_copy_is_none_with_the_switch_off() {
-        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: false };
+        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: None, ignored: Some(false) };
         assert!(super::user_copy(false, "@a:t", Some(&p), None, None).is_none());
         assert!(super::user_copy(true, "@a:t", Some(&p), None, None).is_some());
     }
@@ -1438,7 +1451,7 @@ mod developer_tests {
 
     #[test]
     fn user_json_with_nothing_known_keeps_every_field_and_leaks_nothing() {
-        let p = UserProfile { user_id: "@b:t".into(), name: "@b:t".into(), avatar: None, verified: None, ignored: true };
+        let p = UserProfile { user_id: "@b:t".into(), name: "@b:t".into(), avatar: None, verified: None, ignored: Some(true) };
         let text = super::user_json("@b:t", &p, None, None);
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
@@ -1451,7 +1464,7 @@ mod developer_tests {
 
     #[test]
     fn user_json_presence_and_creator_power_level() {
-        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: Some(false), ignored: false };
+        let p = UserProfile { user_id: "@a:t".into(), name: "Ann".into(), avatar: None, verified: Some(false), ignored: Some(false) };
         let json = |r: Option<&MemberRights>, pr| serde_json::from_str::<serde_json::Value>(&super::user_json("@a:t", &p, r, pr)).unwrap();
         let v = json(None, Some(Presence::Unavailable(Some(5))));
         assert_eq!((v["presence"]["state"].as_str(), v["presence"]["last_active_ms"].as_u64()), (Some("unavailable"), Some(5)));

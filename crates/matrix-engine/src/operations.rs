@@ -686,6 +686,11 @@ pub enum OperationResult {
         user_id: String,
         result: Result<UserProfile, OperationError>,
     },
+    /// Sent apart from `Profile`: see `user_verified`.
+    Identity {
+        user_id: String,
+        verified: Option<bool>,
+    },
     Ignored {
         user_id: String,
         ignore: bool,
@@ -1003,10 +1008,10 @@ pub struct UserProfile {
     /// Display name, or the user id when the profile has none.
     pub name: String,
     pub avatar: Option<String>,
-    /// Cross-signing trust of the user; `None` when the SDK has no identity for them.
+    /// Cross-signing trust of the user (`user_verified`); `None` when not known or the SDK has no identity for them.
     pub verified: Option<bool>,
-    /// On the account's ignore list (SDK account data).
-    pub ignored: bool,
+    /// On the account's ignore list (`user_ignored`); `None` until read.
+    pub ignored: Option<bool>,
 }
 
 /// A member banned from a room or space (membership `ban`).
@@ -2099,7 +2104,8 @@ fn role_of(pl: matrix_sdk::ruma::events::room::power_levels::UserPowerLevel) -> 
     }
 }
 
-/// Profile of `user_id` from the homeserver (`Account::fetch_user_profile_of`).
+/// Profile of `user_id` from the homeserver (`Account::fetch_user_profile_of`): name and avatar only,
+/// so that the answer does not wait for the identity or the ignore list.
 #[cfg(feature = "sdk")]
 pub async fn user_profile(
     client: &matrix_sdk::Client,
@@ -2128,8 +2134,8 @@ pub async fn user_profile(
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| id.to_string()),
         avatar: profile.get_static::<AvatarUrl>().ok().flatten().map(|u| u.to_string()).filter(|u| !u.is_empty()),
-        verified: user_identity(client, &id).await.map(|i| i.is_verified()),
-        ignored: is_ignored(client, &id).await,
+        verified: None,
+        ignored: None,
     })
 }
 
@@ -2143,11 +2149,20 @@ async fn shares_room_with(client: &matrix_sdk::Client, id: &matrix_sdk::ruma::Us
     false
 }
 
+/// Cross-signing trust of `user_id`: the local store first, else `/keys/query`.
 #[cfg(feature = "sdk")]
-async fn is_ignored(client: &matrix_sdk::Client, id: &matrix_sdk::ruma::UserId) -> bool {
+pub async fn user_verified(client: &matrix_sdk::Client, user_id: &str) -> Option<bool> {
+    let id = matrix_sdk::ruma::UserId::parse(user_id.trim()).ok()?;
+    user_identity(client, &id).await.map(|i| i.is_verified())
+}
+
+/// Whether `user_id` is on the ignore list, as the local account data has it (no request).
+#[cfg(feature = "sdk")]
+pub async fn user_ignored(client: &matrix_sdk::Client, user_id: &str) -> Result<bool, OperationError> {
     use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
-    let list = client.account().account_data::<IgnoredUserListEventContent>().await;
-    list.ok().flatten().and_then(|raw| raw.deserialize().ok()).is_some_and(|c| c.ignored_users.contains_key(id))
+    let id = matrix_sdk::ruma::UserId::parse(user_id.trim()).map_err(|_| OperationError::InvalidInput)?;
+    let list = client.account().account_data::<IgnoredUserListEventContent>().await.map_err(|e| classify(&e))?;
+    Ok(list.and_then(|raw| raw.deserialize().ok()).is_some_and(|c| c.ignored_users.contains_key(&id)))
 }
 
 /// Adds `user_id` to the account's ignore list, or removes it (`Account::ignore_user` / `unignore_user`).

@@ -780,30 +780,41 @@ impl RoomListWorker {
                                     });
                                     continue;
                                 }
+                                // Members, profile and rights run aside: a slow `/members` must not hold the loop, nor the answers of the others.
                                 OperationCommand::Members { scope } => {
-                                    let members = crate::operations::members(
-                                        &operation_client,
-                                        account,
-                                        &scope,
-                                    )
-                                    .await;
-                                    let upload_limit = tokio::time::timeout(
-                                        std::time::Duration::from_secs(10),
-                                        operation_client.load_or_fetch_max_upload_size(),
-                                    )
-                                    .await
-                                    .ok()
-                                    .and_then(Result::ok)
-                                    .map(u64::from);
-                                    OperationResult::Members { scope, members, upload_limit }
+                                    let client = operation_client.clone();
+                                    joins.spawn(async move {
+                                        let members = crate::operations::members(&client, account, &scope).await;
+                                        let upload_limit = tokio::time::timeout(
+                                            std::time::Duration::from_secs(10),
+                                            client.load_or_fetch_max_upload_size(),
+                                        )
+                                        .await
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .map(u64::from);
+                                        OperationResult::Members { scope, members, upload_limit }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::Profile { user_id } => {
-                                    let result = crate::operations::user_profile(
-                                        &operation_client,
-                                        &user_id,
-                                    )
-                                    .await;
-                                    OperationResult::Profile { user_id, result }
+                                    // Three answers, each on screen as soon as it is there.
+                                    let (client, id) = (operation_client.clone(), user_id.clone());
+                                    joins.spawn(async move {
+                                        let read = crate::operations::user_ignored(&client, &id).await;
+                                        OperationResult::Ignored { user_id: id, ignore: read == Ok(true), result: read.map(drop) }
+                                    });
+                                    let (client, id) = (operation_client.clone(), user_id.clone());
+                                    joins.spawn(async move {
+                                        let verified = crate::operations::user_verified(&client, &id).await;
+                                        OperationResult::Identity { user_id: id, verified }
+                                    });
+                                    let client = operation_client.clone();
+                                    joins.spawn(async move {
+                                        let result = crate::operations::user_profile(&client, &user_id).await;
+                                        OperationResult::Profile { user_id, result }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::Ignore { user_id, ignore } => {
                                     let result = crate::operations::set_ignored(&operation_client, &user_id, ignore).await;
@@ -850,15 +861,12 @@ impl RoomListWorker {
                                     OperationResult::EventChecked { scope, event_id, exists: found.is_some(), thread_root: found.flatten() }
                                 }
                                 OperationCommand::MemberRights { scope, user_id } => {
-                                    let result = crate::operations::load_member_rights(
-                                        &operation_client,
-                                        &operation_timelines,
-                                        account,
-                                        &scope,
-                                        &user_id,
-                                    )
-                                    .await;
-                                    OperationResult::MemberRights { scope, user_id, result }
+                                    let (client, timelines) = (operation_client.clone(), operation_timelines.clone());
+                                    joins.spawn(async move {
+                                        let result = crate::operations::load_member_rights(&client, &timelines, account, &scope, &user_id).await;
+                                        OperationResult::MemberRights { scope, user_id, result }
+                                    });
+                                    continue;
                                 }
                                 OperationCommand::Moderate { scope, user_id, action } => {
                                     let result = crate::operations::moderate(

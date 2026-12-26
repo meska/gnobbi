@@ -350,6 +350,7 @@ impl LiveOperations {
             | OperationResult::EventJson { .. }
             | OperationResult::RoomCache { .. }
             | OperationResult::Profile { .. }
+            | OperationResult::Identity { .. }
             | OperationResult::Ignored { .. }
             | OperationResult::Reported { .. }
             | OperationResult::RoomVersionAdvice { .. }
