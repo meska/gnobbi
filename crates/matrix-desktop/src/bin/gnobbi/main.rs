@@ -1096,7 +1096,9 @@ impl eframe::App for App {
                         }
                     }
                 }
+                // The viewer and the popup menus are on top and close themselves: the panel behind them stays.
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                    && (session.viewer.is_none() || session.viewer_in_window()) && !egui::Popup::is_any_open(&ctx)
                     && !session.new_open && session.explore.is_none() && !session.poll_open && session.poll_votes.is_none() && !session.main_edit()
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                 {
@@ -4460,6 +4462,42 @@ mod tests {
         app.link_notice = Some(std::time::Instant::now() - std::time::Duration::from_secs(7));
         let later = texts(&mut app);
         assert!(!later.iter().any(|t| t == i18n::t("Link timed out")), "line stays: {later:?}");
+    }
+
+    /// Esc closes only what is on top: with the viewer or a menu of the chat list open, the info panel behind stays.
+    #[test]
+    fn escape_on_viewer_or_menu_keeps_the_info_panel() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, EventId};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-info-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        session.account = Some(AccountId::new(1));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut esc = |app: &mut App, menu: bool| {
+            let key = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), events: vec![key], ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if menu { egui::Popup::open_id(ui.ctx(), egui::Id::new("room-menu")); }
+                app.ui(ui, &mut frame);
+            });
+            out.textures_delta.clear();
+            app.session.as_ref().unwrap().info_open
+        };
+        app.session.as_mut().unwrap().info_open = true;
+        app.session.as_mut().unwrap().viewer = Some(viewer::Viewer::new(EventId::new("$photo"), false, "a.png".into()));
+        assert!(esc(&mut app, false), "viewer on top: the panel stays");
+        app.session.as_mut().unwrap().viewer = None;
+        assert!(esc(&mut app, true), "menu on top: the panel stays");
+        egui::Popup::close_all(&ctx);
+        assert!(!esc(&mut app, false), "nothing on top: Esc closes the panel");
     }
 
     /// Rectangles (text, buttons, frames) the «Account unavailable» screen paints at `width`, except the full-window background.
