@@ -173,13 +173,16 @@ pub fn page(ui: &mut egui::Ui, t: &DesignTokens) {
         ui.add_space(m.gap / 2.);
         let r = ui.add_enabled_ui(!busy, |ui| ui.add_sized([width, height], crate::metrics::line(text).id(egui::Id::new(("forgot-field", label))).password(secret).margin(egui::Margin::symmetric(14, 0)))).inner;
         ui.add_space(m.gap * 1.5);
-        r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        // Consumed: the next field must not see the same Enter and give its focus up.
+        r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
     };
     let (mut go, mut leave) = (false, false);
     match step {
         Step::Email => go = field(ui, &mut p.email, i18n::t("Email address"), false),
         Step::Passwords => {
-            field(ui, &mut p.new, i18n::t("New password"), true);
+            if field(ui, &mut p.new, i18n::t("New password"), true) {
+                ui.memory_mut(|m| m.request_focus(egui::Id::new(("forgot-field", i18n::t("Confirm new password")))));
+            }
             go = field(ui, &mut p.again, i18n::t("Confirm new password"), true);
         }
         Step::Link | Step::Done => {}
@@ -217,4 +220,39 @@ pub fn page(ui: &mut egui::Ui, t: &DesignTokens) {
 
 fn close(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Shared>(egui::Id::new(PAGE)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_on_the_new_password_goes_on_to_the_confirmation() {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut machine = PasswordReset::new();
+        machine.submit_email("a@example.org");
+        machine.apply(ResetEvent::TokenSent("sid".into()));
+        machine.link_opened();
+        assert!(machine.step() == Step::Passwords);
+        let page_state = Page { machine, server: String::new(), trust: None, email: String::new(), new: String::new(), again: String::new(), inbox: mpsc::channel() };
+        let shared: Shared = Arc::new(Mutex::new(page_state));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(PAGE), shared.clone()));
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| page(ui, &matrix_desktop::LIGHT));
+            out.textures_delta.clear();
+        };
+        let id = |label: &str| egui::Id::new(("forgot-field", label));
+        frame(vec![]);
+        ctx.memory_mut(|m| m.request_focus(id(i18n::t("New password"))));
+        frame(vec![]);
+        frame(vec![egui::Event::Text("abc".into())]);
+        frame([true, false].map(|pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() }).into());
+        frame(vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(id(i18n::t("Confirm new password"))));
+        frame(vec![egui::Event::Text("def".into())]);
+        let page_state = shared.lock().unwrap();
+        assert_eq!((page_state.new.as_str(), page_state.again.as_str()), ("abc", "def"));
+    }
 }

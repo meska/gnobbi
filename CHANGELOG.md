@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- «Avanti»/Invio in «Cambia password» e nella reimpostazione passa al campo successivo invece di chiudere la tastiera.
+- iPhone: dopo la compilazione automatica di utente e password, quello che scrivi va in fondo al campo.
 - Linux, macOS e Windows: le immagini SVG ricevute si vedono in chat, disegnate in un processo separato; su iOS e Android restano file.
 - Esc con il visualizzatore o un menu della lista chat aperto chiude solo quello: il pannello info e «Media, file e link» restano aperti.
 - Finestra separata di una chat: ora rispondono i clic su foto e video, file (apri, scarica, salva), messaggi vocali, reazioni e nome di chi scrive (la sua scheda si apre nella finestra).

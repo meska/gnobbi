@@ -3250,8 +3250,12 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
     }
     // iOS Passwords AutoFill (egui-winit hands over what it put in the hidden fields): replaces what the form has.
     if let Some((user, pass)) = ui.data_mut(|d| d.remove_temp::<(Option<String>, Option<String>)>(egui::Id::new("winit_autofill_credentials"))) {
-        s.user = user.unwrap_or_else(|| std::mem::take(&mut s.user));
-        s.password = pass.unwrap_or_else(|| std::mem::take(&mut s.password));
+        for (value, text, label) in [(user, &mut s.user, "Username or Matrix ID"), (pass, &mut s.password, "Password")] {
+            if let Some(value) = value {
+                *text = value;
+                cursor_to_end(ui.ctx(), egui::Id::NULL.with(("signin-field", i18n::t(label))), text);
+            }
+        }
     }
     let mut enter = false;
     let mut focused = None;
@@ -3404,6 +3408,13 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
         if both.height() <= ui.clip_rect().height() { ui.scroll_to_rect(both, None); }
     }
     false
+}
+
+/// A value written into a field from outside (AutoFill) leaves egui's cursor where it was: put it after the text.
+fn cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(text.chars().count()))));
+    state.store(ctx, id);
 }
 
 /// «Cronologia cifrata»: the recovery key restores old encrypted messages; it can be skipped.

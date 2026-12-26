@@ -80,3 +80,30 @@ fn every_sign_in_field_takes_the_text_typed_after_a_tap_or_next() {
         crate::mobile::FORCE_TOUCH.set(false);
     }
 }
+
+/// AutoFill writes the fields behind egui's back: what is typed next goes after the filled value, not in the middle of it.
+#[test]
+fn typing_after_autofill_goes_to_the_end_of_both_fields() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    for _ in 0..200 {
+        frame(&ctx, &mut app, vec![]);
+        if matches!(form(&mut app).status(), FormStatus::Prompt(_)) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    for _ in 0..4 { frame(&ctx, &mut app, vec![]); }
+    // The cursor of the password field is left after two characters, that of the user name at the start.
+    settle(&ctx, &mut app, tap(&ctx, field("Password")));
+    typed(&ctx, &mut app, "ab");
+    settle(&ctx, &mut app, tap(&ctx, field("Username or Matrix ID")));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("winit_autofill_credentials"), (Some("alice".to_owned()), Some("segreta".to_owned()))));
+    settle(&ctx, &mut app, vec![]);
+    typed(&ctx, &mut app, "z");
+    assert_eq!(form(&mut app).user, "alicez");
+    settle(&ctx, &mut app, enter()); // to Server
+    settle(&ctx, &mut app, enter()); // to Password
+    typed(&ctx, &mut app, "z");
+    assert_eq!(form(&mut app).password, "segretaz");
+    crate::mobile::FORCE_TOUCH.set(false);
+}

@@ -276,14 +276,7 @@ impl WinitAutofillField {
             return;
         }
         let mut last = LAST_USER.lock().unwrap();
-        let (u, p) = split_autofill(got_user.clone(), got_pass.clone(), Some(last.as_str()));
-        nslog(&format!(
-            "gnobbi autofill fields: username proxy {} chars, password proxy {} chars -> username {} chars, password {} chars",
-            got_user.as_ref().map_or(0, |t| t.chars().count()),
-            got_pass.as_ref().map_or(0, |t| t.chars().count()),
-            u.as_ref().map_or(0, |t| t.chars().count()),
-            p.as_ref().map_or(0, |t| t.chars().count()),
-        ));
+        let (u, p) = split_autofill(got_user, got_pass, Some(last.as_str()));
         if let Some(u) = &u {
             *last = u.clone();
         }

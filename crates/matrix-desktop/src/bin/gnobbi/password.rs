@@ -100,6 +100,7 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, state: State, focus: bool, t: &De
     // iOS Passwords AutoFill offers the saved password on the first field (see the sign-in form).
     if let Some((_, Some(pass))) = ui.data_mut(|d| d.remove_temp::<(Option<String>, Option<String>)>(egui::Id::new("winit_autofill_credentials"))) {
         f.current = pass;
+        crate::cursor_to_end(ui.ctx(), field_id(0), &f.current);
     }
     let ready = !busy && !(f.current.is_empty() || f.new.is_empty() || f.confirm.is_empty());
     let labels = [i18n::t("Current password"), i18n::t("New password"), i18n::t("Confirm new password")];
@@ -125,7 +126,8 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, state: State, focus: bool, t: &De
             focused = Some(r.rect);
         }
         // Enter: on to the following field, on the last one confirm.
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        // Consumed: the next field must not see the same Enter and give its focus up.
+        if r.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             if i < 2 {
                 ui.memory_mut(|mem| mem.request_focus(field_id(i + 1)));
             } else {
@@ -268,6 +270,43 @@ mod tests {
             }
         });
         out.textures_delta.clear();
+    }
+
+    fn enter() -> Vec<Event> {
+        [true, false].map(|pressed| Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }).into()
+    }
+
+    #[test]
+    fn enter_goes_on_field_by_field() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let (mut f, mut t) = (Fields::default(), 0.);
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        ctx.memory_mut(|m| m.request_focus(super::field_id(0)));
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        for (i, text) in ["abc", "def", "ghi"].into_iter().enumerate() {
+            assert_eq!(ctx.memory(|m| m.focused()), Some(super::field_id(i)), "field {i}");
+            frame(&ctx, &mut f, &mut t, vec![Event::Text(text.into())], true);
+            frame(&ctx, &mut f, &mut t, enter(), true);
+            frame(&ctx, &mut f, &mut t, vec![], true);
+        }
+        assert_eq!((f.current.as_str(), f.new.as_str(), f.confirm.as_str()), ("abc", "def", "ghi"));
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn typing_after_autofill_goes_to_the_end() {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let (mut f, mut t) = (Fields::default(), 0.);
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        ctx.memory_mut(|m| m.request_focus(super::field_id(0)));
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("winit_autofill_credentials"), (None::<String>, Some("segreta".to_owned()))));
+        frame(&ctx, &mut f, &mut t, vec![], true);
+        frame(&ctx, &mut f, &mut t, vec![Event::Text("z".into())], true);
+        assert_eq!(f.current, "segretaz");
     }
 
     /// Typed text must not come back with Ctrl+Z after the fields are wiped, and an open eye must not survive the page.
