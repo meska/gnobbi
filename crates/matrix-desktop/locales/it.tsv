@@ -1066,3 +1066,69 @@ room_access	Invite only	Solo su invito
 	Copy image	Copia immagine
 	Image copied	Immagine copiata
 	Copy failed	Copia non riuscita
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Cane
+emoji	Cat	Gatto
+emoji	Lion	Leone
+emoji	Horse	Cavallo
+emoji	Unicorn	Unicorno
+emoji	Pig	Maiale
+emoji	Elephant	Elefante
+emoji	Rabbit	Coniglio
+emoji	Panda	Panda
+emoji	Rooster	Gallo
+emoji	Penguin	Pinguino
+emoji	Turtle	Tartaruga
+emoji	Fish	Pesce
+emoji	Octopus	Polpo
+emoji	Butterfly	Farfalla
+emoji	Flower	Fiore
+emoji	Tree	Albero
+emoji	Cactus	Cactus
+emoji	Mushroom	Fungo
+emoji	Globe	Globo
+emoji	Moon	Luna
+emoji	Cloud	Nuvola
+emoji	Fire	Fuoco
+emoji	Banana	Banana
+emoji	Apple	Mela
+emoji	Strawberry	Fragola
+emoji	Corn	Mais
+emoji	Pizza	Pizza
+emoji	Cake	Torta
+emoji	Heart	Cuore
+emoji	Smiley	Faccina sorridente
+emoji	Robot	Robot
+emoji	Hat	Cappello
+emoji	Glasses	Occhiali
+emoji	Spanner	Chiave inglese
+emoji	Santa	Babbo Natale
+emoji	Thumbs Up	Pollice alzato
+emoji	Umbrella	Ombrello
+emoji	Hourglass	Clessidra
+emoji	Clock	Orologio
+emoji	Gift	Regalo
+emoji	Light Bulb	Lampadina
+emoji	Book	Libro
+emoji	Pencil	Matita
+emoji	Paperclip	Graffetta
+emoji	Scissors	Forbici
+emoji	Lock	Lucchetto
+emoji	Key	Chiave
+emoji	Hammer	Martello
+emoji	Telephone	Telefono
+emoji	Flag	Bandiera
+emoji	Train	Treno
+emoji	Bicycle	Bicicletta
+emoji	Aeroplane	Aeroplano
+emoji	Rocket	Razzo
+emoji	Trophy	Trofeo
+emoji	Ball	Palla
+emoji	Guitar	Chitarra
+emoji	Trumpet	Trombetta
+emoji	Bell	Campana
+emoji	Anchor	Ancora
+emoji	Headphones	Cuffie
+emoji	Folder	Cartella
+emoji	Pin	Puntina

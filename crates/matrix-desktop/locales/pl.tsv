@@ -695,3 +695,69 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Unmute	Włącz dźwięk
 	Photos	Zdjęcia
 	Videos	Filmy
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Pies
+emoji	Cat	Kot
+emoji	Lion	Lew
+emoji	Horse	Koń
+emoji	Unicorn	Jednorożec
+emoji	Pig	Świnia
+emoji	Elephant	Słoń
+emoji	Rabbit	Królik
+emoji	Panda	Panda
+emoji	Rooster	Kogut
+emoji	Penguin	Pingwin
+emoji	Turtle	Żółw
+emoji	Fish	Ryba
+emoji	Octopus	Ośmiornica
+emoji	Butterfly	Motyl
+emoji	Flower	Kwiat
+emoji	Tree	Drzewo
+emoji	Cactus	Kaktus
+emoji	Mushroom	Grzyb
+emoji	Globe	Globus
+emoji	Moon	Księżyc
+emoji	Cloud	Chmura
+emoji	Fire	Ogień
+emoji	Banana	Banan
+emoji	Apple	Jabłko
+emoji	Strawberry	Truskawka
+emoji	Corn	Kukurydza
+emoji	Pizza	Pizza
+emoji	Cake	Ciasto
+emoji	Heart	Serce
+emoji	Smiley	Uśmiechnięta twarz
+emoji	Robot	Robot
+emoji	Hat	Kapelusz
+emoji	Glasses	Okulary
+emoji	Spanner	Klucz do nakrętek
+emoji	Santa	Święty Mikołaj
+emoji	Thumbs Up	Kciuk w górę
+emoji	Umbrella	Parasol
+emoji	Hourglass	Klepsydra
+emoji	Clock	Zegar
+emoji	Gift	Prezent
+emoji	Light Bulb	Żarówka
+emoji	Book	Książka
+emoji	Pencil	Ołówek
+emoji	Paperclip	Spinacz
+emoji	Scissors	Nożyczki
+emoji	Lock	Zamek
+emoji	Key	Klucz
+emoji	Hammer	Młotek
+emoji	Telephone	Telefon
+emoji	Flag	Flaga
+emoji	Train	Pociąg
+emoji	Bicycle	Rower
+emoji	Aeroplane	Samolot
+emoji	Rocket	Rakieta
+emoji	Trophy	Trofeum
+emoji	Ball	Piłka
+emoji	Guitar	Gitara
+emoji	Trumpet	Trąbka
+emoji	Bell	Dzwon
+emoji	Anchor	Kotwica
+emoji	Headphones	Słuchawki
+emoji	Folder	Folder
+emoji	Pin	Pinezka

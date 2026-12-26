@@ -17,6 +17,26 @@ pub struct Item {
 /// Height of the strip the macOS window keeps for the traffic lights (the content runs under the transparent titlebar).
 pub const TITLEBAR: f32 = 28.;
 
+/// Over the picture: the margin from its edges and between controls, the dark discs (at rest, under pointer or focus, the big play one).
+const OVERLAY_INSET: f32 = 8.;
+const OVERLAY_ALPHA: u8 = 150;
+const OVERLAY_HOT_ALPHA: u8 = 215;
+const PLAY_ALPHA: u8 = 140;
+const PLAY_DISC: f32 = 56.;
+/// A video control's and a stepping button's square on touch.
+const TOUCH_CONTROL: f32 = 44.;
+
+/// A white icon on its dark disc, over the picture or the video.
+fn disc_button(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, icon: crate::icons::Icon, fill: bool, label: &str) -> egui::Response {
+    // The disc itself darkens under the pointer: the stock hover fill is a light square that would swallow the white icon.
+    let hot = ui.rect_contains_pointer(rect) || ui.memory(|m| m.has_focus(id));
+    ui.painter().rect_filled(rect, rect.height() / 2., egui::Color32::from_black_alpha(if hot { OVERLAY_HOT_ALPHA } else { OVERLAY_ALPHA }));
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+        crate::icons::button_ink(ui, rect, id, icon, fill, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.)
+    }).inner
+}
+
 /// macOS: content under a transparent titlebar, no visible title (the window keeps its title for Mission Control and the Window menu).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn integrated_titlebar(b: egui::ViewportBuilder) -> egui::ViewportBuilder {
@@ -37,19 +57,11 @@ pub fn titlebar_strip(ui: &mut egui::Ui, fill: egui::Color32) {
     });
 }
 
-/// The error line of a failed picture, centred, with «Retry» (if `retry`) beside it; true when pressed. The button goes under it only when both do not fit.
+/// The error line of a failed picture, centred, with «Retry» (if `retry`); true when pressed.
 fn failure(ui: &mut egui::Ui, retry: bool) -> bool {
-    let (text, label, side) = (i18n::t("Cannot open the content"), i18n::t("Retry"), crate::metrics::button());
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
-        crate::dir::wrapped(ui, crate::dir::rtl(), |ui| {
-            let width = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.into(), style.resolve(ui.style()), egui::Color32::WHITE).size().x;
-            let button = if retry { (width(label, egui::TextStyle::Button) + 2. * ui.spacing().button_padding.x).max(side) + ui.spacing().item_spacing.x } else { 0. };
-            let free = ui.available_width() - width(text, egui::TextStyle::Body) - button;
-            if retry { ui.set_row_height(side); }
-            ui.add_space((free / 2.).floor().max(0.));
-            ui.label(text);
-            retry && ui.add(egui::Button::new(label).min_size(egui::Vec2::splat(side))).clicked()
-        }).inner
+        let ink = ui.visuals().text_color();
+        crate::loading::error_line(ui, i18n::t("Cannot open the content"), retry, ink, egui::Align::Center)
     }).inner
 }
 
@@ -61,16 +73,8 @@ fn frame(window: egui::Rect, titlebar: bool) -> egui::Rect {
 /// Close (top right corner) and download (bottom right corner) over the picture, on a translucent dark disc; returns (close, save) clicks.
 fn overlay(ui: &mut egui::Ui, frame: egui::Rect, download: bool) -> (bool, bool) {
     let side = crate::metrics::button();
-    let corner = |p: egui::Pos2, inward: egui::Vec2| egui::Rect::from_center_size(p + inward * (8. + side / 2.), egui::Vec2::splat(side));
-    let one = |ui: &mut egui::Ui, rect: egui::Rect, icon, label: &str| {
-        // The disc itself darkens under the pointer: the stock hover fill is a light square that would swallow the white icon.
-        let alpha = if ui.rect_contains_pointer(rect) { 215 } else { 150 };
-        ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(alpha));
-        ui.scope(|ui| {
-            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-            crate::icons::button_ink(ui, rect, ui.id().with(label), icon, false, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).on_hover_text(label).clicked()
-        }).inner
-    };
+    let corner = |p: egui::Pos2, inward: egui::Vec2| egui::Rect::from_center_size(p + inward * (OVERLAY_INSET + side / 2.), egui::Vec2::splat(side));
+    let one = |ui: &mut egui::Ui, rect: egui::Rect, icon, label: &str| disc_button(ui, rect, ui.id().with(label), icon, false, label).on_hover_text(label).clicked();
     let close = one(ui, corner(frame.right_top(), egui::vec2(-1., 1.)), crate::icons::Icon::X, i18n::t("Close"));
     (close, download && one(ui, corner(frame.right_bottom(), egui::vec2(-1., -1.)), crate::icons::Icon::DownloadSimple, i18n::t("Save as")))
 }
@@ -303,8 +307,8 @@ impl Viewer {
         if !self.video || self.opening || self.failed { return; }
         let paused = self.apple_controls() && self.playing.as_ref().is_some_and(|(_, view)| view.state == PlayerState::Paused);
         if self.plays() && !paused { return; }
-        let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(56.)));
-        ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(140));
+        let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(PLAY_DISC)));
+        ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(PLAY_ALPHA));
         let clicked = if paused {
             crate::icons::paint(ui.painter(), disc.center(), crate::icons::Icon::Play, true, 20., egui::Color32::WHITE);
             false
@@ -322,27 +326,23 @@ impl Viewer {
     fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool) {
         let Some((_, view)) = self.playing.as_ref().filter(|(_, v)| matches!(v.state, PlayerState::Playing | PlayerState::Paused)) else { return };
         let view = *view;
-        let side = crate::mobile::target(44.);
+        let side = crate::mobile::target(TOUCH_CONTROL);
         // On desktop the download disc sits in the bottom right corner.
-        let right = area.right() - 8. - if floating { crate::metrics::button() + 16. } else { 0. };
-        let button = egui::Rect::from_min_size(egui::pos2(area.left() + 8., area.bottom() - 8. - side), egui::Vec2::splat(side));
+        let right = area.right() - OVERLAY_INSET - if floating { crate::metrics::button() + 2. * OVERLAY_INSET } else { 0. };
+        let button = egui::Rect::from_min_size(egui::pos2(area.left() + OVERLAY_INSET, area.bottom() - OVERLAY_INSET - side), egui::Vec2::splat(side));
         let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
-        let mute_right = if self.apple_controls() { expand.left() - 8. } else { right };
+        let mute_right = if self.apple_controls() { expand.left() - OVERLAY_INSET } else { right };
         let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
-        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + 8., button.center().y - side / 2.), egui::pos2((mute.left() - 8.).max(button.right() + 48.), button.center().y + side / 2.));
+        let bar = egui::Rect::from_min_max(egui::pos2(button.right() + OVERLAY_INSET, button.center().y - side / 2.), egui::pos2((mute.left() - OVERLAY_INSET).max(button.right() + 48.), button.center().y + side / 2.));
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
             self.controls.push(Control::Seek(seek_to(at.x, bar.x_range(), f64::from(view.duration)) as f32));
         }
-        ui.painter().rect_filled(button, side / 2., egui::Color32::from_black_alpha(150));
         let playing = view.state == PlayerState::Playing;
         let (icon, label) = if playing { (crate::icons::Icon::Pause, i18n::t("Pause")) } else { (crate::icons::Icon::Play, i18n::t("Play")) };
-        let pressed = ui.scope(|ui| {
-            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-            crate::icons::button_ink(ui, button, ui.id().with("video-toggle"), icon, true, crate::metrics::get().icon, label, Some(egui::Color32::WHITE), true, true, 1.).clicked()
-        }).inner;
+        let pressed = disc_button(ui, button, ui.id().with("video-toggle"), icon, true, label).clicked();
         let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), 6.));
-        ui.painter().rect_filled(track, 3., egui::Color32::from_black_alpha(150));
+        ui.painter().rect_filled(track, 3., egui::Color32::from_black_alpha(OVERLAY_ALPHA));
         let done = view.duration.max(f32::EPSILON);
         let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (view.position / done).clamp(0., 1.), track.bottom()));
         ui.painter().rect_filled(filled, 3., egui::Color32::WHITE);
@@ -445,7 +445,7 @@ impl Viewer {
                     ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
                 // Stepping buttons over the picture's sides (the swipe does the same on a phone).
-                let reach = crate::mobile::target(44.);
+                let reach = crate::mobile::target(TOUCH_CONTROL);
                 for (item, side, icon, label) in [(previous, area.left_center() + egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretLeft, i18n::t("Previous")), (next, area.right_center() - egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretRight, i18n::t("Next"))] {
                     if let Some(item) = item {
                         let rect = egui::Rect::from_center_size(side, egui::Vec2::splat(reach));
@@ -463,8 +463,8 @@ impl Viewer {
                     let side = crate::metrics::button();
                     let text = format!("{} / {}", at + 1, items.len());
                     let width = (ui.painter().layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE).size().x + side).max(side);
-                    let rect = egui::Rect::from_min_size(screen.left_bottom() + egui::vec2(8., -(8. + side)), egui::vec2(width, side));
-                    ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(150));
+                    let rect = egui::Rect::from_min_size(screen.left_bottom() + egui::vec2(OVERLAY_INSET, -(OVERLAY_INSET + side)), egui::vec2(width, side));
+                    ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(OVERLAY_ALPHA));
                     ui.scope(|ui| {
                         ui.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
                         ui.put(rect, egui::Label::new(text).selectable(false));
@@ -559,47 +559,13 @@ impl Viewer {
 }
 
 fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, fullscreen: bool) -> bool {
-    let label = i18n::t(if fullscreen { "Exit fullscreen" } else { "Fullscreen" });
-    let resp = crate::metrics::clickable(ui.interact(rect, ui.id().with("video-fullscreen"), egui::Sense::click()));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let p = ui.painter();
-    let c = rect.center();
-    p.circle_filled(c, rect.width() / 2., egui::Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 215 } else { 150 }));
-    if resp.has_focus() { p.circle_stroke(c, rect.width() / 2. - 1., ui.visuals().selection.stroke); }
-    let stroke = egui::Stroke::new(1.6, egui::Color32::WHITE);
-    for (x, y) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
-        let corner = c + egui::vec2(x * if fullscreen { 3. } else { 8. }, y * if fullscreen { 3. } else { 8. });
-        let direction = if fullscreen { 1. } else { -1. };
-        p.line_segment([corner, corner + egui::vec2(x * 5. * direction, 0.)], stroke);
-        p.line_segment([corner, corner + egui::vec2(0., y * 5. * direction)], stroke);
-    }
-    resp.clicked()
+    let (icon, label) = if fullscreen { (crate::icons::Icon::CornersIn, i18n::t("Exit fullscreen")) } else { (crate::icons::Icon::CornersOut, i18n::t("Fullscreen")) };
+    disc_button(ui, rect, ui.id().with("video-fullscreen"), icon, false, label).clicked()
 }
 
-/// The speaker on its disc, drawn with plain shapes: waves when the sound is on, a cross when it is off. True when pressed.
 fn mute_button(ui: &mut egui::Ui, rect: egui::Rect, muted: bool) -> bool {
-    let label = i18n::t(if muted { "Unmute" } else { "Mute" });
-    let resp = ui.interact(rect, ui.id().with("video-mute"), egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let (c, white) = (rect.center(), egui::Color32::WHITE);
-    let p = ui.painter();
-    p.circle_filled(c, rect.width() / 2., egui::Color32::from_black_alpha(if resp.hovered() || resp.has_focus() { 215 } else { 150 }));
-    let at = |x: f32, y: f32| c + egui::vec2(x, y);
-    let none = egui::Stroke::NONE;
-    p.add(egui::Shape::convex_polygon(vec![at(-9., -3.), at(-4., -3.), at(-4., 3.), at(-9., 3.)], white, none));
-    p.add(egui::Shape::convex_polygon(vec![at(-4., -3.), at(2., -8.), at(2., 8.), at(-4., 3.)], white, none));
-    let stroke = egui::Stroke::new(1.6, white);
-    if muted {
-        p.line_segment([at(5., -4.), at(11., 4.)], stroke);
-        p.line_segment([at(5., 4.), at(11., -4.)], stroke);
-    } else {
-        p.add(egui::Shape::line(vec![at(5., -4.), at(8., 0.), at(5., 4.)], stroke));
-        p.add(egui::Shape::line(vec![at(7., -8.), at(12., 0.), at(7., 8.)], stroke));
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
+    let (icon, label) = if muted { (crate::icons::Icon::SpeakerSlash, i18n::t("Unmute")) } else { (crate::icons::Icon::SpeakerHigh, i18n::t("Mute")) };
+    disc_button(ui, rect, ui.id().with("video-mute"), icon, true, label).clicked()
 }
 
 /// Where on the bar (`x` within `span`) a press lands, as seconds of a video `length` long.

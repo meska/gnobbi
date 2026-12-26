@@ -696,3 +696,69 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Unmute	Némítás feloldása
 	Photos	Fotók
 	Videos	Videók
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Kutya
+emoji	Cat	Macska
+emoji	Lion	Oroszlán
+emoji	Horse	Ló
+emoji	Unicorn	Egyszarvú
+emoji	Pig	Malac
+emoji	Elephant	Elefánt
+emoji	Rabbit	Nyúl
+emoji	Panda	Panda
+emoji	Rooster	Kakas
+emoji	Penguin	Pingvin
+emoji	Turtle	Teknős
+emoji	Fish	Hal
+emoji	Octopus	Polip
+emoji	Butterfly	Pillangó
+emoji	Flower	Virág
+emoji	Tree	Fa
+emoji	Cactus	Kaktusz
+emoji	Mushroom	Gomba
+emoji	Globe	Földgömb
+emoji	Moon	Hold
+emoji	Cloud	Felhő
+emoji	Fire	Tűz
+emoji	Banana	Banán
+emoji	Apple	Alma
+emoji	Strawberry	Eper
+emoji	Corn	Kukorica
+emoji	Pizza	Pizza
+emoji	Cake	Süti
+emoji	Heart	Szív
+emoji	Smiley	Mosoly
+emoji	Robot	Robot
+emoji	Hat	Kalap
+emoji	Glasses	Szemüveg
+emoji	Spanner	Csavarkulcs
+emoji	Santa	Télapó
+emoji	Thumbs Up	Hüvelykujj fel
+emoji	Umbrella	Esernyő
+emoji	Hourglass	Homokóra
+emoji	Clock	Óra
+emoji	Gift	Ajándék
+emoji	Light Bulb	Égő
+emoji	Book	Könyv
+emoji	Pencil	Ceruza
+emoji	Paperclip	Gémkapocs
+emoji	Scissors	Olló
+emoji	Lock	Lakat
+emoji	Key	Kulcs
+emoji	Hammer	Kalapács
+emoji	Telephone	Telefon
+emoji	Flag	Zászló
+emoji	Train	Vonat
+emoji	Bicycle	Kerékpár
+emoji	Aeroplane	Repülő
+emoji	Rocket	Rakáta
+emoji	Trophy	Trófea
+emoji	Ball	Labda
+emoji	Guitar	Gitár
+emoji	Trumpet	Trombita
+emoji	Bell	Harang
+emoji	Anchor	Horgony
+emoji	Headphones	Fejhallgató
+emoji	Folder	Mappa
+emoji	Pin	Rajszeg

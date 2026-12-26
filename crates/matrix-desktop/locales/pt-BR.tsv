@@ -696,3 +696,69 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Unmute	Ativar som
 	Photos	Fotos
 	Videos	Vídeos
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Cachorro
+emoji	Cat	Gato
+emoji	Lion	Leão
+emoji	Horse	Cavalo
+emoji	Unicorn	Unicórnio
+emoji	Pig	Porco
+emoji	Elephant	Elefante
+emoji	Rabbit	Coelho
+emoji	Panda	Panda
+emoji	Rooster	Galo
+emoji	Penguin	Pinguim
+emoji	Turtle	Tartaruga
+emoji	Fish	Peixe
+emoji	Octopus	Polvo
+emoji	Butterfly	Borboleta
+emoji	Flower	Flor
+emoji	Tree	Árvore
+emoji	Cactus	Cacto
+emoji	Mushroom	Cogumelo
+emoji	Globe	Globo
+emoji	Moon	Lua
+emoji	Cloud	Nuvem
+emoji	Fire	Fogo
+emoji	Banana	Banana
+emoji	Apple	Maçã
+emoji	Strawberry	Morango
+emoji	Corn	Milho
+emoji	Pizza	Pizza
+emoji	Cake	Bolo
+emoji	Heart	Coração
+emoji	Smiley	Sorriso
+emoji	Robot	Robô
+emoji	Hat	Chapéu
+emoji	Glasses	Óculos
+emoji	Spanner	Chave inglesa
+emoji	Santa	Papai-noel
+emoji	Thumbs Up	Joinha
+emoji	Umbrella	Guarda-chuva
+emoji	Hourglass	Ampulheta
+emoji	Clock	Relógio
+emoji	Gift	Presente
+emoji	Light Bulb	Lâmpada
+emoji	Book	Livro
+emoji	Pencil	Lápis
+emoji	Paperclip	Clipe de papel
+emoji	Scissors	Tesoura
+emoji	Lock	Cadeado
+emoji	Key	Chave
+emoji	Hammer	Martelo
+emoji	Telephone	Telefone
+emoji	Flag	Bandeira
+emoji	Train	Trem
+emoji	Bicycle	Bicicleta
+emoji	Aeroplane	Avião
+emoji	Rocket	Foguete
+emoji	Trophy	Troféu
+emoji	Ball	Bola
+emoji	Guitar	Guitarra
+emoji	Trumpet	Trombeta
+emoji	Bell	Sino
+emoji	Anchor	Âncora
+emoji	Headphones	Fones de ouvido
+emoji	Folder	Pasta
+emoji	Pin	Alfinete

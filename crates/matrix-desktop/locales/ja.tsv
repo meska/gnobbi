@@ -695,3 +695,69 @@ menu	Bring All to Front	すべてを手前に移動
 	Unmute	ミュート解除
 	Photos	写真
 	Videos	動画
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	犬
+emoji	Cat	猫
+emoji	Lion	ライオン
+emoji	Horse	馬
+emoji	Unicorn	ユニコーン
+emoji	Pig	ブタ
+emoji	Elephant	ゾウ
+emoji	Rabbit	うさぎ
+emoji	Panda	パンダ
+emoji	Rooster	ニワトリ
+emoji	Penguin	ペンギン
+emoji	Turtle	亀
+emoji	Fish	魚
+emoji	Octopus	たこ
+emoji	Butterfly	ちょうちょ
+emoji	Flower	花
+emoji	Tree	木
+emoji	Cactus	サボテン
+emoji	Mushroom	きのこ
+emoji	Globe	地球
+emoji	Moon	月
+emoji	Cloud	雲
+emoji	Fire	炎
+emoji	Banana	バナナ
+emoji	Apple	リンゴ
+emoji	Strawberry	いちご
+emoji	Corn	とうもろこし
+emoji	Pizza	ピザ
+emoji	Cake	ケーキ
+emoji	Heart	ハート
+emoji	Smiley	スマイル
+emoji	Robot	ロボット
+emoji	Hat	帽子
+emoji	Glasses	めがね
+emoji	Spanner	スパナ
+emoji	Santa	サンタ
+emoji	Thumbs Up	いいね
+emoji	Umbrella	傘
+emoji	Hourglass	砂時計
+emoji	Clock	時計
+emoji	Gift	ギフト
+emoji	Light Bulb	電球
+emoji	Book	本
+emoji	Pencil	鉛筆
+emoji	Paperclip	クリップ
+emoji	Scissors	はさみ
+emoji	Lock	錠前
+emoji	Key	鍵
+emoji	Hammer	金槌
+emoji	Telephone	電話機
+emoji	Flag	旗
+emoji	Train	電車
+emoji	Bicycle	自転車
+emoji	Aeroplane	飛行機
+emoji	Rocket	ロケット
+emoji	Trophy	トロフィー
+emoji	Ball	ボール
+emoji	Guitar	ギター
+emoji	Trumpet	トランペット
+emoji	Bell	ベル
+emoji	Anchor	いかり
+emoji	Headphones	ヘッドホン
+emoji	Folder	フォルダー
+emoji	Pin	ピン

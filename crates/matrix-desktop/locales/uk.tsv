@@ -781,3 +781,69 @@ menu	Bring All to Front	Усі вікна на передній план
 	Unmute	Увімкнути звук
 	Photos	Фото
 	Videos	Відео
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Пес
+emoji	Cat	Кіт
+emoji	Lion	Лев
+emoji	Horse	Кінь
+emoji	Unicorn	Єдиноріг
+emoji	Pig	Свиня
+emoji	Elephant	Слон
+emoji	Rabbit	Кріль
+emoji	Panda	Панда
+emoji	Rooster	Когут
+emoji	Penguin	Пінгвін
+emoji	Turtle	Черепаха
+emoji	Fish	Риба
+emoji	Octopus	Восьминіг
+emoji	Butterfly	Метелик
+emoji	Flower	Квітка
+emoji	Tree	Дерево
+emoji	Cactus	Кактус
+emoji	Mushroom	Гриб
+emoji	Globe	Глобус
+emoji	Moon	Місяць
+emoji	Cloud	Хмара
+emoji	Fire	Вогонь
+emoji	Banana	Банан
+emoji	Apple	Яблуко
+emoji	Strawberry	Полуниця
+emoji	Corn	Кукурудза
+emoji	Pizza	Піца
+emoji	Cake	Пиріг
+emoji	Heart	Серце
+emoji	Smiley	Посмішка
+emoji	Robot	Робот
+emoji	Hat	Капелюх
+emoji	Glasses	Окуляри
+emoji	Spanner	Гайковий ключ
+emoji	Santa	Санта Клаус
+emoji	Thumbs Up	Великий палець вгору
+emoji	Umbrella	Парасолька
+emoji	Hourglass	Пісковий годинник
+emoji	Clock	Годинник
+emoji	Gift	Подарунок
+emoji	Light Bulb	Лампочка
+emoji	Book	Книга
+emoji	Pencil	Олівець
+emoji	Paperclip	Спиначка
+emoji	Scissors	Ножиці
+emoji	Lock	Замок
+emoji	Key	Ключ
+emoji	Hammer	Молоток
+emoji	Telephone	Телефон
+emoji	Flag	Прапор
+emoji	Train	Потяг
+emoji	Bicycle	Велосипед
+emoji	Aeroplane	Літак
+emoji	Rocket	Ракета
+emoji	Trophy	Приз
+emoji	Ball	М'яч
+emoji	Guitar	Гітара
+emoji	Trumpet	Труба
+emoji	Bell	Дзвін
+emoji	Anchor	Якір
+emoji	Headphones	Навушники
+emoji	Folder	Тека
+emoji	Pin	Кнопка

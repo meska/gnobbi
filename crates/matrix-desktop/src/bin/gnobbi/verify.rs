@@ -55,6 +55,13 @@ pub enum Press {
 /// Width of the card's content; the code and the camera are squares of this side.
 const WIDTH: f32 = 320.;
 
+/// A method button is never lower than this (the desktop's 32 is too thin for the dialog's main choices).
+const METHOD_HEIGHT: f32 = 40.;
+/// An emoji of the comparison and the box it sits in.
+const EMOJI_SIZE: f32 = 30.;
+const EMOJI_HEIGHT: f32 = 40.;
+const DECIMAL_SIZE: f32 = 28.;
+
 /// The dialog alone. `peer` («user · device») goes under the title when not empty.
 pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> Option<Press> {
     let mut press = None;
@@ -81,7 +88,7 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
                     if let Some(icon) = icon {
                         ui.label(icons::rich(*icon, false, m.secondary).color(rgb(t.secondary)));
                     }
-                    ui.add(egui::Label::new(RichText::new(*text).size(m.secondary).color(rgb(t.secondary))).truncate());
+                    ui.add(egui::Label::new(RichText::new(*text).size(m.secondary).color(rgb(t.secondary))).wrap());
                 });
                 if let Some(detail) = detail {
                     ui.add(egui::Label::new(RichText::new(*detail).size(m.secondary * 0.85).color(rgb(t.secondary))).wrap());
@@ -135,27 +142,38 @@ pub fn body(ctx: &egui::Context, peer: &str, step: &Step, t: &DesignTokens) -> O
                 }
                 add(row(ui, None, (i18n::t("Cancel"), Press::Cancel), t));
             }
-            Step::Scanned => add(row(ui, Some((i18n::t("Yes"), Press::Yes)), ("No", Press::No), t)),
+            Step::Scanned => add(row(ui, Some((i18n::t("Yes"), Press::Yes)), (i18n::t("No"), Press::No), t)),
             Step::Emoji(list) => {
-                // Four and three, each row centred: a cell is wide enough for the longest name.
-                let cell = Vec2::new(width / 4., 40. + m.secondary * 1.6);
-                for line in list.chunks(4) {
+                // The Matrix spec's names, the same the other device reads.
+                let names: Vec<&str> = list.iter().map(|(_, name)| i18n::t_ctx("emoji", name)).collect();
+                // Four to a row, each row centred; fewer when the longest name would be cut.
+                let font = egui::FontId::proportional(m.secondary);
+                let widest = names.iter().map(|n| ui.painter().layout_no_wrap((*n).to_owned(), font.clone(), Color32::WHITE).size().x).fold(0., f32::max);
+                let per_row = (2..=4).rev().find(|n| widest <= width / *n as f32).unwrap_or(2);
+                let cell = Vec2::new(width / per_row as f32, EMOJI_HEIGHT + m.secondary * 1.6);
+                for (line, names) in list.chunks(per_row).zip(names.chunks(per_row)) {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(width, cell.y), egui::Sense::hover());
                     let x0 = r.center().x - cell.x * line.len() as f32 / 2.;
-                    for (i, (symbol, name)) in line.iter().enumerate() {
+                    for (i, ((symbol, _), name)) in line.iter().zip(names).enumerate() {
                         // Mirrored with the interface: the order the other device shows is the reading order.
                         let c = crate::dir::flip(r, Rect::from_min_size(egui::pos2(x0 + cell.x * i as f32, r.top()), cell));
-                        ui.put(Rect::from_min_max(c.min, egui::pos2(c.max.x, c.top() + 40.)), egui::Label::new(RichText::new(symbol).size(30.)));
-                        ui.put(Rect::from_min_max(egui::pos2(c.min.x, c.top() + 40.), c.max), egui::Label::new(RichText::new(name).size(m.secondary).color(rgb(t.secondary))).truncate());
+                        ui.put(Rect::from_min_max(c.min, egui::pos2(c.max.x, c.top() + EMOJI_HEIGHT)), egui::Label::new(RichText::new(symbol).size(EMOJI_SIZE)));
+                        ui.put(Rect::from_min_max(egui::pos2(c.min.x, c.top() + EMOJI_HEIGHT), c.max), egui::Label::new(RichText::new(*name).size(m.secondary).color(rgb(t.secondary))).truncate());
                     }
                 }
                 add(row(ui, Some((i18n::t("They match"), Press::Match)), (i18n::t("They don't match"), Press::NoMatch), t));
             }
             Step::Decimals((a, b, c)) => {
-                ui.vertical_centered(|ui| ui.label(RichText::new(format!("{a}  {b}  {c}")).size(28.).monospace()));
+                // Three equal cells: the code never breaks into two lines.
+                let (r, _) = ui.allocate_exact_size(Vec2::new(width, DECIMAL_SIZE * 1.6), egui::Sense::hover());
+                let cell = Vec2::new(width / 3., r.height());
+                for (i, n) in [a, b, c].into_iter().enumerate() {
+                    let at = crate::dir::flip(r, Rect::from_min_size(egui::pos2(r.left() + cell.x * i as f32, r.top()), cell));
+                    ui.put(at, egui::Label::new(RichText::new(n.to_string()).size(DECIMAL_SIZE).monospace()).extend());
+                }
                 add(row(ui, Some((i18n::t("They match"), Press::Match)), (i18n::t("They don't match"), Press::NoMatch), t));
             }
-            Step::Leave => add(row(ui, Some((i18n::t("Yes"), Press::Yes)), ("No", Press::No), t)),
+            Step::Leave => add(row(ui, Some((i18n::t("Yes"), Press::Yes)), (i18n::t("No"), Press::No), t)),
             Step::Done => {
                 outcome(ui, Icon::ShieldCheck, rgb(t.accent), i18n::t("Verified"));
                 add(row(ui, Some(("OK", Press::Ok)), ("", Press::Ok), t));
@@ -193,7 +211,7 @@ fn method(ui: &mut egui::Ui, way: Press, primary: bool, t: &DesignTokens) -> Opt
         Press::Show => (Icon::QrCode, i18n::t("Show the code")),
         _ => (Icon::Smiley, i18n::t("Compare emoji")),
     };
-    let size = Vec2::new(ui.available_width(), crate::metrics::button().max(40.));
+    let size = Vec2::new(ui.available_width(), crate::metrics::button().max(METHOD_HEIGHT));
     ui.scope(|ui| {
         let mut button = egui::Button::new(icons::with_label(icon, label)).min_size(size);
         if primary {
@@ -456,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_device_name_is_cut_but_the_device_id_stays_whole() {
+    fn a_long_device_name_wraps_whole_with_its_id() {
         let (id, name) = ("ABCDEFGHIJ", "N".repeat(80));
         let ctx = icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
@@ -472,7 +490,24 @@ mod tests {
         }
         let elided = |needle: &str| texts.iter().find(|(s, _)| s.contains(needle)).map(|(_, e)| *e);
         assert_eq!(elided(id), Some(false), "the ID is whole: {texts:?}");
-        assert_eq!(elided("NNN"), Some(true), "the name is cut: {texts:?}");
+        assert_eq!(elided("NNN"), Some(false), "the name wraps: {texts:?}");
+    }
+
+    #[test]
+    fn the_emoji_names_are_the_translated_ones_and_the_digits_stay_on_one_row() {
+        i18n::apply(i18n::Preference::Fixed("it"), None);
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let shown = |step: &Step| {
+            let out = crate::media_cards::probe::bounds(Vec2::new(290., 600.), |ui| { body(ui.ctx(), "", step, &t); });
+            out.into_iter().map(|n| (n.1, n.2)).collect::<Vec<_>>()
+        };
+        let emoji = vec![("🐶".to_owned(), "Dog".to_owned()), ("☂️".to_owned(), "Umbrella".to_owned())];
+        let names = shown(&Step::Emoji(&emoji));
+        let digits = shown(&Step::Decimals((4821, 1093, 7716)));
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(names.iter().any(|n| n.0 == "Cane") && names.iter().any(|n| n.0 == "Ombrello"), "{names:?}");
+        let row: Vec<Rect> = ["4821", "1093", "7716"].iter().map(|d| digits.iter().find(|n| n.0 == *d).unwrap_or_else(|| panic!("{d}: {digits:?}")).1).collect();
+        assert!(row.windows(2).all(|w| (w[0].center().y - w[1].center().y).abs() < 0.5 && w[0].right() <= w[1].left()), "{row:?}");
     }
 
     #[test]

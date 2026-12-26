@@ -695,3 +695,69 @@ menu	Bring All to Front	Všechna okna do popředí
 	Unmute	Zapnout zvuk
 	Photos	Fotky
 	Videos	Videa
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Pes
+emoji	Cat	Kočka
+emoji	Lion	Lev
+emoji	Horse	Kůň
+emoji	Unicorn	Jednorožec
+emoji	Pig	Prase
+emoji	Elephant	Slon
+emoji	Rabbit	Králík
+emoji	Panda	Panda
+emoji	Rooster	Kohout
+emoji	Penguin	Tučňák
+emoji	Turtle	Želva
+emoji	Fish	Ryba
+emoji	Octopus	Chobotnice
+emoji	Butterfly	Motýl
+emoji	Flower	Květina
+emoji	Tree	Strom
+emoji	Cactus	Kaktus
+emoji	Mushroom	Houba
+emoji	Globe	Zeměkoule
+emoji	Moon	Měsíc
+emoji	Cloud	Mrak
+emoji	Fire	Oheň
+emoji	Banana	Banán
+emoji	Apple	Jablko
+emoji	Strawberry	Jahoda
+emoji	Corn	Kukuřice
+emoji	Pizza	Pizza
+emoji	Cake	Dort
+emoji	Heart	Srdce
+emoji	Smiley	Smajlík
+emoji	Robot	Robot
+emoji	Hat	Klobouk
+emoji	Glasses	Brýle
+emoji	Spanner	Klíč
+emoji	Santa	Mikuláš
+emoji	Thumbs Up	Palec nahoru
+emoji	Umbrella	Deštník
+emoji	Hourglass	Přesýpací hodiny
+emoji	Clock	Hodiny
+emoji	Gift	Dárek
+emoji	Light Bulb	Žárovka
+emoji	Book	Kniha
+emoji	Pencil	Tužka
+emoji	Paperclip	Sponka
+emoji	Scissors	Nůžky
+emoji	Lock	Zámek
+emoji	Key	Klíč ke dveřím
+emoji	Hammer	Kladivo
+emoji	Telephone	Telefon
+emoji	Flag	Vlajka
+emoji	Train	Vlak
+emoji	Bicycle	Kolo
+emoji	Aeroplane	Letadlo
+emoji	Rocket	Raketa
+emoji	Trophy	Pohár
+emoji	Ball	Míč
+emoji	Guitar	Kytara
+emoji	Trumpet	Trumpeta
+emoji	Bell	Zvonek
+emoji	Anchor	Kotva
+emoji	Headphones	Sluchátka
+emoji	Folder	Složka
+emoji	Pin	Špendlík

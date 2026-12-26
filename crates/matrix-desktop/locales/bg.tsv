@@ -781,3 +781,69 @@ menu	Bring All to Front	Всички най-отпред
 	Unmute	Включване на звука
 	Photos	Снимки
 	Videos	Видеа
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Куче
+emoji	Cat	Котка
+emoji	Lion	Лъв
+emoji	Horse	Кон
+emoji	Unicorn	Еднорог
+emoji	Pig	Прасе
+emoji	Elephant	Слон
+emoji	Rabbit	Заек
+emoji	Panda	Панда
+emoji	Rooster	Петел
+emoji	Penguin	Пингвин
+emoji	Turtle	Костенурка
+emoji	Fish	Риба
+emoji	Octopus	Октопод
+emoji	Butterfly	Пеперуда
+emoji	Flower	Цвете
+emoji	Tree	Дърво
+emoji	Cactus	Кактус
+emoji	Mushroom	Гъба
+emoji	Globe	Глобус
+emoji	Moon	Луна
+emoji	Cloud	Облак
+emoji	Fire	Огън
+emoji	Banana	Банан
+emoji	Apple	Ябълка
+emoji	Strawberry	Ягода
+emoji	Corn	Царевица
+emoji	Pizza	Пица
+emoji	Cake	Торта
+emoji	Heart	Сърце
+emoji	Smiley	Усмивка
+emoji	Robot	Робот
+emoji	Hat	Шапка
+emoji	Glasses	Очила
+emoji	Spanner	Гаечен ключ
+emoji	Santa	Дядо Коледа
+emoji	Thumbs Up	Палец нагоре
+emoji	Umbrella	Чадър
+emoji	Hourglass	Пясъчен часовник
+emoji	Clock	Часовник
+emoji	Gift	Подарък
+emoji	Light Bulb	Лампа
+emoji	Book	Книга
+emoji	Pencil	Молив
+emoji	Paperclip	Кламер
+emoji	Scissors	Ножици
+emoji	Lock	Катинар
+emoji	Key	Ключ
+emoji	Hammer	Чук
+emoji	Telephone	Телефон
+emoji	Flag	Флаг
+emoji	Train	Влак
+emoji	Bicycle	Колело
+emoji	Aeroplane	Самолет
+emoji	Rocket	Ракета
+emoji	Trophy	Трофей
+emoji	Ball	Топка
+emoji	Guitar	Китара
+emoji	Trumpet	Тромпет
+emoji	Bell	Звънец
+emoji	Anchor	Котва
+emoji	Headphones	Слушалки
+emoji	Folder	Папка
+emoji	Pin	Кабърче

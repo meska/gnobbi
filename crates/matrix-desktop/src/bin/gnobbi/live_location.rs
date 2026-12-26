@@ -274,10 +274,11 @@ fn dot(painter: &egui::Painter, c: egui::Pos2, state: State, t: &DesignTokens) {
 /// «Stop» filling `rect`, off while `stopping`. A screen reader hears what it stops.
 fn stop(ui: &mut egui::Ui, rect: Rect, stopping: bool, t: &DesignTokens) -> bool {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    let mut button = egui::Button::new(RichText::new(i18n::t("Stop")).color(rgb(if stopping { t.secondary } else { t.error })));
     if stopping {
-        child.disable();
+        button = button.fill(rgb(t.input));
     }
-    let resp = child.add(egui::Button::new(RichText::new(i18n::t("Stop")).color(rgb(t.error))));
+    let resp = crate::metrics::legible(&mut child, !stopping, |ui| ui.add(button));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !stopping, i18n::t("Stop sharing live location")));
     resp.clicked()
 }

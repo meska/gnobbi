@@ -781,3 +781,69 @@ menu	Bring All to Front	Все окна — на передний план
 	Unmute	Включить звук
 	Photos	Фото
 	Videos	Видео
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Собака
+emoji	Cat	Кошка
+emoji	Lion	Лев
+emoji	Horse	Лошадь
+emoji	Unicorn	Единорог
+emoji	Pig	Свинья
+emoji	Elephant	Слон
+emoji	Rabbit	Кролик
+emoji	Panda	Панда
+emoji	Rooster	Петух
+emoji	Penguin	Пингвин
+emoji	Turtle	Черепаха
+emoji	Fish	Рыба
+emoji	Octopus	Осьминог
+emoji	Butterfly	Бабочка
+emoji	Flower	Цветок
+emoji	Tree	Дерево
+emoji	Cactus	Кактус
+emoji	Mushroom	Гриб
+emoji	Globe	Глобус
+emoji	Moon	Луна
+emoji	Cloud	Облако
+emoji	Fire	Огонь
+emoji	Banana	Банан
+emoji	Apple	Яблоко
+emoji	Strawberry	Клубника
+emoji	Corn	Кукуруза
+emoji	Pizza	Пицца
+emoji	Cake	Торт
+emoji	Heart	Сердце
+emoji	Smiley	Улыбка
+emoji	Robot	Робот
+emoji	Hat	Шляпа
+emoji	Glasses	Очки
+emoji	Spanner	Ключ
+emoji	Santa	Санта
+emoji	Thumbs Up	Большой палец вверх
+emoji	Umbrella	Зонт
+emoji	Hourglass	Песочные часы
+emoji	Clock	Часы
+emoji	Gift	Подарок
+emoji	Light Bulb	Лампочка
+emoji	Book	Книга
+emoji	Pencil	Карандаш
+emoji	Paperclip	Скрепка
+emoji	Scissors	Ножницы
+emoji	Lock	Замок
+emoji	Key	Ключ
+emoji	Hammer	Молоток
+emoji	Telephone	Телефон
+emoji	Flag	Флаг
+emoji	Train	Поезд
+emoji	Bicycle	Велосипед
+emoji	Aeroplane	Самолет
+emoji	Rocket	Ракета
+emoji	Trophy	Кубок
+emoji	Ball	Мяч
+emoji	Guitar	Гитара
+emoji	Trumpet	Труба
+emoji	Bell	Колокол
+emoji	Anchor	Якорь
+emoji	Headphones	Наушники
+emoji	Folder	Папка
+emoji	Pin	Булавка

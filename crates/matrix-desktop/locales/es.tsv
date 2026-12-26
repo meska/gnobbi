@@ -741,3 +741,69 @@ room_access	Invite only	Solo por invitación
 	Unmute	Activar sonido
 	Photos	Fotos
 	Videos	Vídeos
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Perro
+emoji	Cat	Gato
+emoji	Lion	León
+emoji	Horse	Caballo
+emoji	Unicorn	Unicornio
+emoji	Pig	Cerdo
+emoji	Elephant	Elefante
+emoji	Rabbit	Conejo
+emoji	Panda	Panda
+emoji	Rooster	Gallo
+emoji	Penguin	Pingüino
+emoji	Turtle	Tortuga
+emoji	Fish	Pez
+emoji	Octopus	Pulpo
+emoji	Butterfly	Mariposa
+emoji	Flower	Flor
+emoji	Tree	Árbol
+emoji	Cactus	Cactus
+emoji	Mushroom	Seta
+emoji	Globe	Globo
+emoji	Moon	Luna
+emoji	Cloud	Nube
+emoji	Fire	Fuego
+emoji	Banana	Plátano
+emoji	Apple	Manzana
+emoji	Strawberry	Fresa
+emoji	Corn	Maíz
+emoji	Pizza	Pizza
+emoji	Cake	Tarta
+emoji	Heart	Corazón
+emoji	Smiley	Emoticono
+emoji	Robot	Robot
+emoji	Hat	Sombrero
+emoji	Glasses	Gafas
+emoji	Spanner	Llave inglesa
+emoji	Santa	Papá Noel
+emoji	Thumbs Up	Pulgar arriba
+emoji	Umbrella	Paraguas
+emoji	Hourglass	Reloj de arena
+emoji	Clock	Reloj
+emoji	Gift	Regalo
+emoji	Light Bulb	Bombilla
+emoji	Book	Libro
+emoji	Pencil	Lápiz
+emoji	Paperclip	Clip
+emoji	Scissors	Tijeras
+emoji	Lock	Candado
+emoji	Key	Llave
+emoji	Hammer	Martillo
+emoji	Telephone	Teléfono
+emoji	Flag	Bandera
+emoji	Train	Tren
+emoji	Bicycle	Bicicleta
+emoji	Aeroplane	Avión
+emoji	Rocket	Cohete
+emoji	Trophy	Trofeo
+emoji	Ball	Bola
+emoji	Guitar	Guitarra
+emoji	Trumpet	Trompeta
+emoji	Bell	Campana
+emoji	Anchor	Ancla
+emoji	Headphones	Cascos
+emoji	Folder	Carpeta
+emoji	Pin	Alfiler
