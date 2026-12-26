@@ -7,6 +7,9 @@ mod photo_bounds_tests;
 #[path = "sender_bounds_tests.rs"]
 mod sender_bounds_tests;
 #[cfg(test)]
+#[path = "timeline_width_tests.rs"]
+mod timeline_width_tests;
+#[cfg(test)]
 #[path = "video_bubble_tests.rs"]
 mod video_bubble_tests;
 
@@ -1146,6 +1149,8 @@ fn joined(above: GroupKey, below: GroupKey, new_day: impl FnOnce() -> bool) -> b
     above.2 && below.2 && above.0 == below.0 && below.0 != Some("") && below.1.saturating_sub(above.1) <= GROUP_GAP_MS && !new_day()
 }
 const MAX_BUBBLE: f32 = 720.;
+/// The widest a picture's bubble gets, whatever the column.
+const PIC_COLUMN: f32 = 320.;
 const BODY: f32 = 14.;
 /// Line height of the message text.
 const LINE_H: f32 = 20.;
@@ -1318,7 +1323,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             ui.add_space(if gutter { 52. } else { 12. });
             let small = |s: &str| RichText::new(s.to_owned()).size(12.).color(rgb(t.secondary));
             if let Some(name) = label {
-                ui.label(RichText::new(matrix_desktop::row_text::redacted_name(name)).size(12.).strong().color(rgb(t.accent)));
+                // A long name is cut with an ellipsis, leaving room for the label and the time.
+                let text_w = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x;
+                let rest = text_w(i18n::t("Message deleted")) + text_w(&e.time) + 2. * 8. + 12.;
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - rest).max(0.));
+                    ui.add(egui::Label::new(RichText::new(matrix_desktop::row_text::redacted_name(name)).size(12.).strong().color(rgb(t.accent))).truncate());
+                });
             }
             ui.label(small(i18n::t("Message deleted")));
             ui.label(small(&e.time));
@@ -1369,7 +1380,15 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // Shrink-wrap: as wide as the longest of text, sender and time (at most `max`), not the whole column.
             let preview = (!e.redacted && e.poll.is_none()).then(|| matrix_engine::link_preview::first_url(&e.text)).flatten().and_then(|u| acts.previews.get(u).map(|p| (u, p.clone())));
             let wide = preview.is_some() || e.media.is_some() || e.poll.is_some() || e.location.is_some() || e.thread.is_some() || e.attachment_name.is_some();
-            let inner = max - 2. * if pic_only { PAD_PIC } else { PAD_X };
+            let pad = if pic_only { PAD_PIC } else { PAD_X };
+            // A single still picture: the bubble is as wide as the picture (or the text beside it), never the 320 pt column.
+            let pic_w = match (&e.media, &e.id.id) {
+                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, PIC_COLUMN).x),
+                _ => None,
+            };
+            // The limit is settled before any text is wrapped: narrowing the bubble afterwards left the text sticking out of it.
+            let inner = max - 2. * pad;
+            let inner = if pic_w.is_some() { inner.min(PIC_COLUMN) } else { inner };
             let measure = |text: &str, size: f32| ui.painter().layout(text.to_owned(), egui::FontId::proportional(size), Color32::WHITE, inner).size().x;
             let (time, mark) = e.stamp_parts();
             let foot_w = foot_width(ui, e, readers.len(), inner);
@@ -1416,18 +1435,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let pill_h = crate::reactions::pill_h();
             let pills_w = if inside { crate::reactions::row_width(ui, &shown) } else { 0. };
             if inside {
-                let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, max, PAD_X);
+                let l = crate::reactions::in_bubble(tail_w, w, pills_w, foot_w, inner + 2. * PAD_X, PAD_X);
                 w = w.max(l.width - 2. * PAD_X);
                 inline = l.mode == crate::reactions::InBubble::LastLine;
             }
             let mut last = tail_w;
-            // A single still picture: the bubble is as wide as the picture (or the text beside it), never the 320 pt column.
-            let pic_w = match (&e.media, &e.id.id) {
-                (Some(m), matrix_domain::TimelineId::Server(id)) if m.kind == matrix_engine::history::MediaKind::Image && !sticker && album.is_empty() => pictures.get(id).map(|tex| crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max, 320.).x),
-                _ => None,
-            };
             let dev = acts.origin_labels;
-            ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner.min(320.)) } else if wide { inner.min(320.).max(w) } else { w.min(inner) + 1. });
+            ui.set_width(if let Some(p) = pic_w { p.max(w).min(inner) } else if wide { inner.min(PIC_COLUMN).max(w) } else { w.min(inner) + 1. });
             // The bubble sits on its side by the interface's direction; what is inside follows the message's own.
             let inner_rtl = crate::dir::content_rtl(&e.text);
             ui.with_layout(crate::dir::col_of(inner_rtl), |ui| {
@@ -1486,7 +1500,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(media), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) {
                     use matrix_engine::history::MediaKind;
                     let video = media.kind == MediaKind::Video;
-                    let side = if sticker { 192. } else { 320. };
+                    let side = if sticker { 192. } else { PIC_COLUMN };
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
@@ -1863,6 +1877,8 @@ fn foot_width(ui: &egui::Ui, e: &DemoEvent, readers: usize, inner: f32) -> f32 {
 /// How much taller the bubble of `e` gets with `shown` inside it, in a bubble at most `max` wide: nothing when they fit on the last
 /// text line, else a row of their own that the time shares (it takes the place of the time's own row when that was not on the text's).
 fn inside_growth(ui: &egui::Ui, e: &DemoEvent, shown: &[matrix_engine::history::Reaction], max: f32, readers: usize) -> f32 {
+    let picture = e.media.as_ref().is_some_and(|m| m.kind == matrix_engine::history::MediaKind::Image);
+    let max = if picture { max.min(PIC_COLUMN + 2. * PAD_X) } else { max };
     let inner = max - 2. * PAD_X;
     let mut job = egui::text::LayoutJob::simple(e.text.clone(), egui::FontId::proportional(BODY), Color32::WHITE, inner);
     job.sections[0].format.line_height = Some(LINE_H);
@@ -1889,6 +1905,16 @@ fn pills_over_media(e: &DemoEvent) -> bool {
     media_tile(e) && e.text.is_empty()
 }
 
+/// Draws one row without letting it widen the timeline: the column only advances by the row's height, so a row that
+/// sticks out stays its own defect instead of moving every row below past the visible edge.
+fn contained<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let column = ui.max_rect().x_range();
+    let mut child = ui.new_child(egui::UiBuilder::new());
+    let out = add(&mut child);
+    ui.advance_cursor_after_rect(egui::Rect::from_x_y_ranges(column, child.min_rect().y_range()));
+    out
+}
+
 /// The widest a bubble gets in a column `avail` wide (`avatar`: a group's incoming one leaves room for the avatar).
 fn bubble_max(avail: f32, avatar: bool) -> f32 {
     ((avail - 12. - if avatar { 40. } else { 0. }) * 0.85).clamp(120., MAX_BUBBLE)
@@ -1902,7 +1928,7 @@ fn pill_height(ui: &egui::Ui, i: usize, e: &DemoEvent, rows: &mut [f32], stored:
     let ph = if pills_inside(e, &shown) {
         inside_growth(ui, e, &shown, bubble_max(ui.available_width(), members > 2 && !e.outgoing), readers)
     } else {
-        crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(320.) } else { ui.available_width() }, pills_over_media(e))
+        crate::reactions::height(ui, &shown, e.outgoing, members > 2, if pills_over_media(e) { (bubble_max(ui.available_width(), members > 2 && !e.outgoing) - 2. * PAD_X).min(PIC_COLUMN) } else { ui.available_width() }, pills_over_media(e))
     };
     let shifted = pill_shift(stored, id, ph, rows[i]);
     let moved = (shifted - rows[i]).abs() > 0.5;
@@ -2172,10 +2198,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         }
         // The lifted copy below stands in for the bubble (it may have risen): the original keeps its space and is not drawn, so there is no double under the scrim.
         let lifted = acts.lift.as_ref().is_some_and(|(id, _)| *id == e.id);
-        let (opened, wants_save, wants_thread) = ui.scope(|ui| {
+        let (opened, wants_save, wants_thread) = contained(ui, |ui| {
             if lifted { ui.set_invisible(); }
             row(ui, e, pictures, avatars, acts, label.as_deref(), (above(i), below(i)), members > 2, album_of(i), readers.get(&i).map_or(&[][..], Vec::as_slice), t)
-        }).inner;
+        });
         #[cfg(debug_assertions)]
         let opened = if hooked {
             // GNOBBI_DEBUG_MENU_DESKTOP: the right-click menu at the bubble instead of the long-press one.
