@@ -1658,7 +1658,7 @@ mod tests {
         assert_eq!(panel.chosen.take().map(|s| s.shortcode), Some("s2".to_owned()));
         assert_eq!(panel.local.recent.iter().map(|s| s.shortcode.as_str()).collect::<Vec<_>>(), ["s2"]);
         // With something recent the tab opens there; the fourth slot (after Recent, Favourites and pack a) is pack b.
-        assert_eq!(frame(&ctx, 390., &mut panel, Vec::new()).1.len(), 1);
+        assert_eq!(frame(&ctx, 390., &mut panel, Vec::new()).1.len(), 7);
         tap(&ctx, &mut panel, slots[3].center());
         assert_eq!(panel.section, Some(Section::Pack("b".into())));
         let (_, cells, slots) = frame(&ctx, 390., &mut panel, Vec::new());
@@ -1671,26 +1671,71 @@ mod tests {
         assert!(panel.chosen.is_none() && cells[3].height() >= 44.);
     }
 
+    /// The sticker numbers in the grid, in order: each cell is picked with a right click (keep them within the visible rows).
+    fn grid_numbers(ctx: &egui::Context, panel: &mut Panel) -> Vec<usize> {
+        let (_, cells, _) = (0..3).map(|_| frame(ctx, 390., panel, Vec::new())).last().unwrap();
+        cells.iter().map(|cell| {
+            press(ctx, panel, cell.center(), egui::PointerButton::Secondary);
+            panel.picked.take().expect("a sticker under the cell").0.shortcode[1..].parse().unwrap()
+        }).collect()
+    }
+
+    /// A context on the Sticker or GIF tab, with packs `a` (0..3) and `b` (2..6, so 2 is in both).
+    fn two_packs(gif: bool) -> (egui::Context, Panel) {
+        let ctx = crate::icons::test_context();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(GIF_ID), gif));
+        let named = |n: &str, numbers: std::ops::Range<usize>| {
+            let id = if gif { format!("!{n}:x/{}", matrix_engine::stickers::GIF_KEY) } else { n.to_owned() };
+            StickerPack { stickers: numbers.map(sticker).collect(), ..pack(&id) }
+        };
+        (ctx, Panel { packs: Some(Ok(vec![named("a", 0..3), named("b", 2..6)])), ..Default::default() })
+    }
+
     #[test]
     fn the_clock_shows_everything_with_the_recent_ones_first() {
         for gif in [false, true] {
-            let ctx = crate::icons::test_context();
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new(GIF_ID), gif));
-            let id = |n: &str| if gif { format!("!{n}:x/{}", matrix_engine::stickers::GIF_KEY) } else { n.to_owned() };
-            let mut second = pack(&id("b"));
-            second.stickers = (5..9).map(sticker).collect();
-            let mut panel = Panel { packs: Some(Ok(vec![pack(&id("a")), second])), section: Some(Section::Recent), ..Default::default() };
-            let (recent, favourites) = panel.local.lists(gif);
-            recent.push(sticker(8));
-            // A favourite GIF that no pack holds is in memory too.
-            favourites.push(sticker(20));
-            let (_, cells, _) = (0..3).map(|_| frame(&ctx, 390., &mut panel, Vec::new())).last().unwrap();
-            let expected: &[&str] = if gif { &["s8", "s20", "s0"] } else { &["s8", "s0", "s1"] };
-            assert_eq!(cells.len(), if gif { 10 } else { 9 }, "gif {gif}: each url once");
-            for (cell, code) in cells.iter().zip(expected) {
-                press(&ctx, &mut panel, cell.center(), egui::PointerButton::Secondary);
-                assert_eq!(panel.picked.take().map(|(s, _)| s.shortcode), Some((*code).to_owned()), "gif {gif}");
+            let (ctx, mut panel) = two_packs(gif);
+            // Nothing recent: the tab opens on pack a; a tap on the clock still shows everything.
+            let (_, cells, slots) = (0..3).map(|_| frame(&ctx, 390., &mut panel, Vec::new())).last().unwrap();
+            assert_eq!(cells.len(), 3, "gif {gif}");
+            tap(&ctx, &mut panel, slots[0].center());
+            assert_eq!(panel.section, Some(Section::Recent), "gif {gif}");
+            assert_eq!(grid_numbers(&ctx, &mut panel), [0, 1, 2, 3, 4, 5], "gif {gif}: no recent");
+            // Last used first; 20 is in no pack any more. Using one again moves it up, not doubled.
+            for n in [4, 20, 1, 4] {
+                panel.local.used(&sticker(n), gif);
             }
+            assert_eq!(grid_numbers(&ctx, &mut panel), [4, 1, 20, 0, 2, 3, 5], "gif {gif}: order of use");
+            // Favourites held by no pack follow the recent ones on the GIF tab only.
+            panel.local.toggle_favourite(&sticker(30), gif);
+            panel.local.toggle_favourite(&sticker(1), gif);
+            let expected: &[usize] = if gif { &[4, 1, 20, 30, 0, 2, 3, 5] } else { &[4, 1, 20, 0, 2, 3, 5] };
+            assert_eq!(grid_numbers(&ctx, &mut panel), expected, "gif {gif}: favourites");
+        }
+    }
+
+    #[test]
+    fn favourites_pack_tabs_and_search_do_not_take_what_the_clock_shows() {
+        for gif in [false, true] {
+            let (ctx, mut panel) = two_packs(gif);
+            panel.local.used(&sticker(20), gif);
+            panel.local.used(&sticker(4), gif);
+            panel.local.toggle_favourite(&sticker(1), gif);
+            panel.local.toggle_favourite(&sticker(30), gif);
+            panel.section = Some(Section::Favourites);
+            assert_eq!(grid_numbers(&ctx, &mut panel), [30, 1], "gif {gif}: favourites only");
+            panel.section = Some(Section::Pack(panel.loaded()[1].id.clone()));
+            assert_eq!(grid_numbers(&ctx, &mut panel), [2, 3, 4, 5], "gif {gif}: that pack only, in its order");
+            // Search looks in the packs only, from the clock too; a tap on the clock ends it.
+            panel.section = Some(Section::Recent);
+            panel.query = "s4".into();
+            assert_eq!(grid_numbers(&ctx, &mut panel), [4], "gif {gif}: search");
+            panel.query = "s20".into();
+            assert_eq!(grid_numbers(&ctx, &mut panel), [0usize; 0], "gif {gif}: a recent one outside the packs is not searched");
+            let (_, _, slots) = frame(&ctx, 390., &mut panel, Vec::new());
+            tap(&ctx, &mut panel, slots[0].center());
+            assert!(panel.query.is_empty(), "gif {gif}");
+            assert_eq!(grid_numbers(&ctx, &mut panel)[..2], [4, 20], "gif {gif}");
         }
     }
 
@@ -2004,13 +2049,16 @@ mod tests {
     fn reopening_drops_an_empty_recent_chosen_by_hand_but_keeps_a_full_one() {
         let ctx = crate::icons::test_context();
         let mut panel = Panel { packs: Some(Ok(vec![pack("a")])), section: Some(Section::Recent), ..Default::default() };
-        assert_eq!(shown(&mut panel, &ctx), 0, "chosen by hand while open: stays, empty");
+        assert_eq!(shown(&mut panel, &ctx), 7, "chosen by hand with nothing recent: stays, everything shown");
+        assert_eq!(panel.section, Some(Section::Recent));
         closed(&ctx);
         assert_eq!(shown(&mut panel, &ctx), 7, "reopened: the first pack");
+        assert_eq!(panel.section, None, "the empty Recent is dropped");
         panel.local.recent.push(sticker(1));
         panel.section = Some(Section::Recent);
         closed(&ctx);
-        assert_eq!(shown(&mut panel, &ctx), 1, "a full Recent is kept");
+        assert_eq!(shown(&mut panel, &ctx), 7, "a full Recent is kept, the rest follows");
+        assert_eq!(panel.section, Some(Section::Recent));
     }
 
     #[test]
