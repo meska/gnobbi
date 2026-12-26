@@ -218,3 +218,57 @@ fn a_tap_on_a_bubble_in_the_fullscreen_does_nothing() {
     assert_eq!(p.tap(Tap::Bubble, "a"), None);
     assert_eq!(p.tap(Tap::ShareIcon, "a"), Some(Action::OpenShare("a".into())));
 }
+
+fn phone() -> Players {
+    let mut p = Players::new();
+    p.set_start_muted(true);
+    p
+}
+
+fn muted(p: &Players) -> bool {
+    p.fullscreen_view().unwrap().muted
+}
+
+#[test]
+fn a_video_opened_on_a_phone_starts_muted_and_the_button_toggles() {
+    let mut p = phone();
+    assert_eq!(p.open_fullscreen("a"), vec![fs("a", Op::Prepare { muted: true, looping: false })]);
+    assert!(muted(&p));
+    assert_eq!(p.fullscreen_toggle_mute(), vec![fs("a", Op::SetMuted(false))]);
+    assert!(!muted(&p));
+    assert_eq!(p.fullscreen_toggle_mute(), vec![fs("a", Op::SetMuted(true))]);
+    assert!(muted(&p));
+}
+
+#[test]
+fn sound_lasts_only_for_the_video_being_watched() {
+    let mut p = phone();
+    p.open_fullscreen("a");
+    p.fullscreen_toggle_mute();
+    p.open_fullscreen("b");
+    assert!(muted(&p), "another video");
+    p.fullscreen_toggle_mute();
+    p.close_fullscreen();
+    p.open_fullscreen("b");
+    assert!(muted(&p), "the same video, opened again");
+}
+
+#[test]
+fn going_to_the_system_fullscreen_and_back_keeps_the_sound_as_it_was_left() {
+    let mut p = phone();
+    p.open_fullscreen("a");
+    for player_muted in [true, false, true] {
+        // The return reports what the player says, which the system controls may have changed.
+        p.fullscreen_set_muted(player_muted);
+        assert_eq!(muted(&p), player_muted);
+    }
+    p.close_fullscreen();
+    p.fullscreen_set_muted(false);
+    assert!(p.fullscreen_view().is_none(), "a late report reopens nothing");
+}
+
+#[test]
+fn a_muted_video_leaves_other_apps_audio_alone() {
+    assert_eq!(audio_session(true), AudioSession::Ambient);
+    assert_eq!(audio_session(false), AudioSession::Playback);
+}

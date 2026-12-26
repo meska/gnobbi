@@ -61,6 +61,17 @@ pub enum Action {
     OpenShare(String),
 }
 
+/// The audio session a video needs (iOS): `Ambient` mixes with other apps' audio, `Playback` takes it over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioSession {
+    Ambient,
+    Playback,
+}
+
+pub fn audio_session(muted: bool) -> AudioSession {
+    if muted { AudioSession::Ambient } else { AudioSession::Playback }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FullscreenView {
     pub state: PlayerState,
@@ -81,6 +92,7 @@ pub struct Players {
     fullscreen: Option<Fullscreen>,
     reduce_motion: bool,
     remember_errors: bool,
+    start_muted: bool,
 }
 
 fn cmd(surface: Surface, key: &str, op: Op) -> Cmd {
@@ -101,6 +113,12 @@ impl Players {
     /// The system «reduce motion» preference: no autoplay, the thumbnail stays.
     pub fn set_reduce_motion(&mut self, on: bool) {
         self.reduce_motion = on;
+    }
+
+    /// The large viewer opens videos muted (phones). The sound turned on lasts for that video only: nothing is stored,
+    /// and there is no global «video sound» preference to follow.
+    pub fn set_start_muted(&mut self, on: bool) {
+        self.start_muted = on;
     }
 
     pub fn state(&self, key: &str) -> PlayerState {
@@ -211,7 +229,7 @@ impl Players {
         self.fullscreen.as_ref().map(|f| f.view)
     }
 
-    /// Open the fullscreen with sound; every inline player is released meanwhile.
+    /// Open the fullscreen, with sound unless `set_start_muted`; every inline player is released meanwhile.
     pub fn open_fullscreen(&mut self, key: &str) -> Vec<Cmd> {
         let mut out = self.close_fullscreen();
         for (k, s) in std::mem::take(&mut self.inline) {
@@ -223,10 +241,10 @@ impl Players {
         }
         self.fullscreen = Some(Fullscreen {
             key: key.into(),
-            view: FullscreenView { state: PlayerState::Loading, muted: false, position: 0.0, duration: 0.0 },
+            view: FullscreenView { state: PlayerState::Loading, muted: self.start_muted, position: 0.0, duration: 0.0 },
             at_end: false,
         });
-        out.push(cmd(Surface::Fullscreen, key, Op::Prepare { muted: false, looping: false }));
+        out.push(cmd(Surface::Fullscreen, key, Op::Prepare { muted: self.start_muted, looping: false }));
         out
     }
 
@@ -259,6 +277,14 @@ impl Players {
         let Some(f) = self.fullscreen.as_mut() else { return vec![] };
         f.view.muted = !f.view.muted;
         vec![cmd(Surface::Fullscreen, &f.key, Op::SetMuted(f.view.muted))]
+    }
+
+    /// Back from the system fullscreen: its controls may have changed the player's sound, the view follows.
+    /// The player already is that way, so there is no command.
+    pub fn fullscreen_set_muted(&mut self, muted: bool) {
+        if let Some(f) = self.fullscreen.as_mut() {
+            f.view.muted = muted;
+        }
     }
 
     /// Move the playhead to `secs`, kept inside the video.
