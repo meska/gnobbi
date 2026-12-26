@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Una reazione con un testo lunghissimo ora è troncata con «…» invece di uscire dalla conversazione.
 - Zoom alto sul telefono: il nome della chat resta leggibile, «Cerca» e «Info» passano nel menu «⋮» quando non ci stanno.
 - Desktop: se accanto a un pannello destro la chat diventerebbe troppo stretta, il pannello le si sovrappone e la barra di scrittura resta completa.
 - Dispositivi: con zoom alto o lingue lunghe i campi delle chiavi e i loro pulsanti restano nello schermo; quando non stanno in riga il pulsante va sotto.

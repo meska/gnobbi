@@ -104,21 +104,25 @@ fn label_of(r: &Reaction) -> String {
     s
 }
 
-fn galleys(ui: &egui::Ui, r: &Reaction, ink: Color32) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
+/// Emoji and count of a pill `max` wide inside its padding: a text key that does not fit is cut with «…».
+fn galleys(ui: &egui::Ui, r: &Reaction, ink: Color32, max: f32) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let k = scale();
-    let emoji = if is_custom(&r.key) {
-        ui.painter().layout_no_wrap(crate::icons::Icon::Smiley.ch().to_string(), egui::FontId::new(15. * k, crate::icons::family(false)), ink)
-    } else {
-        ui.painter().layout_no_wrap(r.key.clone(), egui::FontId::proportional(15. * k), ink)
-    };
     let count = count_label(r.count).map(|n| ui.painter().layout_no_wrap(n, egui::FontId::proportional(12. * k), ink));
-    (emoji, count)
+    let (text, font) = if is_custom(&r.key) {
+        (crate::icons::Icon::Smiley.ch().to_string(), egui::FontId::new(15. * k, crate::icons::family(false)))
+    } else {
+        (r.key.clone(), egui::FontId::proportional(15. * k))
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, ink);
+    // Half a point of slack: a pill sized to its own key must not lose it to rounding.
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max - count.as_ref().map_or(0., |c| INNER + c.size().x) + 0.5);
+    (ui.painter().layout_job(job), count)
 }
 
 fn widths(ui: &egui::Ui, rs: &[Reaction]) -> Vec<f32> {
     rs.iter()
         .map(|r| {
-            let (e, c) = galleys(ui, r, Color32::WHITE);
+            let (e, c) = galleys(ui, r, Color32::WHITE, f32::INFINITY);
             2. * PAD_X + e.size().x + c.map_or(0., |c| INNER + c.size().x)
         })
         .collect()
@@ -253,7 +257,7 @@ fn paint(ui: &mut egui::Ui, target: &Option<matrix_domain::EventId>, r_: &Reacti
     let fill = if r_.mine { rgb(t.accent) } else if hot { rgb(t.selected) } else { rgb(inside.unwrap_or(t.surface)) };
     let painter = ui.painter().with_clip_rect(pill);
     painter.rect_filled(pill, CornerRadius::same((pill_h / 2.) as u8), dim(fill));
-    let (emoji, count) = galleys(ui, r_, dim(ink));
+    let (emoji, count) = galleys(ui, r_, dim(ink), pill.width() - 2. * PAD_X);
     let content = emoji.size().x + count.as_ref().map_or(0., |c| INNER + c.size().x);
     let mut x = pill.center().x - content.min(pill.width() - 2. * PAD_X).max(0.) / 2.;
     if crate::dir::rtl() {
@@ -448,7 +452,7 @@ mod tests {
         assert_eq!(name_of("👍"), "👍");
         let ctx = crate::icons::test_context();
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            let (e, _) = galleys(ui, &r, Color32::WHITE);
+            let (e, _) = galleys(ui, &r, Color32::WHITE, f32::INFINITY);
             assert_eq!(e.text(), crate::icons::Icon::Smiley.ch().to_string());
         });
         out.textures_delta.clear();

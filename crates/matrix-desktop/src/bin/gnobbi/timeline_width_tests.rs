@@ -186,8 +186,6 @@ impl Room {
         let ctx = crate::icons::test_context();
         crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
         let caption = "Marco (@meska:mecomsrl.com) questa è la foto del cancello di stamattina, guarda bene il lato destro e dimmi se va bene così";
-        // shortcut: a reaction whose key is wider than the column is painted past it (the pill is not cut); leave it out until it is.
-        let candidates = || candidates().into_iter().filter(|c| !c.0.ends_with("reaction long key"));
         let mut events = Vec::new();
         let mut second = 0;
         for (day, accuracy) in [(0, Some(8.)), (1, None)] {
@@ -195,7 +193,7 @@ impl Room {
             let mut e = base("", "", true);
             e.location = matrix_domain::Fix::new(45.573544, 11.930632, accuracy);
             events.push(e);
-            events.extend(candidates().skip(day).step_by(2).map(|c| c.1));
+            events.extend(candidates().into_iter().skip(day).step_by(2).map(|c| c.1));
             events.push(with_media(base("", caption, true), MediaKind::Image, "Image", Some((800, 600)), "p.png"));
         }
         let mut pictures = Pictures::new();
