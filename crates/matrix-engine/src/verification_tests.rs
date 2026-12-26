@@ -362,15 +362,12 @@ fn disposable_verification_worker_routes_devices_request_and_cancel() {
                 })
                 .await
                 .unwrap_or_else(|_| panic!("command rejected"));
-            let devices = match events.recv().await.unwrap() {
-                Event::Devices {
-                    account_id,
-                    devices,
-                } => {
+            // List also reports the profile and this session's own device.
+            let devices = loop {
+                if let Event::Devices { account_id, devices } = events.recv().await.unwrap() {
                     assert_eq!(account_id, AccountId::new(23));
-                    devices
+                    break devices;
                 }
-                _ => panic!("expected device list"),
             };
             let device = devices.first().expect("other alice device");
             assert_eq!(device.user_id, "@alice:matrix-desktop.test");
