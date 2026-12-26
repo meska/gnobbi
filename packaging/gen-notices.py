@@ -30,6 +30,11 @@ ANNOTATIONS = {
         "modifications (word-start and accent-insensitive plain-text search, newest first); provenance, "
         "modified file and license in vendor/matrix-sdk-search-0.20.1/GNOBBI-PATCH.md, "
         "LICENSE and vendor/matrix-sdk-search-0.20.1.patch.",
+    ("matrix-sdk-ui", "0.20.1"):
+        "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
+        "modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); "
+        "provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.",
 }
 
 HEADER = """# Third-party notices

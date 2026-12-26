@@ -1,0 +1,110 @@
+diff -ruN a/src/timeline/controller/aggregations.rs b/src/timeline/controller/aggregations.rs
+--- a/src/timeline/controller/aggregations.rs	2026-12-26 17:21:03
++++ b/src/timeline/controller/aggregations.rs	2026-12-26 17:21:03
+@@ -1042,13 +1042,20 @@
+                 }
+
+                 TimelineEventItemId::EventId(event_id) => {
++                    // Gnobbi: an invalid edit (e.g. sent by someone else) must not
++                    // take the place of an older valid one.
++                    if !is_valid_remote_edit(event, pending_edit) {
++                        continue;
++                    }
++
+                     if let Some(best_edit_pos) = &mut best_edit_pos {
+-                        // Find the position of the timeline owning the edit:
+-                        // either the bundled item owner if this was a bundled
+-                        // edit, or the edit event itself.
+-                        let pos = items.position_by_event_id(
+-                            pending_edit.bundled_item_owner.as_ref().unwrap_or(event_id),
+-                        );
++                        // Find the position of the timeline owning the edit: the
++                        // edit event itself, else the bundled item owner.
++                        // Gnobbi: a bundled copy replaces the edit event's own
++                        // aggregation, but must not move it back to the original.
++                        let pos = items.position_by_event_id(event_id).or_else(|| {
++                            items.position_by_event_id(pending_edit.bundled_item_owner.as_deref()?)
++                        });
+
+                         if let Some(pos) = pos {
+                             // If the edit is more recent (higher index) than
+@@ -1100,6 +1107,37 @@
+     }
+ }
+
++/// Whether an edit received from the homeserver may replace the item's content.
++///
++/// Local echoes aren't checked: there's no full JSON for them yet, and we don't
++/// send ourselves invalid edits.
++fn is_valid_remote_edit(item: &EventTimelineItem, edit: &PendingEdit) -> bool {
++    let Some(original_json) = item.original_json() else {
++        error!("The original event does not have the JSON field set.");
++        return false;
++    };
++
++    let Some(edit_json) = &edit.edit_json else {
++        error!(
++            "The replacement event of a remotely received edit does not have the JSON field set."
++        );
++        return false;
++    };
++
++    match check_validity_of_replacement_events(
++        original_json,
++        item.encryption_info(),
++        edit_json,
++        edit.encryption_info.as_deref(),
++    ) {
++        Ok(_) => true,
++        Err(e) => {
++            warn!("Event wasn't replaced due to the replacement event being invalid: {e}");
++            false
++        }
++    }
++}
++
+ /// Apply the selected edit to the given EventTimelineItem.
+ ///
+ /// Returns true if the edit was applied, false otherwise (because the edit and
+@@ -1109,41 +1147,6 @@
+     edit: PendingEdit,
+     is_local_echo: bool,
+ ) -> bool {
+-    // We can receive edits from a local echo, i.e. the edit wasn't yet received
+-    // from the homeserver.
+-    //
+-    // Before we send an edit we check that the event is allowed to be edited
+-    // and that the replacement content is allowed.
+-    //
+-    // We don't have yet a full JSON of the event, so we can't do the validation
+-    // here.
+-    if !is_local_echo {
+-        let Some(original_json) = item.original_json() else {
+-            error!("The original event does not have the JSON field set.");
+-            return false;
+-        };
+-
+-        let Some(edit_json) = &edit.edit_json else {
+-            error!(
+-                "The replacement event of a remotely received edit does not have the JSON field set."
+-            );
+-            return false;
+-        };
+-
+-        match check_validity_of_replacement_events(
+-            original_json,
+-            item.encryption_info(),
+-            edit_json,
+-            edit.encryption_info.as_deref(),
+-        ) {
+-            Ok(content) => content,
+-            Err(e) => {
+-                warn!("Event wasn't replaced due to the replacement event being invalid: {e}");
+-                return false;
+-            }
+-        }
+-    }
+-
+     let TimelineItemContent::MsgLike(content) = item.content() else {
+         info!("Edit of message event applies to {:?}, discarding", item.content().debug_string());
+         return false;

@@ -402,7 +402,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - matrix-sdk-search 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (word-start and accent-insensitive plain-text search, newest first); provenance, modified file and license in vendor/matrix-sdk-search-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-search-0.20.1.patch.
 - matrix-sdk-sqlite 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
 - matrix-sdk-store-encryption 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-ui 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-ui 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.
 - matrix_indexed_db_futures 0.7.0 — MIT — https://github.com/matrix-org/rust-indexed-db
 - matrix_indexed_db_futures_macros_internal 1.0.0 — MIT — https://github.com/matrix-org/rust-indexed-db
 - md5 0.8.1 — Apache-2.0 OR MIT — https://github.com/stainless-steel/md5
