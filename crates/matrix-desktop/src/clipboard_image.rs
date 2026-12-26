@@ -110,7 +110,8 @@ mod tests {
             ("garbage", vec![0x5a; 4096], "image/png", MediaError::InvalidImage),
             ("truncated", png[..png.len() / 2].to_vec(), "image/png", MediaError::InvalidImage),
             ("wrong mime", png.clone(), "image/jpeg", MediaError::InvalidImage),
-            ("not a picture type", png, "image/svg+xml", MediaError::UnsupportedType),
+            ("not a picture type", png.clone(), "application/pdf", MediaError::UnsupportedType),
+            ("not an SVG", png, "image/svg+xml", MediaError::InvalidImage),
             ("too many pixels", file(Png, 8001, 5000), "image/png", MediaError::TooLarge),
             ("too many bytes", vec![0; MAX_MEDIA_BYTES + 1], "image/png", MediaError::TooLarge),
         ] {
