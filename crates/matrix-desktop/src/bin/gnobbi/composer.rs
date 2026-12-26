@@ -5,6 +5,9 @@ use matrix_desktop::i18n;
 use crate::composer_state::{Handover, Slot, Tray, slot_for};
 use crate::emoji_picker::{Head, SIDE_PAD};
 
+/// Opacity of the phone bar's fill: the timeline scrolls under it.
+pub const PHONE_GLASS: f32 = 0.8;
+
 pub fn panel(frame: egui::Frame, phone: bool) -> egui::Panel {
     let margin = if phone { egui::Margin { left: 0, right: 0, top: 4, bottom: 0 } } else { egui::Margin::symmetric(0, 4) };
     egui::Panel::bottom("composer").min_size(40.).show_separator_line(false).frame(frame.inner_margin(margin))
@@ -475,6 +478,11 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     let w = ui.available_width().min(ui.ctx().content_rect().right() - ui.max_rect().left());
     let left = ui.max_rect().left();
     ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, h)), egui::Sense::hover());
+    // The phone bar is see-through over the timeline; under the panel the messages would show behind the emoji.
+    // The colour is the bar's over the chat background, so there is no step where the bar ends.
+    let fill = crate::chat_background(t).blend(crate::list_fill(t).linear_multiply(PHONE_GLASS));
+    let under = egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, h.max(draw)));
+    egui::Painter::new(ui.ctx().clone(), ui.layer_id(), ui.ctx().viewport_rect()).rect_filled(under, 0., fill);
     let Some(id) = id.filter(|_| draw > 0.) else { return };
     // The tab row starts 6 pt under the bar's pill (the strip keeps its bottom edge, so it only loses 6 pt of body).
     let rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom + 6.), egui::vec2(w, (draw - 6.).max(0.))).intersect(ui.ctx().viewport_rect());
@@ -536,7 +544,11 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
             paint.rect_filled(ctx.viewport_rect(), 0., bar.fill);
             paint.rect_filled(ctx.content_rect(), 0., back);
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(ctx.content_rect()));
-            panel(bar, crate::mobile::phone(ui.ctx())).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
+            // A phone's bar is see-through, as in the room: lines of a stand-in timeline behind it show where it is and where it must not be.
+            let phone = crate::mobile::phone(ui.ctx());
+            if phone { let paint = paint.with_clip_rect(ctx.content_rect()); for i in 0..60 { paint.text(ctx.content_rect().left_top() + egui::vec2(16., 8. + 28. * i as f32), egui::Align2::LEFT_TOP, format!("Riga di prova {i}"), egui::FontId::proportional(16.), crate::rgb(t.text)); } }
+            let bar = if phone { bar.fill(bar.fill.linear_multiply(PHONE_GLASS)) } else { bar };
+            panel(bar, phone).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
                 let (mut cancel, mut acts, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
                 show(ui, "", draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
             }));
@@ -1399,6 +1411,38 @@ mod tests {
                 let tabs = bar.labels.borrow().iter().filter(|l| l.0 == "Sticker").map(|l| l.1.y).fold(f32::MAX, f32::min);
                 let top = tabs - bar.ctx.global_style().spacing.interact_size.y / 2.; // the tab button is one interact-size tall
                 assert!(tabs < f32::MAX && top - field.bottom() >= 4., "zoom {zoom} sticker tab {sticker}: field {field:?}, tab row top {top}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    /// The phone bar lets the timeline show through; the panel under it does not, on both tabs and at every zoom.
+    #[test]
+    fn phone_panel_hides_the_timeline_under_it() {
+        use eframe::egui;
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        for zoom in [1., 1.5] {
+            for sticker in [true, false] {
+                let bar = Bar::new(436.);
+                bar.ctx.set_zoom_factor(zoom);
+                bar.ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(crate::stickers::TAB_ID), sticker));
+                bar.click("composer-emoji-button");
+                for _ in 0..6 { bar.frame(vec![]); }
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
+                let out = bar.ctx.run_ui(input, |ui| {
+                    super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
+                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    });
+                });
+                let screen = bar.ctx.content_rect();
+                let field = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Rect(r) if r.corner_radius.nw >= 20 => Some(r.rect), _ => None }).expect("the pill");
+                let tabs = bar.labels.borrow().iter().filter(|l| l.0 == "Sticker").map(|l| l.1.y).fold(f32::MAX, f32::min);
+                let top = tabs - bar.ctx.global_style().spacing.interact_size.y / 2.;
+                let solid: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Rect(r) if r.fill.a() == 255 && r.rect.width() >= screen.width() - 1. => Some(r.rect), _ => None }).collect();
+                assert!(solid.iter().any(|r| r.top() >= field.bottom() && r.top() <= top && r.bottom() >= screen.bottom() - 1.), "zoom {zoom} sticker tab {sticker}: no opaque fill from the bar ({field:?}) over the tabs ({top}) to the screen's end ({screen:?}); found {solid:?}");
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);

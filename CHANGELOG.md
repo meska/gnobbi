@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Telefono: con il pannello di emoji, sticker e GIF aperto i messaggi non si leggono più sotto il pannello quando si scorre la chat.
 - Sticker e GIF: con l'orologio selezionato si vedono tutti, con gli ultimi usati davanti.
 - iPhone: i video aperti nel visualizzatore partono muti e non fermano la musica; l'icona dell'altoparlante attiva l'audio, anche a tutto schermo.
 - Visualizzatore: se una foto non si apre, errore e «Riprova» stanno sulla stessa riga, centrati e con margine.

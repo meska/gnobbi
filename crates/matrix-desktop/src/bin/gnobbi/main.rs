@@ -2452,7 +2452,7 @@ impl App {
         ui.data_mut(|d| { d.insert_temp(dock_id, dock); d.insert_temp(tab_id, tab); });
         let phone = mobile::phone(ui.ctx());
         let mut frame = bar(t);
-        if phone { frame.fill = frame.fill.linear_multiply(0.8); }
+        if phone { frame.fill = frame.fill.linear_multiply(composer::PHONE_GLASS); }
         let panel = composer::panel(frame, phone).show(ui, |ui| {
             dir::scope(ui, |ui| {
             if let Some(s) = &mut self.session
