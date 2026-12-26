@@ -4274,11 +4274,15 @@ impl Session {
     }
 
     /// Draws «Media, files and links» in the panel of the window that owns it and applies what was done there. Returns a clicked link.
-    pub fn shared_view(&mut self, ui: &mut egui::Ui, width: f32, cols: usize, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
+    pub fn shared_view(&mut self, ui: &mut egui::Ui, width: f32, page: bool, cols: usize, t: &matrix_desktop::DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
         let mut st = self.shared.take()?;
         let (transfer, saved, scope, tab, in_window) = (self.transfer(), self.saved_ids(), st.scope.clone(), st.tab, st.in_window);
         let mut out = crate::shared::Out::default();
-        crate::dir::panel_end("shared").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| out = crate::shared::show(ui, &mut st, &self.pictures, transfer, &saved, cols, t)));
+        crate::dir::panel_end("shared").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+            // `page`: alone on a phone, with no chat header above it.
+            if page { ui.add_space(4.); }
+            out = crate::shared::show(ui, &mut st, &self.pictures, transfer, &saved, cols, t);
+        }));
         self.shared = Some(st);
         if out.back { self.close_shared(scope); return None; }
         if let Some(next) = out.tab.filter(|n| *n != tab) { self.open_shared_in(scope, next, in_window); }

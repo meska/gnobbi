@@ -203,7 +203,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             // Info and search of this window's room, inside the window (the main window's panels and flags stay as they are).
             if w.info_open && s.window_view() == Some(scope) {
                 // Three columns: the panel is as narrow as a phone.
-                link = link.take().or(s.shared_view(ui, 300., crate::shared::columns(true), t));
+                link = link.take().or(s.shared_view(ui, 300., false, crate::shared::columns(true), t));
             } else if w.info_open {
                 let (mut media, mut edit, mut report, mut upgrade_clicked, mut ask_version) = (false, false, false, false, false);
                 crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -239,7 +239,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
                 crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
-                    crate::info::search(ui, &mut w.search_term, &state, &mut false, t);
+                    crate::info::search(ui, &mut w.search_term, &state, &mut false, None, t);
                     // This window has no jump to a result yet: no pointing hand over the rows.
                     if ui.rect_contains_pointer(ui.max_rect()) && ui.ctx().output(|o| o.cursor_icon) == egui::CursorIcon::PointingHand {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);

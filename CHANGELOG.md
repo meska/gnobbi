@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- Telefono: messaggi fissati, avvisi e testata della chat si vedono solo nella chat; info, «Media, file e link», membri, ricerca e thread sono pagine a sé, ognuna con il suo «indietro».
+
 ## 0.3.1 - 2026-12-26
 
 - Sicurezza: corrette le falle nella verifica dell'identità e nel cross-signing che un server malevolo poteva sfruttare (aggiornamento di matrix-rust-sdk a 0.20.1).

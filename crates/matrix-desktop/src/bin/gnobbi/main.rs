@@ -86,6 +86,8 @@ mod signin_tests;
 #[cfg(test)]
 mod nav_opacity_tests;
 #[cfg(test)]
+mod stacked_page_tests;
+#[cfg(test)]
 mod menu_place_tests;
 mod reactions;
 mod rows;
@@ -1954,8 +1956,11 @@ impl App {
             mobile::nav_layer(ui, chat_dx)
         });
         let ui: &mut egui::Ui = match &mut over { Some(layer) => layer, None => ui };
-        self.header(ui, t, state, single);
-        if let Some(s) = &mut self.session { pinned::show_bar(ui, s, t); }
+        // The chat's header and the bars under it belong to the chat: a page on top of it (one column) is alone, with its own «back».
+        if !covered {
+            self.header(ui, t, state, single);
+            if let Some(s) = &mut self.session { pinned::show_bar(ui, s, t); }
+        }
         self.info_panel(ui, t, single, side);
         self.member_panel(ui, t, single);
         self.search_panel(ui, t, single, side);
@@ -2184,7 +2189,7 @@ impl App {
             && (!single || side == Some(Side::Info))
             && let Some(room) = s.sidebar.selected()
         {
-            let mut page_back = false;
+            let (mut page_back, mut back) = (false, false);
             let mut out = info::Out::default();
             let mut alias_input = std::mem::take(&mut self.alias_input);
             let mut alias_action = None;
@@ -2197,14 +2202,24 @@ impl App {
             let mut view = info::AliasView { data: s.aliases.as_ref(), error: s.alias_error, input: &mut alias_input, action: None };
             dir::panel_end("info").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
                 let admin = s.admin.as_ref().filter(|a| a.scope == room.scope);
+                // With no chat header above, a page keeps its own air from the top edge.
+                if single { ui.add_space(4.); }
                 if s.members_page && let Some(list) = s.members.as_mut() {
                     let p = members::page(ui, list, &mut s.member_query, None, admin, &s.user, &s.avatars, t);
                     (out.member, page_back) = (p.act, p.back);
                 } else {
+                    if single {
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.);
+                            back = icons::button(ui, icons::Icon::CaretLeft, false, i18n::t("Back")).clicked();
+                        });
+                    }
                     out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, t);
                 }
             }));
             alias_action = view.action.take();
+            // Same «back» as the chat header's: `side_on_top_now` closes the page on top.
+            self.list_open |= back;
             self.alias_input = alias_input;
             if let Some(s) = &mut self.session {
                 if out.retry_members { s.retry_members(); }
@@ -2250,7 +2265,7 @@ impl App {
     fn shared_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool) {
         let Some(s) = &mut self.session else { return };
         let width = if single { ui.available_width() } else { 420. };
-        let link = s.shared_view(ui, width, shared::columns(single), t);
+        let link = s.shared_view(ui, width, single, shared::columns(single), t);
         if link.is_some() { self.pending_web = link; }
     }
 
@@ -2314,8 +2329,9 @@ impl App {
         {
             let state = s.search.clone();
             let mut selected = None;
-            let mut more = false;
-            dir::panel_end("search").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, t)));
+            let (mut more, mut back) = (false, false);
+            dir::panel_end("search").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), t)));
+            self.list_open |= back;
             if more { s.more_messages(); }
             if let Some(hit) = selected {
                 s.notice = None;

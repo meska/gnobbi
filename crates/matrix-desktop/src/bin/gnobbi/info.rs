@@ -452,13 +452,19 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
     resp
 }
 
-/// Message search of the open room.
-pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, t: &DesignTokens) -> Option<matrix_engine::operations::MessageHit> {
+/// Message search of the open room. `back`: a page of its own (one column), with «‹» in the field's row.
+pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, back: Option<&mut bool>, t: &DesignTokens) -> Option<matrix_engine::operations::MessageHit> {
     let mut selected = None;
     use matrix_engine::operations::MessageSearchState as S;
     ui.add_space(12.);
     ui.horizontal(|ui| {
-        ui.add_space(12.);
+        match back {
+            Some(back) => {
+                ui.add_space(4.);
+                *back = crate::icons::button(ui, crate::icons::Icon::CaretLeft, false, i18n::t("Back")).clicked();
+            }
+            None => ui.add_space(12.),
+        }
         let w = ui.available_width() - 12.;
         crate::metrics::search(ui, [w, crate::metrics::button()], term, i18n::t("Search in room"));
     });
@@ -1263,7 +1269,7 @@ mod tests {
             };
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 500.))), time: Some(step as f64 * 0.05), events, ..Default::default() };
             let mut frame = ctx.run_ui(raw, |ui| {
-                if let Some(h) = search(ui, &mut term, &state, &mut false, &matrix_desktop::LIGHT) { chosen = Some(h.event_id); }
+                if let Some(h) = search(ui, &mut term, &state, &mut false, None, &matrix_desktop::LIGHT) { chosen = Some(h.event_id); }
             });
             frame.textures_delta.clear();
             if step == 2 {
