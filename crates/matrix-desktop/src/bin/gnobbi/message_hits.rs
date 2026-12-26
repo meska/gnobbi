@@ -91,6 +91,7 @@ pub(crate) enum Out {
     /// The hit and its place in the section's hits.
     Open(usize, Box<MessageHit>),
     More,
+    Retry,
 }
 
 /// Where a hit comes from: its chat and the pictures of that chat's account; `account` = the mark of the account (more than one open).
@@ -216,11 +217,17 @@ pub(crate) fn show<'a>(ui: &mut egui::Ui, section: &Section<'_>, origin: impl Fn
     match section {
         Section::Hidden => {}
         Section::Searching => ghosts(ui, 3, waited.unwrap_or_default(), t),
-        Section::Failed | Section::Empty => {
-            let (text, color) = if matches!(section, Section::Failed) { (i18n::t("Search failed"), rgb(t.error)) } else { (i18n::t("No results"), rgb(t.secondary)) };
+        Section::Failed => {
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                if crate::loading::error_line(ui, i18n::t("Search failed"), true, rgb(t.error), egui::Align::Min) {
+                    out = Some(Out::Retry);
+                }
+            });
+        }
+        Section::Empty => {
             ui.horizontal(|ui| {
                 ui.add_space(16.);
-                ui.colored_label(color, text);
+                ui.colored_label(rgb(t.secondary), i18n::t("No results"));
             });
         }
         Section::Hits(hits, more) => {
@@ -323,6 +330,17 @@ pub(crate) fn demo(ctx: &egui::Context, t: &DesignTokens) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_search_offers_retry() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let (mut asked, avatars) = (false, crate::avatar::Avatars::default());
+        crate::media_cards::probe::press(Vec2::new(436., 400.), Some(i18n::t("Retry")), |ui| {
+            let out = show(ui, &Section::Failed, |_, _| Origin { room: None, avatars: &avatars, account: None }, None, &t);
+            asked |= matches!(out, Some(Out::Retry));
+        });
+        assert!(asked);
+    }
 
     fn hit(sender: &str, excerpt: &str, matches: Vec<std::ops::Range<usize>>) -> MessageHit {
         MessageHit { room_id: "!r:s".into(), event_id: "$e".into(), sender: "@a:s".into(), sender_name: sender.into(), ts: 1, excerpt: excerpt.into(), matches, thread_root: None }

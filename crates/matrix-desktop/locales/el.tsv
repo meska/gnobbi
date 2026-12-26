@@ -780,3 +780,69 @@ menu	Bring All to Front	Όλα μπροστά
 	Videos	Βίντεο
 tab	Direct	Άμεσο
 tab	Join	Είσοδος
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Σκύλος
+emoji	Cat	Γάτα
+emoji	Lion	Λιοντάρι
+emoji	Horse	Άλογο
+emoji	Unicorn	Μονόκερος
+emoji	Pig	Γουρούνι
+emoji	Elephant	Ελέφαντας
+emoji	Rabbit	Κουνέλι
+emoji	Panda	Πάντα
+emoji	Rooster	Κόκορας
+emoji	Penguin	Πιγκουίνος
+emoji	Turtle	Χελώνα
+emoji	Fish	Ψάρι
+emoji	Octopus	Χταπόδι
+emoji	Butterfly	Πεταλούδα
+emoji	Flower	Λουλούδι
+emoji	Tree	Δέντρο
+emoji	Cactus	Κάκτος
+emoji	Mushroom	Μανιτάρι
+emoji	Globe	Υδρόγειος
+emoji	Moon	Σελήνη
+emoji	Cloud	Σύννεφο
+emoji	Fire	Φωτιά
+emoji	Banana	Μπανάνα
+emoji	Apple	Μήλο
+emoji	Strawberry	Φράουλα
+emoji	Corn	Καλαμπόκι
+emoji	Pizza	Πίτσα
+emoji	Cake	Τούρτα
+emoji	Heart	Καρδιά
+emoji	Smiley	Χαμογελαστή φατσούλα
+emoji	Robot	Ρομπότ
+emoji	Hat	Καπέλο
+emoji	Glasses	Γυαλιά
+emoji	Spanner	Γερμανικό κλειδί
+emoji	Santa	Αϊ-Βασίλης
+emoji	Thumbs Up	Σηκωμένος αντίχειρας
+emoji	Umbrella	Ομπρέλα
+emoji	Hourglass	Κλεψύδρα
+emoji	Clock	Ρολόι
+emoji	Gift	Δώρο
+emoji	Light Bulb	Λαμπτήρας
+emoji	Book	Βιβλίο
+emoji	Pencil	Μολύβι
+emoji	Paperclip	Συνδετήρας
+emoji	Scissors	Ψαλίδι
+emoji	Lock	Λουκέτο
+emoji	Key	Κλειδί
+emoji	Hammer	Σφυρί
+emoji	Telephone	Τηλέφωνο
+emoji	Flag	Σημαία
+emoji	Train	Τρένο
+emoji	Bicycle	Ποδήλατο
+emoji	Aeroplane	Αεροπλάνο
+emoji	Rocket	Πύραυλος
+emoji	Trophy	Τρόπαιο
+emoji	Ball	Μπάλα
+emoji	Guitar	Κιθάρα
+emoji	Trumpet	Τρομπέτα
+emoji	Bell	Καμπάνα
+emoji	Anchor	Άγκυρα
+emoji	Headphones	Ακουστικά
+emoji	Folder	Φάκελος
+emoji	Pin	Πινέζα

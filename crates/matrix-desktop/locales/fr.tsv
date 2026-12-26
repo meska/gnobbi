@@ -740,3 +740,69 @@ room_access	Invite only	Sur invitation uniquement
 	Videos	Vidéos
 tab	Direct	Direct
 tab	Join	Rejoindre
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Chien
+emoji	Cat	Chat
+emoji	Lion	Lion
+emoji	Horse	Cheval
+emoji	Unicorn	Licorne
+emoji	Pig	Cochon
+emoji	Elephant	Éléphant
+emoji	Rabbit	Lapin
+emoji	Panda	Panda
+emoji	Rooster	Coq
+emoji	Penguin	Manchot
+emoji	Turtle	Tortue
+emoji	Fish	Poisson
+emoji	Octopus	Poulpe
+emoji	Butterfly	Papillon
+emoji	Flower	Fleur
+emoji	Tree	Arbre
+emoji	Cactus	Cactus
+emoji	Mushroom	Champignon
+emoji	Globe	Globe
+emoji	Moon	Lune
+emoji	Cloud	Nuage
+emoji	Fire	Feu
+emoji	Banana	Banane
+emoji	Apple	Pomme
+emoji	Strawberry	Fraise
+emoji	Corn	Maïs
+emoji	Pizza	Pizza
+emoji	Cake	Gâteau
+emoji	Heart	Cœur
+emoji	Smiley	Sourire
+emoji	Robot	Robot
+emoji	Hat	Chapeau
+emoji	Glasses	Lunettes
+emoji	Spanner	Clé à molette
+emoji	Santa	Père Noël
+emoji	Thumbs Up	Pouce en l’air
+emoji	Umbrella	Parapluie
+emoji	Hourglass	Sablier
+emoji	Clock	Réveil
+emoji	Gift	Cadeau
+emoji	Light Bulb	Ampoule
+emoji	Book	Livre
+emoji	Pencil	Crayon
+emoji	Paperclip	Trombone
+emoji	Scissors	Ciseaux
+emoji	Lock	Cadenas
+emoji	Key	Clé
+emoji	Hammer	Marteau
+emoji	Telephone	Téléphone
+emoji	Flag	Drapeau
+emoji	Train	Train
+emoji	Bicycle	Vélo
+emoji	Aeroplane	Avion
+emoji	Rocket	Fusée
+emoji	Trophy	Trophée
+emoji	Ball	Ballon
+emoji	Guitar	Guitare
+emoji	Trumpet	Trompette
+emoji	Bell	Cloche
+emoji	Anchor	Ancre
+emoji	Headphones	Casque audio
+emoji	Folder	Dossier
+emoji	Pin	Punaise

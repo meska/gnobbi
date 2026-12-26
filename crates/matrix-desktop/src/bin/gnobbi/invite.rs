@@ -124,9 +124,9 @@ pub fn draw(ui: &mut egui::Ui, inv: &Invite, t: &DesignTokens) -> Drawn {
 /// A button of the screen's own colours in `rect`; under the pointer its fill takes a little of the ink.
 fn button(ui: &mut egui::Ui, rect: Rect, label: &str, fill: Color32, ink: Color32, line: Color32, on: bool, t: &DesignTokens) -> bool {
     let m = crate::metrics::get();
-    let fill = if on && ui.rect_contains_pointer(rect) { fill.lerp_to_gamma(ink, 0.14) } else { fill };
+    let (fill, ink, line) = if !on { (rgb(t.input), rgb(t.secondary), rgb(t.border)) } else if ui.rect_contains_pointer(rect) { (fill.lerp_to_gamma(ink, 0.14), ink, line) } else { (fill, ink, line) };
     let look = egui::Button::new(RichText::new(label).size(m.body).strong().color(ink)).fill(fill).stroke(Stroke::new(1.5, line)).corner_radius(m.radius + 2.).truncate();
-    let resp = ui.add_enabled_ui(on, |ui| ui.put(rect, look)).inner;
+    let resp = crate::metrics::legible(ui, on, |ui| ui.put(rect, look));
     if resp.has_focus() {
         // The explicit stroke replaces the theme's focus mark: the ring says where the keyboard is.
         ui.painter().rect_stroke(rect.expand(3.), m.radius + 5., Stroke::new(2., rgb(t.text)), egui::StrokeKind::Inside);

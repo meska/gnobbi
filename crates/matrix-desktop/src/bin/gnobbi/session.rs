@@ -3430,6 +3430,16 @@ impl Session {
         self.search_from.as_deref().unwrap_or(&self.query).trim()
     }
 
+    /// The failed search under the room list's field again: the engine ignores the term it already has, so it is cleared first.
+    pub fn retry_all_messages(&mut self) {
+        use matrix_engine::operations::MessageSearchState as S;
+        let term = self.all_term().to_owned();
+        if matches!(&self.all_search, S::Error { term: t } if *t == term) {
+            self.all_search = S::Searching { term: term.clone() };
+            self.op_queue.extend([OperationCommand::SearchAllMessages { term: String::new() }, OperationCommand::SearchAllMessages { term }]);
+        }
+    }
+
     /// The next page of the messages under the room list's field.
     pub fn more_all_messages(&mut self) {
         use matrix_engine::operations::{MessageSearchState as S, MoreHits};

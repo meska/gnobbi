@@ -11,6 +11,8 @@
 - Tedesco e russo: completate le traduzioni mancanti; nomi più corti sotto le icone della barra laterale.
 - Zoom alto: le righe di stato in chat e il bottone «Aggiorna» vanno a capo invece di essere tagliati.
 - Elenco membri: la propria riga è allineata alle altre.
+- Dialoghi: scheda su desktop, pagina intera su telefono, con «Annulla» e azione sulla stessa riga; rispondendo si vede la citazione del messaggio.
+- «Riprova» sta sulla stessa riga dell'errore, i nomi delle emoji di verifica sono tradotti e i bottoni spenti restano leggibili.
 - «Avanti»/Invio in «Cambia password» e nella reimpostazione passa al campo successivo invece di chiudere la tastiera.
 - iPhone: dopo la compilazione automatica di utente e password, quello che scrivi va in fondo al campo.
 - Linux, macOS e Windows: le immagini SVG ricevute si vedono in chat, disegnate in un processo separato; su iOS e Android restano file.

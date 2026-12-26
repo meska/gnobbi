@@ -120,13 +120,14 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
         }
         let Some(members) = members else {
             ui.add_space(12.);
-            ui.vertical_centered(|ui| match members_block(false, members_failed) {
+            match members_block(false, members_failed) {
                 MembersBlock::Failed => {
-                    ui.colored_label(rgb(t.error), i18n::t("Couldn't load members"));
-                    out.retry_members = ui.button(i18n::t("Retry")).clicked();
+                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                        out.retry_members = crate::loading::error_line(ui, i18n::t("Couldn't load members"), true, rgb(t.error), egui::Align::Center);
+                    });
                 }
-                _ => { ui.spinner(); }
-            });
+                _ => { ui.vertical_centered(|ui| ui.spinner()); }
+            }
             return;
         };
         out.member = crate::members::preview(ui, members, admin, me, &mut out.members_page, avatars, t);

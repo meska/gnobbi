@@ -3428,14 +3428,14 @@ fn sign_in_form(ui: &mut egui::Ui, s: &mut Session, trust: Option<&[u8]>, t: &De
         (false, true) => i18n::t("Signing in…"),
         (true, true) => i18n::t("Unlocking…"),
     };
-    let fill = if busy { rgb(t.accent).gamma_multiply(0.6) } else { rgb(t.accent) };
-    let button = egui::Button::new(RichText::new(label).strong().color(rgb(t.on_accent))).fill(fill).corner_radius(radius);
+    let (fill, ink) = if busy { (rgb(t.input), t.secondary) } else { (rgb(t.accent), t.on_accent) };
+    let button = egui::Button::new(RichText::new(label).strong().color(rgb(ink))).fill(fill).corner_radius(radius);
     let ready = !busy;
-    let r = ui.add_enabled_ui(ready, |ui| ui.add_sized([width, height + 4.], button)).inner;
+    let r = metrics::legible(ui, ready, |ui| ui.add_sized([width, height + 4.], button));
     if busy {
         // Loading: a spinner at the left edge of the (inert) button.
         let rect = dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.left() + height / 2. + 4., r.rect.center().y), egui::Vec2::splat(m.icon)));
-        egui::Spinner::new().color(rgb(t.on_accent)).paint_at(ui, rect);
+        egui::Spinner::new().color(rgb(t.secondary)).paint_at(ui, rect);
     } else if ready && (r.clicked() || enter) {
         #[cfg(target_os = "android")]
         autofill::submit(&s.user, &s.password);

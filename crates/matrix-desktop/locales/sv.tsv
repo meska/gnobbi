@@ -780,3 +780,69 @@ menu	Bring All to Front	Lägg alla överst
 	Videos	Videor
 tab	Direct	Direkt
 tab	Join	Gå med
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	Hund
+emoji	Cat	Katt
+emoji	Lion	Lejon
+emoji	Horse	Häst
+emoji	Unicorn	Enhörning
+emoji	Pig	Gris
+emoji	Elephant	Elefant
+emoji	Rabbit	Kanin
+emoji	Panda	Panda
+emoji	Rooster	Tupp
+emoji	Penguin	Pingvin
+emoji	Turtle	Sköldpadda
+emoji	Fish	Fisk
+emoji	Octopus	Bläckfisk
+emoji	Butterfly	Fjäril
+emoji	Flower	Blomma
+emoji	Tree	Träd
+emoji	Cactus	Kaktus
+emoji	Mushroom	Svamp
+emoji	Globe	Jordklot
+emoji	Moon	Måne
+emoji	Cloud	Moln
+emoji	Fire	Eld
+emoji	Banana	Banan
+emoji	Apple	Äpple
+emoji	Strawberry	Jordgubbe
+emoji	Corn	Majs
+emoji	Pizza	Pizza
+emoji	Cake	Tårta
+emoji	Heart	Hjärta
+emoji	Smiley	Smiley
+emoji	Robot	Robot
+emoji	Hat	Hatt
+emoji	Glasses	Glasögon
+emoji	Spanner	Skruvnyckel
+emoji	Santa	Tomte
+emoji	Thumbs Up	Tummen upp
+emoji	Umbrella	Paraply
+emoji	Hourglass	Timglas
+emoji	Clock	Klocka
+emoji	Gift	Present
+emoji	Light Bulb	Lampa
+emoji	Book	Bok
+emoji	Pencil	Penna
+emoji	Paperclip	Gem
+emoji	Scissors	Sax
+emoji	Lock	Lås
+emoji	Key	Nyckel
+emoji	Hammer	Hammare
+emoji	Telephone	Telefon
+emoji	Flag	Flagga
+emoji	Train	Tåg
+emoji	Bicycle	Cykel
+emoji	Aeroplane	Flygplan
+emoji	Rocket	Raket
+emoji	Trophy	Trofé
+emoji	Ball	Boll
+emoji	Guitar	Gitarr
+emoji	Trumpet	Trumpet
+emoji	Bell	Bjällra
+emoji	Anchor	Ankare
+emoji	Headphones	Hörlurar
+emoji	Folder	Mapp
+emoji	Pin	Häftstift

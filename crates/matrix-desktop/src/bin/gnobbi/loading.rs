@@ -279,6 +279,30 @@ impl Line {
     }
 }
 
+/// A failure and (with `retry`) «Retry» on one line, from the `align` edge or centred; the button goes under the text only when
+/// both do not fit, on the same edge. True when pressed.
+pub fn error_line(ui: &mut egui::Ui, text: &str, retry: bool, ink: Color32, align: egui::Align) -> bool {
+    let (label, side) = (i18n::t("Retry"), crate::metrics::button());
+    let width = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.into(), style.resolve(ui.style()), Color32::WHITE).size().x;
+    let button = if retry { (width(label, egui::TextStyle::Button) + 2. * ui.spacing().button_padding.x).max(side) + ui.spacing().item_spacing.x } else { 0. };
+    let free = ui.available_width() - width(text, egui::TextStyle::Body) - button;
+    let add = |ui: &mut egui::Ui| retry && ui.add(egui::Button::new(label).min_size(Vec2::splat(side))).clicked();
+    if free >= 0. {
+        crate::dir::wrapped(ui, crate::dir::rtl(), |ui| {
+            if retry { ui.set_row_height(side); }
+            if align == egui::Align::Center { ui.add_space((free / 2.).floor()); }
+            ui.colored_label(ink, text);
+            add(ui)
+        }).inner
+    } else {
+        let layout = if align == egui::Align::Center { egui::Layout::top_down(align) } else { crate::dir::col() };
+        ui.with_layout(layout, |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).color(ink)).wrap());
+            add(ui)
+        }).inner
+    }
+}
+
 /// One status line centred in `rect`: the ring and its text, a failure and its retry button (true when pressed), or the quiet «empty» label.
 /// `capsule` puts it on a pill, for a line that floats over the ghosts.
 pub fn status_line(ui: &mut egui::Ui, rect: Rect, line: Line, capsule: bool, alpha: f32, time: Option<f64>, t: &DesignTokens) -> bool {
@@ -286,18 +310,37 @@ pub fn status_line(ui: &mut egui::Ui, rect: Rect, line: Line, capsule: bool, alp
         return false;
     }
     let text = line.text();
-    let lead = match line { Line::Busy { .. } => RING, Line::Failed => crate::metrics::button(), Line::Empty => crate::metrics::get().icon };
     let (pad, gap) = (12., 8.);
     let color = rgb(if line == Line::Failed { t.error } else { t.secondary }).gamma_multiply(alpha);
-    let galley = crate::list::one_line(ui, text, 13., color, (rect.width() - 2. * pad - lead - gap - 16.).max(20.));
-    let size = Vec2::new(pad + lead + gap + galley.size().x + pad, rect.height().min(LINE_H.max(lead)));
+    // «Retry» after the text of a failure when both fit; else under it on the pill, and in the fixed band above the rows only its icon.
+    let retry = i18n::t("Retry");
+    let button = (ui.painter().layout_no_wrap(retry.into(), egui::TextStyle::Button.resolve(ui.style()), color).size().x + 2. * ui.spacing().button_padding.x).max(crate::metrics::button());
+    let whole = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(13.), color).size().x;
+    let word = line == Line::Failed && 2. * pad + whole + gap + button <= rect.width() - 16.;
+    if line == Line::Failed && !word && capsule {
+        let galley = ui.painter().layout(text.into(), egui::FontId::proportional(13.), color, (rect.width() - 16. - 2. * pad).max(20.));
+        let high = crate::metrics::button();
+        let size = Vec2::new(galley.size().x.max(button) + 2. * pad, pad + galley.size().y + gap + high + pad);
+        let pill = Rect::from_center_size(rect.center(), size);
+        ui.painter().rect(pill, pad, rgb(t.surface).gamma_multiply(alpha), stroke(ui, 1., rgb(t.border).gamma_multiply(alpha)), egui::StrokeKind::Inside);
+        ui.painter().galley(egui::pos2(pill.center().x - galley.size().x / 2., pill.top() + pad), galley, color);
+        ui.interact(Rect::from_min_size(pill.min, Vec2::new(size.x, size.y - high - pad)), ui.scope_id().with(("loading-line", capsule)), egui::Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        return retry_word(ui, Rect::from_center_size(egui::pos2(pill.center().x, pill.bottom() - pad - high / 2.), Vec2::new(button, high)), alpha, t);
+    }
+    let lead = match line { Line::Busy { .. } => RING, Line::Failed => crate::metrics::button(), Line::Empty => crate::metrics::get().icon };
+    // The mark before the text and its gap; a failure with the word has the button after the text instead.
+    let (before, after) = if word { (0., gap + button) } else { (lead + gap, 0.) };
+    let galley = crate::list::one_line(ui, text, 13., color, (rect.width() - 2. * pad - before - after - 16.).max(20.));
+    let size = Vec2::new(pad + before + galley.size().x + after + pad, rect.height().min(LINE_H.max(lead)));
     let pill = Rect::from_center_size(rect.center(), size);
     if capsule {
         ui.painter().rect(pill, size.y / 2., rgb(t.surface).gamma_multiply(alpha), stroke(ui, 1., rgb(t.border).gamma_multiply(alpha)), egui::StrokeKind::Inside);
     }
     // Worked out for LTR: the mark first, then the text.
     let slot = crate::dir::flip(pill, Rect::from_min_size(egui::pos2(pill.left() + pad, pill.center().y - lead / 2.), Vec2::splat(lead)));
-    ui.painter().galley(crate::dir::place(pill, egui::pos2(pill.left() + pad + lead + gap, pill.center().y - galley.size().y / 2.), galley.size().x), galley, color);
+    let text_x = pill.left() + pad + before;
+    let after_text = text_x + galley.size().x + gap;
+    ui.painter().galley(crate::dir::place(pill, egui::pos2(text_x, pill.center().y - galley.size().y / 2.), galley.size().x), galley, color);
     let id = ui.scope_id().with(("loading-line", capsule));
     match line {
         Line::Busy { .. } => {
@@ -307,6 +350,10 @@ pub fn status_line(ui: &mut egui::Ui, rect: Rect, line: Line, capsule: bool, alp
         }
         Line::Failed => {
             ui.interact(pill, id, egui::Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+            if word {
+                let high = crate::metrics::button();
+                return retry_word(ui, crate::dir::flip(pill, Rect::from_min_size(egui::pos2(after_text, pill.center().y - high / 2.), Vec2::new(button, high))), alpha, t);
+            }
             crate::icons::button_at(ui, slot, id.with("retry"), crate::icons::Icon::ArrowClockwise, false, crate::metrics::get().icon, i18n::t("Retry"), Some(rgb(t.accent)), true, alpha).clicked()
         }
         Line::Empty => {
@@ -315,6 +362,10 @@ pub fn status_line(ui: &mut egui::Ui, rect: Rect, line: Line, capsule: bool, alp
             false
         }
     }
+}
+
+fn retry_word(ui: &mut egui::Ui, rect: Rect, alpha: f32, t: &DesignTokens) -> bool {
+    ui.put(rect, egui::Button::new(egui::RichText::new(i18n::t("Retry")).color(rgb(t.accent).gamma_multiply(alpha)))).clicked()
 }
 
 /// The message pane when it has no rows to show: ghosts and the line near the top while loading, else the empty label or the failure in the middle.
@@ -393,6 +444,40 @@ pub fn demo(ctx: &egui::Context, view: &str, pane_fill: Color32, list_fill: Colo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed_line(width: f32, capsule: bool) -> Vec<(bool, String, Rect)> {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        crate::media_cards::probe::bounds(Vec2::new(width, 400.), |ui| {
+            status_line(ui, Rect::from_min_size(egui::pos2(0., 100.), Vec2::new(width, LINE_H)), Line::Failed, capsule, 1., None, &t);
+        })
+    }
+
+    #[test]
+    fn a_failed_load_says_retry_beside_the_text_under_it_or_as_an_icon_in_a_narrow_band() {
+        let find = |out: &[(bool, String, Rect)], name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+        let (text, retry) = (Line::Failed.text(), i18n::t("Retry"));
+        let side = crate::metrics::button();
+        let wide = failed_line(900., false);
+        let (a, b) = (find(&wide, text), find(&wide, retry));
+        assert!(b.width() > side && (a.center().y - b.center().y).abs() < 2., "word on the same row: {a:?} {b:?}");
+        let narrow = failed_line(200., true);
+        let (a, b) = (find(&narrow, text), find(&narrow, retry));
+        assert!(b.top() >= a.bottom() && b.left() >= 8. && b.right() <= 192., "under the text: {a:?} {b:?}");
+        let band = failed_line(200., false);
+        assert!(find(&band, retry).width() <= side + 0.5, "the fixed band keeps one row");
+    }
+
+    #[test]
+    fn an_error_line_that_does_not_fit_puts_retry_under_the_text_and_centred() {
+        let t = matrix_desktop::Theme::Dark.tokens();
+        let text = "Nachrichten konnten nicht geladen werden";
+        let out = crate::media_cards::probe::bounds(Vec2::new(200., 400.), |ui| {
+            error_line(ui, text, true, rgb(t.error), egui::Align::Center);
+        });
+        let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+        let (a, b) = (find(text), find(i18n::t("Retry")));
+        assert!(b.top() >= a.bottom() - 0.5 && (a.center().x - b.center().x).abs() < 2., "{a:?} {b:?}");
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

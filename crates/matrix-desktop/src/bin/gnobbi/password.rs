@@ -150,19 +150,16 @@ pub fn body(ui: &mut egui::Ui, f: &mut Fields, state: State, focus: bool, t: &De
         ui.add_space(m.gap * 1.5);
     }
     // Nothing to send yet: a quiet button that still reads (egui's own fade made the label vanish).
-    let (fill, ink) = if ready { (rgb(t.accent), t.on_accent) } else if busy { (rgb(t.accent).gamma_multiply(0.6), t.on_accent) } else { (rgb(t.input), t.secondary) };
+    let (fill, ink) = if ready { (rgb(t.accent), t.on_accent) } else { (rgb(t.input), t.secondary) };
     let button = egui::Button::new(RichText::new(i18n::t("Change password")).strong().color(rgb(ink))).fill(fill).corner_radius(radius);
-    let r = ui.scope(|ui| {
-        ui.visuals_mut().disabled_alpha = 1.;
-        ui.add_enabled_ui(ready, |ui| ui.add_sized([width, height + 4.], button)).inner
-    }).inner;
+    let r = crate::metrics::legible(ui, ready, |ui| ui.add_sized([width, height + 4.], button));
     if r.has_focus() {
         // The focused fill is the accent the button already has: a ring apart from it.
         ui.painter().rect_stroke(r.rect.expand(3.), radius + egui::CornerRadius::same(3), egui::Stroke::new(2., rgb(t.accent)), egui::StrokeKind::Outside);
     }
     if busy {
         let rect = crate::dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.left() + height / 2. + 4., r.rect.center().y), Vec2::splat(m.icon)));
-        egui::Spinner::new().color(rgb(t.on_accent)).paint_at(ui, rect);
+        egui::Spinner::new().color(rgb(t.secondary)).paint_at(ui, rect);
     }
     // The eyes come after the button, so Tab walks field, field, field, button.
     for (rect, id, shown) in eyes {

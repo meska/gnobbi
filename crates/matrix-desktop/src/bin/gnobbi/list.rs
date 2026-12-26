@@ -550,6 +550,10 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
                 Some(slot) if slot > 0 => { *unified_hit = Some((slot - 1, *hit)); chosen = true; }
                 _ => if session.open_message_hit(&hit) { chosen = true; },
             },
+            Some(crate::message_hits::Out::Retry) => {
+                session.retry_all_messages();
+                parked.iter_mut().for_each(|p| p.session.retry_all_messages());
+            }
             Some(crate::message_hits::Out::More) => {
                 session.more_all_messages();
                 parked.iter_mut().for_each(|p| p.session.more_all_messages());
@@ -616,6 +620,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             if session.open_message_hit(&hit) { chosen = true; }
         }
         Some(crate::message_hits::Out::More) => session.more_all_messages(),
+        Some(crate::message_hits::Out::Retry) => session.retry_all_messages(),
         None => {}
     }
     if let Some((scope, action)) = action { session.room_action(scope, action); }

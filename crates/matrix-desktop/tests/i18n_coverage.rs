@@ -127,7 +127,8 @@ fn tlh_vec_la_are_complete() {
     let mut bad = Vec::new();
     for l in LANGUAGES.iter().filter(|l| ["tlh", "vec", "la"].contains(&l.code)) {
         let (catalog, _) = parse(l.source, l.plural_forms);
-        for (c, rows) in &italian {
+        // The Matrix spec has no emoji names for these three: the English ones show, as in other clients.
+        for (c, rows) in italian.iter().filter(|(c, _)| *c != "emoji") {
             for s in rows.keys() {
                 if !catalog.get(c).is_some_and(|m| m.contains_key(s)) {
                     bad.push(format!("{}: missing Italian key {c:?} {s:?}", l.code));
@@ -164,6 +165,19 @@ fn transcription_labels_are_translated_in_italian() {
         "Transcribe", "Hide transcription"] {
         assert!(catalog.get("").is_some_and(|rows| rows.contains_key(key)), "missing Italian transcription key: {key}");
     }
+}
+
+/// The device verification compares the names: a catalog that has them has all 64.
+#[test]
+fn emoji_names_are_complete_where_present() {
+    for l in LANGUAGES.iter() {
+        let (catalog, _) = parse(l.source, l.plural_forms);
+        if let Some(rows) = catalog.get("emoji") {
+            assert_eq!(rows.len(), 64, "{}", l.code);
+        }
+    }
+    let italian = parse(LANGUAGES.iter().find(|l| l.code == "it").unwrap().source, 2).0;
+    assert_eq!(italian["emoji"]["Dog"], "Cane");
 }
 
 /// `cargo i18n`

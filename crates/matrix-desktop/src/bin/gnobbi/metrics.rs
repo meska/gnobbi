@@ -187,6 +187,14 @@ impl Row<'_> {
     }
 }
 
+/// `add_enabled_ui` for a button that must still read while off: no egui fade, the caller paints it `t.input` + `t.secondary`.
+pub fn legible<R>(ui: &mut egui::Ui, on: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.visuals_mut().disabled_alpha = 1.;
+        ui.add_enabled_ui(on, add).inner
+    }).inner
+}
+
 pub fn adaptive_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, gap: f32, add: impl FnOnce(&mut Row)) {
     let style = taffy::Style {
         flex_wrap: taffy::FlexWrap::Wrap,

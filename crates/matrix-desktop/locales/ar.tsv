@@ -695,3 +695,69 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Videos	فيديوهات
 tab	Direct	مباشرة
 tab	Join	انضمام
+
+# emoji of the device verification (names from the Matrix spec, data-definitions/sas-emoji.json)
+emoji	Dog	كلب
+emoji	Cat	هِرَّة
+emoji	Lion	أَسَد
+emoji	Horse	حِصَان
+emoji	Unicorn	حصان وحيد القرن
+emoji	Pig	خِنزِير
+emoji	Elephant	فِيل
+emoji	Rabbit	أَرنَب
+emoji	Panda	باندَا
+emoji	Rooster	دِيك
+emoji	Penguin	بطريق
+emoji	Turtle	سُلحفاة
+emoji	Fish	سَمَكة
+emoji	Octopus	أُخطُبُوط
+emoji	Butterfly	فَرَاشَة
+emoji	Flower	زَهرَة
+emoji	Tree	شَجَرَة
+emoji	Cactus	صبار
+emoji	Mushroom	فُطر
+emoji	Globe	كُرَةٌ أرضِيَّة
+emoji	Moon	قَمَر
+emoji	Cloud	سَحابَة
+emoji	Fire	نار
+emoji	Banana	مَوزَة
+emoji	Apple	تُفَّاحَة
+emoji	Strawberry	فَراوِلَة
+emoji	Corn	ذُرَة
+emoji	Pizza	بِيتزا
+emoji	Cake	كَعكَة
+emoji	Heart	قَلب
+emoji	Smiley	اِبتِسَامَة
+emoji	Robot	رُوبُوت
+emoji	Hat	قُبَّعَة
+emoji	Glasses	نَظَّارَة
+emoji	Spanner	مِفتَاحُ رَبط
+emoji	Santa	سانتا
+emoji	Thumbs Up	رَفعُ إِبهَام
+emoji	Umbrella	مِظَلَّة
+emoji	Hourglass	سَاعَةٌ رَملِيَّة
+emoji	Clock	سَاعَة
+emoji	Gift	هَدِيَّة
+emoji	Light Bulb	مِصبَاح
+emoji	Book	كِتَاب
+emoji	Pencil	قَلَمُ رَصاص
+emoji	Paperclip	مِشبَكُ وَرَق
+emoji	Scissors	مِقَصّ
+emoji	Lock	قُفل
+emoji	Key	مِفتَاح
+emoji	Hammer	مِطرَقَة
+emoji	Telephone	تِلِفُون
+emoji	Flag	عَلَم
+emoji	Train	قِطَار
+emoji	Bicycle	دَرّاجَة
+emoji	Aeroplane	طَائِرة
+emoji	Rocket	صَارُوخ
+emoji	Trophy	كَأسُ النَّصر
+emoji	Ball	كُرَة
+emoji	Guitar	غيتار
+emoji	Trumpet	بُوق
+emoji	Bell	جَرَس
+emoji	Anchor	مِرسَاة
+emoji	Headphones	سَمّاعَة رَأس
+emoji	Folder	مُجَلَّد
+emoji	Pin	دَبُّوس
