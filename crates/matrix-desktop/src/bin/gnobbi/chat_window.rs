@@ -154,9 +154,9 @@ fn member_card(ui: &mut egui::Ui, s: &mut crate::session::Session, w: &mut ChatW
     if let Some(r) = &mut rights { r.read_receipt = None; }
     let picture = s.profile_picture(profile.avatar.as_deref());
     let copy_json = crate::info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
-    crate::dir::panel_end("member").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+    crate::layout::side_panel(ui, "member", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
         flip = crate::info::card(ui, &id, &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), t);
-    }));
+    })); });
     match action {
         Some(ProfileAction::Message) => s.start_dm(id.clone()),
         Some(ProfileAction::Mention) => {
@@ -265,10 +265,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 member_card(ui, s, w, t);
             } else if w.info_open && s.window_view() == Some(scope) {
                 // Three columns: the panel is as narrow as a phone.
-                link = link.take().or(s.shared_view(ui, 300., false, crate::shared::columns(true), t));
+                link = link.take().or(crate::layout::side_panel(ui, "shared", Some(300.), 0., |ui, width, _| s.shared_view(ui, width, false, crate::shared::columns(true), t)));
             } else if w.info_open {
                 let (mut out, mut alias_action, mut back, mut ask_version) = (crate::info::Out::default(), None, false, false);
-                crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                crate::layout::side_panel(ui, "info", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("info").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) else { return };
                     let p = &mut w.info;
                     let admin = p.admin.as_ref();
@@ -291,7 +291,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                         s.status_choices.set(&room_id, status);
                         ui.ctx().request_repaint(); // the timeline is filtered at the start of the next frame
                     }
-                }));
+                })); });
                 w.info.members_page = (w.info.members_page && !back) || out.members_page;
                 if out.retry_members { (w.info.members_failed, w.info.members_requested) = (false, None); }
                 link = link.take().or(out.open_link);
@@ -315,13 +315,13 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 if let Some(admin) = &mut w.info.admin { crate::members::dialogs(ui.ctx(), s, admin, t); }
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
-                crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                crate::layout::side_panel(ui, "search", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     crate::info::search(ui, &mut w.search_term, &state, &mut false, None, t);
                     // This window has no jump to a result yet: no pointing hand over the rows.
                     if ui.rect_contains_pointer(ui.max_rect()) && ui.ctx().output(|o| o.cursor_icon) == egui::CursorIcon::PointingHand {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
                     }
-                }));
+                })); });
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(crate::chat_background(t))).show(ui, |ui| crate::dir::scope(ui, |ui| {
                 wallpaper::paint(ui, ui.max_rect(), t, prefs.wallpaper);

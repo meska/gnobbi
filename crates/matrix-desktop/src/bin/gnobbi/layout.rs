@@ -31,6 +31,39 @@ pub fn mode(ctx: &egui::Context) -> LayoutMode {
 
 pub fn compact(ctx: &egui::Context) -> bool { mode(ctx) == LayoutMode::Compact }
 
+/// The narrowest chat a side panel leaves beside itself.
+pub const CHAT_MIN: f32 = 376.;
+
+/// A panel on the far side of the chat, `want` wide: beside the chat while that keeps `CHAT_MIN`, otherwise over it, down to
+/// `below` points above the bottom (the composer, when it is drawn after this). `None`: a page in one column, as wide as it is.
+/// `add` gets the width and whether the panel lies over the chat.
+pub fn side_panel<R>(ui: &mut egui::Ui, id: &str, want: Option<f32>, below: f32, add: impl FnOnce(&mut egui::Ui, f32, bool) -> R) -> R {
+    let available = ui.available_width();
+    let Some(want) = want else { return add(ui, available, false) };
+    if available - want >= CHAT_MIN {
+        return add(ui, want, false);
+    }
+    let width = want.min(available);
+    let mut rect = ui.available_rect_before_wrap();
+    rect.max.y = (rect.max.y - below).max(rect.min.y);
+    if crate::dir::rtl() { rect.max.x = rect.min.x + width } else { rect.min.x = rect.max.x - width }
+    // A layer of its own, so taps and scrolls on the panel never reach the messages under it; a sublayer of the chat's, so it
+    // stays right above the chat and under dialogs and popups.
+    let chat = ui.layer_id();
+    let area = egui::Id::new(("side-panel-over", id));
+    // An area is invisible the first time it is shown (it measures itself): draw the pass again, no blank frame.
+    if ui.ctx().memory(|m| m.area_rect(area)).is_none() { ui.ctx().request_discard("side panel"); }
+    let shown = egui::Area::new(area).order(chat.order).fade_in(false).fixed_pos(rect.min).constrain(false)
+        .show(ui.ctx(), |over| {
+            over.set_clip_rect(rect);
+            over.set_min_size(rect.size());
+            over.set_max_size(rect.size());
+            add(over, width, true)
+        });
+    ui.ctx().set_sublayer(chat, shown.response.layer_id);
+    shown.inner
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
