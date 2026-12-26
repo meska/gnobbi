@@ -2460,8 +2460,10 @@ impl App {
         let rect = ui.available_rect_before_wrap();
         let id = egui::Id::new("phone-composer-height");
         let height = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(48.);
-        egui::Area::new(egui::Id::new("phone-composer-overlay"))
-            .order(egui::Order::Foreground)
+        // A sublayer of the chat's, never `Foreground`: back from landscape the area is new to egui and would land over the viewer and the other overlays.
+        let chat = ui.layer_id();
+        let shown = egui::Area::new(egui::Id::new("phone-composer-overlay"))
+            .order(chat.order)
             .fade_in(false)
             .fixed_pos(egui::pos2(rect.left(), rect.bottom() - height))
             .constrain(false)
@@ -2471,6 +2473,7 @@ impl App {
                 overlay.set_max_size(egui::vec2(rect.width(), height));
                 self.composer_bar_inner(overlay, t, covered);
             });
+        ui.ctx().set_sublayer(chat, shown.response.layer_id);
     }
 
     fn composer_bar_inner(&mut self, ui: &mut egui::Ui, t: &DesignTokens, covered: bool) {

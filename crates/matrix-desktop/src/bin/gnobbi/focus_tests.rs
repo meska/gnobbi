@@ -49,6 +49,39 @@ fn phone_jump_remains_visible_above_composer_at_each_zoom() {
     crate::mobile::FORCE_TOUCH.set(false);
 }
 
+/// Turned on its side the phone draws the composer inline; upright again its layer is new, and must not land over what covers the screen.
+#[test]
+fn phone_composer_stays_under_full_screen_overlays_after_a_rotation() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    let mut app = app();
+    app.session.as_mut().unwrap().viewer = Some(viewer::Viewer::new(matrix_domain::EventId::new("$photo"), false, "a.png".into()));
+    let t = app.tokens.clone();
+    let upright = egui::vec2(440., 956.);
+    for size in [upright, egui::vec2(956., 440.), upright] {
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                app.composer_bar(ui, &t, false);
+                app.session.as_mut().unwrap().show_viewer(ui.ctx());
+            });
+            out.textures_delta.clear();
+        }
+    }
+    let at = egui::pos2(220., 930.);
+    let covered = ctx.layer_id_at(at).map(|l| l.id);
+    app.session.as_mut().unwrap().viewer = None;
+    for _ in 0..4 {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, upright)), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| { app.composer_bar(ui, &t, false); app.timeline_panel(ui, &t, false); });
+        out.textures_delta.clear();
+    }
+    let closed = ctx.layer_id_at(at).map(|l| l.id);
+    crate::mobile::FORCE_TOUCH.set(false);
+    assert_eq!(covered, Some(id("viewer-full")), "the composer covers the bottom of the viewer");
+    assert_eq!(closed, Some(id("phone-composer-overlay")), "the composer is under the timeline");
+}
+
 const CHAT: &str = "composer-text";
 const THREAD_FIELD: &str = "composer-text-thread";
 
