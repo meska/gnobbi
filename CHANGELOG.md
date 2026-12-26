@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Sticker e GIF: con l'orologio selezionato si vedono tutti, con gli ultimi usati davanti.
 - iPhone: i video aperti nel visualizzatore partono muti e non fermano la musica; l'icona dell'altoparlante attiva l'audio, anche a tutto schermo.
 - Visualizzatore: se una foto non si apre, errore e «Riprova» stanno sulla stessa riga, centrati e con margine.
 - iPhone: nel login (e in «aggiungi account» e «cambia password») torna la barra «Passwords» per compilare con le password salvate, e la scrittura nei campi continua a funzionare.
