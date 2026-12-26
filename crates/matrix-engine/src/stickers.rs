@@ -859,7 +859,11 @@ mod sdk {
             }
             PackEdit::Delete { pack } => {
                 let (room, key) = split(&pack)?;
-                let _ = share(client, &pack, false).await; // a deleted pack must not leave an open room behind
+                // Closed first: on failure the pack stays, to be retried, so a deleted pack never leaves an open room behind.
+                match share(client, &pack, false).await {
+                    Ok(()) | Err(OperationError::Unsupported) => {} // not shareable: nothing to close
+                    Err(error) => return Err(error),
+                }
                 // No `images`: the pack is gone for every reader; then it leaves the account's list.
                 write_pack(client, &room, key, json!({})).await?;
                 enable(client, &pack, false).await

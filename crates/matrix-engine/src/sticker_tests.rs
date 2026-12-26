@@ -109,6 +109,45 @@ fn disposable_sticker_made_from_a_picture_is_a_synced_pack_and_reaches_a_second_
 }
 
 #[test]
+#[ignore = "requires disposable Synapse"]
+fn disposable_sticker_delete_keeps_the_pack_when_closing_its_room_fails() {
+    use crate::stickers::{PackEdit, edit, packs};
+    runtime().block_on(async {
+        let config = fixture();
+        // A pack room of version 11: there the creator can lower her own level (from version 12 on she cannot).
+        let content = serde_json::json!({"images": {}, "pack": {"display_name": "Aperto"}});
+        let made = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"room_version": "11", "initial_state": [{"type": "m.room.image_pack", "state_key": "", "content": content}]})).await;
+        let room = made["room_id"].as_str().unwrap().to_owned();
+        let pack = format!("{room}/");
+        let data = "user/@alice:matrix-desktop.test/account_data";
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("{data}/chat.gnobbi.pack_rooms"), serde_json::json!({"rooms": [room]})).await;
+        room_request(&config, "alice", reqwest::Method::PUT, &format!("{data}/m.image_pack.rooms"), serde_json::json!({"rooms": {room.clone(): {"": {}}}})).await;
+        let alice = login(&config, "alice", 303).await;
+        let account = alice.account_id();
+        let client = alice.client.unwrap();
+        let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        edit(&client, PackEdit::Share { pack: pack.clone(), on: true }).await.expect("shared");
+        // The pack can still be written, but no longer the room's history visibility and join rule: closing fails.
+        let path = format!("rooms/{room}/state/m.room.power_levels/");
+        let mut levels = room_request(&config, "alice", reqwest::Method::GET, &path, serde_json::json!({})).await;
+        levels["users"] = serde_json::json!({"@alice:matrix-desktop.test": 50});
+        levels["events"] = serde_json::json!({"m.room.image_pack": 50, "m.room.history_visibility": 100, "m.room.join_rules": 100});
+        room_request(&config, "alice", reqwest::Method::PUT, &path, levels).await;
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        assert_eq!(edit(&client, PackEdit::Delete { pack: pack.clone() }).await, Err(crate::operations::OperationError::Forbidden));
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        let listed = packs(&client, account, &scope).await.unwrap();
+        assert!(listed.len() == 1 && listed[0].id == pack, "the pack stays, to be retried: {listed:?}");
+        // A pack that cannot be shared (its room is not a pack room) has nothing to close and is still deleted.
+        let chat = room_request(&config, "alice", reqwest::Method::POST, "createRoom", serde_json::json!({"initial_state": [{"type": "m.room.image_pack", "state_key": "x", "content": content}]})).await;
+        let chat = chat["room_id"].as_str().unwrap().to_owned();
+        crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
+        edit(&client, PackEdit::Delete { pack: format!("{chat}/x") }).await.expect("deleted");
+    });
+}
+
+#[test]
 #[ignore = "requires disposable Synapse: STICKER_URL, users alice and bob with STICKER_PASSWORD"]
 fn disposable_sticker_library_never_shows_in_the_room_list_but_others_do() {
     use crate::{RoomListDiff, room_sync::RoomSync, stickers::{PackEdit, edit, forget_made}};
