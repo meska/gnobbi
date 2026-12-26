@@ -34,7 +34,8 @@ fn disposable_history_edits_preserve_paginated_identity() {
         .await;
         let other_room = other["room_id"].as_str().unwrap();
         let mut ids = Vec::new();
-        for i in 0..30 {
+        // More rows than two history pages (25 rows each), whatever the client paged in the background.
+        for i in 0..55 {
             let sent = room_request(
                 &config,
                 "alice",
@@ -143,7 +144,8 @@ fn disposable_history_edits_preserve_paginated_identity() {
                 .history_page(tag.clone(), cursor.clone())
                 .await
                 .unwrap();
-            let mut older = page.events;
+            // Room creation and membership rows are not part of this contract.
+            let mut older: Vec<_> = page.events.into_iter().filter(|e| !e.status).collect();
             older.append(&mut collected);
             collected = older;
             pages += 1;

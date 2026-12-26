@@ -771,7 +771,7 @@ fn disposable_thread_replies_leave_the_main_timeline() {
 }
 
 /// Thread roots that are not text: the panel gets the root with its `media` (image: the bubble's picture is
-/// downloadable by event id; file/video: label; sticker: no media). Run: `python3 the auth_smoke script --filter disposable_thread_root_kinds [--server tuwunel]`
+/// downloadable by event id; file/video: label; sticker: a picture). Run: `python3 the auth_smoke script --filter disposable_thread_root_kinds [--server tuwunel]`
 #[test]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
 fn disposable_thread_root_kinds_reach_the_panel() {
@@ -805,7 +805,7 @@ fn disposable_thread_root_kinds_reach_the_panel() {
             ("image", put("m.room.message", "k-image", serde_json::json!({"msgtype":"m.image","body":"pic.png","url":png,"info":{"mimetype":"image/png","size":1,"w":8,"h":8}})).await, Some(MediaKind::Image)),
             ("file", put("m.room.message", "k-file", serde_json::json!({"msgtype":"m.file","body":"a.pdf","url":blob,"info":{"mimetype":"application/pdf","size":9}})).await, Some(MediaKind::File)),
             ("video", put("m.room.message", "k-video", serde_json::json!({"msgtype":"m.video","body":"a.mp4","url":blob,"info":{"mimetype":"video/mp4","size":9,"duration":12000}})).await, Some(MediaKind::Video)),
-            ("sticker", put("m.sticker", "k-sticker", serde_json::json!({"body":"st","url":png,"info":{"mimetype":"image/png","w":8,"h":8}})).await, None),
+            ("sticker", put("m.sticker", "k-sticker", serde_json::json!({"body":"st","url":png,"info":{"mimetype":"image/png","w":8,"h":8}})).await, Some(MediaKind::Image)),
         ];
         for (name, id, _) in &roots {
             let txn: &'static str = Box::leak(format!("k-{name}-r").into_boxed_str());

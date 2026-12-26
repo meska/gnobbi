@@ -229,7 +229,7 @@ fn disposable_operation_reply_preserves_relation_and_transaction() {
 
 #[test]
 #[ignore = "requires isolated homeserver; needs the external test harness (not in this repo)"]
-fn disposable_history_rejects_replacement_with_changed_message_type() {
+fn disposable_history_applies_replacement_with_changed_message_type() {
     let config = fixture();
     runtime().block_on(async {
         let created = room_request(
@@ -253,9 +253,9 @@ fn disposable_history_rejects_replacement_with_changed_message_type() {
             &config,
             "alice",
             reqwest::Method::PUT,
-            &format!("rooms/{room}/send/m.room.message/invalid-type"),
-            serde_json::json!({"msgtype":"m.notice","body":"* Invalid",
-                "m.new_content":{"msgtype":"m.notice","body":"Invalid"},
+            &format!("rooms/{room}/send/m.room.message/changed-type"),
+            serde_json::json!({"msgtype":"m.notice","body":"* Modificato",
+                "m.new_content":{"msgtype":"m.notice","body":"Modificato"},
                 "m.relates_to":{"rel_type":"m.replace","event_id":original["event_id"]}}),
         )
         .await;
@@ -274,9 +274,11 @@ fn disposable_history_rejects_replacement_with_changed_message_type() {
             )
             .await
             .unwrap();
-        assert_eq!(page.events.len(), 1);
-        assert!(page.events[0].event_id.as_str() == original["event_id"].as_str().unwrap());
-        assert_eq!(page.events[0].body, "Originale città 🦀");
+        // The spec lets a replacement change `msgtype` (only the event type must match): same message, new text.
+        let messages: Vec<_> = page.events.iter().filter(|e| !e.status).collect();
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].event_id.as_str() == original["event_id"].as_str().unwrap());
+        assert_eq!(messages[0].body, "Modificato");
     });
 }
 
