@@ -173,7 +173,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         let w = ((ui.available_width() - 12. - 3. * ui.spacing().item_spacing.x) / 4.).max(0.);
         for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
             let on = st.tab == tab;
-            if ui.add(egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on).min_size(Vec2::new(w, crate::mobile::target(crate::metrics::button())))).clicked() && !on {
+            // Sized, not `min_size`: a label wider than `w` is cut, it does not push the next tabs out.
+            if ui.add_sized([w, crate::mobile::target(crate::metrics::button())], egui::Button::new(egui::RichText::new(tab_label(tab))).truncate().selected(on)).clicked() && !on {
                 out.tab = Some(tab);
             }
         }
@@ -344,6 +345,27 @@ mod tests {
         assert!(!out.back);
     }
 
+    #[test]
+    fn head_stays_inside_the_panel_in_every_language() {
+        use matrix_desktop::i18n;
+        let mut bad = Vec::new();
+        for lang in &i18n::LANGUAGES {
+            i18n::apply(i18n::Preference::Fixed(lang.code), None);
+            for width in [291., 353., 420., 436.] {
+                let mut st = State::new(scope(), Tab::Photos);
+                let out = crate::media_cards::probe::bounds(egui::vec2(width, 700.), |ui| { show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT); });
+                // Found by full name: a cut label still reads whole to a screen reader.
+                let row = ["Back", "Photos", "Videos", "Files", "Links"].map(|k| out.iter().find(|n| n.0 && n.1 == i18n::t(k)).unwrap_or_else(|| panic!("{} {width}: no «{k}»: {out:?}", lang.code)).2);
+                let fits = row[0].left() >= -0.5 && row[4].right() <= width + 0.5
+                    && row.windows(2).all(|w| w[0].right() <= w[1].left() + 0.5)
+                    && row.iter().all(|r| (r.center().y - row[0].center().y).abs() < 1.);
+                if !fits { bad.push(format!("{} {width}: right edge {}", lang.code, row[4].right())); }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     /// Draws the panel for a few frames over `st` (a phone-sized or desktop-sized screen), scrolling to the end first when `scroll`: whether it asked for more.
     fn asks_more(st: &mut State, size: egui::Vec2, cols: usize, scroll: bool) -> bool {
         let pictures = crate::timeline::Pictures::default();
@@ -373,6 +395,9 @@ mod tests {
         let mut st = State::new(scope(), Tab::Photos);
         st.set(held(60));
         assert!(asks_more(&mut st, egui::vec2(436., 900.), 3, true), "scrolled to the end, the next pass is asked for");
+        st.set(held(3));
+        st.switch(Tab::Videos);
+        assert!(!asks_more(&mut st, egui::vec2(436., 900.), 3, false), "a switch of tab asked for a pass");
     }
 
     /// Every tap on a grid of points over the panel in turn (a fresh frame sequence each): what the panel reported for each.
