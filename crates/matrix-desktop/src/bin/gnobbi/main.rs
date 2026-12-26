@@ -1106,7 +1106,7 @@ impl eframe::App for App {
                     else if session.space_view.is_some() { session.space_view = None; }
                     else if session.menu.is_some() { session.close_menu(); }
                     else if session.thread.is_some() { session.thread = None; }
-                    else if session.profile.is_some() { session.profile = None; }
+                    else if session.main_profile() { session.profile = None; }
                     else if session.members_page { session.members_page = false; }
                     else if session.info_open {
                         if let Some(scope) = session.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) { session.close_shared(scope); } else { session.info_open = false; }
@@ -2031,7 +2031,7 @@ impl App {
             }
             s.settle_chat_profile();
             if single {
-                side = side_on_top((s.info_open || s.chat_profile.is_some()) && room.is_some(), s.profile.is_some(), s.search_open, s.thread.is_some());
+                side = side_on_top((s.info_open || s.chat_profile.is_some()) && room.is_some(), s.main_profile(), s.search_open, s.thread.is_some());
                 // «Back» closes the side panel on top before it shows the list.
                 if self.list_open && room.is_some() && let Some(top) = side {
                     match top {
@@ -2042,7 +2042,7 @@ impl App {
                     }
                     self.list_open = false;
                     s.settle_chat_profile();
-                    side = side_on_top(s.info_open || s.chat_profile.is_some(), s.profile.is_some(), s.search_open, s.thread.is_some());
+                    side = side_on_top(s.info_open || s.chat_profile.is_some(), s.main_profile(), s.search_open, s.thread.is_some());
                 }
                 // Without a room there is nothing to show but the list.
                 self.list_open |= !s.sidebar.has_page();

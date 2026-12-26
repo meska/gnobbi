@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Finestra separata di una chat: ora rispondono i clic su foto e video, file (apri, scarica, salva), messaggi vocali, reazioni e nome di chi scrive (la sua scheda si apre nella finestra).
 - Telefono: messaggi fissati, avvisi e testata della chat si vedono solo nella chat; info, «Media, file e link», membri, ricerca e thread sono pagine a sé, ognuna con il suo «indietro».
 
 ## 0.3.1 - 2026-12-26

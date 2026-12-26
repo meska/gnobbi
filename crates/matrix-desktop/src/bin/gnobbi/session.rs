@@ -555,12 +555,16 @@ pub struct Session {
     pub hit_wait: Option<(matrix_engine::operations::MessageHit, std::time::Instant)>,
     /// The «who reacted» popup: the pill it hangs from and the reaction it lists (a snapshot).
     pub who: Option<(eframe::egui::Rect, matrix_engine::history::Reaction)>,
+    /// The separate window `who` belongs to.
+    who_in: Option<matrix_domain::RoomScope>,
     media: LiveMedia,
     pub viewer: Option<crate::viewer::Viewer>,
     /// The full picture of the avatar the viewer shows, on its way.
     avatar_full: Option<std::sync::mpsc::Receiver<matrix_engine::avatar::AvatarPicture>>,
     /// The member card was opened from a message, not from the info panel: it stands alone (the info panel is off) and holds whether the panel was open before, to give it back on closing.
     pub chat_profile: Option<bool>,
+    /// The separate window the member card belongs to.
+    pub profile_window: Option<matrix_domain::RoomScope>,
     media_route: Option<(matrix_engine::Sender<MediaCommand>, Receiver<MediaEvent>)>,
     /// Thumbnails of the open room's pictures and videos, by event.
     pub pictures: std::collections::HashMap<EventId, egui::TextureHandle>,
@@ -888,10 +892,12 @@ impl Session {
             jump_term: None,
             hit_wait: None,
             who: None,
+            who_in: None,
             media: LiveMedia::default(),
             viewer: None,
             avatar_full: None,
             chat_profile: None,
+            profile_window: None,
             media_route,
             pictures: Default::default(),
             thumbs: matrix_desktop::thumb_cache::ThumbCache::new(matrix_desktop::thumb_cache::cap_bytes(crate::mobile::touch())),
@@ -1070,7 +1076,7 @@ impl Session {
                     if self.roles_stale.as_ref() == Some(&scope) {
                         self.roles_stale = None;
                         self.members_requested = None;
-                        if let Some((user_id, _)) = &self.profile {
+                        if let Some((user_id, _)) = &self.profile && self.profile_scope().as_ref() == Some(&scope) {
                             self.op_queue.push(OperationCommand::MemberRights { scope: scope.clone(), user_id: user_id.clone() });
                         }
                     }
@@ -1537,7 +1543,7 @@ impl Session {
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
             // The viewer's own picture first: its thumbnail is what shows if the original does not open.
-            if let Some(v) = self.viewer.as_ref().filter(|v| !v.in_window && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
+            if let Some(v) = self.viewer.as_ref().filter(|v| v.window.is_none() && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             for (id, kind) in files {
                 if kind == matrix_desktop::auto_download::Kind::Photo && (!self.pictures.contains_key(&id) || (self.media.loading() && self.media.event() == Some(&id))) { continue; }
                 if self.media.request_fetch(scope.clone(), id, matrix_desktop::auto_download::cap(kind) as usize, false) { break; }
@@ -1590,8 +1596,8 @@ impl Session {
                 let on_screen: Vec<_> = grid.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
                 videos.extend(grid.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
-                if let Some(v) = self.viewer.as_ref().filter(|v| v.in_window && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             }
+            if let Some(v) = self.viewer.as_ref().filter(|v| v.window.as_ref() == Some(scope) && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             if let Some((_, id)) = reload.take_if(|(s, _)| *s == *scope) {
                 wanted.insert(0, id);
             }
@@ -1793,10 +1799,11 @@ impl Session {
             self.thread_ask = Default::default();
             self.media.clear();
             // The original a window's viewer waits for went with the clear: ask again.
-            if let Some(v) = self.viewer.as_ref().filter(|v| v.in_window && v.waits_original())
+            if let Some(v) = self.viewer.as_ref().filter(|v| v.window.is_some() && v.waits_original())
                 && let Some(scope) = self.media_scope(&v.id) { self.media.request_original(scope, v.id.clone()); }
             if self.window_view().is_none() { self.close_shared(request.tag.scope().clone()); }
-            self.audio = None;
+            // A note started in a window keeps playing.
+            if !self.audio.as_ref().is_some_and(|(id, _)| self.window_of(id).is_some()) { self.audio = None; }
             self.audio_seek = None;
             // The windows keep the pictures of their rows.
             let kept: std::collections::HashSet<&EventId> = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref()).flat_map(|m| m.events()).filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id), _ => None }).collect();
@@ -2069,7 +2076,8 @@ impl Session {
         }
         if !p.opened && self.open_room(&scope) {
             (p.opened, p.picks, changed) = (true, self.sidebar.picks(), true);
-            (self.opened, self.profile, self.chat_profile, self.info_open) = (true, None, None, false);
+            (self.opened, self.chat_profile, self.info_open) = (true, None, false);
+            if self.profile_window.is_none() { self.profile = None; }
         }
         // The timeline follows the list one frame later.
         if !p.opened || self.draft_scope.as_ref() != Some(&scope) {
@@ -2154,7 +2162,7 @@ impl Session {
         {
             self.pending_select = None;
             self.opened = true;
-            self.profile = None;
+            if self.profile_window.is_none() { self.profile = None; }
             self.chat_profile = None;
             self.info_open = false;
             changed = true;
@@ -2616,7 +2624,7 @@ impl Session {
         match result {
             OperationResult::MemberRights { scope, user_id, result } => {
                 // Reads run side by side: a late one of another room must not give its rights to this card.
-                if self.draft_scope.as_ref() == Some(scope) && self.profile.as_ref().is_some_and(|(open, _)| open == user_id) {
+                if self.profile_window.as_ref().or(self.draft_scope.as_ref()) == Some(scope) && self.profile.as_ref().is_some_and(|(open, _)| open == user_id) {
                     self.rights = result.clone().ok();
                     self.profile_failed |= result.is_err();
                     changed = true;
@@ -3634,15 +3642,31 @@ impl Session {
         self.open_profile(user_id);
     }
 
+    /// The card asked from a separate window: drawn there, about that room. A card on its own in the main window goes away.
+    pub fn open_profile_in(&mut self, scope: matrix_domain::RoomScope, user_id: String) {
+        if let Some(was) = self.chat_profile.take() { self.info_open = was; }
+        self.read_profile(Some(scope), user_id);
+    }
+
+    /// Room the card on screen is about.
+    fn profile_scope(&self) -> Option<matrix_domain::RoomScope> {
+        self.profile_window.clone().or_else(|| self.draft_scope.clone())
+    }
+
     /// Gives the info panel back once the chat card is closed; drops the chat card when the user opened the panel, search or a thread over it.
     pub fn settle_chat_profile(&mut self) {
         let other = self.search_open || self.thread.is_some();
         (self.chat_profile, self.profile, self.info_open) = settle_chat_card(self.chat_profile, self.profile.take(), self.info_open, other);
     }
 
+    /// A card is open and belongs to the main window.
+    pub fn main_profile(&self) -> bool {
+        self.profile.is_some() && self.profile_window.is_none()
+    }
+
     /// The member card is on screen: from the info panel, or alone from a message.
     pub fn card_open(&self) -> bool {
-        self.profile.is_some() && (self.info_open || self.chat_profile.is_some())
+        self.main_profile() && (self.info_open || self.chat_profile.is_some())
     }
 
     /// The card's picture, big (falls back to the small one while the big one comes).
@@ -3662,10 +3686,15 @@ impl Session {
     }
 
     pub fn open_profile(&mut self, user_id: String) {
+        self.read_profile(None, user_id);
+    }
+
+    fn read_profile(&mut self, window: Option<matrix_domain::RoomScope>, user_id: String) {
+        self.profile_window = window;
         self.new_failed = false;
         self.rights = None;
         (self.moderation_failed, self.moderating) = (false, false);
-        if let Some(scope) = self.draft_scope.clone() {
+        if let Some(scope) = self.profile_scope() {
             self.op_queue.push(OperationCommand::MemberRights { scope, user_id: user_id.clone() });
         }
         self.op_queue.push(OperationCommand::Profile { user_id: user_id.clone() });
@@ -3694,7 +3723,7 @@ impl Session {
     }
 
     pub fn moderate(&mut self, user_id: String, action: matrix_engine::operations::Moderation) {
-        let Some(scope) = self.draft_scope.clone() else { return };
+        let Some(scope) = self.profile_scope() else { return };
         (self.moderation_failed, self.moderating) = (false, true);
         self.op_queue.push(OperationCommand::Moderate { scope, user_id, action });
     }
@@ -3824,8 +3853,8 @@ impl Session {
     pub fn open_shared_viewer(&mut self, id: EventId, video: bool, name: String) {
         self.open_viewer(id, video, name);
         self.viewer_shared = self.viewer.is_some();
-        let in_window = self.window_view().is_some();
-        if let Some(viewer) = &mut self.viewer { viewer.in_window = in_window; }
+        let window = self.window_view().cloned();
+        if let Some(viewer) = &mut self.viewer { viewer.window = window; }
         self.shared_more_for_viewer();
     }
 
@@ -3857,6 +3886,12 @@ impl Session {
         }
         self.viewer = Some(crate::viewer::Viewer::new(id.clone(), video, name));
         if video { self.viewer_video_start(&id); }
+    }
+
+    /// A picture or video clicked among the messages of a separate window.
+    pub fn open_viewer_in(&mut self, scope: matrix_domain::RoomScope, id: EventId, video: bool, name: String) {
+        self.open_viewer(id, video, name);
+        if let Some(viewer) = &mut self.viewer { viewer.window = Some(scope); }
     }
 
     /// A video of the viewer plays in the app where the system can (from memory; muted on phones); until its bytes are here the viewer waits.
@@ -4010,10 +4045,18 @@ impl Session {
 
     /// The pictures and videos of the loaded chat, oldest first: what the viewer steps through.
     fn viewer_items(&self) -> Vec<crate::viewer::Item> {
+        self.viewer_items_of(None)
+    }
+
+    fn viewer_items_of(&self, rows: Option<&DemoHistory>) -> Vec<crate::viewer::Item> {
         if self.viewer_shared && let Some(shared) = &self.shared {
             return shared.viewer_items();
         }
-        let Some(messages) = &self.messages else { return Vec::new() };
+        let messages = match self.viewer.as_ref().and_then(|v| v.window.as_ref()) {
+            Some(scope) => rows.or_else(|| self.windows.iter().find(|(s, _)| *s == scope).and_then(|(_, w)| w.messages.as_ref())),
+            None => self.messages.as_ref(),
+        };
+        let Some(messages) = messages else { return Vec::new() };
         messages.events().iter().filter(|e| !e.redacted && !e.status).filter_map(|e| match (&e.media, &e.id.id) {
             (Some(m), TimelineId::Server(id)) if matches!(m.kind, MediaKind::Image | MediaKind::Video) && m.label != "Sticker" => {
                 let video = m.kind == MediaKind::Video;
@@ -4047,7 +4090,8 @@ impl Session {
 
     /// The viewer is near the oldest loaded picture: the chat may load an older page.
     fn viewer_wants_older(&self) -> bool {
-        viewer_asks_older(self.viewer_shared, self.viewer_asked_at, self.viewer.as_ref().map(|v| (v, self.viewer_items())))
+        // shortcut: a window's viewer walks the loaded messages only; give it its own paging when someone asks for it.
+        viewer_asks_older(self.viewer_shared || self.viewer_in_window(), self.viewer_asked_at, self.viewer.as_ref().map(|v| (v, self.viewer_items())))
     }
 
     /// Test hook: the first picture of the loaded chat.
@@ -4102,9 +4146,14 @@ impl Session {
     }
 
     pub fn show_viewer(&mut self, ctx: &egui::Context) {
+        self.show_viewer_in(ctx, None);
+    }
+
+    /// `rows`: the messages of the window that draws it, which is out of `windows` meanwhile.
+    pub fn show_viewer_in(&mut self, ctx: &egui::Context, rows: Option<&DemoHistory>) {
         if self.viewer.is_none() { return; }
         self.viewer_retry(ctx, std::time::Instant::now());
-        let items = self.viewer_items();
+        let items = self.viewer_items_of(rows);
         let matches_viewer = |t: &&(EventId, u64, Option<u64>)| self.viewer.as_ref().is_some_and(|v| v.id == t.0);
         let progress = self.media.transfer().filter(matches_viewer);
         let transfer = if cfg!(any(target_os = "ios", target_os = "macos")) {
@@ -4186,12 +4235,23 @@ impl Session {
 
     /// The open viewer belongs to a separate window: it is drawn there, and the main window leaves it alone.
     pub fn viewer_in_window(&self) -> bool {
-        self.viewer.as_ref().is_some_and(|v| v.in_window)
+        self.viewer_window().is_some()
     }
 
-    /// Room a media action on `event` goes to: the window's for an item of the window's media view, else the open room.
+    pub fn viewer_window(&self) -> Option<&matrix_domain::RoomScope> {
+        self.viewer.as_ref().and_then(|v| v.window.as_ref())
+    }
+
+    /// The separate window whose loaded messages hold `event`.
+    fn window_of(&self, event: &EventId) -> Option<&matrix_domain::RoomScope> {
+        self.windows.iter().find(|(_, w)| w.messages.as_ref().is_some_and(|m| m.row(event).is_some())).map(|(s, _)| s)
+    }
+
+    /// Room a media action on `event` goes to: a window's for one of its messages or of its media view, else the open room.
     fn media_scope(&self, event: &EventId) -> Option<matrix_domain::RoomScope> {
-        self.shared.as_ref().filter(|s| s.in_window && s.items.iter().any(|i| i.event_id == event.as_str())).map(|s| s.scope.clone()).or_else(|| self.draft_scope.clone())
+        // What a window's viewer shows is that window's, also while the windows are out for drawing.
+        if !self.viewer_shared && let Some(v) = self.viewer.as_ref().filter(|v| v.id == *event) && let Some(scope) = &v.window { return Some(scope.clone()); }
+        self.shared.as_ref().filter(|s| s.in_window && s.items.iter().any(|i| i.event_id == event.as_str())).map(|s| s.scope.clone()).or_else(|| self.window_of(event).cloned()).or_else(|| self.draft_scope.clone())
     }
 
     /// Opens «Media, files and links» of the open room (on its first tab, or on `tab`).
@@ -4202,7 +4262,7 @@ impl Session {
 
     /// One view per account (the engine reads one list at a time): the last one opened, in the main window or in a room's own, wins.
     pub fn open_shared_in(&mut self, scope: matrix_domain::RoomScope, tab: SharedTab, in_window: bool) {
-        if self.viewer_in_window() && !(in_window && self.window_view() == Some(&scope)) { self.close_viewer(); }
+        if self.viewer_shared && self.viewer_in_window() && !(in_window && self.window_view() == Some(&scope)) { self.close_viewer(); }
         self.forget_redacted();
         let mut shared = crate::shared::State::new(scope.clone(), tab);
         shared.in_window = in_window;
@@ -4266,7 +4326,7 @@ impl Session {
 
     /// Closes it; the engine stops reading for it.
     pub fn close_shared(&mut self, scope: matrix_domain::RoomScope) {
-        if self.viewer_in_window() { self.close_viewer(); }
+        if self.viewer_shared && self.viewer_in_window() { self.close_viewer(); }
         if self.shared.take().is_some() {
             self.viewer_shared = false;
             self.op_queue.push(OperationCommand::SharedMedia { scope, tab: None, resume: None });
@@ -4521,14 +4581,20 @@ impl Session {
     /// What the pills asked for in this frame: a tap adds or takes back ours (shown at once, rolled back if the send fails), a long
     /// press or right click opens the list of who reacted.
     pub fn reaction_acts(&mut self, acts: crate::reactions::Acts, ctx: &eframe::egui::Context, t: &matrix_desktop::DesignTokens) {
-        if let (Some((target, key, mine)), Some(scope)) = (acts.toggle, self.draft_scope.clone()) {
+        self.reaction_acts_in(None, acts, ctx, t);
+    }
+
+    /// Same for the pills of a separate window (`None` = the main one): «who reacted» is drawn where it was asked.
+    pub fn reaction_acts_in(&mut self, window: Option<&matrix_domain::RoomScope>, acts: crate::reactions::Acts, ctx: &eframe::egui::Context, t: &matrix_desktop::DesignTokens) {
+        if let Some((target, key, mine)) = acts.toggle && let Some(scope) = window.cloned().or_else(|| self.draft_scope.clone()) {
             self.ops.react_direct(scope, target, &key, mine, matrix_engine::sending::fresh_transaction_id());
         }
         let fresh = acts.who.is_some();
         if acts.who.is_some() {
             self.who = acts.who;
+            self.who_in = window.cloned();
         }
-        if let Some((at, r)) = &self.who && !crate::reactions::popup(ctx, *at, r, fresh, t) {
+        if let Some((at, r)) = &self.who && self.who_in.as_ref() == window && !crate::reactions::popup(ctx, *at, r, fresh, t) {
             self.who = None;
         }
         if !self.ops.wishes().is_empty() {
@@ -4693,7 +4759,7 @@ impl Session {
 
     /// The download button of an attachment was pressed: fetch its original into memory, with progress.
     pub fn fetch_media(&mut self, event: EventId, kind: matrix_desktop::auto_download::Kind) {
-        let Some(scope) = self.draft_scope.clone() else { return };
+        let Some(scope) = self.media_scope(&event) else { return };
         self.media.request_fetch(scope, event, matrix_desktop::auto_download::cap(kind) as usize, true);
     }
 
@@ -4831,7 +4897,7 @@ impl Session {
             && *current == id
         {
             out.player().lock().unwrap_or_else(|e| e.into_inner()).toggle();
-        } else if let Some(scope) = self.draft_scope.clone() {
+        } else if let Some(scope) = self.media_scope(&id) {
             self.audio = None;
             if self.audio_seek.as_ref().is_some_and(|s| s.id != id) { self.audio_seek = None; }
             self.media.request_audio(scope, id);
@@ -4843,7 +4909,7 @@ impl Session {
     pub fn scrub_audio(&mut self, id: &EventId, frac: f32, phase: crate::timeline::Scrub) {
         use crate::timeline::Scrub::*;
         if self.audio.as_ref().is_none_or(|(current, _)| current != id) {
-            if PendingSeek::track(&mut self.audio_seek, id, frac, phase) && let Some(scope) = self.draft_scope.clone() {
+            if PendingSeek::track(&mut self.audio_seek, id, frac, phase) && let Some(scope) = self.media_scope(id) {
                 self.audio = None; // as play_audio does for another note
                 self.media.request_audio(scope, id.clone());
             }
@@ -5059,7 +5125,7 @@ fn chat_card_gives_the_info_panel_back() {
     assert_eq!(settle_chat_card(None, None::<u8>, true, false), (None, None, true), "info panel opened by the user stays");
 }
 
-fn append_profile_mention(draft: &mut String, mentions: &mut Vec<matrix_engine::sending::Mention>, user_id: String, name: &str) {
+pub(crate) fn append_profile_mention(draft: &mut String, mentions: &mut Vec<matrix_engine::sending::Mention>, user_id: String, name: &str) {
     if !draft.is_empty() && !draft.ends_with(char::is_whitespace) { draft.push(' '); }
     let label = format!("@{}", name.trim_start_matches('@'));
     draft.push_str(&label);
@@ -6327,6 +6393,7 @@ mod leave_tests {
 
     mod window_shared_tests;
     mod window_dialog_tests;
+    mod window_timeline_tests;
 
     fn image_row(id: &str) -> matrix_desktop::DemoEvent {
         crate::timeline::test_media(id, matrix_engine::history::MediaKind::Image, "Image", Some(1 << 10))

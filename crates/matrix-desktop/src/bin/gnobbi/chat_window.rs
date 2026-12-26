@@ -37,6 +37,8 @@ pub struct ChatWindow {
     /// The «New poll» dialog is open in this window, and what is typed in it.
     pub poll_open: bool,
     pub poll_form: crate::poll::Form,
+    /// The moderation button of the member card waiting for its second click.
+    pub confirm: Option<&'static str>,
 }
 
 impl ChatWindow {
@@ -44,7 +46,7 @@ impl ChatWindow {
         let mut history = HistorySession::new();
         let pending = history.select(Some(scope.clone()));
         let messages = pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
-        Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default() }
+        Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default(), confirm: None }
     }
 
     /// A page or live read that belongs to this window's history.
@@ -121,6 +123,37 @@ pub fn viewport_id(root: &std::path::Path, scope: &RoomScope) -> egui::ViewportI
     egui::ViewportId::from_hash_of(("chat-window", root, scope.room_id.as_str()))
 }
 
+/// The card of a sender clicked in this window. Its actions that only the main window can show (verification, the jump to
+/// the read receipt) are not offered.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn member_card(ui: &mut egui::Ui, s: &mut crate::session::Session, w: &mut ChatWindow, t: &DesignTokens) {
+    use crate::info::ProfileAction;
+    let (Some((id, profile)), Some(scope)) = (s.profile.clone(), s.profile_window.clone()) else { return };
+    let (mut close, mut flip, mut moderation, mut action) = (false, None, None, None);
+    let mut rights = s.rights.clone();
+    if let Some(r) = &mut rights { r.read_receipt = None; }
+    let picture = s.profile_picture(profile.avatar.as_deref());
+    let copy_json = crate::info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
+    crate::dir::panel_end("member").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
+        flip = crate::info::card(ui, &id, &profile, rights.as_ref(), s.profile_failed, s.moderation_failed, s.moderating, s.new_failed, id == s.user, false, &picture, &mut action, &mut w.confirm, &mut moderation, &mut close, copy_json.as_deref(), t);
+    }));
+    match action {
+        Some(ProfileAction::Message) => s.start_dm(id.clone()),
+        Some(ProfileAction::Mention) => {
+            crate::session::append_profile_mention(&mut w.draft, &mut w.mentions, id.clone(), &profile.name);
+            close = true;
+        }
+        Some(ProfileAction::Picture) => if let Some(mxc) = &profile.avatar {
+            s.open_avatar_viewer(mxc, profile.name.clone());
+            if let Some(viewer) = &mut s.viewer { viewer.window = Some(scope); }
+        },
+        Some(ProfileAction::Verify | ProfileAction::ReadReceipt) | None => {}
+    }
+    if let Some(action) = moderation { s.moderate(id.clone(), action); }
+    if let Some(ignore) = flip { s.set_ignored(id, ignore); }
+    if close { s.profile = None; }
+}
+
 /// Draws the open windows of one account. Returns a link the user clicked (the app confirms it).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::path::Path, prefs: &matrix_desktop::Preferences, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
@@ -135,6 +168,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     let (mut closed, mut link) = (Vec::new(), None);
     // What a window's composer asked for that needs the window back in the session (it is taken out while it draws).
     let mut deferred: Vec<(RoomScope, Option<composer::Pasted>, crate::attach::Acts, Option<composer::VoiceAct>)> = Vec::new();
+    // What was clicked among the messages: the session finds a message's room in the windows, so they must be back first.
+    let mut clicked: Vec<(RoomScope, timeline::Acts, Option<(matrix_domain::EventId, String)>)> = Vec::new();
     for (scope, w) in windows.iter_mut() {
         let room = s.sidebar.rooms().iter().find(|r| r.scope == *scope);
         let Some(room) = room else {
@@ -169,10 +204,13 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             }
             #[cfg(target_os = "macos")]
             crate::viewer::titlebar_strip(ui, crate::list::rgb(t.surface));
+            let panels = (w.info_open, w.search_open);
             egui::Panel::top("header").exact_size(t.header).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| ui.horizontal_centered(|ui| {
                 ui.add_space(16.);
                 crate::room_head(ui, t, Some(&mut *s), Some(scope), &name, true, true, false, (&mut w.info_open, &mut w.search_open));
             })));
+            // Info or search asked while the member card covers their place: the card goes.
+            if panels != (w.info_open, w.search_open) && s.profile_window.as_ref() == Some(scope) { s.profile = None; }
             let mut to_send = None;
             if !tombstoned {
                 composer::panel(crate::bar(t), false).show(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -201,7 +239,9 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             // Info closed (or search opened) over the media view: it goes, and the engine stops reading for it.
             if !w.info_open && s.window_view() == Some(scope) { s.close_shared(scope.clone()); }
             // Info and search of this window's room, inside the window (the main window's panels and flags stay as they are).
-            if w.info_open && s.window_view() == Some(scope) {
+            if s.profile_window.as_ref() == Some(scope) && s.profile.is_some() {
+                member_card(ui, s, w, t);
+            } else if w.info_open && s.window_view() == Some(scope) {
                 // Three columns: the panel is as narrow as a phone.
                 link = link.take().or(s.shared_view(ui, 300., false, crate::shared::columns(true), t));
             } else if w.info_open {
@@ -251,8 +291,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 let Some(messages) = &w.messages else { return };
                 w.heights.fetch = w.fetch();
                 w.heights.request = w.history.requests();
-                let mut acts = timeline::Acts { auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
-                let (first, near_top, ..) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
+                let mut acts = timeline::Acts { #[cfg(feature = "stt-whisper")] speech: s.speech.frame(), now_playing: s.audio_now(), wishes: s.ops.wishes().to_vec(), transfer: s.transfer(), saved: s.saved_ids(), auto: Some(s.auto_view()), previews: s.previews_view(), origin_labels: s.origin_labels, ..Default::default() };
+                let (first, near_top, _, save, _) = ui.push_id(scope.room_id.as_str(), |ui| timeline::show(ui, unread, messages.events(), messages, &mut w.heights, &s.pictures, &s.avatars, &mut acts, members, &readers, t, None, None)).inner;
                 (w.first_visible, w.near_top) = (first, near_top);
                 w.threads.seen = std::mem::take(&mut acts.thread_seen);
                 if w.threads.changed() { ui.ctx().request_repaint(); }
@@ -260,13 +300,17 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     w.pending = w.history.load_older();
                 }
                 link = link.take().or(acts.open_link.take());
+                // The same actions as in the main window, for this window's room.
+                if acts.profile.is_some() { w.confirm = None; }
+                s.reaction_acts_in(Some(scope), std::mem::take(&mut acts.react), ui.ctx(), t);
+                clicked.push((scope.clone(), acts, save));
             }));
             w.reading = (ui.input(|i| i.focused), w.heights.at_bottom);
             if let Some(body) = to_send {
                 s.send_to(scope.clone(), body, w.attachment.take(), std::mem::take(&mut w.mentions));
                 w.activity(scope);
             }
-            if s.viewer_in_window() && s.window_view() == Some(scope) { s.show_viewer(ui.ctx()); }
+            if s.viewer_window() == Some(scope) { s.show_viewer_in(ui.ctx(), w.messages.as_ref()); }
             crate::roomedit::window(ui.ctx(), s, Some(scope));
             crate::report::window(ui.ctx(), s, Some(scope), t);
             crate::upgrade::window(ui.ctx(), s, Some(scope), t);
@@ -274,7 +318,9 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     }
     for scope in closed {
         if s.recording(&crate::session::Target::Window(scope.clone())).is_some() { s.stop_recording(false); }
+        if s.viewer_window() == Some(&scope) { s.close_viewer(); }
         if s.window_view() == Some(&scope) { s.close_shared(scope.clone()); }
+        if s.profile_window.as_ref() == Some(&scope) { (s.profile, s.profile_window) = (None, None); }
         // Its dialogs would be left open with nobody drawing them.
         if s.edit.as_ref().is_some_and(|d| d.in_window && d.scope == scope) { s.edit = None; }
         if s.report.as_ref().is_some_and(|d| d.in_window && d.scope == scope) { s.report = None; }
@@ -284,6 +330,20 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         }
     }
     s.windows = windows;
+    for (scope, mut acts, save) in clicked {
+        if let Some((id, name)) = save { s.save(ctx, id, &name); }
+        if let Some((id, video, name)) = acts.picture.take() { s.open_viewer_in(scope.clone(), id, video, name); }
+        if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
+        if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
+        if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
+        if let Some(id) = acts.reveal_file.take() { s.reveal_file(&id); }
+        if std::mem::take(&mut acts.cancel_transfer) { s.cancel_transfer(); }
+        if let Some(user) = acts.profile.take() { s.open_profile_in(scope, user); }
+        if let Some(id) = acts.play.take() { s.play_audio(id); }
+        #[cfg(feature = "stt-whisper")]
+        if let Some((id, press)) = acts.speech.action.take() { s.speech_act(id, press, ctx); }
+        if let Some((id, frac, phase)) = acts.scrub.take() { s.scrub_audio(&id, frac, phase); }
+    }
     for (scope, pasted, acts, voice) in deferred {
         let target = crate::session::Target::Window(scope);
         if let Some(image) = pasted { s.attach_image(image, target.clone()); }
