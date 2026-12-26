@@ -1917,7 +1917,9 @@ fn contained<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 /// The widest a bubble gets in a column `avail` wide (`avatar`: a group's incoming one leaves room for the avatar).
 fn bubble_max(avail: f32, avatar: bool) -> f32 {
-    ((avail - 12. - if avatar { 40. } else { 0. }) * 0.85).clamp(120., MAX_BUBBLE)
+    let room = avail - 12. - if avatar { 40. } else { 0. };
+    // The 120 floor never wins over the room there is (a phone-sized column at zoom 150).
+    (room * 0.85).clamp(120., MAX_BUBBLE).min((room - 1.).max(0.))  // 1: the shrink-wrapped width is one point wider than the text
 }
 
 /// The cached height of a row whose pills now take `ph`: moved by the difference from what they took when it was last laid out

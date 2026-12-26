@@ -362,7 +362,7 @@ fn status(ui: &mut egui::Ui, live: &Live, side: f32, t: &DesignTokens) {
 /// on its last position (shown after a tap, as every map) and the state line. Once ended only the line: no map is asked for a
 /// share that is over. «Stop» is the bar's alone: the bubbles only show up in the room, under the bar.
 pub fn bubble(ui: &mut egui::Ui, id: &str, live: &Live, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) {
-    let side = inner.clamp(120., 300.);
+    let side = inner.min(300.);
     if live.state == State::Ended {
         ui.scope(|ui| status(ui, live, side, t));
         return;

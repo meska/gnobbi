@@ -236,7 +236,7 @@ pub fn foot(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Optio
     let rtl = ui.layout().prefer_right_to_left();
     // Per message: the uis of two bubbles have the same id.
     let id = egui::Id::unique(("place-globe", id));
-    let (side, button) = (inner.clamp(120., 300.), crate::metrics::button());
+    let (side, button) = (inner.min(300.), crate::metrics::button());
     let block = ui.allocate_ui_with_layout(egui::vec2(side, button), crate::dir::col_of(rtl), |ui| {
         ui.set_min_size(egui::vec2(side, button));
         // The height of the lines comes from the frame before (egui lays a column from its top).
@@ -260,7 +260,7 @@ pub fn foot(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Optio
 /// The preview alone (the live bubble draws it too): the placeholder until the tap, then the map. True while the map is on
 /// show: the caller then owes the credit (`tiles::credit`).
 pub fn preview(ui: &mut egui::Ui, id: &str, fix: &Fix, inner: f32, open: &mut Option<SafeWebUrl>, t: &DesignTokens) -> bool {
-    let side = inner.clamp(120., 300.);
+    let side = inner.min(300.);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::click());
     let label = format!("{}, {}", i18n::t("Location"), fix.body());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
@@ -403,7 +403,7 @@ mod tests {
                     let mut rects = None;
                     let mut out = ctx.run_ui(input, |ui| {
                         ui.with_layout(crate::dir::col_of(rtl), |ui| {
-                            let side = inner.clamp(120., 300.);
+                            let side = inner.min(300.);
                             let (map, _) = ui.allocate_exact_size(egui::vec2(side, side * 0.6), egui::Sense::hover());
                             let mut lines = egui::Rect::NOTHING;
                             let globe = foot(ui, "$globe-test", &fix, inner, open, |ui, _| {
