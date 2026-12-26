@@ -15,6 +15,13 @@ object DesignTokens {
     const val WALLPAPER_INK_OPACITY = 7.0
     const val SCRIM = 0x00000066L
     const val AVATAR_FALLBACK = 0x53936bL
+    const val FILE_DOCUMENT = 0xb83b3bL
+    const val FILE_SHEET = 0x1f7a49L
+    const val FILE_ARCHIVE = 0x9a6208L
+    const val FILE_PICTURE = 0x7446c4L
+    const val FILE_AUDIO = 0xae3b82L
+    const val FILE_VIDEO = 0x1f6dadL
+    const val FILE_OTHER = 0x4b6b80L
 
     object Classic {
         const val LABEL = "Classico"

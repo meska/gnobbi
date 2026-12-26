@@ -151,7 +151,7 @@ pub fn fit(ui: &Ui, wanted: f32) -> f32 {
 /// each side and the window's title bar left out; a list below then takes what `available_height` says is left. Desktop: untouched.
 pub fn fill_height(ui: &mut Ui) {
     if crate::mobile::phone(ui.ctx()) {
-        let h = ui.ctx().content_rect().height() - 32. - ui.spacing().window_margin.sum().y - ui.spacing().interact_size.y;
+        let h = ui.available_height();
         ui.set_min_height(h);
         ui.set_max_height(h);
     }

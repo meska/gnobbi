@@ -1209,9 +1209,9 @@ mod tests {
                     let mut ui = safe_ui(ui, egui::Color32::BLACK);
                     // The panel's rect, not a widget's: read_response keeps the widget rects of a discarded pass.
                     top.set(crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |ui| {
-                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     }).response.rect.top());
                 });
                 out.textures_delta.clear();
@@ -1285,9 +1285,9 @@ mod tests {
                     let mut ui = safe_ui(ui, egui::Color32::BLACK);
                     // read_response can retain widget rects from a discarded pass, so use the panel rect here.
                     let panel_rect = crate::composer::panel(egui::Frame::NONE, phone(ui.ctx())).show(&mut ui, |ui| {
-                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                        crate::composer::show(ui, "", &mut draft, crate::composer::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     }).response.rect;
                     let strip = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("composer-tray-strip"))).unwrap_or(0.);
                     bar_bottom.set(panel_rect.bottom() - strip);

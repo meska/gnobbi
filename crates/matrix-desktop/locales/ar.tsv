@@ -369,8 +369,6 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Space not left: try again	لم تتم مغادرة المساحة: حاول مجددًا
 	Space not left: members remain	لم تتم مغادرة المساحة: لا يزال هناك أعضاء
 	This cannot be undone	لا يمكن التراجع عن هذا
-	You still have rooms in this space.	لا تزال لديك غرف في هذه المساحة.
-	You are the last admin of the space.	أنت آخر مسؤول في المساحة.
 	Make admin	تعيين مسؤول
 	Rooms not available	الغرف غير متاحة
 	Add existing room	إضافة غرفة موجودة
@@ -403,7 +401,6 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Device name	اسم الجهاز
 	New recovery key	مفتاح استرداد جديد
 	Done	تم
-	Direct chat	محادثة مباشرة
 	Room	غرفة
 	Space	مساحة
 	Join a room	الانضمام إلى غرفة
@@ -696,3 +693,5 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	Unmute	تشغيل الصوت
 	Photos	صور
 	Videos	فيديوهات
+tab	Direct	مباشرة
+tab	Join	انضمام

@@ -404,8 +404,6 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Space not left: try again	Não saiu do espaço: tente de novo
 	Space not left: members remain	Não saiu do espaço: ainda há membros
 	This cannot be undone	Isso não pode ser desfeito
-	You still have rooms in this space.	Você ainda tem salas neste espaço.
-	You are the last admin of the space.	Você é o último administrador do espaço.
 	Make admin	Tornar administrador
 	Rooms not available	Salas indisponíveis
 	Add existing room	Adicionar sala existente
@@ -438,7 +436,6 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Device name	Nome do dispositivo
 	New recovery key	Nova chave de recuperação
 	Done	Concluído
-	Direct chat	Conversa direta
 	Room	Sala
 	Space	Espaço
 	Join a room	Entrar em uma sala
@@ -696,3 +693,5 @@ menu	Bring All to Front	Trazer tudo para a frente
 	Unmute	Ativar som
 	Photos	Fotos
 	Videos	Vídeos
+tab	Direct	Direta
+tab	Join	Entrar

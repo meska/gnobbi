@@ -404,8 +404,6 @@ menu	Bring All to Front	Tümünü öne getir
 	Space not left: try again	Alandan ayrılınamadı: tekrar deneyin
 	Space not left: members remain	Alandan ayrılınamadı: üyeler kaldı
 	This cannot be undone	Bu işlem geri alınamaz
-	You still have rooms in this space.	Bu alanda hâlâ odalarınız var.
-	You are the last admin of the space.	Alanın son yöneticisisiniz.
 	Make admin	Yönetici yap
 	Rooms not available	Odalar kullanılamıyor
 	Add existing room	Mevcut odayı ekle
@@ -438,7 +436,6 @@ menu	Bring All to Front	Tümünü öne getir
 	Device name	Cihaz adı
 	New recovery key	Yeni kurtarma anahtarı
 	Done	Bitti
-	Direct chat	Doğrudan sohbet
 	Room	Oda
 	Space	Alan
 	Join a room	Bir odaya katıl
@@ -696,3 +693,5 @@ menu	Bring All to Front	Tümünü öne getir
 	Unmute	Sesi aç
 	Photos	Fotoğraflar
 	Videos	Videolar
+tab	Direct	Doğrudan
+tab	Join	Katıl

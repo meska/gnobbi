@@ -256,13 +256,9 @@ pub fn confirm_modal(ctx: &egui::Context, id: egui::Id, question: &str, go: &str
         ui.set_max_width(crate::dir::fit(ui, 320.));
         ui.add(egui::Label::new(egui::RichText::new(question).heading()));
         body(ui);
-        let tall = egui::vec2(0., crate::metrics::button());
-        ui.horizontal_wrapped(|ui| {
-            if ui.add(egui::Button::new(i18n::t("Cancel")).min_size(tall)).clicked() { step = Some(false); }
-            // Text is the surface colour: tests/mention_contrast.rs holds surface-on-error at >=4.5:1 in every theme.
-            let go = egui::Button::new(egui::RichText::new(go).color(ui.visuals().window_fill)).fill(ui.visuals().error_fg_color).min_size(tall);
-            if ui.add(go).clicked() { step = Some(true); }
-        });
+        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), go, (true, true), false, crate::dialog::Tone::Danger);
+        if no { step = Some(false); }
+        if yes.clicked() { step = Some(true); }
     }));
     step.or_else(|| modal.should_close().then_some(false))
 }
@@ -756,15 +752,14 @@ fn space_entries(choices: &matrix_engine::operations::SpaceChoices) -> (bool, Ve
 }
 
 /// «Aggiungi a uno spazio»: the spaces that can take the room, one choice, then «Aggiungi».
-pub fn space_picker(ctx: &egui::Context, session: &mut crate::session::Session) {
+pub fn space_picker(ctx: &egui::Context, session: &mut crate::session::Session, t: &DesignTokens) {
     let Some((room, chosen)) = &mut session.space_pick else { return };
     let spaces: Vec<_> = match &session.space_choices {
         Some((asked, Some(choices))) if asked == room => choices.addable.iter().filter(|s| s.editable).collect(),
         _ => Vec::new(),
     };
-    let (mut open, mut add, mut cancel) = (true, false, false);
-    egui::Window::new(i18n::t("Add to a space")).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_min_width(crate::dir::fit(ui, 300.));
+    let (mut add, mut cancel) = (false, false);
+    let closed = crate::dialog::show(ctx, "space-picker", i18n::t("Add to a space"), egui::Order::Foreground, true, |ui| {
         let area = egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
             for space in spaces {
                 crate::touch_list::radio(ui, chosen, Some(space.scope.clone()), &space.name);
@@ -772,14 +767,12 @@ pub fn space_picker(ctx: &egui::Context, session: &mut crate::session::Session) 
         });
         crate::touch_list::after(ui.ctx(), &area);
         ui.add_space(8.);
-        ui.horizontal(|ui| {
-            add = ui.add_enabled(chosen.is_some(), egui::Button::new(i18n::t("Add"))).clicked();
-            cancel = ui.button(i18n::t("Cancel")).clicked();
-        });
-    }));
+        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Add"), (true, chosen.is_some()), false, crate::dialog::Tone::Primary(t));
+        (add, cancel) = (yes.clicked(), no);
+    });
     if add && let Some((room, Some(space))) = session.space_pick.take() {
         session.room_action(room, crate::session::RoomAction::AddTo(space));
-    } else if cancel || !open {
+    } else if cancel || closed {
         session.space_pick = None;
     }
 }

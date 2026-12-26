@@ -404,8 +404,6 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Space not left: try again	스페이스를 나가지 못했습니다. 다시 시도하세요
 	Space not left: members remain	스페이스를 나가지 못했습니다. 멤버가 남아 있습니다
 	This cannot be undone	이 작업은 되돌릴 수 없습니다
-	You still have rooms in this space.	이 스페이스에 아직 방이 있습니다.
-	You are the last admin of the space.	회원님은 이 스페이스의 마지막 관리자입니다.
 	Make admin	관리자로 지정
 	Rooms not available	사용할 수 없는 방
 	Add existing room	기존 방 추가
@@ -438,7 +436,6 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Device name	기기 이름
 	New recovery key	새 복구 키
 	Done	완료
-	Direct chat	1:1 채팅
 	Room	방
 	Space	스페이스
 	Join a room	방 참여
@@ -696,3 +693,5 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Unmute	음소거 해제
 	Photos	사진
 	Videos	동영상
+tab	Direct	1:1
+tab	Join	참여

@@ -403,8 +403,6 @@ menu	Bring All to Front	Všechna okna do popředí
 	Space not left: try again	Prostor nebyl opuštěn: zkuste to znovu
 	Space not left: members remain	Prostor nebyl opuštěn: členové zůstávají
 	This cannot be undone	Tuto akci nelze vrátit zpět
-	You still have rooms in this space.	V tomto prostoru máte stále místnosti.
-	You are the last admin of the space.	Jste poslední správce prostoru.
 	Make admin	Udělat správcem
 	Rooms not available	Místnosti nejsou dostupné
 	Add existing room	Přidat existující místnost
@@ -437,7 +435,6 @@ menu	Bring All to Front	Všechna okna do popředí
 	Device name	Název zařízení
 	New recovery key	Nový klíč pro obnovení
 	Done	Hotovo
-	Direct chat	Přímý chat
 	Room	Místnost
 	Space	Prostor
 	Join a room	Připojit se k místnosti
@@ -695,3 +692,5 @@ menu	Bring All to Front	Všechna okna do popředí
 	Unmute	Zapnout zvuk
 	Photos	Fotky
 	Videos	Videa
+tab	Direct	Přímý
+tab	Join	Vstoupit

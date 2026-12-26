@@ -59,6 +59,13 @@ pub const SPACING_LIST_TEXT_GAP: f32 = 2.;
 pub const WALLPAPER_INK_OPACITY: f32 = 7.;
 pub const SCRIM: u32 = 0x00000066;
 pub const AVATAR_FALLBACK: u32 = 0x53936b;
+pub const FILE_DOCUMENT: u32 = 0xb83b3b;
+pub const FILE_SHEET: u32 = 0x1f7a49;
+pub const FILE_ARCHIVE: u32 = 0x9a6208;
+pub const FILE_PICTURE: u32 = 0x7446c4;
+pub const FILE_AUDIO: u32 = 0xae3b82;
+pub const FILE_VIDEO: u32 = 0x1f6dad;
+pub const FILE_OTHER: u32 = 0x4b6b80;
 
 /// Classic, Day, Dark, Night.
 pub const THEMES: [ThemeTokens; 4] = [

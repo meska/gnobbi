@@ -237,13 +237,13 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             if !tombstoned {
                 composer::panel(crate::bar(t), false).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let target = crate::session::Target::Window(scope.clone());
-                    let (mut cancel, mut attach, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    let (mut attach, mut poll, mut picked, mut pasted, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
                     let mut stop = None;
                     for u in s.uploads_of(scope) {
                         if ui.push_id(("upload", u.id.as_str()), |ui| crate::media_cards::upload_card(ui, &u.name, u.sent, u.total, t)).inner { stop = Some(u.id.clone()); }
                     }
                     let recording = s.recording(&target);
-                    to_send = composer::show(ui, &format!("{}{}", composer::WINDOW, scope.room_id.as_str()), &mut w.draft, composer::Mode::Send, w.attachment.as_mut(), &mut cancel, &mut attach, &mut poll, &mut picked, &mut pasted, recording, &mut voice, &[], &mut w.mentions, Some((&mut s.stickers, &s.avatars)), t);
+                    to_send = composer::show(ui, &format!("{}{}", composer::WINDOW, scope.room_id.as_str()), &mut w.draft, composer::Mode::Send, w.attachment.as_mut(), &mut attach, &mut poll, &mut picked, &mut pasted, recording, &mut voice, &[], &mut w.mentions, Some((&mut s.stickers, &s.avatars)), t);
                     if let Some(id) = stop { s.cancel_upload(&id); }
                     w.poll_open |= poll;
                     // Files dropped on this window and the ones picked in its menu go to its room.
@@ -348,7 +348,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 w.activity(scope);
             }
             if s.viewer_window() == Some(scope) { s.show_viewer_in(ui.ctx(), w.messages.as_ref()); }
-            crate::roomedit::window(ui.ctx(), s, Some(scope));
+            crate::roomedit::window(ui.ctx(), s, Some(scope), t);
             crate::report::window(ui.ctx(), s, Some(scope), t);
             crate::upgrade::window(ui.ctx(), s, Some(scope), t);
         });

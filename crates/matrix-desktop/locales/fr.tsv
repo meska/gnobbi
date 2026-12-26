@@ -404,8 +404,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Space not left: try again	Espace non quitté : réessayez
 	Space not left: members remain	Espace non quitté : il reste des membres
 	This cannot be undone	Cette action est irréversible
-	You still have rooms in this space.	Il vous reste des salons dans cet espace.
-	You are the last admin of the space.	Vous êtes le dernier administrateur de l’espace.
 	Make admin	Nommer administrateur
 	Rooms not available	Salons indisponibles
 	Add existing room	Ajouter un salon existant
@@ -438,7 +436,6 @@ menu	Bring All to Front	Tout ramener au premier plan
 	Device name	Nom de l’appareil
 	New recovery key	Nouvelle clé de récupération
 	Done	Terminé
-	Direct chat	Discussion directe
 	Room	Salon
 	Space	Espace
 	Join a room	Rejoindre un salon
@@ -741,3 +738,5 @@ room_access	Invite only	Sur invitation uniquement
 	Unmute	Activer le son
 	Photos	Photos
 	Videos	Vidéos
+tab	Direct	Direct
+tab	Join	Rejoindre

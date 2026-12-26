@@ -404,8 +404,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Space not left: try again	Nem léptél ki a térből: próbáld újra
 	Space not left: members remain	Nem léptél ki a térből: maradtak tagok
 	This cannot be undone	Ez nem vonható vissza
-	You still have rooms in this space.	Még vannak szobáid ebben a térben.
-	You are the last admin of the space.	Te vagy a tér utolsó adminisztrátora.
 	Make admin	Adminisztrátorrá tétel
 	Rooms not available	A szobák nem érhetők el
 	Add existing room	Meglévő szoba hozzáadása
@@ -438,7 +436,6 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Device name	Eszköz neve
 	New recovery key	Új helyreállítási kulcs
 	Done	Kész
-	Direct chat	Közvetlen csevegés
 	Room	Szoba
 	Space	Tér
 	Join a room	Csatlakozás szobához
@@ -696,3 +693,5 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Unmute	Némítás feloldása
 	Photos	Fotók
 	Videos	Videók
+tab	Direct	Közvetlen
+tab	Join	Belépés

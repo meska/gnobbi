@@ -7537,7 +7537,7 @@ mod leave_tests {
         let mut seen = vec![];
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| crate::roomedit::show(ui.ctx(), &mut s, rights, title));
+            let mut out = ctx.run_ui(input, |ui| crate::roomedit::show(ui.ctx(), &mut s, rights, title, &matrix_desktop::DARK));
             out.textures_delta.clear();
             seen = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| n.label().or(n.value()).map(|l| (l.to_string(), !n.is_disabled()))).collect();
         }

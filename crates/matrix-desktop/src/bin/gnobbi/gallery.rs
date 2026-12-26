@@ -154,8 +154,8 @@ pub fn demo(ctx: &egui::Context, t: &matrix_desktop::DesignTokens) {
     DEMO.with_borrow_mut(|(draft, pending, avatars, panel)| {
         egui::Area::new(egui::Id::new("gallery-demo")).anchor(egui::Align2::LEFT_BOTTOM, [0., 0.]).show(ctx, |ui| {
             ui.set_width(ctx.content_rect().width());
-            let (mut cancel, mut acts, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-            crate::composer::show(ui, "", draft, crate::composer::Mode::Send, pending.as_mut(), &mut cancel, &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((panel, avatars)), t);
+            let (mut acts, mut poll, mut picked, mut pasted, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+            crate::composer::show(ui, "", draft, crate::composer::Mode::Send, pending.as_mut(), &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((panel, avatars)), t);
             for path in picked {
                 let (name, data) = (path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::fs::read(&path).unwrap_or_default());
                 match pending {

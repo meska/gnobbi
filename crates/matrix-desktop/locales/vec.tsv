@@ -217,7 +217,6 @@ menu	Paste	Incola
 	Demo room {n}	Stansa demo {n}
 	Device name	Nome del aparato
 	Did the other device read the code?	El altro aparato el ga leto el còdese?
-	Direct chat	Ciacola direta
 	Document	Documento
 	Don't ask again for this account	No sta domandarlo pì par sto conto
 	Download	Descarga
@@ -625,9 +624,7 @@ menu	Paste	Incola
 	Yes	Sì
 	Yesterday	Ièri
 	You are offline	Ti xe fora linea
-	You are the last admin of the space.	Ti xe l'ultimo aministradòr del spassio.
 	You do not have permission to edit «{name}»	No ti ga i parmessi par modifegare «{name}»
-	You still have rooms in this space.	Ti ga ancora stanse in sto spassio.
 	Your reaction	La to reasion
 	Your server	El to server
 	Your server cannot reach this server	El to server no 'l riva a sto server
@@ -970,3 +967,5 @@ room_access	Public	Pùblica
 	Copy failed	Copia no riusìa
 	Zoom in	Visìna
 	Zoom out	Slontana
+tab	Direct	Direta
+tab	Join	Vien drento

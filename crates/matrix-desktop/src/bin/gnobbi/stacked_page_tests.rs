@@ -211,3 +211,40 @@ fn desktop_keeps_the_chat_header_and_pins_beside_the_page() {
         assert!(buttons.iter().any(|b| b.0 == "Search in room"), "{name}: {buttons:?}");
     }
 }
+
+/// A notification tap opens the chat while Settings is still up: the floating phone composer must not be painted over the page.
+#[test]
+fn a_drawer_page_is_never_under_the_phone_composer() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    let ctx = crate::icons::test_context();
+    ctx.enable_accesskit();
+    let mut app = app();
+    draw(&ctx, &mut app, 436., vec![]);
+    app.rail.set_settings(true);
+    draw(&ctx, &mut app, 436., vec![]);
+    app.session.as_mut().unwrap().opened = true;
+    let (_, buttons) = draw(&ctx, &mut app, 436., vec![]);
+    assert!(!app.list_open && app.rail.any_drawer(), "the chat is current with the page still open");
+    assert!(named(&buttons, "Attach a file").is_none(), "composer over the page: {buttons:?}");
+    app.rail.set_settings(false);
+    let (_, buttons) = draw(&ctx, &mut app, 436., vec![]);
+    assert!(named(&buttons, "Attach a file").is_some(), "composer back in the chat: {buttons:?}");
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// Replying: the bar over the field names the author and quotes one line of the message.
+#[test]
+fn the_reply_bar_quotes_the_message() {
+    let ctx = crate::icons::test_context();
+    ctx.enable_accesskit();
+    let mut app = app();
+    let s = app.session.as_mut().unwrap();
+    let scope = s.draft_scope.clone().unwrap();
+    s.messages = Some(matrix_desktop::DemoHistory::new(scope.clone(), 3));
+    let row = s.messages.as_ref().unwrap().events()[2].clone();
+    s.target = Some((row.id.clone(), crate::composer::Mode::Reply));
+    let (texts, _) = draw(&ctx, &mut app, 1280., vec![]);
+    let line = crate::composer::quote_line(&row);
+    // The bubble holds all three lines: only the bar shows the first one alone.
+    assert!(texts.contains(&line), "no quoted «{line}»: {texts:?}");
+}

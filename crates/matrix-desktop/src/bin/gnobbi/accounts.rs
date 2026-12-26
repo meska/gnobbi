@@ -118,19 +118,19 @@ fn save_buttons(ui: &mut egui::Ui, f: &mut Form, dirty: bool, edited: bool) -> b
 fn profile_buttons(ui: &mut egui::Ui, f: &mut Form, can_photo: bool, on_server: bool, busy: bool, dirty: bool, edited: bool) -> (bool, bool) {
     let (mut choose, mut save) = (false, false);
     if can_photo {
-        ui.horizontal_wrapped(|ui| {
-            choose = ui.button(i18n::t("Choose photo…")).clicked();
-            let has_photo = match f.photo {
-                Photo::Keep => on_server,
-                Photo::Set(..) => true,
-                Photo::Remove => false,
-            };
-            if has_photo && ui.button(i18n::t("Remove photo")).clicked() {
-                // Nothing to remove on the server: dropping the choice is enough.
-                f.photo = if on_server { Photo::Remove } else { Photo::Keep };
-                f.editor = None;
-            }
-        });
+        let has_photo = match f.photo {
+            Photo::Keep => on_server,
+            Photo::Set(..) => true,
+            Photo::Remove => false,
+        };
+        let labels = [i18n::t("Choose photo…"), i18n::t("Remove photo")];
+        let pressed = button_row(ui, "photo-buttons", &labels[..if has_photo { 2 } else { 1 }]);
+        choose = pressed == Some(0);
+        if pressed == Some(1) {
+            // Nothing to remove on the server: dropping the choice is enough.
+            f.photo = if on_server { Photo::Remove } else { Photo::Keep };
+            f.editor = None;
+        }
     }
     ui.horizontal(|ui| {
         ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
@@ -144,17 +144,39 @@ fn profile_buttons(ui: &mut egui::Ui, f: &mut Form, can_photo: bool, on_server: 
     (choose, save)
 }
 
+/// Buttons side by side; on touch they share the row equally when they fit and each takes a whole one when not. The pressed one.
+fn button_row(ui: &mut egui::Ui, id: &str, labels: &[&str]) -> Option<usize> {
+    let mut pressed = None;
+    if !crate::mobile::touch() {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in labels.iter().enumerate() {
+                if ui.button(*label).clicked() {
+                    pressed = Some(i);
+                }
+            }
+        });
+        return pressed;
+    }
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = labels.iter().map(|l| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x).fold(0., f32::max);
+    let basis = (widest + 2. * ui.spacing().button_padding.x).min(ui.available_width());
+    crate::metrics::adaptive_row(ui, id, crate::metrics::get().gap, |row| {
+        for (i, label) in labels.iter().enumerate() {
+            row.elastic(basis, |ui| {
+                if ui.add_sized([ui.available_width(), crate::metrics::button()], egui::Button::new(*label)).clicked() {
+                    pressed = Some(i);
+                }
+            });
+        }
+    });
+    pressed
+}
+
 /// «Genera gnomo» / «Genera gnoma»: both off while a picture is on its way. Returns the pressed gender (true = female).
 fn gnome_buttons(ui: &mut egui::Ui, f: &Form) -> Option<bool> {
     let mut asked = None;
     ui.add_enabled_ui(!f.editor.as_ref().is_some_and(Editor::busy), |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (female, label) in [(false, "Generate gnome"), (true, "Generate female gnome")] {
-                if ui.button(i18n::t(label)).clicked() {
-                    asked = Some(female);
-                }
-            }
-        });
+        asked = button_row(ui, "gnome-buttons", &[i18n::t("Generate gnome"), i18n::t("Generate female gnome")]).map(|i| i == 1);
     });
     asked
 }
@@ -569,24 +591,22 @@ impl SignOut {
             if !line.is_empty() {
                 ui.label(line);
             }
-            let tall = egui::vec2(0., crate::metrics::button());
-            ui.horizontal_wrapped(|ui| match &self.phase {
+            match &self.phase {
                 Phase::Waiting(_) => {
                     ui.spinner();
                 }
                 phase => {
                     let failed = matches!(phase, Phase::Failed);
-                    if ui.add(egui::Button::new(i18n::t("Cancel")).min_size(tall)).clicked() {
+                    let go = i18n::t(if failed { "Remove from this device" } else { "Log out" });
+                    let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), go, (true, true), false, crate::dialog::Tone::Danger);
+                    if no {
                         step = Some(if failed { SignOutStep::Restart } else { SignOutStep::Close });
                     }
-                    // Text is the surface colour: tests/mention_contrast.rs holds surface-on-error at >=4.5:1 in every theme.
-                    let red = ui.visuals().error_fg_color;
-                    let go = egui::Button::new(RichText::new(i18n::t(if failed { "Remove from this device" } else { "Log out" })).color(ui.visuals().window_fill)).fill(red).min_size(tall);
-                    if ui.add(go).clicked() {
+                    if yes.clicked() {
                         step = Some(if failed { SignOutStep::Remove } else { SignOutStep::Start });
                     }
                 }
-            });
+            }
         }));
         if step.is_none() && modal.should_close() && !matches!(self.phase, Phase::Waiting(_)) {
             step = Some(if matches!(self.phase, Phase::Failed) { SignOutStep::Restart } else { SignOutStep::Close });

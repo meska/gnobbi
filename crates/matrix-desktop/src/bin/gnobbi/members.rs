@@ -1,6 +1,6 @@
 //! Member administration of a room or a space: «Invita», «Espelli»/«Blocca» with an optional reason, «Bloccati» with «Sblocca».
 use crate::list::rgb;
-use eframe::egui::{self, Align, Align2, RichText};
+use eframe::egui::{self, Align, RichText};
 use matrix_desktop::{DesignTokens, i18n};
 use matrix_domain::RoomScope;
 use matrix_engine::operations::{BannedMember, Member, MemberPermissions, Moderation};
@@ -461,8 +461,7 @@ pub fn dialogs(ctx: &egui::Context, s: &mut crate::session::Session, admin: &mut
     let mut send = None;
     if let Some(d) = &mut admin.dialog {
         let (verb, mut cancel) = (if d.ban { i18n::t("Ban") } else { i18n::t("Kick") }, false);
-        egui::Window::new(verb).id(egui::Id::new("member-dialog")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-            ui.set_width(crate::dir::fit(ui, 340.));
+        let closed = crate::dialog::show(ctx, "member-dialog", verb, egui::Order::Foreground, !admin.busy, |ui| {
             ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(&d.name)).strong()).truncate());
             ui.add_space(4.);
             ui.add_enabled_ui(!admin.busy, |ui| ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut d.reason).hint_text(i18n::t("Reason"))));
@@ -470,25 +469,18 @@ pub fn dialogs(ctx: &egui::Context, s: &mut crate::session::Session, admin: &mut
                 ui.colored_label(rgb(t.error), i18n::t("Failed"));
             }
             ui.add_space(8.);
-            ui.horizontal(|ui| {
-                if admin.busy {
-                    ui.spinner();
-                    return;
-                }
-                if ui.button(RichText::new(verb).color(rgb(t.error))).clicked() {
-                    let reason = d.reason.trim().to_owned();
-                    send = Some((d.user_id.clone(), if d.ban { Moderation::BanWith(reason) } else { Moderation::KickWith(reason) }));
-                }
-                cancel = ui.button(i18n::t("Cancel")).clicked();
-            });
-        }));
-        if cancel {
+            let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), verb, (!admin.busy, !admin.busy), admin.busy, crate::dialog::Tone::Danger);
+            cancel = no;
+            if yes.clicked() {
+                let reason = d.reason.trim().to_owned();
+                send = Some((d.user_id.clone(), if d.ban { Moderation::BanWith(reason) } else { Moderation::KickWith(reason) }));
+            }
+        });
+        if cancel || closed {
             (admin.dialog, admin.failed) = (None, false);
         }
     } else if admin.inviting {
-        let mut open = true;
-        egui::Window::new(i18n::t("Invite")).id(egui::Id::new("member-invite")).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-            ui.set_width(crate::dir::fit(ui, 340.));
+        let closed = crate::dialog::show(ctx, "member-invite", i18n::t("Invite"), egui::Order::Foreground, true, |ui| {
             ui.add_enabled_ui(!admin.busy, |ui| {
                 if let Some(user) = crate::newchat::people(ui, s, t) {
                     send = Some((user, Moderation::Invite));
@@ -499,8 +491,8 @@ pub fn dialogs(ctx: &egui::Context, s: &mut crate::session::Session, admin: &mut
             } else if admin.failed {
                 ui.colored_label(rgb(t.error), i18n::t("Failed"));
             }
-        }));
-        if !open {
+        });
+        if closed {
             (admin.inviting, admin.failed) = (false, false);
         }
     }

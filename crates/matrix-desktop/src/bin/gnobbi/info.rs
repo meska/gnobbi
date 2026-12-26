@@ -689,16 +689,13 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
         });
     }));
     egui::Panel::bottom("thread-input").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
-        if let Some((_, name)) = &th.reply_to {
-            let label = if name.is_empty() { i18n::t_ctx("banner", "Reply").to_owned() } else { i18n::t("Reply to {name}").replace("{name}", name) };
-            ui.horizontal(|ui| {
-                ui.add_space(12.);
-                ui.add(egui::Label::new(label).truncate());
-                if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Cancel reply")).clicked() { th.reply_to = None; }
-            });
+        if let Some((id, name)) = &th.reply_to {
+            let title = if name.is_empty() { i18n::t_ctx("banner", "Reply").to_owned() } else { i18n::t("Reply to {name}").replace("{name}", name) };
+            let line = th.history.as_ref().and_then(|h| h.row(id)).map(crate::composer::quote_line).unwrap_or_default();
+            if crate::composer::quote_bar(ui, &title, &line, t) { th.reply_to = None; }
         }
-        let (mut cancel, mut poll) = (false, false);
-        out.send = crate::composer::show(ui, crate::composer::THREAD, &mut th.draft, crate::composer::Mode::Send, th.attachment.as_mut(), &mut cancel, &mut out.attach, &mut poll, &mut out.picked, &mut out.pasted, recording, &mut out.voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
+        let mut poll = false;
+        out.send = crate::composer::show(ui, crate::composer::THREAD, &mut th.draft, crate::composer::Mode::Send, th.attachment.as_mut(), &mut out.attach, &mut poll, &mut out.picked, &mut out.pasted, recording, &mut out.voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
     }));
     th.tail_visible = false;
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(rgb(t.thread_background))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {

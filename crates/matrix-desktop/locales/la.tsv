@@ -302,7 +302,6 @@ menu	Window	Fenestra
 	Device name	Nomen instrumenti
 	New recovery key	Clavis recuperationis nova
 	Done	Factum
-	Direct chat	Colloquium privatum
 	Room	Cubiculum
 	Space	Spatium
 	Join a room	Cubiculo te adiunge
@@ -717,9 +716,7 @@ room_access	Invite only	Solo invitatu
 	Write only the server name, without a path	Nomen servitoris tantum scribe, sine via
 	Wrong key. Check it and try again.	Clavis falsa. Inspice et iterum conare.
 	Wrong unlock passphrase	Phrasis aperiendi falsa
-	You are the last admin of the space.	Tu es ultimus administrator spatii.
 	You do not have permission to edit «{name}»	Non habes permissionem «{name}» emendandi
-	You still have rooms in this space.	Adhuc cubicula in hoc spatio habes.
 	Your server cannot reach this server	Servitor tuus hunc servitorem attingere non potest
 	Zoom	Amplifica
 	another installation in progress	alia installatio procedit
@@ -970,3 +967,5 @@ room_access	Public	Publicum
 	Copy failed	Exscriptio defecit
 	Zoom in	Admove
 	Zoom out	Amove
+tab	Direct	Directus
+tab	Join	Intra

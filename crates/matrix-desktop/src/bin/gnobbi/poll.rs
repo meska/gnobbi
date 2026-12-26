@@ -167,9 +167,8 @@ impl Form {
 
 /// `Some(Some(draft))`: «Send» was pressed; `Some(None)`: the window was closed; the caller sends it to the room it belongs to.
 pub fn show(ctx: &egui::Context, f: &mut Form, t: &matrix_desktop::DesignTokens) -> Option<Option<PollDraft>> {
-    let (mut open, mut sent) = (true, None);
-    egui::Window::new(i18n::t("New poll")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_min_width(crate::dir::fit(ui, 320.));
+    let mut sent = None;
+    let closed = crate::dialog::show(ctx, "new-poll", i18n::t("New poll"), egui::Order::Foreground, true, |ui| {
         ui.add_sized([ui.available_width(), crate::metrics::button()], crate::metrics::line(&mut f.question).hint_text(i18n::t("Question")));
         let mut remove = None;
         egui::ScrollArea::vertical().max_height(300.).show(ui, |ui| {
@@ -198,8 +197,8 @@ pub fn show(ctx: &egui::Context, f: &mut Form, t: &matrix_desktop::DesignTokens)
             sent = Some(draft);
             *f = Form::default();
         }
-    }));
-    if sent.is_some() { Some(sent) } else { (!open).then_some(None) }
+    });
+    if sent.is_some() { Some(sent) } else { closed.then_some(None) }
 }
 
 #[cfg(test)]

@@ -434,8 +434,6 @@ menu	Bring All to Front	Усі вікна на передній план
 	Space not left: try again	Не вдалося залишити простір: спробуйте ще раз
 	Space not left: members remain	Простір не залишено: лишилися учасники
 	This cannot be undone	Цю дію не можна скасувати
-	You still have rooms in this space.	У цьому просторі у вас ще є кімнати.
-	You are the last admin of the space.	Ви останній адміністратор простору.
 	Make admin	Призначити адміном
 	Rooms not available	Кімнати недоступні
 	Add existing room	Додати наявну кімнату
@@ -472,7 +470,6 @@ menu	Bring All to Front	Усі вікна на передній план
 	New recovery key	Новий ключ відновлення
 	Done	Готово
 # newchat
-	Direct chat	Особистий чат
 	Room	Кімната
 	Space	Простір
 	Join a room	Приєднатися до кімнати
@@ -781,3 +778,5 @@ menu	Bring All to Front	Усі вікна на передній план
 	Unmute	Увімкнути звук
 	Photos	Фото
 	Videos	Відео
+tab	Direct	Особистий
+tab	Join	Увійти

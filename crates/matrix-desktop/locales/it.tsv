@@ -519,8 +519,6 @@ menu	Bring All to Front	Porta tutto in primo piano
 	Space not left: try again	Spazio non lasciato: riprova
 	Space not left: members remain	Spazio non lasciato: restano dei membri
 	This cannot be undone	Azione irreversibile
-	You still have rooms in this space.	Ci sono ancora tue stanze in questo spazio.
-	You are the last admin of the space.	Sei l'ultimo amministratore dello spazio.
 	Make admin	Rendi amministratore
 	Rooms not available	Stanze non disponibili
 	Add existing room	Aggiungi stanza esistente
@@ -557,7 +555,6 @@ menu	Bring All to Front	Porta tutto in primo piano
 	New recovery key	Nuova chiave di recupero
 	Done	Fatto
 # newchat
-	Direct chat	Chat diretta
 	Room	Stanza
 	Space	Spazio
 	Join a room	Unisciti
@@ -1066,3 +1063,5 @@ room_access	Invite only	Solo su invito
 	Copy image	Copia immagine
 	Image copied	Immagine copiata
 	Copy failed	Copia non riuscita
+tab	Direct	Diretta
+tab	Join	Unisciti

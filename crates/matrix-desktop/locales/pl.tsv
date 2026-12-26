@@ -403,8 +403,6 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Space not left: try again	Nie opuszczono przestrzeni: spróbuj ponownie
 	Space not left: members remain	Nie opuszczono przestrzeni: członkowie pozostają
 	This cannot be undone	Tej operacji nie można cofnąć
-	You still have rooms in this space.	W tej przestrzeni nadal masz pokoje.
-	You are the last admin of the space.	Jesteś ostatnim administratorem przestrzeni.
 	Make admin	Mianuj administratorem
 	Rooms not available	Pokoje niedostępne
 	Add existing room	Dodaj istniejący pokój
@@ -437,7 +435,6 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Device name	Nazwa urządzenia
 	New recovery key	Nowy klucz odzyskiwania
 	Done	Gotowe
-	Direct chat	Czat bezpośredni
 	Room	Pokój
 	Space	Przestrzeń
 	Join a room	Dołącz do pokoju
@@ -695,3 +692,5 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Unmute	Włącz dźwięk
 	Photos	Zdjęcia
 	Videos	Filmy
+tab	Direct	Osobisty
+tab	Join	Dołącz
