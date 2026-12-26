@@ -2203,7 +2203,8 @@ impl App {
             let ask_version = room.info.upgradable_from.is_some();
             let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
             let mut view = info::AliasView { data: s.aliases.as_ref(), error: s.alias_error, input: &mut alias_input, action: None };
-            dir::panel_end("info").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
+            let below = composer_height(ui.ctx());
+            layout::side_panel(ui, "info", (!single).then_some(300.), below, |ui, width, _| dir::panel_end("info").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| {
                 let admin = s.admin.as_ref().filter(|a| a.scope == room.scope);
                 // With no chat header above, a page keeps its own air from the top edge.
                 if single { ui.add_space(4.); }
@@ -2219,7 +2220,7 @@ impl App {
                     }
                     out = info::show(ui, room, s.members.as_ref(), s.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == room.scope), &s.user, &mut view, (&mut status, hidden_status), upgrade, s.developer.then(|| s.room_cache.as_ref().filter(|(c, _)| *c == room.scope).and_then(|(_, d)| d.as_ref())), &s.avatars, t);
                 }
-            }));
+            })));
             alias_action = view.action.take();
             // Same «back» as the chat header's: `side_on_top_now` closes the page on top.
             self.list_open |= back;
@@ -2267,8 +2268,8 @@ impl App {
     /// «Media, files and links» in place of the info panel.
     fn shared_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool) {
         let Some(s) = &mut self.session else { return };
-        let width = if single { ui.available_width() } else { 420. };
-        let link = s.shared_view(ui, width, single, shared::columns(single), t);
+        let below = composer_height(ui.ctx());
+        let link = layout::side_panel(ui, "shared", (!single).then_some(420.), below, |ui, width, _| s.shared_view(ui, width, single, shared::columns(single), t));
         if link.is_some() { self.pending_web = link; }
     }
 
@@ -2284,7 +2285,8 @@ impl App {
             let can_verify = s.verification.as_ref().is_some_and(|v| v.can_begin());
             let picture = s.profile_picture(profile.avatar.as_deref());
             let copy_json = info::user_copy(s.developer, &id, Some(&profile), rights.as_ref(), s.presence.get(&id).and_then(|(_, x)| *x));
-            dir::panel_end("member").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t)));
+            let below = composer_height(ui.ctx());
+            layout::side_panel(ui, "member", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("member").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| flip = info::card(ui, &id, &profile, rights.as_ref(), load_failed, failed, busy, s.new_failed, me, can_verify, &picture, &mut action, &mut self.confirm, &mut moderation, &mut close, copy_json.as_deref(), t))); });
             match action {
                 Some(info::ProfileAction::Message) => s.start_dm(id.clone()),
                 Some(info::ProfileAction::Mention) => {
@@ -2333,7 +2335,8 @@ impl App {
             let state = s.search.clone();
             let mut selected = None;
             let (mut more, mut back) = (false, false);
-            dir::panel_end("search").exact_size(if single { ui.available_width() } else { 300. }).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), t)));
+            let below = composer_height(ui.ctx());
+            layout::side_panel(ui, "search", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), t))); });
             self.list_open |= back;
             if more { s.more_messages(); }
             if let Some(hit) = selected {
@@ -2372,19 +2375,31 @@ impl App {
             let active = ui.style().visuals.widgets.active.fg_stroke;
             ui.style_mut().visuals.widgets.hovered.fg_stroke = Stroke::NONE;
             ui.style_mut().visuals.widgets.active.fg_stroke = Stroke::NONE;
-            // Its own id in one column: the full width must not become the remembered width of the resizable panel.
-            let panel = if single { dir::panel_end("thread-single").exact_size(ui.available_width()).resizable(false) } else { dir::panel_end("thread").default_size(w).size_range(260. ..=640.).resizable(true) };
-            let shown = panel.show_separator_line(false).frame(bar(t)).show(ui, |ui| {
-                ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
-                ui.style_mut().visuals.widgets.active.fg_stroke = active;
-                out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut s.stickers, &mut acts, &mut close, t, jump);
-                if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, std::time::Instant::now()); }
+            // A wide remembered width gives way to the chat first; only when even the narrowest does not fit beside it, it goes over.
+            let beside = ui.available_width() - layout::CHAT_MIN;
+            let want = (!single).then(|| w.min(beside.max(260.)));
+            let below = composer_height(ui.ctx());
+            let mut over_chat = false;
+            let shown = layout::side_panel(ui, "thread", want, below, |ui, width, over| {
+                over_chat = over;
+                // Its own id in one column and over the chat: neither width must become the remembered one of the resizable panel.
+                let panel = if single { dir::panel_end("thread-single").exact_size(width).resizable(false) }
+                    else if over { dir::panel_end("thread-over").exact_size(width).resizable(false) }
+                    else { dir::panel_end("thread").default_size(width).size_range(260. ..=beside.clamp(260., 640.)).resizable(true) };
+                panel.show_separator_line(false).frame(bar(t)).show(ui, |ui| {
+                    ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
+                    ui.style_mut().visuals.widgets.active.fg_stroke = active;
+                    out = info::thread(ui, &mut th, &s.pictures, &s.avatars, members, recording, &mut s.stickers, &mut acts, &mut close, t, jump);
+                    if acts.flash_drawn && let Some(id) = &acts.flash { s.flash.mark_drawn(id, std::time::Instant::now()); }
+                })
             });
             ui.style_mut().visuals.widgets.hovered.fg_stroke = hovered;
             ui.style_mut().visuals.widgets.active.fg_stroke = active;
             // Saved once the drag is over, not on every frame of it.
             let now = shown.response.rect.width().round() as u32;
-            if !single && !ui.input(|i| i.pointer.any_down()) && self.prefs.thread_width.unwrap_or(320) != now && let Some(dirs) = &self.dirs {
+            if !single && !over_chat && !ui.input(|i| i.pointer.any_down()) && self.prefs.thread_width.unwrap_or(320) != now
+                // Shrunk to leave the chat its room, not by the user: the chosen width stays.
+                && !(w > beside && now as f32 >= beside - 1.) && let Some(dirs) = &self.dirs {
                 self.prefs.thread_width = Some(now);
                 Preferences::update_later(dirs, move |p| p.thread_width = Some(now), |e| matrix_domain::qeprintln!("thread width not saved: {e}"));
             }
@@ -2543,6 +2558,13 @@ impl App {
             });
             ui.min_rect().height()
         });
+        // A side panel over the chat stops above the composer, and is drawn before it: the height of the last pass.
+        let id = composer_height_id(ui.ctx());
+        let height = panel.response.rect.height();
+        if ui.ctx().data(|d| d.get_temp::<f32>(id)) != Some(height) {
+            ui.ctx().data_mut(|d| d.insert_temp(id, height));
+            ui.ctx().request_repaint();
+        }
         if phone {
             let id = egui::Id::new("phone-composer-height");
             let height = panel.inner + 4.;
@@ -3983,6 +4005,10 @@ fn rail_panel(ui: &mut egui::Ui, session: &mut Session, rail_state: &mut rail::S
     pick_account
 }
 
+fn composer_height_id(ctx: &egui::Context) -> egui::Id { egui::Id::new(("composer-height", ctx.viewport_id())) }
+
+fn composer_height(ctx: &egui::Context) -> f32 { ctx.data(|d| d.get_temp(composer_height_id(ctx))).unwrap_or(0.) }
+
 /// A key of the Android on-screen keyboard as egui events. `physical_key: None`: it is not a hardware key, so the composer keeps Return as a new line.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn soft_key_events(k: matrix_desktop::soft_keyboard::Key) -> [egui::Event; 2] {
@@ -4092,6 +4118,9 @@ fn recovery_screen(ui: &mut egui::Ui, t: &DesignTokens, who: Option<(&str, Optio
     (retry, again, out)
 }
 
+/// Narrowest title the header keeps before its buttons give way.
+const TITLE_MIN: f32 = 100.;
+
 /// The chat header of room `scope` (None: `fallback` as title, no buttons), shared by the main window and a room's own window
 /// (`window`: its «⋮» has no «Open in new window»). Info and Search toggle the two flags, which the caller owns (the main
 /// window's are the session's, a window's its own); `buttons` false = title only.
@@ -4107,10 +4136,16 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
         None => (s.header_status(sc), s.header_status_short(sc)),
     });
     let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: pic.as_ref(), title: title.as_deref().unwrap_or(fallback), status: status.as_deref(), status_short: status_short.as_deref() };
+    let menu = room.is_some_and(|(_, r)| !r.info.pending());
     head(ui, &heading, t, |ui| {
         ui.add_space(if single { 4. } else { 12. });
         let (Some(s), Some(scope), true) = (s.as_deref_mut(), scope, buttons) else { return };
-        list::header_menu(ui, s, scope, window, t);
+        // Three buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
+        if menu && ui.available_width() - 3. * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN {
+            list::header_menu(ui, s, scope, window, Some((info, search)), t);
+            return;
+        }
+        list::header_menu(ui, s, scope, window, None, t);
         if icons::button(ui, icons::Icon::Info, *info, i18n::t("Info")).clicked() {
             (*info, *search) = (!*info, false);
         }

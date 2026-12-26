@@ -153,17 +153,19 @@ pub fn emoji_cell(ui: &mut egui::Ui, size: egui::Vec2, glyph: f32, name: &str, e
 ///     row.fixed(|ui| { ui.button("Save"); });
 /// });
 /// ```
-#[allow(dead_code)] // first user: the dialogs that adopt it
 pub struct Row<'a> {
     tui: &'a mut egui_taffy::Tui,
 }
 
-#[allow(dead_code)]
 impl Row<'_> {
     /// An item that keeps its own width; it wraps onto the next line when it does not fit.
     pub fn fixed(&mut self, add: impl FnOnce(&mut egui::Ui)) {
         let style = taffy::Style { flex_grow: 0., flex_shrink: 0., ..Default::default() };
-        self.tui.style(style).ui(add);
+        // Without this a wrappable label reports one letter as its width and the item collapses into a column.
+        self.tui.style(style).ui(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            add(ui);
+        });
     }
 
     /// The item that grows to the space left on its line, never below `min_width` (it wraps instead). Fill the width with `ui.available_width()`.
@@ -173,10 +175,10 @@ impl Row<'_> {
     }
 }
 
-#[allow(dead_code)] // first user: the dialogs that adopt it
 pub fn adaptive_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, gap: f32, add: impl FnOnce(&mut Row)) {
     let style = taffy::Style {
         flex_wrap: taffy::FlexWrap::Wrap,
+        flex_direction: if crate::dir::rtl() { taffy::FlexDirection::RowReverse } else { taffy::FlexDirection::Row },
         gap: taffy::style_helpers::length(gap),
         align_items: taffy::AlignItems::START,
         size: taffy::Size { width: taffy::style_helpers::percent(1.), height: taffy::style_helpers::auto() },
