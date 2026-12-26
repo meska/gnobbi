@@ -2786,11 +2786,12 @@ pub(crate) struct Loaded {
 async fn thread_info(
     room: &matrix_sdk::Room,
     content: &matrix_sdk_ui::timeline::MsgLikeContent,
+    senders: &mut Senders,
 ) -> Option<crate::history::ThreadInfo> {
     use matrix_sdk_ui::timeline::TimelineDetails;
     let summary = content.thread_summary.as_ref()?;
     let latest_sender = match &summary.latest_event {
-        TimelineDetails::Ready(e) => Some(history_sender(room, &e.sender).await),
+        TimelineDetails::Ready(e) => Some(sender_of(room, &e.sender, senders).await),
         _ => None,
     };
     // The SDK's number can be low: `annotate_unread` and `ThreadCounts` give the true one.
@@ -2821,11 +2822,23 @@ fn utd_cause_text(cause: matrix_sdk_crypto::types::events::UtdCause) -> &'static
     }
 }
 
-/// The reactions of one message with the names of who reacted (looked up once per `loaded`).
+/// The members one `loaded` has already read: a big room repeats the same few senders on every row.
+type Senders = std::collections::HashMap<String, crate::history::HistorySender>;
+
+async fn sender_of(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::UserId, senders: &mut Senders) -> crate::history::HistorySender {
+    if let Some(known) = senders.get(id.as_str()) {
+        return known.clone();
+    }
+    let found = history_sender(room, id).await;
+    senders.insert(id.to_string(), found.clone());
+    found
+}
+
+/// The reactions of one message with the names of who reacted.
 async fn reactions_of(
     room: &matrix_sdk::Room,
     reactions: &matrix_sdk_ui::timeline::ReactionsByKeyBySender,
-    names: &mut std::collections::HashMap<String, Option<String>>,
+    senders: &mut Senders,
 ) -> Vec<crate::history::Reaction> {
     use matrix_sdk_ui::timeline::EventSendState;
     let groups = reactions
@@ -2840,13 +2853,9 @@ async fn reactions_of(
         .collect();
     let mut all = crate::history::aggregate_reactions(groups, room.own_user_id().as_str());
     for sender in all.iter_mut().flat_map(|r| r.senders.iter_mut()) {
-        if !names.contains_key(&sender.user_id)
-            && let Ok(user) = matrix_sdk::ruma::UserId::parse(sender.user_id.as_str())
-        {
-            let found = history_sender(room, &user).await.name;
-            names.insert(sender.user_id.clone(), found);
+        if let Ok(user) = matrix_sdk::ruma::UserId::parse(sender.user_id.as_str()) {
+            sender.name = sender_of(room, &user, senders).await.name;
         }
-        sender.name = names.get(&sender.user_id).cloned().flatten();
     }
     all
 }
@@ -2862,7 +2871,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         local: Vec::new(),
     };
     let items = timeline.items().await;
-    let mut names = std::collections::HashMap::new();
+    let mut senders = Senders::new();
     // The originals of replies that are already loaded (what a click on the quote scrolls to).
     let by_id: std::collections::HashMap<&str, &matrix_sdk_ui::timeline::EventTimelineItem> =
         items.iter().filter_map(|i| i.as_event()).filter_map(|e| Some((e.event_id()?.as_str(), e))).collect();
@@ -2881,7 +2890,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
         };
         let Some(content) = event.content().as_msglike() else {
             // Membership, profile and room-state items: shown as status rows, never as bubbles.
-            if let Some(row) = status_row(room, event, id).await {
+            if let Some(row) = status_row(room, event, id, &mut senders).await {
                 out.rows.push(row);
             }
             continue;
@@ -2990,24 +2999,24 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
                     count: senders.len(),
                 }),
         );
-        let reactions = reactions_of(room, event.reactions(), &mut names).await;
+        let reactions = reactions_of(room, event.reactions(), &mut senders).await;
         let row = HistoryEvent {
             event_id: matrix_domain::EventId::new(id.as_str()),
             body,
             outgoing: event.is_own(),
             redacted: matches!(content.kind, MsgLikeKind::Redacted),
             timestamp_ms: event.timestamp().0.into(),
-            sender: history_sender(room, event.sender()).await,
+            sender: sender_of(room, event.sender(), &mut senders).await,
             video,
             audio,
             media,
             styles,
             mentions,
             highlighted: event.is_highlighted(),
-            thread: thread_info(room, content).await,
+            thread: thread_info(room, content, &mut senders).await,
             thread_root: content.thread_root.as_ref().map(|r| matrix_domain::EventId::new(r.as_str())),
             reply_to: match &content.in_reply_to {
-                Some(r) => Some(reply_ref(room, timeline, r, by_id.get(r.event_id.as_str()).copied()).await),
+                Some(r) => Some(reply_ref(room, timeline, r, by_id.get(r.event_id.as_str()).copied(), &mut senders).await),
                 None => None,
             },
             status: false,
@@ -3119,6 +3128,7 @@ async fn reply_ref(
     timeline: &std::sync::Arc<matrix_sdk_ui::timeline::Timeline>,
     r: &matrix_sdk_ui::timeline::InReplyToDetails,
     in_timeline: Option<&matrix_sdk_ui::timeline::EventTimelineItem>,
+    senders: &mut Senders,
 ) -> crate::history::ReplyRef {
     use crate::history::{ReplyDetail, ReplyEntry, ReplySource, ReplyState};
     use matrix_sdk_ui::timeline::{EmbeddedEvent, MsgLikeKind, TimelineDetails};
@@ -3215,7 +3225,7 @@ async fn reply_ref(
             _ => None,
         };
         if text.is_some() {
-            let s = history_sender(room, &orig.sender).await;
+            let s = sender_of(room, &orig.sender, senders).await;
             author = Some(s.name.unwrap_or(s.id));
             preview = text.filter(|t| !t.is_empty());
             state = ReplyState::Resolved;
@@ -3310,11 +3320,12 @@ async fn status_row(
     room: &matrix_sdk::Room,
     event: &matrix_sdk_ui::timeline::EventTimelineItem,
     id: &matrix_sdk::ruma::EventId,
+    senders: &mut Senders,
 ) -> Option<crate::history::HistoryEvent> {
     use crate::status_line::{Status, StatusRow};
     use matrix_sdk::ruma::events::StateEventContentChange::Original;
     use matrix_sdk_ui::timeline::{AnyOtherStateEventContentChange as State, TimelineItemContent as C};
-    let actor = history_sender(room, event.sender()).await;
+    let actor = sender_of(room, event.sender(), senders).await;
     let label = |s: &crate::history::HistorySender| crate::status_line::display_label(s.name.as_deref(), &s.id);
     // `shown` is the person whose avatar leads the row; `subject` is who the sentence is about.
     let mut reason = None;
@@ -3325,7 +3336,7 @@ async fn status_row(
                 _ => None,
             };
             let status = member_status(change.change()?, membership, event.sender() == change.user_id())?;
-            let mut who = history_sender(room, change.user_id()).await;
+            let mut who = sender_of(room, change.user_id(), senders).await;
             who.name = who.name.or_else(|| change.display_name());
             let name = label(&who);
             reason = match change.content() {
@@ -3335,7 +3346,7 @@ async fn status_row(
             (status, who, name)
         }
         C::ProfileChange(change) => {
-            let who = history_sender(room, change.user_id()).await;
+            let who = sender_of(room, change.user_id(), senders).await;
             let status = match (change.displayname_change(), change.avatar_url_change()) {
                 (Some(name), _) => Status::DisplayName { old: name.old.clone(), new: name.new.clone() },
                 (None, Some(_)) => Status::MemberAvatar,

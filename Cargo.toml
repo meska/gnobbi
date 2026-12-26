@@ -18,6 +18,20 @@ debug = 0
 [profile.dev.package.whisper-rs-sys]
 debug-assertions = false
 
+# The store key derivation (PBKDF2) runs on the engine thread at sign-in: unoptimised it holds it for seconds.
+# `test` inherits these.
+# PBKDF2 is generic: it is compiled inside its caller, which needs the level too.
+[profile.dev.package.matrix-sdk-store-encryption]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+
 [profile.test]
 opt-level = 0
 debug = 0
