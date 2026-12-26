@@ -29,7 +29,7 @@ pub enum Mode {
     Edit,
 }
 
-/// Returns the text to send when Enter was pressed on a non-empty draft; `cancel` is set by the X of the mode bar.
+/// Returns the text to send when Enter was pressed on a non-empty draft.
 /// Suffix of the widget ids of the thread drawer's composer, so it can sit beside the main one.
 pub const THREAD: &str = "-thread";
 /// Scope of the composer in a secondary chat window: `WINDOW` followed by the window's room, so two windows never share a widget id
@@ -37,17 +37,46 @@ pub const THREAD: &str = "-thread";
 /// (its files, voice notes, stickers and polls go to the window's room). Location is not offered: it is sent to the open room only.
 pub const WINDOW: &str = "-window";
 
+/// The bar over the field while replying or editing, Telegram-style: an accent edge, whose message, one line of it, an X. True on the X.
+pub fn quote_bar(ui: &mut egui::Ui, title: &str, preview: &str, t: &matrix_desktop::DesignTokens) -> bool {
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        ui.add_space(12.);
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            cancel = crate::info::close_icon(ui, i18n::t("Cancel")).clicked();
+            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
+                let (edge, _) = ui.allocate_exact_size(egui::vec2(3., 32.), egui::Sense::hover());
+                ui.painter().rect_filled(edge, 1., crate::list::rgb(t.accent));
+                ui.with_layout(crate::dir::col(), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    ui.add(egui::Label::new(RichText::new(title).size(12.).strong().color(crate::list::rgb(t.accent))).truncate());
+                    if !preview.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(preview)).size(12.).color(crate::list::rgb(t.secondary))).truncate());
+                    }
+                });
+            });
+        });
+    });
+    cancel
+}
+
+/// The one line of a message quoted in [`quote_bar`]: its first line of text, else what kind of attachment it is.
+pub fn quote_line(row: &matrix_desktop::DemoEvent) -> String {
+    let line = matrix_engine::history::quote_preview(&row.text, row.media.as_ref(), 120);
+    if row.text.trim().is_empty() { i18n::t(&line).to_owned() } else { line }
+}
+
 /// Which composer (its scope) the menu asked to focus; kept until that composer is drawn, then taken: one shared place for chat and thread.
 const FOCUS_ASK: &str = "composer-focus-ask";
 
 pub fn ask_focus(ctx: &egui::Context, scope: &str) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_ASK), scope.to_owned())); }
 
 /// `scope` is `""` for the room composer and `THREAD` for the drawer: the same bar without the wide Emoji and Sticker buttons (their rows are in the attach menu) and without Poll and Location in the attach menu.
-pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
-    crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Composer, |ui| show_bar(ui, scope, draft, mode, attachment, cancel, attach_acts, poll, picked, pasted, recording, voice, members, mentions, stickers, t))
+pub fn show(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, attachment: Option<&mut crate::attach::Pending>, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String> {
+    crate::layout_boxes::around(ui, crate::layout_boxes::Kind::Composer, |ui| show_bar(ui, scope, draft, mode, attachment, attach_acts, poll, picked, pasted, recording, voice, members, mentions, stickers, t))
 }
 
-fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, cancel: &mut bool, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String>{
+fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut attachment: Option<&mut crate::attach::Pending>, attach_acts: &mut crate::attach::Acts, poll: &mut bool, picked: &mut Vec<std::path::PathBuf>, pasted: &mut Option<Pasted>, recording: Option<u64>, voice: &mut Option<VoiceAct>, members: &[matrix_engine::operations::Member], mentions: &mut Vec<matrix_engine::sending::Mention>, mut stickers: Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) -> Option<String>{
     let avatars = stickers.as_ref().map(|(_, a)| *a);
     // The suggestions take Up/Down/Enter/Tab/Esc first, so Enter picks instead of sending.
     crate::mention_popup::keys(ui, egui::Id::new(format!("composer-text{scope}")), draft, members, mentions);
@@ -74,15 +103,6 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
     let composing = ui.data(|d| d.get_temp::<bool>(ime_id)).unwrap_or(false);
     ui.data_mut(|d| d.insert_temp(ime_id, ime_event.unwrap_or(composing)));
     let enter = enter && !composing && ime_event.is_none();
-    if mode != Mode::Send {
-        ui.horizontal(|ui| {
-            ui.add_space(12.);
-            ui.label(RichText::new(if mode == Mode::Reply { i18n::t_ctx("banner", "Reply") } else { i18n::t("Edit") }).strong());
-            if crate::info::close_icon(ui, i18n::t("Cancel")).clicked() {
-                *cancel = true;
-            }
-        });
-    }
     let has_attachment = attachment.is_some();
     let error_id = nid("composer-image-error");
     feed_keyboard_content(ui, nid("composer-text"), matrix_desktop::soft_keyboard::take_content);
@@ -209,7 +229,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         let scroll = egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(0.).id_salt(nid("composer-scroll")).show(&mut child, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, pad as i8)).show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = row; // else the editor is 20 px tall and the text sits at its top
-                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(if thread { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
+                egui::TextEdit::multiline(draft).id(id).ime_purpose(if mode == Mode::Edit { egui::IMEPurpose::Normal } else { egui::IMEPurpose::Message }).desired_rows(1).hint_text(crate::list::one_line(ui, if thread { i18n::t("Reply in thread") } else if touch { i18n::t("Message") } else { i18n::t("Write a message") }, egui::TextStyle::Body.resolve(ui.style()).size, crate::list::rgb(t.placeholder), w)).desired_width(w).horizontal_align(crate::dir::start()).lock_focus(true).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).show(ui)
             }).inner
         });
         let text_h = scroll.content_size.y.min(max_h);
@@ -549,8 +569,8 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
             if phone { let paint = paint.with_clip_rect(ctx.content_rect()); for i in 0..60 { paint.text(ctx.content_rect().left_top() + egui::vec2(16., 8. + 28. * i as f32), egui::Align2::LEFT_TOP, format!("Riga di prova {i}"), egui::FontId::proportional(16.), crate::rgb(t.text)); } }
             let bar = if phone { bar.fill(bar.fill.linear_multiply(PHONE_GLASS)) } else { bar };
             panel(bar, phone).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
-                let (mut cancel, mut acts, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                show(ui, "", draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
+                let (mut acts, mut poll, mut picked, mut pasted, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+                show(ui, "", draft, Mode::Send, None, &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
             }));
         });
     });
@@ -937,8 +957,8 @@ mod image_tests {
             }
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.))), events, ..Default::default() }, |ui| {
                 ui.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
-                let (mut cancel, mut drop, mut poll, mut picked, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                let sent = show(ui, "", &mut draft, Mode::Send, None, &mut cancel, &mut drop, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
+                let (mut drop, mut poll, mut picked, mut pasted, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+                let sent = show(ui, "", &mut draft, Mode::Send, None, &mut drop, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
                 assert!(sent.is_none());
                 if frame == 3 { assert!(matches!(pasted, Some(Pasted::Picture(_)))); }
             });
@@ -962,9 +982,9 @@ mod paste_path_tests {
             let events = if frame == 3 { events.clone() } else { vec![] };
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.))), events, ..Default::default() }, |ui| {
                 ui.memory_mut(|m| m.request_focus(egui::Id::new("composer-text")));
-                let (mut cancel, mut acts, mut poll, mut pasted, mut voice) = (false, crate::attach::Acts::default(), false, None, None);
+                let (mut acts, mut poll, mut pasted, mut voice) = (crate::attach::Acts::default(), false, None, None);
                 let mut got = Vec::new();
-                show(ui, "", &mut draft, Mode::Send, None, &mut cancel, &mut acts, &mut poll, &mut got, &mut pasted, recording, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
+                show(ui, "", &mut draft, Mode::Send, None, &mut acts, &mut poll, &mut got, &mut pasted, recording, &mut voice, &[], &mut vec![], None, &matrix_desktop::LIGHT);
                 if frame == 3 { picked = got; picture = matches!(pasted, Some(Pasted::Picture(_))); }
             });
             output.textures_delta.clear();
@@ -1117,8 +1137,8 @@ mod tests {
             for frame in 0..6 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
                     super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                     });
                 });
                 if frame == 0 {
@@ -1167,10 +1187,10 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, self.height))), events, ..Default::default() }; // tall: the open drawer pushes the bar down
             let mut out = self.ctx.run_ui(input, |ui| {
                 super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                    let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
                     c |= self.poll.get();
                     let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                    super::show(ui, self.scope, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    super::show(ui, self.scope, &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     self.poll.set(c);
                     self.picked.borrow_mut().extend(d);
                 });
@@ -1402,9 +1422,9 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
                 let out = bar.ctx.run_ui(input, |ui| {
                     super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     });
                 });
                 let field = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Rect(r) if r.corner_radius.nw >= 20 => Some(r.rect), _ => None }).expect("the pill");
@@ -1432,9 +1452,9 @@ mod tests {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
                 let out = bar.ctx.run_ui(input, |ui| {
                     super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                        let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
                         let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
                     });
                 });
                 let screen = bar.ctx.content_rect();
@@ -1481,8 +1501,8 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
             let mut out = bar.ctx.run_ui(input, |ui| {
                 super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                    let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (String::new(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                    super::show(ui, super::THREAD, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                    let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    super::show(ui, super::THREAD, &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                 });
             });
             out.textures_delta.clear();
@@ -1515,9 +1535,9 @@ mod tests {
         let insets = egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: if kb > 0. { kb } else { 34. }, ..Default::default() });
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), safe_area_insets: Some(insets), events, ..Default::default() };
         let mut out = bar.ctx.run_ui(input, |ui| { let mut ui = crate::mobile::safe_ui(ui, egui::Color32::BLACK); super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(&mut ui, |ui| {
-            let (mut a, mut b, mut c, mut d, mut e, mut f) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
+            let (mut b, mut c, mut d, mut e, mut f) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
             let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
-            super::show(ui, "", draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+            super::show(ui, "", draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
         }); });
         out.textures_delta.clear();
         crate::mobile::set_keyboard_moving(false);
@@ -1771,8 +1791,8 @@ mod tests {
                 for _ in 0..4 {
                     let mut out = ctx.run_ui(input.clone(), |ui| {
                         let r = super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                            let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                            super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                            let (mut draft, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                            super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                         });
                         heights.push(r.response.rect.height());
                     });
@@ -1823,8 +1843,8 @@ mod tests {
         for _ in 0..4 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
                 let r = super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                    let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                    super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                    let (mut draft, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                 });
                 h = r.response.rect.height();
             });
@@ -1867,8 +1887,8 @@ mod tests {
             }
             let mut out = ctx.run_ui(input, |ui| {
                 let r = super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                    let (mut a, mut b, mut c, mut d, mut e, mut f) = (false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                    sent = super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                    let (mut b, mut c, mut d, mut e, mut f) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    sent = super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                 });
                 panel_right = r.response.rect.right();
                 panel_bottom = r.response.rect.bottom();
@@ -1959,8 +1979,8 @@ mod tests {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., 600.))), predicted_dt: 1., ..Default::default() };
             for _ in 0..4 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                    super::show(ui, super::THREAD, &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                    let (mut draft, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                    super::show(ui, super::THREAD, &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                 });
                 out.textures_delta.clear();
             }
@@ -1989,8 +2009,8 @@ mod tests {
                 for _ in 0..4 {
                     let mut out = ctx.run_ui(input.clone(), |ui| {
                         super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| {
-                            let (mut draft, mut a, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), false, crate::attach::Acts::default(), false, Vec::new(), None, None);
-                            super::show(ui, "", &mut draft, super::Mode::Send, None, &mut a, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                            let (mut draft, mut b, mut c, mut d, mut e, mut f) = (text.to_owned(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                            super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
                         });
                     });
                     out.textures_delta.clear();

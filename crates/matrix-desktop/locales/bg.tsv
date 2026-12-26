@@ -434,8 +434,6 @@ menu	Bring All to Front	Всички най-отпред
 	Space not left: try again	Пространството не е напуснато: опитайте пак
 	Space not left: members remain	Пространството не е напуснато: има още участници
 	This cannot be undone	Това не може да се отмени
-	You still have rooms in this space.	Все още имате стаи в това пространство.
-	You are the last admin of the space.	Вие сте последният администратор на пространството.
 	Make admin	Направи админ
 	Rooms not available	Стаите не са налични
 	Add existing room	Добави съществуваща стая
@@ -472,7 +470,6 @@ menu	Bring All to Front	Всички най-отпред
 	New recovery key	Нов ключ за възстановяване
 	Done	Готово
 # newchat
-	Direct chat	Личен чат
 	Room	Стая
 	Space	Пространство
 	Join a room	Влез в стая
@@ -781,3 +778,5 @@ menu	Bring All to Front	Всички най-отпред
 	Unmute	Включване на звука
 	Photos	Снимки
 	Videos	Видеа
+tab	Direct	Директен
+tab	Join	Влизане

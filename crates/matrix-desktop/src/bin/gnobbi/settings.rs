@@ -1,6 +1,6 @@
 //! Settings drawer: the saved preferences the GPUI app offers for look and behaviour. Every change is written at once.
 use crate::list::rgb;
-use eframe::egui::{self, Color32, Sense, Vec2};
+use eframe::egui::{self, Sense, Vec2};
 use matrix_desktop::i18n::{self, t as tr};
 use matrix_desktop::{AppDirs, DesignTokens, Preferences};
 
@@ -97,13 +97,24 @@ pub fn choice(ui: &mut egui::Ui, label: &str, selected: &str, add: impl FnOnce(&
 
 /// [`choice`] for a label that appears more than once on the page: `scope` tells the lists apart.
 pub(super) fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            let combo = crate::metrics::clickable(egui::ComboBox::from_id_salt(scope).selected_text(selected).width(150.).show_ui(ui, |ui| crate::dir::scope(ui, add)).response);
-            combo.labelled_by(wrapped_label(ui, label).id);
+    // One row when the label fits beside the list, else the list goes under it; a label never breaks inside a word.
+    let natural = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    let width = ui.available_width();
+    crate::metrics::adaptive_row(ui, ("choice", scope), crate::metrics::get().gap, |row| {
+        let mut name = None;
+        // Not `wrapped_label`: its row layout takes all the height it is offered, a gap under every choice.
+        row.elastic(natural.min(width), |ui| name = Some(ui.add(egui::Label::new(label).wrap()).id));
+        row.fixed(|ui| {
+            let list = egui::ComboBox::from_id_salt(scope).selected_text(selected).width(CHOICE_WIDTH.min(width)).show_ui(ui, |ui| crate::dir::scope(ui, add));
+            let combo = crate::metrics::clickable(list.response);
+            if let Some(name) = name {
+                combo.labelled_by(name);
+            }
         });
     });
 }
+
+const CHOICE_WIDTH: f32 = 150.;
 
 /// One line: «Update available · v» with «Update», or «Updating…», or the error line. Nothing when idle.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
@@ -326,6 +337,57 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
 
 #[cfg(test)]
 mod tests {
+    /// A phone at zoom 150 (291 pt): no «choice» label breaks inside a word, and the list stays on screen.
+    #[test]
+    fn a_choice_label_never_breaks_inside_a_word_in_any_catalog() {
+        use super::{choice, tr};
+        use eframe::egui;
+        use matrix_desktop::i18n;
+        const LABELS: [&str; 10] = ["Text size", "Buttons and icons size", "Language", "Theme", "Accent", "Chat background", "Icon", "Automatic night", "Push", "Pack"];
+        crate::mobile::FORCE_TOUCH.set(true);
+        let mut failures = Vec::new();
+        for lang in i18n::LANGUAGES.iter().map(|l| l.code) {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            for width in [291., 436.] {
+                let ctx = crate::icons::test_context();
+                ctx.enable_accesskit();
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.))), ..Default::default() };
+                let mut out = None;
+                for _ in 0..4 {
+                    // As on «Customize»: 20 pt margins and the longest value, «follow the system (150%)».
+                    let shown = format!("{} (150%)", matrix_desktop::TextSize::System.label());
+                    let mut o = ctx.run_ui(input.clone(), |ui| {
+                        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(20, 0)).show(ui, |ui| LABELS.iter().for_each(|l| choice(ui, tr(l), &shown, |_| {})));
+                    });
+                    o.textures_delta.clear();
+                    out = Some(o);
+                }
+                let out = out.unwrap();
+                let mut tops: Vec<f64> = out.platform_output.accesskit_update.iter().flat_map(|u| &u.nodes).filter(|(_, n)| n.role() == egui::accesskit::Role::ComboBox).filter_map(|(_, n)| n.bounds().map(|b| b.y0)).collect();
+                tops.sort_by(f64::total_cmp);
+                if tops.windows(2).any(|w| w[1] - w[0] > 130.) {
+                    failures.push(format!("{lang} {width}: a gap between the choices {tops:?}"));
+                }
+                for c in &out.shapes {
+                    let egui::Shape::Text(t) = &c.shape else { continue };
+                    let broken = t.galley.rows.windows(2).any(|w| !w[0].ends_with_newline && w[0].glyphs.last().zip(w[1].glyphs.first()).is_some_and(|(a, b)| !a.chr.is_whitespace() && !b.chr.is_whitespace() && a.chr != '-' && a.chr.is_alphabetic() && !matches!(a.chr, '\u{3000}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')));
+                    if broken {
+                        failures.push(format!("{lang} {width}: «{}» broken in a word", t.galley.text()));
+                    }
+                }
+                let nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+                for b in nodes.filter(|(_, n)| n.role() == egui::accesskit::Role::ComboBox).filter_map(|(_, n)| n.bounds()) {
+                    if b.x0 < -0.5 || b.x1 as f32 > width - 19.5 {
+                        failures.push(format!("{lang} {width}: list outside the screen {b:?}"));
+                    }
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     use eframe::egui;
 
     fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {

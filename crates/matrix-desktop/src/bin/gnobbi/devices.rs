@@ -196,11 +196,11 @@ fn secret_row(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, button
 }
 
 /// «Disconnetti» (needs the account password) and «Rinomina» dialogs.
-pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) {
+pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields, t: &DesignTokens) {
     if let Some(dialog) = v.delete_dialog() {
         let (counter, note, error, enabled) = (dialog.counter(), dialog.unknown_note(), dialog.error, dialog.confirm_enabled());
-        let (mut go, mut cancel) = (false, false);
-        egui::Window::new(i18n::t("Sign out")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+        let (mut go, mut cancelled) = (false, false);
+        let mut cancel = crate::dialog::show(ctx, "device-sign-out", i18n::t("Sign out"), egui::Order::Tooltip, true, |ui| {
             ui.label(counter);
             if let Some(n) = note {
                 ui.label(n);
@@ -209,17 +209,13 @@ pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) 
             if let Some(e) = error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
-            ui.horizontal(|ui| {
-                if ui.add_enabled(enabled && !f.password.is_empty(), egui::Button::new(i18n::t("Sign out"))).clicked()
-                    || (r.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) && enabled && !f.password.is_empty())
-                {
-                    go = true;
-                }
-                if ui.button(i18n::t("Cancel")).clicked() {
-                    cancel = true;
-                }
-            });
-        }));
+            ui.add_space(8.);
+            let ready = enabled && !f.password.is_empty();
+            let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Sign out"), (true, ready), false, crate::dialog::Tone::Danger);
+            go = yes.clicked() || (r.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ready);
+            cancelled = no;
+        });
+        cancel |= cancelled;
         if go {
             v.submit_delete(zeroize::Zeroizing::new(std::mem::take(&mut f.password)));
         }
@@ -230,17 +226,17 @@ pub fn dialogs(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) 
     }
     if let Some(dialog) = v.rename_dialog() {
         let (busy, error) = (dialog.busy, dialog.error);
-        let (mut go, mut cancel) = (false, false);
-        egui::Window::new(i18n::t("Rename")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+        let (mut go, mut cancelled) = (false, false);
+        let mut cancel = crate::dialog::show(ctx, "device-rename", i18n::t("Rename"), egui::Order::Tooltip, true, |ui| {
             ui.add(crate::metrics::line(&mut f.rename).hint_text(i18n::t("Device name")));
             if let Some(e) = error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
-            ui.horizontal(|ui| {
-                go = ui.add_enabled(!busy && !f.rename.trim().is_empty(), egui::Button::new(i18n::t("Save"))).clicked();
-                cancel = ui.button(i18n::t("Cancel")).clicked();
-            });
-        }));
+            ui.add_space(8.);
+            let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Save"), (true, !busy && !f.rename.trim().is_empty()), busy, crate::dialog::Tone::Primary(t));
+            (go, cancelled) = (yes.clicked(), no);
+        });
+        cancel |= cancelled;
         if go {
             v.submit_rename(f.rename.trim());
         }
@@ -301,10 +297,7 @@ pub fn offer(ctx: &egui::Context, v: &DeviceVerification, suppressed: bool, f: &
 fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Option<RecoveryState>, failure: Option<&str>, done: bool, f: &mut Fields, t: &DesignTokens) -> Option<Offer> {
     let mut answer = None;
     let busy = state == Some(RecoveryState::Pending);
-    let max_height = (ctx.content_rect().height() - 24.).max(120.);
-    egui::Window::new(i18n::t("Recovery key")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_max_width(crate::dir::fit(ui, 380.));
-        egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height.min(300.)).auto_shrink([true, true]).show(ui, |ui| {
+    let closed = crate::dialog::show(ctx, "recovery-offer", i18n::t("Recovery key"), egui::Order::Tooltip, !busy, |ui| {
             mxid_line(ui, mxid);
             if done {
                 ui.label(i18n::t("Keys recovered"));
@@ -314,8 +307,9 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
                 }
                 return;
             }
-            ui.label(if enter { i18n::t("This device does not have the account's recovery keys: enter the key to read old encrypted messages") } else { i18n::t("This account has no recovery key: without one, encrypted messages are lost with the devices") });
-            ui.add_space(8.);
+            // What the dialog is about, for a screen reader only: nothing explains itself on screen.
+            let about = if enter { i18n::t("This device does not have the account's recovery keys: enter the key to read old encrypted messages") } else { i18n::t("This account has no recovery key: without one, encrypted messages are lost with the devices") };
+            ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, about));
             let mut submit = false;
             if enter {
                 let eye = egui::Id::new("offer-key-eye");
@@ -342,7 +336,8 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
             let ready = !busy && !f.key.trim().is_empty();
             // Not while restoring: «Annulla»/«Non ora» would hide the progress and the outcome.
             let (go, no) = if enter { (i18n::t("Recover"), i18n::t("Cancel")) } else { (i18n::t("Create recovery key"), i18n::t("Not now")) };
-            let (yes, cancel) = action_pair(ui, !enter || ready, !busy, go, no, t);
+            let (cancel, yes) = crate::dialog::actions(ui, no, go, (!busy, !enter || ready), false, crate::dialog::Tone::Primary(t));
+            let yes = yes.clicked();
             if enter && (yes || submit) && ready {
                 answer = Some(Offer::Recover(zeroize::Zeroizing::new(std::mem::take(&mut f.key))));
             } else if !enter && yes {
@@ -352,11 +347,14 @@ fn offer_window(ctx: &egui::Context, enter: bool, mxid: Option<&str>, state: Opt
                 answer = Some(Offer::NotNow);
             }
             ui.add_space(8.);
-            if ui.add_enabled(!busy, egui::Button::new(egui::RichText::new(i18n::t("Don't ask again for this account")).small().weak()).frame(false)).clicked() {
+            let never = egui::RichText::new(i18n::t("Don't ask again for this account")).size(crate::metrics::get().secondary).color(rgb(t.secondary));
+            if ui.add_enabled(!busy, egui::Button::new(never).frame(false).wrap().min_size(egui::vec2(ui.available_width(), crate::metrics::button()))).clicked() {
                 answer = Some(Offer::Never);
             }
-        });
-    }));
+    });
+    if closed {
+        answer = Some(Offer::NotNow);
+    }
     if matches!(answer, Some(Offer::NotNow | Offer::Never)) {
         f.key.clear();
     }
@@ -385,24 +383,6 @@ fn mxid_line(ui: &mut egui::Ui, mxid: Option<&str>) {
     }
 }
 
-/// The two actions of a dialog on one row, equal width and button height: primary left, secondary right; stacked full width (primary on top) when a label does not fit half the width.
-fn action_pair(ui: &mut egui::Ui, yes_on: bool, no_on: bool, yes: &str, no: &str, t: &DesignTokens) -> (bool, bool) {
-    let gap = ui.spacing().item_spacing.x;
-    let half = ((ui.available_width() - gap) / 2.).floor();
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let wide = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x + 2. * ui.spacing().button_padding.x > half;
-    let stacked = wide(yes) || wide(no);
-    // Desktop: natural width, left-aligned like `list::confirm_modal`; the equal/stacked layout is for touch.
-    let size = egui::vec2(if !crate::mobile::touch() { 0. } else if stacked { ui.available_width() } else { half }, crate::metrics::button());
-    let draw = |ui: &mut egui::Ui| {
-        let a = egui::Button::new(egui::RichText::new(yes).color(rgb(t.on_accent))).fill(rgb(t.accent));
-        let a = ui.add_enabled_ui(yes_on, |ui| ui.add(a.min_size(size))).inner.clicked();
-        let b = ui.add_enabled_ui(no_on, |ui| ui.add(egui::Button::new(no).min_size(size))).inner.clicked();
-        (a, b)
-    };
-    if stacked && crate::mobile::touch() { ui.vertical(draw).inner } else { ui.horizontal(draw).inner }
-}
-
 /// Full row on touch (equal, easy targets), natural width on desktop.
 fn full_width(ui: &egui::Ui) -> f32 { if crate::mobile::touch() { ui.available_width() } else { 0. } }
 
@@ -423,7 +403,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 }
 
 /// «Reimposta identità»: the question, the authentication, the wait, the new key (shown once). Returns the approval page to open.
-pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields) -> Option<matrix_desktop::SafeWebUrl> {
+pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut Fields, t: &DesignTokens) -> Option<matrix_desktop::SafeWebUrl> {
     use matrix_desktop::identity_reset::{Step, error_text};
     let title = i18n::t("Reset identity");
     let (mut start, mut cancel, mut done, mut open, mut password) = (false, false, false, false, None);
@@ -440,8 +420,9 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
             None => {}
         },
         Some(step) => {
-            egui::Window::new(title).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-                ui.set_max_width(crate::dir::fit(ui, 380.));
+            // The new key is shown once: only «Done» leaves it.
+            let closable = !matches!(step, Step::Key { .. } | Step::Working { cancel: false });
+            let closed = crate::dialog::show(ctx, "identity-reset-steps", title, egui::Order::Tooltip, closable, |ui| {
                 match step {
                     Step::Starting => {
                         ui.horizontal(|ui| {
@@ -464,19 +445,17 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
                         if let Some(e) = error {
                             ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
                         }
+                        ui.add_space(8.);
                         let ready = !f.password.is_empty() && !busy;
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.add_enabled(ready, egui::Button::new(title)).clicked() || (r.lost_focus() && ready && ctx.input(|i| i.key_pressed(egui::Key::Enter))) {
-                                password = Some(zeroize::Zeroizing::new(std::mem::take(&mut f.password)));
-                            }
-                            cancel = ui.button(i18n::t("Cancel")).clicked();
-                        });
+                        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), title, (true, ready), busy, crate::dialog::Tone::Danger);
+                        cancel = no;
+                        if yes.clicked() || (r.lost_focus() && ready && ctx.input(|i| i.key_pressed(egui::Key::Enter))) {
+                            password = Some(zeroize::Zeroizing::new(std::mem::take(&mut f.password)));
+                        }
                     }
                     Step::Link(_) => {
-                        ui.horizontal_wrapped(|ui| {
-                            open = ui.button(i18n::t("Open link")).clicked();
-                            cancel = ui.button(i18n::t("Cancel")).clicked();
-                        });
+                        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Open link"), (true, true), false, crate::dialog::Tone::Primary(t));
+                        (cancel, open) = (no, yes.clicked());
                     }
                     Step::Failed(e) => {
                         ui.colored_label(ui.visuals().error_fg_color, error_text(*e));
@@ -484,14 +463,13 @@ pub fn identity_reset(ctx: &egui::Context, v: &mut DeviceVerification, f: &mut F
                     }
                     Step::Key { secret, kept } => {
                         key_view(ui, secret.expose(), kept);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(kept, i18n::t("I kept it elsewhere"));
-                            done = ui.add_enabled(*kept, egui::Button::new(i18n::t("Done"))).clicked();
-                        });
+                        crate::settings::switch(ui, i18n::t("I kept it elsewhere"), kept, t);
+                        done = primary(ui, *kept, i18n::t("Done"), t);
                     }
                     Step::Confirm => {}
                 }
-            }));
+            });
+            cancel |= closed;
         }
     }
     if cancel {
@@ -550,7 +528,7 @@ fn save_key_file(path: &std::path::Path, key: &str, kept: &mut bool) -> bool {
 
 /// The new recovery key, shown once: readable, selectable, with «Copia» and «Salva su file»; «Fatto» wipes it.
 /// Also the progress and error of the creation while the Devices drawer may be closed.
-pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
+pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification, t: &DesignTokens) {
     use matrix_desktop::key_export::*;
     let mxid = v.profile().map(|p| p.0.clone());
     let Some(page) = v.keys.as_mut().filter(|p| p.kind == KeysKind::Reset) else { return };
@@ -559,8 +537,7 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
         return;
     }
     let mut close = false;
-    egui::Window::new(i18n::t("New recovery key")).order(egui::Order::Tooltip).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_max_width(crate::dir::fit(ui, 380.));
+    crate::dialog::show(ctx, "new-recovery-key", i18n::t("New recovery key"), egui::Order::Tooltip, false, |ui| {
         mxid_line(ui, mxid.as_deref());
         let Some(key) = &key else {
             if page.busy {
@@ -575,9 +552,9 @@ pub fn new_key(ctx: &egui::Context, v: &mut DeviceVerification) {
             return;
         };
         key_view(ui, key, &mut page.kept);
-        ui.checkbox(&mut page.kept, i18n::t("I kept it elsewhere"));
+        crate::settings::switch(ui, i18n::t("I kept it elsewhere"), &mut page.kept, t);
         close = ui.add_enabled(page.kept, egui::Button::new(i18n::t("Done")).min_size(egui::vec2(full_width(ui), crate::metrics::button()))).clicked();
-    }));
+    });
     if close {
         v.confirm_key_saved();
     }
@@ -670,23 +647,16 @@ mod tests {
         found
     }
 
-    /// The two buttons: equal width (±1), on one row or stacked, inside the window, the window inside the screen.
+    /// The two buttons: equal width (±1), on one row or stacked, inside the screen.
     fn assert_pair(found: &[(String, String, egui::Rect)], first: &str, second: &str, width: f32, what: &str) {
-        let find = |role: &str, label: &str| found.iter().find(|(r, l, _)| r == role && l == label).unwrap_or_else(|| panic!("{what}: no {role} «{label}»")).2;
-        let (a, b) = (find("Button", first), find("Button", second));
-        let win = found.iter().find(|(r, _, _)| r == "Window").unwrap_or_else(|| panic!("{what}: no window")).2;
-        let inside = |r: egui::Rect, o: egui::Rect| r.left() >= o.left() - 1. && r.right() <= o.right() + 1. && r.top() >= o.top() - 1. && r.bottom() <= o.bottom() + 1.;
-        if width > 600. {
-            // Desktop: natural widths on one row, left-aligned, not stretched across the dialog.
-            // The new-key buttons sit one under the other (save, checkbox, done); the offer's sit on one row.
-            assert!(what.ends_with("new key") || ((a.top() - b.top()).abs() <= 1. && (a.right() < b.left() || b.right() < a.left())), "{what}: desktop buttons not on one row {a:?} {b:?}");
-            assert!(a.width() < win.width() - 40. && b.width() < win.width() - 40., "{what}: desktop buttons stretched {a:?} {b:?} in {win:?}");
-        } else {
+        let find = |label: &str| found.iter().find(|(r, l, _)| r == "Button" && l == label).unwrap_or_else(|| panic!("{what}: no Button «{label}»")).2;
+        let (a, b) = (find(first), find(second));
+        // «Save to file» and «Done» sit one under the other, natural width on a desktop.
+        if width <= 600. || !what.ends_with("new key") {
             assert!((a.width() - b.width()).abs() <= 1., "{what}: widths {} vs {}", a.width(), b.width());
         }
-        assert!((a.top() - b.top()).abs() <= 1. || b.top() >= a.bottom() - 1., "{what}: neither one row nor stacked {a:?} {b:?}");
-        assert!(inside(a, win) && inside(b, win), "{what}: buttons outside the window {win:?} {a:?} {b:?}");
-        assert!(inside(win, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))), "{what}: window outside the screen {win:?}");
+        assert!((a.top() - b.top()).abs() <= 1. || b.top() >= a.bottom() - 1. || a.top() >= b.bottom() - 1., "{what}: neither one row nor stacked {a:?} {b:?}");
+        assert!(a.left() >= -0.5 && b.left() >= -0.5 && a.right() <= width + 0.5 && b.right() <= width + 0.5, "{what}: buttons outside the screen {a:?} {b:?}");
     }
 
     #[test]
@@ -746,14 +716,14 @@ mod tests {
                     let mut f = Fields::default();
                     let found = rects(width, touch, |ctx| { offer_window(ctx, enter, Some("@demo:example.org"), None, None, false, &mut f, &matrix_desktop::DARK); });
                     let (go, no) = if enter { (i18n::t("Recover"), i18n::t("Cancel")) } else { (i18n::t("Create recovery key"), i18n::t("Not now")) };
-                    assert_pair(&found, go, no, width, &format!("{lang} {width} enter={enter}"));
+                    assert_pair(&found, no, go, width, &format!("{lang} {width} enter={enter}"));
                 }
                 use matrix_desktop::key_export::{KeysKind, KeysPage};
                 let mut v = DeviceVerification::new(matrix_domain::AccountId::new(7));
                 let mut page = KeysPage::new(KeysKind::Reset);
                 page.secret = Some(matrix_engine::recovery::RecoverySecret::fixture("EsTx abcd efgh ijkl mnop qrst uvwx yzAB CDEF GHJK LMNP QRST"));
                 v.keys = Some(page);
-                let found = rects(width, touch, |ctx| new_key(ctx, &mut v));
+                let found = rects(width, touch, |ctx| new_key(ctx, &mut v, &matrix_desktop::DARK));
                 assert_pair(&found, i18n::t("Save to file"), i18n::t("Done"), width, &format!("{lang} {width} new key"));
                 let (save, done) = (i18n::t("Save to file"), i18n::t("Done"));
                 let h = |l: &str| found.iter().find(|(r, x, _)| r == "Button" && x == l).unwrap().2.height();

@@ -70,9 +70,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
             Some(j) => form.joining = j.is_running(),
         }
     }
-    let mut open = true;
-    egui::Window::new(i18n::t("New chat")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_min_width(crate::dir::fit(ui, 340.));
+    let closed = crate::dialog::show(ctx, "new-chat", i18n::t("New chat"), egui::Order::Foreground, true, |ui| {
         tabs(ui, &mut form.tab);
         ui.separator();
         match form.tab {
@@ -157,8 +155,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
             ui.add_space(6.);
             ui.colored_label(ui.visuals().error_fg_color, i18n::t(if s.new_error.is_empty() { "Failed" } else { s.new_error }));
         }
-    }));
-    if !open {
+    });
+    if closed {
         s.new_open = false;
     }
 }
@@ -166,7 +164,12 @@ pub fn show(ctx: &egui::Context, s: &mut Session, form: &mut Form, t: &matrix_de
 /// The tab row wraps: at a large text size it is wider than a phone, and a row that does not wrap widens the window past the screen.
 fn tabs(ui: &mut egui::Ui, tab: &mut u8) {
     ui.horizontal_wrapped(|ui| {
-        for (i, label) in [i18n::t("Direct chat"), i18n::t("Room"), i18n::t("Space"), i18n::t("Join a room")].into_iter().enumerate() {
+        // Tight on a phone, so that the four stay on one row at a large text size.
+        if crate::mobile::touch() {
+            ui.spacing_mut().button_padding.x = 6.;
+            ui.spacing_mut().item_spacing.x = 2.;
+        }
+        for (i, label) in [i18n::t_ctx("tab", "Direct"), i18n::t("Room"), i18n::t("Space"), i18n::t_ctx("tab", "Join")].into_iter().enumerate() {
             ui.selectable_value(tab, i as u8, label);
         }
     });
@@ -250,6 +253,34 @@ fn read_avatar(ctx: &egui::Context, path: &std::path::Path) -> Option<(SpaceAvat
 
 #[cfg(test)]
 mod tests {
+    /// A phone at zoom 150 (291 pt, 16 pt margins): the four tabs share one row in the long languages too.
+    #[test]
+    fn the_tabs_stay_on_one_row_on_a_phone() {
+        use matrix_desktop::i18n;
+        let mut failures = Vec::new();
+        crate::mobile::FORCE_TOUCH.set(true);
+        for lang in ["en", "it", "de", "fr", "es"] {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            let ctx = crate::icons::test_context();
+            crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+            let mut height = 0.;
+            let input = eframe::egui::RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(291., 600.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.set_width(291. - 32.);
+                let top = ui.cursor().top();
+                super::tabs(ui, &mut 0);
+                height = ui.min_rect().bottom() - top;
+            });
+            out.textures_delta.clear();
+            if height > 1.5 * crate::metrics::button() {
+                failures.push(format!("{lang}: {height} high"));
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        crate::mobile::FORCE_TOUCH.set(false);
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
     use eframe::egui;
     use matrix_engine::operations::{SearchState, UserHit};
 

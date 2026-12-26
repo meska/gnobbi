@@ -211,7 +211,6 @@ menu	Window	Qorwagh
 	Sign out	yIngaQmoH
 	Device name	jan pong
 	Done	rIn
-	Direct chat	pIQ QIn ghom
 	Room	pa'
 	Space	logh
 	Join a room	pa' yImuv
@@ -655,9 +654,7 @@ room_access	Invite only	rItlu'DI' neH
 	Wrong key. Check it and try again.	ngaQHa'moHwI' muj. yI'ol, yInIDqa' je.
 	Wrong unlock passphrase	ngaQHa'moHmeH naDev chaw' ngoq mu'tlhegh muj
 	You are offline	lInpu'be'
-	You are the last admin of the space.	loghvaD loHwI' Qav SoH.
 	You do not have permission to edit «{name}»	«{name}» DI'meH chaw'lu'be'
-	You still have rooms in this space.	loghvamDaq pa'mey DaghajtaH.
 	Your reaction	mIllogh DeghlIj
 	Your server cannot reach this server	jabwI'lIj jabwI'vam SIchlaHbe'
 	Zoom	yIjo'
@@ -968,3 +965,5 @@ room_access	Public	HochvaD
 	Copy failed	velqa' chenmoHlaHbe'
 	Zoom in	yItInmoH
 	Zoom out	yImachmoH
+tab	Direct	nIteb
+tab	Join	yI'el

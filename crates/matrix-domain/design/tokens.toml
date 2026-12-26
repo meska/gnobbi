@@ -21,6 +21,14 @@ ink_opacity = 7      # % alpha of the pattern, which is drawn in the accent colo
 [constants]
 scrim = "0x00000066"
 avatar_fallback = "0x53936b"
+# File cards, one colour per family: white lettering >=4.5:1 on each, >=3:1 against the dark surfaces.
+file_document = "0xb83b3b"
+file_sheet = "0x1f7a49"
+file_archive = "0x9a6208"
+file_picture = "0x7446c4"
+file_audio = "0xae3b82"
+file_video = "0x1f6dad"
+file_other = "0x4b6b80"
 
 [strings]
 

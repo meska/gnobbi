@@ -23,15 +23,8 @@ pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, here: Option
         if let Some(e) = d.error {
             ui.colored_label(rgb(t.error), e);
         }
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            let size = egui::vec2(96., crate::metrics::button());
-            let ok = egui::Button::new(egui::RichText::new(i18n::t("Upgrade")).color(rgb(t.on_accent))).fill(rgb(t.accent)).min_size(size);
-            go = ui.add_enabled(!d.busy, ok).clicked();
-            cancel = ui.add_enabled(!d.busy, egui::Button::new(i18n::t("Cancel")).min_size(size)).clicked();
-            if d.busy {
-                ui.spinner();
-            }
-        });
+        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Upgrade"), (!d.busy, !d.busy), d.busy, crate::dialog::Tone::Primary(t));
+        (cancel, go) = (no, yes.clicked());
     }));
     cancel |= modal.should_close() && !d.busy;
     if cancel {

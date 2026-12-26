@@ -93,7 +93,7 @@ fn the_main_window_does_not_draw_a_window_dialog() {
         let mut out = ctx.run_ui(Default::default(), |ui| {
             crate::report::window(ui.ctx(), &mut s, None, &matrix_desktop::DARK);
             crate::upgrade::window(ui.ctx(), &mut s, None, &matrix_desktop::DARK);
-            crate::roomedit::window(ui.ctx(), &mut s, None);
+            crate::roomedit::window(ui.ctx(), &mut s, None, &matrix_desktop::DARK);
         });
         out.textures_delta.clear();
         painted = out.shapes.iter().filter(|c| matches!(c.shape, egui::epaint::Shape::Text(_))).count();

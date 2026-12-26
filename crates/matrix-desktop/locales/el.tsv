@@ -434,8 +434,6 @@ menu	Bring All to Front	Όλα μπροστά
 	Space not left: try again	Δεν αποχωρήσατε από τον χώρο: δοκιμάστε ξανά
 	Space not left: members remain	Δεν αποχωρήσατε από τον χώρο: υπάρχουν ακόμη μέλη
 	This cannot be undone	Αυτό δεν μπορεί να αναιρεθεί
-	You still have rooms in this space.	Έχετε ακόμη δωμάτια σε αυτόν τον χώρο.
-	You are the last admin of the space.	Είστε ο τελευταίος διαχειριστής του χώρου.
 	Make admin	Ορισμός ως διαχειριστή
 	Rooms not available	Τα δωμάτια δεν είναι διαθέσιμα
 	Add existing room	Προσθήκη υπάρχοντος δωματίου
@@ -472,7 +470,6 @@ menu	Bring All to Front	Όλα μπροστά
 	New recovery key	Νέο κλειδί ανάκτησης
 	Done	Τέλος
 # newchat
-	Direct chat	Άμεση συνομιλία
 	Room	Δωμάτιο
 	Space	Χώρος
 	Join a room	Συμμετοχή σε δωμάτιο
@@ -781,3 +778,5 @@ menu	Bring All to Front	Όλα μπροστά
 	Unmute	Ενεργοποίηση ήχου
 	Photos	Φωτογραφίες
 	Videos	Βίντεο
+tab	Direct	Άμεσο
+tab	Join	Είσοδος

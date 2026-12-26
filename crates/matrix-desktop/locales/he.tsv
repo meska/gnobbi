@@ -369,8 +369,6 @@ menu	Bring All to Front	העברת הכול לחזית
 	Space not left: try again	לא בוצעה יציאה מהמרחב: יש לנסות שוב
 	Space not left: members remain	לא בוצעה יציאה מהמרחב: נותרו חברים
 	This cannot be undone	לא ניתן לבטל פעולה זו
-	You still have rooms in this space.	עדיין יש לך חדרים במרחב הזה.
-	You are the last admin of the space.	אתה המנהל האחרון של המרחב.
 	Make admin	מינוי למנהל
 	Rooms not available	החדרים אינם זמינים
 	Add existing room	הוספת חדר קיים
@@ -403,7 +401,6 @@ menu	Bring All to Front	העברת הכול לחזית
 	Device name	שם המכשיר
 	New recovery key	מפתח שחזור חדש
 	Done	סיום
-	Direct chat	שיחה ישירה
 	Room	חדר
 	Space	מרחב
 	Join a room	הצטרפות לחדר
@@ -696,3 +693,5 @@ menu	Bring All to Front	העברת הכול לחזית
 	Unmute	ביטול השתקה
 	Photos	תמונות
 	Videos	סרטונים
+tab	Direct	ישיר
+tab	Join	הצטרפות

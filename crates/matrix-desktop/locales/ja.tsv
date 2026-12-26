@@ -403,8 +403,6 @@ menu	Bring All to Front	すべてを手前に移動
 	Space not left: try again	スペースから退出できませんでした: もう一度お試しください
 	Space not left: members remain	スペースから退出できませんでした: メンバーが残っています
 	This cannot be undone	この操作は元に戻せません
-	You still have rooms in this space.	このスペースにはまだルームがあります。
-	You are the last admin of the space.	あなたはこのスペースの最後の管理者です。
 	Make admin	管理者にする
 	Rooms not available	ルームを利用できません
 	Add existing room	既存のルームを追加
@@ -437,7 +435,6 @@ menu	Bring All to Front	すべてを手前に移動
 	Device name	デバイス名
 	New recovery key	新しいリカバリーキー
 	Done	完了
-	Direct chat	ダイレクトチャット
 	Room	ルーム
 	Space	スペース
 	Join a room	ルームに参加
@@ -695,3 +692,5 @@ menu	Bring All to Front	すべてを手前に移動
 	Unmute	ミュート解除
 	Photos	写真
 	Videos	動画
+tab	Direct	直接
+tab	Join	参加

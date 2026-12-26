@@ -434,8 +434,6 @@ menu	Bring All to Front	全部置于前面
 	Space not left: try again	未能离开空间：请重试
 	Space not left: members remain	未能离开空间：仍有成员留下
 	This cannot be undone	此操作无法撤销
-	You still have rooms in this space.	你在此空间中仍有房间。
-	You are the last admin of the space.	你是此空间的最后一位管理员。
 	Make admin	设为管理员
 	Rooms not available	房间不可用
 	Add existing room	添加现有房间
@@ -472,7 +470,6 @@ menu	Bring All to Front	全部置于前面
 	New recovery key	新的恢复密钥
 	Done	完成
 # newchat
-	Direct chat	私聊
 	Room	房间
 	Space	空间
 	Join a room	加入房间
@@ -781,3 +778,5 @@ menu	Bring All to Front	全部置于前面
 	Unmute	取消静音
 	Photos	照片
 	Videos	视频
+tab	Direct	私聊
+tab	Join	加入

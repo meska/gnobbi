@@ -1,7 +1,7 @@
 //! The selected space: the «⋮» menu of the list header and the window behind it (facts and «Stanze», or the members).
 use matrix_desktop::i18n;
 use crate::list::rgb;
-use eframe::egui::{self, Align2, RichText, Sense, Vec2};
+use eframe::egui::{self, RichText, Sense, Vec2};
 use matrix_desktop::{DesignTokens, SidebarRoom};
 use matrix_domain::RoomScope;
 use matrix_engine::operations::SpaceChildren;
@@ -82,12 +82,10 @@ pub fn menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &Design
             session.open_promote(scope.clone());
             ui.close();
         }
-        if ui.add_enabled(block == Some(None) && !session.sidebar.is_leaving(&scope), egui::Button::new(i18n::t("Leave space"))).clicked() {
+        // Own rooms or last admin: no entry, rather than a dead one with a line explaining it.
+        if block == Some(None) && ui.add_enabled(!session.sidebar.is_leaving(&scope), egui::Button::new(i18n::t("Leave space"))).clicked() {
             session.space_exit = Some((scope.clone(), false));
             ui.close();
-        }
-        if let Some(Some(why)) = block {
-            ui.add(egui::Label::new(RichText::new(why.line()).size(12.).color(rgb(t.secondary))).extend());
         }
         if delete && ui.add_enabled(!session.space_deleting, egui::Button::new(RichText::new(i18n::t("Delete space")).color(rgb(t.error)))).clicked() {
             session.space_delete = Some((scope.clone(), String::new()));
@@ -133,8 +131,7 @@ pub fn name_confirmed(typed: &str, name: &str) -> bool {
 pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session, t: &DesignTokens) {
     if let Some((name, result)) = &session.space_report {
         let mut close = false;
-        egui::Window::new(i18n::t("Delete space")).id(egui::Id::new("space-report")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-            ui.set_width(crate::dir::fit(ui, 340.));
+        let closed = crate::dialog::show(ctx, "space-report", i18n::t("Delete space"), egui::Order::Foreground, true, |ui| {
             ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(name)).strong()).truncate());
             match result {
                 Err(_) => drop(ui.colored_label(rgb(t.error), i18n::t("Failed, no change guaranteed: try again"))),
@@ -158,8 +155,8 @@ pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session,
             }
             ui.add_space(8.);
             close = ui.button(i18n::t("Close")).clicked();
-        }));
-        if close {
+        });
+        if close || closed {
             session.space_report = None;
         }
         return;
@@ -173,8 +170,7 @@ pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session,
     let (rooms, people) = facts.map_or((0, 0), |c| (c.children.len(), c.other_members));
     let (mut go, mut cancel) = (false, false);
     let busy = session.space_deleting;
-    egui::Window::new(i18n::t("Delete space")).id(egui::Id::new("space-delete")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_width(crate::dir::fit(ui, 340.));
+    let closed = crate::dialog::show(ctx, "space-delete", i18n::t("Delete space"), egui::Order::Foreground, !busy, |ui| {
         ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(&space.name)).strong()).truncate());
         ui.add_space(4.);
         ui.label(i18n::t("Members who will be removed: {n}").replace("{n}", &people.to_string()));
@@ -183,15 +179,11 @@ pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session,
         ui.add_space(4.);
         ui.add_enabled(!busy, crate::metrics::line(typed).hint_text(space.name.as_str()).desired_width(f32::INFINITY));
         ui.add_space(8.);
-        ui.horizontal(|ui| {
-            let red = egui::Button::new(RichText::new(i18n::t("Delete space")).color(egui::Color32::WHITE)).fill(rgb(t.error));
-            go = ui.add_enabled(name_confirmed(typed, &space.name) && !busy && facts.is_some(), red).clicked();
-            cancel = ui.add_enabled(!busy, egui::Button::new(i18n::t("Cancel"))).clicked();
-            if busy {
-                ui.spinner();
-            }
-        });
-    }));
+        let ready = name_confirmed(typed, &space.name) && !busy && facts.is_some();
+        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Delete space"), (!busy, ready), busy, crate::dialog::Tone::Danger);
+        (cancel, go) = (no, yes.clicked());
+    });
+    cancel |= closed;
     let scope = scope.clone();
     if go {
         session.space_delete = None;
@@ -201,20 +193,11 @@ pub fn delete_window(ctx: &egui::Context, session: &mut crate::session::Session,
     }
 }
 
-/// Why «Esci dallo spazio» is not offered; `line` is the one line shown, nothing else.
+/// Why «Esci dallo spazio» is not offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveBlock {
     OwnRooms,
     LastAdmin,
-}
-
-impl LeaveBlock {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::OwnRooms => i18n::t("You still have rooms in this space."),
-            Self::LastAdmin => i18n::t("You are the last admin of the space."),
-        }
-    }
 }
 
 /// `None` = the user may leave `space`. A space that is no longer in the list is already left: nothing blocks.
@@ -271,19 +254,30 @@ fn toggle(chosen: &mut Vec<RoomScope>, room: &RoomScope) {
 /// muted line (ellipsis there), so the name is never cut by it. The whole row toggles.
 fn pick_row(ui: &mut egui::Ui, name: &str, id: &str, mut on: bool, t: &DesignTokens) -> bool {
     let (text, muted) = (rgb(t.text), rgb(t.secondary));
-    let id = format!("({id})");
+    // A bare room ID says nothing to a person: only an alias or a user ID is shown (the filter still matches it).
+    let id = if id.starts_with('!') { String::new() } else { format!("({id})") };
     let mut toggled = false;
     let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
         // The row is as wide as the list, so the empty part on the right ticks it too.
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             // A finger that only stops a fling does not tick the box either.
-            if crate::touch_list::tapped(&ui.add(egui::Checkbox::without_text(&mut on))) {
+            // The theme's box nearly vanishes on the card: outline and tick in the theme's own colours.
+            let boxed = ui.scope(|ui| {
+                let widgets = &mut ui.visuals_mut().widgets;
+                for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                    w.bg_stroke = egui::Stroke::new(1.5, if on { rgb(t.accent) } else { muted });
+                    w.bg_fill = if on { rgb(t.accent) } else { rgb(t.input) };
+                    w.fg_stroke.color = rgb(t.on_accent);
+                }
+                ui.add(egui::Checkbox::without_text(&mut on))
+            }).inner;
+            if crate::touch_list::tapped(&boxed) {
                 toggled = true;
             }
             let font = egui::TextStyle::Body.resolve(ui.style());
             let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), text).size().x;
-            let inline = width(name) + ui.spacing().item_spacing.x + width(&id) <= ui.available_width();
+            let inline = id.is_empty() || width(name) + ui.spacing().item_spacing.x + width(&id) <= ui.available_width();
             if inline {
                 let mut job = egui::text::LayoutJob::default();
                 job.append(name, 0., egui::TextFormat::simple(font.clone(), text));
@@ -299,7 +293,7 @@ fn pick_row(ui: &mut egui::Ui, name: &str, id: &str, mut on: bool, t: &DesignTok
         });
     });
     // The checkbox has no text of its own: the screen reader reads the room from the row.
-    row.response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, format!("{name} {id}")));
+    row.response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, format!("{name} {id}").trim_end().to_owned()));
     toggled || crate::touch_list::tapped(&row.response)
 }
 
@@ -317,9 +311,8 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
         return;
     };
     let secondary = rgb(t.secondary);
-    let (mut open, mut add, mut remove, mut member, mut promote, mut back) = (true, Vec::new(), None, None, None, false);
-    egui::Window::new(&space.name).id(egui::Id::new("space-view")).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
-        ui.set_width(crate::dir::fit(ui, 340.));
+    let (mut add, mut remove, mut member, mut promote, mut back) = (Vec::new(), None, None, None, false);
+    let closed = crate::dialog::show(ctx, "space-view", &space.name, egui::Order::Foreground, true, |ui| {
         if view.members_page {
             match &mut view.members {
                 None => drop(ui.vertical_centered(|ui| ui.spinner())),
@@ -374,14 +367,11 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
             });
             crate::touch_list::after(ui.ctx(), &area);
             ui.add_space(8.);
-            let mut cancel = false;
-            ui.horizontal(|ui| {
-                let label = i18n::t("Add ({n})").replace("{n}", &pick.chosen.len().to_string());
-                if ui.add_enabled(!pick.chosen.is_empty(), egui::Button::new(label)).clicked() {
-                    add = submit(std::mem::take(&mut pick.chosen), session.sidebar.rooms(), children);
-                }
-                cancel = ui.button(i18n::t("Cancel")).clicked();
-            });
+            let label = i18n::t("Add ({n})").replace("{n}", &pick.chosen.len().to_string());
+            let (cancel, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), &label, (true, !pick.chosen.is_empty()), false, crate::dialog::Tone::Primary(t));
+            if yes.clicked() {
+                add = submit(std::mem::take(&mut pick.chosen), session.sidebar.rooms(), children);
+            }
             if cancel || !add.is_empty() {
                 view.adding = None;
                 // Only a new send restarts the count: Cancel must not wipe the errors of the previous one.
@@ -426,13 +416,13 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
                 view.adding = Some(AddPick::default());
             }
         }
-    }));
+    });
     let space = view.scope.clone();
     if let Some(user) = promote {
         session.moderation_failed = false;
         session.moderate_in(space.clone(), user, matrix_engine::operations::Moderation::SetPower(100));
     }
-    if !open || back {
+    if closed || back {
         session.space_view = None;
     }
     // A row click opens nothing here: the profile card belongs to the room panel.
@@ -449,6 +439,19 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pick_row_shows_an_alias_but_never_a_room_id() {
+        use eframe::egui;
+        let texts = |id: &str| {
+            let ctx = crate::icons::test_context();
+            let mut out = ctx.run_ui(Default::default(), |ui| { super::pick_row(ui, "Orto", id, false, &matrix_desktop::DARK); });
+            out.textures_delta.clear();
+            out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect::<String>()
+        };
+        assert_eq!(texts("!1tLUv:x.org"), "Orto");
+        assert!(texts("#orto:x.org").contains("(#orto:x.org)"));
+    }
+
     #[test]
     fn delete_and_promote_follow_the_last_admin_and_the_other_members() {
         use matrix_engine::operations::SpaceChildren;
@@ -545,7 +548,6 @@ mod tests {
         assert_eq!(super::leave_block(&with_child, &space, &last), Some(super::LeaveBlock::OwnRooms));
         // Already left: the space is gone from the list.
         assert_eq!(super::leave_block(&[room("!other:x", false, false, &[])], &space, &last), None);
-        assert!(super::LeaveBlock::LastAdmin.line().len() > 0);
     }
 }
 

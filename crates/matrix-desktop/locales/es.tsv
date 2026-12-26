@@ -404,8 +404,6 @@ menu	Bring All to Front	Traer todo al frente
 	Space not left: try again	No se salió del espacio: inténtalo de nuevo
 	Space not left: members remain	No se salió del espacio: quedan miembros
 	This cannot be undone	Esta acción no se puede deshacer
-	You still have rooms in this space.	Aún tienes salas en este espacio.
-	You are the last admin of the space.	Eres el último administrador del espacio.
 	Make admin	Hacer administrador
 	Rooms not available	Salas no disponibles
 	Add existing room	Añadir sala existente
@@ -438,7 +436,6 @@ menu	Bring All to Front	Traer todo al frente
 	Device name	Nombre del dispositivo
 	New recovery key	Nueva clave de recuperación
 	Done	Hecho
-	Direct chat	Chat directo
 	Room	Sala
 	Space	Espacio
 	Join a room	Unirse a una sala
@@ -741,3 +738,5 @@ room_access	Invite only	Solo por invitación
 	Unmute	Activar sonido
 	Photos	Fotos
 	Videos	Vídeos
+tab	Direct	Directo
+tab	Join	Unirse

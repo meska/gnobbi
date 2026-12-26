@@ -329,18 +329,23 @@ fn family(name: &str) -> (Family, String) {
     (f, ext.chars().take(4).collect::<String>().to_uppercase())
 }
 
+fn file_colour(family: Family) -> u32 {
+    use matrix_domain::design as d;
+    match family {
+        Family::Document => d::FILE_DOCUMENT,
+        Family::Sheet => d::FILE_SHEET,
+        Family::Archive => d::FILE_ARCHIVE,
+        Family::Picture => d::FILE_PICTURE,
+        Family::Audio => d::FILE_AUDIO,
+        Family::Video => d::FILE_VIDEO,
+        Family::Other => d::FILE_OTHER,
+    }
+}
+
 /// A page with a folded corner and the extension on it; the colour tells the family of file.
-pub fn file_glyph(ui: &egui::Ui, rect: Rect, name: &str, t: &DesignTokens) {
+pub fn file_glyph(ui: &egui::Ui, rect: Rect, name: &str) {
     let (family, ext) = family(name);
-    let ink = match family {
-        Family::Document => Color32::from_rgb(0xd6, 0x4f, 0x4f),
-        Family::Sheet => Color32::from_rgb(0x2f, 0x9e, 0x62),
-        Family::Archive => Color32::from_rgb(0xd0, 0x8a, 0x1c),
-        Family::Picture => Color32::from_rgb(0x8a, 0x5c, 0xd6),
-        Family::Audio => Color32::from_rgb(0xd6, 0x5c, 0xa8),
-        Family::Video => Color32::from_rgb(0x3c, 0x8a, 0xd6),
-        Family::Other => rgb(t.accent),
-    };
+    let ink = rgb(file_colour(family));
     let p = ui.painter();
     let fold = rect.width() * 0.3;
     let (l, r, top, b) = (rect.left(), rect.right(), rect.top(), rect.bottom());
@@ -423,7 +428,7 @@ fn touch_file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: O
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.;
             let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
-            file_glyph(ui, glyph, name, t);
+            file_glyph(ui, glyph, name);
             if transfer.is_some() || held.is_some() {
                 let (c, white) = (glyph.center(), Color32::WHITE);
                 ui.painter().circle_filled(c, 15., Color32::from_black_alpha(150));
@@ -497,7 +502,7 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
     let card = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.x = 10.;
         let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
-        file_glyph(ui, glyph, name, t);
+        file_glyph(ui, glyph, name);
         // The text takes what the icons leave: a long name is cut before them, and they sit at the end of the card. An exact width in
         // the reading direction: a `ui.vertical` is left-aligned and in a right-to-left row would push the icons out of the card.
         let width = if narrow { ui.available_width() } else { (ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.) };
@@ -548,7 +553,7 @@ pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &Des
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.;
             let (glyph, _) = ui.allocate_exact_size(vec2(28., 34.), egui::Sense::hover());
-            file_glyph(ui, glyph, name, t);
+            file_glyph(ui, glyph, name);
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - crate::metrics::button() - 10.).max(60.));
                 ui.spacing_mut().item_spacing.y = 2.;
@@ -662,6 +667,22 @@ pub mod probe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn white_lettering_reads_on_every_file_colour() {
+        use super::{Family as F, file_colour};
+        let lum = |c: u32| {
+            let ch = |v: u32| { let v = f64::from(v & 255) / 255.; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+            0.2126 * ch(c >> 16) + 0.7152 * ch(c >> 8) + 0.0722 * ch(c)
+        };
+        for f in [F::Document, F::Sheet, F::Archive, F::Picture, F::Audio, F::Video, F::Other] {
+            let c = file_colour(f);
+            assert!(1.05 / (lum(c) + 0.05) >= 4.5, "{f:?} {c:#08x} under white");
+            for t in [matrix_desktop::DARK, matrix_desktop::NIGHT] {
+                assert!((lum(c) + 0.05) / (lum(t.surface) + 0.05) >= 2.5, "{f:?} {c:#08x} on {:#08x}", t.surface);
+            }
+        }
+    }
+
     #[test]
     fn the_placeholder_icon_is_centred_and_inside_the_tile() {
         use eframe::egui::{pos2, vec2, Rect};

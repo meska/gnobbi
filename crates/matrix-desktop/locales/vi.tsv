@@ -434,8 +434,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Space not left: try again	Chưa rời khỏi không gian: hãy thử lại
 	Space not left: members remain	Chưa rời khỏi không gian: vẫn còn thành viên
 	This cannot be undone	Không thể hoàn tác
-	You still have rooms in this space.	Bạn vẫn còn phòng trong không gian này.
-	You are the last admin of the space.	Bạn là quản trị viên cuối cùng của không gian.
 	Make admin	Đặt làm quản trị viên
 	Rooms not available	Không có phòng
 	Add existing room	Thêm phòng có sẵn
@@ -472,7 +470,6 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	New recovery key	Khóa khôi phục mới
 	Done	Xong
 # newchat
-	Direct chat	Trò chuyện trực tiếp
 	Room	Phòng
 	Space	Không gian
 	Join a room	Tham gia phòng
@@ -782,3 +779,5 @@ menu	Bring All to Front	Đưa tất cả lên trước
 	Unmute	Bật tiếng
 	Photos	Ảnh
 	Videos	Video
+tab	Direct	Trực tiếp
+tab	Join	Tham gia

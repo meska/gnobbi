@@ -434,8 +434,6 @@ menu	Bring All to Front	Lägg alla överst
 	Space not left: try again	Utrymmet lämnades inte: försök igen
 	Space not left: members remain	Utrymmet lämnades inte: medlemmar finns kvar
 	This cannot be undone	Det kan inte ångras
-	You still have rooms in this space.	Du har fortfarande rum i det här utrymmet.
-	You are the last admin of the space.	Du är utrymmets sista admin.
 	Make admin	Gör till admin
 	Rooms not available	Rummen är inte tillgängliga
 	Add existing room	Lägg till befintligt rum
@@ -472,7 +470,6 @@ menu	Bring All to Front	Lägg alla överst
 	New recovery key	Ny återställningsnyckel
 	Done	Klart
 # newchat
-	Direct chat	Direktchatt
 	Room	Rum
 	Space	Utrymme
 	Join a room	Gå med i ett rum
@@ -781,3 +778,5 @@ menu	Bring All to Front	Lägg alla överst
 	Unmute	Sätt på ljudet
 	Photos	Foton
 	Videos	Videor
+tab	Direct	Direkt
+tab	Join	Gå med

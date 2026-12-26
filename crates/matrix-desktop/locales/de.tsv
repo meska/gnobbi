@@ -434,8 +434,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Space not left: try again	Space nicht verlassen: erneut versuchen
 	Space not left: members remain	Space nicht verlassen: Mitglieder bleiben
 	This cannot be undone	Das kann nicht rückgängig gemacht werden
-	You still have rooms in this space.	Du hast noch Räume in diesem Space.
-	You are the last admin of the space.	Du bist der letzte Admin des Spaces.
 	Make admin	Zum Admin machen
 	Rooms not available	Räume nicht verfügbar
 	Add existing room	Vorhandenen Raum hinzufügen
@@ -472,7 +470,6 @@ menu	Bring All to Front	Alle nach vorne bringen
 	New recovery key	Neuer Wiederherstellungsschlüssel
 	Done	Fertig
 # newchat
-	Direct chat	Direktnachricht
 	Room	Raum
 	Space	Space
 	Join a room	Raum beitreten
@@ -1060,3 +1057,5 @@ message	Unpin	Lösen
 # rail: names that fit under an icon
 rail	Settings	Optionen
 rail	All chats	Alle
+tab	Direct	Direkt
+tab	Join	Beitreten

@@ -404,8 +404,6 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Space not left: try again	Prostor nije napušten: pokušaj ponovo
 	Space not left: members remain	Prostor nije napušten: članovi su ostali
 	This cannot be undone	Ovo se ne može poništiti
-	You still have rooms in this space.	Još imaš soba u ovom prostoru.
-	You are the last admin of the space.	Ti si posljednji administrator prostora.
 	Make admin	Postavi za administratora
 	Rooms not available	Sobe nisu dostupne
 	Add existing room	Dodaj postojeću sobu
@@ -438,7 +436,6 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Device name	Naziv uređaja
 	New recovery key	Novi ključ za oporavak
 	Done	Gotovo
-	Direct chat	Direktni razgovor
 	Room	Soba
 	Space	Prostor
 	Join a room	Pridruži se sobi
@@ -696,3 +693,5 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Unmute	Uključi zvuk
 	Photos	Fotografije
 	Videos	Video zapisi
+tab	Direct	Direktno
+tab	Join	Pridruži

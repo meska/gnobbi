@@ -39,7 +39,7 @@ pub fn window(ctx: &egui::Context, s: &mut crate::session::Session, here: Option
 }
 
 /// The dialog alone: (send, cancel). A modal card like the confirmations: title, reason, the «ignore» switch, one error line, then
-/// «Cancel» and the accent «Send» at the end edge. While sending everything is disabled and the buttons keep their place.
+/// «Cancel» and the accent «Send». While sending everything is disabled and the buttons keep their place.
 fn body(ctx: &egui::Context, d: &mut Dialog, t: &DesignTokens) -> (bool, bool) {
     let (mut send, mut cancel) = (false, false);
     let modal = egui::Modal::new(egui::Id::new("report-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| crate::dir::scope(ui, |ui| {
@@ -59,15 +59,8 @@ fn body(ctx: &egui::Context, d: &mut Dialog, t: &DesignTokens) -> (bool, bool) {
         if let Some(e) = d.error {
             ui.colored_label(rgb(t.error), e);
         }
-        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-            let size = egui::vec2(96., crate::metrics::button());
-            let go = egui::Button::new(egui::RichText::new(i18n::t("Send")).color(rgb(t.on_accent))).fill(rgb(t.accent)).min_size(size);
-            send = ui.add_enabled(d.can_send(), go).clicked();
-            cancel = ui.add_enabled(!d.busy, egui::Button::new(i18n::t("Cancel")).min_size(size)).clicked();
-            if d.busy {
-                ui.spinner();
-            }
-        });
+        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Send"), (!d.busy, d.can_send()), d.busy, crate::dialog::Tone::Primary(t));
+        (cancel, send) = (no, yes.clicked());
     }));
     // Esc cancels; a click outside does not (it would throw away a typed reason).
     if modal.should_close() && !modal.backdrop_response.clicked() && !d.busy {

@@ -434,8 +434,6 @@ menu	Bring All to Front	ყველა წინ
 	Space not left: try again	სივრცე არ დატოვებულა: სცადეთ ხელახლა
 	Space not left: members remain	სივრცე არ დატოვებულა: წევრები რჩებიან
 	This cannot be undone	ამის გაუქმება შეუძლებელია
-	You still have rooms in this space.	ამ სივრცეში ჯერ კიდევ გაქვთ ოთახები.
-	You are the last admin of the space.	თქვენ ხართ სივრცის ბოლო ადმინისტრატორი.
 	Make admin	ადმინად დანიშვნა
 	Rooms not available	ოთახები მიუწვდომელია
 	Add existing room	არსებული ოთახის დამატება
@@ -472,7 +470,6 @@ menu	Bring All to Front	ყველა წინ
 	New recovery key	აღდგენის ახალი გასაღები
 	Done	მზადაა
 # newchat
-	Direct chat	პირადი ჩატი
 	Room	ოთახი
 	Space	სივრცე
 	Join a room	ოთახში შესვლა
@@ -781,3 +778,5 @@ menu	Bring All to Front	ყველა წინ
 	Unmute	ხმის ჩართვა
 	Photos	ფოტოები
 	Videos	ვიდეოები
+tab	Direct	პირადი
+tab	Join	შესვლა

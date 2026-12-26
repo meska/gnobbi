@@ -34,6 +34,7 @@ mod camera;
 mod pick;
 mod composer;
 mod composer_state;
+mod dialog;
 mod mention_popup;
 mod customize;
 mod devices;
@@ -1299,12 +1300,12 @@ impl eframe::App for App {
         if let Some(url) = self.pending_web.clone() {
             let mut choice = None;
             let modal = egui::Modal::new(egui::Id::unique("confirm-web-link")).show(&ctx, |ui| dir::scope(ui, |ui| {
+                ui.set_max_width(dir::fit(ui, 320.));
                 ui.heading(i18n::t("Open link"));
                 ui.label(url.as_str());
-                ui.horizontal(|ui| {
-                    if ui.button(i18n::t("Cancel")).clicked() { choice = Some(false); }
-                    if ui.button(i18n::t("Open")).clicked() { choice = Some(true); }
-                });
+                let (no, yes) = dialog::actions(ui, i18n::t("Cancel"), i18n::t("Open"), (true, true), false, dialog::Tone::Primary(&self.tokens));
+                if no { choice = Some(false); }
+                if yes.clicked() { choice = Some(true); }
             }));
             if choice == Some(true) {
                 self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
@@ -2457,6 +2458,10 @@ impl App {
             self.composer_bar_inner(ui, t, covered);
             return;
         }
+        // The phone composer floats in the foreground: under a page it would be painted over the page's last rows.
+        if covered || self.rail.any_drawer() || dialog::page_open(ui.ctx()) {
+            return;
+        }
         ui.ctx().options_mut(|o| o.max_passes = o.max_passes.max(std::num::NonZeroUsize::new(3).unwrap()));
         let rect = ui.available_rect_before_wrap();
         let id = egui::Id::new("phone-composer-height");
@@ -2538,7 +2543,23 @@ impl App {
                     if ui.push_id(("upload", u.id.as_str()), |ui| media_cards::upload_card(ui, &u.name, u.sent, u.total, t)).inner { stop = Some(u.id.clone()); }
                 }
                 if let Some(scope) = s.stickers.scope.clone() { stickers::room_packs_box(ui, &mut s.stickers, &scope); }
-                to_send = composer::show(ui, "", &mut s.draft, mode, s.attachment.as_mut(), &mut cancel, &mut attach_acts, &mut open_poll, &mut picked_files, &mut pasted_image, recording, &mut voice_act, &members, &mut s.mentions, Some((&mut s.stickers, &s.avatars)), t);
+                if let Some((target, _)) = &s.target {
+                    let row = match &target.id {
+                        matrix_domain::TimelineId::Server(id) => s.messages.as_ref().and_then(|m| m.row(id)),
+                        _ => None,
+                    };
+                    // Editing says so; a reply names whom it answers (an own message carries no sender: the account's name).
+                    let title = if mode == composer::Mode::Edit {
+                        i18n::t("Edit").to_owned()
+                    } else {
+                        row.and_then(|r| match &r.sender {
+                            Some(who) => Some(who.name.clone().unwrap_or_else(|| who.id.clone())),
+                            None => s.verification.as_ref().and_then(|v| v.profile()).map(|(id, name)| name.clone().unwrap_or_else(|| id.clone())),
+                        }).map_or_else(|| i18n::t_ctx("banner", "Reply").to_owned(), |n| list::clean_single_line(&n))
+                    };
+                    cancel = composer::quote_bar(ui, &title, &row.map(composer::quote_line).unwrap_or_default(), t);
+                }
+                to_send = composer::show(ui, "", &mut s.draft, mode, s.attachment.as_mut(), &mut attach_acts, &mut open_poll, &mut picked_files, &mut pasted_image, recording, &mut voice_act, &members, &mut s.mentions, Some((&mut s.stickers, &s.avatars)), t);
                 if let Some(id) = stop { s.cancel_upload(&id); } // after the composer: `members` borrows the session until then
                 if let Some(image) = pasted_image {
                     s.attach_image(image, session::Target::Room);
@@ -2772,7 +2793,7 @@ impl App {
         }
         if let Some(s) = &mut self.session {
             forward_picker::drive(ui.ctx(), s, t);
-            list::space_picker(ui.ctx(), s);
+            list::space_picker(ui.ctx(), s, t);
             space::window(ui.ctx(), s, t);
             space::exit_window(ui.ctx(), s, t);
             list::leave_modal(ui.ctx(), s);
@@ -2826,13 +2847,13 @@ impl App {
             }
             let picture = crate::avatar::lookup(&s.avatars, v.profile_avatar());
             devices::show(ui.ctx(), v, &picture, &mut self.rail, &mut self.device_fields, t);
-            devices::dialogs(ui.ctx(), v, &mut self.device_fields);
+            devices::dialogs(ui.ctx(), v, &mut self.device_fields, t);
             verify::popup(ui.ctx(), v, t);
-            devices::new_key(ui.ctx(), v);
+            devices::new_key(ui.ctx(), v, t);
             if reset_identity {
                 v.open_identity_reset();
             }
-            if let Some(url) = devices::identity_reset(ui.ctx(), v, &mut self.device_fields) {
+            if let Some(url) = devices::identity_reset(ui.ctx(), v, &mut self.device_fields, t) {
                 self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
             }
             // Test hook: GNOBBI_EGUI_NO_OFFER keeps the recovery-key offer out of a screenshot.
@@ -2886,7 +2907,7 @@ impl App {
             self.pending_web = Some(url);
         }
         if let Some(s) = &mut self.session {
-            roomedit::window(ui.ctx(), s, None);
+            roomedit::window(ui.ctx(), s, None, t);
         }
         if let Some(dirs) = &self.dirs {
             let running: Vec<_> = self.parked.iter().map(|p| accounts::Running { dir: p.root.clone(), picture: p.session.own_avatar(), unread: p.session.sidebar.navigation_entries().first().map_or(0, |e| e.unread) }).collect();
@@ -3460,7 +3481,7 @@ fn recovery_form(ui: &mut egui::Ui, s: &mut Session, t: &DesignTokens) {
         let kept_id = egui::Id::new("sign-in-key-kept");
         let mut kept = ui.data(|d| d.get_temp::<bool>(kept_id)).unwrap_or(false);
         devices::key_view(ui, key, &mut kept);
-        ui.checkbox(&mut kept, i18n::t("I kept it elsewhere"));
+        settings::switch(ui, i18n::t("I kept it elsewhere"), &mut kept, t);
         ui.data_mut(|d| d.insert_temp(kept_id, kept));
         ui.add_space(8.);
         if ui.add_enabled(kept, egui::Button::new(egui::RichText::new(i18n::t("I saved the key: continue")).color(list::rgb(t.on_accent))).fill(list::rgb(t.accent)).min_size(egui::vec2(ui.available_width(), crate::metrics::button()))).clicked() {
