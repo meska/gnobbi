@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+## 0.3.1 - 2026-12-26
+
 - Sicurezza: corrette le falle nella verifica dell'identità e nel cross-signing che un server malevolo poteva sfruttare (aggiornamento di matrix-rust-sdk a 0.20.1).
 - Chat su desktop: una foto con didascalia lunga non allarga più la conversazione, e i messaggi non finiscono più tagliati a destra.
 - Con la conversazione molto stretta (zoom alto e pannello info aperto) le posizioni e le bolle in entrata nei gruppi restano dentro la conversazione.
@@ -24,6 +26,13 @@
 - Accesso: se il server non risponde o il profilo locale non è disponibile, il messaggio non chiede più di controllare le credenziali.
 - Toccando un messaggio fissato (o una risposta, un risultato di ricerca) molto vecchio in una stanza grande ora si arriva al messaggio, con l'attesa visibile.
 - Linux: il portachiavi di sistema bloccato viene sbloccato all'avvio (se è protetto da password compare la sua richiesta), invece di mostrare «Account non disponibile».
+- GIF, WebP e APNG si animano dentro la conversazione; quelle molto grandi vengono ridotte per stare nei limiti di memoria.
+- Thread: il numero di risposte arriva dal server, così i thread lunghi non risultano più sottostimati.
+- Cronologia: scorrendo indietro si superano i thread lunghi senza fermarsi in anticipo su «niente di più vecchio».
+- Toccando una notifica si apre il messaggio, anche da app chiusa, da un altro account o in un thread; se non si può aprire, compare un errore.
+- Pacchetti sticker: se «Smetti di condividere» fallisce si può riprovare; corrette le schede Recenti e Preferiti vuote alla riapertura.
+- Android: entrando nell'app la tastiera resta chiusa.
+- Windows: l'aggiornamento riprova se un file è momentaneamente occupato e dice perché non è riuscito.
 
 ## 0.3.0 - 2026-12-24
 
