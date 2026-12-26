@@ -41,7 +41,6 @@ pub fn bar_slot() -> f32 {
 
 /// `recent` (newest use first) followed by everything else of `all` (pack order), each url only once.
 /// A recent item that no pack has any more stays in front: it is saved locally and still shown.
-#[cfg_attr(not(test), allow(dead_code))] // the panel does not use it yet
 pub fn recent_first<T>(recent: impl IntoIterator<Item = T>, all: impl IntoIterator<Item = T>, url: impl Fn(&T) -> &str) -> Vec<T> {
     let mut seen = std::collections::HashSet::new();
     recent.into_iter().chain(all).filter(|item| seen.insert(url(item).to_owned())).collect()
@@ -743,7 +742,15 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         }).collect()
     } else {
         match &section {
-            Section::Recent => (if gif { &panel.local.gif_recent } else { &panel.local.recent }).iter().map(|s| (s, home(s))).collect(),
+            // The recent ones, then everything already in memory: the packs of this tab and, for GIFs, the favourites.
+            Section::Recent => {
+                let (recent, favourites): (_, &[Sticker]) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &[]) };
+                recent_first(
+                    recent.iter().map(|s| (s, home(s))),
+                    favourites.iter().map(|s| (s, home(s))).chain(packs.iter().flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p))))),
+                    |(s, _)| &s.url,
+                )
+            }
             Section::Favourites => (if gif { &panel.local.gif_favourites } else { &panel.local.favourites }).iter().map(|s| (s, home(s))).collect(),
             Section::Pack(id) => packs.iter().filter(|p| p.id == *id).flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p)))).collect(),
         }
@@ -1662,6 +1669,29 @@ mod tests {
         let (_, cells, slots) = frame(&ctx, 390., &mut panel, Vec::new());
         assert_eq!((cells.len(), slots.len()), (4, 0), "the grid plus the picked sticker, no pack bar");
         assert!(panel.chosen.is_none() && cells[3].height() >= 44.);
+    }
+
+    #[test]
+    fn the_clock_shows_everything_with_the_recent_ones_first() {
+        for gif in [false, true] {
+            let ctx = crate::icons::test_context();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(GIF_ID), gif));
+            let id = |n: &str| if gif { format!("!{n}:x/{}", matrix_engine::stickers::GIF_KEY) } else { n.to_owned() };
+            let mut second = pack(&id("b"));
+            second.stickers = (5..9).map(sticker).collect();
+            let mut panel = Panel { packs: Some(Ok(vec![pack(&id("a")), second])), section: Some(Section::Recent), ..Default::default() };
+            let (recent, favourites) = panel.local.lists(gif);
+            recent.push(sticker(8));
+            // A favourite GIF that no pack holds is in memory too.
+            favourites.push(sticker(20));
+            let (_, cells, _) = (0..3).map(|_| frame(&ctx, 390., &mut panel, Vec::new())).last().unwrap();
+            let expected: &[&str] = if gif { &["s8", "s20", "s0"] } else { &["s8", "s0", "s1"] };
+            assert_eq!(cells.len(), if gif { 10 } else { 9 }, "gif {gif}: each url once");
+            for (cell, code) in cells.iter().zip(expected) {
+                press(&ctx, &mut panel, cell.center(), egui::PointerButton::Secondary);
+                assert_eq!(panel.picked.take().map(|(s, _)| s.shortcode), Some((*code).to_owned()), "gif {gif}");
+            }
+        }
     }
 
     #[test]
