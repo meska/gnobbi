@@ -11,4 +11,22 @@
   </description>
   <url type="homepage">https://gnobbi.chat</url>
   <launchable type="desktop-id">net.meskatech.gnobbi.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Group chats with replies, reactions, threads and file sharing.</caption>
+      <image>https://raw.githubusercontent.com/meska/gnobbi/main/packaging/linux/screenshots/01-chat.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Keep side discussions tidy with threads.</caption>
+      <image>https://raw.githubusercontent.com/meska/gnobbi/main/packaging/linux/screenshots/02-thread.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Browse every photo, file and link shared in a chat.</caption>
+      <image>https://raw.githubusercontent.com/meska/gnobbi/main/packaging/linux/screenshots/03-media.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Share photos and stickers with friends.</caption>
+      <image>https://raw.githubusercontent.com/meska/gnobbi/main/packaging/linux/screenshots/04-trip.png</image>
+    </screenshot>
+  </screenshots>
 </component>
