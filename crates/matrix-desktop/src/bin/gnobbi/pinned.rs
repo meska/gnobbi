@@ -7,7 +7,7 @@ use crate::list::{one_line, rgb};
 use eframe::egui::{self, Rect, Sense, Vec2, pos2};
 use matrix_desktop::{DesignTokens, i18n};
 
-const PAD: f32 = 12.;
+const PAD: f32 = crate::metrics::BAR_MARGIN as f32;
 const BAR: f32 = 44.;
 const THUMB: f32 = 32.;
 const AVATAR: f32 = 40.;
@@ -183,14 +183,9 @@ fn body(ui: &mut egui::Ui, rect: Rect, pins: &[Pin], can_unpin: bool, t: &Design
     let side = crate::metrics::button();
     let (head, rows) = rect.split_top_bottom_at_y(rect.top() + 8. + side + 8.);
     ui.scope_builder(egui::UiBuilder::new().max_rect(head.shrink2(Vec2::new(PAD, 8.))), |ui| crate::dir::scope(ui, |ui| {
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), side), crate::dir::row_rev(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new(i18n::t("Close")).min_size(Vec2::new(side, side))).clicked() {
-                action = Some(ListAction::Close);
-            }
-            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(i18n::t("Pinned messages")).size(crate::metrics::get().title).strong().color(rgb(t.text))).truncate().selectable(false));
-            });
-        });
+        if crate::page::head(ui, i18n::t("Pinned messages"), i18n::t("Close"), t, |_| {}) {
+            action = Some(ListAction::Close);
+        }
     }));
     ui.painter().hline(rows.x_range(), rows.top(), egui::Stroke::new(1., rgb(t.border)));
     ui.scope_builder(egui::UiBuilder::new().max_rect(rows), |ui| crate::dir::scope(ui, |ui| {

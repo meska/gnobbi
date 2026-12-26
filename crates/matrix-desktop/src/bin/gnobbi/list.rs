@@ -3,7 +3,7 @@ use crate::icons::Icon;
 use eframe::egui::{self, Align2, Color32, FontId, Sense, Vec2, text::LayoutJob};
 use matrix_desktop::{DesignTokens, Sidebar, i18n};
 
-const ROW: f32 = 52.;
+use crate::rows::ROW;
 
 pub(crate) fn clean_single_line(text: &str) -> String {
     let mut out = String::new();
@@ -421,8 +421,8 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
     let mut chosen = false;
     ui.add_space(8.);
     ui.horizontal(|ui| {
-        ui.add_space(12.);
-        let w = ui.available_width() - 12.;
+        ui.add_space(f32::from(crate::metrics::BAR_MARGIN));
+        let w = ui.available_width() - f32::from(crate::metrics::BAR_MARGIN);
         let r = crate::metrics::search(ui, [w, crate::metrics::button()], &mut session.query, i18n::t("Search conversations"));
         if std::mem::take(&mut session.focus_search) {
             r.request_focus();
@@ -456,7 +456,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
     ui.add_space(8.);
     if let Some(line) = session.offline_line() {
         ui.horizontal(|ui| {
-            ui.add_space(16.);
+            ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
             ui.add(egui::Label::new(egui::RichText::new(line).size(12.).color(rgb(t.secondary))).truncate());
         });
         ui.add_space(4.);

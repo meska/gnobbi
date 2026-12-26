@@ -39,9 +39,9 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
     let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(16.);
         ui.horizontal(|ui| {
-            ui.add_space(16.);
+            ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
             ui.with_layout(crate::dir::col(), |ui| {
-                ui.set_max_width(ui.available_width() - 16.);
+                ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - (crate::metrics::button() + ui.spacing().item_spacing.x)).max(0.);
                     ui.add_sized([width, crate::metrics::button()], egui::Label::new(RichText::new(&room.name).heading()).truncate());
@@ -64,9 +64,9 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
         addresses(ui, aliases, t);
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.add_space(16.);
+            ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
             ui.with_layout(crate::dir::col(), |ui| {
-                ui.set_max_width(ui.available_width() - 16.);
+                ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
                 let label = i18n::t("Status messages");
                 let name = ui.label(label);
                 crate::metrics::clickable(egui::ComboBox::from_id_salt(label).selected_text(status.label()).width(ui.available_width()).show_ui(ui, |ui| {
@@ -75,22 +75,22 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
                     }
                 }).response).labelled_by(name.id);
                 if hidden_status > 0 {
-                    ui.label(RichText::new(i18n::plural(hidden_status as u64, "{n} status message hidden", "{n} status messages hidden")).size(11.).color(rgb(t.secondary)));
+                    ui.label(RichText::new(i18n::plural(hidden_status as u64, "{n} status message hidden", "{n} status messages hidden")).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
                 }
             });
         });
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.add_space(16.);
-            let width = (ui.available_width() - 16.).max(0.);
+            ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+            let width = (ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN)).max(0.);
             if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::Paperclip, i18n::t("Media, files and links")))).clicked() {
                 out.shared = true;
             }
         });
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.add_space(16.);
-            let width = (ui.available_width() - 16.).max(0.);
+            ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+            let width = (ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN)).max(0.);
             if ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::WarningCircle, i18n::t("Report room")))).clicked() {
                 out.report = true;
             }
@@ -98,8 +98,8 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
         if developer.is_some() {
             ui.add_space(8.);
             ui.horizontal(|ui| {
-                ui.add_space(16.);
-                let width = (ui.available_width() - 16.).max(0.);
+                ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+                let width = (ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN)).max(0.);
                 out.copy_state = ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::File, i18n::t("Copy room state")))).clicked();
             });
         }
@@ -113,8 +113,8 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
         if upgrade {
             ui.add_space(8.);
             ui.horizontal(|ui| {
-                ui.add_space(16.);
-                let width = (ui.available_width() - 16.).max(0.);
+                ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+                let width = (ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN)).max(0.);
                 out.upgrade = ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(crate::icons::with_label(crate::icons::Icon::ArrowUp, i18n::t("Upgrade room version")))).clicked();
             });
         }
@@ -425,7 +425,7 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
         MemberRole::Moderator => t.accent,
         MemberRole::Member => t.secondary,
     });
-    let label = ui.painter().layout_no_wrap(role.to_owned(), FontId::proportional(11.), ink);
+    let label = ui.painter().layout_no_wrap(role.to_owned(), FontId::proportional(crate::metrics::get().secondary), ink);
     let pill = egui::Rect::from_center_size(egui::pos2(rect.right() - 8. - (label.size().x + 16.) / 2., rect.center().y), Vec2::new(label.size().x + 16., 20.));
     // `pill` stays the LTR one (the name's width is measured against it); `shown` is where it is painted.
     let shown = crate::dir::flip(rect, pill);
@@ -525,15 +525,16 @@ pub fn card(ui: &mut egui::Ui, id: &str, p: &matrix_engine::operations::UserProf
     let mut flip = None;
     ui.add_space(16.);
     ui.horizontal(|ui| {
-        ui.add_space(16.);
-        if crate::info::close_icon(ui, i18n::t("Close card")).clicked() {
-            *close = true;
-        }
+        ui.add_space(f32::from(crate::metrics::BAR_MARGIN));
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width() - f32::from(crate::metrics::BAR_MARGIN));
+            *close |= crate::page::head(ui, "", i18n::t("Close card"), t, |_| {});
+        });
     });
     ui.horizontal(|ui| {
-        ui.add_space(16.);
+        ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
         ui.with_layout(crate::dir::col(), |ui| {
-            ui.set_max_width(ui.available_width() - 16.);
+            ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
             // Telegram-like head: big picture (full size on a click), name and id centred under it.
             ui.vertical_centered(|ui| {
                 let ready = matches!(picture, crate::avatar::Avatar::Ready(_));
@@ -675,17 +676,10 @@ pub fn thread(ui: &mut egui::Ui, th: &mut crate::session::ThreadState, pictures:
     let mut out = ThreadOut::default();
     crate::layout_boxes::mark(ui, ui.max_rect(), crate::layout_boxes::Kind::Panel);
     egui::Panel::top("thread-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, thread_head_pad(crate::metrics::button())))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add_space(8.);
-            ui.label(RichText::new(i18n::t("Thread")).size(crate::metrics::get().title).color(rgb(t.text)));
-            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                if close_icon(ui, i18n::t("Close thread")).clicked() {
-                    *close = true;
-                }
-                if let Some(on) = th.following && ui.button(i18n::t(if on { "Unfollow thread" } else { "Follow thread" })).clicked() {
-                    out.follow = Some(!on);
-                }
-            });
+        *close |= crate::page::head(ui, i18n::t("Thread"), i18n::t("Close thread"), t, |ui| {
+            if let Some(on) = th.following && ui.button(i18n::t(if on { "Unfollow thread" } else { "Follow thread" })).clicked() {
+                out.follow = Some(!on);
+            }
         });
     }));
     egui::Panel::bottom("thread-input").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))).show_inside(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -842,9 +836,9 @@ fn addresses(ui: &mut egui::Ui, view: &mut AliasView, t: &DesignTokens) {
     }
     ui.add_space(8.);
     ui.horizontal(|ui| {
-        ui.add_space(16.);
+        ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
         ui.with_layout(crate::dir::col(), |ui| {
-            ui.set_max_width(ui.available_width() - 16.);
+            ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
             ui.label(RichText::new(i18n::t("Addresses")).strong());
             for alias in &list {
                 // Own id scope per address: the icon buttons derive their ids from the parent scope and their label.
@@ -856,8 +850,8 @@ fn addresses(ui: &mut egui::Ui, view: &mut AliasView, t: &DesignTokens) {
                                 view.action = Some(AliasAction::Remove { alias: alias.clone() });
                             }
                             if data.canonical.main.as_deref() == Some(alias) {
-                                ui.label(RichText::new(i18n::t("main")).size(11.).color(rgb(t.secondary)));
-                            } else if data.can_edit_aliases && ui.small_button(i18n::t("Main")).clicked() {
+                                ui.label(RichText::new(i18n::t("main")).size(crate::metrics::get().secondary).color(rgb(t.secondary)));
+                            } else if data.can_edit_aliases && ui.add(egui::Button::new(i18n::t("Main")).min_size(Vec2::splat(crate::metrics::button()))).clicked() {
                                 view.action = Some(AliasAction::SetCanonical { alias: alias.clone() });
                             }
                             // The address takes what is left and wraps at any character (aliases have no spaces): never cut.
@@ -1182,7 +1176,8 @@ mod tests {
             let bounds = crate::media_cards::probe::bounds(egui::vec2(436., 460.), |ui| {
                 thread(ui, &mut th, &Default::default(), &Default::default(), 2, None, &mut Default::default(), &mut Default::default(), &mut false, &matrix_desktop::LIGHT, None);
             });
-            bounds.iter().find(|(_, name, _)| name == "Close thread").map(|(_, _, r)| r.center().y).expect("close button")
+            // One column: «‹» (named «Back»); wide: the X.
+            bounds.iter().find(|(_, name, _)| name == "Close thread" || name == "Back").map(|(_, _, r)| r.center().y).expect("close button")
         };
         let desktop = close_y();
         crate::mobile::FORCE_TOUCH.set(true);

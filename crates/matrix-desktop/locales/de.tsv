@@ -826,3 +826,237 @@ room_access	Invite only	Nur auf Einladung
 	Unmute	Ton einschalten
 	Photos	Fotos
 	Videos	Videos
+
+# strings added since the first catalog
+	Loading conversations…	Unterhaltungen werden geladen …
+	Photo or video	Foto oder Video
+	Send files	Dateien senden
+	Compress images	Bilder komprimieren
+	Send as file	Als Datei senden
+	At most 10 files	Höchstens 10 Dateien
+	Red heart	Rotes Herz
+	Face with open mouth	Gesicht mit offenem Mund
+	Unread messages not found	Ungelesene Nachrichten nicht gefunden
+	Loading messages…	Nachrichten werden geladen …
+	Taking longer than usual…	Dauert länger als üblich …
+	Couldn't load messages	Nachrichten nicht geladen
+	Couldn't load members	Mitglieder nicht geladen
+	No messages yet	Noch keine Nachrichten
+@plural	{n} image	{n} Bild|{n} Bilder
+	Messages	Nachrichten
+	Add sticker	Sticker hinzufügen
+	Manage stickers	Sticker verwalten
+	No stickers	Keine Sticker
+	Recent	Zuletzt
+	Smileys	Smileys
+	Animals and nature	Tiere und Natur
+	Food	Essen
+	Activities	Aktivitäten
+	Travel	Reisen
+	Objects	Objekte
+	Symbols	Symbole
+	Flags	Flaggen
+	Favourites	Favoriten
+	Move to pack	In Paket verschieben
+	Remove from my pack	Aus meinem Paket entfernen
+	New sticker	Neuer Sticker
+	Image cannot be used	Bild kann nicht verwendet werden
+	Animation too large: saved as a still image	Animation zu groß: als Standbild gespeichert
+	Fill the square	Quadrat füllen
+	Name already used	Name bereits vergeben
+	Pack	Paket
+	Stickers	Sticker
+	Show {name}	{name} anzeigen
+	Move up	Nach oben
+	Move down	Nach unten
+	Delete pack	Paket löschen
+	New pack	Neues Paket
+	Create pack	Paket erstellen
+	Room address	Raumadresse
+	Add pack	Paket hinzufügen
+	Add pack from link	Paket über Link hinzufügen
+	Room address or link	Raumadresse oder Link
+	Remove pack	Paket entfernen
+	Sticker pack	Sticker-Paket
+	Pack empty	Paket leer
+	Pack no longer shared	Paket nicht mehr geteilt
+	Server not reachable	Server nicht erreichbar
+	Pack address not valid	Paketadresse ungültig
+	Packs not loaded	Pakete nicht geladen
+	Room of another account	Raum eines anderen Kontos
+	Stickers not saved	Sticker nicht gespeichert
+	File too large for a sticker	Datei zu groß für einen Sticker
+	This file cannot be a sticker	Diese Datei kann kein Sticker sein
+	Message or pack not found	Nachricht oder Paket nicht gefunden
+	Server error, stickers not saved	Serverfehler, Sticker nicht gespeichert
+	Save as sticker	Als Sticker speichern
+	Add to my GIFs	Zu meinen GIFs
+	Add to my stickers	Zu meinen Stickern
+	Chat background	Chat-Hintergrund
+	Gnomes	Gnome
+	Woods	Wald
+	Waves	Wellen
+	None	Keiner
+	System player	Systemplayer
+	More	Mehr
+	Only one attachment is supported	Nur ein Anhang möglich
+	Image is too large	Bild ist zu groß
+	Image replacement is not supported	Bild ersetzen nicht möglich
+	Not found on this server	Auf diesem Server nicht gefunden
+	Location not sent	Standort nicht gesendet
+	Sending location…	Standort wird gesendet …
+	Location not available	Standort nicht verfügbar
+	Location access is off: allow it in Settings	Standortzugriff aus: in den Einstellungen erlauben
+	Show map	Karte anzeigen
+	Open in Maps	In Karten öffnen
+	Username or Matrix ID	Benutzername oder Matrix-ID
+	Read by {names}	Gelesen von {names}
+	Pinned message	Angeheftete Nachricht
+	Pinned messages	Angeheftete Nachrichten
+	Pinned message {i} of {n}: {text}	Angeheftete Nachricht {i} von {n}: {text}
+	Pinned message: {text}	Angeheftete Nachricht: {text}
+	No pinned messages	Keine angehefteten Nachrichten
+	Pin	Anheften
+message	Unpin	Lösen
+	Share to…	Teilen mit …
+	Caption	Bildunterschrift
+	Sent	Gesendet
+@plural	{n} item	{n} Element|{n} Elemente
+	Enter a valid username or Matrix ID.	Gültigen Benutzernamen oder Matrix-ID eingeben.
+	Invalid server certificate (TLS).	Ungültiges Serverzertifikat (TLS).
+	Server unreachable or not answering.	Server nicht erreichbar oder antwortet nicht.
+	Unexpected error. Details are in the log.	Unerwarteter Fehler. Details im Protokoll.
+	Scan the code	Code scannen
+	Show the code	Code anzeigen
+	Compare emoji	Emojis vergleichen
+	Did the other device read the code?	Hat das andere Gerät den Code gelesen?
+	Waiting for the other device	Warten auf das andere Gerät
+	QR code	QR-Code
+	Camera	Kamera
+	Account unavailable	Konto nicht verfügbar
+	Could not open this account.	Konto konnte nicht geöffnet werden.
+	Sign out of this account	Von diesem Konto abmelden
+	Could not open {account}. Switched to another account.	{account} nicht geöffnet. Anderes Konto gewählt.
+	Switch account	Konto wechseln
+	Sign in again	Erneut anmelden
+	Your reaction	Deine Reaktion
+	Previous	Zurück
+	Next	Weiter
+	File not sent	Datei nicht gesendet
+	File too large for the server	Datei zu groß für den Server
+	Media, files and links	Medien, Dateien und Links
+	Files	Dateien
+	Links	Links
+	Automatic download	Automatischer Download
+	Mobile network	Mobilfunk
+	Wi-Fi	WLAN
+	Never	Nie
+	Always	Immer
+	Download failed	Download fehlgeschlagen
+	Report	Melden
+	Copy diagnostics	Diagnose kopieren
+	Copy JSON source	JSON-Quelle kopieren
+	Copy room state	Raumstatus kopieren
+	Copy user	Benutzer kopieren
+	Cache	Cache
+	Events in memory	Ereignisse im Speicher
+	Events on disk	Ereignisse auf der Festplatte
+	First known event	Erstes bekanntes Ereignis
+	Last known event	Letztes bekanntes Ereignis
+	Back token	Rückwärts-Token
+	Forward token	Vorwärts-Token
+	Start of history reached	Anfang des Verlaufs erreicht
+	Indexed messages	Indizierte Nachrichten
+	unknown	unbekannt
+	Debug mode	Debug-Modus
+	Frame times	Framezeiten
+	Layout boxes	Layoutrahmen
+	Origin labels	Herkunftsangaben
+	Sync status	Synchronisierungsstatus
+	Sync	Synchronisierung
+	Running	Läuft
+	Stopped	Angehalten
+	Error	Fehler
+	Last successful sync	Letzte erfolgreiche Synchronisierung
+	Last error	Letzter Fehler
+	Queued messages	Nachrichten in der Warteschlange
+	{pending} pending · {failed} failed	{pending} ausstehend · {failed} fehlgeschlagen
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Frame {last} ms · Ø {avg} · max. {max} · Neuzeichnungen {n}
+	Also ignore this user	Diesen Benutzer auch ignorieren
+	Report sent	Meldung gesendet
+	Report sent, user not ignored	Meldung gesendet, Benutzer nicht ignoriert
+	Report room	Raum melden
+	Reporting is not supported by this server	Dieser Server unterstützt keine Meldungen
+	User not found	Benutzer nicht gefunden
+	Follow thread	Thread folgen
+	Unfollow thread	Thread nicht mehr folgen
+	Send current location	Aktuellen Standort senden
+	Share live	Live teilen
+	15 min	15 Min.
+	1 h	1 Std.
+	8 h	8 Std.
+	Live location	Live-Standort
+	Until {time}	Bis {time}
+	Live	Live
+	Paused	Pausiert
+	Ended	Beendet
+	Updated {time}	Aktualisiert {time}
+	Waiting for location	Warten auf Standort
+	Stop	Beenden
+	Stop sharing live location	Live-Standort beenden
+	Live location not started	Live-Standort nicht gestartet
+	Live location not stopped: {cause}	Live-Standort nicht beendet: {cause}
+	Send this location	Diesen Standort senden
+	Current location	Aktueller Standort
+	Zoom {n}	Zoom {n}
+	{n} m	{n} m
+	{n} km	{n} km
+	Send ({n})	Senden ({n})
+	{a} is typing…	{a} schreibt …
+	{a} and {b} are typing…	{a} und {b} schreiben …
+@plural	{a}, {b} and {n} other are typing…	{a}, {b} und {n} weitere Person schreiben …|{a}, {b} und {n} weitere schreiben …
+	online	online
+	last seen at {when}	zuletzt online um {when}
+	last seen {when}	zuletzt online {when}
+	at {when}	um {when}
+	Push not available	Push nicht verfügbar
+	Upgrade room version	Raumversion aktualisieren
+	Upgrade	Aktualisieren
+	Room upgraded	Raum aktualisiert
+	This server does not offer a newer room version	Dieser Server bietet keine neuere Raumversion
+	This room has been replaced	Dieser Raum wurde ersetzt
+	Go to the new room	Zum neuen Raum
+	Invalid code	Ungültiger Code
+	Message not found or inaccessible	Nachricht nicht gefunden oder nicht zugänglich
+	Link timed out	Zeitüberschreitung beim Link
+	Fullscreen	Vollbild
+	Exit fullscreen	Vollbild beenden
+	Italian	Italienisch
+	English	Englisch
+	French	Französisch
+	German	Deutsch
+	Spanish	Spanisch
+	Transcribe	Transkribieren
+	Hide transcription	Transkription ausblenden
+	Download · 60 MB	Herunterladen · 60 MB
+	Download {n} %	Download {n} %
+	In progress	In Arbeit
+	In progress {n} %	In Arbeit {n} %
+	No speech	Keine Sprache
+	Too long	Zu lang
+	Unsupported language	Sprache nicht unterstützt
+	Network unavailable	Netzwerk nicht verfügbar
+	Not enough space	Nicht genug Speicherplatz
+	Invalid download	Ungültiger Download
+	Transcription failed	Transkription fehlgeschlagen
+	Transcription	Transkription
+	Not installed	Nicht installiert
+	Installed · 60 MB	Installiert · 60 MB
+	Auto	Auto
+	Copy image	Bild kopieren
+	Image copied	Bild kopiert
+	Copy failed	Kopieren fehlgeschlagen
+
+# rail: names that fit under an icon
+rail	Settings	Optionen
+rail	All chats	Alle

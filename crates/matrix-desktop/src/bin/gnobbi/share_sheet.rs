@@ -102,13 +102,10 @@ pub fn show(ctx: &egui::Context, s: &mut Sheet, t: &DesignTokens) -> Option<Acti
         // A short screen (large text, keyboard up) keeps the list: the preview goes first.
         let compact = safe.height() < 3. * side + 2. * crate::rows::ROW + THUMB + 60.;
         egui::Panel::top("share-head").show_separator_line(false).frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 6))).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
-            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), side), crate::dir::row_rev(egui::Align::Center), |ui| {
-                if ui.add_enabled(!busy, egui::Button::new(i18n::t("Cancel")).min_size(Vec2::new(side, side))).clicked() {
+            ui.add_enabled_ui(!busy, |ui| {
+                if crate::page::head(ui, i18n::t("Share to…"), i18n::t("Cancel"), t, |_| {}) {
                     action = Some(Action::Cancel);
                 }
-                ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(i18n::t("Share to…")).size(crate::metrics::get().title).strong().color(rgb(t.text))).truncate().selectable(false));
-                });
             });
             ui.add_space(4.);
             ui.add_enabled_ui(!busy, |ui| crate::metrics::search(ui, [ui.available_width(), side], &mut s.query, i18n::t("Search")));
@@ -397,7 +394,7 @@ mod tests {
     fn cancel_does_nothing_while_the_messages_go_out() {
         crate::mobile::FORCE_TOUCH.set(true);
         let screen = Vec2::new(402., 800.);
-        let at = egui::pos2(screen.x - PAD - crate::metrics::button() / 2., 6. + crate::metrics::button() / 2.);
+        let at = egui::pos2(PAD + crate::metrics::button() / 2., 6. + crate::metrics::button() / 2.);
         let ctx = crate::icons::test_context();
         let mut s = fixture(&ctx, "");
         assert_eq!(run(&ctx, &mut s, screen, tap(at)).0, Some(Action::Cancel), "while picking");

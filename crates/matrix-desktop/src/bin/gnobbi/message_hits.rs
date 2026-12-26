@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Sense, Vec2, text::{LayoutJob,
 use matrix_desktop::{DesignTokens, SidebarRoom, i18n};
 use matrix_engine::operations::{MessageHit, MessageSearchState, MoreHits};
 
-const ROW: f32 = 52.;
+use crate::rows::ROW;
 const HEADER: f32 = 30.;
 
 /// What the section shows for the engine's state and the text in the field.

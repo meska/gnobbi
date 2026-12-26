@@ -159,19 +159,24 @@ pub fn result_avatars(open: bool, users: &matrix_engine::operations::SearchState
 }
 
 pub fn person_row(ui: &mut egui::Ui, name: &str, id: &str, duplicate: bool, selected: bool, avatar: &crate::avatar::Avatar, t: &matrix_desktop::DesignTokens) -> egui::Response {
+    named_row(ui, name, Some((id, duplicate)), selected, avatar, &matrix_desktop::initials(&crate::list::clean_single_line(name)), t)
+}
+
+/// Picture and name; `id` (a person's) is spoken, and shown under a name that repeats.
+pub fn named_row(ui: &mut egui::Ui, name: &str, id: Option<(&str, bool)>, selected: bool, avatar: &crate::avatar::Avatar, initials: &str, t: &matrix_desktop::DesignTokens) -> egui::Response {
     let name = crate::list::clean_single_line(name);
-    let clean_id = crate::list::clean_single_line(id);
+    let clean_id = id.map(|(id, _)| crate::list::clean_single_line(id));
     let mut lines = vec![Line::new(&name, 14., crate::list::rgb(t.text))];
-    if duplicate { lines.push(Line::new(&clean_id, 12., crate::list::rgb(t.secondary))); }
+    if let (Some((_, true)), Some(clean_id)) = (id, &clean_id) { lines.push(Line::new(clean_id, 12., crate::list::rgb(t.secondary))); }
     let row = ui.scope(|ui| {
         lines_row(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(28.), Sense::hover());
-            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, &matrix_desktop::initials(&name), 12., crate::list::rgb(t.on_accent));
+            crate::avatar::paint(ui, r.center(), 28., crate::list::rgb(matrix_desktop::AVATAR_FALLBACK), avatar, initials, 12., crate::list::rgb(t.on_accent));
         }, &lines, |_| {});
     }).response;
     let resp = crate::metrics::clickable(ui.interact(row.rect, row.id, Sense::click()));
     if selected { ui.painter().rect_stroke(row.rect, 3., egui::Stroke::new(1., crate::list::rgb(t.accent)), egui::StrokeKind::Inside); }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {id}")));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, id.map_or_else(|| name.clone(), |(id, _)| format!("{name}, {id}"))));
     resp
 }
 

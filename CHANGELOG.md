@@ -7,6 +7,10 @@
 - Zoom alto sul telefono: il nome della chat resta leggibile, «Cerca» e «Info» passano nel menu «⋮» quando non ci stanno.
 - Desktop: se accanto a un pannello destro la chat diventerebbe troppo stretta, il pannello le si sovrappone e la barra di scrittura resta completa.
 - Dispositivi: con zoom alto o lingue lunghe i campi delle chiavi e i loro pulsanti restano nello schermo; quando non stanno in riga il pulsante va sotto.
+- Pagine e schede si chiudono allo stesso modo: «‹» su telefono, X su desktop. Su telefono «Esplora stanze» e la ricerca rapida sono pagine a tutto schermo.
+- Tedesco e russo: completate le traduzioni mancanti; nomi più corti sotto le icone della barra laterale.
+- Zoom alto: le righe di stato in chat e il bottone «Aggiorna» vanno a capo invece di essere tagliati.
+- Elenco membri: la propria riga è allineata alle altre.
 - «Avanti»/Invio in «Cambia password» e nella reimpostazione passa al campo successivo invece di chiudere la tastiera.
 - iPhone: dopo la compilazione automatica di utente e password, quello che scrivi va in fondo al campo.
 - Linux, macOS e Windows: le immagini SVG ricevute si vedono in chat, disegnate in un processo separato; su iOS e Android restano file.

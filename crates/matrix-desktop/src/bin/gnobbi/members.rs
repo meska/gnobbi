@@ -239,8 +239,8 @@ fn row(ui: &mut egui::Ui, m: &Member, duplicate: bool, perms: MemberPermissions,
                         }
                     }));
                 } else if perms.can_kick || perms.can_ban {
-                    // The own row has no «⋮»: its place stays empty so the badges line up.
-                    ui.add_space(40.);
+                    // The own row has no «⋮»: the same place stays empty so the rows and their badges line up.
+                    ui.add_space(8. + crate::metrics::button());
                 }
                 if crate::touch_list::tapped(&crate::info::member_row(ui, avatars, m, duplicate, m.user_id == me, t)) {
                     act = Some(Act::Profile(m.user_id.clone()));

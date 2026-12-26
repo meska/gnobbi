@@ -1298,21 +1298,24 @@ fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatar
 fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars, acts: &mut Acts, label: Option<&str>, (above, below): (bool, bool), group: bool, album: &[DemoEvent], readers: &[crate::touch_menu::Reader], t: &DesignTokens) -> (Option<egui::Pos2>, bool, bool) {
     if e.status {
         // Quiet centred line: small round avatar + grey text, no bubble.
-        let font = egui::FontId::proportional(11.);
+        let size = crate::metrics::get().secondary;
         let avail = ui.available_width();
-        // A line longer than the column is cut with an ellipsis: unwrapped, it widened the whole timeline past the visible edge.
+        let gap = crate::metrics::get().gap;
+        // A line longer than the column wraps inside it: unwrapped, it would widen the whole timeline past the visible edge.
         let status_text = e.status_row.as_ref().map_or_else(|| e.text.clone(), matrix_desktop::row_text::status_row_text);
-        let text_w = ui.painter().layout_no_wrap(status_text.clone(), font, Color32::WHITE).size().x.min((avail - 36.).max(40.));
+        let status_text = crate::list::clean_single_line(&status_text);
+        let lead = if e.sender.is_some() { 18. } else { 0. };
+        let text_w = ui.painter().layout(status_text.clone(), egui::FontId::proportional(size), Color32::WHITE, (avail - lead - 2. * gap).max(40.)).size().x;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             let pic = crate::avatar::lookup(avatars, e.sender.as_ref().and_then(|s| s.avatar.as_deref()));
-            let has_avatar = e.sender.is_some();
-            ui.add_space(((avail - text_w - if has_avatar { 18. } else { 0. }) / 2.).max(0.));
+            ui.add_space(((avail - text_w - lead) / 2.).max(0.));
             if let Some(s) = &e.sender {
                 let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();
                 avatar(ui, 12., &pic, &initials, 7., t);
             }
-            ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(&status_text)).size(11.).color(rgb(t.secondary))).truncate());
+            // A point of slack: the label must not wrap a line the measure above kept whole.
+            ui.allocate_ui(Vec2::new(text_w + 1., 0.), |ui| ui.add(egui::Label::new(RichText::new(status_text).size(size).color(rgb(t.secondary))).wrap()));
         });
         return (None, false, false);
     }
@@ -1999,7 +2002,7 @@ fn new_messages_line(ui: &mut egui::Ui, t: &DesignTokens) {
     let label = i18n::t("New messages");
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.), egui::Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-    let text = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.), accent);
+    let text = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(crate::metrics::get().secondary), accent);
     let mid = rect.center().y;
     let (from, to) = (rect.left() + 12., rect.right() - 12.);
     let line = |a: f32, b: f32| ui.painter().line_segment([egui::pos2(a, mid), egui::pos2(b, mid)], egui::Stroke::new(1., accent));
@@ -2186,7 +2189,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             if divider { new_messages_line(ui, t); }
             if let Some(day) = day.as_deref() {
                 ui.add_space(8.);
-                ui.vertical_centered(|ui| ui.label(RichText::new(day).size(11.).color(rgb(t.secondary))));
+                ui.vertical_centered(|ui| ui.label(RichText::new(day).size(crate::metrics::get().secondary).color(rgb(t.secondary))));
                 ui.add_space(8.);
             }
             ui.cursor().top() - top

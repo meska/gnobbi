@@ -2,7 +2,7 @@
 //! The search, debounce, paging and errors are the engine's (`SearchRooms` / `MoreRooms`); this file is the form and the rows.
 use matrix_desktop::i18n;
 use crate::{join::JoinState, list::{one_line, rgb}, session::Session};
-use eframe::egui::{self, Align2, Sense, Vec2};
+use eframe::egui::{self, Sense, Vec2};
 use matrix_desktop::directory_servers::{self, Favorite, SavedServers};
 use matrix_desktop::{DesignTokens, add_server::normalize_server, quick_search::{Category, DirectoryRequest, room_request}, search_list::{Hit, Status}};
 use matrix_engine::{operations::DirectoryRoom, search::{More, SearchState}};
@@ -290,8 +290,8 @@ fn controls_phone(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens) -> bool 
 
 /// The dialog's content: search field, server + star, Rooms/Spaces, then `list`. True when the star was used.
 fn panel(ui: &mut egui::Ui, e: &mut Explore, t: &DesignTokens, no_request: bool, list: impl FnOnce(&mut egui::Ui, &mut Explore)) -> bool {
-    ui.set_width(crate::dir::fit(ui, 460.));
-    crate::dir::fill_height(ui);
+    // A phone page stays as tall as the screen, whatever the number of rows.
+    if crate::mobile::phone(ui.ctx()) { ui.set_min_height(ui.available_height()); }
     let field = crate::metrics::search(ui, [ui.available_size_before_wrap().x, crate::metrics::button()], &mut e.term, i18n::t("Search public rooms"));
     if std::mem::take(&mut e.fresh) {
         field.request_focus();
@@ -313,7 +313,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     if e.fresh && let (Some(d), Some(a)) = (dirs, e.account) {
         e.saved = SavedServers::load(d).for_account(a).to_vec();
     }
-    let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut open = true;
     let request = e.request();
     let state = match (&request, &s.public_rooms) {
         (Some((term, ..)), st) if st.term() == Some(term.as_str()) => st.clone(),
@@ -323,7 +323,11 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
     let mut click: Option<(DirectoryRoom, Action)> = None;
     let mut more = false;
     let mut add = false;
-    egui::Window::new(i18n::t("Explore public rooms")).frame(egui::Frame::window(&ctx.style_of(ctx.theme())).stroke(egui::Stroke::NONE)).open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0., 0.]).show(ctx, |ui| crate::dir::scope(ui, |ui| {
+    let mut closed = false;
+    let dismissed = crate::page::show(ctx, "explore", t, |ui| {
+        if !crate::layout::compact(ui.ctx()) { ui.set_width(crate::dir::fit(ui, 460.)); }
+        closed = crate::page::head(ui, i18n::t("Explore public rooms"), i18n::t("Close"), t, |_| {});
+        ui.add_space(8.);
         add = panel(ui, &mut e, t, request.is_none(), |ui, e| {
             let line = |ui: &mut egui::Ui, text: &str, color: u32| {
                 ui.label(egui::RichText::new(text).color(rgb(color)));
@@ -355,7 +359,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &DesignTokens, dirs: Option
                 }
             }
         });
-    }));
+    });
+    open &= !closed && !dismissed;
     if let Some((room, act)) = click {
         let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == room.room_id).map(|r| r.scope.clone());
         match (act, scope) {
