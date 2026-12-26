@@ -103,19 +103,15 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::av
                     }
                     crate::settings::section(ui, i18n::t("Keys"), t);
                     mxid_line(ui, v.profile().map(|p| p.0.as_str()));
-                    ui.horizontal(|ui| {
-                        let width = (ui.available_width() - 110.).max(80.);
-                        ui.add(crate::metrics::line(&mut f.export_pass).password(true).desired_width(width).hint_text(i18n::t("Export password")));
-                        if ui.button(i18n::t("Export keys")).clicked() && !f.export_pass.is_empty() {
-                            // The password is judged before the dialog: a refused one must not leave an empty document behind.
-                            let pass = zeroize::Zeroizing::new(f.export_pass.clone());
-                            if matrix_desktop::key_export::check_password(&pass, &pass).is_ok() {
-                                crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
-                            } else {
-                                start_export(v, std::path::PathBuf::new(), &pass);
-                            }
+                    if secret_row(ui, "export-row", &mut f.export_pass, i18n::t("Export password"), i18n::t("Export keys")) && !f.export_pass.is_empty() {
+                        // The password is judged before the dialog: a refused one must not leave an empty document behind.
+                        let pass = zeroize::Zeroizing::new(f.export_pass.clone());
+                        if matrix_desktop::key_export::check_password(&pass, &pass).is_ok() {
+                            crate::pick::save_start(ui.ctx(), i18n::t("Export keys"), i18n::t("gnobbi-keys.txt"));
+                        } else {
+                            start_export(v, std::path::PathBuf::new(), &pass);
                         }
-                    });
+                    }
                     export_picked(v, f, crate::pick::done(i18n::t("Export keys")), start_export);
                     if let Some(page) = &mut v.keys {
                         // iOS: the temporary file leaves through the share sheet, once; its path means nothing to the user.
@@ -139,13 +135,9 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::av
                     }
                     if v.offers_recover_keys(true) {
                         crate::settings::section(ui, i18n::t("Recover keys"), t);
-                        ui.horizontal(|ui| {
-                            let width = (ui.available_width() - 80.).max(80.);
-                            ui.add(crate::metrics::line(&mut f.key).password(true).desired_width(width).hint_text(i18n::t("Recovery key")));
-                            if ui.button(i18n::t("Recover")).clicked() && !f.key.trim().is_empty() {
-                                v.recover_keys(zeroize::Zeroizing::new(std::mem::take(&mut f.key)));
-                            }
-                        });
+                        if secret_row(ui, "recover-row", &mut f.key, i18n::t("Recovery key"), i18n::t("Recover")) && !f.key.trim().is_empty() {
+                            v.recover_keys(zeroize::Zeroizing::new(std::mem::take(&mut f.key)));
+                        }
                         if let Some(message) = v.key_recovery_message() {
                             ui.colored_label(ui.visuals().error_fg_color, message);
                         }
@@ -189,6 +181,18 @@ pub fn show(ctx: &egui::Context, v: &mut DeviceVerification, picture: &crate::av
     } else if closed {
         rail.devices = false;
     }
+}
+
+/// A secret field and its button: one row when both fit, the button under the field when not. True on a click.
+fn secret_row(ui: &mut egui::Ui, id: &str, text: &mut String, hint: &str, button: &str) -> bool {
+    let mut clicked = false;
+    crate::metrics::adaptive_row(ui, id, crate::metrics::get().gap, |row| {
+        row.elastic(160., |ui| {
+            ui.add(crate::metrics::line(text).password(true).desired_width(ui.available_width()).hint_text(hint));
+        });
+        row.fixed(|ui| clicked = ui.button(button).clicked());
+    });
+    clicked
 }
 
 /// «Disconnetti» (needs the account password) and «Rinomina» dialogs.
@@ -683,6 +687,51 @@ mod tests {
         assert!((a.top() - b.top()).abs() <= 1. || b.top() >= a.bottom() - 1., "{what}: neither one row nor stacked {a:?} {b:?}");
         assert!(inside(a, win) && inside(b, win), "{what}: buttons outside the window {win:?} {a:?} {b:?}");
         assert!(inside(win, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.))), "{what}: window outside the screen {win:?}");
+    }
+
+    #[test]
+    fn drawer_fields_and_buttons_stay_inside_the_drawer() {
+        use matrix_engine::verification::VerificationEvent;
+        let account_id = matrix_domain::AccountId::new(7);
+        let mut langs: Vec<&'static str> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/locales")).unwrap().filter_map(|e| e.ok()?.path().file_stem()?.to_str().map(|l| &*l.to_owned().leak())).collect();
+        langs.push("en");
+        for lang in langs {
+            i18n::apply(i18n::Preference::Fixed(lang), None);
+            // 291 = a 436 phone at zoom 150; 853 = a 1280 window at zoom 150.
+            for (width, touch) in [(291., true), (436., true), (853., false), (1280., false)] {
+                let mut v = DeviceVerification::new(account_id);
+                v.apply(VerificationEvent::KeysComplete { account_id, complete: false });
+                let mut rail = crate::rail::State { devices: true, panel: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(76., 700.))), ..Default::default() };
+                if crate::dir::rtl() {
+                    rail.panel = Some(egui::Rect::from_min_size(egui::pos2(width - 76., 0.), egui::vec2(76., 700.)));
+                }
+                let mut f = Fields::default();
+                let found = rects(width, touch, |ctx| show(ctx, &mut v, &crate::avatar::Avatar::Missing, &mut rail, &mut f, &matrix_desktop::DARK));
+                let what = format!("{lang} {width}");
+                let of = |role: &str, label: &str| found.iter().find(|(r, l, _)| r == role && l == label).unwrap_or_else(|| panic!("{what}: no {role} «{label}» in {found:?}")).2;
+                let close = of("Button", i18n::t("Close"));
+                let head = close.center().x;
+                // The drawer: from the rail (or the screen edge on a phone) to 30 past the centre of its X, mirrored in RTL.
+                let (left, right) = if crate::dir::rtl() { (head - 30., width) } else { (0., head + 30.) };
+                let mut fields: Vec<egui::Rect> = found.iter().filter(|(r, _, _)| r == "PasswordInput").map(|(_, _, b)| *b).collect();
+                assert_eq!(fields.len(), 2, "{what}: {found:?}");
+                // accesskit hands the nodes out in no particular order: export is the upper field.
+                fields.sort_by(|a, b| a.top().total_cmp(&b.top()));
+                let buttons = [i18n::t("Export keys"), i18n::t("Recover"), i18n::t("Regenerate recovery key")].map(|l| of("Button", l));
+                for r in fields.iter().chain(&buttons) {
+                    assert!(r.left() >= left - 0.5 && r.right() <= right + 0.5 && right <= width + 0.5, "{what}: {r:?} outside {left}..{right}");
+                }
+                for (field, button) in fields.iter().zip(&buttons) {
+                    assert!(!field.shrink(0.5).intersects(button.shrink(0.5)), "{what}: overlap {field:?} {button:?}");
+                    assert!(field.width() >= 150., "{what}: field too narrow {field:?}");
+                    assert!(button.width() > button.height(), "{what}: button label broken into letters {button:?}");
+                    if button.top() < field.bottom() {
+                        assert_eq!(button.center().x < field.center().x, crate::dir::rtl(), "{what}: row not mirrored {field:?} {button:?}");
+                    }
+                }
+            }
+        }
+        i18n::apply(i18n::Preference::Fixed("en"), None);
     }
 
     #[test]

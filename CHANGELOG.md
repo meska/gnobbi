@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Dispositivi: con zoom alto o lingue lunghe i campi delle chiavi e i loro pulsanti restano nello schermo; quando non stanno in riga il pulsante va sotto.
 - «Avanti»/Invio in «Cambia password» e nella reimpostazione passa al campo successivo invece di chiudere la tastiera.
 - iPhone: dopo la compilazione automatica di utente e password, quello che scrivi va in fondo al campo.
 - Linux, macOS e Windows: le immagini SVG ricevute si vedono in chat, disegnate in un processo separato; su iOS e Android restano file.
