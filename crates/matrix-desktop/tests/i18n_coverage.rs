@@ -101,6 +101,21 @@ fn picker_and_shared_tab_labels_exist_in_every_catalog() {
     }
 }
 
+/// German and Russian have every string the Italian catalog has.
+#[test]
+fn de_ru_match_italian_keys() {
+    let load = |code: &str| {
+        let l = LANGUAGES.iter().find(|l| l.code == code).unwrap();
+        parse(l.source, l.plural_forms).0
+    };
+    let italian = load("it");
+    for code in ["de", "ru"] {
+        let catalog = load(code);
+        let missing: Vec<_> = italian.iter().flat_map(|(c, rows)| rows.keys().map(move |s| (c, s))).filter(|(c, s)| !catalog.get(*c).is_some_and(|m| m.contains_key(*s))).collect();
+        assert!(missing.is_empty(), "{code}: {} missing: {missing:?}", missing.len());
+    }
+}
+
 /// `tlh`, `vec` and `la` are complete: every used string is translated, and differs from the English and Italian text
 /// unless it is a name, unit or file name.
 #[test]

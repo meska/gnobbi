@@ -59,8 +59,8 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
     let (n, unseen) = (k.requests.len(), matrix_engine::knock_requests::unseen(&k.requests));
     let label = i18n::t("Join requests ({n})").replace("{n}", &n.to_string());
     ui.horizontal(|ui| {
-        ui.add_space(16.);
-        let width = (ui.available_width() - 16.).max(0.);
+        ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
+        let width = (ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN)).max(0.);
         let resp = ui.add_sized([width, crate::mobile::target(crate::metrics::button())], egui::Button::new(&label));
         if unseen > 0 && !k.open {
             crate::list::badge(ui, resp.rect.right_center() - egui::vec2(24., 0.), unseen as u64, t);
@@ -79,11 +79,11 @@ pub fn show(ui: &mut egui::Ui, k: &mut State, avatars: &crate::avatar::Avatars, 
         ui.push_id(&r.event_id, |ui| {
             ui.add_space(6.);
             ui.horizontal(|ui| {
-                ui.add_space(16.);
+                ui.add_space(f32::from(crate::metrics::PAGE_MARGIN));
                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(28.), egui::Sense::hover());
                 crate::avatar::paint(ui, rect.center(), 28., rgb(matrix_desktop::AVATAR_FALLBACK), &crate::avatar::lookup(avatars, r.avatar.as_deref()), &matrix_desktop::initials(&r.name), 12., rgb(t.on_accent));
                 ui.with_layout(crate::dir::col(), |ui| {
-                    ui.set_max_width(ui.available_width() - 16.);
+                    ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
                     ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(&r.name)).strong()).truncate());
                     if r.name != r.user_id {
                         ui.add(egui::Label::new(RichText::new(crate::list::clean_single_line(&r.user_id)).size(12.).color(rgb(t.secondary))).truncate());

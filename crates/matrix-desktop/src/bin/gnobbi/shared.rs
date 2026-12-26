@@ -159,7 +159,7 @@ fn tab_label(tab: Tab) -> &'static str {
 fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let day = matrix_desktop::time_fmt::day_label_in(i.ts, now, &chrono::Local, matrix_desktop::time_fmt::active());
-    RichText::new(format!("{} · {day}", crate::list::clean_single_line(&i.sender_name))).size(11.).color(rgb(t.secondary))
+    RichText::new(format!("{} · {day}", crate::list::clean_single_line(&i.sender_name))).size(crate::metrics::get().secondary).color(rgb(t.secondary))
 }
 
 pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictures, transfer: Option<(EventId, u64, Option<u64>)>, saved: &std::collections::HashSet<EventId>, cols: usize, t: &DesignTokens) -> Out {

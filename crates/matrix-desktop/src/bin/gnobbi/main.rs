@@ -42,6 +42,7 @@ mod explore;
 mod emoji_picker;
 mod forward_picker;
 mod pinned;
+mod page;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod highlight;
@@ -3060,23 +3061,28 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
     let sel = s.quick_sel;
     let moved = down || up;
     let mut picked = if enter && total > 0 { Some(sel) } else { None };
-    let modal = egui::Modal::new(egui::Id::unique("quick-search")).show(ctx, |ui| dir::scope(ui, |ui| {
-        ui.set_min_width(crate::dir::fit(ui, 360.));
-        ui.heading(i18n::t("Search"));
-        if ui.add(crate::metrics::search_line(&mut s.new_term).id(egui::Id::unique("quick-search-field")).hint_text(i18n::t("Search"))).changed() {
+    let mut closed = false;
+    let dismissed = page::show(ctx, "quick-search", t, |ui| {
+        if !layout::compact(ui.ctx()) { ui.set_width(crate::dir::fit(ui, 360.)); }
+        closed = page::head(ui, i18n::t("Search"), i18n::t("Close"), t, |_| {});
+        let width = ui.available_width();
+        let field = metrics::search_as(ui, Some(egui::Id::unique("quick-search-field")), [width, metrics::button()], &mut s.new_term, i18n::t("Search"));
+        if field.changed() {
             s.users = SearchState::Idle;
             s.public_rooms = matrix_engine::search::SearchState::Idle;
             s.quick_sel = 0;
         }
-        egui::ScrollArea::vertical().max_height(360.).show(ui, |ui| {
-            let mut row = |ui: &mut egui::Ui, i: usize, text: String| {
-                let r = ui.selectable_label(i == sel, text);
+        let height = if layout::compact(ui.ctx()) { ui.available_height() } else { 360. };
+        egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+            if !hits.is_empty() { ui.label(i18n::t("Conversations")); }
+            for (i, hit) in hits.iter().enumerate() {
+                let room = rooms.iter().find(|r| r.scope.room_id.as_str() == hit.id);
+                let picture = avatar::lookup(&s.avatars, room.and_then(|r| r.info.avatar.as_deref()));
+                let initials = matrix_desktop::initials(&hit.name);
+                let r = ui.push_id(&hit.id, |ui| rows::named_row(ui, &hit.name, None, i == sel, &picture, &initials, t)).inner;
                 if i == sel && moved { r.scroll_to_me(None); }
                 if r.clicked() { picked = Some(i); }
-            };
-            if !hits.is_empty() { ui.label(i18n::t("Conversations")); }
-            for (i, hit) in hits.iter().enumerate() { row(ui, i, hit.name.clone()); }
-            drop(row);
+            }
             if !users.is_empty() { ui.label(i18n::t("Users")); }
             let duplicates = crate::rows::duplicate_names(users.iter().map(|hit| hit.display_name.as_deref().unwrap_or(&hit.user_id)));
             for (i, (hit, duplicate)) in users.iter().zip(duplicates).enumerate() {
@@ -3093,7 +3099,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
                 if r.clicked() { picked = Some(hits.len() + users.len() + i); }
             }
         });
-    }));
+    });
     if let Some(i) = picked {
         if let Some(hit) = hits.get(i) {
             let scope = s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == hit.id).map(|r| r.scope.clone());
@@ -3110,7 +3116,7 @@ fn quick_search(ctx: &egui::Context, s: &mut Session, t: &DesignTokens) {
         }
         s.quick_open = false;
     }
-    if modal.should_close() { s.quick_open = false; }
+    if closed || dismissed { s.quick_open = false; }
 }
 
 fn quick_hits(index: &matrix_desktop::quick_search::Index, term: &str) -> Vec<matrix_desktop::quick_search::Hit> {

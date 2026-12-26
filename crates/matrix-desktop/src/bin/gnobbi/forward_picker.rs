@@ -93,14 +93,9 @@ fn body(ui: &mut egui::Ui, rect: Rect, s: &mut Picker, fill: Color32, t: &Design
 
     ui.scope_builder(inner(head), |ui| crate::dir::scope(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.;
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), side), crate::dir::row_rev(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new(i18n::t("Cancel")).min_size(Vec2::new(side, side))).clicked() {
-                action = Some(Action::Cancel);
-            }
-            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(i18n::t("Forward to…")).size(crate::metrics::get().title).strong().color(rgb(t.text))).truncate().selectable(false));
-            });
-        });
+        if crate::page::head(ui, i18n::t("Forward to…"), i18n::t("Cancel"), t, |_| {}) {
+            action = Some(Action::Cancel);
+        }
         ui.add_enabled_ui(!busy, |ui| crate::metrics::search(ui, [ui.available_width(), side], &mut s.query, i18n::t("Search")));
     }));
 

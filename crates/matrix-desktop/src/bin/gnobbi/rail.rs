@@ -11,6 +11,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 pub const WIDTH: f32 = 76.;
+/// Room for an entry's name under its icon.
+const LABEL: f32 = WIDTH - 6.;
+
+/// The name of a fixed entry: a language may give the rail a shorter one (context «rail») than the page it opens.
+fn short(label: &'static str) -> &'static str {
+    matrix_desktop::i18n::t_ctx("rail", label)
+}
 const ITEM: f32 = 58.;
 const DRAWER: f32 = 380.;
 const ROW: f32 = 48.;
@@ -389,7 +396,7 @@ fn item(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, t: &DesignTokens,
             }
         }
     }
-    let name = one_line(ui, label, 11., rgb(if selected { t.text } else { t.secondary }), WIDTH - 12.);
+    let name = one_line(ui, label, crate::metrics::get().secondary, rgb(if selected { t.text } else { t.secondary }), LABEL);
     p.galley(egui::pos2(rect.center().x - name.size().x / 2., rect.top() + 41.), name, rgb(t.text));
     if n > 0 {
         badge(ui, c + Vec2::new(if crate::dir::rtl() { -17. } else { 17. }, -12.), n, t);
@@ -418,11 +425,11 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
     ui.spacing_mut().scroll.fade = egui::style::ScrollFadeStyle { strength: 1., size: crate::metrics::SCROLL_FADE };
     egui::ScrollArea::vertical().max_height(ui.available_height() - 2. * ITEM - 4.).auto_shrink(false).show(ui, |ui| {
         ui.add_space(4.);
-        if item(ui, avatars, t, Icon::Unread, i18n::t("Unread"), unread_rooms, unread_view).clicked() {
+        if item(ui, avatars, t, Icon::Unread, short("Unread"), unread_rooms, unread_view).clicked() {
             sidebar.set_unread_view(true);
             state.one_account = false;
         }
-        if item(ui, avatars, t, Icon::All, i18n::t("All chats"), all, !unread_view && !in_space).clicked() {
+        if item(ui, avatars, t, Icon::All, short("All chats"), all, !unread_view && !in_space).clicked() {
             sidebar.set_space(None);
             state.one_account = false;
         }
@@ -444,10 +451,10 @@ pub fn show(ui: &mut egui::Ui, sidebar: &mut Sidebar, avatars: &crate::timeline:
             }
         }
     });
-    if item(ui, avatars, t, Icon::Edit, i18n::t("Spaces"), 0, state.edit).clicked() {
+    if item(ui, avatars, t, Icon::Edit, short("Spaces"), 0, state.edit).clicked() {
         state.set_edit(!state.edit);
     }
-    if item(ui, avatars, t, Icon::Settings, i18n::t("Settings"), 0, state.settings).clicked() {
+    if item(ui, avatars, t, Icon::Settings, short("Settings"), 0, state.settings).clicked() {
         state.set_settings(!state.settings);
     }
 }
@@ -619,7 +626,9 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
         let head = egui::Rect::from_min_size(rect.min, Vec2::new(width, HEAD));
         let flip = |r| crate::dir::flip(head, r);
         let mut title_x = 20.;
-        if let Some(back) = back.as_deref_mut() {
+        // One column: every page closes with the «‹», which without a parent closes the drawer.
+        let lead = back.as_deref_mut().or(phone.then_some(&mut closed));
+        if let Some(back) = lead {
             let b = flip(egui::Rect::from_center_size(egui::pos2(head.left() + 30., head.center().y), Vec2::splat(crate::metrics::button() + 4.)));
             let r = ui.interact(b, egui::Id::new((name, "return")), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             lit(ui, &r, b, 18., t);
@@ -629,12 +638,14 @@ pub fn drawer_back(ctx: &egui::Context, panel: Option<egui::Rect>, name: &'stati
             title_x = 52.;
         }
         p.text(crate::dir::flip_pos(head, head.left_center() + Vec2::new(title_x, 0.)), crate::dir::align(Align2::LEFT_CENTER), title, FontId::proportional(17.), rgb(t.text));
-        let x = flip(egui::Rect::from_center_size(egui::pos2(head.right() - 30., head.center().y), Vec2::splat(crate::metrics::button() + 4.)));
-        let close = ui.interact(x, egui::Id::new((name, "close")), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        lit(ui, &close, x, 18., t);
-        icons::paint(&p, x.center(), icons::Icon::X, false, crate::metrics::get().icon, rgb(t.secondary));
-        close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, matrix_desktop::i18n::t("Close")));
-        closed |= close.clicked();
+        if !phone {
+            let x = flip(egui::Rect::from_center_size(egui::pos2(head.right() - 30., head.center().y), Vec2::splat(crate::metrics::button() + 4.)));
+            let close = ui.interact(x, egui::Id::new((name, "close")), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            lit(ui, &close, x, 18., t);
+            icons::paint(&p, x.center(), icons::Icon::X, false, crate::metrics::get().icon, rgb(t.secondary));
+            close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, matrix_desktop::i18n::t("Close")));
+            closed |= close.clicked();
+        }
         let body_rect = egui::Rect::from_min_max(head.left_bottom(), rect.max);
         if phone {
             // A scope of its own: the page's scroll position survives its change of layer and of state.
@@ -675,7 +686,9 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
     let closed = drawer(ctx, state.panel, "rail-drawer", i18n::t("Organise spaces"), state.edit, t, |ui, rect| {
         let (p, width) = (ui.painter().clone(), rect.width());
         let size = crate::metrics::button() + 4.;
-        let action = crate::dir::flip(rect, egui::Rect::from_center_size(egui::pos2(rect.right() - 30. - size, rect.top() - 28.), Vec2::splat(size)));
+        // Beside the X; where there is none (one column) in its place.
+        let end = if crate::layout::compact(ui.ctx()) { 30. } else { 30. + size };
+        let action = crate::dir::flip(rect, egui::Rect::from_center_size(egui::pos2(rect.right() - end, rect.top() - 28.), Vec2::splat(size)));
         let label = matrix_desktop::i18n::t("New space");
         if icons::button_at(ui, action, egui::Id::new("new-space"), icons::Icon::Plus, false, crate::metrics::get().icon, label, Some(rgb(t.accent)), true, 1.).on_hover_text(label).clicked() {
             form.open_creation(true);
@@ -907,6 +920,25 @@ pub fn edit_window(ctx: &egui::Context, session: &mut crate::session::Session, f
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fixed_rail_names_are_whole_in_the_verified_languages() {
+        use matrix_desktop::i18n::{LANGUAGES, parse};
+        let ctx = crate::icons::test_context();
+        let mut cut = Vec::new();
+        ctx.run_ui(Default::default(), |ui| {
+            for code in ["it", "de", "ru"] {
+                let l = LANGUAGES.iter().find(|l| l.code == code).unwrap();
+                let c = parse(l.source, l.plural_forms).0;
+                for label in ["Unread", "All chats", "Spaces", "Settings"] {
+                    let shown = c.get("rail").and_then(|m| m.get(label)).or_else(|| c.get("").and_then(|m| m.get(label))).map_or(label, |s| s.as_str());
+                    let w = ui.painter().layout_no_wrap(shown.to_owned(), egui::FontId::proportional(crate::metrics::get().secondary), egui::Color32::WHITE).size().x;
+                    if w > super::LABEL { cut.push(format!("{code}: {shown} is {w} pt")); }
+                }
+            }
+        }).textures_delta.clear();
+        assert!(cut.is_empty(), "{cut:?}");
+    }
+
     #[test]
     fn drawer_fills_a_narrow_window_and_stays_beside_the_rail_on_desktop() {
         let r = |w| egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(w, 800.));

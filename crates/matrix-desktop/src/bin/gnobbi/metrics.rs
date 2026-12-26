@@ -12,6 +12,11 @@ pub fn get() -> Metrics {
     Density::ALL[LEVEL.load(Ordering::Relaxed) as usize].metrics()
 }
 
+/// Side margin of pages and dialogs.
+pub const PAGE_MARGIN: i8 = 16;
+/// Side margin of bars and heads.
+pub const BAR_MARGIN: i8 = 12;
+
 /// Height of the fade over the cut end of a list.
 pub const SCROLL_FADE: f32 = 32.;
 
@@ -104,8 +109,15 @@ pub fn search_line(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
 /// A search field of `size` with a clear button (the X, a button-sized square) inside its end edge, shown while there is text.
 /// The margin is always there so the text never runs under the X; a click on it empties `text` and reports the field as changed.
 pub fn search(ui: &mut egui::Ui, size: [f32; 2], text: &mut String, hint: &str) -> egui::Response {
+    search_as(ui, None, size, text, hint)
+}
+
+/// `search` with the field's own id, for whoever gives it the focus from outside.
+pub fn search_as(ui: &mut egui::Ui, id: Option<egui::Id>, size: [f32; 2], text: &mut String, hint: &str) -> egui::Response {
     let margin = if crate::dir::rtl() { egui::Margin { left: size[1] as i8, right: 8, top: 0, bottom: 0 } } else { egui::Margin { left: 8, right: size[1] as i8, top: 0, bottom: 0 } };
-    let mut r = ui.add_sized(size, search_line(text).hint_text(hint).margin(margin));
+    let mut field = search_line(text).hint_text(hint).margin(margin);
+    if let Some(id) = id { field = field.id(id); }
+    let mut r = ui.add_sized(size, field);
     if !text.is_empty() {
         let side = size[1];
         let rect = crate::dir::flip(r.rect, egui::Rect::from_center_size(egui::pos2(r.rect.right() - side / 2., r.rect.center().y), egui::vec2(side, side)));

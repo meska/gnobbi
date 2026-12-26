@@ -781,3 +781,282 @@ menu	Bring All to Front	Все окна — на передний план
 	Unmute	Включить звук
 	Photos	Фото
 	Videos	Видео
+
+# strings added since the first catalog
+	Loading conversations…	Загрузка бесед…
+	Photo or video	Фото или видео
+	Send files	Отправить файлы
+	Compress images	Сжать изображения
+	Send as file	Отправить как файл
+	At most 10 files	Не более 10 файлов
+	Red heart	Красное сердце
+	Face with open mouth	Лицо с открытым ртом
+	Unread messages not found	Непрочитанные сообщения не найдены
+	Loading messages…	Загрузка сообщений…
+	Taking longer than usual…	Дольше обычного…
+	Couldn't load messages	Не удалось загрузить сообщения
+	Couldn't load members	Не удалось загрузить участников
+	No messages yet	Сообщений пока нет
+@plural	{n} image	{n} изображение|{n} изображения|{n} изображений
+	Messages	Сообщения
+	Add sticker	Добавить стикер
+	Manage stickers	Управление стикерами
+	No stickers	Нет стикеров
+	Recent	Недавние
+	Smileys	Смайлики
+	Animals and nature	Животные и природа
+	Food	Еда
+	Activities	Занятия
+	Travel	Путешествия
+	Objects	Предметы
+	Symbols	Символы
+	Flags	Флаги
+	Favourites	Избранное
+	Move to pack	Переместить в набор
+	Remove from my pack	Удалить из моего набора
+	New sticker	Новый стикер
+	Image cannot be used	Изображение нельзя использовать
+	Animation too large: saved as a still image	Анимация слишком большая: сохранена как картинка
+	Fill the square	Заполнить квадрат
+	Name already used	Имя уже занято
+	Pack	Набор
+	Stickers	Стикеры
+	Show {name}	Показать {name}
+	Move up	Выше
+	Move down	Ниже
+	Delete pack	Удалить набор
+	New pack	Новый набор
+	Create pack	Создать набор
+	Room address	Адрес комнаты
+	Add pack	Добавить набор
+	Add pack from link	Добавить набор по ссылке
+	Room address or link	Адрес комнаты или ссылка
+	Remove pack	Убрать набор
+	Sticker pack	Набор стикеров
+	Pack empty	Набор пуст
+	Pack no longer shared	Набор больше не доступен
+	Server not reachable	Сервер недоступен
+	Pack address not valid	Неверный адрес набора
+	Packs not loaded	Наборы не загружены
+	Room of another account	Комната другой учётной записи
+	Stickers not saved	Стикеры не сохранены
+	File too large for a sticker	Файл слишком большой для стикера
+	This file cannot be a sticker	Этот файл не может быть стикером
+	Message or pack not found	Сообщение или набор не найдены
+	Server error, stickers not saved	Ошибка сервера, стикеры не сохранены
+	Save as sticker	Сохранить как стикер
+	Add to my GIFs	В мои GIF
+	Add to my stickers	В мои стикеры
+	Chat background	Фон чата
+	Gnomes	Гномы
+	Woods	Лес
+	Waves	Волны
+	None	Нет
+	System player	Системный плеер
+	More	Ещё
+	Only one attachment is supported	Только одно вложение
+	Image is too large	Изображение слишком большое
+	Image replacement is not supported	Замена изображения не поддерживается
+	Not found on this server	На этом сервере не найдено
+	Location not sent	Местоположение не отправлено
+	Sending location…	Отправка местоположения…
+	Location not available	Местоположение недоступно
+	Location access is off: allow it in Settings	Нет доступа к геопозиции: разрешите в настройках
+	Show map	Показать карту
+	Open in Maps	Открыть в картах
+	Username or Matrix ID	Имя пользователя или Matrix ID
+	Read by {names}	Прочитали: {names}
+	Pinned message	Закреплённое сообщение
+	Pinned messages	Закреплённые сообщения
+	Pinned message {i} of {n}: {text}	Закреплённое сообщение {i} из {n}: {text}
+	Pinned message: {text}	Закреплённое сообщение: {text}
+	No pinned messages	Нет закреплённых сообщений
+	Pin	Закрепить
+message	Unpin	Открепить
+	Share to…	Поделиться с…
+	Caption	Подпись
+	Sent	Отправлено
+@plural	{n} item	{n} объект|{n} объекта|{n} объектов
+	Enter a valid username or Matrix ID.	Введите имя пользователя или Matrix ID.
+	Invalid server certificate (TLS).	Неверный сертификат сервера (TLS).
+	Server unreachable or not answering.	Сервер недоступен или не отвечает.
+	Unexpected error. Details are in the log.	Неожиданная ошибка. Подробности в журнале.
+	Password not accepted by the server	Сервер не принял пароль
+	Scan the code	Сканировать код
+	Show the code	Показать код
+	Compare emoji	Сравнить эмодзи
+	Did the other device read the code?	Другое устройство считало код?
+	Waiting for the other device	Ожидание другого устройства
+	QR code	QR-код
+	Camera	Камера
+	Account unavailable	Учётная запись недоступна
+	Could not open this account.	Не удалось открыть учётную запись.
+	Sign out of this account	Выйти из этой учётной записи
+	Could not open {account}. Switched to another account.	Не удалось открыть {account}. Выбрана другая учётная запись.
+	Switch account	Сменить учётную запись
+	Sign in again	Войти снова
+	Your reaction	Ваша реакция
+	Previous	Назад
+	Next	Далее
+	File not sent	Файл не отправлен
+	File too large for the server	Файл слишком большой для сервера
+	Media, files and links	Медиа, файлы и ссылки
+	Files	Файлы
+	Links	Ссылки
+	Update	Обновить
+	Updating…	Обновление…
+	Automatic updates	Автообновления
+	Automatic download	Автозагрузка
+	Mobile network	Мобильная сеть
+	Wi-Fi	Wi-Fi
+	Never	Никогда
+	Always	Всегда
+	Download failed	Ошибка загрузки
+	Report	Пожаловаться
+	Copy diagnostics	Копировать диагностику
+	Copy JSON source	Копировать JSON
+	Copy room state	Копировать состояние комнаты
+	Copy user	Копировать пользователя
+	Cache	Кэш
+	Events in memory	Событий в памяти
+	Events on disk	Событий на диске
+	First known event	Первое известное событие
+	Last known event	Последнее известное событие
+	Back token	Токен назад
+	Forward token	Токен вперёд
+	Start of history reached	Достигнуто начало истории
+	Indexed messages	Сообщений в индексе
+	unknown	неизвестно
+	Debug mode	Режим отладки
+	Frame times	Время кадров
+	Layout boxes	Рамки макета
+	Origin labels	Метки источника
+	Sync status	Состояние синхронизации
+	Sync	Синхронизация
+	Running	Работает
+	Stopped	Остановлено
+	Error	Ошибка
+	Last successful sync	Последняя успешная синхронизация
+	Last error	Последняя ошибка
+	Queued messages	Сообщения в очереди
+	{pending} pending · {failed} failed	в очереди {pending} · ошибок {failed}
+	Frame {last} ms · avg {avg} · max {max} · repaints {n}	Кадр {last} мс · сред. {avg} · макс. {max} · перерисовок {n}
+	Also ignore this user	Также игнорировать пользователя
+	Report sent	Жалоба отправлена
+	Report sent, user not ignored	Жалоба отправлена, пользователь не игнорируется
+	Report room	Пожаловаться на комнату
+	Reporting is not supported by this server	Сервер не поддерживает жалобы
+	User not found	Пользователь не найден
+	Follow thread	Следить за веткой
+	Unfollow thread	Не следить за веткой
+	Send current location	Отправить местоположение
+	Share live	Транслировать
+	15 min	15 мин
+	1 h	1 ч
+	8 h	8 ч
+	Live location	Трансляция геопозиции
+	Until {time}	До {time}
+	Live	В эфире
+	Paused	Пауза
+	Ended	Завершено
+	Updated {time}	Обновлено {time}
+	Waiting for location	Ожидание геопозиции
+	Stop	Стоп
+	Stop sharing live location	Остановить трансляцию геопозиции
+	Live location not started	Трансляция не запущена
+	Live location not stopped: {cause}	Трансляция не остановлена: {cause}
+	Send this location	Отправить эту точку
+	Current location	Текущее местоположение
+	Zoom {n}	Масштаб {n}
+	{n} m	{n} м
+	{n} km	{n} км
+	Send ({n})	Отправить ({n})
+	{a} is typing…	{a} печатает…
+	{a} and {b} are typing…	{a} и {b} печатают…
+@plural	{a}, {b} and {n} other are typing…	{a}, {b} и ещё {n} печатает…|{a}, {b} и ещё {n} печатают…|{a}, {b} и ещё {n} печатают…
+	online	в сети
+	last seen at {when}	был(а) в сети в {when}
+	last seen {when}	был(а) в сети {when}
+	at {when}	в {when}
+	Ask to enter	Попросить доступ
+	Request sent	Запрос отправлен
+	Cancel request	Отменить запрос
+	Requesting…	Запрос…
+	Request declined	Запрос отклонён
+	Request not allowed	Запрос не разрешён
+	Join requests ({n})	Запросы на вход ({n})
+room_access	On request	По запросу
+room_access	Invite only	Только по приглашению
+	Push not available	Push недоступен
+	Upgrade room version	Обновить версию комнаты
+	Upgrade	Обновить
+	Room upgraded	Комната обновлена
+	This server does not offer a newer room version	На сервере нет новой версии комнаты
+	This room has been replaced	Эта комната заменена
+	Go to the new room	Перейти в новую комнату
+	Invalid code	Неверный код
+	Message not found or inaccessible	Сообщение не найдено или недоступно
+	Link timed out	Время ожидания ссылки истекло
+	Passwords do not match	Пароли не совпадают
+	Change password	Сменить пароль
+	Current password	Текущий пароль
+	New password	Новый пароль
+	Confirm new password	Повторите новый пароль
+	Password changed	Пароль изменён
+	Show in the public directory	Показывать в общем каталоге
+	Fullscreen	Во весь экран
+	Exit fullscreen	Выйти из полноэкранного режима
+	Email	Эл. почта
+	Add email	Добавить почту
+	Email address	Адрес эл. почты
+	Waiting for confirmation	Ожидает подтверждения
+	I confirmed	Я подтвердил
+	Send again	Отправить ещё раз
+	Remove this address?	Удалить этот адрес?
+	This address is already in use	Этот адрес уже используется
+	The server does not accept this address	Сервер не принимает этот адрес
+	The server cannot send email	Сервер не может отправлять письма
+	Not confirmed yet: open the link in the email	Не подтверждено: откройте ссылку из письма
+	Enter a valid email address	Введите корректный адрес
+	Forgot password?	Забыли пароль?
+	Send link	Отправить ссылку
+	I opened the link	Я открыл ссылку
+	Reset password	Сбросить пароль
+	Password changed: all devices were signed out. Sign in again.	Пароль изменён: выполнен выход на всех устройствах. Войдите снова.
+	Enter a new password	Введите новый пароль
+	No account uses this email address	Нет учётной записи с этим адресом
+	The server does not accept this email address	Сервер не принимает этот адрес почты
+	This server cannot reset passwords by email	Сервер не умеет сбрасывать пароль по почте
+	The link has not been opened yet	Ссылка ещё не открыта
+	Notifications via email	Уведомления по почте
+	Italian	Итальянский
+	English	Английский
+	French	Французский
+	German	Немецкий
+	Spanish	Испанский
+	Transcribe	Расшифровать
+	Hide transcription	Скрыть расшифровку
+	Download · 60 MB	Скачать · 60 МБ
+	Download {n} %	Загрузка {n} %
+	In progress	Выполняется
+	In progress {n} %	Выполняется {n} %
+	No speech	Нет речи
+	Too long	Слишком длинно
+	Unsupported language	Язык не поддерживается
+	Network unavailable	Нет сети
+	Not enough space	Недостаточно места
+	Invalid download	Повреждённая загрузка
+	Transcription failed	Расшифровка не удалась
+	Transcription	Расшифровка
+	Not installed	Не установлено
+	Installed · 60 MB	Установлено · 60 МБ
+	Auto	Авто
+	Zoom in	Увеличить
+	Zoom out	Уменьшить
+	Copy image	Копировать изображение
+	Image copied	Изображение скопировано
+	Copy failed	Не удалось скопировать
+
+# rail: names that fit under an icon
+rail	Unread	Новые
+rail	Spaces	Разделы

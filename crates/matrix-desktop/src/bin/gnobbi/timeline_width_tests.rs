@@ -300,3 +300,29 @@ fn the_shown_timeline_stays_in_its_column_through_scroll_resize_and_info_panel()
         assert!((reaches[5] - reaches[0]).abs() <= 0.5, "right margin changed: {reaches:?}");
     }
 }
+
+/// A long status line wraps inside the column, away from both edges; it is never cut.
+#[test]
+fn a_long_status_line_wraps_with_a_margin() {
+    let line = "Marco ha cambiato l'argomento della stanza in «Ricette, spesa e turni della settimana per tutto il condominio»";
+    let mut e = base("$c", line, false);
+    e.status = true;
+    let ctx = crate::icons::test_context();
+    crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+    for width in [291., 436.] {
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.))), ..Default::default() }, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    row(ui, &e, &Default::default(), &Default::default(), &mut Acts::default(), None, (false, false), true, &[], &[], &matrix_desktop::DARK);
+                });
+            });
+            out.textures_delta.clear();
+            texts = out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.text() == line => Some((t.galley.rows.len(), t.galley.elided, t.visual_bounding_rect())), _ => None }).collect();
+        }
+        let [(rows, elided, rect)] = texts[..] else { panic!("{width}: {texts:?}") };
+        assert!(rows > 1 && !elided, "{width}: {rows} rows, elided {elided}");
+        let gap = crate::metrics::get().gap;
+        assert!(rect.left() >= gap - 1. && rect.right() <= width - gap + 1., "{width}: {rect:?}");
+    }
+}
