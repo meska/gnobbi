@@ -26,6 +26,81 @@ fn app() -> App {
     app
 }
 
+const LONG: &str = "Etichette di prova";
+
+fn rename(app: &mut App) {
+    let s = app.session.as_mut().unwrap();
+    let scope = s.draft_scope.clone().unwrap();
+    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope, name: LONG.into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+}
+
+fn click(ctx: &egui::Context, app: &mut App, width: f32, pos: egui::Pos2) -> (Vec<String>, Vec<(String, egui::Pos2)>) {
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    draw(ctx, app, width, vec![egui::Event::PointerMoved(pos), button(true)]);
+    draw(ctx, app, width, vec![button(false)])
+}
+
+fn named<'a>(buttons: &'a [(String, egui::Pos2)], name: &str) -> Option<&'a (String, egui::Pos2)> {
+    buttons.iter().find(|b| b.0.ends_with(name))
+}
+
+/// A phone at zoom 150 (291 pt): no room for the title beside three buttons, so «Search» and «Info» move into «⋮» and still work.
+/// At zoom 100 (436 pt) they stay in the header.
+#[test]
+fn a_narrow_chat_header_moves_search_and_info_into_the_menu() {
+    crate::mobile::FORCE_TOUCH.set(true);
+    for (entry, wide) in [("Search in room", 436.), ("Info", 436.)] {
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut app = app();
+        rename(&mut app);
+        draw(&ctx, &mut app, wide, vec![]);
+        app.list_open = false;
+        let (_, buttons) = draw(&ctx, &mut app, wide, vec![]);
+        assert!(named(&buttons, entry).is_some(), "{entry} in the header at {wide}: {buttons:?}");
+        let (_, buttons) = draw(&ctx, &mut app, 291., vec![]);
+        assert!(named(&buttons, entry).is_none(), "{entry} still in the header: {buttons:?}");
+        let more = named(&buttons, "More").expect("menu button").1;
+        let (_, buttons) = click(&ctx, &mut app, 291., more);
+        let item = named(&buttons, entry).unwrap_or_else(|| panic!("{entry} not in the menu: {buttons:?}")).1;
+        click(&ctx, &mut app, 291., item);
+        let s = app.session.as_ref().unwrap();
+        assert_eq!((s.search_open, s.info_open), (entry == "Search in room", entry == "Info"));
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// 1280 px at zoom 150 (853 pt): beside a side panel the chat would be a strip, so the panel lies over the messages and the
+/// composer keeps every button, none of them under the panel. With room (1280 pt) the panel narrows the chat instead.
+#[test]
+fn a_side_panel_lies_over_a_chat_too_narrow_to_share() {
+    for (name, _, open) in pages().into_iter().filter(|p| p.0 != "member card") {
+        for width in [853., 1280.] {
+            let ctx = crate::icons::test_context();
+            ctx.enable_accesskit();
+            let mut app = app();
+            draw(&ctx, &mut app, width, vec![]);
+            let (_, closed) = draw(&ctx, &mut app, width, vec![]);
+            // The chat's own button: the leftmost, a thread panel has a composer of its own.
+            let at = |b: &[(String, egui::Pos2)], n: &str| b.iter().filter(|x| x.0.ends_with(n)).map(|x| x.1).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap_or_else(|| panic!("{name} {width}: no «{n}» in {b:?}"));
+            let composer = ["Emoji", "Sticker", "Voice message"];
+            let before = composer.map(|n| at(&closed, n));
+            open(app.session.as_mut().unwrap());
+            draw(&ctx, &mut app, width, vec![]);
+            let (_, buttons) = draw(&ctx, &mut app, width, vec![]);
+            for (n, was) in composer.into_iter().zip(before) {
+                // Narrow: the chat keeps its width, every button stays where it was with nothing on it.
+                if width < 1000. {
+                    assert!(buttons.iter().any(|b| b.0.ends_with(n) && b.1 == was), "{name}: «{n}» gone or moved from {was:?}: {buttons:?}");
+                    assert_eq!(ctx.layer_id_at(was), Some(egui::LayerId::background()), "{name} {width}: «{n}» is covered");
+                } else {
+                    assert!(at(&buttons, n).x < was.x, "{name}: the panel should narrow a wide chat");
+                }
+            }
+        }
+    }
+}
+
 /// Draws a few frames; returns the texts and the buttons (label, rectangle) of the last one.
 fn draw(ctx: &egui::Context, app: &mut App, width: f32, events: Vec<egui::Event>) -> (Vec<String>, Vec<(String, egui::Pos2)>) {
     fn walk(shape: &egui::Shape, into: &mut Vec<String>) {

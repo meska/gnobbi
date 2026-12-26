@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- Zoom alto sul telefono: il nome della chat resta leggibile, «Cerca» e «Info» passano nel menu «⋮» quando non ci stanno.
+- Desktop: se accanto a un pannello destro la chat diventerebbe troppo stretta, il pannello le si sovrappone e la barra di scrittura resta completa.
 - «Avanti»/Invio in «Cambia password» e nella reimpostazione passa al campo successivo invece di chiudere la tastiera.
 - iPhone: dopo la compilazione automatica di utente e password, quello che scrivi va in fondo al campo.
 - Linux, macOS e Windows: le immagini SVG ricevute si vedono in chat, disegnate in un processo separato; su iOS e Android restano file.
