@@ -1124,6 +1124,8 @@ const GAP: f32 = 8.;
 /// Band above the oldest row, always there (no jump when it fills): the «loading older messages» line is drawn in it.
 const TOP: f32 = crate::loading::LINE_H + 2.;
 const TIGHT: f32 = 2.;
+/// The longer side of a sticker.
+const STICKER: f32 = 192.;
 const PAD_X: f32 = 12.;
 const PAD_Y: f32 = 7.;
 const PAD_PIC: f32 = 8.;
@@ -1318,7 +1320,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
         // Compact deleted row like the GPUI client: «Name: label … time», no bubble; right-click still opens the menu.
         let gutter = group && !e.outgoing && e.sender.is_some();
         let layout = if e.outgoing { crate::dir::row_rev(Align::Center) } else { crate::dir::row(Align::Center) };
-        let r = ui.with_layout(layout, |ui| {
+        // Wraps in a column too narrow for name, label and time on one line.
+        let r = ui.with_layout(layout.with_main_wrap(true), |ui| {
             ui.spacing_mut().item_spacing.x = 8.;
             ui.add_space(if gutter { 52. } else { 12. });
             let small = |s: &str| RichText::new(s.to_owned()).size(12.).color(rgb(t.secondary));
@@ -1327,7 +1330,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 let text_w = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x;
                 let rest = text_w(i18n::t("Message deleted")) + text_w(&e.time) + 2. * 8. + 12.;
                 ui.scope(|ui| {
-                    ui.set_max_width((ui.available_width() - rest).max(0.));
+                    let room = ui.available_width();
+                    ui.set_max_width(if room > rest { room - rest } else { room });
                     ui.add(egui::Label::new(RichText::new(matrix_desktop::row_text::redacted_name(name)).size(12.).strong().color(rgb(t.accent))).truncate());
                 });
             }
@@ -1415,6 +1419,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             // The time shares the last text line when it fits beside it (the bubble does not grow taller); else it gets its own line.
             let mut inline = body.is_some() && e.thread.is_none() && big.is_none() && tail_w + FOOT_GAP + foot_w <= inner;
             let mut w = text_w.max(if inline { tail_w + FOOT_GAP + foot_w } else { foot_w });
+            // A loaded sticker is wider than the text limit: the bubble is sized for it, or an own one sticks out of a narrow column.
+            if sticker && let (Some(m), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) && let Some(tex) = pictures.get(id) {
+                w = w.max(crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max - margin.sum().x, STICKER).x);
+            }
             if let Some(name) = label {
                 w = w.max(ui.painter().layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x.min(inner));
             }
@@ -1500,7 +1508,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(media), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) {
                     use matrix_engine::history::MediaKind;
                     let video = media.kind == MediaKind::Video;
-                    let side = if sticker { 192. } else { PIC_COLUMN };
+                    let side = if sticker { STICKER } else { PIC_COLUMN };
                     let can_save = e.attachment_name.is_some() && !e.redacted;
                     // Reaction pills straddle the media's bottom edge by half their height: the disc stays clear of them.
                     let lift = if over && !shown.is_empty() { pill_h / 2. } else { 0. };
@@ -1727,7 +1735,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::click());
                                     paint_avatar(ui, rect, &pic, &initials, 9., t);
                                     sender_link(resp, &s.id, None, acts);
-                                    sender_link(ui.add(egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click())), &s.id, None, acts);
+                                    let mut name = egui::Label::new(RichText::new(seg).size(BODY).strong().color(rgb(t.accent))).sense(egui::Sense::click());
+                                    // Under 200 pt of timeline, a name longer than the line is cut: egui lets a word broken after the avatar run past it.
+                                    let line = ui.max_rect().width();
+                                    if line < 160. && ui.painter().layout_no_wrap(seg.to_owned(), egui::FontId::proportional(BODY), Color32::WHITE).size().x > 4. * line {
+                                        name = name.truncate();
+                                    }
+                                    sender_link(ui.add(name), &s.id, None, acts);
                                     continue;
                                 }
                                 for (text, url) in link_parts(seg) {
@@ -1764,7 +1778,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     // Rows are drawn a little beyond the view; the hidden frames of an opening room do not count.
                     if ui.is_visible() && let matrix_domain::TimelineId::Server(id) = &e.id.id { acts.thread_seen.push((id.clone(), th.num_replies.is_some())); }
                     let y = ui.cursor().top();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if let Some(s) = &th.latest_sender {
                             let pic = crate::avatar::lookup(avatars, s.avatar.as_deref());
                             let initials: String = s.name.as_deref().unwrap_or(&s.id).trim_start_matches('@').chars().take(2).collect::<String>().to_uppercase();

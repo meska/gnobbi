@@ -492,13 +492,15 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
     // Only what the system may open without running anything; the rest is saved.
     let open = matrix_engine::video_file::openable_name(name).is_some();
     let icons = if transfer.is_some() || held.is_some() { 1 } else { 1 + usize::from(open) + usize::from(saved) };
-    ui.horizontal(|ui| {
+    // A column too narrow for glyph, name and icons side by side stacks them (only under 200 pt of timeline).
+    let narrow = ui.available_width() < 160.;
+    let card = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.x = 10.;
         let (glyph, _) = ui.allocate_exact_size(vec2(36., 44.), egui::Sense::hover());
         file_glyph(ui, glyph, name, t);
         // The text takes what the icons leave: a long name is cut before them, and they sit at the end of the card. An exact width in
         // the reading direction: a `ui.vertical` is left-aligned and in a right-to-left row would push the icons out of the card.
-        let width = (ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.);
+        let width = if narrow { ui.available_width() } else { (ui.available_width() - 10. - icons as f32 * crate::metrics::button()).max(60.) };
         ui.allocate_ui_with_layout(vec2(width, 0.), crate::dir::col(), |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 2.;
@@ -514,24 +516,28 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
                 }
             }
         });
-        ui.spacing_mut().item_spacing.x = 0.;
-        let icon = |ui: &mut egui::Ui, icon, label: &str| crate::icons::button(ui, icon, false, label).on_hover_text(label).clicked();
-        if transfer.is_some() {
-            out.cancel = icon(ui, Icon::X, i18n::t("Cancel"));
-        } else if let Some(declared) = held {
-            out.fetch = icon(ui, Icon::DownloadSimple, &declared.map_or_else(|| i18n::t("Download").to_owned(), human_size));
-        } else {
-            if open {
-                let share = cfg!(any(target_os = "ios", target_os = "android"));
-                let pressed = icon(ui, if share { Icon::Export } else { Icon::ArrowSquareOut }, i18n::t(if share { "Share" } else { "Open" }));
-                (out.share, out.open) = (share && pressed, !share && pressed);
+        let mut buttons = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let icon = |ui: &mut egui::Ui, icon, label: &str| crate::icons::button(ui, icon, false, label).on_hover_text(label).clicked();
+            if transfer.is_some() {
+                out.cancel = icon(ui, Icon::X, i18n::t("Cancel"));
+            } else if let Some(declared) = held {
+                out.fetch = icon(ui, Icon::DownloadSimple, &declared.map_or_else(|| i18n::t("Download").to_owned(), human_size));
+            } else {
+                if open {
+                    let share = cfg!(any(target_os = "ios", target_os = "android"));
+                    let pressed = icon(ui, if share { Icon::Export } else { Icon::ArrowSquareOut }, i18n::t(if share { "Share" } else { "Open" }));
+                    (out.share, out.open) = (share && pressed, !share && pressed);
+                }
+                out.save = icon(ui, Icon::DownloadSimple, i18n::t("Save"));
+                if saved {
+                    out.reveal = icon(ui, Icon::FolderSimple, i18n::t("Show in folder"));
+                }
             }
-            out.save = icon(ui, Icon::DownloadSimple, i18n::t("Save"));
-            if saved {
-                out.reveal = icon(ui, Icon::FolderSimple, i18n::t("Show in folder"));
-            }
-        }
-    });
+        };
+        if narrow { ui.horizontal_wrapped(buttons); } else { buttons(ui); }
+    };
+    if narrow { ui.vertical(card); } else { ui.horizontal(card); }
     out
 }
 
