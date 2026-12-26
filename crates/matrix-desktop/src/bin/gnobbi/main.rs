@@ -2168,7 +2168,6 @@ impl App {
     /// The room info panel (right).
     fn info_panel(&mut self, ui: &mut egui::Ui, t: &DesignTokens, single: bool, side: Option<Side>) {
         if let Some(s) = &mut self.session {
-            s.watch_knocks();
             if s.info_open && s.sidebar.selected().is_some() {
                 s.refresh_member_order();
                 if let Some(scope) = s.sidebar.selected().map(|r| r.scope.clone()) {

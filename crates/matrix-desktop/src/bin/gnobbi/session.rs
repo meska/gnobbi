@@ -1076,6 +1076,7 @@ impl Session {
                     if self.roles_stale.as_ref() == Some(&scope) {
                         self.roles_stale = None;
                         self.members_requested = None;
+                        if let Some(p) = self.window_info(&scope) { p.members_requested = None; }
                         if let Some((user_id, _)) = &self.profile && self.profile_scope().as_ref() == Some(&scope) {
                             self.op_queue.push(OperationCommand::MemberRights { scope: scope.clone(), user_id: user_id.clone() });
                         }
@@ -1354,7 +1355,7 @@ impl Session {
     }
 
     /// The user search runs (and its rows are drawn) in «Nuova chat», the quick search and the «Invita» dialog.
-    fn user_search_open(&self) -> bool { crate::rows::user_search_open(self.new_open, self.quick_open, self.admin.as_ref().is_some_and(|a| a.inviting)) }
+    fn user_search_open(&self) -> bool { crate::rows::user_search_open(self.new_open, self.quick_open, self.admin.as_ref().is_some_and(|a| a.inviting) || self.windows.iter().any(|(_, w)| w.info.admin.as_ref().is_some_and(|a| a.inviting))) }
 
     /// Asks for the senders' photos of the open room and turns the answers into textures.
     /// A transient failure is asked again after 30 s (like the GPUI timeline); initials stay meanwhile.
@@ -2306,6 +2307,8 @@ impl Session {
 
     /// Queues the members read and the message, user and room searches that follow the UI state.
     fn queue_lookups(&mut self) {
+        self.watch_knocks();
+        self.queue_window_info();
         if !self.info_open && let Some(scope) = self.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) {
             self.close_shared(scope);
         }
@@ -2354,6 +2357,41 @@ impl Session {
             if self.explore.is_some() { self.public_rooms = matrix_engine::search::SearchState::Idle; }
             self.rooms_sent = wanted;
         }
+    }
+
+    /// What the open Info panels of the windows still miss about their rooms.
+    fn queue_window_info(&mut self) {
+        for (scope, w) in self.windows.iter_mut() {
+            if !w.info_open {
+                w.info = Default::default();
+                continue;
+            }
+            let joined = self.sidebar.rooms().iter().find(|r| r.scope == *scope).map_or(0, |r| r.info.joined_members);
+            let p = &mut w.info;
+            if p.members_requested != Some(joined) {
+                p.members_requested = Some(joined);
+                self.op_queue.push(OperationCommand::Members { scope: scope.clone() });
+            }
+            if !std::mem::replace(&mut p.aliases_requested, true) {
+                self.op_queue.push(OperationCommand::Aliases { scope: scope.clone(), action: matrix_engine::alias::AliasAction::Load });
+            }
+            if p.admin.is_none() {
+                p.admin = Some(crate::members::Admin::new(scope.clone()));
+                self.op_queue.push(OperationCommand::MemberPermissions { scope: scope.clone() });
+                self.op_queue.push(OperationCommand::BannedMembers { scope: scope.clone() });
+            }
+            if !self.developer {
+                p.room_cache = None;
+            } else if p.room_cache.is_none() {
+                p.room_cache = Some(None);
+                self.op_queue.push(OperationCommand::RoomCache { scope: scope.clone() });
+            }
+        }
+    }
+
+    /// The Info data of the window on `scope`.
+    fn window_info(&mut self, scope: &matrix_domain::RoomScope) -> Option<&mut crate::chat_window::InfoData> {
+        self.windows.iter_mut().find(|(s, _)| *s == scope).map(|(_, w)| &mut w.info)
     }
 
     /// Asks the reply counts of the thread roots on screen (the engine keeps them: asking again is free).
@@ -2600,17 +2638,25 @@ impl Session {
     fn result_aliases(&mut self, result: &OperationResult) -> Option<bool> {
         let mut changed = false;
         if let OperationResult::Aliases { scope, result, aliases, .. } = result {
+            use matrix_engine::alias::AliasOpError as E;
+            let error = result.as_ref().err().map(|e| match e {
+                E::AliasInUse => i18n::t("Address already in use"),
+                E::Forbidden => i18n::t("Not allowed"),
+                E::InvalidName => i18n::t("Invalid name"),
+                _ => i18n::t("Failed"),
+            });
+            if let Some(p) = self.window_info(scope).filter(|p| p.aliases_requested) {
+                if aliases.is_some() {
+                    p.aliases = aliases.clone();
+                }
+                p.alias_error = error;
+                changed = true;
+            }
             if self.draft_scope.as_ref() == Some(scope) {
                 if aliases.is_some() {
                     self.aliases = aliases.clone();
                 }
-                use matrix_engine::alias::AliasOpError as E;
-                self.alias_error = result.as_ref().err().map(|e| match e {
-                    E::AliasInUse => i18n::t("Address already in use"),
-                    E::Forbidden => i18n::t("Not allowed"),
-                    E::InvalidName => i18n::t("Invalid name"),
-                    _ => i18n::t("Failed"),
-                });
+                self.alias_error = error;
                 changed = true;
             }
             return Some(changed);
@@ -2632,14 +2678,16 @@ impl Session {
                 return Some(changed);
             }
             OperationResult::BannedMembers { scope, result } => {
-                if let Some(a) = &mut self.admin && &a.scope == scope {
+                let windows = self.windows.iter_mut().filter_map(|(_, w)| w.info.admin.as_mut());
+                for a in self.admin.iter_mut().chain(windows).filter(|a| &a.scope == scope) {
                     a.banned = result.as_ref().map(|list| list.clone()).map_err(|_| ());
                     changed = true;
                 }
                 return Some(changed);
             }
             OperationResult::MemberPermissions { scope, result } => {
-                if let Some(a) = &mut self.admin && &a.scope == scope {
+                let windows = self.windows.iter_mut().filter_map(|(_, w)| w.info.admin.as_mut());
+                for a in self.admin.iter_mut().chain(windows).filter(|a| &a.scope == scope) {
                     a.perms = result.as_ref().ok().copied().unwrap_or_default();
                     changed = true;
                 }
@@ -2663,6 +2711,12 @@ impl Session {
                     if let Some(list) = self.members.as_mut().filter(|l| &l.scope == scope) { list.retain(|m| &m.user_id != user_id); }
                     if let Some(list) = self.space_view.as_mut().filter(|v| &v.scope == scope).and_then(|v| v.members.as_mut()) { list.retain(|m| &m.user_id != user_id); }
                 }
+                if let Some(p) = self.window_info(scope)
+                    && let Some(a) = &mut p.admin && a.done(user_id, action, result.is_ok())
+                    && let Some(list) = &mut p.members
+                {
+                    list.retain(|m| &m.user_id != user_id);
+                }
                 self.moderation_failed = result.is_err();
                 // A new admin: the space is no longer «last admin», «Esci dallo spazio» follows the new facts.
                 if result.is_ok() && matches!(action, matrix_engine::operations::Moderation::SetPower(_)) && self.space_facts.as_ref().is_some_and(|(s, _)| s == scope) {
@@ -2677,15 +2731,15 @@ impl Session {
                         if let Some(r) = &mut self.rights {
                             r.role = role;
                         }
-                        if self.members.as_ref().is_some_and(|l| &l.scope == scope) {
-                            let activity = self.member_activity(scope);
-                            if let Some(list) = &mut self.members { list.set_role(user_id, role, &activity); }
-                        }
+                        let activity = self.member_activity(scope);
+                        if let Some(list) = self.members.as_mut().filter(|l| &l.scope == scope) { list.set_role(user_id, role, &activity); }
+                        if let Some(list) = self.window_info(scope).and_then(|p| p.members.as_mut()) { list.set_role(user_id, role, &activity); }
                         self.roles_stale = Some(scope.clone());
                     } else {
                         // A kicked member is gone: the list is read again.
                         self.profile = None;
                         self.members_requested = None;
+                        if let Some(p) = self.window_info(scope) { p.members_requested = None; }
                     }
                 }
                 changed = true;
@@ -3020,6 +3074,9 @@ impl Session {
             return true; // a repaint, so the next poll copies it
         }
         if let OperationResult::RoomCache { scope, cache } = result {
+            if let Some(slot) = self.window_info(&scope).and_then(|p| p.room_cache.as_mut()) {
+                *slot = cache.clone();
+            }
             if self.developer && let Some(slot) = self.room_cache.as_mut().filter(|(s, _)| *s == scope) {
                 slot.1 = cache;
             }
@@ -3180,21 +3237,31 @@ impl Session {
             return changed;
         }
         if let OperationResult::Members { scope, members, upload_limit } = result {
+            let activity = self.member_activity(&scope);
+            let mark = self.timeline_mark(&scope);
+            let me = self.user.clone();
+            let mut window = false;
+            if let Some(p) = self.window_info(&scope).filter(|p| p.members_requested.is_some()) {
+                window = true;
+                p.members_failed = members.is_err();
+                if let Ok(list) = &members {
+                    p.members = Some(crate::members::MemberList::new(scope.clone(), list.clone(), &me, &activity, mark));
+                }
+            }
             // An answer for a room already left is dropped.
             if self.draft_scope.as_ref() == Some(&scope) {
                 self.upload_limit = upload_limit;
                 crate::pick::UPLOAD_LIMIT.store(upload_limit.unwrap_or(50 << 20), std::sync::atomic::Ordering::Relaxed);
                 self.members_failed = members.is_err();
                 if let Ok(list) = members {
-                    let activity = self.member_activity(&scope);
-                    self.members = Some(crate::members::MemberList::new(scope.clone(), list, &self.user, &activity, self.timeline_mark(&scope)));
+                    self.members = Some(crate::members::MemberList::new(scope.clone(), list, &self.user, &activity, mark));
                 }
                 changed = true;
             } else if let Some(v) = &mut self.space_view && v.scope == scope {
                 v.members = Some(crate::members::MemberList::new(scope, members.unwrap_or_default(), &self.user, &Default::default(), (0, 0, 0)));
                 changed = true;
             }
-            return changed;
+            return changed || window;
         }
         let done = matches!(&result, OperationResult::Applied { result: Ok(_), .. });
         if let OperationResult::Applied { request, .. } = &result
@@ -3442,7 +3509,8 @@ impl Session {
     }
 
     fn member_activity(&self, scope: &matrix_domain::RoomScope) -> crate::members::Activity {
-        self.messages.as_ref().filter(|m| m.scope() == scope).map_or_else(Default::default, |m| crate::members::activity(m.events(), self.receipts_of(scope), &self.user))
+        let window = || self.windows.iter().find(|(s, _)| *s == scope).and_then(|(_, w)| w.messages.as_ref());
+        self.messages.as_ref().filter(|m| m.scope() == scope).or_else(window).map_or_else(Default::default, |m| crate::members::activity(m.events(), self.receipts_of(scope), &self.user))
     }
 
     /// Called while the info panel is open: sorts again once per opening, and only if messages arrived since the last sort.
@@ -3629,6 +3697,10 @@ impl Session {
     pub fn alias_action(&mut self, action: matrix_engine::alias::AliasAction) {
         let Some(scope) = self.draft_scope.clone() else { return };
         self.alias_error = None;
+        self.alias_action_in(scope, action);
+    }
+
+    pub fn alias_action_in(&mut self, scope: matrix_domain::RoomScope, action: matrix_engine::alias::AliasAction) {
         self.op_queue.push(OperationCommand::Aliases { scope, action });
     }
 
@@ -3705,7 +3777,8 @@ impl Session {
 
     /// Name and picture of `user_id` as the member lists or the loaded messages already have them.
     fn known_user(&self, user_id: &str) -> matrix_engine::operations::UserProfile {
-        let lists = self.members.iter().chain(self.space_view.iter().filter_map(|v| v.members.as_ref()));
+        let of_windows = self.windows.iter().filter_map(|(_, w)| w.info.members.as_ref());
+        let lists = self.members.iter().chain(self.space_view.iter().filter_map(|v| v.members.as_ref())).chain(of_windows);
         let member = lists.flat_map(|l| l.rows()).find(|m| m.user_id == user_id);
         let thread = self.thread.iter().filter_map(|th| th.history.as_ref());
         let windows = self.windows.iter().filter_map(|(_, w)| w.messages.as_ref());
@@ -3744,9 +3817,15 @@ impl Session {
         self.op_queue.push(OperationCommand::Moderate { scope, user_id, action });
     }
 
-    /// Keeps one watch on the join requests of the room whose info is open, while the user may review them.
-    pub fn watch_knocks(&mut self) {
-        let want = self.sidebar.selected().filter(|r| self.info_open && r.info.knock_admin).map(|r| r.scope.clone());
+    /// Keeps one watch on the join requests of a room whose info is open, while the user may review them.
+    /// shortcut: the engine watches one room at a time: the focused window's wins, a second open Info shows none until focused.
+    fn watch_knocks(&mut self) {
+        let main = self.sidebar.selected().filter(|r| self.info_open && r.info.knock_admin).map(|r| r.scope.clone());
+        let may_review = |scope: &matrix_domain::RoomScope| self.sidebar.rooms().iter().any(|r| r.scope == *scope && r.info.knock_admin);
+        let windows: Vec<_> = self.windows.iter().filter(|(scope, w)| w.info_open && may_review(scope)).map(|(s, w)| (s.clone(), w.reading.0)).collect();
+        let focused = windows.iter().find(|w| w.1).map(|w| w.0.clone()).or_else(|| main.clone().filter(|_| self.reading.0));
+        let current = self.knocks.as_ref().map(|k| k.scope.clone()).filter(|c| main.as_ref() == Some(c) || windows.iter().any(|w| w.0 == *c));
+        let want = focused.or(current).or(main).or_else(|| windows.first().map(|w| w.0.clone()));
         if self.knocks.as_ref().map(|k| &k.scope) != want.as_ref() {
             self.op_queue.push(OperationCommand::WatchKnocks { scope: want.clone() });
             self.knocks = want.map(crate::knocks::State::new);
@@ -3784,7 +3863,14 @@ impl Session {
         if let Act::Profile(user) = act {
             return self.open_profile(user);
         }
-        let Some(a) = &mut self.admin else { return };
+        let Some(mut a) = self.admin.take() else { return };
+        self.admin_act(&mut a, act);
+        self.admin = Some(a);
+    }
+
+    /// A list's action on the rights of its room (the main window's or a window's).
+    pub fn admin_act(&mut self, a: &mut crate::members::Admin, act: crate::members::Act) {
+        use crate::members::Act;
         a.failed = false;
         match act {
             Act::Ask { user_id, name, ban } => a.dialog = Some(crate::members::Dialog { user_id, name, ban, reason: String::new() }),
@@ -6318,6 +6404,150 @@ mod leave_tests {
         assert_eq!(flags(&s), (false, true));
         assert!(!s.info_open && !s.search_open, "the main window's panels are untouched");
         assert_eq!(s.sidebar.selected().unwrap().scope, other());
+    }
+
+    // The Info panel of a window: everything is about the window's room («Bots»), the main window stays on «Other».
+    mod window_info {
+        use super::*;
+        use matrix_domain::role::MemberRole;
+        use matrix_engine::operations::{Member, MemberPermissions};
+
+        fn info_on_bots(setup: impl FnOnce(&mut Session)) -> (Session, egui::Context) {
+            let (mut s, ctx, _rx) = window_on_bots();
+            setup(&mut s);
+            s.windows.iter_mut().next().unwrap().1.info_open = true;
+            frame(&mut s, &ctx);
+            (s, ctx)
+        }
+
+        /// What `poll` does for the panel, then the frames that draw it.
+        fn frame(s: &mut Session, ctx: &egui::Context) -> Vec<(String, egui::Pos2)> {
+            s.queue_lookups();
+            (0..3).map(|_| window_frame(ctx, s, vec![])).last().unwrap()
+        }
+
+        fn click(s: &mut Session, ctx: &egui::Context, text: &str) -> Vec<(String, egui::Pos2)> {
+            let p = find(s, ctx, text);
+            click_at(ctx, s, p);
+            frame(s, ctx)
+        }
+
+        /// The panel is scrolled down until `text` is on screen.
+        fn find(s: &mut Session, ctx: &egui::Context, text: &str) -> egui::Pos2 {
+            let mut shown = frame(s, ctx);
+            for _ in 0..80 {
+                if let Some((_, p)) = shown.iter().find(|(t, p)| t.contains(text) && p.y < 560.) { return *p; }
+                let over = egui::Event::PointerMoved(egui::pos2(380., 300.));
+                let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., -60.), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+                window_frame(ctx, s, vec![over, wheel]);
+                shown = frame(s, ctx);
+            }
+            panic!("{text:?} not drawn: {shown:?}")
+        }
+
+        fn queued(s: &Session) -> impl Iterator<Item = &OperationCommand> { s.op_queue.iter().chain(&s.op_pending) }
+
+        fn member(id: &str, name: &str) -> Member { Member { user_id: id.into(), name: name.into(), avatar: None, role: MemberRole::Member } }
+
+        fn answer_members(s: &mut Session, members: Vec<Member>) {
+            s.handle_result(OperationResult::Members { scope: bots(), members: Ok(members), upload_limit: None });
+        }
+
+        fn asked_members(s: &Session) -> usize { queued(s).filter(|c| matches!(c, OperationCommand::Members { scope } if *scope == bots())).count() }
+
+        #[test]
+        fn the_members_of_the_window_room_are_asked_and_listed() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            assert_eq!(asked_members(&s), 1);
+            answer_members(&mut s, vec![member("@bob:t.invalid", "Bob")]);
+            find(&mut s, &ctx, "Bob");
+            assert!(s.members.is_none(), "the main window's list is untouched");
+            assert_eq!(s.sidebar.selected().unwrap().scope, other());
+        }
+
+        #[test]
+        fn retry_reads_the_window_members_again() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            s.handle_result(OperationResult::Members { scope: bots(), members: Err(matrix_engine::operations::OperationError::Unavailable), upload_limit: None });
+            s.op_queue.clear();
+            s.op_pending = None;
+            click(&mut s, &ctx, i18n::t("Retry"));
+            assert_eq!(asked_members(&s), 1);
+        }
+
+        #[test]
+        fn a_member_clicked_in_the_window_opens_its_card_there() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            answer_members(&mut s, vec![member("@bob:t.invalid", "Bob")]);
+            click(&mut s, &ctx, "Bob");
+            assert_eq!(s.profile_window, Some(bots()));
+            assert_eq!(s.profile.as_ref().map(|(id, p)| (id.as_str(), p.name.as_str())), Some(("@bob:t.invalid", "Bob")));
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::MemberRights { scope, .. } if *scope == bots())));
+            assert!(s.chat_profile.is_none() && !s.info_open);
+        }
+
+        #[test]
+        fn all_members_opens_the_page_inside_the_window() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            answer_members(&mut s, (0..30).map(|i| member(&format!("@u{i}:t.invalid"), &format!("User {i:02}"))).collect());
+            let shown = click(&mut s, &ctx, i18n::t("All members"));
+            assert!(shown.iter().any(|(t, _)| t == i18n::t("Members")) && shown.iter().any(|(t, _)| t == i18n::t("Search")), "{shown:?}");
+            assert!(!s.members_page);
+        }
+
+        #[test]
+        fn invite_and_unban_in_the_window_are_about_its_room() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            for c in [matches!(queued(&s).find(|c| matches!(c, OperationCommand::MemberPermissions { scope } if *scope == bots())), Some(_)), queued(&s).any(|c| matches!(c, OperationCommand::BannedMembers { scope } if *scope == bots()))] {
+                assert!(c);
+            }
+            answer_members(&mut s, vec![member("@bob:t.invalid", "Bob")]);
+            s.handle_result(OperationResult::MemberPermissions { scope: bots(), result: Ok(MemberPermissions { can_invite: true, can_kick: true, can_ban: true }) });
+            s.handle_result(OperationResult::BannedMembers { scope: bots(), result: Ok(vec![matrix_engine::operations::BannedMember { user_id: "@eve:t.invalid".into(), name: "Eve".into(), avatar: None, reason: None }]) });
+            click(&mut s, &ctx, i18n::t("Unban"));
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::Moderate { scope, user_id, .. } if *scope == bots() && user_id == "@eve:t.invalid")));
+            find(&mut s, &ctx, i18n::t("Invite"));
+            let shown = click(&mut s, &ctx, i18n::t("Invite"));
+            assert!(shown.iter().any(|(t, _)| t == i18n::t("Search people")), "the invite search is open in the window: {shown:?}");
+            assert!(s.user_search_open() && s.admin.is_none());
+        }
+
+        #[test]
+        fn addresses_of_the_window_room_are_read_and_changed() {
+            let (mut s, ctx) = info_on_bots(|_| {});
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::Aliases { scope, .. } if *scope == bots())));
+            let aliases = matrix_engine::alias::RoomAliases { canonical: Default::default(), local: vec!["#bots:t.invalid".into()], can_edit_aliases: true, server: "t.invalid".into() };
+            s.handle_result(OperationResult::Aliases { scope: bots(), action: matrix_engine::alias::AliasAction::Load, result: Ok(()), aliases: Some(aliases) });
+            find(&mut s, &ctx, "#bots:t.invalid");
+            s.op_queue.clear();
+            s.op_pending = None;
+            click(&mut s, &ctx, i18n::t("Main"));
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::Aliases { scope, action: matrix_engine::alias::AliasAction::SetCanonical { .. } } if *scope == bots())));
+            assert!(s.aliases.is_none());
+        }
+
+        #[test]
+        fn join_requests_of_the_window_room_are_watched_and_accepted() {
+            let (mut s, ctx) = info_on_bots(|s| {
+                s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, knock_admin: true, preview: Some("x".into()), ..Default::default() } })));
+            });
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::WatchKnocks { scope: Some(r) } if *r == bots())));
+            let request = matrix_engine::operations::KnockRequestItem { event_id: "$k".into(), user_id: "@kim:t.invalid".into(), name: "Kim".into(), avatar: None, reason: None, ts: Some(1), seen: true };
+            s.handle_result(OperationResult::KnockRequests { scope: bots(), requests: vec![request] });
+            click(&mut s, &ctx, &i18n::t("Join requests ({n})").replace("{n}", "1"));
+            click(&mut s, &ctx, i18n::t("Accept"));
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::Moderate { scope, user_id, .. } if *scope == bots() && user_id == "@kim:t.invalid")));
+        }
+
+        #[test]
+        fn debug_mode_copies_the_state_and_reads_the_cache_of_the_window_room() {
+            let (mut s, ctx) = info_on_bots(|s| s.developer = true);
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::RoomCache { scope } if *scope == bots())));
+            find(&mut s, &ctx, i18n::t("Cache"));
+            let (mut s, ctx) = info_on_bots(|s| s.developer = true);
+            click(&mut s, &ctx, i18n::t("Copy room state"));
+            assert!(queued(&s).any(|c| matches!(c, OperationCommand::RoomStateJson { scope, .. } if *scope == bots())));
+        }
     }
 
     #[test]

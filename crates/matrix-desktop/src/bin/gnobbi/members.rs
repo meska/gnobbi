@@ -452,6 +452,12 @@ pub fn windows(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignT
     };
     s.admin_for(wanted);
     let Some(mut admin) = s.admin.take() else { return };
+    dialogs(ctx, s, &mut admin, t);
+    s.admin = Some(admin);
+}
+
+/// The same two, for the rights of one room, in the viewport of `ctx` (the main window's or a room's own).
+pub fn dialogs(ctx: &egui::Context, s: &mut crate::session::Session, admin: &mut Admin, t: &DesignTokens) {
     let mut send = None;
     if let Some(d) = &mut admin.dialog {
         let (verb, mut cancel) = (if d.ban { i18n::t("Ban") } else { i18n::t("Kick") }, false);
@@ -502,7 +508,6 @@ pub fn windows(ctx: &egui::Context, s: &mut crate::session::Session, t: &DesignT
         (admin.busy, admin.failed) = (true, false);
         s.moderate_in(admin.scope.clone(), user_id, action);
     }
-    s.admin = Some(admin);
 }
 
 #[cfg(test)]

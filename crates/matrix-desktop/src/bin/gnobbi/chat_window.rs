@@ -39,6 +39,26 @@ pub struct ChatWindow {
     pub poll_form: crate::poll::Form,
     /// The moderation button of the member card waiting for its second click.
     pub confirm: Option<&'static str>,
+    /// What this window's Info panel reads about its room; empty again when the panel closes.
+    pub info: InfoData,
+}
+
+/// The Info panel of a window: the main window keeps the same things in the session, about its own room.
+#[derive(Default)]
+pub struct InfoData {
+    pub members: Option<crate::members::MemberList>,
+    pub members_failed: bool,
+    /// Joined count the member list was asked for; `None`: not asked.
+    pub members_requested: Option<u64>,
+    pub members_page: bool,
+    pub member_query: String,
+    pub admin: Option<crate::members::Admin>,
+    pub aliases: Option<matrix_engine::alias::RoomAliases>,
+    pub aliases_requested: bool,
+    pub alias_error: Option<&'static str>,
+    pub alias_input: String,
+    /// Debug mode «Cache»: asked once (inner `None`: still loading).
+    pub room_cache: Option<Option<matrix_engine::room_cache::RoomCache>>,
 }
 
 impl ChatWindow {
@@ -46,7 +66,7 @@ impl ChatWindow {
         let mut history = HistorySession::new();
         let pending = history.select(Some(scope.clone()));
         let messages = pending.as_ref().map(|r| DemoHistory::new(r.tag.scope().clone(), 0));
-        Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default(), confirm: None }
+        Self { history, pending, messages, heights: Default::default(), first_visible: 0, threads: Default::default(), near_top: false, draft, mentions: Vec::new(), reading: (false, false), read_dirty: true, read_after: None, info_open: false, search_open: false, search_term: String::new(), attachment: None, poll_open: false, poll_form: Default::default(), confirm: None, info: Default::default() }
     }
 
     /// A page or live read that belongs to this window's history.
@@ -170,6 +190,8 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     let mut deferred: Vec<(RoomScope, Option<composer::Pasted>, crate::attach::Acts, Option<composer::VoiceAct>)> = Vec::new();
     // What was clicked among the messages: the session finds a message's room in the windows, so they must be back first.
     let mut clicked: Vec<(RoomScope, timeline::Acts, Option<(matrix_domain::EventId, String)>)> = Vec::new();
+    // Members clicked in an Info panel, opened once the windows are back.
+    let mut opened: Vec<(RoomScope, String)> = Vec::new();
     for (scope, w) in windows.iter_mut() {
         let room = s.sidebar.rooms().iter().find(|r| r.scope == *scope);
         let Some(room) = room else {
@@ -245,37 +267,52 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 // Three columns: the panel is as narrow as a phone.
                 link = link.take().or(s.shared_view(ui, 300., false, crate::shared::columns(true), t));
             } else if w.info_open {
-                let (mut media, mut edit, mut report, mut upgrade_clicked, mut ask_version) = (false, false, false, false, false);
+                let (mut out, mut alias_action, mut back, mut ask_version) = (crate::info::Out::default(), None, false, false);
                 crate::dir::panel_end("info").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
                     let Some(room) = s.sidebar.rooms().iter().find(|r| r.scope == *scope) else { return };
-                    let members = s.members.as_ref().filter(|m| m.scope == *scope);
+                    let p = &mut w.info;
+                    let admin = p.admin.as_ref();
+                    if p.members_page && let Some(list) = p.members.as_mut() {
+                        let page = crate::members::page(ui, list, &mut p.member_query, None, admin, &s.user, &s.avatars, t);
+                        (out.member, back) = (page.act, page.back);
+                        return;
+                    }
                     let room_id = scope.room_id.as_str().to_owned();
                     let mut status = s.status_choices.get(&room_id);
                     let was = status;
                     let hidden = w.messages.as_ref().map_or(0, |m| m.hidden_status_count());
                     let upgrade = matrix_engine::upgrade_offered(room.info.upgradable_from.as_deref(), s.recommended_version.as_deref());
-                    let mut alias_input = String::new();
-                    let mut aliases = crate::info::AliasView { data: None, error: None, input: &mut alias_input, action: None };
-                    let out = crate::info::show(ui, room, members, false, None, None, &s.user, &mut aliases, (&mut status, hidden), upgrade, None, &s.avatars, t);
-                    link = link.take().or(out.open_link);
-                    media = out.shared;
-                    edit = out.edit;
-                    report = out.report;
-                    upgrade_clicked = out.upgrade;
+                    let mut aliases = crate::info::AliasView { data: p.aliases.as_ref(), error: p.alias_error, input: &mut p.alias_input, action: None };
+                    let developer = s.developer.then(|| p.room_cache.as_ref().and_then(|c| c.as_ref()));
+                    out = crate::info::show(ui, room, p.members.as_ref(), p.members_failed, admin, s.knocks.as_mut().filter(|k| k.scope == *scope), &s.user, &mut aliases, (&mut status, hidden), upgrade, developer, &s.avatars, t);
+                    alias_action = aliases.action.take();
                     ask_version = room.info.upgradable_from.is_some();
                     if status != was {
                         s.status_choices.set(&room_id, status);
                         ui.ctx().request_repaint(); // the timeline is filtered at the start of the next frame
                     }
                 }));
-                if edit {
+                w.info.members_page = (w.info.members_page && !back) || out.members_page;
+                if out.retry_members { (w.info.members_failed, w.info.members_requested) = (false, None); }
+                link = link.take().or(out.open_link);
+                match out.member {
+                    // Opened once the windows are back: the card takes the name from this window's list.
+                    Some(crate::members::Act::Profile(user)) => { w.confirm = None; opened.push((scope.clone(), user)); }
+                    Some(act) => if let Some(admin) = &mut w.info.admin { s.admin_act(admin, act); },
+                    None => {}
+                }
+                if let Some(action) = alias_action { w.info.alias_error = None; s.alias_action_in(scope.clone(), action); }
+                if let Some(act) = out.knock { s.knock_act(act); }
+                if out.copy_state { s.request_room_state(scope.clone()); }
+                if out.edit {
                     s.open_edit_of(scope);
                     if let Some(e) = &mut s.edit { e.in_window = true; }
                 }
-                if report { s.report = Some(crate::report::Dialog { in_window: true, ..crate::report::Dialog::new(scope.clone(), None, String::new()) }); }
-                if upgrade_clicked { s.upgrade = Some(crate::upgrade::Dialog { scope: scope.clone(), busy: false, error: None, in_window: true }); }
+                if out.report { s.report = Some(crate::report::Dialog { in_window: true, ..crate::report::Dialog::new(scope.clone(), None, String::new()) }); }
+                if out.upgrade { s.upgrade = Some(crate::upgrade::Dialog { scope: scope.clone(), busy: false, error: None, in_window: true }); }
                 if ask_version { s.ask_recommended_version(); }
-                if media { s.open_shared_in(scope.clone(), matrix_engine::operations::SharedTab::Media, true); }
+                if out.shared { s.open_shared_in(scope.clone(), matrix_engine::operations::SharedTab::Media, true); }
+                if let Some(admin) = &mut w.info.admin { crate::members::dialogs(ui.ctx(), s, admin, t); }
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
                 crate::dir::panel_end("search").exact_size(300.).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
@@ -330,6 +367,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
         }
     }
     s.windows = windows;
+    for (scope, user) in opened { s.open_profile_in(scope, user); }
     for (scope, mut acts, save) in clicked {
         if let Some((id, name)) = save { s.save(ctx, id, &name); }
         if let Some((id, video, name)) = acts.picture.take() { s.open_viewer_in(scope.clone(), id, video, name); }
