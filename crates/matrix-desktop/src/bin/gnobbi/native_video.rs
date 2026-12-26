@@ -1,7 +1,7 @@
 //! The fullscreen video of the viewer on iOS: the player of the app (the same AVPlayer, so the video stays in memory)
 //! shown by AVKit's AVPlayerViewController, modally over the egui view. Native controls, AirPlay route button, rotation and
 //! safe area come with the controller; Picture in Picture needs the `audio` background mode (Info-device.plist) and the
-//! Playback audio session (`viewer::set_playback_session`). What happens to it is told to `matrix_engine::native_fullscreen`.
+//! Playback audio session (`viewer::set_audio_session`, on only while the video has sound). What happens to it is told to `matrix_engine::native_fullscreen`.
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::{AnyClass, AnyObject, Bool}};
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use objc2_ui_kit::{UIApplication, UIViewController};

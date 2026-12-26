@@ -3793,7 +3793,7 @@ impl Session {
         if video { self.viewer_video_start(&id); }
     }
 
-    /// A video of the viewer plays in the app where the system can (from memory, with sound); until its bytes are here the viewer waits.
+    /// A video of the viewer plays in the app where the system can (from memory; muted on phones); until its bytes are here the viewer waits.
     fn viewer_video_start(&mut self, id: &EventId) {
         #[cfg(target_os = "ios")]
         self.native_close();
@@ -3815,8 +3815,6 @@ impl Session {
     }
 
     fn viewer_video_play(&mut self, id: &EventId) {
-        #[cfg(target_os = "ios")]
-        crate::viewer::set_playback_session();
         self.video_started = false;
         self.video.open_fullscreen(id.as_str());
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
@@ -3852,6 +3850,7 @@ impl Session {
         if crate::suspend::away() && self.native_state != State::PictureInPicture && self.native.is_none() {
             self.video.pause_fullscreen();
         }
+        if self.native.is_some() { self.video.sync_muted(); }
         let Some(native) = &self.native else { return };
         let mut events: Vec<Event> = native.take().into_iter().map(|raw| match raw {
             Raw::PipStarted => Event::PipStarted,

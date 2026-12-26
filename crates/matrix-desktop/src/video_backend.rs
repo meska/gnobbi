@@ -11,6 +11,8 @@ pub trait Playback {
     fn play(&self);
     fn pause(&self);
     fn mute(&self, muted: bool);
+    /// What the player itself says, for players something else can mute (the iOS system controller); `None` when unknown.
+    fn muted(&self) -> Option<bool> { None }
     fn set_looping(&self, on: bool);
     fn seek(&self, seconds: f64);
     fn position(&self) -> f64;
@@ -41,6 +43,8 @@ impl Playback for VideoPlayer {
     fn failed(&self) -> bool { VideoPlayer::failed(self) }
     fn ended(&self) -> bool { VideoPlayer::ended(self) }
     fn frame(&self) -> Option<Frame> { VideoPlayer::frame(self) }
+    #[cfg(target_os = "ios")]
+    fn muted(&self) -> Option<bool> { Some(VideoPlayer::muted(self)) }
     #[cfg(target_os = "ios")]
     fn native_player(&self) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> { Some(self.av_player()) }
 }
@@ -124,6 +128,11 @@ impl Backend {
     #[cfg(target_os = "ios")]
     pub fn native_player(&self, key: &str) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
         self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.native_player()
+    }
+
+    /// Whether the fullscreen player of `key` is muted right now.
+    pub fn muted(&self, key: &str) -> Option<bool> {
+        self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.muted()
     }
 
     /// Pauses the fullscreen player of `key` itself, whatever the logic's view says (the native controller plays it too).

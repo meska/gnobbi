@@ -5,11 +5,25 @@ use eframe::egui;
 use matrix_desktop::video_backend::{Backend, Open};
 #[cfg(not(target_os = "linux"))]
 use matrix_desktop::video_backend::apple_open;
-use matrix_desktop::video_player::{Action, FullscreenView, Players, Surface, Tap, Visible};
+use matrix_desktop::video_player::{Action, FullscreenView, Players, Surface, Tap, Visible, audio_session};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
 
 /// The decrypted videos the players may open, by event id.
 pub type Bytes = Rc<RefCell<HashMap<String, Arc<[u8]>>>>;
+
+#[cfg(test)]
+thread_local! { static SESSIONS: RefCell<Vec<matrix_desktop::video_player::AudioSession>> = const { RefCell::new(Vec::new()) }; }
+
+/// The audio session follows the sound of the viewer's video (iOS).
+fn apply_audio_session(muted: bool) {
+    let session = audio_session(muted);
+    #[cfg(target_os = "ios")]
+    crate::viewer::set_audio_session(session);
+    #[cfg(test)]
+    SESSIONS.with_borrow_mut(|s| s.push(session));
+    #[cfg(not(any(target_os = "ios", test)))]
+    let _ = session;
+}
 
 pub struct VideoUi {
     logic: Players,
@@ -187,12 +201,17 @@ impl VideoUi {
     }
 
     pub fn open_fullscreen(&mut self, key: &str) {
+        self.logic.set_start_muted(crate::mobile::touch());
         let cmds = self.logic.open_fullscreen(key);
+        // Before the player starts: a muted video must not stop the music of another app.
+        if let Some(view) = self.logic.fullscreen_view() { apply_audio_session(view.muted); }
         self.backend.run(&mut self.logic, cmds);
     }
 
     pub fn close_fullscreen(&mut self) {
         let cmds = self.logic.close_fullscreen();
+        // The bubbles go back to playing muted: they mix with other apps again.
+        if !cmds.is_empty() { apply_audio_session(true); }
         self.backend.run(&mut self.logic, cmds);
     }
 
@@ -230,7 +249,17 @@ impl VideoUi {
 
     pub fn toggle_mute(&mut self) {
         let cmds = self.logic.fullscreen_toggle_mute();
+        if let Some(view) = self.logic.fullscreen_view() { apply_audio_session(view.muted); }
         self.backend.run(&mut self.logic, cmds);
+    }
+
+    /// The system controller shows the same player and has its own sound button: the view and the session follow it.
+    #[cfg(any(target_os = "ios", test))]
+    pub fn sync_muted(&mut self) {
+        let Some((muted, was)) = self.fullscreen().and_then(|(key, view)| Some((self.backend.muted(key)?, view.muted))) else { return };
+        if muted == was { return; }
+        self.logic.fullscreen_set_muted(muted);
+        apply_audio_session(muted);
     }
 
     pub fn seek(&mut self, secs: f32) {
@@ -247,6 +276,7 @@ mod tests {
 
     #[derive(Default)]
     struct State {
+        muted: Option<bool>,
         log: Vec<String>,
         dropped: bool,
     }
@@ -256,7 +286,8 @@ mod tests {
     impl Playback for Fake {
         fn play(&self) { self.0.borrow_mut().log.push("play".into()) }
         fn pause(&self) { self.0.borrow_mut().log.push("pause".into()) }
-        fn mute(&self, m: bool) { self.0.borrow_mut().log.push(format!("mute {m}")) }
+        fn mute(&self, m: bool) { let mut s = self.0.borrow_mut(); s.muted = Some(m); s.log.push(format!("mute {m}")) }
+        fn muted(&self) -> Option<bool> { self.0.borrow().muted }
         fn set_looping(&self, on: bool) { self.0.borrow_mut().log.push(format!("loop {on}")) }
         fn seek(&self, t: f64) { self.0.borrow_mut().log.push(format!("seek {t}")) }
         fn position(&self) -> f64 { 1. }
@@ -384,6 +415,36 @@ mod tests {
         state.borrow_mut().dropped = false;
         ui.close_fullscreen();
         assert!(state.borrow().dropped && ui.fullscreen().is_none());
+    }
+
+    #[test]
+    fn on_a_phone_the_viewer_opens_muted_and_the_audio_session_follows_the_sound() {
+        use matrix_desktop::video_player::AudioSession::{Ambient, Playback};
+        let ctx = crate::icons::test_context();
+        let (mut ui, state) = rig();
+        ui.put("a", vec![1u8].into());
+        crate::mobile::FORCE_TOUCH.set(true);
+        SESSIONS.take();
+        ui.open_fullscreen("a");
+        crate::mobile::FORCE_TOUCH.set(false);
+        frames(&mut ui, &ctx, &["a"], 2);
+        assert_eq!(state.borrow().log, ["mute true", "loop false", "play"]);
+        assert!(ui.fullscreen().unwrap().1.muted);
+        assert_eq!(SESSIONS.take(), [Ambient]);
+        ui.toggle_mute();
+        assert_eq!(SESSIONS.take(), [Playback]);
+        ui.sync_muted();
+        assert!(SESSIONS.take().is_empty(), "nothing changed behind the view");
+        // The system controller mutes, then unmutes, the shared player.
+        for (muted, session) in [(true, Ambient), (false, Playback)] {
+            state.borrow_mut().muted = Some(muted);
+            ui.sync_muted();
+            assert_eq!(ui.fullscreen().unwrap().1.muted, muted);
+            assert_eq!(SESSIONS.take(), [session]);
+        }
+        ui.close_fullscreen();
+        ui.close_fullscreen();
+        assert_eq!(SESSIONS.take(), [Ambient], "once, and only if a video was open");
     }
 
     #[test]
