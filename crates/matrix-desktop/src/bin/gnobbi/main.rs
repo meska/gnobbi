@@ -88,6 +88,8 @@ mod nav_opacity_tests;
 #[cfg(test)]
 mod stacked_page_tests;
 #[cfg(test)]
+mod offline_line_tests;
+#[cfg(test)]
 mod menu_place_tests;
 mod reactions;
 mod rows;
@@ -4099,7 +4101,11 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
     let title = room.map(|(_, r)| r.name.clone());
     let badge = room.map(|(_, r)| (r.initials.clone(), r.color));
     let pic = room.map(|(s, r)| avatar::lookup(&s.avatars, r.info.avatar.as_deref()));
-    let (status, status_short) = room.zip(scope).map_or((None, None), |((s, _), sc)| (s.header_status(sc), s.header_status_short(sc)));
+    // Offline replaces typing and presence: both are stale then.
+    let (status, status_short) = room.zip(scope).map_or((None, None), |((s, _), sc)| match s.offline_line() {
+        Some(line) => (Some(line.to_owned()), None),
+        None => (s.header_status(sc), s.header_status_short(sc)),
+    });
     let heading = Heading { badge: badge.as_ref().map(|(i, c)| (i.as_str(), *c)), pic: pic.as_ref(), title: title.as_deref().unwrap_or(fallback), status: status.as_deref(), status_short: status_short.as_deref() };
     head(ui, &heading, t, |ui| {
         ui.add_space(if single { 4. } else { 12. });

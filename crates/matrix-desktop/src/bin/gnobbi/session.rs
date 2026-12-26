@@ -2495,6 +2495,11 @@ impl Session {
         changed
     }
 
+    /// «Waiting for network…» while the SyncService is offline (`SyncFailed`, gated by the engine against blips); gone with `Ready`.
+    pub fn offline_line(&self) -> Option<&'static str> {
+        (self.sync == Some(RoomSyncStatus::SyncFailed)).then(|| matrix_desktop::i18n::t("Waiting for network…"))
+    }
+
     /// Second line of the header of room `scope` (the main one's or a window's): who is typing, else a DM peer's «online» / «last seen»; None = nothing.
     pub fn header_status(&self, scope: &matrix_domain::RoomScope) -> Option<String> {
         let room = self.sidebar.rooms().iter().find(|r| r.scope == *scope)?;

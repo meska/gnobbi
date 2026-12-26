@@ -454,6 +454,13 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         }
     });
     ui.add_space(8.);
+    if let Some(line) = session.offline_line() {
+        ui.horizontal(|ui| {
+            ui.add_space(16.);
+            ui.add(egui::Label::new(egui::RichText::new(line).size(12.).color(rgb(t.secondary))).truncate());
+        });
+        ui.add_space(4.);
+    }
     let sidebar = &mut session.sidebar;
     let selected = sidebar.selected().map(|r| r.scope.clone());
     let visible: Vec<usize> = sidebar.visible_indices().to_vec();
