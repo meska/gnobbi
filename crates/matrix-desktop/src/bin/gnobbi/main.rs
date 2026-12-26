@@ -3631,6 +3631,9 @@ fn room_open_log(dir: &std::path::Path) {
 }
 
 fn main() -> eframe::Result {
+    // Desktop draws a received SVG in a child process of this executable: in that mode this call serves the parent and never returns.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    matrix_engine::svg_sandbox::run_if_requested();
     // Windows decodes video in a child process of this executable: in that mode this call serves the parent and never returns.
     matrix_engine::video_child::run_if_requested();
     // Linux: the optional helper decodes the first picture of a video; nothing starts until a clip needs it.

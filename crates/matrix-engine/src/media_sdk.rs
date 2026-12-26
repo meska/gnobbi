@@ -531,14 +531,18 @@ pub(crate) fn mime_or_svg(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
-/// One SVG raster at a time in the process: resvg cannot be interrupted, so a slow one must not pile up threads.
+/// One SVG raster at a time: resvg cannot be interrupted, only its process can be killed (`svg_sandbox`).
 static SVG_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 const SVG_DEADLINE: Duration = Duration::from_secs(8);
 
-/// Rasterises an SVG on a blocking thread: bubble-sized unless the large view asked for more than the bubble limit.
+/// Rasterises an SVG in a child process (desktop; no preview on iOS and Android): bubble-sized unless the large view asked for more than the bubble limit.
 /// Waiting for the slot too long is `Failed` (worth a retry); a raster over the deadline is `InvalidImage` (never retried).
 async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32), started: Option<&std::sync::atomic::AtomicBool>) -> Result<Preview, MediaError> {
-    use crate::svg_raster::{BUBBLE_SIDE, VIEWER_SIDE, render_svg};
+    use crate::svg_raster::{BUBBLE_SIDE, VIEWER_SIDE};
+    // No separate process there, so no preview: a received SVG is never drawn inside the app.
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return Err(MediaError::InvalidImage);
+    }
     let tag = tag.clone();
     let side = if limit.0.max(limit.1) > BUBBLE_SIDE { VIEWER_SIDE } else { BUBBLE_SIDE };
     let permit = tokio::time::timeout(SVG_DEADLINE, SVG_SLOT.acquire())
@@ -553,7 +557,7 @@ async fn decode_svg(data: Vec<u8>, tag: &RequestTag, limit: (u32, u32), started:
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
-        let image = render_svg(&data, side).map_err(|e| if e == crate::svg_raster::SvgError::InputTooLarge { MediaError::TooLarge } else { MediaError::InvalidImage })?;
+        let image = crate::svg_sandbox::render(data, side)?;
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
