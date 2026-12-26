@@ -32,7 +32,7 @@ pub fn show(ctx: &egui::Context, id: &'static str, t: &DesignTokens, body: impl 
     let margin = crate::metrics::PAGE_MARGIN;
     if crate::layout::compact(ctx) {
         let (all, safe) = (ctx.viewport_rect(), ctx.content_rect());
-        egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(all.min).show(ctx, |ui| {
+        let page = egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(all.min).show(ctx, |ui| {
             // The bands outside the safe area too: the area's own painter is clipped to it.
             egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::list_fill(t));
             ui.allocate_rect(all, egui::Sense::click()); // nothing under the page gets the taps
@@ -41,6 +41,10 @@ pub fn show(ctx: &egui::Context, id: &'static str, t: &DesignTokens, body: impl 
             ui.set_clip_rect(safe);
             crate::dir::scope(&mut ui, body);
         });
+        // The phone's composer is an overlay of the same order: the page stays over it. A menu of the page's own stays over the page.
+        if !egui::Popup::is_any_open(ctx) {
+            ctx.move_to_top(page.response.layer_id);
+        }
     } else {
         let frame = egui::Frame::popup(&ctx.style_of(ctx.theme())).fill(rgb(t.surface)).stroke(egui::Stroke::NONE).corner_radius(12).inner_margin(egui::Margin::same(margin));
         closed |= egui::Modal::new(egui::Id::unique(id)).frame(frame).show(ctx, |ui| crate::dir::scope(ui, body)).should_close();
