@@ -611,6 +611,8 @@ pub struct Session {
     /// Short result line for the last save or refused attachment.
     pub notice: Option<String>,
     pub notice_shown: Option<(String, std::time::Instant)>,
+    /// The failed tap's line and its room: it does not expire until touched or the room changes (it comes 45 s after the tap).
+    notice_held: Option<(Option<matrix_domain::RoomScope>, String)>,
     pub confirm_delete: bool,
     /// The «Report» dialog.
     pub report: Option<crate::report::Dialog>,
@@ -923,6 +925,7 @@ impl Session {
             attachment: None,
             notice: None,
             notice_shown: None,
+            notice_held: None,
             confirm_delete: false,
             report: None,
             upgrade: None,
@@ -1923,6 +1926,7 @@ impl Session {
                 self.jump_term = None;
                 self.notice = Some(i18n::t(match (link, link_waited.is_some_and(link_expired)) { (true, true) => "Link timed out", (true, false) => "Message not found or inaccessible", _ => "Message not available" }).to_owned());
                 if link { (self.link_jump, self.link_started) = (None, None); }
+                if self.tap_jump.is_some() { self.tap_failed(true, "Message not available"); }
             }
         }
         if self.link_check.is_some() && link_waited.is_some_and(link_expired) {
@@ -2031,8 +2035,20 @@ impl Session {
 
     /// One line, never silence: in the list while the room is not there, over the chat once it is.
     pub fn tap_failed(&mut self, in_room: bool, line: &str) {
-        let line = Some(i18n::t(line).to_owned());
-        if in_room { self.notice = line; } else { self.room_error = line; }
+        let line = i18n::t(line).to_owned();
+        if in_room {
+            self.notice_held = Some((self.draft_scope.clone(), line.clone()));
+            self.notice = Some(line);
+        } else {
+            self.room_error = Some(line);
+        }
+    }
+
+    /// Ages the toast over the chat; the time left until it goes, None with nothing to show.
+    pub fn expire_notice(&mut self, brief: &str, now: std::time::Instant, pressed: bool) -> Option<std::time::Duration> {
+        let held = self.notice_held.as_ref().is_some_and(|(room, line)| *room == self.draft_scope && Some(line) == self.notice.as_ref());
+        if held && !pressed { self.notice_shown = None; } else { self.notice_held = None; }
+        crate::status_pill::expire_line(&mut self.notice, &mut self.notice_shown, brief, now)
     }
 
     fn follow_tap(&mut self) -> bool {
@@ -5830,6 +5846,30 @@ mod leave_tests {
         s.pending_open.as_mut().unwrap().since -= LINK_LIMIT;
         frames(&mut s);
         assert_eq!(s.notice.as_deref(), Some(i18n::t("Message not available")));
+    }
+
+    #[test]
+    fn the_line_of_a_failed_tap_waits_for_the_user() {
+        let mut s = session();
+        frames(&mut s);
+        tap(&mut s, OTHER, "$gone", None);
+        frames(&mut s);
+        s.pending_open.as_mut().unwrap().since -= LINK_LIMIT;
+        frames(&mut s);
+        let line = Some(i18n::t("Message not available").to_owned());
+        let (now, later) = (std::time::Instant::now(), std::time::Duration::from_secs(120));
+        s.expire_notice("Saved", now, false);
+        s.expire_notice("Saved", now + later, false);
+        assert_eq!(s.notice, line, "nobody touched the screen: still there");
+        s.expire_notice("Saved", now + later, true);
+        s.expire_notice("Saved", now + later * 2, false);
+        assert!(s.notice.is_none(), "after a touch it goes like any notice");
+        // Another room on screen (system back, no press): not held over there.
+        s.tap_failed(true, "Message not available");
+        s.draft_scope = Some(bots());
+        s.expire_notice("Saved", now, false);
+        s.expire_notice("Saved", now + later, false);
+        assert!(s.notice.is_none());
     }
 
     #[test]

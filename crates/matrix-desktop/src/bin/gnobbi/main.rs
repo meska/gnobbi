@@ -2462,7 +2462,7 @@ impl App {
                 // Notices and a full recording are handled in every room, the replaced one included.
                 let copied = i18n::t("Image copied");
                 let brief = if s.notice.as_deref() == Some(copied) { copied } else { i18n::t("Saved") };
-                if let Some(remaining) = status_pill::expire_line(&mut s.notice, &mut s.notice_shown, brief, std::time::Instant::now()) {
+                if let Some(remaining) = s.expire_notice(brief, std::time::Instant::now(), ui.input(|i| i.pointer.any_pressed())) {
                     if let Some(notice) = &s.notice { notice_toast(ui.ctx(), notice); }
                     ui.ctx().request_repaint_after(remaining);
                 }
