@@ -169,6 +169,6 @@ mod tests {
     fn licenses_and_notices_are_bundled() {
         assert!(LICENSE_MIT.contains("MIT License"));
         assert!(LICENSE_APACHE.contains("Apache License"));
-        assert!(THIRD_PARTY_NOTICES.contains("matrix-sdk 0.20.0"));
+        assert!(THIRD_PARTY_NOTICES.contains("matrix-sdk 0.20.1"));
     }
 }

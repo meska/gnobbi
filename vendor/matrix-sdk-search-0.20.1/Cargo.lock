@@ -1363,9 +1363,9 @@ dependencies = [
 
 [[package]]
 name = "matrix-sdk-common"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e63a6bd9d8e582bd0e7e4805de56293e095bde4de832b1252eb93e05ee93eb52"
+checksum = "d9cd76b65f3ae88de30008fd543a9666624fa360959fba3459539cac8ca140c3"
 dependencies = [
  "eyeball-im",
  "futures-core",
@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "matrix-sdk-search"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "aes",
  "ctr",
@@ -1406,9 +1406,9 @@ dependencies = [
 
 [[package]]
 name = "matrix-sdk-test"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95e3537ee4e2430d176dc455255c7fa64966a8d5719e0644fc898978b5643293"
+checksum = "30fddc78fc3f23872193767108685d655d6ed5e34fac22285457639e5b6001be"
 dependencies = [
  "as_variant",
  "ctor",
@@ -1430,9 +1430,9 @@ dependencies = [
 
 [[package]]
 name = "matrix-sdk-test-macros"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9140727af1506d1143725707b2838bd51843b0a9df9e7f74293e1797ca110220"
+checksum = "80f935a03208d6f2967c45c3b2b6eb280fae8dc584ceae423807d08a70be832a"
 dependencies = [
  "quote",
  "syn 3.0.10",

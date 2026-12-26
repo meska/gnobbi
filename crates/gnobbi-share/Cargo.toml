@@ -22,7 +22,7 @@ matrix-engine = { path = "../matrix-engine", features = ["ios-vault"] }
 
 # Only for examples/share_qa.rs (fixture on a TEST homeserver, host only).
 [dev-dependencies]
-matrix-sdk = { version = "=0.20.0", default-features = false, features = ["e2e-encryption", "bundled-sqlite", "rustls-aws-lc-rs"] }
-matrix-sdk-store-encryption = "=0.20.0"
+matrix-sdk = { version = "=0.20.1", default-features = false, features = ["e2e-encryption", "bundled-sqlite", "rustls-aws-lc-rs"] }
+matrix-sdk-store-encryption = "=0.20.1"
 sha2 = "=0.10.9"
 tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time", "macros"] }

@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Sicurezza: corrette le falle nella verifica dell'identità e nel cross-signing che un server malevolo poteva sfruttare (aggiornamento di matrix-rust-sdk a 0.20.1).
 - Chat su desktop: una foto con didascalia lunga non allarga più la conversazione, e i messaggi non finiscono più tagliati a destra.
 - Con la conversazione molto stretta (zoom alto e pannello info aperto) le posizioni e le bolle in entrata nei gruppi restano dentro la conversazione.
 - Telefono: con il pannello di emoji, sticker e GIF aperto i messaggi non si leggono più sotto il pannello quando si scorre la chat.
