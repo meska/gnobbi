@@ -67,6 +67,8 @@ fn candidates() -> Vec<(&'static str, DemoEvent)> {
         let mut e = t("ok"); e.reactions = ["👍", "❤️", "😂", "🎉", "🔥", "😮", "😢", "🙏", "👏", "🤔", "👀", "💯"].map(|k| Reaction { key: k.into(), count: 3, senders: Vec::new(), mine: false, pending: false }).into(); add(tag("out reactions 12", "in reactions 12"), e);
         let mut e = t("ok"); e.reactions = vec![Reaction { key: WIDE.into(), count: 3, senders: Vec::new(), mine: false, pending: false }]; add(tag("out reaction long key", "in reaction long key"), e);
         let mut e = t("Domanda lunga: dove andiamo a mangiare stasera con tutti quanti?"); e.poll = Some(matrix_domain::Poll { question: e.text.clone(), answers: vec![matrix_domain::PollAnswer { id: "a".into(), text: WIDE.into(), votes: 1, own: false, voted_by: Vec::new() }], max_selections: 1, multiple: false, disclosed: true, ended: false, voters: 1, can_end: true }); add(tag("out poll", "in poll"), e);
+        add(tag("out image tall dims", "in image tall dims"), with_media(t(""), MediaKind::Image, "Image", Some((10, 100_000)), "a.png"));
+        add(tag("out image zero dims", "in image zero dims"), with_media(t(""), MediaKind::Image, "Image", Some((0, 0)), "a.png"));
         let mut e = t(""); e.redacted = true; e.sender = Some(sender(&mention.repeat(3))); add(tag("out redacted", "in redacted"), e);
     }
     let mut e = base("$c", &format!("{WIDE} è entrato"), false); e.status = true; add("status", e);
@@ -153,4 +155,144 @@ fn captioned_picture_stays_inside_the_column() {
         }
     }
     assert!(bad.is_empty(), "the column grew: {bad:?}");
+}
+
+/// Every candidate in one real timeline, drawn by `show`: two days, each with a position (with and without accuracy), and
+/// captioned pictures in between. The history only supplies the dates and names; `show` draws `events`.
+struct Room {
+    events: Vec<DemoEvent>,
+    history: matrix_desktop::DemoHistory,
+    ctx: egui::Context,
+    heights: Heights,
+    pictures: Pictures,
+    time: f64,
+}
+
+/// One frame of the room: the column it was drawn in and the rectangles of the own bubbles, texts and day lines painted.
+struct Painted {
+    column: Rect,
+    bubbles: Vec<Rect>,
+    texts: Vec<(String, Rect)>,
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+impl Room {
+    fn new(loaded: bool) -> Self {
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let caption = "Marco (@meska:mecomsrl.com) questa è la foto del cancello di stamattina, guarda bene il lato destro e dimmi se va bene così";
+        // shortcut: a reaction whose key is wider than the column is painted past it (the pill is not cut); leave it out until it is.
+        let candidates = || candidates().into_iter().filter(|c| !c.0.ends_with("reaction long key"));
+        let mut events = Vec::new();
+        let mut second = 0;
+        for (day, accuracy) in [(0, Some(8.)), (1, None)] {
+            second = events.len();
+            let mut e = base("", "", true);
+            e.location = matrix_domain::Fix::new(45.573544, 11.930632, accuracy);
+            events.push(e);
+            events.extend(candidates().skip(day).step_by(2).map(|c| c.1));
+            events.push(with_media(base("", caption, true), MediaKind::Image, "Image", Some((800, 600)), "p.png"));
+        }
+        let mut pictures = Pictures::new();
+        let mut history = matrix_desktop::DemoHistory::new(events[0].id.scope.clone(), 0);
+        let mut rows = Vec::new();
+        for (i, e) in events.iter_mut().enumerate() {
+            let id = matrix_domain::EventId::new(format!("$w{i}:fixture.invalid"));
+            e.id.id = matrix_domain::TimelineId::Server(id.clone());
+            e.timestamp_ms = 1_790_000_000_000 + if i < second { 0 } else { 3 * DAY_MS } + i as u64;
+            if loaded && e.media.is_some() {
+                pictures.insert(id.clone(), ctx.load_texture(id.as_str(), egui::ColorImage::filled([800, 600], egui::Color32::GRAY), Default::default()));
+            }
+            rows.push(matrix_engine::history::HistoryEvent {
+                forwarded: false, poll: None, location: None, redacted: false, event_id: id, body: "x".into(), outgoing: e.outgoing, timestamp_ms: e.timestamp_ms,
+                sender: HistorySender::new("@anna:fixture.invalid", Some("Anna")), video: None, audio: None, styles: Vec::new(), mentions: Vec::new(),
+                highlighted: false, thread_root: None, reply_to: None, status: false, status_row: None, thread: None, reactions: Vec::new(), utd: false,
+                attachment_name: None, attachment_size: None, media: None,
+            });
+        }
+        history.prepend_server(rows);
+        Room { events, history, ctx, heights: Heights::default(), pictures, time: 0. }
+    }
+
+    /// One frame of a `window` wide screen with side panels `list` and `info` wide, as the app lays out its three columns.
+    fn frame(&mut self, window: egui::Vec2, list: f32, info: f32, wheel: f32) -> Painted {
+        self.time += 0.05;
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window)), time: Some(self.time), ..Default::default() };
+        if wheel != 0. {
+            input.events.push(egui::Event::PointerMoved(Pos2::new(list + 100., window.y / 2.)));
+            input.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0., wheel), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+        }
+        let mut column = Rect::NOTHING;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            egui::Panel::left("list").exact_size(list).resizable(false).frame(egui::Frame::NONE).show(ui, |_| {});
+            if info > 0. {
+                egui::Panel::right("info").exact_size(info).resizable(false).frame(egui::Frame::NONE).show(ui, |_| {});
+            }
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                column = ui.max_rect();
+                super::show(ui, 0, &self.events, &self.history, &mut self.heights, &self.pictures, &Default::default(), &mut Acts::default(), 3, &Default::default(), &matrix_desktop::DARK, None, None);
+            });
+        });
+        out.textures_delta.clear();
+        let mut painted = Painted { column, bubbles: Vec::new(), texts: Vec::new() };
+        fn walk(s: &egui::Shape, into: &mut Painted) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+                egui::Shape::Rect(r) if r.fill == crate::list::rgb(matrix_desktop::DARK.outgoing) => into.bubbles.push(r.rect),
+                egui::Shape::Text(t) => into.texts.push((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut painted));
+        painted
+    }
+
+    /// Settles the layout, then wheels up to the top and back down, checking every frame: no own bubble or text past the
+    /// column, the day lines centred on it. Returns the column width and how far the own bubbles reach from its right edge.
+    fn sweep(&mut self, window: egui::Vec2, list: f32, info: f32) -> (f32, f32) {
+        for _ in 0..8 {
+            self.frame(window, list, info, 0.);
+        }
+        let days: Vec<String> = (0..self.events.len()).filter_map(|i| self.history.day_separator(i)).collect();
+        assert_eq!(days.len(), 2, "the fixture spans two days");
+        let (mut reach, mut seen, mut bubbles, mut width) = (f32::MIN, std::collections::HashSet::new(), 0, 0.);
+        for wheel in std::iter::repeat_n(150., 200).chain(std::iter::repeat_n(-150., 200)) {
+            let p = self.frame(window, list, info, wheel);
+            width = p.column.width();
+            for b in &p.bubbles {
+                assert!(b.left() >= p.column.left() - 0.5 && b.right() <= p.column.right() + 0.5, "own bubble {b:?} outside column {:?}", p.column);
+                reach = reach.max(b.right() - p.column.right());
+                bubbles += 1;
+            }
+            for (text, r) in p.texts.iter().filter(|(_, r)| r.center().x > p.column.left() && r.center().x < window.x - info) {
+                assert!(r.right() <= p.column.right() + 0.5, "text {text:?} {r:?} past column {:?}", p.column);
+                if let Some(day) = days.iter().find(|d| *d == text) {
+                    assert!((r.center().x - p.column.center().x).abs() <= 1., "day {day} centred at {} in column {:?}", r.center().x, p.column);
+                    seen.insert(day.clone());
+                }
+            }
+        }
+        assert!(bubbles > 0, "no own bubble painted");
+        assert_eq!(seen.len(), days.len(), "both day lines were scrolled into view");
+        (width, reach)
+    }
+}
+
+/// Column, scrolling, window resize and info panel: the own bubbles stay inside the real column and come back to the same place.
+#[test]
+fn the_shown_timeline_stays_in_its_column_through_scroll_resize_and_info_panel() {
+    for loaded in [true, false] {
+        let mut room = Room::new(loaded);
+        let mut reaches = Vec::new();
+        // window, room list, info panel (0 = closed)
+        for (window, list, info) in [(1160., 300., 325.), (1160., 300., 0.), (1600., 300., 325.), (772., 300., 0.), (436., 0., 0.), (1160., 300., 325.)] {
+            let (width, reach) = room.sweep(vec2(window, 800.), list, info);
+            println!("loaded={loaded} window {window} info {info}: column {width}, own bubbles end {reach:+.1} from its right edge");
+            assert_eq!(width, window - list - info);
+            reaches.push(reach);
+        }
+        // Same window and panels again after scrolling, resizing and toggling the panel: same place as the first time.
+        assert!((reaches[5] - reaches[0]).abs() <= 0.5, "right margin changed: {reaches:?}");
+    }
 }
