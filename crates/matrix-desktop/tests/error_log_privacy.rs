@@ -37,6 +37,13 @@ fn with_layer(f: impl FnOnce()) {
     tracing::subscriber::with_default(tracing_subscriber::registry().with(error_log::layer()), f);
 }
 
+/// Sixty copies of a line: more than one event keeps, so the block around them is cut open.
+macro_rules! sixty {
+    ($l:literal) => {
+        concat!($l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l, $l)
+    };
+}
+
 /// (label, text that must never reach the disk, the surrounding message)
 const SECRETS: &[(&str, &str, &str)] = &[
     ("message body", "Tartufo77nelforno", "send failed body=\"ciao, la password del wifi è Tartufo77nelforno\""),
@@ -83,6 +90,9 @@ const SECRETS: &[(&str, &str, &str)] = &[
     ("serde string escaped", "serde annidato segreto", r#"failed error=Error("invalid type: string \"serde annidato segreto\", expected u64", line: 1)"#),
     ("serde variant", "variante segreta", "failed unknown variant `variante segreta`, expected `a`"),
     ("windows home escaped", "Rossi", r"failed open C:\\Users\\Marco Rossi\\AppData"),
+    ("list cut by the line limit", "nome in lista", concat!("sync failed names=[\n", sixty!("    \"nome in lista\",\n"), "]")),
+    ("pretty Debug cut by the line limit", "corpo in blocco", concat!("decode failed event: Raw {\n    content: [\n", sixty!("        \"corpo in blocco\",\n"), "    ],\n}")),
+    ("unclosed quote in a block", "riga SEGRETA", "failed names=[\"uno\n\"riga SEGRETA\", \"tre\"]"),
 ];
 
 #[test]

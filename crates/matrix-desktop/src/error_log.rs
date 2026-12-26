@@ -37,8 +37,8 @@ fn quoted_end(s: &str, at: usize, esc: usize) -> usize {
     s.len()
 }
 
-/// End of the bracketed value opening at `at`, brackets inside strings ignored; the end of the line when it does not
-/// close within `MAX_LINES` lines (reading to the end of the text for every field would be quadratic).
+/// End of the bracketed value opening at `at`, brackets inside strings ignored. A block that does not close within
+/// `MAX_LINES` lines (cut by the limit, or a stray quote) takes all of them: its inner lines are its content.
 fn balanced_end(s: &str, at: usize) -> usize {
     let head = &s[..s[at..].match_indices('\n').nth(MAX_LINES - 1).map_or(s.len(), |(n, _)| at + n)];
     let (mut depth, mut i) = (0usize, at);
@@ -59,7 +59,7 @@ fn balanced_end(s: &str, at: usize) -> usize {
         }
         i += 1;
     }
-    at + s[at..].find('\n').unwrap_or(s.len() - at)
+    head.len()
 }
 
 /// End of a bare value: the next ` ident=` field or the end of the line (names and messages have spaces and commas).
@@ -502,8 +502,9 @@ mod tests {
     }
 
     #[test]
-    fn a_block_that_does_not_close_within_the_line_budget_ends_with_its_line() {
-        assert_eq!(balanced_end(&format!("[\n{}]", "x\n".repeat(MAX_LINES * 2)), 0), 1);
+    fn a_block_that_does_not_close_within_the_line_budget_takes_all_of_it() {
+        // Up to, not including, the newline that ends line `MAX_LINES`.
+        assert_eq!(balanced_end(&format!("[\n{}]", "x\n".repeat(MAX_LINES * 2)), 0), MAX_LINES * 2 - 1);
         assert_eq!(balanced_end("[\nx\n] y", 0), 5);
     }
 
