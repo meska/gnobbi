@@ -966,3 +966,5 @@ room_access	Public	Publicum
 	Copy image	Imaginem exscribe
 	Image copied	Imago exscripta
 	Copy failed	Exscriptio defecit
+	Zoom in	Admove
+	Zoom out	Amove
