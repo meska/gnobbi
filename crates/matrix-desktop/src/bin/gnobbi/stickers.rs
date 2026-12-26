@@ -682,17 +682,23 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     take_paste(ui, panel);
     ui.set_width(w);
     let slot = crate::metrics::button();
-    ui.horizontal(|ui| {
-        let end = head.end + 2. * (slot + ui.spacing().item_spacing.x);
-        crate::emoji_picker::head(ui, w, slot, &mut panel.query, crate::emoji_picker::Head { end, ..head });
+    use crate::emoji_picker::{Head, Search, head as search_row};
+    let spare = 2. * (slot + ui.spacing().item_spacing.x);
+    let top_actions = |ui: &mut egui::Ui, manage: &mut Option<Manage>| {
         if crate::icons::button(ui, Icon::Plus, false, i18n::t("Add sticker")).clicked() {
             crate::pick::start(ui.ctx(), i18n::t("Add sticker"), true);
         }
         if crate::icons::button(ui, Icon::GearSix, false, i18n::t("Manage stickers")).clicked() {
-            panel.manage = Some(Manage::default());
+            *manage = Some(Manage::default());
             ui.close();
         }
-    });
+    };
+    // Crowded (a phone at zoom 150): the row keeps tabs and lens, the two actions move to the end of the pack bar.
+    let crowded = ui.horizontal(|ui| {
+        let crowded = matches!(search_row(ui, w, slot, &mut panel.query, Head { actions: spare, ..head }), Search::Crowded);
+        if !crowded { top_actions(ui, &mut panel.manage); }
+        crowded
+    }).inner;
     error_line(ui, panel);
     if panel.scope.as_ref().is_some_and(|scope| panel.room_failed(scope)) {
         ui.label(RichText::new(i18n::t("Packs not loaded")).color(ui.visuals().error_fg_color));
@@ -775,7 +781,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     // The picked sticker's actions take the place of the pack bar, same height.
     actions(ui, &mut panel.picked, None, pack, &own, favourite, true, textures, &mut act);
     if panel.picked.is_none() && act.is_none() {
-    egui::ScrollArea::horizontal().id_salt("sticker-packs").show(ui, |ui| {
+    let mut bar = |ui: &mut egui::Ui| egui::ScrollArea::horizontal().id_salt("sticker-packs").max_width(w - if crowded { spare } else { 0. }).auto_shrink([!crowded, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let lit = |s: &Section| query.is_empty() && section == *s;
@@ -793,6 +799,11 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
             }
         });
     });
+    if crowded {
+        ui.horizontal(|ui| { bar(ui); top_actions(ui, &mut panel.manage); });
+    } else {
+        bar(ui);
+    }
     }
     if picked.is_some() {
         panel.section = picked;
@@ -1574,6 +1585,35 @@ mod tests {
         out.textures_delta.clear();
         let (cells, slots) = RECTS.take();
         (area, cells, slots)
+    }
+
+    /// A 436 pt phone at zoom 150 leaves 291 pt: tabs, search and the two actions stay inside the tab, in a box as tall as without the tabs.
+    #[test]
+    fn sticker_and_gif_heads_fit_a_phone_at_zoom_150() {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let t = matrix_desktop::Theme::Classic.tokens();
+        let w = 291. - 2. * crate::emoji_picker::SIDE_PAD;
+        let mut area = |gif: bool, tabs: bool| {
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new(TAB_ID), true); d.insert_temp(egui::Id::new(GIF_ID), gif); });
+            let mut panel = Panel { packs: Some(Ok(vec![pack("a")])), ..Default::default() };
+            let mut area = egui::Rect::NOTHING;
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(291., 700.))), ..Default::default() }, |ui| {
+                    area = ui.scope(|ui| show(ui, &mut panel, &Avatars::new(), &t, w, ROWS, crate::emoji_picker::Head { tabs, ..Default::default() })).response.rect;
+                });
+                out.textures_delta.clear();
+            }
+            area
+        };
+        for gif in [false, true] {
+            let (plain, tabbed) = (area(gif, false), area(gif, true));
+            assert!(tabbed.width() <= w + 0.5, "gif {gif}: {tabbed:?} is wider than {w}");
+            assert!((tabbed.height() - plain.height()).abs() < 0.5, "gif {gif}: {tabbed:?} {plain:?}");
+        }
+        ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new(TAB_ID)); d.remove_temp::<bool>(egui::Id::new(GIF_ID)); });
+        crate::mobile::FORCE_TOUCH.set(false);
     }
 
     fn layout(window: f32, panel: &mut Panel) -> (egui::Rect, Vec<egui::Rect>, Vec<egui::Rect>) {

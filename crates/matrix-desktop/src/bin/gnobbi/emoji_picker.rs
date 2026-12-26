@@ -59,23 +59,28 @@ impl Grid {
     }
 }
 
-/// What shares the search row: the Emoji | Sticker tabs before the field, `end` pt kept free after it for the caller's buttons.
+/// What shares the search row: the Emoji | Sticker tabs before the field, `end` pt kept free after it for the caller's buttons,
+/// `actions` pt more for buttons the caller can show elsewhere when the row is crowded.
 #[derive(Clone, Copy, Default)]
 pub struct Head {
     pub tabs: bool,
     pub end: f32,
+    pub actions: f32,
 }
 
+/// What `head` put after the tabs. `Crowded` is a lens in the place of the caller's `actions`, which had no room.
+pub enum Search { Field(egui::Response), Lens, Crowded }
+
 /// The top row of a tab, `w` x `h`: the tabs, then the search field in what is left. With less than `MIN_FIELD` left the field
-/// is a lens: it opens over the tabs (Back gives them back). Returns the field, `None` while it is a lens.
-pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -> Option<egui::Response> {
+/// is a lens: it opens over the tabs (Back gives them back).
+pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -> Search {
     use crate::icons::{self, Icon};
     let (tab, lens) = (egui::Id::new(crate::stickers::TAB_ID), egui::Id::new("picker-search-lens"));
     let was = if head.tabs { ui.data(|d| d.get_temp::<u8>(lens)).unwrap_or(0) } else { 0 };
     let mut open = was; // 1 = opened by this click (takes the focus), 2 = open
     let field = ui.horizontal(|ui| {
         let gap = ui.spacing().item_spacing.x;
-        let mut field = w - head.end;
+        let mut field = w - head.end - head.actions;
         if open > 0 {
             if icons::button(ui, Icon::CaretLeft, false, i18n::t("Back")).clicked() { query.clear(); open = 0; }
             field -= metrics::button() + gap;
@@ -92,16 +97,19 @@ pub fn head(ui: &mut egui::Ui, w: f32, h: f32, query: &mut String, head: Head) -
             field -= first.rect.union(last.rect).width() + gap;
             if field < MIN_FIELD {
                 if !query.is_empty() { open = 2; } // a query must stay in sight
+                // A phone at zoom 150: tabs, lens and the actions do not share 275 pt.
+                let crowded = field < h && head.actions > 0.;
+                if crowded { field += head.actions; }
                 ui.allocate_ui_with_layout(egui::vec2(field, h), dir::row_rev(egui::Align::Center), |ui| {
                     if icons::button(ui, Icon::MagnifyingGlass, false, i18n::t("Search")).clicked() { open = 1; }
                 });
-                return None;
+                return if crowded { Search::Crowded } else { Search::Lens };
             }
         }
         let r = metrics::search(ui, [field, h], query, i18n::t("Search"));
         crate::composer::note_search_focus(ui, &r);
         if open == 1 { r.request_focus(); open = 2; } else if open == 2 && query.is_empty() && !r.has_focus() { open = 0; }
-        Some(r)
+        Search::Field(r)
     }).inner;
     if open != was {
         ui.data_mut(|d| d.insert_temp(lens, open));
@@ -321,7 +329,7 @@ mod tests {
     fn head_frame(ctx: &egui::Context, w: f32, end: f32, query: &mut String) -> Option<egui::Rect> {
         let mut field = None;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.))), ..Default::default() }, |ui| {
-            field = head(ui, w - 2. * SIDE_PAD, metrics::button(), query, Head { tabs: true, end }).map(|r| r.rect);
+            if let Search::Field(r) = head(ui, w - 2. * SIDE_PAD, metrics::button(), query, Head { tabs: true, end, actions: 0. }) { field = Some(r.rect); }
         });
         out.textures_delta.clear();
         field
@@ -352,6 +360,13 @@ mod tests {
         ctx.memory_mut(|m| if let Some(id) = m.focused() { m.surrender_focus(id) });
         let _ = head_frame(&ctx, 360., end, &mut query);
         assert!(head_frame(&ctx, 360., end, &mut query).is_none());
+        // 291 pt (a 436 pt phone at zoom 150): no room for the lens before the two buttons, it takes their place inside the row.
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(291., 300.))), ..Default::default() }, |ui| {
+            let w = 291. - 2. * SIDE_PAD;
+            let row = ui.scope(|ui| assert!(matches!(head(ui, w, metrics::button(), &mut query, Head { tabs: true, end: 0., actions: end }), Search::Crowded))).response.rect;
+            assert!(row.width() <= w + 0.5, "{row:?}");
+        });
+        out.textures_delta.clear();
         mobile::FORCE_TOUCH.set(false);
     }
 

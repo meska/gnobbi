@@ -334,7 +334,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         popup = popup.anchor(egui::Rect::from_min_max(egui::pos2(x, emoji.rect.top()), egui::pos2(x, emoji.rect.bottom())));
         popup.show(|ui| crate::dir::popup(ui, |ui| {
             let tab = egui::Id::new(crate::stickers::TAB_ID);
-            let head = Head { tabs: stickers.is_some(), end: 0. };
+            let head = Head { tabs: stickers.is_some(), ..Default::default() };
             let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
             let width = crate::stickers::width(ui.ctx().content_rect().width());
             if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
@@ -482,7 +482,7 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect);
     let ui = &mut ui;
-    let head = Head { tabs: stickers.is_some(), end: 0. };
+    let head = Head { tabs: stickers.is_some(), ..Default::default() };
     let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
     let (w, spacing, body) = (ui.available_width(), ui.spacing().item_spacing.y, ui.available_height());
     if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
@@ -503,7 +503,7 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     }
 }
 
-/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker: the composer alone over the sign-in screen
+/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker | bar-panel-gif: the composer alone over the sign-in screen
 /// (empty, one row, three rows, more rows than it shows, panel open on Emoji or on Sticker with GNOBBI_DEBUG_STICKER_FIXTURE); for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matrix_desktop::DesignTokens) {
@@ -520,7 +520,7 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
     }
     DEMO.with_borrow_mut(|d| {
         let (draft, stickers, avatars) = d.get_or_insert_with(|| {
-            ctx.data_mut(|d| { d.insert_temp(egui::Id::new(DOCK_ID), state.starts_with("-panel")); d.insert_temp(egui::Id::new(crate::stickers::TAB_ID), state.starts_with("-panel-sticker")); });
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new(DOCK_ID), state.starts_with("-panel")); d.insert_temp(egui::Id::new(crate::stickers::TAB_ID), state.starts_with("-panel-sticker") || state == "-panel-gif"); d.insert_temp(egui::Id::new(crate::stickers::GIF_ID), state == "-panel-gif"); });
             if state.starts_with("-panel") { let mut tray = Tray::default(); tray.toggle(0., 0.); ctx.data_mut(|d| d.insert_temp(egui::Id::new(TRAY_ID), tray)); } // the phone panel
             let text = match state {
                 "-text" => "Ci vediamo alle otto?".to_owned(),
@@ -600,7 +600,7 @@ fn dock(ui: &mut egui::Ui, dock_id: egui::Id, grid_id: egui::Id, id: egui::Id, d
         let w = ui.available_width();
         let slot = crate::metrics::button();
         // Close shares the row of the tabs and the search: both tabs leave it the last slot.
-        let head = Head { tabs: stickers.is_some(), end: slot + ui.spacing().item_spacing.x };
+        let head = Head { tabs: stickers.is_some(), end: slot + ui.spacing().item_spacing.x, actions: 0. };
         let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
         let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, slot)).shrink2(egui::vec2(SIDE_PAD, 0.));
         if let (true, Some((panel, textures))) = (sticker_tab, stickers.as_mut()) {
