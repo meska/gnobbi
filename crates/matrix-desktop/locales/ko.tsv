@@ -715,3 +715,5 @@ menu	Bring All to Front	모두 앞으로 가져오기
 tab	Direct	1:1
 tab	Join	참여
 	Autoplay	자동 재생
+	Transcribe	받아쓰기
+	Hide transcription	받아쓰기 숨기기

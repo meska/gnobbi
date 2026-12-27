@@ -513,6 +513,16 @@ mod tests {
     }
 
     #[test]
+    fn the_transcribe_button_labels_are_translated_in_every_catalog() {
+        for l in LANGUAGES.iter().filter(|l| l.code != "en") {
+            let (c, _) = parse(l.source, l.plural_forms);
+            for key in ["Transcribe", "Hide transcription"] {
+                assert!(c.get("").and_then(|rows| rows.get(key)).is_some_and(|v| !v.trim().is_empty() && v != key), "{}: «{key}» is missing or untranslated", l.code);
+            }
+        }
+    }
+
+    #[test]
     fn catalogs_are_well_formed() {
         for l in &LANGUAGES {
             let (_, errors) = parse(l.source, l.plural_forms);

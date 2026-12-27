@@ -136,7 +136,7 @@ pub enum Action {
 }
 
 impl Action {
-    fn icon(self) -> Icon {
+    pub(crate) fn icon(self) -> Icon {
         match self {
             Action::Reply => Icon::ArrowUUpLeft,
             Action::Thread => Icon::Chats,
@@ -467,8 +467,7 @@ pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
     match action {
         #[cfg(feature = "stt-whisper")]
         Action::Transcribe | Action::HideTranscript => {
-            use crate::transcription::Press;
-            s.speech.action = s.ops.selection().cloned().map(|id| (id, if action == Action::Transcribe { Press::Start } else { Press::Hide }));
+            s.speech.action = s.ops.selection().cloned().map(|id| (id, crate::transcription::press(action)));
             s.close_menu();
         }
         Action::Reply | Action::Edit => {

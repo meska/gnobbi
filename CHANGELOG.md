@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 - Chat aperta da una notifica (o mentre arrivano messaggi nuovi): il messaggio resta in fondo al suo posto, non più sopra messaggi più vecchi.
 
+- Messaggi vocali: un solo pulsante di download per messaggio, con «Trascrivi» (poi «Nascondi trascrizione») accanto, dove la trascrizione è disponibile.
 - Impostazioni su telefono (Android e iPhone): non compaiono più le voci che valgono solo su computer («Chiudi nella tray», la scelta «Icona» e la sezione «Sistema» vuota).
 - Desktop: PagSu e PagGiù scorrono di una schermata, Inizio e Fine vanno in cima e in fondo (chat, thread, lista stanze, galleria, pannelli, impostazioni). La lista scelta è quella sotto il puntatore, altrimenti la chat; mentre si scrive un messaggio Inizio e Fine restano al testo e PagSu/PagGiù scorrono la chat.
 - Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.

@@ -800,6 +800,49 @@ mod tests {
         }
     }
 
+    /// An audio row has one download, beside the player; «Transcribe» sits next to it only where the build can transcribe.
+    #[test]
+    fn an_audio_row_has_one_download_and_transcribe_only_where_supported() {
+        use matrix_engine::history::MediaKind::{Audio, File};
+        for (touch, width) in [(false, 1280.), (true, 291.)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            for (kind, voice) in [(Audio, Some(true)), (Audio, Some(false)), (File, None)] {
+                let what = format!("{kind:?} voice={voice:?} at {width}");
+                let mut e = super::test_media("$a", kind, "Audio", Some(10));
+                e.attachment_name = Some("clip.ogg".into());
+                e.audio = voice.map(|voice| matrix_engine::history::AudioInfo { duration_ms: Some(4000), size: None, voice, waveform: vec![] });
+                let draw = |acts: &mut super::Acts, ui: &mut egui::Ui| { super::row(ui, &e, &Default::default(), &Default::default(), acts, None, (false, false), false, &[], &[], &matrix_desktop::DARK); };
+                let nodes = crate::media_cards::probe::bounds(egui::vec2(width, 600.), |ui| draw(&mut Default::default(), ui));
+                let named = |name: &str| nodes.iter().filter(|(button, n, _)| *button && n == name).count();
+                // On touch a file card has no icon of its own: the card is the control.
+                assert_eq!(named(i18n::t("Save")), usize::from(!(touch && kind == File)), "{what}: {nodes:?}");
+                #[cfg(feature = "stt-whisper")]
+                let supported = voice.is_some() && crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported;
+                #[cfg(not(feature = "stt-whisper"))]
+                let supported = false;
+                assert_eq!(named(i18n::t("Transcribe")), usize::from(supported), "{what}: {nodes:?}");
+                assert!(nodes.iter().all(|(button, _, r)| !*button || r.right() <= width), "{what}: {nodes:?}");
+                #[cfg(feature = "stt-whisper")]
+                if supported {
+                    use crate::transcription::{Press, Row};
+                    let text = Row::Result(std::sync::Arc::new(zeroize::Zeroizing::new("ciao".into())));
+                    for (state, label, want) in [(None, "Transcribe", Some(Press::Start)), (Some(text), "Hide transcription", Some(Press::Hide)), (Some(Row::Queued), "Transcribe", None)] {
+                        let mut acts = super::Acts::default();
+                        if let Some(state) = state { std::sync::Arc::make_mut(&mut acts.speech.rows).insert(e.id.clone(), state); }
+                        let mut pressed = None;
+                        let (buttons, _) = crate::media_cards::probe::press(egui::vec2(width, 600.), want.map(|_| i18n::t(label)), |ui| {
+                            draw(&mut acts, ui);
+                            if let Some((_, press)) = acts.speech.action.take() { pressed = Some(std::mem::discriminant(&press)); }
+                        });
+                        assert_eq!(pressed, want.map(|p| std::mem::discriminant(&p)), "{what}: «{label}»");
+                        if want.is_none() { assert!(!buttons.iter().any(|b| b == i18n::t("Transcribe") || b == i18n::t("Hide transcription")), "{what}: busy {buttons:?}"); }
+                    }
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
+
     #[test]
     fn a_picture_row_is_not_given_the_file_card_icons() {
         use matrix_engine::history::MediaKind::Image;
@@ -1615,8 +1658,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 let mut label = |ui: &mut egui::Ui| {
                                     if crate::metrics::clickable(ui.add(egui::Label::new(RichText::new(media.translated(|k| i18n::t(k).to_owned())).color(rgb(t.secondary))).sense(egui::Sense::click()))).clicked() && video { acts.picture = Some((id.clone(), true, e.attachment_name.clone().unwrap_or_else(|| i18n::t("video").into()))); }
                                 };
-                                // No picture to put the disc on: the plain icon beside the label.
-                                if can_save {
+                                // No picture to put the disc on: the plain icon beside the label. An audio row has it beside its player.
+                                if can_save && e.audio.is_none() {
                                     ui.horizontal(|ui| {
                                         label(ui);
                                         save |= crate::icons::button(ui, crate::icons::Icon::DownloadSimple, false, i18n::t("Save")).clicked();
@@ -1677,7 +1720,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         if crate::icons::button(ui, if playing { crate::icons::Icon::Pause } else { crate::icons::Icon::Play }, true, if playing { i18n::t("Pause") } else { i18n::t("Play") }).clicked() {
                             acts.play = Some(id.clone());
                         }
-                        let width = (inner.min(240.) - 2. * crate::metrics::button() - 2. * ui.spacing().item_spacing.x).max(60.);
+                        #[cfg(feature = "stt-whisper")]
+                        let transcribe = crate::transcription::eligible(e) && crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported;
+                        #[cfg(not(feature = "stt-whisper"))]
+                        let transcribe = false;
+                        // The third button widens the row where there is room, and takes from the bars where there is not.
+                        let extra = if transcribe { crate::metrics::button() + ui.spacing().item_spacing.x } else { 0. };
+                        let width = (inner.min(240. + extra) - 2. * crate::metrics::button() - 2. * ui.spacing().item_spacing.x - extra).max(60.);
                         // Drag sense on the bars: the gesture is theirs, the timeline's ScrollArea does not scroll.
                         let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 24.), egui::Sense::click_and_drag());
                         let phase = if resp.drag_started() { Some(Scrub::Start) } else if resp.drag_stopped() { Some(Scrub::End) } else if resp.dragged() { Some(Scrub::Move) } else if resp.clicked() { Some(Scrub::Click) } else { None };
@@ -1698,6 +1747,14 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         }
                         if e.attachment_name.is_some() && !e.redacted && crate::icons::button(ui, crate::icons::Icon::DownloadSimple, false, i18n::t("Save")).clicked() {
                             save = true;
+                        }
+                        // The menu's entry as a button: the states under the note (model, progress, cancel) are the bubble's.
+                        #[cfg(feature = "stt-whisper")]
+                        if transcribe
+                            && let Some(action) = crate::transcription::menu(crate::transcription::support(), acts.speech.rows.get(&e.id))
+                            && crate::icons::button(ui, action.icon(), false, action.label(false)).clicked()
+                        {
+                            acts.speech.action = Some((e.id.clone(), crate::transcription::press(action)));
                         }
                     }));
                     dev_tag(ui, dev, y, "voice · audio", t);

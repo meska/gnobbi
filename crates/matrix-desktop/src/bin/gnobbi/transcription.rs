@@ -62,6 +62,11 @@ pub fn menu(availability: Availability, row: Option<&Row>) -> Option<Action> {
     }
 }
 
+/// What choosing the entry `menu` offered asks for.
+pub fn press(action: Action) -> Press {
+    if action == Action::HideTranscript { Press::Hide } else { Press::Start }
+}
+
 fn button(ui: &mut Ui, label: &str) -> bool {
     let h = crate::metrics::button();
     crate::metrics::clickable(ui.add(egui::Button::new(label).min_size(egui::vec2(h, h)))).clicked()
