@@ -824,3 +824,41 @@ mod image_source_tests {
         assert!(image_source(&raw(no_mime)).is_err());
     }
 }
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    /// The 15 s deadline of a thumbnail does not run while the server makes us wait.
+    #[tokio::test]
+    async fn a_429_pause_does_not_consume_the_download_deadline() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await;
+            let _ = stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        });
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(format!("http://{address}"))
+            .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+            .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11])
+            .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0))
+            .build()
+            .await
+            .unwrap();
+        // The refusal pauses the server; the resend finds the listener gone, which does not matter here.
+        let _ = client.send(matrix_sdk::ruma::api::client::discovery::get_supported_versions::Request::new()).await;
+        assert!(client.is_throttled());
+        let mut requests = crate::ViewRequests::new();
+        let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fixture.invalid") };
+        let tag = requests.start(scope).unwrap();
+        // Longer than the deadline: only the pause and its recovery keep it alive.
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(16)).await;
+            Ok(())
+        };
+        assert!(cancellable(&client, &tag, slow).await.is_ok());
+    }
+}

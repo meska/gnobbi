@@ -224,6 +224,59 @@ async fn no_burst_when_the_pause_ends() {
 }
 
 #[tokio::test]
+async fn an_absurd_or_unreadable_wait_neither_breaks_nor_forgets_the_pause() {
+    // Huge (capped, so no overflow), then still waiting.
+    let huge = Server::start(|_, _| limited(r#","retry_after_ms":9007199254740991"#)).await;
+    let header = Server::start(|_, _| reply("429 Too Many Requests", "Retry-After: 999999999999\r\n", "")).await;
+    for server in [&huge, &header] {
+        let client = client(server).await;
+        assert!(tokio::time::timeout(Duration::from_secs(3), read(&client)).await.is_err());
+        assert!(client.is_throttled());
+        assert_eq!(server.times("versions").len(), 1, "nothing is sent during the pause");
+    }
+    // Unreadable values count as no indication: the backoff applies.
+    let text = Server::start(|n, _| if n == 0 { limited(r#","retry_after_ms":"soon""#) } else { ok() }).await;
+    let negative = Server::start(|n, _| if n == 0 { reply("429 Too Many Requests", "Retry-After: -5\r\n", "not json") } else { ok() }).await;
+    for server in [&text, &negative] {
+        assert!(read(&client(server).await).await);
+        let seen = server.times("versions");
+        assert!(seen[1] - seen[0] >= Duration::from_secs(2), "{:?}", seen[1] - seen[0]);
+    }
+    // A date already past asks for no wait.
+    let past = Server::start(|n, _| if n == 0 { reply("429 Too Many Requests", "Retry-After: Wed, 21 Oct 2015 07:28:00 GMT\r\n", "") } else { ok() }).await;
+    let began = Instant::now();
+    assert!(read(&client(&past).await).await);
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+}
+
+#[tokio::test]
+async fn cancelled_waiters_and_downloads_free_their_place() {
+    // The first six downloads never answer; a read is refused once.
+    let server = Server::start(|n, line| {
+        if line.contains("/media/") { None } else if n == 6 { limited(r#","retry_after_ms":1000"#) } else { ok() }
+    })
+    .await;
+    let client = client(&server).await;
+    client.matrix_auth().restore_session(session(), Default::default()).await.unwrap();
+    let downloads: Vec<_> = (0..12).map(|i| tokio::spawn(media(&client, i))).collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(server.times("/media/").len(), 6);
+    let first = client.clone();
+    let first = tokio::spawn(async move { read(&first).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let second = client.clone();
+    let second = tokio::spawn(async move { read(&second).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The one holding the turn goes away during the pause, and so do the running downloads.
+    first.abort();
+    downloads.iter().for_each(|task| task.abort());
+    assert!(tokio::time::timeout(Duration::from_secs(3), second).await.expect("the turn is free").unwrap());
+    tokio::spawn(media(&client, 99));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(server.times("/media/").len(), 7, "the permits are free");
+}
+
+#[tokio::test]
 async fn downloads_are_capped_and_do_not_hold_up_sync_or_send() {
     // Media never answers; everything else does.
     let server = Server::start(|_, line| if line.contains("/media/") { None } else { ok() }).await;
