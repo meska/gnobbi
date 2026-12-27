@@ -497,7 +497,13 @@ pub struct Preferences {
     pub density: Density,
     /// «Download automatico»: limits by kind and network.
     pub auto_download: crate::auto_download::AutoDownload,
+    /// «Cache dei media»: its largest size on this device, one of `MEDIA_CACHE_MB` (in MiB).
+    pub media_cache_mb: u32,
 }
+
+/// The sizes «Cache dei media» offers, in MiB: 500 MB, 1, 2, 5, 10 GB.
+pub const MEDIA_CACHE_MB: [u32; 5] = [500, 1024, 2048, 5120, 10240];
+const MEDIA_CACHE_DEFAULT_MB: u32 = 2048;
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -541,6 +547,7 @@ impl Default for Preferences {
             text_size: TextSize::System,
             density: Density::System,
             auto_download: Default::default(),
+            media_cache_mb: MEDIA_CACHE_DEFAULT_MB,
         }
     }
 }
@@ -721,6 +728,9 @@ impl Preferences {
             text_size: map.get("text_size").and_then(Value::as_str).and_then(TextSize::parse).unwrap_or_default(),
             density: map.get("density").and_then(Value::as_str).and_then(Density::parse).unwrap_or_default(),
             auto_download: crate::auto_download::AutoDownload::from_json(map.get("auto_download")),
+            media_cache_mb: map.get("media_cache_mb").and_then(Value::as_u64)
+                .and_then(|mb| MEDIA_CACHE_MB.into_iter().find(|&offered| u64::from(offered) == mb))
+                .unwrap_or(MEDIA_CACHE_DEFAULT_MB),
             no_recovery_offer_accounts: map
                 .get("no_recovery_offer")
                 .and_then(Value::as_array)
@@ -794,7 +804,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -1133,6 +1143,18 @@ mod scale_tests {
         assert_eq!(map.get("system_video"), Some(&json!(true)));
         assert!(Preferences::from_map(&map).system_video);
         assert!(!Preferences::from_map(&serde_json::Map::new()).system_video);
+    }
+
+    #[test]
+    fn media_cache_size_round_trips_and_only_an_offered_one_is_read() {
+        let mut map = serde_json::Map::new();
+        Preferences { media_cache_mb: 10240, ..Preferences::default() }.encode(&mut map);
+        assert_eq!(Preferences::from_map(&map).media_cache_mb, 10240);
+        assert_eq!(Preferences::from_map(&serde_json::Map::new()).media_cache_mb, 2048, "older files: 2 GB");
+        for bad in [json!(0), json!(3000), json!(u64::MAX), json!("500")] {
+            map.insert("media_cache_mb".into(), bad.clone());
+            assert_eq!(Preferences::from_map(&map).media_cache_mb, 2048, "{bad}");
+        }
     }
 
     #[test]

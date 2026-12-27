@@ -305,6 +305,8 @@ impl App {
     fn new(dirs: Option<&AppDirs>, root: std::path::PathBuf, trust: Option<Vec<u8>>, link: Option<matrix_domain::MatrixLink>, multi: bool) -> App {
         let prefs = dirs.map(Preferences::load).unwrap_or_else(Preferences::default);
         matrix_desktop::i18n::apply(prefs.language, None);
+        // Before any account opens: its store must not be cleaned down to another size.
+        matrix_engine::media_cache::set_limit(u64::from(prefs.media_cache_mb) << 20);
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if let Some(dirs) = dirs {
             matrix_desktop::push::init(dirs);
@@ -3002,6 +3004,7 @@ impl App {
             if new.unified_list && !self.prefs.unified_list {
                 self.rail.one_account = false;
             }
+            matrix_engine::media_cache::set_limit(u64::from(new.media_cache_mb) << 20);
             self.prefs = new;
             self.applied = None;
         }

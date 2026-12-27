@@ -272,16 +272,8 @@ impl AccountStore {
             .build()
             .await
             .map_err(|_| crate::auth::AuthError::Storage)?;
-        // Cached thumbnails, pictures and videos: 30 days since last access; 500 MB is enforced only at cleanup, which the SDK runs by
-        // itself on the first cache call after start and then daily (so the cache can exceed it in between).
-        // `max_file_size` stays at the 20 MiB default: a larger picture or video is never cached.
-        // A failure here only leaves the SDK default policy: the account must still open.
-        let policy = matrix_sdk::media::MediaRetentionPolicy::new()
-            .with_max_cache_size(Some(500 * 1024 * 1024))
-            .with_last_access_expiry(Some(std::time::Duration::from_secs(30 * 24 * 3600)));
-        if client.media().set_media_retention_policy(policy).await.is_err() {
-            tracing::warn!("media retention policy not applied");
-        }
+        // Cached thumbnails, pictures and videos: how much and for how long.
+        crate::media_cache::apply_at_open(&client).await;
         Ok(client)
     }
 

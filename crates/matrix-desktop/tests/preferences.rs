@@ -114,6 +114,7 @@ fn roundtrip_keeps_values() {
         frame_times: false,
         layout_boxes: false,
         origin_labels: false,
+        media_cache_mb: 5120,
     };
     p.save(&d).unwrap();
     assert_eq!(Preferences::load(&d), p);

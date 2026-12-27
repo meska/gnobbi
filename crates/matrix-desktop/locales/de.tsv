@@ -797,6 +797,9 @@ room_access	Invite only	Nur auf Einladung
 	Use the recovery key	Wiederherstellungsschlüssel verwenden
 	The device is no longer available	Das Gerät ist nicht mehr verfügbar
 	Load maps automatically	Karten automatisch laden
+	Media cache	Mediencache
+	Space used	Belegter Speicher
+	Clear	Leeren
 	Passwords do not match	Die Passwörter stimmen nicht überein
 	Change password	Passwort ändern
 	Current password	Aktuelles Passwort

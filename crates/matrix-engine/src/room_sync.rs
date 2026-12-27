@@ -297,6 +297,8 @@ impl RoomListWorker {
                                     {
                                         continue;
                                     }
+                                    let results = &mut media_results;
+                                    let (scope, id) = (tag.clone(), event.clone());
                                     let read = async {
                                         let profile = video_dir
                                             .as_deref()
@@ -314,11 +316,12 @@ impl RoomListWorker {
                                         )
                                         .await
                                     };
-                                    let Some(result) = until_stopped(&media_stop, read).await
-                                    else {
-                                        continue;
-                                    };
-                                    MediaEvent::VideoDownloaded { tag, event, result }
+                                    // The result first, then the store; a stopping worker drops both.
+                                    let keep = crate::media_cache::deliver_then_keep(&media_stop, read, async |result| {
+                                        let _ = results.send(MediaEvent::VideoDownloaded { tag: scope, event: id, result }).await;
+                                    });
+                                    keep.await;
+                                    continue;
                                 }
                                 MediaCommand::VideoBytes { tag, event } => {
                                     #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -332,8 +335,12 @@ impl RoomListWorker {
                                     {
                                         if tag.is_cancelled() || media_stop.load(std::sync::atomic::Ordering::Acquire) { continue; }
                                         let read = crate::video_file::video_bytes(&media_client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |_, _| {});
-                                        let Some(result) = until_stopped(&media_stop, read).await else { continue };
-                                        MediaEvent::VideoBytes { tag, event, result }
+                                        let results = &mut media_results;
+                                        let keep = crate::media_cache::deliver_then_keep(&media_stop, read, async |result| {
+                                            let _ = results.send(MediaEvent::VideoBytes { tag: tag.clone(), event: event.clone(), result }).await;
+                                        });
+                                        keep.await;
+                                        continue;
                                     }
                                 }
                                 MediaCommand::OpenAudio { tag, event } => {
@@ -436,6 +443,7 @@ impl RoomListWorker {
                         crate::media::auto_clear(account);
                         clean
                     });
+                    let cache_task = tokio::spawn(crate::media_cache::serve(client.clone()));
                     let verification_task = tokio::spawn(crate::verification::run_service(
                         client.clone(),
                         account,
@@ -1379,6 +1387,8 @@ impl RoomListWorker {
                     cancelled.store(true, std::sync::atomic::Ordering::Release);
                     // Close, sign-out, tray «Quit», iOS release: explicit offline, best effort, before the session can be revoked.
                     let _ = tokio::time::timeout(Duration::from_secs(1), presence_close.publish(&queue_client, matrix_sdk::ruma::presence::PresenceState::Offline)).await;
+                    cache_task.abort();
+                    let _ = cache_task.await;
                     verification_task.abort();
                     let _ = verification_task.await;
                     history_task.abort();
@@ -2373,9 +2383,10 @@ fn spawn_save(
                 let _ = done.send(crate::media::MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
             },
         );
-        if let Some(result) = until_stopped(&stop, save).await {
-            let _ = done.send(crate::media::MediaEvent::Saved { tag, event, result });
-        }
+        let keep = crate::media_cache::deliver_then_keep(&stop, save, async |result| {
+            let _ = done.send(crate::media::MediaEvent::Saved { tag: tag.clone(), event: event.clone(), result });
+        });
+        keep.await;
     });
 }
 
@@ -2394,9 +2405,10 @@ fn spawn_video_bytes(
         let fetch = crate::video_file::video_bytes(&client, account, &tag, &event, crate::video_file::MAX_VIDEO_BYTES, |received, total| {
             let _ = done.send(crate::media::MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
         });
-        if let Some(result) = until_stopped(&stop, fetch).await {
-            let _ = done.send(crate::media::MediaEvent::VideoBytes { tag, event, result });
-        }
+        let keep = crate::media_cache::deliver_then_keep(&stop, fetch, async |result| {
+            let _ = done.send(crate::media::MediaEvent::VideoBytes { tag: tag.clone(), event: event.clone(), result });
+        });
+        keep.await;
     });
 }
 
@@ -2668,9 +2680,10 @@ fn spawn_prefetch(
         let fetch = crate::video_file::prefetch_attachment(&client, account, &tag, &event, max_bytes, |received, total| {
             let _ = done.send(crate::media::MediaEvent::Progress { tag: tag.clone(), event: event.clone(), received, total });
         });
-        if let Some(result) = until_stopped(&stop, fetch).await {
-            let _ = done.send(crate::media::MediaEvent::Prefetched { tag, event, result });
-        }
+        let keep = crate::media_cache::deliver_then_keep(&stop, fetch, async |result| {
+            let _ = done.send(crate::media::MediaEvent::Prefetched { tag: tag.clone(), event: event.clone(), result });
+        });
+        keep.await;
     });
 }
 

@@ -588,7 +588,7 @@ fn media_store_survives_restart_keeps_retention_and_is_forgotten_at_logout() {
     rt.block_on(async {
         let first = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
         let policy = first.media().media_retention_policy().await.unwrap();
-        assert_eq!(policy.max_cache_size, Some(500 * 1024 * 1024));
+        assert_eq!(policy.max_cache_size, Some(2048 * 1024 * 1024));
         assert_eq!(policy.last_access_expiry, Some(std::time::Duration::from_secs(30 * 24 * 3600)));
         first.media_store().lock().await.unwrap()
             .add_media_content(&request, SECRET.to_vec(), IgnoreMediaRetentionPolicy::No).await.unwrap();
@@ -609,5 +609,26 @@ fn media_store_survives_restart_keeps_retention_and_is_forgotten_at_logout() {
         store.forget().unwrap();
         let third = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
         assert!(third.media_store().lock().await.unwrap().get_media_content(&request).await.unwrap().is_none(), "logout wipes the media store");
+    });
+}
+
+/// Every video within the receive cap fits in the store (the store counts the sealed bytes, a little more than the file).
+#[test]
+fn a_video_as_large_as_the_receive_cap_is_stored() {
+    use matrix_sdk::media::{MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
+    let root = TestRoot::new("media-largest");
+    let store = AccountStore::create(&root.0, AccountId::new(281)).unwrap();
+    let url = crate::discovery::HomeserverUrl::parse("https://example.invalid").unwrap();
+    let request = MediaRequestParameters {
+        source: matrix_sdk::ruma::events::room::MediaSource::Plain("mxc://example.invalid/video".into()),
+        format: MediaFormat::File,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let client = store.client(&url, PASSPHRASE, reqwest::Client::new()).await.unwrap();
+        let bytes = vec![0xA5; crate::video_file::MAX_VIDEO_BYTES];
+        let cached = client.media_store().lock().await.unwrap();
+        cached.add_media_content(&request, bytes, IgnoreMediaRetentionPolicy::No).await.unwrap();
+        assert_eq!(cached.get_media_content(&request).await.unwrap().map(|b| b.len()), Some(crate::video_file::MAX_VIDEO_BYTES));
     });
 }

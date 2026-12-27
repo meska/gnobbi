@@ -190,6 +190,44 @@ fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::Au
     changed
 }
 
+/// «500 MB», «2 GB», «1.4 GB»: whole MB below 1 GB.
+fn size_label(bytes: u64) -> String {
+    let gb = bytes as f64 / (1u64 << 30) as f64;
+    if gb < 1. {
+        format!("{} MB", (bytes + (1 << 19)) >> 20)
+    } else {
+        format!("{} GB", (gb * 10.).round() / 10.)
+    }
+}
+
+/// «Cache dei media»: the largest size, then the space taken with «Clear». Returns (size changed, clear asked).
+fn media_cache(ui: &mut egui::Ui, mb: &mut u32, used: Option<u64>) -> (bool, bool) {
+    let (mut changed, mut clear) = (false, false);
+    ui.scope(|ui| {
+        // All the sizes at once, also with touch-sized rows: the default list height hides the largest.
+        let rows = matrix_desktop::MEDIA_CACHE_MB.len() as f32;
+        ui.spacing_mut().combo_height = rows * (crate::metrics::button() + ui.spacing().item_spacing.y);
+        choice(ui, tr("Media cache"), &size_label(u64::from(*mb) << 20), |ui| {
+            for offered in matrix_desktop::MEDIA_CACHE_MB {
+                if ui.selectable_label(offered == *mb, size_label(u64::from(offered) << 20)).clicked() {
+                    *mb = offered;
+                    changed = true;
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            let button = ui.button(tr("Clear"));
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{}: {}", tr("Media cache"), tr("Clear"))));
+            clear = button.clicked();
+            let used = used.map_or_else(|| "–".to_owned(), size_label);
+            wrapped_label(ui, &format!("{}: {used}", tr("Space used")));
+        });
+    });
+    (changed, clear)
+}
+
 /// Draws the drawer beside the rail; returns the new preferences when something was changed (already saved).
 pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, several_accounts: bool, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
     let mut p = prefs.clone();
@@ -221,6 +259,17 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= auto_download(ui, &mut p.auto_download);
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
                     if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
+                    // The size is read again each time the drawer comes on screen.
+                    let (seen, pass) = (egui::Id::new("media-cache-seen"), ui.ctx().cumulative_pass_nr());
+                    if ui.ctx().data(|d| d.get_temp::<u64>(seen)).is_none_or(|last| last + 1 < pass) {
+                        matrix_engine::media_cache::refresh();
+                    }
+                    ui.ctx().data_mut(|d| d.insert_temp(seen, pass));
+                    let (resized, clear) = media_cache(ui, &mut p.media_cache_mb, matrix_engine::media_cache::used());
+                    changed |= resized;
+                    if clear {
+                        matrix_engine::media_cache::clear();
+                    }
                     #[cfg(feature = "stt-whisper")]
                     crate::transcription::settings(ui, &mut rail.transcription, t);
                     section(ui, tr("Notifications"), t);
@@ -333,6 +382,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.text_size = new.text_size;
             saved.density = new.density;
             saved.auto_download = new.auto_download;
+            saved.media_cache_mb = new.media_cache_mb;
             saved.auto_maps = new.auto_maps;
             saved.system_video = new.system_video;
             saved.debug = new.debug;
@@ -443,6 +493,38 @@ mod tests {
         super::persist(Some(&dirs), &matrix_desktop::Preferences { layout_boxes: true, ..Default::default() });
         matrix_desktop::flush_writes();
         assert!(matrix_desktop::Preferences::load(&dirs).layout_boxes);
+    }
+
+    /// «Cache dei media»: label and values only, «Clear» on the row of the space taken, at phone zoom too.
+    #[test]
+    fn media_cache_shows_label_size_space_and_clear_only() {
+        use matrix_desktop::i18n::t;
+        assert_eq!([500u64 << 20, 1 << 30, 2 << 30, 10 << 30].map(super::size_label), ["500 MB", "1 GB", "2 GB", "10 GB"]);
+        assert_eq!((super::size_label(0), super::size_label(1536 << 20)), ("0 MB".to_owned(), "1.5 GB".to_owned()));
+        for width in [291., 436., 1280.] {
+            let ctx = crate::icons::test_context();
+            let (mut seen, mut mb) = (vec![], 2048);
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| assert_eq!(super::media_cache(ui, &mut mb, Some(340 << 20)), (false, false)));
+                out.textures_delta.clear();
+                seen = texts(&out.shapes);
+            }
+            seen.sort();
+            let mut wanted = vec![t("Media cache").to_owned(), "2 GB".to_owned(), format!("{}: 340 MB", t("Space used")), t("Clear").to_owned()];
+            wanted.sort();
+            assert_eq!(seen, wanted, "{width}");
+        }
+    }
+
+    /// The drawer's save path writes the chosen size to disk.
+    #[test]
+    fn persist_saves_the_media_cache_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = matrix_desktop::AppDirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+        super::persist(Some(&dirs), &matrix_desktop::Preferences { media_cache_mb: 500, ..Default::default() });
+        matrix_desktop::flush_writes();
+        assert_eq!(matrix_desktop::Preferences::load(&dirs).media_cache_mb, 500);
     }
 
     /// The email section of the Account page at `width` with these email addresses; returns the pass output, the accesskit JSON and the flipped address.

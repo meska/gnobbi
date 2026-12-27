@@ -8,6 +8,8 @@
 - «Media, file e link»: la lista non salta più quando arrivano nuovi elementi; alla riapertura torna sull'elemento giusto, e se quello non c'è più smette di caricare la cronologia.
 - Scelta di stanze, spazi e persone (inoltra, aggiungi a uno spazio, aggiungi stanza, invita): la lista usa tutta l'altezza disponibile con i pulsanti in basso, e ogni riga ha immagine o iniziali.
 - «Media, file e link»: tornando da un'altra app la galleria resta com'era (scheda, elementi e posizione) invece di ricaricarsi; se il sistema ha chiuso l'app, si riapre su stanza, scheda e posizione.
+- Impostazioni: «Cache dei media» con la dimensione massima (500 MB, 1, 2, 5 o 10 GB; 2 GB se non scegli), lo spazio occupato e «Svuota». Anche i video grandi (fino a 256 MB) restano sul dispositivo.
+- Un video già visto non si riscarica più, nemmeno dopo aver chiuso l'app o averla lasciata in secondo piano.
 - Menu «⋮» della chat e della stanza in lista: «Media, file e link» apre subito la galleria, e «‹» torna alla chat.
 - Menu a comparsa più compatti.
 - «Media, file e link»: il nome del mese è più piccolo e con meno spazio sopra e sotto.

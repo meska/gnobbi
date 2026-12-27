@@ -5,7 +5,7 @@ use matrix_sdk::media::MediaFetcher as _;
 use crate::auth::AccountSession;
 use crate::{RequestTag, media::MediaError};
 use matrix_domain::EventId;
-use matrix_sdk::media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
+use matrix_sdk::media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::events::room::MediaSource;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -96,15 +96,16 @@ fn extension(mime: Option<&str>, name: Option<&str>) -> Option<&'static str> {
 /// The store key of a video: the whole source (a plain `url`, or a `file` with its keys), never the bare MXC, which the
 /// SDK and the picture path share between the two. So a plain event naming an encrypted MXC can neither plant ciphertext
 /// under the real video's entry nor be handed its plaintext. The store keeps only a keyed hash of the key.
-fn video_key(source: &MediaSource) -> MediaRequestParameters {
-    let uri = format!("gnobbi-video:{}", serde_json::to_string(source).unwrap_or_default());
-    MediaRequestParameters { source: MediaSource::Plain(uri.into()), format: MediaFormat::File }
+/// A source that cannot be written out has no key: it is not cached, rather than sharing one entry with others.
+fn video_key(source: &MediaSource) -> Option<MediaRequestParameters> {
+    let uri = format!("gnobbi-video:{}", serde_json::to_string(source).ok()?);
+    Some(MediaRequestParameters { source: MediaSource::Plain(uri.into()), format: MediaFormat::File })
 }
 
 /// Fetch `source` through the SDK (auth and E2EE decryption included), refusing more
 /// than `max_bytes` while the body is received. `progress` gets the bytes received so
 /// far; a cancelled `tag` aborts the request. `keep` (a video): the sealed SDK media store is read first and written
-/// after, so it is downloaded once; its retention is the account's (`persistence.rs`).
+/// after, so it is downloaded once; size and retention are the device's (`media_cache`).
 pub(crate) async fn fetch_bytes(
     client: &matrix_sdk::Client,
     source: MediaSource,
@@ -113,7 +114,8 @@ pub(crate) async fn fetch_bytes(
     keep: bool,
     mut progress: impl FnMut(usize),
 ) -> Result<Vec<u8>, MediaError> {
-    let kept = keep.then(|| video_key(&source));
+    let kept = keep.then(|| video_key(&source)).flatten();
+    let since = crate::media_cache::clears();
     // A store error is only a miss: it never fails the download.
     if let Some(key) = &kept
         && let Ok(store) = client.media_store().lock().await
@@ -168,13 +170,10 @@ pub(crate) async fn fetch_bytes(
     if bytes.len() != reported {
         progress(bytes.len());
     }
-    // shortcut: above the store's per-file limit a video is downloaded at every run; raising it needs the owner's OK.
     if let Some(key) = &kept
         && !bytes.is_empty()
-        && bytes.len() <= crate::media_sdk::MEDIA_STORE_MAX_FILE
-        && let Ok(store) = client.media_store().lock().await
     {
-        let _ = store.add_media_content(key, bytes.clone(), IgnoreMediaRetentionPolicy::No).await;
+        crate::media_cache::keep(client, key, bytes.clone(), since).await;
     }
     Ok(bytes)
 }

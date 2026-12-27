@@ -1,0 +1,129 @@
+//! «Media cache»: the chosen size, the space it takes, emptying it, and the order «bytes first, then the store».
+use super::*;
+use matrix_sdk::media::{MediaFormat, MediaRetentionPolicy};
+use matrix_sdk::ruma::events::room::MediaSource;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const MIB: usize = 1 << 20;
+
+fn request(name: &str) -> MediaRequestParameters {
+    MediaRequestParameters { source: MediaSource::Plain(format!("mxc://fixture.invalid/{name}").into()), format: MediaFormat::File }
+}
+
+async fn client() -> matrix_sdk::Client {
+    matrix_sdk::Client::builder().homeserver_url("https://fixture.invalid")
+        .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_0]).build().await.unwrap()
+}
+
+async fn sqlite_client(dir: &std::path::Path) -> matrix_sdk::Client {
+    matrix_sdk::Client::builder().homeserver_url("https://fixture.invalid")
+        .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_0])
+        .sqlite_store(dir, Some("fixture passphrase")).build().await.unwrap()
+}
+
+async fn stored(client: &matrix_sdk::Client, name: &str) -> bool {
+    client.media_store().lock().await.unwrap().get_media_content(&request(name)).await.unwrap().is_some()
+}
+
+async fn until(mut done: impl AsyncFnMut() -> bool) {
+    for _ in 0..500 {
+        if done().await { return; }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never happened");
+}
+
+fn run<F: Future>(work: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(work)
+}
+
+#[test]
+fn the_result_is_delivered_before_the_bytes_go_into_the_store() {
+    run(async {
+        let client = client().await;
+        let mut seen = None;
+        deliver_then_keep(
+            &AtomicBool::new(false),
+            async { keep(&client, &request("v"), vec![7; 100], clears()).await },
+            async |()| seen = Some(stored(&client, "v").await),
+        ).await;
+        assert_eq!(seen, Some(false), "the player has its bytes before the store write");
+        assert!(stored(&client, "v").await, "and they are stored right after");
+    });
+}
+
+#[test]
+fn a_worker_that_stops_or_a_cache_emptied_after_delivery_writes_nothing() {
+    run(async {
+        let client = client().await;
+        let stop = AtomicBool::new(false);
+        deliver_then_keep(
+            &stop,
+            async { keep(&client, &request("logout"), vec![7; 100], clears()).await },
+            async |()| stop.store(true, Ordering::Release),
+        ).await;
+        assert!(stop.load(Ordering::Acquire) && !stored(&client, "logout").await, "logout cancels the write");
+
+        deliver_then_keep(
+            &AtomicBool::new(false),
+            async { keep(&client, &request("emptied"), vec![7; 100], clears()).await },
+            async |()| clear(),
+        ).await;
+        assert!(!stored(&client, "emptied").await, "nothing comes back after «Clear»");
+        // A download that started before «Clear» and ends after it.
+        let since = clears();
+        clear();
+        keep(&client, &request("late"), vec![7; 100], since).await;
+        assert!(!stored(&client, "late").await);
+        keep(&client, &request("new"), vec![7; 100], clears()).await;
+        assert!(stored(&client, "new").await, "later downloads are kept again");
+    });
+}
+
+#[test]
+fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent() {
+    run(async {
+        let dir = std::env::temp_dir().join(format!("gnobbi-media-setting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let client = sqlite_client(&dir).await;
+        set_limit(2048 * MIB as u64);
+        let service = tokio::spawn(serve(client.clone()));
+        until(async || used().is_some()).await;
+        let empty = used().unwrap();
+        for name in ["a", "b"] {
+            keep(&client, &request(name), vec![1; 200 * MIB], clears()).await;
+            tokio::time::sleep(Duration::from_millis(1100)).await; // last access is kept in seconds
+        }
+        client.media_store().lock().await.unwrap()
+            .add_media_content(&request("outgoing"), vec![2; MIB], IgnoreMediaRetentionPolicy::Yes).await.unwrap();
+        until(async || used().unwrap() > 400 * MIB as u64).await;
+
+        set_limit(300 * MIB as u64);
+        until(async || used().unwrap() < 300 * MIB as u64).await;
+        assert!(!stored(&client, "a").await && stored(&client, "b").await, "the least recently used goes first");
+        let policy = client.media().media_retention_policy().await.unwrap();
+        assert_eq!(policy.last_access_expiry, Some(Duration::from_secs(30 * 24 * 3600)));
+
+        clear();
+        until(async || used().unwrap() < empty + 2 * MIB as u64).await;
+        assert!(!stored(&client, "b").await);
+        assert!(stored(&client, "outgoing").await, "an attachment still to be sent is not a cache entry");
+        until(async || client.media().media_retention_policy().await.unwrap().max_cache_size == Some(MAX_FILE.max(300 * MIB as u64))).await;
+        service.abort();
+        let _ = service.await;
+        assert_eq!(used(), None, "a stopped account counts no more");
+        drop(client);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+#[test]
+fn the_size_is_shared_among_the_running_accounts_and_one_video_always_fits() {
+    assert_eq!(share(2048 * MIB as u64, 1), 2048 * MIB as u64);
+    assert_eq!(share(2048 * MIB as u64, 2), 1024 * MIB as u64);
+    assert_eq!(share(500 * MIB as u64, 3), MAX_FILE);
+    let policy: MediaRetentionPolicy = policy(MAX_FILE);
+    assert!(!policy.exceeds_max_file_size(crate::video_file::MAX_VIDEO_BYTES as u64 + 1024));
+}

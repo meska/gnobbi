@@ -92,7 +92,7 @@ pub fn thumb_key(mxc: &str) -> String {
     format!("{mxc}|{}x{}|scale", THUMB_SIZE.0, THUMB_SIZE.1)
 }
 
-/// Largest original (picture or video) the SDK store keeps (`MediaRetentionPolicy` default `max_file_size`): above it nothing is cloned for the store.
+/// Largest picture the SDK store keeps: above it nothing is cloned for the store (videos go up to the receive cap).
 pub(crate) const MEDIA_STORE_MAX_FILE: usize = 20 * 1024 * 1024;
 
 /// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
@@ -106,7 +106,7 @@ pub(crate) async fn fetch_cached(
     config: matrix_sdk::config::RequestConfig,
     cap: usize,
 ) -> matrix_sdk::Result<Vec<u8>> {
-    use matrix_sdk::media::store::IgnoreMediaRetentionPolicy;
+    let since = crate::media_cache::clears();
     if let Ok(store) = client.media_store().lock().await
         && let Ok(Some(hit)) = store.get_media_content(request).await
         && hit.len() <= cap
@@ -117,11 +117,8 @@ pub(crate) async fn fetch_cached(
     let bytes = matrix_sdk::media::DefaultMediaFetcher
         .fetch_media_content_with_config(client, request, config)
         .await?;
-    if bytes.len() <= MEDIA_STORE_MAX_FILE
-        && sniff(&bytes).is_some()
-        && let Ok(store) = client.media_store().lock().await
-    {
-        let _ = store.add_media_content(request, bytes.clone(), IgnoreMediaRetentionPolicy::No).await;
+    if bytes.len() <= MEDIA_STORE_MAX_FILE && sniff(&bytes).is_some() {
+        crate::media_cache::keep(client, request, bytes.clone(), since).await;
     }
     Ok(bytes)
 }

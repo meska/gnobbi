@@ -301,6 +301,7 @@ pub mod forward;
 pub mod room_state;
 pub mod room_cache;
 pub mod media;
+pub mod media_cache;
 #[cfg(feature = "sdk")]
 pub mod matrix_link;
 #[cfg(feature = "sdk")]
