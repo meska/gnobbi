@@ -35,6 +35,11 @@ ANNOTATIONS = {
         "modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); "
         "provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, "
         "LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.",
+    ("rav1d", "1.1.0"):
+        "https://github.com/memorysafety/rav1d — vendored with a local patch "
+        "(panics unwind to the caller instead of aborting; assembly sources left out); "
+        "provenance, modified file and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, "
+        "COPYING and vendor/rav1d-1.1.0.patch.",
 }
 
 HEADER = """# Third-party notices

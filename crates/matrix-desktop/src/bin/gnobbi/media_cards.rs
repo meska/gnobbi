@@ -323,7 +323,7 @@ fn family(name: &str) -> (Family, String) {
         "pdf" | "doc" | "docx" | "odt" | "txt" | "rtf" | "md" | "pages" => Family::Document,
         "xls" | "xlsx" | "csv" | "ods" | "numbers" => Family::Sheet,
         "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" => Family::Archive,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "svg" => Family::Picture,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "heic" | "svg" => Family::Picture,
         "mp3" | "ogg" | "m4a" | "wav" | "flac" | "opus" => Family::Audio,
         "mp4" | "mov" | "mkv" | "webm" | "avi" => Family::Video,
         _ => Family::Other,

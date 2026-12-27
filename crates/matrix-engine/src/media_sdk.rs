@@ -504,6 +504,10 @@ pub(crate) fn mime_of(bytes: &[u8]) -> Option<&'static str> {
 
 /// `mime_of` without the test probe (the cache check must not count as a sniff).
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    // `image` only knows the magic with a few fixed `ftyp` sizes.
+    if bytes.get(4..12) == Some(b"ftypavif") {
+        return Some("image/avif");
+    }
     match image::guess_format(bytes).ok()? {
         image::ImageFormat::Png => Some("image/png"),
         image::ImageFormat::Jpeg => Some("image/jpeg"),
@@ -586,6 +590,8 @@ fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
         "image/jpeg" => Some(image::ImageFormat::Jpeg),
         "image/webp" => Some(image::ImageFormat::WebP),
         "image/gif" => Some(image::ImageFormat::Gif),
+        // Decoded by `crate::avif`, not by `image`.
+        "image/avif" => Some(image::ImageFormat::Avif),
         _ => None,
     }
 }
@@ -593,7 +599,7 @@ fn format_for_mime(mime: &str) -> Option<image::ImageFormat> {
 /// Largest side of the picture handed to the large view (keeps the GPU texture bounded).
 pub const LARGE_VIEW_SIDE: u32 = 4096;
 
-/// Decodes a PNG, JPEG, WebP or static GIF into a bounded bubble preview.
+/// Decodes a PNG, JPEG, WebP, AVIF or static GIF into a bounded bubble preview.
 pub async fn decode_png(
     data: Vec<u8>,
     mime: &str,
@@ -662,9 +668,12 @@ async fn decode_inner(
             reader.limits(limits);
             reader
         };
-        let (w, h) = reader()
-            .into_dimensions()
-            .map_err(|_| MediaError::InvalidImage)?;
+        let avif = format == image::ImageFormat::Avif;
+        let (w, h) = if avif {
+            crate::avif::dimensions(&data)?
+        } else {
+            reader().into_dimensions().map_err(|_| MediaError::InvalidImage)?
+        };
         if u64::from(w) * u64::from(h) > crate::media::MAX_IMAGE_PIXELS {
             return Err(MediaError::TooLarge);
         }
@@ -678,7 +687,7 @@ async fn decode_inner(
                 decoded_on: std::thread::current().id(),
             });
         }
-        let image = reader().decode().map_err(|_| MediaError::InvalidImage)?;
+        let image = if avif { crate::avif::decode(&data)?.into() } else { reader().decode().map_err(|_| MediaError::InvalidImage)? };
         let image = if image.width() > limit.0 || image.height() > limit.1 {
             image.thumbnail(limit.0, limit.1)
         } else {

@@ -1,0 +1,74 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -135,7 +135,7 @@
+ ///   The former contents of `s` are not [`drop`]ped and it may be uninitialized.
+ #[no_mangle]
+ #[cold]
+-pub unsafe extern "C" fn dav1d_default_settings(s: NonNull<Dav1dSettings>) {
++pub unsafe extern "C-unwind" fn dav1d_default_settings(s: NonNull<Dav1dSettings>) {
+     let settings = Rav1dSettings::default().into();
+     // SAFETY: `s` is safe to `ptr::write` to.
+     unsafe { s.as_ptr().write(settings) };
+@@ -320,7 +320,7 @@
+ /// * `s`, if [`NonNull`], is valid to [`ptr::read`] from.
+ #[no_mangle]
+ #[cold]
+-pub unsafe extern "C" fn dav1d_open(
++pub unsafe extern "C-unwind" fn dav1d_open(
+     c_out: Option<NonNull<Option<Dav1dContext>>>,
+     s: Option<NonNull<Dav1dSettings>>,
+ ) -> Dav1dResult {
+@@ -540,7 +540,7 @@
+ /// * `c`, if [`NonNull`], must be from [`dav1d_open`] and not be passed to [`dav1d_close`] yet.
+ /// * `r#in`, if [`NonNull`], must be valid to [`ptr::read`] from and [`ptr::write`] to.
+ #[no_mangle]
+-pub unsafe extern "C" fn dav1d_send_data(
++pub unsafe extern "C-unwind" fn dav1d_send_data(
+     c: Option<Dav1dContext>,
+     r#in: Option<NonNull<Dav1dData>>,
+ ) -> Dav1dResult {
+@@ -581,7 +581,7 @@
+ /// * `c`, if [`NonNull`], must be from [`dav1d_open`] and not be passed to [`dav1d_close`] yet.
+ /// * `out`, if [`NonNull`], must be valid to [`ptr::write`] to.
+ #[no_mangle]
+-pub unsafe extern "C" fn dav1d_get_picture(
++pub unsafe extern "C-unwind" fn dav1d_get_picture(
+     c: Option<Dav1dContext>,
+     out: Option<NonNull<Dav1dPicture>>,
+ ) -> Dav1dResult {
+@@ -739,7 +739,7 @@
+ ///   The `Dav1dContext` pointed to by `c_out` must be from [`dav1d_open`].
+ #[no_mangle]
+ #[cold]
+-pub unsafe extern "C" fn dav1d_close(c_out: Option<NonNull<Option<Dav1dContext>>>) {
++pub unsafe extern "C-unwind" fn dav1d_close(c_out: Option<NonNull<Option<Dav1dContext>>>) {
+     let Ok(mut c_out) = validate_input!(c_out.ok_or(())) else {
+         return;
+     };
+@@ -820,7 +820,7 @@
+ ///
+ /// * `p`, if [`NonNull`], must be valid to [`ptr::read`] from and [`ptr::write`] to.
+ #[no_mangle]
+-pub unsafe extern "C" fn dav1d_picture_unref(p: Option<NonNull<Dav1dPicture>>) {
++pub unsafe extern "C-unwind" fn dav1d_picture_unref(p: Option<NonNull<Dav1dPicture>>) {
+     let Ok(p) = validate_input!(p.ok_or(())) else {
+         return;
+     };
+@@ -838,7 +838,7 @@
+ /// * `buf`, if [`NonNull`], is valid to [`ptr::write`] to.
+ ///   After this call, `buf.data` will be an allocated slice of length `sz`.
+ #[no_mangle]
+-pub unsafe extern "C" fn dav1d_data_create(buf: Option<NonNull<Dav1dData>>, sz: usize) -> *mut u8 {
++pub unsafe extern "C-unwind" fn dav1d_data_create(buf: Option<NonNull<Dav1dData>>, sz: usize) -> *mut u8 {
+     || -> Rav1dResult<*mut u8> {
+         let buf = validate_input!(buf.ok_or(EINVAL))?;
+         validate_input!((sz <= usize::MAX / 2, EINVAL))?;
+@@ -916,7 +916,7 @@
+ ///
+ /// * `buf`, if [`NonNull`], is safe to [`ptr::read`] from and [`ptr::write`] from.
+ #[no_mangle]
+-pub unsafe extern "C" fn dav1d_data_unref(buf: Option<NonNull<Dav1dData>>) {
++pub unsafe extern "C-unwind" fn dav1d_data_unref(buf: Option<NonNull<Dav1dData>>) {
+     let buf = validate_input!(buf.ok_or(()));
+     let Ok(mut buf) = buf else { return };
+     // SAFETY: `buf` is safe to read from and write to.

@@ -34,6 +34,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - as-raw-xcb-connection 1.0.1 — MIT OR Apache-2.0 — https://github.com/psychon/as-raw-xcb-connection
 - as_variant 1.3.0 — MPL-2.0 — https://github.com/jplatte/as_variant
 - ash 0.38.0+1.3.281 — MIT OR Apache-2.0 — https://github.com/ash-rs/ash
+- assert_matches 1.5.0 — MIT/Apache-2.0 — https://github.com/murarth/assert_matches
 - assign 1.1.1 — MIT — https://github.com/Kelerchian/assign
 - async-broadcast 0.7.2 — MIT OR Apache-2.0 — https://github.com/smol-rs/async-broadcast
 - async-channel 2.5.0 — Apache-2.0 OR MIT — https://github.com/smol-rs/async-channel
@@ -52,10 +53,13 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - async_cell 0.2.3 — MIT — https://gitlab.com/samsartor/async_cell
 - atomic-waker 1.1.2 — Apache-2.0 OR MIT — https://github.com/smol-rs/atomic-waker
 - atomic_refcell 0.1.14 — Apache-2.0 OR MIT — https://github.com/mozilla/atomic_refcell
+- atomig 0.4.3 — MIT/Apache-2.0 — https://github.com/LukasKalbertodt/atomig/
+- atomig-macro 0.4.0 — MIT/Apache-2.0 — https://github.com/LukasKalbertodt/atomig/
 - atspi 0.29.0 — Apache-2.0 OR MIT — https://github.com/odilia-app/atspi
 - atspi-common 0.13.0 — Apache-2.0 OR MIT — https://github.com/odilia-app/atspi
 - atspi-proxies 0.13.0 — Apache-2.0 OR MIT — https://github.com/odilia-app/atspi
 - autocfg 1.5.1 — Apache-2.0 OR MIT — https://github.com/cuviper/autocfg
+- avif-parse 2.1.0 — MPL-2.0 — https://github.com/kornelski/avif-parse
 - aws-lc-rs 1.18.2 — ISC AND (Apache-2.0 OR ISC) — https://github.com/aws/aws-lc-rs
 - aws-lc-sys 0.46.0 — ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) — https://github.com/aws/aws-lc-rs
 - backon 1.6.0 — Apache-2.0 — https://github.com/Xuanwo/backon
@@ -69,6 +73,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - bitflags 1.3.2 — MIT/Apache-2.0 — https://github.com/bitflags/bitflags
 - bitflags 2.13.2 — MIT OR Apache-2.0 — https://github.com/bitflags/bitflags
 - bitpacking 0.9.3 — MIT — https://github.com/quickwit-oss/bitpacking
+- bitreader 0.3.11 — MIT OR Apache-2.0 — https://github.com/irauta/bitreader
 - blake3 1.8.7 — CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception — https://github.com/BLAKE3-team/BLAKE3
 - block 0.1.6 — MIT — http://github.com/SSheldon/rust-block
 - block-buffer 0.10.4 — MIT OR Apache-2.0 — https://github.com/RustCrypto/utils
@@ -212,6 +217,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - eyeball-im-util 0.11.0 — MPL-2.0 — https://codeberg.org/jplatte/eyeball
 - fallible-iterator 0.3.0 — MIT/Apache-2.0 — https://github.com/sfackler/rust-fallible-iterator
 - fallible-streaming-iterator 0.1.9 — MIT/Apache-2.0 — https://github.com/sfackler/fallible-streaming-iterator
+- fallible_collections 0.5.2 — MIT OR Apache-2.0 — https://github.com/vcombey/fallible_collections.git
 - fancy_constructor 2.1.1 — MIT OR Apache-2.0 — https://github.com/Alorel/fancy_constructor-rs.git
 - fastdivide 0.4.2 — zlib-acknowledgement OR MIT — https://github.com/fulmicoton/fastdivide
 - fastrand 2.5.0 — Apache-2.0 OR MIT — https://github.com/smol-rs/fastrand
@@ -361,6 +367,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - kurbo 0.13.1 — Apache-2.0 OR MIT — https://github.com/linebender/kurbo
 - language-tags 0.3.2 — MIT/Apache-2.0 — https://github.com/pyfisch/rust-language-tags
 - lazy_static 1.5.1 — MIT OR Apache-2.0 — https://github.com/rust-lang-nursery/lazy-static.rs
+- leb128 0.2.7 — MIT OR Apache-2.0 — https://github.com/gimli-rs/leb128
 - levenshtein_automata 0.2.1 — MIT — https://github.com/tantivy-search/levenshtein-automata
 - libc 0.2.192 — MIT OR Apache-2.0 — https://github.com/rust-lang/libc
 - libloading 0.8.9 — ISC — https://github.com/nagisa/rust_libloading/
@@ -424,6 +431,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - murmurhash32 0.4.0 — MIT — https://github.com/quickwit-inc/murmurhash32
 - naga 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
 - naga-types 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
+- nasm-rs 0.3.2 — MIT OR Apache-2.0 — https://github.com/medek/nasm-rs
 - ndk 0.9.0 — MIT OR Apache-2.0 — https://github.com/rust-mobile/ndk
 - ndk-context 0.1.1 — MIT OR Apache-2.0 — https://github.com/rust-windowing/android-ndk-rs
 - ndk-sys 0.6.0+11769913 — MIT OR Apache-2.0 — https://github.com/rust-mobile/ndk
@@ -569,6 +577,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - rand_pcg 0.10.2 — MIT OR Apache-2.0 — https://github.com/rust-random/rngs
 - rand_xoshiro 0.7.0 — MIT OR Apache-2.0 — https://github.com/rust-random/rngs
 - range-alloc 0.1.5 — MIT OR Apache-2.0 — https://github.com/gfx-rs/range-alloc
+- rav1d 1.1.0 — BSD-2-Clause — https://github.com/memorysafety/rav1d — vendored with a local patch (panics unwind to the caller instead of aborting; assembly sources left out); provenance, modified file and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, COPYING and vendor/rav1d-1.1.0.patch.
+- raw-cpuid 11.6.0 — MIT — https://github.com/gz/rust-cpuid
 - raw-window-handle 0.6.2 — MIT OR Apache-2.0 OR Zlib — https://github.com/rust-windowing/raw-window-handle
 - raw-window-metal 1.1.0 — MIT OR Apache-2.0 — https://github.com/rust-windowing/raw-window-metal
 - rayon 1.12.0 — MIT OR Apache-2.0 — https://github.com/rayon-rs/rayon
@@ -678,6 +688,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - string_cache 0.9.0 — MIT OR Apache-2.0 — https://github.com/servo/string-cache
 - string_cache_codegen 0.6.1 — MIT OR Apache-2.0 — https://github.com/servo/string-cache
 - strsim 0.11.1 — MIT — https://github.com/rapidfuzz/strsim-rs
+- strum 0.26.3 — MIT — https://github.com/Peternator7/strum
+- strum_macros 0.26.4 — MIT — https://github.com/Peternator7/strum
 - subtle 2.6.1 — BSD-3-Clause — https://github.com/dalek-cryptography/subtle
 - svgtypes 0.16.2 — Apache-2.0 OR MIT — https://github.com/linebender/svgtypes
 - syn 1.0.109 — MIT OR Apache-2.0 — https://github.com/dtolnay/syn
@@ -715,6 +727,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - tiny-skia-path 0.12.0 — BSD-3-Clause — https://github.com/linebender/tiny-skia/tree/master/path
 - tinystr 0.8.4 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - tinyvec 1.13.3 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/tinyvec
+- to_method 1.1.0 — CC0-1.0 — https://github.com/whentze/to_method
 - tokio 1.55.0 — MIT — https://github.com/tokio-rs/tokio
 - tokio-macros 2.7.2 — MIT — https://github.com/tokio-rs/tokio
 - tokio-rustls 0.26.6 — MIT OR Apache-2.0 — https://github.com/rustls/tokio-rustls
@@ -889,7 +902,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - zbus_xml 5.2.1 — MIT — https://github.com/z-galaxy/zbus/
 - zcheapstr 1.1.0 — MIT — https://github.com/z-galaxy/zcheapstr/
 - zerocopy 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
+- zerocopy 0.7.35 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
 - zerocopy-derive 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
+- zerocopy-derive 0.7.35 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
 - zerofrom 0.1.8 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zerofrom-derive 0.1.8 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zeroize 1.9.2 — Apache-2.0 OR MIT — https://github.com/RustCrypto/utils

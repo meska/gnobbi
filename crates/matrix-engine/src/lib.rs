@@ -13,6 +13,8 @@ pub use matrix_sdk_ui as sdk_ui;
 #[cfg(feature = "sdk")]
 pub mod svg_raster;
 #[cfg(feature = "sdk")]
+mod avif;
+#[cfg(feature = "sdk")]
 pub mod svg_sandbox;
 #[cfg(all(test, feature = "sdk"))]
 mod svg_hostile_tests;

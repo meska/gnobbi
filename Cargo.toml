@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/matrix-domain", "crates/matrix-engine", "crates/matrix-desktop", "crates/gnobbi-nse", "crates/gnobbi-share", "crates/gnobbi-video-gst"]
 default-members = ["crates/matrix-domain", "crates/matrix-engine"]
-exclude = ["vendor/matrix-sdk-0.20.1", "vendor/matrix-sdk-search-0.20.1", "vendor/matrix-sdk-ui-0.20.1", "vendor/egui-6d518fc", "vendor/winit-a517b38"]
+exclude = ["vendor/matrix-sdk-0.20.1", "vendor/matrix-sdk-search-0.20.1", "vendor/matrix-sdk-ui-0.20.1", "vendor/egui-6d518fc", "vendor/winit-a517b38", "vendor/rav1d-1.1.0"]
 resolver = "3"
 
 [workspace.package]
@@ -32,6 +32,10 @@ opt-level = 3
 [profile.dev.package.digest]
 opt-level = 3
 
+# The AV1 decoder is unusable unoptimised.
+[profile.dev.package.rav1d]
+opt-level = 3
+
 [profile.test]
 opt-level = 0
 debug = 0
@@ -55,6 +59,7 @@ lto = "fat"
 codegen-units = 1
 
 [patch.crates-io]
+rav1d = { path = "vendor/rav1d-1.1.0" }
 matrix-sdk = { path = "vendor/matrix-sdk-0.20.1" }
 matrix-sdk-search = { path = "vendor/matrix-sdk-search-0.20.1" }
 matrix-sdk-ui = { path = "vendor/matrix-sdk-ui-0.20.1" }

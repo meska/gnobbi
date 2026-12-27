@@ -55,7 +55,7 @@ pub fn purge_leftovers_once(profile: &Path) {
 /// that runs (exe, app, sh, html...), and svg is left out because a browser runs its scripts.
 const OPENABLE: &[&str] = &[
     "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "png", "jpg", "jpeg",
-    "gif", "webp", "heic", "mp3", "ogg", "opus", "m4a", "wav", "flac", "mp4", "mov", "m4v", "mkv", "webm", "avi", "zip", "7z",
+    "gif", "webp", "avif", "heic", "mp3", "ogg", "opus", "m4a", "wav", "flac", "mp4", "mov", "m4v", "mkv", "webm", "avi", "zip", "7z",
 ];
 
 /// The extension from the file name when it is one of `OPENABLE`: the sender names the file, so it only counts from the list.
@@ -83,6 +83,7 @@ fn extension(mime: Option<&str>, name: Option<&str>) -> Option<&'static str> {
         Some("image/jpeg") => "jpg",
         Some("image/gif") => "gif",
         Some("image/webp") => "webp",
+        Some("image/avif") => "avif",
         Some("application/msword") => "doc",
         Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document") => "docx",
         Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") => "xlsx",
