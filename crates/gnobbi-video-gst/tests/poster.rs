@@ -275,3 +275,41 @@ fn theora_posters_decode_every_time() {
 fn hevc_decodes_with_the_system_decoder_like_h264() {
     assert!(matches!(decode(include_bytes!("../../matrix-engine/tests/fixtures/hevc.mp4")), Response::Frame { width: 64, height: 48, .. }));
 }
+
+#[path = "../../matrix-engine/tests/fixtures/quad_turns.rs"]
+mod quad_turns;
+
+/// A phone's recording is shown as the system player shows it: poster and played pictures follow the track matrix.
+#[test]
+fn posters_and_played_pictures_follow_the_track_matrix() {
+    use quad_turns::{corners, turned, TURNS};
+    let quad = include_bytes!("../../matrix-engine/tests/fixtures/quad.mp4");
+    let mut wrong = Vec::new();
+    for (name, matrix, size, expected) in TURNS {
+        let clip = turned(quad, matrix);
+        let shape = |response: Response| match response {
+            Response::Frame { width, height, rgba, .. } => ((width as usize, height as usize), corners(width as usize, height as usize, &rgba)),
+            other => panic!("{name}: expected a picture, got {other:?}"),
+        };
+        let poster = shape(decode(&clip));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gnobbi-video-gst"))
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = child.stdout.take().unwrap();
+        write_request(&mut input, Request::Hello).unwrap();
+        assert_eq!(read_response(&mut output), Ok(Response::Available));
+        write_request(&mut input, Request::Open(&clip)).unwrap();
+        assert!(matches!(read_response(&mut output), Ok(Response::Ready(_))));
+        write_request(&mut input, Request::Play).unwrap();
+        let played = shape(read_response(&mut output).unwrap());
+        drop(input);
+        let _ = child.kill();
+        let _ = child.wait();
+        for (what, got) in [("poster", poster), ("played", played)] {
+            if got != (size, expected.to_owned()) {
+                wrong.push(format!("{name} {what}: {got:?}, expected {size:?} {expected}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

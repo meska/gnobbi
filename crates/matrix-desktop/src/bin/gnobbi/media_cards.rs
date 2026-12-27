@@ -120,15 +120,18 @@ pub fn cover(tex: Vec2, cell: Vec2) -> Rect {
     }
 }
 
-/// Ratio of a picture event: the sender's declared size, else the loaded thumbnail, else a square.
+/// Ratio of a picture event: the sender's declared size, else the loaded thumbnail, else a square. A video goes by its
+/// thumbnail first: some senders declare the size of the recorded pictures, before the track's turn.
 fn aspect_of(e: &DemoEvent, pictures: &Pictures) -> f32 {
     let from = |w: f32, h: f32| (h > 0.).then(|| w / h);
-    e.media.as_ref().and_then(|m| m.dims).and_then(|(w, h)| from(w as f32, h as f32))
-        .or_else(|| match &e.id.id {
-            TimelineId::Server(id) => pictures.get(id).and_then(|t| from(t.size_vec2().x, t.size_vec2().y)),
-            _ => None,
-        })
-        .unwrap_or(1.)
+    let declared = e.media.as_ref().and_then(|m| m.dims).and_then(|(w, h)| from(w as f32, h as f32));
+    let loaded = match &e.id.id {
+        TimelineId::Server(id) => pictures.get(id).and_then(|t| from(t.size_vec2().x, t.size_vec2().y)),
+        _ => None,
+    };
+    let video = e.media.as_ref().is_some_and(|m| m.kind == MediaKind::Video);
+    let (first, second) = if video { (loaded, declared) } else { (declared, loaded) };
+    first.or(second).unwrap_or(1.)
 }
 
 /// The play disc over a video's picture, and its length in a small pill.
@@ -741,6 +744,20 @@ mod tests {
         }
     }
     use super::*;
+
+    #[test]
+    fn a_video_in_an_album_has_the_shape_of_its_picture_not_of_the_declared_size() {
+        let ctx = crate::icons::test_context();
+        let mut pictures = Pictures::new();
+        let id = matrix_domain::EventId::new("$v:fixture.invalid");
+        pictures.insert(id.clone(), ctx.load_texture("t", egui::ColorImage::filled([270, 480], egui::Color32::GRAY), Default::default()));
+        for (kind, shape) in [(MediaKind::Video, 270. / 480.), (MediaKind::Image, 480. / 270.)] {
+            let mut e = crate::timeline::test_media("$v:fixture.invalid", kind, "x", None);
+            // Some clients declare the recorded size of a phone video, before the turn.
+            e.media.as_mut().unwrap().dims = Some((480, 270));
+            assert!((aspect_of(&e, &pictures) - shape).abs() < 0.01, "{kind:?}");
+        }
+    }
 
     fn ev(index: u8, album: Option<&str>, who: &str) -> DemoEvent {
         let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fixture.invalid") };

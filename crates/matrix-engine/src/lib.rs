@@ -331,7 +331,10 @@ pub use video_frame::{set_linux_decoder, PosterDecoder};
 #[cfg(windows)]
 mod mf;
 pub mod video_child;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "ios", target_os = "macos", test))]
+mod video_orientation;
+#[cfg(any(windows, target_os = "ios", target_os = "macos", test))]
+#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))] // Apple only turns, the rest is Media Foundation's
 mod video_pixels;
 pub mod video_play;
 pub mod wake;

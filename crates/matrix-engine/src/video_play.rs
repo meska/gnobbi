@@ -113,6 +113,7 @@ impl VideoPlayer {
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod av {
     use super::{byte_range, container, Frame};
+    use crate::{video_orientation::{orientation, Orientation}, video_pixels::{rgba, Rect}};
     use dispatch2::DispatchQueue;
     use objc2::{define_class, msg_send, rc::Retained, runtime::{AnyObject, NSObject, ProtocolObject}, AnyThread, DefinedClass, MainThreadMarker};
     use objc2_av_foundation::{AVAssetResourceLoader, AVAssetResourceLoaderDelegate, AVAssetResourceLoadingRequest, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput, AVURLAsset};
@@ -169,6 +170,8 @@ mod av {
         item: Retained<AVPlayerItem>,
         output: Retained<AVPlayerItemVideoOutput>,
         looping: Cell<bool>,
+        /// The video output hands the pictures over as recorded, without the track's matrix.
+        orientation: Orientation,
         /// The resource loader holds its delegate weakly.
         _loader: Option<Retained<Loader>>,
     }
@@ -182,7 +185,8 @@ mod av {
         pub fn open(path: &Path) -> Option<Self> {
             let mtm = MainThreadMarker::new()?;
             let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
-            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, mtm))
+            let how = std::fs::read(path).map(|file| orientation(&file)).unwrap_or_default();
+            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, how, mtm))
         }
 
         pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
@@ -191,13 +195,14 @@ mod av {
                 let ext = container(&bytes).0;
                 let url = NSURL::URLWithString(&NSString::from_str(&format!("gnobbi-memory://video/clip.{ext}")))?;
                 let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+                let how = orientation(&bytes);
                 let loader: Retained<Loader> = Loader::new(bytes);
                 asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(DispatchQueue::main()));
-                Some(Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), mtm))
+                Some(Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, mtm))
             }
         }
 
-        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, mtm: MainThreadMarker) -> Self {
+        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, mtm: MainThreadMarker) -> Self {
             unsafe {
                 let format: Retained<AnyObject> = Retained::into_super(Retained::into_super(NSNumber::new_i32(BGRA))).into_super();
                 let key = NSString::from_str("PixelFormatType"); // kCVPixelBufferPixelFormatTypeKey
@@ -208,7 +213,7 @@ mod av {
                 if loader.is_some() {
                     player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
                 }
-                Self { player, item, output, looping: Cell::new(false), _loader: loader }
+                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader }
             }
         }
         pub fn set_looping(&self, on: bool) {
@@ -238,17 +243,13 @@ mod av {
                 if CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) != 0 { return None; }
                 let (width, height, stride) = (CVPixelBufferGetWidth(&buffer), CVPixelBufferGetHeight(&buffer), CVPixelBufferGetBytesPerRow(&buffer));
                 let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
-                let mut rgba = Vec::new();
+                let mut frame = None;
                 if !base.is_null() && width > 0 && height > 0 && stride >= width * 4 {
-                    rgba.reserve_exact(width * height * 4);
-                    for row in 0..height {
-                        for px in std::slice::from_raw_parts(base.add(row * stride), width * 4).chunks_exact(4) {
-                            rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-                        }
-                    }
+                    let rows: Vec<&[u8]> = (0..height).map(|row| std::slice::from_raw_parts(base.add(row * stride), width * 4)).collect();
+                    frame = rgba(&rows, Rect { x: 0, y: 0, w: width, h: height }, self.orientation);
                 }
                 CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
-                (!rgba.is_empty()).then_some(Frame { width, height, rgba })
+                frame
             }
         }
     }

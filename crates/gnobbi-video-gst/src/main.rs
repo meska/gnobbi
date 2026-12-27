@@ -3,12 +3,17 @@
 mod protocol;
 
 #[cfg(target_os = "linux")]
+#[path = "../../matrix-engine/src/video_orientation.rs"]
+mod video_orientation;
+
+#[cfg(target_os = "linux")]
 #[path = "../../matrix-engine/src/video_brightness.rs"]
 mod video_brightness;
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::protocol::{self, OwnedRequest, Response, VideoError};
+    use super::video_orientation::{orient, orientation};
     use gstreamer as gst;
     use gstreamer_app as gst_app;
     use gstreamer_video as gst_video;
@@ -96,6 +101,7 @@ mod linux {
     }
 
     fn poster(bytes: Vec<u8>) -> Result<Response, VideoError> {
+        let how = orientation(&bytes);
         let (pipeline, sink, rejected) = make_pipeline(bytes)?;
         pipeline.0.set_state(gst::State::Playing).map_err(|_| VideoError::InvalidMedia)?;
         let bus = pipeline.0.bus().ok_or(VideoError::BackendFault)?;
@@ -122,6 +128,7 @@ mod linux {
                 let light = super::video_brightness::mean_light(&rgba).ok_or(VideoError::InvalidMedia)?;
                 if eligible && index == 0 { best = None; }
                 if best.as_ref().is_none_or(|(b, _)| light > *b) {
+                    let (width, height, rgba) = orient(rgba, width, height, how);
                     best = Some((light, Response::Frame { pts_ms: pts, width: width as u32, height: height as u32, rgba }));
                 }
                 if !eligible { continue; }
@@ -151,6 +158,7 @@ mod linux {
     }
 
     fn playback_with(bytes: Vec<u8>, mut input: std::io::Stdin, output: &mut impl Write, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), VideoError> {
+        let how = orientation(&bytes);
         let (pipeline, sink, rejected) = make_pipeline(bytes)?;
         sink.set_property("sync", true);
         sink.set_property("drop", true);
@@ -232,8 +240,9 @@ mod linux {
                     if info.format() != gst_video::VideoFormat::Rgba { return Err(VideoError::InvalidMedia); }
                     let map = buffer.map_readable().map_err(|_| VideoError::InvalidMedia)?;
                     let rgba = compact(map.as_slice(), info.offset()[0], usize::try_from(info.stride()[0]).map_err(|_| VideoError::InvalidMedia)?, info.width() as usize, info.height() as usize)?;
+                    let (width, height, rgba) = orient(rgba, info.width() as usize, info.height() as usize, how);
                     let pts_ms = buffer.pts().and_then(|pts| sample.segment()?.downcast_ref::<gst::ClockTime>()?.to_stream_time(pts)).map(|t| t.mseconds()).unwrap_or(0);
-                    protocol::write_response(output, &Response::Frame { pts_ms, width: info.width(), height: info.height(), rgba })?;
+                    protocol::write_response(output, &Response::Frame { pts_ms, width: width as u32, height: height as u32, rgba })?;
                     output.flush().map_err(|_| VideoError::BackendFault)?;
                     progress = Instant::now();
                 }

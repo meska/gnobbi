@@ -1,7 +1,7 @@
 //! Pixel work of the Media Foundation reader that needs no Windows: rows of a BGRX picture to tight RGBA, the display
 //! aperture, the rotation tag. Kept apart from `mf.rs` so it is tested on every platform.
 
-use crate::video_play::Frame;
+use crate::{video_orientation::{Orientation, orient}, video_play::Frame};
 
 /// Visible part of a decoded picture (the decoder pads the height to a multiple of 16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,45 +44,19 @@ pub fn rows(data: &[u8], pitch: isize, width: usize, height: usize) -> Option<Ve
     )
 }
 
-/// RGBA (opaque) of `area` in `rows`, turned clockwise by `rotation` degrees (0, 90, 180, 270; anything else is 0).
-pub fn rgba(rows: &[&[u8]], area: Rect, rotation: u32) -> Option<Frame> {
+/// RGBA (opaque) of `area` in `rows`, shown as `how` says.
+pub fn rgba(rows: &[&[u8]], area: Rect, how: Orientation) -> Option<Frame> {
     let Rect { x, y, w, h } = area;
     if w == 0 || h == 0 || y.checked_add(h)? > rows.len() {
         return None;
     }
-    let mut upright = Vec::with_capacity(w * h * 4);
+    let mut recorded = Vec::with_capacity(w * h * 4);
     for row in &rows[y..y + h] {
         for px in row.get(x * 4..(x + w) * 4)?.as_chunks::<4>().0 {
-            upright.extend_from_slice(&[px[2], px[1], px[0], 255]);
+            recorded.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }
-    let (width, height, rgba) = match rotation {
-        90 | 270 => {
-            let mut turned = vec![0u8; upright.len()];
-            for (i, px) in upright.as_chunks::<4>().0.iter().enumerate() {
-                let (sx, sy) = (i % w, i / w);
-                let (nx, ny) = if rotation == 90 {
-                    (h - 1 - sy, sx)
-                } else {
-                    (sy, w - 1 - sx)
-                };
-                turned[(ny * h + nx) * 4..][..4].copy_from_slice(px);
-            }
-            (h, w, turned)
-        }
-        180 => {
-            let turned = upright
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .rev()
-                .flatten()
-                .copied()
-                .collect();
-            (w, h, turned)
-        }
-        _ => (w, h, upright),
-    };
+    let (width, height, rgba) = orient(recorded, w, h, how);
     Some(Frame {
         width,
         height,
@@ -166,6 +140,50 @@ mod tests {
         ]
     }
 
+    mod quad_turns {
+        include!("../tests/fixtures/quad_turns.rs");
+    }
+
+    #[test]
+    fn the_track_matrix_gives_the_orientation_and_broken_files_are_upright() {
+        use crate::video_orientation::orientation;
+        use quad_turns::{TURNS, turned};
+        let quad = include_bytes!("../tests/fixtures/quad.mp4");
+        let found: Vec<_> = TURNS.iter().map(|t| orientation(&turned(quad, t.1))).map(|o| (o.turn, o.mirrored)).collect();
+        assert_eq!(found, [(0, false), (90, false), (180, false), (270, false), (0, true), (90, true)]);
+        let clip = turned(quad, TURNS[1].1);
+        // Cut anywhere, the answer is the right one or «upright», never a panic.
+        for end in 0..clip.len() {
+            assert!([0, 90].contains(&orientation(&clip[..end]).turn), "{end}");
+        }
+        assert_eq!(orientation(b"\x1a\x45\xdf\xa3 webm"), Orientation::default());
+        assert_eq!(orientation(&turned(quad, [1, 1, -1, 1, 0, 0])), Orientation::default(), "not a quarter turn");
+    }
+
+    /// The pictures of `quad.mp4` as each matrix shows them, as Apple and Windows turn them.
+    #[test]
+    fn a_recorded_picture_is_shown_as_the_track_matrix_says() {
+        use crate::video_orientation::orientation;
+        use quad_turns::{TURNS, corners, turned};
+        let (red, green, blue, white) = ([0u8, 0, 255, 255], [0u8, 255, 0, 255], [255u8, 0, 0, 255], [255u8; 4]);
+        let lines: Vec<Vec<u8>> = (0..48).map(|y| (0..64).flat_map(|x| match (x < 32, y < 24) {
+            (true, true) => red,
+            (false, true) => green,
+            (true, false) => blue,
+            (false, false) => white,
+        }).collect()).collect();
+        let rows: Vec<&[u8]> = lines.iter().map(Vec::as_slice).collect();
+        let clip = include_bytes!("../tests/fixtures/quad.mp4");
+        for (name, matrix, size, expected) in TURNS {
+            let f = rgba(&rows, Rect { x: 0, y: 0, w: 64, h: 48 }, orientation(&turned(clip, matrix))).unwrap();
+            assert_eq!(((f.width, f.height), corners(f.width, f.height, &f.rgba).as_str()), (size, expected), "{name}");
+        }
+    }
+
+    fn turn(turn: u32) -> Orientation {
+        Orientation { turn, mirrored: false }
+    }
+
     fn blues(f: &Frame) -> Vec<u8> {
         f.rgba.as_chunks::<4>().0.iter().map(|p| p[2]).collect()
     }
@@ -180,20 +198,20 @@ mod tests {
             w: 3,
             h: 2,
         };
-        let f = rgba(&rows, whole, 0).unwrap();
+        let f = rgba(&rows, whole, turn(0)).unwrap();
         assert_eq!((f.width, f.height), (3, 2));
         assert_eq!(&f.rgba[..4], &[0, 0, 1, 255], "B and R swap, alpha forced");
         assert_eq!(blues(&f), [1, 2, 3, 4, 5, 6]);
-        let f = rgba(&rows, whole, 90).unwrap();
+        let f = rgba(&rows, whole, turn(90)).unwrap();
         assert_eq!((f.width, f.height), (2, 3));
         assert_eq!(blues(&f), [4, 1, 5, 2, 6, 3]);
-        let f = rgba(&rows, whole, 180).unwrap();
+        let f = rgba(&rows, whole, turn(180)).unwrap();
         assert_eq!(blues(&f), [6, 5, 4, 3, 2, 1]);
-        let f = rgba(&rows, whole, 270).unwrap();
+        let f = rgba(&rows, whole, turn(270)).unwrap();
         assert_eq!((f.width, f.height), (2, 3));
         assert_eq!(blues(&f), [3, 6, 2, 5, 1, 4]);
         assert_eq!(
-            blues(&rgba(&rows, whole, 45).unwrap()),
+            blues(&rgba(&rows, whole, turn(45)).unwrap()),
             [1, 2, 3, 4, 5, 6],
             "an odd tag is no rotation"
         );
@@ -211,7 +229,7 @@ mod tests {
                 w: 2,
                 h: 1,
             },
-            0,
+            turn(0),
         )
         .unwrap();
         assert_eq!(blues(&f), [5, 6]);
@@ -224,7 +242,7 @@ mod tests {
                     w: 2,
                     h: 1
                 },
-                0
+                turn(0)
             )
             .is_none(),
             "past the row"
@@ -238,7 +256,7 @@ mod tests {
                     w: 1,
                     h: 2
                 },
-                0
+                turn(0)
             )
             .is_none(),
             "past the last row"

@@ -8,6 +8,7 @@
 
 use crate::{
     video_child::{Cmd, Job, MAX_SIDE, Msg},
+    video_orientation::{Orientation, orientation},
     video_pixels::{Rect, aperture, rgba, rows},
     video_play::{Frame, container},
 };
@@ -113,7 +114,8 @@ pub struct Reader {
     reader: IMFSourceReader,
     size: (usize, usize),
     area: Option<Rect>,
-    rotation: u32,
+    /// From the file's track matrix: `MF_MT_VIDEO_ROTATION` cannot tell a mirrored picture.
+    orientation: Orientation,
     /// Bytes per row and direction of the flat buffer, only when the buffer has no 2-D view.
     pitch: isize,
     pub duration: f64,
@@ -159,11 +161,6 @@ impl Reader {
                 out(|p| (api.reader)(source.as_raw(), attributes.as_raw(), p))?;
             reader.SetStreamSelection(ALL, false).ok()?;
             reader.SetStreamSelection(VIDEO, true).ok()?;
-            let rotation = reader
-                .GetNativeMediaType(VIDEO, 0)
-                .ok()
-                .and_then(|t| t.GetUINT32(&MF_MT_VIDEO_ROTATION).ok())
-                .unwrap_or(0);
             let wanted: IMFMediaType = out(|p| (api.media_type)(p))?;
             wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ok()?;
             wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).ok()?;
@@ -183,7 +180,7 @@ impl Reader {
                 reader,
                 size: (0, 0),
                 area: None,
-                rotation,
+                orientation: orientation(bytes),
                 pitch: 0,
                 duration,
                 _com: com,
@@ -282,7 +279,7 @@ impl Reader {
                     let lines: Vec<&[u8]> = (0..h)
                         .map(|y| std::slice::from_raw_parts(top.offset(y as isize * pitch as isize), w * 4))
                         .collect();
-                    rgba(&lines, area, self.rotation)
+                    rgba(&lines, area, self.orientation)
                 })
                 .flatten();
                 let _ = flat.Unlock2D();
@@ -296,7 +293,7 @@ impl Reader {
                 w,
                 h,
             )
-            .and_then(|lines| rgba(&lines, area, self.rotation));
+            .and_then(|lines| rgba(&lines, area, self.orientation));
             let _ = buffer.Unlock();
             frame
         }

@@ -35,9 +35,11 @@ struct Case {
     running: Option<u64>,
     /// The in-app player already hands over pictures for it.
     playing: bool,
+    /// Those pictures are upright (270x480) although the thumbnail lies on its side.
+    upright: bool,
 }
 
-const BARE: Case = Case { size: None, dims: None, thumb: false, fetched: false, running: None, playing: false };
+const BARE: Case = Case { size: None, dims: None, thumb: false, fetched: false, running: None, playing: false, upright: false };
 
 struct Frame {
     texts: Vec<(String, Pos2)>,
@@ -46,6 +48,8 @@ struct Frame {
     discs: Vec<Pos2>,
     /// Image shapes (a thumbnail painted from a texture).
     pictures: usize,
+    /// Where those textures are drawn.
+    images: Vec<Rect>,
     acts: Acts,
 }
 
@@ -73,7 +77,7 @@ fn run(case: Case, width: f32, click: Option<Pos2>) -> Frame {
         pictures.insert(id.clone(), ctx.load_texture("thumb", ColorImage::filled([480, 270], Color32::GRAY), Default::default()));
     }
     let mut last = None;
-    let playing = case.playing.then(|| ctx.load_texture("playing", ColorImage::filled([480, 270], Color32::RED), Default::default()));
+    let playing = case.playing.then(|| ctx.load_texture("playing", ColorImage::filled(if case.upright { [270, 480] } else { [480, 270] }, Color32::RED), Default::default()));
     for frame in 0..6 {
         let events = match (click, frame) {
             (Some(pos), 4) => vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }],
@@ -92,11 +96,11 @@ fn run(case: Case, width: f32, click: Option<Pos2>) -> Frame {
             row(ui, &e, &pictures, &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT);
         });
         out.textures_delta.clear();
-        let mut f = Frame { texts: Vec::new(), tiles: Vec::new(), discs: Vec::new(), pictures: 0, acts };
+        let mut f = Frame { texts: Vec::new(), tiles: Vec::new(), discs: Vec::new(), pictures: 0, images: Vec::new(), acts };
         for s in &out.shapes {
             match &s.shape {
                 Shape::Text(t) => f.texts.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
-                Shape::Rect(r) if r.fill_texture_id() != egui::TextureId::default() => f.pictures += 1,
+                Shape::Rect(r) if r.fill_texture_id() != egui::TextureId::default() => { f.pictures += 1; f.images.push(r.rect); }
                 Shape::Rect(r) if r.corner_radius == CornerRadius::same(8) && r.rect.height() > 60. => f.tiles.push(r.rect),
                 Shape::Mesh(_) => f.pictures += 1,
                 Shape::Circle(c) if c.radius == 14. => f.discs.push(c.center),
@@ -239,5 +243,15 @@ fn the_fullscreen_icon_stays_inside_the_window_and_apart_from_the_save_disc_when
             assert!(d.x - 14. >= 0. && d.x + 14. <= width && d.y - 14. >= 0., "a disc is cut by the window at {width}: {:?}", f.discs);
         }
         assert!(f.discs[0].distance(f.discs[1]) > 28., "the two discs do not overlap at {width}: {:?}", f.discs);
+    }
+}
+
+/// A sender's thumbnail without the track's turn: once it plays, the bubble takes the shape of the played picture instead of squashing it.
+#[test]
+fn a_playing_video_keeps_its_own_proportions() {
+    for width in [436., 1280.] {
+        let case = Case { thumb: true, fetched: true, playing: true, upright: true, ..BARE };
+        let picture = run(case, width, None).images[0];
+        assert!((picture.width() / picture.height() - 270. / 480.).abs() < 0.01, "{width}: {picture:?}");
     }
 }
