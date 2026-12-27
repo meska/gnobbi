@@ -45,6 +45,8 @@ pub struct Item {
     pub title: String,
     /// Size, duration, site: data only, may be empty.
     pub detail: String,
+    /// A picture's file and the frames its thumbnail plays if it moves.
+    pub anim: Option<(std::path::PathBuf, crate::animation::Owned)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -126,7 +128,7 @@ pub fn show(ctx: &egui::Context, s: &mut Sheet, t: &DesignTokens) -> Option<Acti
                 Phase::Pick => {}
             }
             if !compact && !busy {
-                preview(ui, &s.items, t);
+                preview(ui, &mut s.items, t);
             }
             if footer(ui, s, side, t) {
                 action = Some(Action::Send);
@@ -199,7 +201,10 @@ fn targets(ui: &mut egui::Ui, s: &mut Sheet, t: &DesignTokens) {
 }
 
 /// What is being shared, on one row: picture or type tile, title, detail. Several items: the first one's picture and their number.
-fn preview(ui: &mut egui::Ui, items: &[Item], t: &DesignTokens) {
+pub(crate) fn preview(ui: &mut egui::Ui, items: &mut [Item], t: &DesignTokens) {
+    if let Some(Item { thumb: Some(tex), anim: Some((path, anim)), .. }) = items.first_mut() {
+        anim.play(ui.ctx(), tex, crate::animation::Source::File(path));
+    }
     let Some(first) = items.first() else { return };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), THUMB), Sense::hover());
     let many = items.len() > 1;
@@ -321,7 +326,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
 fn fixture(ctx: &egui::Context, state: &str) -> Sheet {
     let pixels: Vec<u8> = (0..96 * 96).flat_map(|i| [60 + (i % 96) as u8, 150 - (i / 96) as u8, 190, 255]).collect();
     let picture = ctx.load_texture("share-demo", egui::ColorImage::from_rgba_unmultiplied([96, 96], &pixels), Default::default());
-    let item = |kind, thumb, title: &str, detail: &str| Item { kind, thumb, title: title.to_owned(), detail: detail.to_owned() };
+    let item = |kind, thumb, title: &str, detail: &str| Item { kind, thumb, title: title.to_owned(), detail: detail.to_owned(), anim: None };
     let items = match state {
         "text" => vec![item(Kind::Text, None, "Ci vediamo domani alle 18 davanti alla stazione, porto io le chiavi", "")],
         "link" => vec![item(Kind::Link, None, "Orari dei treni regionali", "trenitalia.com")],

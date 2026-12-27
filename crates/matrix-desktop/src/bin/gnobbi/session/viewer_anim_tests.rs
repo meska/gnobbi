@@ -23,8 +23,8 @@ fn gif() -> Vec<u8> {
     let mut out = Vec::new();
     {
         let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
-        for red in [0, 255] {
-            encoder.encode_frame(image::Frame::from_parts(image::RgbaImage::from_pixel(40, 30, image::Rgba([red, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(100, 1))).unwrap();
+        for (red, ms) in [(0, 40), (255, 60)] {
+            encoder.encode_frame(image::Frame::from_parts(image::RgbaImage::from_pixel(40, 30, image::Rgba([red, 0, 0, 255])), 0, 0, image::Delay::from_numer_denom_ms(ms, 1))).unwrap();
         }
     }
     out
@@ -74,13 +74,13 @@ impl Screen {
     }
 }
 
-/// Two instants 100 ms apart show two different frames.
+/// Two instants 50 ms apart show two different frames (all the fixtures: 40 ms, then 60 ms).
 #[track_caller]
 fn moves(screen: &mut Screen, what: &str, mut pass: impl FnMut(&mut Screen)) {
     pass(screen);
     pass(screen);
     let first = screen.shown().1;
-    crate::animation::advance(100);
+    crate::animation::advance(50);
     pass(screen);
     pass(screen);
     assert_ne!(screen.shown().1, first, "{what}: the picture does not move");
@@ -193,11 +193,37 @@ fn the_preview_before_sending_plays_in_the_three_formats() {
             card(&mut screen);
             seen.insert(screen.shown().1.to_array());
             if seen.len() > 1 { break; }
-            crate::animation::advance(100);
+            crate::animation::advance(50);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(seen.len() > 1, "{format}: the send preview does not move");
         drop(pending);
         assert_eq!(crate::animation::owned(), 0, "{format}: a removed preview holds no frames");
     }
+}
+
+/// What another app shares into Gnobbi: the thumbnail of the share sheet, read from its file.
+#[test]
+fn the_share_sheet_thumbnail_plays() {
+    let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::animation::clear();
+    let ctx = crate::icons::test_context();
+    let tokens = matrix_desktop::Theme::Classic.tokens();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.gif");
+    std::fs::write(&path, gif()).unwrap();
+    let thumb = ctx.load_texture("share-thumb", egui::ColorImage::filled([40, 30], egui::Color32::BLACK), Default::default());
+    let mut items = vec![crate::share_sheet::Item { kind: crate::share_sheet::Kind::Image, thumb: Some(thumb), title: "a.gif".into(), detail: String::new(), anim: Some((path, Default::default())) }];
+    let mut screen = Screen::default();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..200 {
+        screen.pass(&ctx, Vec::new(), |ui| crate::share_sheet::preview(ui, &mut items, &tokens));
+        seen.insert(screen.shown().1.to_array());
+        if seen.len() > 1 { break; }
+        crate::animation::advance(50);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(seen.len() > 1, "the share preview does not move");
+    drop(items);
+    assert_eq!(crate::animation::owned(), 0);
 }

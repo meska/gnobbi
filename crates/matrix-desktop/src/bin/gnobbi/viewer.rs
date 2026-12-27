@@ -169,6 +169,8 @@ pub struct Viewer {
     avatar: bool,
     pub name: String,
     original: Option<egui::TextureHandle>,
+    /// The frames of a moving original.
+    anim: Option<crate::animation::Owned>,
     pub failed: bool,
     /// Automatic reads of the original already started again, and when the next one is due.
     tries: u8,
@@ -197,7 +199,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -224,8 +226,12 @@ impl Viewer {
         matrix_domain::vtrace!("viewer set_original id={} ok={} err={:?} tries={}", self.id.as_str(), result.is_ok(), result.as_ref().err(), self.tries);
         match result {
             Ok(p) => {
-                let image = egui::ColorImage::from_rgba_unmultiplied([p.width as usize, p.height as usize], &p.rgba);
+                // With «reduce motion» the sharp still stays.
+                let anim = p.anim.filter(|_| !crate::mobile::reduce_motion());
+                let (width, height, rgba) = anim.as_ref().map_or((p.width, p.height, &p.rgba), |a| (a.width, a.height, &a.rgba[0]));
+                let image = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba);
                 self.original = Some(ctx.load_texture(format!("original-{}", self.id.as_str()), image, Default::default()));
+                self.anim = anim.map(crate::animation::Owned::new);
             }
             // A read that failed in passing is asked again (twice); the picture shows its thumbnail or a loading tile until then.
             Err(e) => match RETRY_AFTER.get(usize::from(self.tries)).filter(|_| matches!(e, MediaError::Failed | MediaError::Deadline)) {
@@ -417,6 +423,9 @@ impl Viewer {
                 }); }
                 if self.opening && let Some((got, total)) = transfer {
                     ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
+                }
+                if let (Some(anim), Some(original)) = (&self.anim, &self.original) {
+                    anim.step(ui.ctx(), original);
                 }
                 let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
                 let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());

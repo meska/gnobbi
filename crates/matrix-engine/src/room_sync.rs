@@ -2431,8 +2431,12 @@ async fn cached_image(
         .find_map(|v| cache.get(&key(v)).map(|b| (v, b.to_vec())))
         .or_else(|| crate::media::auto_get(tag.scope(), event).map(|b| (Original, b)));
     let Some((variant, bytes)) = hit else { return Ok(None) };
-    let limit = if original { (crate::media_sdk::LARGE_VIEW_SIDE, crate::media_sdk::LARGE_VIEW_SIDE) } else { (320, 240) };
-    let preview = crate::media_sdk::decode_within(bytes.clone(), crate::media_sdk::mime_or_svg(&bytes).ok_or(MediaError::InvalidImage)?, tag, limit).await?;
+    let mime = crate::media_sdk::mime_or_svg(&bytes).ok_or(MediaError::InvalidImage)?;
+    let preview = if original {
+        crate::media_sdk::decode_original(bytes.clone(), mime, tag).await?
+    } else {
+        crate::media_sdk::decode_within(bytes.clone(), mime, tag, (320, 240)).await?
+    };
     Ok(Some(crate::media::DownloadedPng { variant, bytes, preview }))
 }
 
