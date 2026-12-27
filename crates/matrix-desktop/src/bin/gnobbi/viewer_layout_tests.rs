@@ -380,6 +380,33 @@ fn the_controls_float_over_the_media_inside_the_safe_area_on_dark_discs() {
     assert!(safe().contains_rect(c), "counter {c:?}");
 }
 
+/// WCAG contrast of two opaque grays.
+fn contrast(a: f32, b: f32) -> f32 {
+    let l = |v: f32| { let c = v / 255.; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+    (l(a.max(b)) + 0.05) / (l(a.min(b)) + 0.05)
+}
+
+#[test]
+fn the_position_bar_reads_on_light_and_dark_video() {
+    let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();
+    let (_, shapes) = p.frame(vec![]);
+    // The 6 px bars in paint order: what is left to play, then what was played.
+    let bars: Vec<_> = shapes.iter().filter_map(|s| match s { Shape::Rect(r) if r.rect.height() == 6. => Some(r), _ => None }).collect();
+    let [track, filled] = bars[..] else { panic!("expected the track and its filled part: {bars:?}") };
+    let veil = shapes.iter().find_map(|s| match s {
+        Shape::Rect(r) if r.rect.height() > 6. && r.rect.contains_rect(track.rect.expand(2.)) && r.fill.r() == 0 && r.fill.a() > 0 => Some(r.fill),
+        _ => None,
+    }).expect("no dark veil under the position bar");
+    // Premultiplied colour over an opaque gray.
+    let over = |top: egui::Color32, under: f32| f32::from(top.r()) + under * (1. - f32::from(top.a()) / 255.);
+    for video in [0., 245., 255.] {
+        let ground = over(veil, video);
+        let (rest, done) = (over(track.fill, ground), over(filled.fill, over(track.fill, ground)));
+        assert!(contrast(rest, ground) >= 3., "video {video}: bar left to play {:.2}:1", contrast(rest, ground));
+        assert!(contrast(done, rest) >= 3., "video {video}: played part {:.2}:1", contrast(done, rest));
+    }
+}
+
 #[test]
 fn a_tap_hides_the_controls_of_a_sideways_phone_and_the_next_one_brings_them_back() {
     let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();

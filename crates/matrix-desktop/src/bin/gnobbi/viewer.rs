@@ -23,6 +23,8 @@ const OVERLAY_ALPHA: u8 = 150;
 const OVERLAY_HOT_ALPHA: u8 = 215;
 const PLAY_ALPHA: u8 = 140;
 const PLAY_DISC: f32 = 56.;
+/// What is left to play in the position bar: 3:1 both from the veil under it and from the white played part.
+const TRACK_REST: egui::Color32 = egui::Color32::from_gray(118);
 /// A video control's and a stepping button's square on touch.
 const TOUCH_CONTROL: f32 = 44.;
 
@@ -361,7 +363,9 @@ impl Viewer {
         let (icon, label) = if playing { (crate::icons::Icon::Pause, i18n::t("Pause")) } else { (crate::icons::Icon::Play, i18n::t("Play")) };
         let pressed = disc_button(ui, button, ui.id().with("video-toggle"), icon, true, label).clicked();
         let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), 6.));
-        ui.painter().rect_filled(track, 3., egui::Color32::from_black_alpha(OVERLAY_ALPHA));
+        // The darker veil: over a white frame the discs' one is too light for two 3:1 steps (veil, left to play, played).
+        ui.painter().rect_filled(track.expand(6.), 9., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
+        ui.painter().rect_filled(track, 3., TRACK_REST);
         let done = view.duration.max(f32::EPSILON);
         let filled = egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (view.position / done).clamp(0., 1.), track.bottom()));
         ui.painter().rect_filled(filled, 3., egui::Color32::WHITE);
