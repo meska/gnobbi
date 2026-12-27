@@ -1940,6 +1940,7 @@ impl Session {
             let live = self.history.is_live(&result.tag);
             let events = if live { self.history.apply_live(result) } else { self.history.apply(result) };
             if let (Some(events), Some(messages)) = (events, &mut self.messages) {
+                if let Some(saved) = self.history.take_superseded() { messages.forget_server(&saved); }
                 if live { messages.refresh_server(events); } else { messages.prepend_server(events); }
                 changed = true;
             }
@@ -6775,6 +6776,42 @@ mod leave_tests {
         assert!(s.open_room(&scope(OTHER)));
         frames(&mut s);
         assert!(s.pending_open.is_none() && s.room_error.is_none() && open_room_is(&s, OTHER));
+    }
+
+    /// The rows on screen after a tap whose open answered with the saved page, then with the timeline's full list.
+    fn tapped_rows(saved: &[&str], full: &[&str]) -> Vec<String> {
+        use matrix_engine::history::{HistoryEvent, HistoryPage, HistoryResult, HistorySender};
+        let mut s = session();
+        frames(&mut s);
+        let (mut asked, mut results) = s.capture_history();
+        tap(&mut s, OTHER, "$new", None);
+        frames(&mut s);
+        looked_up(&mut s, "$new", true, None);
+        let open = std::iter::from_fn(|| asked.try_recv().ok()).filter(|r| r.open).last().expect("open request");
+        let row = |id: &&str| HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: EventId::new(*id), body: "text".into(), outgoing: false,
+            timestamp_ms: 1, sender: HistorySender::new("@peer:t.invalid", None), video: None, audio: None,
+            styles: Vec::new(), mentions: Vec::new(), highlighted: false, thread: None, thread_root: None, reply_to: None,
+            status: false, status_row: None, reactions: Vec::new(), utd: false, attachment_name: None, attachment_size: None, media: None,
+        };
+        for ids in [saved, full] {
+            let page = HistoryPage { tag: open.tag.clone(), events: ids.iter().map(row).collect(), next: Some("older".into()), local: vec![] };
+            assert!(results.try_send(HistoryResult { tag: open.tag.clone(), page: Ok(page) }).is_ok());
+            frames(&mut s);
+        }
+        s.messages.as_ref().unwrap().events().iter().map(|e| match &e.id.id { TimelineId::Server(id) => id.as_str().to_owned(), other => format!("{other:?}") }).collect()
+    }
+
+    /// The saved list is older than the sync that brought the notified message: the full list must not land above it.
+    #[test]
+    fn a_tapped_message_the_saved_list_lacks_stays_in_server_order() {
+        assert_eq!(tapped_rows(&["$later", "$latest"], &["$old", "$later", "$latest", "$new"]), ["$old", "$later", "$latest", "$new"]);
+    }
+
+    /// After a long absence the full list shares no row with the saved one: the saved rows are older and page back in later.
+    #[test]
+    fn a_full_list_past_a_hole_replaces_the_saved_one() {
+        assert_eq!(tapped_rows(&["$saved"], &["$new", "$newest"]), ["$new", "$newest"]);
     }
 
     /// Two sessions in the real window; a tap on the other room, drawn for a few frames.

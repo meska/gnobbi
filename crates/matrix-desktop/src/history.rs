@@ -354,6 +354,13 @@ impl DemoHistory {
         self.insert_server(events, true)
     }
 
+    /// Drops the server rows `ids`, shown or hidden: the page that replaces them follows.
+    pub fn forget_server(&mut self, ids: &std::collections::HashSet<EventId>) {
+        let keep = |row: &DemoEvent| !matches!(&row.id.id, TimelineId::Server(id) if ids.contains(id));
+        self.events.retain(keep);
+        self.hidden.retain(keep);
+    }
+
     /// Current scoped snapshots may replace loaded bodies; older pages/ACKs may not.
     pub fn refresh_server(&mut self, events: Vec<matrix_engine::history::HistoryEvent>) -> bool {
         let mut changed_body = false;

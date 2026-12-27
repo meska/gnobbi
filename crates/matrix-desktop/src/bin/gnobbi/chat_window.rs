@@ -74,6 +74,7 @@ impl ChatWindow {
         let live = self.history.is_live(&result.tag);
         let events = if live { self.history.apply_live(result) } else { self.history.apply(result) };
         if let (Some(events), Some(messages)) = (events, &mut self.messages) {
+            if let Some(saved) = self.history.take_superseded() { messages.forget_server(&saved); }
             if live { messages.refresh_server(events); } else { messages.prepend_server(events); }
         }
         if let (Some(local), Some(messages)) = (self.history.take_local(), &mut self.messages) {

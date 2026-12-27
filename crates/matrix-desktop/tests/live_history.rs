@@ -708,9 +708,11 @@ fn selecting_a_room_asks_to_open_it_and_the_saved_page_then_the_gap_both_land() 
     assert!(open.open, "selection opens through the saved messages");
     let saved = view.apply(page(&open, &["$a", "$b"], None)).unwrap();
     assert_eq!(saved.len(), 2);
-    let gap = view.apply(page(&open, &["$a", "$b", "$c"], None)).unwrap();
-    assert_eq!(gap.len(), 1);
-    assert_eq!(gap[0].event_id.as_str(), "$c");
+    assert!(view.take_superseded().is_none(), "the saved page replaces nothing");
+    // The full list is handed over whole and replaces the saved rows: its order is the room's.
+    let full = view.apply(page(&open, &["$a", "$b", "$c"], None)).unwrap();
+    assert_eq!(full.iter().map(|e| e.event_id.as_str()).collect::<Vec<_>>(), ["$a", "$b", "$c"]);
+    assert_eq!(view.take_superseded(), Some([EventId::new("$a"), EventId::new("$b")].into()));
     view.activity(&room);
     assert!(
         !view.refresh().unwrap().open,

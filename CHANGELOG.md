@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Chat aperta da una notifica (o mentre arrivano messaggi nuovi): il messaggio resta in fondo al suo posto, non più sopra messaggi più vecchi.
 
 - Impostazioni su telefono (Android e iPhone): non compaiono più le voci che valgono solo su computer («Chiudi nella tray», la scelta «Icona» e la sezione «Sistema» vuota).
 - Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.

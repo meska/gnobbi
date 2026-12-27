@@ -66,6 +66,8 @@ pub struct HistorySession {
     live_cursors: HashSet<String>,
     /// The unsent messages of the newest read, until the window takes them (`take_local`).
     local: Option<Vec<matrix_engine::history::LocalEcho>>,
+    /// Rows of the saved list that the full one replaces, until the window takes them (`take_superseded`).
+    superseded: Option<HashSet<EventId>>,
 }
 impl Default for HistorySession {
     fn default() -> Self {
@@ -94,6 +96,7 @@ impl HistorySession {
             live_rows: Vec::new(),
             live_cursors: HashSet::new(),
             local: None,
+            superseded: None,
         }
     }
     /// None cancels on removal of the selected room. Same-room sync is a no-op.
@@ -112,6 +115,7 @@ impl HistorySession {
         self.live_rows.clear();
         self.live_cursors.clear();
         self.local = None;
+        self.superseded = None;
         self.pagination_tag = None;
         self.scope = scope.clone();
         self.next = None;
@@ -134,6 +138,11 @@ impl HistorySession {
         }
         match result.page {
             Ok(page) if self.views.accepts(&page.tag) => {
+                // A second answer to the same request: the room's full list after the saved one. It may hold messages
+                // newer than the saved ones, so it replaces them: put above, they would show out of order.
+                if self.status != HistoryStatus::Loading && !page.events.is_empty() {
+                    self.superseded = Some(self.seen.drain().map(|(id, _)| id).collect());
+                }
                 // An older page asked right after the saved one (a jump) cancels the full list behind it: read the newest rows once.
                 self.dirty |= std::mem::take(&mut self.fresh);
                 // An empty projection has no cursor even when the SDK has not reached the start.
@@ -305,6 +314,11 @@ impl HistorySession {
     /// The unsent messages the last page of the room's tail listed (empty: none), once.
     pub fn take_local(&mut self) -> Option<Vec<matrix_engine::history::LocalEcho>> {
         self.local.take()
+    }
+
+    /// The rows to drop before the page just applied goes in, once.
+    pub fn take_superseded(&mut self) -> Option<HashSet<EventId>> {
+        self.superseded.take()
     }
 
     /// An older page failed (not the tail read, which `load_older` cannot retry).
