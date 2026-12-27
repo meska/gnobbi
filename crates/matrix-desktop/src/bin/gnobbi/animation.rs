@@ -22,6 +22,14 @@ fn now() -> Instant { thread_local!(static T: Instant = Instant::now()); T.with(
 #[cfg(test)]
 thread_local!(static SKEW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
 
+/// Test clock: moves this thread's time on.
+#[cfg(test)]
+pub fn advance(ms: u64) { SKEW.with(|d| d.set(d.get() + Duration::from_millis(ms))); }
+
+/// Test hook: the players of the viewer and of the send previews (their keys start with «own:»).
+#[cfg(test)]
+pub fn owned() -> usize { STATE.with_borrow(|s| s.players.keys().filter(|k| k.starts_with("own:")).count()) }
+
 /// Where the loop of `key` starts. The cells of the sticker/GIF tabs (mxc keys) all count from one instant, so equal delays
 /// end at the same instant and one repaint serves them all (12 GIFs at 80 ms: ~12 passes/s, not one per cell per frame).
 fn phase_start(key: &str) -> Instant {

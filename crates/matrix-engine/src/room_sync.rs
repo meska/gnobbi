@@ -2534,6 +2534,9 @@ mod cached_image_animation_tests {
                 assert_eq!(got.variant, Original, "case {index}");
                 let anim = got.preview.anim.expect("animates");
                 assert_eq!((anim.rgba.len(), anim.width.max(anim.height) <= 512), (2, true), "case {index}");
+                // The viewer's read of the same event: frames too.
+                let large = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, true, true).await.unwrap();
+                assert_eq!(large.preview.anim.expect("animates in the viewer").rgba.len(), 2, "case {index}");
                 server.abort();
                 continue;
             }
@@ -2581,6 +2584,35 @@ mod cached_image_animation_tests {
             assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("/download/") && p.contains("/original")).count(), 1);
             server.abort();
             crate::media::auto_clear(scope.account_id);
+        }
+    }
+
+    /// The large view reads the original: it keeps the still at its own size (what «Copy» uses) and gets the bubble's frames.
+    #[tokio::test]
+    async fn the_large_view_original_of_a_moving_picture_has_its_frames() {
+        let scope = RoomScope { account_id: AccountId::new(987626), room_id: RoomId::new("!viewer:fixture.invalid") };
+        let mut requests = crate::ViewRequests::new();
+        let tag = requests.start(scope.clone()).unwrap();
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for red in [0, 255] {
+                encoder.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(640, 360, image::Rgba([red, 0, 0, 255])))).unwrap();
+            }
+        }
+        let webp = include_bytes!("../tests/fixtures/two-frame.webp").as_slice();
+        let apng = include_bytes!("../tests/fixtures/two-frame-apng.png").as_slice();
+        for (i, original) in [gif.as_slice(), webp, apng].into_iter().enumerate() {
+            let event = EventId::new(format!("$viewer{i}:fixture.invalid"));
+            let mut cache = MediaCache::new(1024 * 1024);
+            assert!(cache.insert(MediaKey { variant: MediaVariant::Original, scope: scope.clone(), event_id: event.clone() }, original.to_vec()));
+            let got = cached_image(&mut cache, &tag, &event, true).await.unwrap().unwrap().preview;
+            let anim = got.anim.unwrap_or_else(|| panic!("case {i}: no frames"));
+            assert_eq!(anim.rgba.len(), 2, "case {i}");
+            assert_ne!(anim.rgba[0], anim.rgba[1], "case {i}");
+            if i == 0 {
+                assert_eq!((got.width, got.height, got.rgba.len()), (640, 360, 640 * 360 * 4), "the still stays full size");
+            }
         }
     }
 
