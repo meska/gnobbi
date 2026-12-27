@@ -107,8 +107,8 @@ pub(crate) async fn fetch_cached(
     cap: usize,
 ) -> matrix_sdk::Result<Vec<u8>> {
     let since = crate::media_cache::clears();
-    if let Ok(store) = client.media_store().lock().await
-        && let Ok(Some(hit)) = store.get_media_content(request).await
+    let stored = async { client.media_store().lock().await.ok()?.get_media_content(request).await.ok()? };
+    if let Some(hit) = crate::media_cache::read(stored).await
         && hit.len() <= cap
         && sniff(&hit).is_some()
     {

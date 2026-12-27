@@ -100,21 +100,43 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
             .add_media_content(&request("outgoing"), vec![2; MIB], IgnoreMediaRetentionPolicy::Yes).await.unwrap();
         until(async || used().unwrap() > 400 * MIB as u64).await;
 
+        let writing = state().gate.read().await;
         set_limit(300 * MIB as u64);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(size_of(&client).await.unwrap() > 400 * MIB as u64, "no cleanup while a file is being written");
+        drop(writing);
         until(async || used().unwrap() < 300 * MIB as u64).await;
         assert!(!stored(&client, "a").await && stored(&client, "b").await, "the least recently used goes first");
         let policy = client.media().media_retention_policy().await.unwrap();
         assert_eq!(policy.last_access_expiry, Some(Duration::from_secs(30 * 24 * 3600)));
 
         // Growing past the size cleans too, without a new setting.
-        keep(&client, &request("c"), vec![1; 200 * MIB], clears()).await;
+        let writing = state().gate.read().await;
+        client.media_store().lock().await.unwrap()
+            .add_media_content(&request("c"), vec![1; 200 * MIB], IgnoreMediaRetentionPolicy::No).await.unwrap();
+        refresh();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(size_of(&client).await.unwrap() > 400 * MIB as u64, "no cleanup while a file is being written");
+        drop(writing);
         // Watching the size, not the entries: a read would refresh their last access.
         until(async || size_of(&client).await.is_some_and(|size| size < 300 * MIB as u64)).await;
         assert!(!stored(&client, "b").await && stored(&client, "c").await);
         until(async || client.media().media_retention_policy().await.unwrap().max_cache_size == Some(300 * MIB as u64)).await;
 
+        // What only waits to be sent is over the size: cleaning would remove nothing, so it is not asked for.
+        client.media_store().lock().await.unwrap()
+            .add_media_content(&request("big outgoing"), vec![2; 200 * MIB], IgnoreMediaRetentionPolicy::Yes).await.unwrap();
+        refresh();
+        until(async || used().unwrap() > 400 * MIB as u64).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await; // the one cleanup that finds it cannot go lower
+        let writing = state().gate.read().await;
+        refresh();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(state().gate.try_read().is_ok(), "a cleanup is waiting to run again");
+        drop(writing);
+
         clear();
-        until(async || used().unwrap() < empty + 2 * MIB as u64).await;
+        until(async || used().unwrap() < empty + 203 * MIB as u64).await;
         assert!(!stored(&client, "c").await);
         assert!(stored(&client, "outgoing").await, "an attachment still to be sent is not a cache entry");
         until(async || client.media().media_retention_policy().await.unwrap().max_cache_size == Some(MAX_FILE.max(300 * MIB as u64))).await;
@@ -127,28 +149,23 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
 }
 
 #[test]
-fn a_file_downloaded_while_the_store_is_being_cleaned_is_kept() {
+fn bytes_never_wait_for_a_cleanup() {
     run(async {
-        let dir = std::env::temp_dir().join(format!("gnobbi-media-busy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir(&dir).unwrap();
-        let client = sqlite_client(&dir).await;
-        set_limit(300 * MIB as u64);
-        let service = tokio::spawn(serve(client.clone()));
-        until(async || used().is_some()).await;
-        for name in ["a", "b"] {
-            keep(&client, &request(name), vec![1; 200 * MIB], clears()).await;
-            tokio::time::sleep(Duration::from_millis(1100)).await;
-        }
-        keep(&client, &request("c"), vec![1; 200 * MIB], clears()).await;
-        tokio::time::sleep(Duration::from_millis(20)).await; // the cleanup for «c» is running
-        keep(&client, &request("d"), vec![1; MIB], clears()).await;
-        until(async || size_of(&client).await.is_some_and(|size| size < 300 * MIB as u64)).await;
-        assert!(stored(&client, "d").await);
-        service.abort();
-        let _ = service.await;
-        drop(client);
-        let _ = std::fs::remove_dir_all(dir);
+        let client = client().await;
+        let soon = Duration::from_secs(2);
+        let cleaning = state().gate.write().await;
+        tokio::time::timeout(soon, keep(&client, &request("picture"), vec![7; 100], clears())).await.expect("the picture waited for the cleanup");
+        let mut delivered = false;
+        tokio::time::timeout(soon, deliver_then_keep(
+            &AtomicBool::new(false),
+            async { keep(&client, &request("video"), vec![7; 100], clears()).await },
+            async |()| delivered = true,
+        )).await.expect("the next media request waited for the cleanup");
+        // A read of the store that the cleanup keeps locked gives up: it is a miss, the file comes from the network.
+        assert_eq!(tokio::time::timeout(soon, read(std::future::pending::<Option<()>>())).await, Ok(None));
+        assert_eq!(read(async { Some(1) }).await, Some(1));
+        drop(cleaning);
+        assert!(delivered && !stored(&client, "picture").await && !stored(&client, "video").await, "not stored: only a later miss");
     });
 }
 

@@ -24,7 +24,8 @@ struct Wanted {
 
 struct State {
     wanted: watch::Sender<Wanted>,
-    /// Store writes hold it shared, emptying and cleaning hold it alone: a write never lands during or after them.
+    /// Store writes hold it shared, emptying and cleaning hold it alone. A write that finds them running is dropped,
+    /// never queued: nobody's bytes wait for a cleanup.
     gate: tokio::sync::RwLock<()>,
     /// Space taken by each running account (`None` until read).
     accounts: Mutex<BTreeMap<u64, Option<u64>>>,
@@ -178,7 +179,7 @@ pub(crate) async fn serve(client: matrix_sdk::Client) {
             // A zero limit removes every cached file and leaves what waits to be sent (it ignores the policy).
             clean_under(&client, 0, keep).await;
         } else if let Some(size) = size && applied != Some(size) {
-            let _alone = state().gate.write().await; // a write during the VACUUM fails and is lost
+            let _alone = state().gate.write().await; // a write during the VACUUM would fail
             clean_to(&client, size).await;
         } else if let Some(size) = size && size_of(&client).await.is_some_and(|used| over(used, size, left)) {
             let _alone = state().gate.write().await;
@@ -204,6 +205,17 @@ pub(crate) fn clears() -> u64 {
     state().wanted.borrow().clears
 }
 
+/// How long a picture already stored may take to be read while a cleanup runs.
+const CLEANING_READ: Duration = Duration::from_millis(500);
+
+/// A store read that does not wait out a cleanup, which keeps the database locked while it rewrites it.
+pub(crate) async fn read<T>(work: impl Future<Output = Option<T>>) -> Option<T> {
+    if state().gate.try_read().is_ok() {
+        return work.await;
+    }
+    tokio::time::timeout(CLEANING_READ, work).await.ok().flatten()
+}
+
 struct Write {
     client: matrix_sdk::Client,
     key: MediaRequestParameters,
@@ -212,10 +224,10 @@ struct Write {
 }
 
 impl Write {
-    /// A store error is only a later miss.
+    /// A store error, or a cleanup running now, is only a later miss.
     async fn run(self) {
         {
-            let _shared = state().gate.read().await;
+            let Ok(_shared) = state().gate.try_read() else { return };
             if clears() != self.since {
                 return;
             }
