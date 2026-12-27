@@ -415,14 +415,6 @@ fn a_paused_video_still_resumes_from_the_play_disc_sideways() {
     assert!(named(&nodes, i18n::t("Close")).is_some(), "resuming does not hide the controls");
 }
 
-#[test]
-fn a_portrait_phone_keeps_the_bar_above_the_picture_and_a_tap_hides_nothing() {
-    let mut p = Phone::new((402., 874.), 0, [900, 1600]);
-    let (nodes, _) = p.tap();
-    let close = named(&nodes, i18n::t("Close")).expect("close stays").2;
-    assert!(p.picture().top() >= close.bottom(), "picture under the bar");
-}
-
 // Upright too the media takes all the room it can, with the controls over it and a tap hiding them.
 #[test]
 fn an_upright_phone_floats_the_controls_over_the_media_and_a_tap_hides_them() {
