@@ -115,8 +115,7 @@ impl Players {
         self.reduce_motion = on;
     }
 
-    /// The large viewer opens videos muted (phones). The sound turned on lasts for that video only: nothing is stored,
-    /// and there is no global «video sound» preference to follow.
+    /// Whether the next large viewer opens muted: the platform's default, or the choice the caller remembers.
     pub fn set_start_muted(&mut self, on: bool) {
         self.start_muted = on;
     }

@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - «Media, file e link»: ogni scheda carica da sola la cronologia più vecchia finché riempie la schermata, almeno 12 elementi alla volta: il tasto «Altri risultati» non c'è più, anche quando i video (o i file, o i link) sono sporadici.
+- Video aperti dalla galleria: la scelta muto o audio viene ricordata; in chat partono sempre muti.
 - Le immagini AVIF si vedono in chat e a schermo intero.
 - Telefono: con una foto o un video aperto a tutto schermo il display non si spegne più.
 - Chat: il giorno fra i messaggi è in una pillola leggibile anche sopra lo sfondo, e scorrendo indietro la data del giorno che stai leggendo resta in alto.

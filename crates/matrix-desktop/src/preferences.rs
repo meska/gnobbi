@@ -466,6 +466,8 @@ pub struct Preferences {
     pub message_preview: bool,
     /// «Anteprime dei link»: on by default, also when the saved value is missing or not a boolean. Encrypted rooms stay off (engine rule).
     pub link_previews: bool,
+    /// The sound chosen in the viewer opened from the media grid (`true` = muted); `None` until the user picks one.
+    pub video_viewer_muted: Option<bool>,
     /// Every map bubble loads its tiles by itself (off: after a tap).
     pub auto_maps: bool,
     /// Linux: videos open in the system's player on Play instead of the in-app one.
@@ -522,6 +524,7 @@ impl Default for Preferences {
             list_width: None,
             message_preview: true,
             link_previews: true,
+            video_viewer_muted: None,
             auto_maps: false,
             system_video: false,
             unified_list: true,
@@ -703,6 +706,7 @@ impl Preferences {
             list_width: map.get("list_width").and_then(Value::as_u64).and_then(|w| u32::try_from(w).ok()),
             message_preview: map.get("message_preview").and_then(Value::as_bool).unwrap_or(true),
             link_previews: map.get("link_previews").and_then(Value::as_bool).unwrap_or(true),
+            video_viewer_muted: map.get("video_viewer_muted").and_then(Value::as_bool),
             auto_maps: map.get("auto_maps").and_then(Value::as_bool).unwrap_or(false),
             system_video: map.get("system_video").and_then(Value::as_bool).unwrap_or(false),
             unified_list: map.get("unified_list").and_then(Value::as_bool).unwrap_or(true),
@@ -786,7 +790,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "auto_maps": self.auto_maps, "system_video": self.system_video, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -1097,6 +1101,16 @@ mod scale_tests {
         map.insert("layout_boxes".into(), json!("yes"));
         assert!(!Preferences::from_map(&map).layout_boxes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_viewer_sound_choice_round_trips_and_is_unset_until_chosen() {
+        assert_eq!(Preferences::from_map(&serde_json::Map::new()).video_viewer_muted, None);
+        for choice in [None, Some(false), Some(true)] {
+            let mut map = serde_json::Map::new();
+            Preferences { video_viewer_muted: choice, ..Preferences::default() }.encode(&mut map);
+            assert_eq!(Preferences::from_map(&map).video_viewer_muted, choice);
+        }
     }
 
     #[test]

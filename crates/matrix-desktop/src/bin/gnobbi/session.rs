@@ -457,6 +457,10 @@ pub struct Session {
     video_failed: std::collections::HashSet<String>,
     /// The viewer's video got as far as playing or pausing (Linux): a later failure offers «Open», an earlier one is the Play's answer.
     video_started: bool,
+    /// `Preferences::video_viewer_muted`, mirrored by [`Session::sync_viewer_muted`].
+    viewer_muted: Option<bool>,
+    /// The user changed it in the viewer and the preference does not know yet.
+    viewer_muted_unsaved: bool,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
     mic_pending: Option<Target>,
     pub new_open: bool,
@@ -831,6 +835,8 @@ impl Session {
             video_wanted: None,
             video_failed: Default::default(),
             video_started: false,
+            viewer_muted: None,
+            viewer_muted_unsaved: false,
             mic_pending: None,
             new_open: false,
             new_term: String::new(),
@@ -3970,7 +3976,7 @@ impl Session {
 
     /// The viewer on a picture of the shared media grid: it steps through that list.
     pub fn open_shared_viewer(&mut self, id: EventId, video: bool, name: String) {
-        self.open_viewer(id, video, name);
+        self.open_viewer_from(id, video, name, true);
         self.viewer_shared = self.viewer.is_some();
         let window = self.window_view().cloned();
         if let Some(viewer) = &mut self.viewer { viewer.window = window; }
@@ -3988,10 +3994,15 @@ impl Session {
     }
 
     pub fn open_viewer(&mut self, id: EventId, video: bool, name: String) {
+        self.open_viewer_from(id, video, name, false);
+    }
+
+    /// `shared`: opened from the media grid, known before its video starts.
+    fn open_viewer_from(&mut self, id: EventId, video: bool, name: String, shared: bool) {
         let Some(scope) = self.media_scope(&id) else { return };
         self.close_viewer();
         self.media.cancel_video_bytes();
-        self.viewer_shared = false;
+        self.viewer_shared = shared;
         self.media.cancel_original();
         (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
@@ -4036,9 +4047,32 @@ impl Session {
 
     fn viewer_video_play(&mut self, id: &EventId) {
         self.video_started = false;
-        self.video.open_fullscreen(id.as_str());
+        self.video.open_fullscreen(id.as_str(), self.viewer_muted.filter(|_| self.viewer_shared));
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
+
+    /// The saved sound choice of the grid viewer, both ways, once per frame; true when the user just changed it (to be saved).
+    pub fn sync_viewer_muted(&mut self, preference: &mut Option<bool>) -> bool {
+        let chosen = std::mem::take(&mut self.viewer_muted_unsaved);
+        if chosen { *preference = self.viewer_muted; } else { self.viewer_muted = *preference; }
+        chosen
+    }
+
+    fn viewer_toggle_mute(&mut self) {
+        let before = self.viewer_muted_now();
+        self.video.toggle_mute();
+        self.keep_sound_choice(before);
+    }
+
+    /// The sound differs from `before`: the user changed it. Only the viewer of the media grid remembers that.
+    fn keep_sound_choice(&mut self, before: Option<bool>) {
+        let now = self.viewer_muted_now();
+        if self.viewer_shared && now.is_some() && now != before {
+            (self.viewer_muted, self.viewer_muted_unsaved) = (now, true);
+        }
+    }
+
+    fn viewer_muted_now(&self) -> Option<bool> { self.video.fullscreen().map(|(_, view)| view.muted) }
 
     /// The Linux preference «System player», mirrored every frame.
     pub fn set_system_video(&mut self, on: bool) { self.video.set_system(on); }
@@ -4144,7 +4178,12 @@ impl Session {
         }
         // Nothing plays in the bubbles while the app sleeps or the viewer covers them.
         #[cfg(target_os = "ios")]
-        self.drive_native(ctx);
+        {
+            // The system controller has its own sound button on the same player.
+            let before = self.viewer_muted_now();
+            self.drive_native(ctx);
+            self.keep_sound_choice(before);
+        }
         let seen = std::mem::take(&mut self.video_seen);
         self.video.frame(ctx, if crate::suspend::is_suspended() || (self.viewer.is_some() && !self.viewer_in_window()) { &[] } else { &seen });
         // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
@@ -4291,11 +4330,12 @@ impl Session {
         for control in viewer.take_controls().into_iter().filter(|_| drives) {
             match control {
                 crate::viewer::Control::TogglePlay => self.video.toggle_play(),
-                crate::viewer::Control::ToggleMute => self.video.toggle_mute(),
+                crate::viewer::Control::ToggleMute => self.viewer_toggle_mute(),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
                 crate::viewer::Control::NativeFullscreen => to_native = true,
             }
         }
+        let Some(viewer) = &mut self.viewer else { return };
         match action {
             crate::viewer::Action::Go(item) => self.viewer_go(&item),
             crate::viewer::Action::Close => { self.close_viewer(); }
@@ -5315,6 +5355,8 @@ mod shared_reopen_tests;
 mod shared_cache_tests;
 #[cfg(test)]
 mod viewer_state_tests;
+#[cfg(test)]
+mod viewer_sound_tests;
 #[cfg(test)]
 mod viewer_paging_tests;
 #[cfg(test)]

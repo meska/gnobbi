@@ -927,6 +927,10 @@ impl eframe::App for App {
         matrix_desktop::push::set_enabled(self.prefs.notifications);
         session.link_previews = self.prefs.link_previews;
         session.set_system_video(self.prefs.system_video);
+        if session.sync_viewer_muted(&mut self.prefs.video_viewer_muted) && let Some(dirs) = &self.dirs {
+            let muted = self.prefs.video_viewer_muted;
+            Preferences::update_later(dirs, move |p| p.video_viewer_muted = muted, |e| matrix_domain::qeprintln!("video sound choice not saved: {e}"));
+        }
         session.developer = self.prefs.debug;
         session.origin_labels = self.prefs.shows_origin_labels();
         session.presence_event = presence;
