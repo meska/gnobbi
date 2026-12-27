@@ -1624,6 +1624,46 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
     });
 }
 
+/// 2x2, two frames of 100 ms, loop forever.
+const APNG_2X2: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0, 0, 243, 141, 147, 112, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 3, 232, 0, 0, 1, 85, 143, 29, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 68, 12, 16, 10, 0, 31, 238, 3, 253, 139, 95, 20, 212, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 3, 232, 0, 0, 154, 38, 101, 201, 0, 0, 0, 19, 102, 100, 65, 84, 0, 0, 0, 2, 120, 156, 99, 96, 96, 248, 15, 70, 96, 10, 0, 23, 246, 3, 253, 177, 120, 104, 175, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+#[test]
+#[ignore = "requires disposable homeserver"]
+fn disposable_sticker_apng_sent_as_image_png_keeps_its_frames() {
+    use crate::media::MediaVariant::{Original, Thumbnail};
+    use matrix_sdk::ruma::api::client::room::create_room;
+    runtime().block_on(async {
+        let config = fixture();
+        let alice = login(&config, "alice", 26).await;
+        let a = alice.client.clone().unwrap();
+        let room_id = a.create_room(create_room::v3::Request::new()).await.unwrap().room_id().to_owned();
+        crate::room_sync::RoomSync::sliding_catch_up(&a).await.unwrap();
+        let room = a.get_room(&room_id).unwrap();
+        let mut bad = Vec::new();
+        for (name, bytes, allowed, want) in [
+            ("animated", APNG_2X2, true, (Original, 2)),
+            ("animated, original not allowed", APNG_2X2, false, (Thumbnail, 1)),
+            ("still", MEDIA_PNG, true, (Original, 1)),
+        ] {
+            let url = a.media().upload(&"image/png".parse().unwrap(), bytes.to_vec(), None).await.unwrap().content_uri.to_string();
+            let content = serde_json::json!({"body": "s", "url": url, "info": {"mimetype": "image/png", "size": bytes.len()}});
+            let sent = room.send_raw("m.sticker", content).await.unwrap().response.event_id;
+            crate::room_sync::RoomSync::sliding_catch_up(&a).await.unwrap();
+            let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id.as_str()) };
+            let mut requests = crate::ViewRequests::new();
+            let tag = requests.start(scope).unwrap();
+            match crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed).await {
+                Ok(got) => {
+                    let frames = got.preview.anim.as_ref().map_or(1, |x| x.rgba.len());
+                    if (got.variant, frames) != want { bad.push(format!("{name}: {:?} frames={frames}", got.variant)); }
+                }
+                Err(e) => bad.push(format!("{name}: {e:?}")),
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    });
+}
+
 #[test]
 fn svg_is_rasterised_off_the_ui_thread_at_bubble_and_viewer_size_and_bad_svg_is_a_settled_error() {
     runtime().block_on(async {

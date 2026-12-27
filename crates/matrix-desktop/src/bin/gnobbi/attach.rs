@@ -14,6 +14,8 @@ pub struct Item {
     pub data: Vec<u8>,
     /// The thumbnail, decoded on first draw and kept in memory only (`Some(None)`: not a picture).
     thumb: Option<Option<egui::TextureHandle>>,
+    /// The thumbnail of a GIF/WebP/APNG moves.
+    anim: crate::animation::Owned,
 }
 
 #[derive(Default)]
@@ -27,14 +29,14 @@ pub struct Pending {
 
 impl Pending {
     pub fn single(name: String, data: Vec<u8>, voice: Option<Voice>) -> Self {
-        Self { items: vec![Item { name, data, thumb: None }], as_file: false, voice }
+        Self { items: vec![Item { name, data, thumb: None, anim: Default::default() }], as_file: false, voice }
     }
 
     /// Adds a file; false when the album is full.
     pub fn push(&mut self, name: String, data: Vec<u8>) -> bool {
         let room = self.items.len() < MAX_ITEMS && self.voice.is_none();
         if room {
-            self.items.push(Item { name, data, thumb: None });
+            self.items.push(Item { name, data, thumb: None, anim: Default::default() });
         }
         room
     }
@@ -138,6 +140,10 @@ pub fn card(ui: &mut egui::Ui, pending: &mut Pending, t: &matrix_desktop::Design
                     let scale = (side / w).max(side / h);
                     let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(side / (w * scale), side / (h * scale)));
                     painter.image(tex.id(), rect, uv, egui::Color32::WHITE);
+                    let item = &mut pending.items[i];
+                    if ui.is_rect_visible(rect) {
+                        item.anim.play(ui.ctx(), &tex, crate::animation::Source::Bytes(&item.data));
+                    }
                 } else {
                     let font = egui::FontId::proportional(m.body);
                     painter.text(rect.center_top() + egui::vec2(0., side * 0.3), egui::Align2::CENTER_CENTER, Icon::Paperclip.ch(), egui::FontId::new(m.icon * 1.4, crate::icons::family(false)), crate::list::rgb(t.text));

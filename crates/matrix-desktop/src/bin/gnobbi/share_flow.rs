@@ -104,7 +104,7 @@ fn items(ctx: &egui::Context, draft: &ShareDraft, names: &[String]) -> Vec<Item>
     if let Some(text) = &draft.text {
         let link = is_link(text);
         let host = text.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or_default().to_owned();
-        out.push(Item { kind: if link { Kind::Link } else { Kind::Text }, thumb: None, title: text.clone(), detail: if link { host } else { String::new() } });
+        out.push(Item { kind: if link { Kind::Link } else { Kind::Text }, thumb: None, title: text.clone(), detail: if link { host } else { String::new() }, anim: None });
     }
     for (att, name) in draft.attachments.iter().zip(names) {
         let path = std::path::Path::new(&att.uri);
@@ -115,7 +115,8 @@ fn items(ctx: &egui::Context, draft: &ShareDraft, names: &[String]) -> Vec<Item>
         };
         let thumb = (kind == Kind::Image).then(|| thumbnail(ctx, path)).flatten();
         let detail = std::fs::metadata(path).map(|m| size_label(m.len())).unwrap_or_default();
-        out.push(Item { kind, thumb, title: name.clone(), detail });
+        let anim = (kind == Kind::Image).then(|| (path.to_owned(), Default::default()));
+        out.push(Item { kind, thumb, title: name.clone(), detail, anim });
     }
     out
 }

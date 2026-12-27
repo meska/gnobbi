@@ -74,6 +74,11 @@ pub fn can_animate(mimetype: Option<&str>) -> bool {
     matches!(mimetype, Some("image/gif" | "image/webp" | "image/apng"))
 }
 
+/// A sticker's APNG is usually sent as `image/png`, so a PNG sticker may move too: only the decoder can tell.
+pub fn sticker_can_animate(mimetype: Option<&str>) -> bool {
+    mimetype == Some("image/png") || can_animate(mimetype)
+}
+
 impl Media {
     /// `label` with its first part passed through `tr`.
     // shortcut: splits at the first « · »; a label kind never contains one, upgrade if one does.

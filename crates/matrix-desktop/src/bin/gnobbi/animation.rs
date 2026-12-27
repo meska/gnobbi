@@ -22,6 +22,14 @@ fn now() -> Instant { thread_local!(static T: Instant = Instant::now()); T.with(
 #[cfg(test)]
 thread_local!(static SKEW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
 
+/// Test clock: moves this thread's time on.
+#[cfg(test)]
+pub fn advance(ms: u64) { SKEW.with(|d| d.set(d.get() + Duration::from_millis(ms))); }
+
+/// Test hook: the players of the viewer and of the send previews (their keys start with «own:»).
+#[cfg(test)]
+pub fn owned() -> usize { STATE.with_borrow(|s| s.players.keys().filter(|k| k.starts_with("own:")).count()) }
+
 /// Where the loop of `key` starts. The cells of the sticker/GIF tabs (mxc keys) all count from one instant, so equal delays
 /// end at the same instant and one repaint serves them all (12 GIFs at 80 ms: ~12 passes/s, not one per cell per frame).
 fn phase_start(key: &str) -> Instant {
@@ -51,6 +59,87 @@ struct State {
 thread_local! {
     // UI thread only.
     static STATE: RefCell<State> = RefCell::default();
+}
+
+/// Frames of the viewer or of a send preview: their own player, gone with whoever holds this (closed, stepped away,
+/// removed, sent). The keys start with [`OWN`], which `retain` (a room change) leaves alone.
+pub struct Owned {
+    key: String,
+    /// Frames being decoded off the UI thread.
+    reading: Option<std::sync::mpsc::Receiver<Option<Frames>>>,
+    /// The file gave no animation: not read again.
+    still: bool,
+}
+
+const OWN: &str = "own:";
+/// Largest file read for a preview (as the still thumbnail of a share).
+const MAX_FILE: u64 = 25 << 20;
+
+/// Where [`Owned::play`] finds the picture.
+pub enum Source<'a> {
+    Bytes(&'a [u8]),
+    File(&'a std::path::Path),
+}
+
+impl Default for Owned {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self { key: format!("{OWN}{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), reading: None, still: false }
+    }
+}
+
+impl Owned {
+    pub fn new(frames: Frames) -> Self {
+        let own = Self::default();
+        insert(own.key.clone(), frames);
+        own
+    }
+
+    /// As [`step`], while the picture is painted.
+    // shortcut: frames dropped over the hard cap stay still (the viewer has no bytes to decode again); reopening plays.
+    pub fn step(&self, ctx: &egui::Context, tex: &egui::TextureHandle) {
+        step(ctx, &self.key, tex, true);
+    }
+
+    /// As [`Self::step`] for a picture whose file is at hand: read and decoded off the UI thread, the first time and again
+    /// if the frames went for memory and fit once more.
+    pub fn play(&mut self, ctx: &egui::Context, tex: &egui::TextureHandle, source: Source) {
+        if let Some(rx) = &self.reading {
+            match rx.try_recv() {
+                Ok(Some(frames)) => insert(self.key.clone(), frames),
+                Ok(None) => self.still = true,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.still = true,
+            }
+            self.reading = None;
+        }
+        let missing = STATE.with_borrow(|s| !s.players.contains_key(&self.key) && fits(s, &self.key));
+        if missing && !self.still && !crate::mobile::reduce_motion() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
+            let (bytes, path) = match source {
+                Source::Bytes(data) => (Some(data.to_vec()), None),
+                Source::File(path) => (None, Some(path.to_owned())),
+            };
+            std::thread::spawn(move || {
+                // One at a time: an album of ten would otherwise hold ten sets of frames while decoding.
+                static DECODING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _one = DECODING.lock().unwrap_or_else(|e| e.into_inner());
+                let read = |path: std::path::PathBuf| std::fs::metadata(&path).ok().filter(|m| m.len() <= MAX_FILE).and_then(|_| std::fs::read(path).ok());
+                let _ = tx.send(bytes.or_else(|| path.and_then(read)).and_then(|data| matrix_engine::anim::decode(&data)));
+                ctx.request_repaint_of(viewport);
+            });
+            self.reading = Some(rx);
+        } else {
+            self.step(ctx, tex);
+        }
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        remove(&self.key);
+    }
 }
 
 /// Registers the frames of picture `key` (an event id in the chat, an mxc in the sticker tab).
@@ -90,6 +179,7 @@ pub fn remove(key: &str) {
             s.bytes -= p.frames.bytes();
             s.order.retain(|k| k != key);
         }
+        s.dropped.remove(key);
     });
 }
 
@@ -100,6 +190,7 @@ pub fn clear() {
 
 /// Forgets every animation whose key `keep` refuses (a room change keeps the rows other windows still show).
 pub fn retain(keep: impl Fn(&str) -> bool) {
+    let keep = |k: &str| k.starts_with(OWN) || keep(k);
     STATE.with_borrow_mut(|s| {
         s.players.retain(|k, _| keep(k));
         s.order.retain(|k| keep(k));
@@ -164,7 +255,7 @@ pub fn step(ctx: &egui::Context, key: &str, tex: &egui::TextureHandle, play: boo
         let Some(p) = s.players.get_mut(key) else {
             // Over the hard cap with the pictures in view: stay still (no reload loop) until one leaves the view.
             // An mxc (sticker/GIF cell) is asked for by `want`, never through the timeline's reload queue.
-            if play && !key.starts_with("mxc://") && s.dropped.contains_key(key) && fits(s, key) && s.asked.insert(key.to_owned()) {
+            if play && !key.starts_with("mxc://") && !key.starts_with(OWN) && s.dropped.contains_key(key) && fits(s, key) && s.asked.insert(key.to_owned()) {
                 s.reload.push(key.to_owned());
             }
             return None;

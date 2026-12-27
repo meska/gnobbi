@@ -333,7 +333,11 @@ pub(crate) async fn download_png(
         };
         // A server thumbnail of a GIF/WebP/APNG is a still: when the original may be read, go for it, capped while
         // received. Otherwise (over the download limit or the user's settings) the still thumbnail is what is shown.
-        let may_move = crate::history::can_animate(Some(&mime));
+        let may_move = if event.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
+            crate::history::sticker_can_animate(Some(&mime))
+        } else {
+            crate::history::can_animate(Some(&mime))
+        };
         // A server cannot thumbnail an SVG either: it is fetched whole (same automatic-download rule) and rasterised here.
         let animated = mime == SVG_MIME || (may_move && original_allowed);
         if may_move && !original && !original_allowed {
@@ -422,7 +426,7 @@ pub(crate) async fn download_png(
         let preview = if mime == SVG_MIME {
             decode_svg(bytes.clone(), tag, limit, Some(&svg_started)).await?
         } else {
-            decode_inner(bytes.clone(), &mime, tag, limit, !original).await?
+            decode_inner(bytes.clone(), &mime, tag, limit, if original { Frames::Beside } else { Frames::Instead }).await?
         };
         Ok(DownloadedPng {
             bytes,
@@ -595,7 +599,7 @@ pub async fn decode_png(
     mime: &str,
     tag: &RequestTag,
 ) -> Result<Preview, MediaError> {
-    decode_inner(data, mime, tag, (320, 240), true).await
+    decode_inner(data, mime, tag, (320, 240), Frames::Instead).await
 }
 
 /// Same decode, downscaled only when larger than `limit` (width, height).
@@ -605,16 +609,31 @@ pub async fn decode_within(
     tag: &RequestTag,
     limit: (u32, u32),
 ) -> Result<Preview, MediaError> {
-    decode_inner(data, mime, tag, limit, false).await
+    decode_inner(data, mime, tag, limit, Frames::No).await
 }
 
-/// With `animate`, a GIF/WebP/APNG within the `anim` limits keeps all its frames (the preview is the first, undownscaled).
+/// The large view's read: the still at its own size (what «Copy» and the sticker editor use) and, for a moving picture,
+/// the same frames as the bubble beside it.
+pub(crate) async fn decode_original(data: Vec<u8>, mime: &str, tag: &RequestTag) -> Result<Preview, MediaError> {
+    decode_inner(data, mime, tag, (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE), Frames::Beside).await
+}
+
+/// What to do with the frames of a GIF/WebP/APNG within the `anim` limits.
+#[derive(Clone, Copy, PartialEq)]
+enum Frames {
+    No,
+    /// The preview is the frames' size and first picture.
+    Instead,
+    /// The preview stays the still; the frames ride along.
+    Beside,
+}
+
 async fn decode_inner(
     data: Vec<u8>,
     mime: &str,
     tag: &RequestTag,
     limit: (u32, u32),
-    animate: bool,
+    frames: Frames,
 ) -> Result<Preview, MediaError> {
     #[cfg(test)]
     let _ = VIDEO_DECODE_ENTRIES
@@ -649,7 +668,7 @@ async fn decode_inner(
         if u64::from(w) * u64::from(h) > crate::media::MAX_IMAGE_PIXELS {
             return Err(MediaError::TooLarge);
         }
-        if animate && let Some(anim) = crate::anim::decode(&data) {
+        if frames == Frames::Instead && let Some(anim) = crate::anim::decode(&data) {
             return Ok(Preview {
                 width: anim.width,
                 height: anim.height,
@@ -669,11 +688,12 @@ async fn decode_inner(
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
+        let anim = (frames == Frames::Beside).then(|| crate::anim::decode(&data)).flatten();
         Ok(Preview {
             width: image.width(),
             height: image.height(),
             rgba: image.into_raw(),
-            anim: None,
+            anim,
             #[cfg(test)]
             decoded_on: std::thread::current().id(),
         })
