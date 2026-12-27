@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.
 - Visualizzatore su desktop: la barra del video arriva al margine destro; lo spazio per «Salva con nome» resta solo quando i due sono sulla stessa riga.
 - Autoplay dei video: il successivo viene scaricato in anticipo anche quando sta in una pagina non ancora caricata, e i video della chat coperta dal visualizzatore non gli passano più davanti. Se lo scaricamento anticipato fallisce, il video viene richiesto di nuovo quando tocca a lui invece di essere saltato subito; su iPhone l'autoplay continua anche se il video è stato avviato dal lettore a tutto schermo del sistema.
 - Scheda Video: nel visualizzatore c'è lo switch «Autoplay»; alla fine di un video parte il successivo, fino al più vecchio. Il successivo viene scaricato in anticipo; se non si carica si passa a quello dopo (dopo tre di fila ci si ferma sull'errore). Non c'è dove l'app apre i video nel lettore di sistema (Android).

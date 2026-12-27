@@ -254,6 +254,39 @@ mod tests {
         for s in [More, Loading, Failed, Empty] { assert!(!super::previous_room_shows(s, Some("!old:t")), "pages pending: no row"); }
     }
 
+    /// The bars move only with new frames: asked by the viewport that draws the note (main or a chat window), and only while it plays.
+    #[test]
+    fn a_playing_voice_note_asks_its_viewport_for_frames_and_a_paused_one_does_not() {
+        use std::time::Duration;
+        let id = matrix_domain::EventId::new("$v:t.invalid");
+        let mut e = super::test_media("$v:t.invalid", matrix_engine::history::MediaKind::File, "Voice message", None);
+        e.media = None;
+        e.audio = Some(matrix_engine::history::AudioInfo { duration_ms: Some(4000), size: None, voice: true, waveform: vec![] });
+        let window = egui::ViewportId::from_hash_of("chat window");
+        for viewport in [egui::ViewportId::ROOT, window] {
+            let asked = |now: Option<(matrix_domain::EventId, bool)>| {
+                let ctx = crate::icons::test_context();
+                let mut input = egui::RawInput { viewport_id: viewport, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
+                input.viewports.insert(viewport, Default::default());
+                let mut delay = Duration::ZERO;
+                // The first passes ask for frames on their own (new widgets): the last one is measured.
+                for _ in 0..6 {
+                    let mut acts = super::Acts { now_playing: now.clone().map(|(id, playing)| (id, playing, 0.5, vec![])), ..Default::default() };
+                    let mut out = ctx.run_ui(input.clone(), |ui| { super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT); });
+                    out.textures_delta.clear();
+                    delay = out.viewport_output[&viewport].repaint_delay;
+                }
+                delay
+            };
+            let playing = asked(Some((id.clone(), true)));
+            assert!(playing <= Duration::from_millis(33), "{viewport:?}: a playing note asks within 33 ms, got {playing:?}");
+            // Paused or finished, another note playing, nothing loaded.
+            for still in [Some((id.clone(), false)), Some((matrix_domain::EventId::new("$other:t.invalid"), true)), None] {
+                assert_eq!(asked(still.clone()), Duration::MAX, "{viewport:?}: no frames for {still:?}");
+            }
+        }
+    }
+
     /// Draws the timeline for a few frames with `previous`, optionally pressing where the «Previous room» row is: (row drawn, row pressed).
     fn previous_row(previous: Option<super::PreviousRoom>, press: bool) -> (bool, bool) {
         use matrix_domain::{AccountId, RoomId, RoomScope};
@@ -1634,6 +1667,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                 if let (Some(audio), matrix_domain::TimelineId::Server(id)) = (&e.audio, &e.id.id) {
                     let now = acts.now_playing.as_ref().filter(|(p, ..)| p == id);
                     let (playing, progress) = now.map_or((false, 0.), |(_, pl, pr, _)| (*pl, *pr));
+                    // The bars move only with new frames; asked here, they go to the viewport that draws the note.
+                    if playing { ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
                     // The sender's waveform; else the one of the decode that is playing; else low flat bars.
                     let wave = if !audio.waveform.is_empty() { &audio.waveform } else { now.map_or(&[][..], |n| &n.3) };
                     // One widget id per note: the icon buttons derive theirs from the scope.
