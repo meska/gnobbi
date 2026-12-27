@@ -24,7 +24,7 @@ struct Wanted {
 
 struct State {
     wanted: watch::Sender<Wanted>,
-    /// Store writes hold it shared, emptying holds it alone: a write never lands during or after a «Clear».
+    /// Store writes hold it shared, emptying and cleaning hold it alone: a write never lands during or after them.
     gate: tokio::sync::RwLock<()>,
     /// Space taken by each running account (`None` until read).
     accounts: Mutex<BTreeMap<u64, Option<u64>>>,
@@ -106,6 +106,27 @@ async fn size_of(client: &matrix_sdk::Client) -> Option<u64> {
     Some(size as u64)
 }
 
+/// Room for the database itself before a store counts as too big.
+const SLACK: u64 = 1 << 20;
+
+/// Whether the store grew past `size`; `left` is what the last cleanup could not remove.
+fn over(used: u64, size: u64, left: u64) -> bool {
+    used > size.max(left) + SLACK
+}
+
+/// Where a cleanup for growth stops: below the size, so a full cache is not rewritten at every download.
+fn headroom(size: u64) -> u64 {
+    (size - size / 10).max(MAX_FILE)
+}
+
+/// Clean down to `target` and leave `size` as the limit.
+async fn clean_under(client: &matrix_sdk::Client, target: u64, size: u64) {
+    clean_to(client, target).await;
+    if client.media().set_media_retention_policy(policy(size)).await.is_err() {
+        tracing::warn!("media retention policy not applied");
+    }
+}
+
 /// Set `size` as the limit and clean down to it.
 async fn clean_to(client: &matrix_sdk::Client, size: u64) {
     if client.media().set_media_retention_policy(policy(size)).await.is_err() {
@@ -117,7 +138,7 @@ async fn clean_to(client: &matrix_sdk::Client, size: u64) {
         if client.media().clean().await.is_err() {
             tracing::warn!("media cache not cleaned");
         }
-        if size_of(client).await.is_none_or(|used| used <= size + (1 << 20)) {
+        if size_of(client).await.is_none_or(|used| used <= size + SLACK) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -142,9 +163,11 @@ pub(crate) async fn serve(client: matrix_sdk::Client) {
     changed();
     let mut applied = None;
     let mut cleared = wanted.borrow().clears;
+    let mut left = 0;
     loop {
         let now = *wanted.borrow_and_update();
         let size = now.total.map(|total| share(total, accounts().len()));
+        let mut cleaned = true;
         if now.clears != cleared {
             cleared = now.clears;
             let _alone = state().gate.write().await;
@@ -153,15 +176,20 @@ pub(crate) async fn serve(client: matrix_sdk::Client) {
                 None => client.media().media_retention_policy().await.ok().and_then(|p| p.max_cache_size).unwrap_or(DEFAULT_SIZE),
             };
             // A zero limit removes every cached file and leaves what waits to be sent (it ignores the policy).
-            clean_to(&client, 0).await;
-            if client.media().set_media_retention_policy(policy(keep)).await.is_err() {
-                tracing::warn!("media retention policy not applied");
-            }
+            clean_under(&client, 0, keep).await;
         } else if let Some(size) = size && applied != Some(size) {
+            let _alone = state().gate.write().await; // a write during the VACUUM fails and is lost
             clean_to(&client, size).await;
+        } else if let Some(size) = size && size_of(&client).await.is_some_and(|used| over(used, size, left)) {
+            let _alone = state().gate.write().await;
+            clean_under(&client, headroom(size), size).await;
+        } else {
+            cleaned = false;
         }
         applied = size.or(applied);
         let used = size_of(&client).await;
+        let now_used = used.unwrap_or(0);
+        left = if cleaned { now_used } else { left.min(now_used) };
         if accounts().insert(running.0, used) != Some(used) {
             crate::wake::now();
         }

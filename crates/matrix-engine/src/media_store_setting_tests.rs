@@ -106,9 +106,16 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
         let policy = client.media().media_retention_policy().await.unwrap();
         assert_eq!(policy.last_access_expiry, Some(Duration::from_secs(30 * 24 * 3600)));
 
+        // Growing past the size cleans too, without a new setting.
+        keep(&client, &request("c"), vec![1; 200 * MIB], clears()).await;
+        // Watching the size, not the entries: a read would refresh their last access.
+        until(async || size_of(&client).await.is_some_and(|size| size < 300 * MIB as u64)).await;
+        assert!(!stored(&client, "b").await && stored(&client, "c").await);
+        until(async || client.media().media_retention_policy().await.unwrap().max_cache_size == Some(300 * MIB as u64)).await;
+
         clear();
         until(async || used().unwrap() < empty + 2 * MIB as u64).await;
-        assert!(!stored(&client, "b").await);
+        assert!(!stored(&client, "c").await);
         assert!(stored(&client, "outgoing").await, "an attachment still to be sent is not a cache entry");
         until(async || client.media().media_retention_policy().await.unwrap().max_cache_size == Some(MAX_FILE.max(300 * MIB as u64))).await;
         service.abort();
@@ -120,7 +127,38 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
 }
 
 #[test]
+fn a_file_downloaded_while_the_store_is_being_cleaned_is_kept() {
+    run(async {
+        let dir = std::env::temp_dir().join(format!("gnobbi-media-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let client = sqlite_client(&dir).await;
+        set_limit(300 * MIB as u64);
+        let service = tokio::spawn(serve(client.clone()));
+        until(async || used().is_some()).await;
+        for name in ["a", "b"] {
+            keep(&client, &request(name), vec![1; 200 * MIB], clears()).await;
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+        }
+        keep(&client, &request("c"), vec![1; 200 * MIB], clears()).await;
+        tokio::time::sleep(Duration::from_millis(20)).await; // the cleanup for «c» is running
+        keep(&client, &request("d"), vec![1; MIB], clears()).await;
+        until(async || size_of(&client).await.is_some_and(|size| size < 300 * MIB as u64)).await;
+        assert!(stored(&client, "d").await);
+        service.abort();
+        let _ = service.await;
+        drop(client);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+#[test]
 fn the_size_is_shared_among_the_running_accounts_and_one_video_always_fits() {
+    let mib = |n: u64| n * MIB as u64;
+    assert_eq!((headroom(mib(1000)), headroom(MAX_FILE)), (mib(900), MAX_FILE));
+    assert!(over(mib(302), mib(300), 0) && !over(mib(300), mib(300), 0));
+    // What a cleanup had to leave (waiting to be sent) does not start another one until the store grows.
+    assert!(!over(mib(400), mib(300), mib(400)) && over(mib(402), mib(300), mib(400)));
     assert_eq!(share(2048 * MIB as u64, 1), 2048 * MIB as u64);
     assert_eq!(share(2048 * MIB as u64, 2), 1024 * MIB as u64);
     assert_eq!(share(500 * MIB as u64, 3), MAX_FILE);
