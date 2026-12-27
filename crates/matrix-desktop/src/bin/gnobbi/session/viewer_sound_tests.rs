@@ -17,6 +17,25 @@ impl Playback for Player {
     fn frame(&self) -> Option<Frame> { None }
 }
 
+/// Two videos in the room's media grid and a fake player; the cell is what that player was told about its sound.
+fn grid_of_videos(s: &mut Session) -> Rc<Cell<Option<bool>>> {
+    s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+    let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:t.invalid") };
+    s.sidebar.apply_diff(matrix_engine::RoomListDiff::Upsert(Box::new(matrix_engine::RoomSummary { scope: scope.clone(), name: "R".into(), unread: 0, info: Default::default() })));
+    assert!(s.sidebar.select(&scope));
+    s.draft_scope = Some(scope.clone());
+    let muted = Rc::new(Cell::new(None));
+    let told = muted.clone();
+    s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+        bytes.borrow().contains_key(key).then(|| Box::new(Player(told.clone())) as Box<dyn Playback>)
+    }));
+    let mut grid = crate::shared::State::new(scope, Tab::Videos);
+    grid.items = ["$a", "$b"].map(|id| SharedItem { event_id: id.into(), kind: SharedKind::Video, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None }).into();
+    grid.more = MoreHits::None;
+    s.shared = Some(grid);
+    muted
+}
+
 struct App { s: Session, ctx: eframe::egui::Context, muted: Rc<Cell<Option<bool>>>, preference: Option<bool> }
 
 impl App {
@@ -26,18 +45,7 @@ impl App {
         let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
         let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
         let _ = std::fs::remove_dir_all(&dir);
-        s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
-        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:t.invalid") };
-        s.draft_scope = Some(scope.clone());
-        let muted = Rc::new(Cell::new(None));
-        let told = muted.clone();
-        s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
-            bytes.borrow().contains_key(key).then(|| Box::new(Player(told.clone())) as Box<dyn Playback>)
-        }));
-        let mut grid = crate::shared::State::new(scope, Tab::Videos);
-        grid.items = ["$a", "$b"].map(|id| SharedItem { event_id: id.into(), kind: SharedKind::Video, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None }).into();
-        grid.more = MoreHits::None;
-        s.shared = Some(grid);
+        let muted = grid_of_videos(&mut s);
         let mut app = Self { s, ctx: crate::icons::test_context(), muted, preference };
         app.frame();
         app
@@ -152,4 +160,96 @@ fn the_sound_changed_by_the_system_controller_is_kept_too() {
     app.s.keep_sound_choice(before);
     app.frame();
     assert_eq!(app.preference, Some(true));
+}
+
+#[test]
+fn the_mute_button_of_the_grid_viewer_saves_the_choice() {
+    let mut app = App::new(None);
+    app.from_grid();
+    let s = &mut app.s;
+    crate::media_cards::probe::press(eframe::egui::vec2(1280., 800.), Some(i18n::t("Mute")), |ui| s.show_viewer(ui.ctx()));
+    app.frame();
+    assert_eq!((app.muted(), app.preference), (true, Some(true)));
+}
+
+#[test]
+fn a_video_that_is_gone_is_not_a_choice() {
+    let mut app = App::new(Some(true));
+    app.from_grid();
+    let before = app.s.viewer_muted_now();
+    app.s.video.close_fullscreen();
+    app.s.keep_sound_choice(before);
+    app.frame();
+    assert_eq!(app.preference, Some(true));
+}
+
+/// The whole app: a shown account and a parked one, each with the grid of videos; what `logic` does with the saved choice.
+struct Accounts { app: crate::App, ctx: eframe::egui::Context, window: eframe::Frame, dirs: AppDirs, _only: std::sync::MutexGuard<'static, ()> }
+
+impl Accounts {
+    fn new(name: &str) -> Self {
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-viewer-sound-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut app = crate::App::new(Some(&dirs), dir.join("root"), None, None, false);
+        let session = Session::start(&dirs, dir.join("other"), None).expect("session");
+        app.parked.push(crate::Parked { root: dir.join("other"), session, recorded: false });
+        grid_of_videos(app.session.as_mut().unwrap());
+        grid_of_videos(&mut app.parked[0].session);
+        Self { app, ctx: crate::icons::test_context(), window: eframe::Frame::_new_kittest(), dirs, _only }
+    }
+
+    fn frame(&mut self) {
+        let mut out = self.ctx.run_ui(Default::default(), |ui| eframe::App::logic(&mut self.app, ui.ctx(), &mut self.window));
+        out.textures_delta.clear();
+    }
+
+    /// Opens a video from the grid of that account and presses its sound button.
+    fn choose(&mut self, parked: bool) {
+        self.open(parked);
+        let s = if parked { &mut self.app.parked[0].session } else { self.app.session.as_mut().unwrap() };
+        s.viewer_toggle_mute();
+        self.frame();
+    }
+
+    fn open(&mut self, parked: bool) {
+        self.frame();
+        let s = if parked { &mut self.app.parked[0].session } else { self.app.session.as_mut().unwrap() };
+        s.video.put("$a", vec![1u8].into());
+        s.open_shared_viewer(EventId::new("$a"), true, "a.mp4".into());
+        self.frame();
+    }
+
+    fn saved(&self) -> Option<bool> {
+        matrix_desktop::flush_writes();
+        matrix_desktop::Preferences::load(&self.dirs).video_viewer_muted
+    }
+}
+
+#[test]
+fn the_choice_of_the_shown_account_is_written_to_the_settings() {
+    let mut a = Accounts::new("saved");
+    a.choose(false);
+    assert_eq!(a.saved(), Some(true));
+}
+
+#[test]
+fn the_window_of_a_parked_account_applies_the_saved_choice() {
+    let mut a = Accounts::new("parked-applies");
+    a.choose(false);
+    a.open(true);
+    assert!(a.app.parked[0].session.video.fullscreen().expect("a video plays").1.muted);
+}
+
+#[test]
+fn a_choice_made_for_a_parked_account_is_saved_at_once_and_never_written_again() {
+    let mut a = Accounts::new("parked-saves");
+    a.choose(true);
+    assert_eq!(a.saved(), Some(true), "at once");
+    a.choose(false);
+    assert_eq!(a.saved(), Some(false), "the shown account starts from it");
+    a.app.switch_to(0);
+    a.frame();
+    assert_eq!(a.saved(), Some(false), "nothing old comes back with the account");
 }
