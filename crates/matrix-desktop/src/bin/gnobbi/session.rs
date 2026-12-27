@@ -500,6 +500,11 @@ pub struct Session {
     /// `last_room` in the profile folder: the room on screen, written at every change and reopened at the next start.
     last_file: std::path::PathBuf,
     last_room: Option<String>,
+    /// `shared_view` in the profile folder: room, tab and first item on screen of the open «Media, files and links», identifiers only.
+    shared_file: std::path::PathBuf,
+    shared_saved: String,
+    /// What `shared_file` held at the start, until the last room is back on screen and the panel reopens (or the user went elsewhere).
+    shared_restore: Option<String>,
     /// The saved room is still to reopen.
     restoring: bool,
     /// Start-up restore: the user's room openings (`Sidebar::picks`) and when the sync went live (the 20 s run from there: the saved room can come after the first pages of the list).
@@ -717,6 +722,8 @@ impl Session {
         let status_dir = root.clone();
         let last_file = root.join("last_room");
         let sticker_file = root.join("stickers.json");
+        let shared_file = root.join("shared_view");
+        let shared_saved = std::fs::read_to_string(&shared_file).unwrap_or_default();
         let scroll_file = root.join("scroll_pos.json");
         let last_room = std::fs::read_to_string(&last_file).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let vault = signin::platform_source();
@@ -863,6 +870,9 @@ impl Session {
             last_file,
             restoring: last_room.is_some(),
             last_room,
+            shared_restore: Some(shared_saved.clone()).filter(|s| !s.is_empty()),
+            shared_saved,
+            shared_file,
             restore_ready_since: None,
             op_queue: Vec::new(),
             typing_sender: Default::default(),
@@ -2215,7 +2225,44 @@ impl Session {
             }
         }
         self.remember_room();
-        changed
+        changed | self.restore_or_remember_shared()
+    }
+
+    /// The media panel of the last run reopens on its tab and position; afterwards what is open is written at every change
+    /// (a suspended app can be terminated with no further call).
+    fn restore_or_remember_shared(&mut self) -> bool {
+        let selected = self.sidebar.selected().map(|r| r.scope.clone());
+        if let Some(saved) = &self.shared_restore {
+            let mut lines = saved.lines();
+            let (room, tab, anchor) = (lines.next(), lines.next().and_then(crate::shared::Tab::from_key), lines.next().map(str::to_owned));
+            let elsewhere = self.sidebar.picks() != 0 || self.pending_open.is_some() || self.shared.is_some()
+                || !self.restoring && selected.as_ref().is_some_and(|s| Some(s.room_id.as_str()) != room);
+            let Some(tab) = tab.filter(|_| !elsewhere) else {
+                self.shared_restore = None;
+                return false;
+            };
+            // Not yet: the room, or the composer that follows it, is not there.
+            if self.restoring || selected.is_none() || self.draft_scope != selected {
+                return false;
+            }
+            self.shared_restore = None;
+            self.info_open = true;
+            self.open_shared(tab);
+            if let (Some(shared), Some(anchor)) = (&mut self.shared, anchor) {
+                shared.restore(&anchor);
+            }
+            return true;
+        }
+        let open = self.shared.as_ref().filter(|s| self.info_open && !s.in_window && selected.as_ref() == Some(&s.scope));
+        let now = open.map(|s| format!("{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default())).unwrap_or_default();
+        if now != self.shared_saved {
+            let tmp = self.shared_file.with_extension("tmp");
+            let done = if now.is_empty() { std::fs::remove_file(&self.shared_file) } else { std::fs::write(&tmp, &now).and_then(|()| std::fs::rename(&tmp, &self.shared_file)) };
+            if done.is_ok() {
+                self.shared_saved = now;
+            }
+        }
+        false
     }
 
     /// Writes the room on screen to `last_room`. Also called at exit: a click lands after this frame's poll, so a close
@@ -4469,11 +4516,12 @@ impl Session {
         self.shared = Some(shared);
     }
 
-    /// A new engine knows nothing of the news missed meanwhile: no list is trusted, the open tab is read again.
+    /// A new engine knows nothing of the news missed meanwhile: no list is live any more, each one stays on screen while it is read
+    /// again (the open tab now, the others when opened), so the view does not move.
     fn forget_shared_lists(&mut self) {
-        self.shared_cache.clear();
+        self.shared_cache.values_mut().for_each(|h| h.live = false);
         if let Some(shared) = self.shared.as_mut() {
-            (shared.items, shared.more) = (Vec::new(), MoreHits::Loading);
+            shared.more = MoreHits::Loading;
             self.op_queue.push(OperationCommand::SharedMedia { scope: shared.scope.clone(), tab: Some(shared.tab.list()), resume: None });
         }
     }
@@ -4482,8 +4530,10 @@ impl Session {
     fn shared_live(&mut self, scope: &matrix_domain::RoomScope, live: &matrix_engine::operations::SharedLive) {
         if live.stale {
             self.shared_cache.retain(|(sc, _), _| sc != scope);
+            // The open tab stays on screen until the new read is merged over it.
+            // shortcut: an item redacted inside the gap and older than the first window stays until paging rereads it.
             if let Some(shared) = self.shared.as_mut().filter(|s| &s.scope == scope) {
-                (shared.items, shared.more) = (Vec::new(), MoreHits::Loading);
+                shared.more = MoreHits::Loading;
                 self.op_queue.push(OperationCommand::SharedMedia { scope: scope.clone(), tab: Some(shared.tab.list()), resume: None });
             }
             return;
@@ -5377,6 +5427,8 @@ fn accept_user_answer(gate: &mut bool, state: &matrix_engine::operations::Search
 mod unread;
 #[cfg(test)]
 mod thread_tests;
+#[cfg(test)]
+mod shared_resume_tests;
 #[cfg(test)]
 mod shared_reopen_tests;
 #[cfg(test)]

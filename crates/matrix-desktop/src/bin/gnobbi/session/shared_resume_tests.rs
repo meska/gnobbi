@@ -1,0 +1,130 @@
+//! «Media, files and links» across a trip to the background (items, scroll and viewer stay) and across a termination
+//! (room, tab and position come back, from identifiers only).
+use super::*;
+use crate::shared::Tab;
+use eframe::egui;
+use matrix_domain::{AccountId, RoomId, RoomScope};
+use matrix_engine::operations::{SharedItem, SharedKind, SharedLive, SharedState};
+use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
+
+const ROOM: &str = "!g:t.invalid";
+
+fn scope() -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(ROOM) } }
+
+fn state(from: usize, to: usize, more: MoreHits) -> SharedState {
+    let item = |i: usize| SharedItem { event_id: format!("$m{i:03}"), kind: SharedKind::Image, sender: "@a:t.invalid".into(), sender_name: "A".into(), ts: 100_000 - i as u64, name: "secret.png".into(), size: None, duration_ms: None, url: None, thread_root: None };
+    SharedState { items: (from..to).map(item).collect(), more, next: Some("t".into()) }
+}
+
+fn session(dir: &std::path::Path) -> Session {
+    let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+    let mut s = Session::start(&dirs, dir.join("root"), None).expect("session");
+    s.account = Some(AccountId::new(1));
+    s.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: scope(), name: "G".into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), ..Default::default() } })));
+    s
+}
+
+fn dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("gnobbi-shared-resume-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn feed(s: &mut Session, st: SharedState) {
+    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(), tab: SharedTab::Media, state: st }));
+}
+
+/// Draws the panel on a phone-sized screen; returns the media on screen, first one first.
+fn draw(ctx: &egui::Context, s: &mut Session, frames: usize) -> Vec<String> {
+    for _ in 0..frames {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390., 700.))), predicted_dt: 0.1, ..Default::default() };
+        let mut more = false;
+        let mut out = ctx.run_ui(input, |ui| {
+            let Some(st) = s.shared.as_mut() else { return };
+            more |= crate::shared::show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT).more;
+        });
+        out.textures_delta.clear();
+        if more { s.more_shared(); }
+    }
+    s.shared.as_ref().map(|x| x.visible.iter().map(|e| e.as_str().to_owned()).collect()).unwrap_or_default()
+}
+
+/// The panel open on 90 photos, scrolled to the middle.
+fn scrolled(s: &mut Session, ctx: &egui::Context) -> Vec<String> {
+    s.draft_scope = Some(scope());
+    s.info_open = true;
+    s.open_shared(Tab::Photos);
+    feed(s, state(0, 90, MoreHits::Available));
+    draw(ctx, s, 2);
+    s.shared.as_mut().unwrap().reveal = Some(EventId::new("$m045"));
+    let seen = draw(ctx, s, 30);
+    assert!(seen.iter().any(|i| i == "$m045") && !seen.iter().any(|i| i == "$m000"), "scrolled to the middle: {seen:?}");
+    seen
+}
+
+#[test]
+fn back_from_the_background_keeps_the_items_and_the_scroll() {
+    let d = dir("suspend");
+    let (mut s, ctx) = (session(&d), crate::icons::test_context());
+    let before = scrolled(&mut s, &ctx);
+    s.reconnect(&AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") }, d.join("root"), None).expect("reconnect");
+    assert_eq!(s.shared.as_ref().unwrap().items.len(), 90, "the list is emptied");
+    assert_eq!(draw(&ctx, &mut s, 3), before);
+    // The new engine reads the newest window: two photos arrived while away.
+    let mut news = state(0, 20, MoreHits::Available);
+    for (n, id) in ["$n1", "$n0"].into_iter().enumerate() {
+        let mut item = news.items[0].clone();
+        (item.event_id, item.ts) = (id.into(), 200_000 - n as u64);
+        news.items.insert(n, item);
+    }
+    feed(&mut s, news);
+    assert_eq!(s.shared.as_ref().unwrap().items.len(), 92);
+    let after = draw(&ctx, &mut s, 3);
+    assert!(before.iter().take(3).all(|i| after.contains(i)), "new photos above moved the view: {before:?} {after:?}");
+    assert!(!after.iter().any(|i| i == "$n1"), "{after:?}");
+}
+
+#[test]
+fn a_sync_gap_with_the_panel_open_keeps_the_list_until_the_new_read() {
+    let d = dir("gap");
+    let (mut s, ctx) = (session(&d), crate::icons::test_context());
+    let before = scrolled(&mut s, &ctx);
+    s.op_queue.clear();
+    assert!(s.handle_result(OperationResult::SharedMediaLive { scope: scope(), live: SharedLive { stale: true, ..Default::default() } }));
+    assert_eq!(s.op_queue.iter().filter(|c| matches!(c, OperationCommand::SharedMedia { resume: None, tab: Some(_), .. })).count(), 1);
+    feed(&mut s, SharedState { items: Vec::new(), more: MoreHits::Loading, next: None });
+    assert_eq!(draw(&ctx, &mut s, 3), before);
+}
+
+#[test]
+fn after_a_termination_the_room_tab_and_position_come_back_from_identifiers_only() {
+    let d = dir("killed");
+    let (mut s, ctx) = (session(&d), crate::icons::test_context());
+    s.restore_or_remember_room();
+    assert!(s.open_room(&scope()));
+    let before = scrolled(&mut s, &ctx);
+    s.restore_or_remember_room();
+    let saved = std::fs::read_to_string(d.join("root/shared_view")).expect("nothing saved");
+    assert!(saved.lines().all(|l| l == ROOM || l == "photos" || l.starts_with('$')) && !saved.contains("secret"), "{saved}");
+    drop(s);
+
+    let (mut s, ctx) = (session(&d), crate::icons::test_context());
+    assert!(s.shared.is_none());
+    s.restore_or_remember_room();
+    s.draft_scope = s.sidebar.selected().map(|r| r.scope.clone());
+    s.restore_or_remember_room();
+    assert!(s.info_open && s.shared.as_ref().is_some_and(|x| x.tab == Tab::Photos), "panel not reopened");
+    // The newest window only: the anchor is further back, so older pages are asked until it is in.
+    feed(&mut s, state(0, 20, MoreHits::Available));
+    draw(&ctx, &mut s, 3);
+    s.restore_or_remember_room();
+    assert_eq!(std::fs::read_to_string(d.join("root/shared_view")).unwrap(), saved, "lost while still loading");
+    feed(&mut s, state(0, 90, MoreHits::Available));
+    let after = draw(&ctx, &mut s, 4);
+    assert_eq!(after.first(), before.first(), "{before:?} {after:?}");
+    // Closed by the user: nothing comes back next time.
+    s.close_shared(scope());
+    s.restore_or_remember_room();
+    assert!(!d.join("root/shared_view").exists());
+}

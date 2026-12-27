@@ -25,6 +25,20 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Name on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Tab::Photos => "photos",
+            Tab::Videos => "videos",
+            Tab::Files => "files",
+            Tab::Links => "links",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links].into_iter().find(|t| t.key() == key)
+    }
+
     pub fn list(self) -> SharedTab {
         match self {
             Tab::Photos | Tab::Videos => SharedTab::Media,
@@ -95,11 +109,40 @@ pub struct State {
     /// The picture the closed viewer stopped on: the grid scrolls to it and lights it for a moment.
     pub reveal: Option<EventId>,
     lit: Option<(EventId, f64)>,
+    /// The first item on screen at the last frame: its id, its offset from the view's top and its place in the list.
+    top: Option<(String, f32, usize)>,
+    /// An item the view must be scrolled back to (id, offset from the top), as soon as it is in the list.
+    hold: Option<(String, f32)>,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None }
+    }
+
+    /// The item that says where the view is, for a later `restore`; `None` at the top of the list.
+    pub fn anchor(&self) -> Option<&str> {
+        match (&self.hold, &self.top) {
+            (Some((id, _)), _) => Some(id),
+            (None, Some((id, _, at))) if *at > 0 => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Opens on `anchor`: older history is asked for until it is in the list.
+    pub fn restore(&mut self, anchor: &str) {
+        self.hold = Some((anchor.to_owned(), 0.));
+    }
+
+    /// Item `id`, number `at` of the tab, is drawn at `rect`: brings the held one back and notes the first on screen.
+    fn see(&mut self, ui: &egui::Ui, rect: egui::Rect, id: &str, at: usize, top: &mut Option<(String, f32, usize)>) {
+        if let Some((_, dy)) = self.hold.take_if(|(held, _)| held == id) {
+            ui.scroll_with_delta_animation(Vec2::new(0., dy - (rect.top() - ui.clip_rect().top())), egui::style::ScrollAnimation::none());
+            ui.ctx().request_repaint();
+            *top = Some((id.to_owned(), dy, at));
+        } else if top.is_none() && rect.bottom() > ui.clip_rect().top() {
+            *top = Some((id.to_owned(), rect.top() - ui.clip_rect().top(), at));
+        }
     }
 
     pub fn set(&mut self, state: SharedState) {
@@ -145,7 +188,7 @@ impl State {
 
     /// The other view of the held media list: its own scroll, and its own search for what fills it.
     pub fn switch(&mut self, tab: Tab) {
-        (self.tab, self.goal, self.reveal) = (tab, None, None);
+        (self.tab, self.goal, self.reveal, self.top, self.hold) = (tab, None, None, None, None);
     }
 
     /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
@@ -215,9 +258,24 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     st.visible.clear();
     let tab = st.tab;
     let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).show(ui, |ui| {
+        let scrolled = ui.clip_rect().top() - ui.cursor().top() > 8.;
         ui.add_space(2.);
         let width = ui.available_width();
-        let shown = shown(&st.items, tab, &chrono::Local);
+        // A finger or the wheel says where to be: nothing is brought back over it.
+        if ui.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta().y != 0.) {
+            st.hold = None;
+        }
+        // Items came in or left above the first one on screen (news, a refresh): it stays where it was.
+        if st.hold.is_none() && scrolled && let Some((id, dy, at)) = &st.top
+            && shown(&st.items, tab, &chrono::Local).iter().position(|i| &i.event_id == id).is_some_and(|now| now != *at)
+        {
+            st.hold = Some((id.clone(), *dy));
+        }
+        let mut top = None;
+        // Held outside `st` while the rows are drawn, so `st` can take notes on them.
+        let items = std::mem::take(&mut st.items);
+        let shown = shown(&items, tab, &chrono::Local);
+        let mut at = 0;
         let month = |i: &SharedItem| time_fmt::month_in(i.ts, &chrono::Local);
         let (now, mut last) = (time_fmt::now_ms(), None);
         match st.tab {
@@ -231,6 +289,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         ui.horizontal(|ui| {
                             for i in row {
                                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
+                                st.see(ui, rect, &i.event_id, at, &mut top);
+                                at += 1;
                                 if st.reveal.as_ref().is_some_and(|r| r.as_str() == i.event_id) {
                                     ui.scroll_to_rect(rect, Some(egui::Align::Center));
                                     st.lit = st.reveal.take().map(|r| (r, ui.input(|x| x.time) + 0.8));
@@ -257,9 +317,10 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                 }
             }
             Tab::Files => {
-                for i in shown {
+                for (at, &i) in shown.iter().enumerate() {
                     month_row(ui, i, &mut last, now, t);
                     let id = EventId::new(&i.event_id);
+                    let start = ui.cursor().min;
                     ui.add_space(6.);
                     ui.horizontal(|ui| {
                         ui.add_space(12.);
@@ -276,10 +337,11 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         });
                     });
                     ui.separator();
+                    st.see(ui, egui::Rect::from_min_max(start, ui.cursor().min), &i.event_id, at, &mut top);
                 }
             }
             Tab::Links => {
-                for i in shown {
+                for (at, &i) in shown.iter().enumerate() {
                     month_row(ui, i, &mut last, now, t);
                     let url = i.url.as_deref().and_then(matrix_desktop::SafeWebUrl::parse);
                     let row = ui.scope(|ui| {
@@ -298,6 +360,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         });
                         ui.add_space(6.);
                     }).response;
+                    st.see(ui, row.rect, &i.event_id, at, &mut top);
                     if let Some(u) = url {
                         let resp = crate::metrics::clickable(ui.interact(row.rect, ui.id().with(("shared-link", &i.event_id)), egui::Sense::click()));
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, i.url.as_deref().unwrap_or_default()));
@@ -306,6 +369,14 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                     ui.separator();
                 }
             }
+        }
+        drop(shown);
+        st.items = items;
+        st.top = top;
+        // A held item further back than what is read: older pages until it shows, or until there are none.
+        let seeking = st.hold.as_ref().is_some_and(|(id, _)| !st.items.iter().any(|i| &i.event_id == id));
+        if seeking && st.more == MoreHits::None {
+            st.hold = None;
         }
         // Less than a quarter of a screen of the tab left below the view (not filled yet, or scrolled near the end) starts a round: one pass
         // at a time (`Loading` in between) until the screen is full and `ROUND` more items are in, however many passes find nothing. An
@@ -317,7 +388,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         } else if st.goal.is_some_and(|goal| count >= goal) {
             st.goal = None;
         }
-        let auto = st.more == MoreHits::Available && st.goal.is_some();
+        let auto = st.more == MoreHits::Available && (st.goal.is_some() || seeking);
         if auto {
             out.more = true;
             // The command leaves on the next frame: without one it would wait for an input.

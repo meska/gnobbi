@@ -310,7 +310,7 @@ fn news_reach_the_open_panel_and_a_redaction_far_back_leaves_it() {
 }
 
 #[test]
-fn a_gap_in_the_sync_makes_the_next_opening_read_again_and_shows_nothing_held() {
+fn a_gap_in_the_sync_makes_the_next_opening_read_again_and_keeps_the_open_list() {
     each_room(|room| {
         let mut s = held_list(room);
         s.close_shared(scope(room));
@@ -323,7 +323,7 @@ fn a_gap_in_the_sync_makes_the_next_opening_read_again_and_shows_nothing_held() 
         let mut s = held_list(room);
         s.op_queue.clear();
         news(&mut s, room, SharedLive { stale: true, ..Default::default() });
-        assert!(ids(&s).is_empty());
+        assert!(!ids(&s).is_empty(), "{room}: the open list stays until the new read");
         assert_eq!(list_queries(&s), 1);
     });
 }
@@ -345,7 +345,7 @@ fn a_new_engine_trusts_no_held_list() {
     s.forget_shared_lists();
     s.op_queue.clear();
     s.open_shared(Tab::Photos);
-    assert!(ids(&s).is_empty());
+    assert!(!ids(&s).is_empty(), "what was loaded stays on screen");
     assert_eq!(list_queries(&s), 1, "the list was not read again");
 }
 
