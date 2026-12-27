@@ -452,3 +452,52 @@ fn an_upright_phone_floats_the_controls_over_the_media_and_a_tap_hides_them() {
     let (nodes, _) = p.tap();
     assert!(named(&nodes, i18n::t("Close")).is_none(), "a tap does not hide the controls");
 }
+
+#[test]
+fn the_autoplay_switch_sits_bottom_right_inside_the_safe_area_and_hides_with_the_controls() {
+    for (size, right, bottom) in [((436., 900.), 436., 900. - 34.), ((900., 436.), 900. - 62., 436. - 21.)] {
+        let mut p = Phone::new(size, 1, [64, 36]).playing();
+        let none = p.frame(vec![]).0;
+        assert!(none.iter().all(|n| n.1 != i18n::t("Autoplay")), "no switch outside the Videos tab");
+        p.v.set_autoplay(Some(false));
+        let nodes = p.frame(vec![]).0;
+        let switch = nodes.iter().find(|n| n.1 == i18n::t("Autoplay")).unwrap_or_else(|| panic!("no switch at {size:?}: {nodes:?}")).2;
+        assert!(right - switch.right() >= 0. && right - switch.right() <= 16., "{switch:?} {size:?}");
+        assert!(bottom - switch.bottom() >= 0. && bottom - switch.bottom() <= 16., "{switch:?} {size:?}");
+        assert!(switch.height() >= crate::mobile::target(0.), "touch target {switch:?}");
+        for n in nodes.iter().filter(|n| n.1 != i18n::t("Autoplay") && [i18n::t("Pause"), i18n::t("Mute"), "2 / 5"].contains(&n.1.as_str())) {
+            assert!(!switch.intersects(n.2), "{switch:?} over {n:?}");
+        }
+        let hidden = p.tap().0;
+        assert!(hidden.iter().all(|n| n.1 != i18n::t("Autoplay")), "hidden with the other controls");
+    }
+}
+
+#[test]
+fn a_long_autoplay_label_never_covers_the_counter() {
+    // A 436 pt phone at zoom 150.
+    for lang in ["ru", "es", "el", "ar"] {
+        i18n::apply(i18n::Preference::Fixed(lang), None);
+        let mut p = Phone::new((291., 600.), 1, [64, 36]).playing();
+        p.v.set_autoplay(Some(false));
+        p.frame(vec![]);
+        let nodes = p.frame(vec![]).0;
+        let switch = named(&nodes, i18n::t("Autoplay")).expect("the whole name for a screen reader").2;
+        let counter = counter(&nodes, 1);
+        assert!(switch.left() >= counter.right() && switch.right() <= 291., "{lang}: {switch:?} over {counter:?}");
+        assert!(switch.height() >= crate::mobile::target(0.), "{lang}: touch target {switch:?}");
+    }
+    i18n::apply(i18n::Preference::Fixed("en"), None);
+}
+
+#[test]
+fn on_the_desktop_the_autoplay_switch_sits_beside_the_download_disc() {
+    let mut p = Phone::new((1280., 800.), 1, [64, 36]).playing();
+    crate::mobile::FORCE_TOUCH.set(false);
+    p.v.set_autoplay(Some(false));
+    p.frame(vec![]);
+    let nodes = p.frame(vec![]).0;
+    let switch = named(&nodes, i18n::t("Autoplay")).expect("switch").2;
+    let save = download(&nodes, false);
+    assert!(!switch.intersects(save) && switch.right() <= save.left(), "{switch:?} {save:?}");
+}

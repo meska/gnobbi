@@ -455,14 +455,24 @@ pub struct Session {
     pub thread_ask: ThreadAsk,
     /// The video the viewer waits for the bytes of, to play it with sound.
     video_wanted: Option<EventId>,
-    /// Videos whose bytes could not be had: not asked again.
-    video_failed: std::collections::HashSet<String>,
+    /// Videos whose bytes could not be had; `true` when it is final. A passing failure is asked again only on the user's own step.
+    video_failed: std::collections::HashMap<String, bool>,
     /// The viewer's video got as far as playing or pausing (Linux): a later failure offers «Open», an earlier one is the Play's answer.
     video_started: bool,
     /// `Preferences::video_viewer_muted`, mirrored by [`Session::sync_viewer_muted`].
     viewer_muted: Option<bool>,
     /// The user changed it in the viewer and the preference does not know yet.
     viewer_muted_unsaved: bool,
+    /// `Preferences::video_autoplay`, mirrored by [`Session::sync_autoplay`].
+    autoplay: bool,
+    /// The switch was flipped in the viewer and the preference does not know yet.
+    autoplay_changed: Option<bool>,
+    /// The viewer's item was reached by autoplay, not by the user: the sound it carries on with (`true` = muted).
+    autoplayed: Option<bool>,
+    /// Videos in a row autoplay has skipped because they did not load.
+    autoplay_skips: u8,
+    /// The video being read ahead of the one that plays.
+    precache: Option<EventId>,
     /// Composer (thread or room) that asked for the microphone while the permission prompt was up.
     mic_pending: Option<Target>,
     pub new_open: bool,
@@ -846,6 +856,11 @@ impl Session {
             video_started: false,
             viewer_muted: None,
             viewer_muted_unsaved: false,
+            autoplay: false,
+            autoplay_changed: None,
+            autoplayed: None,
+            autoplay_skips: 0,
+            precache: None,
             mic_pending: None,
             new_open: false,
             new_term: String::new(),
@@ -4060,7 +4075,8 @@ impl Session {
         self.shared_more_for_viewer();
     }
 
-    /// The viewer reached the last pictures the grid has: one more pass is asked for (only when the viewer moves, so never in a loop).
+    /// The viewer reached the last pictures the grid has: one more pass is asked for. Called when the viewer moves, and every frame by
+    /// autoplay waiting after the last video: then pass follows pass, with or without videos, until one comes, the history ends or a pass fails.
     fn shared_more_for_viewer(&mut self) {
         let (Some(shared), Some(viewer)) = (&mut self.shared, &self.viewer) else { return };
         let items = shared.viewer_items();
@@ -4080,6 +4096,7 @@ impl Session {
         self.close_viewer();
         self.media.cancel_video_bytes();
         self.viewer_shared = shared;
+        self.autoplayed = None;
         self.media.cancel_original();
         (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
@@ -4113,7 +4130,15 @@ impl Session {
             if let Some(viewer) = &mut self.viewer { viewer.opening = true; }
             return;
         }
-        if !self.video.supported() || self.video_failed.contains(id.as_str()) { return; }
+        if !self.video.supported() { return; }
+        // The user's own step tries a passing failure again (a read ahead may have met it); autoplay skips it.
+        if self.autoplayed.is_none() && self.video_failed.get(id.as_str()) == Some(&false) {
+            self.video_failed.remove(id.as_str());
+        }
+        if self.video_failed.contains_key(id.as_str()) {
+            if self.autoplayed.is_some() && let Some(viewer) = &mut self.viewer { viewer.failed = true; }
+            return;
+        }
         if self.video.has(id.as_str()) {
             self.viewer_video_play(id);
         } else {
@@ -4124,7 +4149,8 @@ impl Session {
 
     fn viewer_video_play(&mut self, id: &EventId) {
         self.video_started = false;
-        self.video.open_fullscreen(id.as_str(), self.viewer_muted.filter(|_| self.viewer_shared));
+        // Autoplay carries the sound on; else the grid viewer's remembered choice.
+        self.video.open_fullscreen(id.as_str(), self.autoplayed.or(self.viewer_muted.filter(|_| self.viewer_shared)));
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
     }
 
@@ -4150,6 +4176,52 @@ impl Session {
     }
 
     fn viewer_muted_now(&self) -> Option<bool> { self.video.fullscreen().map(|(_, view)| view.muted) }
+
+    /// The Autoplay preference, both ways, once per frame; true when the viewer's switch changed it (to be saved).
+    pub fn sync_autoplay(&mut self, preference: &mut bool) -> bool {
+        match self.autoplay_changed.take() {
+            Some(on) => { *preference = on; true }
+            None => { self.autoplay = *preference; false }
+        }
+    }
+
+    /// The viewer was opened from the Videos tab and the app has a player: the only place with autoplay.
+    fn autoplay_offered(&self) -> bool {
+        self.viewer_shared && self.video.supported() && self.shared.as_ref().is_some_and(|s| s.tab == crate::shared::Tab::Videos)
+    }
+
+    /// The video right after the one that plays, read ahead while autoplay is on.
+    fn precache_target(&self) -> Option<EventId> {
+        use matrix_desktop::video_player::PlayerState::{Paused, Playing};
+        if !self.autoplay || !self.autoplay_offered() { return None; }
+        let id = &self.viewer.as_ref()?.id;
+        self.video.fullscreen().filter(|(key, view)| *key == id.as_str() && matches!(view.state, Playing | Paused))?;
+        let items = self.viewer_items();
+        let at = items.iter().position(|i| i.id == *id)?;
+        items[at + 1..].iter().find(|i| i.video).map(|i| i.id.clone())
+    }
+
+    /// The viewer's video reached its end, or the one autoplay went to did not load: the next one of the list starts; after the
+    /// last loaded one the next page is asked for. After three in a row that did not load it stays on the error (no network: no burst).
+    /// Looked at every frame, so it also goes on when that page arrives.
+    fn autoplay_next(&mut self, ctx: &egui::Context) {
+        if !self.autoplay || !self.autoplay_offered() || crate::suspend::away() { return; }
+        let Some((id, failed)) = self.viewer.as_ref().map(|v| (v.id.clone(), v.failed)) else { return };
+        let skipped = self.autoplayed.filter(|_| failed);
+        if skipped.is_some() && self.autoplay_skips >= 2 { return; }
+        let Some(muted) = skipped.or_else(|| self.video.ended(id.as_str())) else { return };
+        let items = self.viewer_items();
+        let Some(at) = items.iter().position(|i| i.id == id) else { return };
+        match items[at + 1..].iter().find(|i| i.video) {
+            Some(next) => {
+                self.autoplay_skips = if skipped.is_some() { self.autoplay_skips + 1 } else { 0 };
+                self.viewer_show(next, Some(muted));
+                ctx.request_repaint();
+            }
+            // Asks only while there is more and no request is out; at the end of the history (or on an error) it stays.
+            None => self.shared_more_for_viewer(),
+        }
+    }
 
     /// The Linux preference «System player», mirrored every frame.
     pub fn set_system_video(&mut self, on: bool) { self.video.set_system(on); }
@@ -4237,17 +4309,29 @@ impl Session {
                     self.video.put(id.as_str(), bytes);
                     if waiting { self.video_wanted = None; self.viewer_video_play(&id); }
                 }
-                Err(_) => {
-                    self.video_failed.insert(id.as_str().to_owned());
+                Err(error) => {
+                    use matrix_engine::media::MediaError::{InvalidImage, NotFound, TooLarge};
+                    // `true`: asking again gives the same answer (gone, over the cap, does not decrypt).
+                    self.video_failed.insert(id.as_str().to_owned(), matches!(error, InvalidImage | NotFound | TooLarge));
                     if waiting {
                         self.video_wanted = None;
-                        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == id) { viewer.opening = false; }
+                        let failed = self.autoplayed.is_some();
+                        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == id) { (viewer.opening, viewer.failed) = (false, failed); }
                     }
                 }
             }
         }
-        if let Some(key) = self.video_wanted.iter().map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
-                .find(|key| !self.video.has(key) && !self.video_failed.contains(key))
+        let next = self.precache_target();
+        // Not wanted any more (switch off, another item): the read stops and `frame` drops what came.
+        if let Some(old) = self.precache.take().filter(|old| next.as_ref() != Some(old))
+            && self.video_wanted.as_ref() != Some(&old) && self.media.video_bytes_pending() == Some(&old)
+        {
+            self.media.cancel_video_bytes();
+        }
+        self.video.keep(next.as_ref().map(EventId::as_str));
+        self.precache = next;
+        if let Some(key) = self.video_wanted.iter().chain(&self.precache).map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
+                .find(|key| !self.video.has(key) && !self.video_failed.contains_key(key))
             && let id = EventId::new(&key)
             && let Some(scope) = self.media_scope(&id)
         {
@@ -4263,6 +4347,11 @@ impl Session {
         }
         let seen = std::mem::take(&mut self.video_seen);
         self.video.frame(ctx, if crate::suspend::is_suspended() || (self.viewer.is_some() && !self.viewer_in_window()) { &[] } else { &seen });
+        // A video autoplay went to and the player cannot play: the error line, never another app opening by itself.
+        if self.autoplayed.is_some() && self.video.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Error) {
+            self.video.close_fullscreen();
+            if let Some(viewer) = &mut self.viewer { viewer.failed = true; }
+        }
         // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
         if cfg!(target_os = "linux") && let Some(viewer) = &self.viewer
             && let Some((key, view)) = self.video.fullscreen() && key == viewer.id.as_str() {
@@ -4276,6 +4365,7 @@ impl Session {
                 _ => {}
             }
         }
+        self.autoplay_next(ctx);
     }
 
     /// The pictures and videos of the loaded chat, oldest first: what the viewer steps through.
@@ -4342,9 +4432,15 @@ impl Session {
     }
 
     fn viewer_go(&mut self, item: &crate::viewer::Item) {
+        self.viewer_show(item, None);
+    }
+
+    fn viewer_show(&mut self, item: &crate::viewer::Item, autoplayed: Option<bool>) {
+        self.autoplayed = autoplayed;
         matrix_domain::vtrace!("session viewer_go from={:?} to={} video={}", self.viewer.as_ref().map(|v| v.id.as_str().to_owned()), item.id.as_str(), item.video);
         self.media.cancel_original();
-        self.media.cancel_video_bytes();
+        // A read ahead of this very item goes on: no second download.
+        if self.media.video_bytes_pending() != Some(&item.id) { self.media.cancel_video_bytes(); }
         // The user's own step rearms the paging and the retries.
         (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if let Some(viewer) = &mut self.viewer { viewer.go(item); }
@@ -4394,7 +4490,9 @@ impl Session {
         let transfer = if cfg!(any(target_os = "ios", target_os = "macos")) {
             self.media.video_transfer().filter(matches_viewer).or(progress)
         } else { progress }.map(|(_, got, total)| (*got, *total));
+        let autoplay = self.autoplay_offered().then_some(self.autoplay);
         let Some(viewer) = &mut self.viewer else { return };
+        viewer.set_autoplay(autoplay);
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
@@ -4410,6 +4508,10 @@ impl Session {
                 crate::viewer::Control::ToggleMute => self.viewer_toggle_mute(),
                 crate::viewer::Control::Seek(secs) => self.video.seek(secs),
                 crate::viewer::Control::NativeFullscreen => to_native = true,
+                crate::viewer::Control::Autoplay(on) => {
+                    (self.autoplay, self.autoplay_changed) = (on, Some(on));
+                    ctx.request_repaint();
+                }
             }
         }
         let Some(viewer) = &mut self.viewer else { return };
@@ -6045,6 +6147,307 @@ mod leave_tests {
             for _ in 0..3 { s.drive_video(&ctx); }
             assert_eq!((s.file_request(), s.viewer.is_none()), (to_system.then_some(false), to_system), "played_first={played_first}");
         }
+    }
+
+    /// The viewer on the first of the Videos tab's `ids`, with a player that ends when told to.
+    struct Autoplay { _lock: std::sync::MutexGuard<'static, ()>, broken: std::rc::Rc<std::cell::RefCell<Vec<String>>>, s: Session, ctx: eframe::egui::Context, ended: std::rc::Rc<std::cell::Cell<bool>>, muted: std::rc::Rc<std::cell::Cell<bool>>, tx: matrix_engine::Sender<matrix_engine::media::MediaCommand>, rx: matrix_engine::Receiver<matrix_engine::media::MediaCommand> }
+
+    fn shared_video(id: &str) -> matrix_engine::operations::SharedItem {
+        matrix_engine::operations::SharedItem { event_id: id.into(), kind: matrix_engine::operations::SharedKind::Video, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None }
+    }
+
+    impl Autoplay {
+        fn new(on: bool, ids: &[&str]) -> Self {
+            use matrix_desktop::video_backend::{Frame, Playback};
+            use std::{cell::Cell, rc::Rc};
+            // The away test flips a global: the autoplay tests take turns.
+            let lock = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            struct Player(Rc<Cell<bool>>, Rc<Cell<bool>>, bool);
+            impl Playback for Player {
+                fn play(&self) {} fn pause(&self) {} fn mute(&self, m: bool) { self.1.set(m) } fn set_looping(&self, _: bool) {}
+                fn seek(&self, _: f64) {} fn position(&self) -> f64 { 1. } fn duration(&self) -> f64 { 5. }
+                fn playing(&self) -> bool { true } fn failed(&self) -> bool { self.2 } fn ended(&self) -> bool { self.0.get() }
+                fn frame(&self) -> Option<Frame> { None }
+            }
+            let broken: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+            let unplayable = broken.clone();
+            let (ended, muted) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+            let mut s = session();
+            s.draft_scope = Some(bots());
+            let (end, mute) = (ended.clone(), muted.clone());
+            s.video = crate::video_ui::VideoUi::with(true, move |bytes| Box::new(move |key| {
+                end.set(false);
+                let fails = unplayable.borrow().iter().any(|k| k == key);
+                bytes.borrow().contains_key(key).then(|| Box::new(Player(end.clone(), mute.clone(), fails)) as Box<dyn Playback>)
+            }));
+            let mut st = crate::shared::State::new(bots(), crate::shared::Tab::Videos);
+            st.items = ids.iter().map(|id| shared_video(id)).collect();
+            st.more = MoreHits::None;
+            s.shared = Some(st);
+            assert!(!s.sync_autoplay(&mut { on }));
+            s.open_shared_viewer(EventId::new(ids[0]), true, "a.mp4".into());
+            let (tx, rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(16).unwrap());
+            let mut a = Self { _lock: lock, broken, s, ctx: crate::icons::test_context(), ended, muted, tx, rx };
+            a.deliver(true);
+            a
+        }
+
+        /// Answers the pending request for the viewer's video bytes, then lets a few frames go by.
+        fn deliver(&mut self, ok: bool) {
+            use matrix_engine::media::{MediaCommand, MediaError, MediaEvent};
+            self.s.drive_video(&self.ctx);
+            self.s.media.flush(&mut self.tx);
+            while let Ok(command) = self.rx.try_recv() {
+                if let MediaCommand::VideoBytes { tag, event } = command && !tag.is_cancelled() {
+                    let result = if ok { Ok(vec![1u8].into()) } else { Err(MediaError::Failed) };
+                    self.s.media.apply(MediaEvent::VideoBytes { tag, event, result });
+                }
+            }
+            self.frames();
+        }
+
+        /// The video reads asked and not yet answered.
+        fn asked(&mut self) -> Vec<(matrix_engine::RequestTag, EventId)> {
+            self.s.media.flush(&mut self.tx);
+            std::iter::from_fn(|| self.rx.try_recv().ok()).filter_map(|c| match c { matrix_engine::media::MediaCommand::VideoBytes { tag, event } => Some((tag, event)), _ => None }).collect()
+        }
+
+        /// Answers every video read until no more are asked, `fail` ones with an error; returns what was asked.
+        fn serve(&mut self, fail: &[&str]) -> Vec<String> {
+            use matrix_engine::media::{MediaError, MediaEvent};
+            let mut all = Vec::new();
+            for _ in 0..16 {
+                self.frames();
+                let asked = self.asked();
+                if asked.is_empty() { return all; }
+                for (tag, event) in asked {
+                    all.push(event.as_str().to_owned());
+                    let result = if fail.contains(&event.as_str()) { Err(MediaError::Failed) } else { Ok(vec![1u8].into()) };
+                    self.s.media.apply(MediaEvent::VideoBytes { tag, event, result });
+                }
+            }
+            panic!("the same reads are asked over and over: {all:?}");
+        }
+
+        fn playing(&self) -> Option<&str> {
+            self.s.video.fullscreen().filter(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Playing).map(|(key, _)| key)
+        }
+
+        fn frames(&mut self) { for _ in 0..4 { self.s.drive_video(&self.ctx); } }
+        fn end(&mut self) { self.ended.set(true); self.frames(); }
+        fn at(&self) -> &str { self.s.viewer.as_ref().unwrap().id.as_str() }
+        fn pages_asked(&mut self) -> usize {
+            std::mem::take(&mut self.s.op_queue).iter().filter(|c| matches!(c, OperationCommand::MoreSharedMedia)).count()
+        }
+    }
+
+    #[test]
+    fn autoplay_starts_the_next_video_at_the_end_and_keeps_the_sound_chosen() {
+        for mute in [false, true] {
+            let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+            if mute { a.s.video.toggle_mute(); }
+            a.end();
+            assert_eq!(a.at(), "$b");
+            a.muted.set(!mute);
+            a.deliver(true);
+            let (key, view) = a.s.video.fullscreen().expect("the next one plays");
+            assert_eq!((key, view.state, view.muted), ("$b", matrix_desktop::video_player::PlayerState::Playing, mute));
+            assert_eq!(a.muted.get(), mute);
+        }
+    }
+
+    #[test]
+    fn with_autoplay_off_the_viewer_stays_on_the_ended_video() {
+        let mut a = Autoplay::new(false, &["$a", "$b"]);
+        a.end();
+        assert_eq!(a.at(), "$a");
+    }
+
+    #[test]
+    fn autoplay_is_only_for_the_viewer_of_the_videos_tab() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        a.s.open_viewer(EventId::new("$a"), true, "a.mp4".into());
+        a.deliver(true);
+        a.end();
+        assert_eq!(a.at(), "$a");
+    }
+
+    #[test]
+    fn autoplay_at_the_last_loaded_video_asks_for_the_next_page_and_stops_at_the_end_of_history() {
+        let mut a = Autoplay::new(true, &["$a"]);
+        a.pages_asked();
+        a.s.shared.as_mut().unwrap().more = MoreHits::Available;
+        a.end();
+        assert_eq!((a.pages_asked(), a.at()), (1, "$a"), "one request, however many frames");
+        // A page of photos only: the next one is asked for too.
+        a.s.shared.as_mut().unwrap().more = MoreHits::Available;
+        a.frames();
+        assert_eq!(a.pages_asked(), 1);
+        let shared = a.s.shared.as_mut().unwrap();
+        shared.items.push(shared_video("$b"));
+        shared.more = MoreHits::None;
+        a.frames();
+        assert_eq!(a.at(), "$b");
+        a.deliver(true);
+        a.end();
+        assert_eq!((a.pages_asked(), a.at()), (0, "$b"));
+    }
+
+    #[test]
+    fn autoplay_reads_only_the_next_video_ahead_and_plays_it_without_a_second_download() {
+        let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+        assert_eq!(a.serve(&[]), ["$b"]);
+        assert!(a.s.video.has("$b") && !a.s.video.has("$c"));
+        a.end();
+        assert_eq!(a.playing(), Some("$b"));
+        assert_eq!(a.serve(&[]), ["$c"]);
+    }
+
+    #[test]
+    fn autoplay_goes_on_with_a_read_ahead_still_in_flight() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        let asked = a.asked();
+        a.end();
+        assert_eq!(a.at(), "$b");
+        let [(tag, event)] = &asked[..] else { panic!("one read ahead: {}", asked.len()) };
+        assert!(!tag.is_cancelled() && a.asked().is_empty());
+        a.s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag: tag.clone(), event: event.clone(), result: Ok(vec![1u8].into()) });
+        a.frames();
+        assert_eq!(a.playing(), Some("$b"));
+    }
+
+    #[test]
+    fn the_read_ahead_is_dropped_with_the_switch_the_item_and_the_viewer() {
+        let mut off = Autoplay::new(false, &["$a", "$b"]);
+        assert!(off.serve(&[]).is_empty(), "switch off: nothing read ahead");
+        drop(off);
+        for stop in 0..3 {
+            let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+            let pending = a.asked();
+            match stop {
+                0 => { a.s.autoplay = false; }
+                1 => { a.s.step_viewer(2); }
+                _ => { a.s.close_viewer(); }
+            }
+            a.frames();
+            assert!(pending[0].0.is_cancelled(), "stop={stop}");
+            drop(a);
+            let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+            a.serve(&[]);
+            match stop {
+                0 => { a.s.autoplay = false; }
+                1 => { a.s.step_viewer(2); }
+                _ => { a.s.close_viewer(); }
+            }
+            a.frames();
+            assert!(!a.s.video.has("$b"), "stop={stop}");
+        }
+    }
+
+    #[test]
+    fn autoplay_skips_a_video_that_does_not_download_or_cannot_play() {
+        let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+        assert_eq!(a.serve(&["$b"]), ["$b"]);
+        a.end();
+        assert_eq!(a.serve(&["$b"]), ["$c"], "not asked again");
+        assert_eq!((a.at(), a.playing()), ("$c", Some("$c")));
+        // The user's own step tries the failed one again.
+        a.s.step_viewer(-1);
+        assert_eq!(a.serve(&[])[0], "$b");
+        assert_eq!(a.playing(), Some("$b"));
+        drop(a);
+        // Not one that would fail the same way again (here: does not decrypt).
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        for (tag, event) in a.asked() {
+            a.s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag, event, result: Err(matrix_engine::media::MediaError::InvalidImage) });
+        }
+        a.frames();
+        a.s.step_viewer(1);
+        assert!(a.serve(&[]).is_empty() && a.at() == "$b");
+        drop(a);
+        let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+        a.broken.borrow_mut().push("$b".into());
+        a.serve(&[]);
+        a.end();
+        a.serve(&[]);
+        assert_eq!((a.at(), a.playing()), ("$c", Some("$c")));
+    }
+
+    #[test]
+    fn autoplay_stops_on_the_error_after_three_in_a_row_that_did_not_load() {
+        let ids = ["$a", "$b", "$c", "$d", "$e"];
+        let mut a = Autoplay::new(true, &ids);
+        let fail = ["$b", "$c", "$d", "$e"];
+        assert_eq!(a.serve(&fail), ["$b"]);
+        a.end();
+        assert_eq!(a.serve(&fail), ["$c", "$d"]);
+        assert_eq!(a.at(), "$d");
+        let viewer = a.s.viewer.as_ref().unwrap();
+        assert!(viewer.failed && !viewer.opening && a.s.video.fullscreen().is_none(), "the error line shows");
+        drop(a);
+        // One that loads starts the count again.
+        let ids = ["$a", "$b", "$c", "$d", "$e", "$f", "$g"];
+        let mut a = Autoplay::new(true, &ids);
+        let fail = ["$b", "$c", "$e", "$f"];
+        a.serve(&fail);
+        a.end();
+        a.serve(&fail);
+        assert_eq!(a.playing(), Some("$d"));
+        a.end();
+        a.serve(&fail);
+        assert_eq!(a.playing(), Some("$g"));
+    }
+
+    #[test]
+    fn autoplay_waits_for_the_app_to_come_back() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        crate::suspend::background();
+        a.end();
+        let away = a.at().to_owned();
+        crate::suspend::foreground();
+        a.frames();
+        assert_eq!((away.as_str(), a.at()), ("$a", "$b"));
+    }
+
+    #[test]
+    fn a_video_the_user_opens_does_not_carry_on_from_autoplay() {
+        let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+        a.s.video.toggle_mute();
+        a.serve(&[]);
+        a.end();
+        assert!(a.s.video.fullscreen().unwrap().1.muted);
+        a.s.open_shared_viewer(EventId::new("$c"), true, "c.mp4".into());
+        a.serve(&[]);
+        let (key, view) = a.s.video.fullscreen().unwrap();
+        assert_eq!((key, view.muted), ("$c", false));
+    }
+
+    #[test]
+    fn the_viewer_switch_changes_the_preference_once() {
+        let mut a = Autoplay::new(false, &["$a", "$b"]);
+        a.end();
+        use eframe::egui;
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let (mut switch, mut time) = (None, 0.);
+        for step in 0..5 {
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let events = match (step, switch) { (2, Some(p)) => vec![egui::Event::PointerMoved(p)], (3, Some(p)) => vec![button(p, true)], (4, Some(p)) => vec![button(p, false)], _ => vec![] };
+            time += 0.05;
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| a.s.show_viewer(ui.ctx()));
+            out.textures_delta.clear();
+            if step == 1 {
+                let nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+                switch = nodes.into_iter().find(|(_, n)| n.label() == Some(i18n::t("Autoplay"))).and_then(|(_, n)| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32));
+                assert!(switch.is_some(), "no switch in the viewer of the Videos tab");
+            }
+        }
+        let mut preference = false;
+        assert!(a.s.sync_autoplay(&mut preference) && preference);
+        assert!(!a.s.sync_autoplay(&mut preference) && preference);
+        a.frames();
+        assert_eq!(a.at(), "$b");
     }
 
     #[test]

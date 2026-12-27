@@ -44,16 +44,24 @@ pub fn email_notifications(ui: &mut egui::Ui, rows: &[(String, bool)], t: &Desig
     flipped
 }
 
+/// The size of the switch.
+pub const TOGGLE: Vec2 = Vec2::new(36., 20.);
+
+/// The switch's track and knob, painted in `rect` ([`TOGGLE`] big).
+pub fn paint_toggle(painter: &egui::Painter, rect: egui::Rect, on: bool, track: egui::Color32, knob: egui::Color32) {
+    let at = if on { 26. } else { 10. };
+    painter.rect_filled(rect, 10., track);
+    painter.circle_filled(crate::dir::flip_pos(rect, egui::pos2(rect.left() + at, rect.center().y)), 8., knob);
+}
+
 /// The switch alone; `label` is what a screen reader says.
 pub fn toggle(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(36., 20.), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(TOGGLE, Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
     }
-    let (track, knob) = if *on { (rgb(t.accent), 26.) } else { (rgb(t.disabled), 10.) };
-    ui.painter().rect_filled(rect, 10., track);
-    ui.painter().circle_filled(crate::dir::flip_pos(rect, egui::pos2(rect.left() + knob, rect.center().y)), 8., rgb(t.on_accent));
+    paint_toggle(ui.painter(), rect, *on, rgb(if *on { t.accent } else { t.disabled }), rgb(t.on_accent));
     if resp.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.), 12., egui::Stroke::new(1.5, rgb(t.accent)), egui::StrokeKind::Outside);
     }

@@ -253,3 +253,15 @@ fn a_choice_made_for_a_parked_account_is_saved_at_once_and_never_written_again()
     a.frame();
     assert_eq!(a.saved(), Some(false), "nothing old comes back with the account");
 }
+
+#[test]
+fn the_autoplay_switch_of_a_parked_accounts_window_is_saved_and_shared() {
+    let mut a = Accounts::new("parked-autoplay");
+    a.frame();
+    let s = &mut a.app.parked[0].session;
+    (s.autoplay, s.autoplay_changed) = (true, Some(true));
+    a.frame();
+    matrix_desktop::flush_writes();
+    assert!(matrix_desktop::Preferences::load(&a.dirs).video_autoplay);
+    assert!(a.app.session.as_ref().unwrap().autoplay && a.app.parked[0].session.autoplay);
+}

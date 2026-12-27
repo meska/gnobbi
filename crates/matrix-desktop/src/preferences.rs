@@ -472,6 +472,8 @@ pub struct Preferences {
     pub auto_maps: bool,
     /// Linux: videos open in the system's player on Play instead of the in-app one.
     pub system_video: bool,
+    /// The Autoplay switch of the video viewer: at the end of a video the next one starts. Off by default.
+    pub video_autoplay: bool,
     /// «Lista unica per tutti gli account»: on by default, also when the saved value is missing or not a boolean.
     pub unified_list: bool,
     /// «Mostra le stanze di tutti gli account»: the list stays the merged one when another account is picked. Off by default (also when missing or not a boolean); only matters while `unified_list` is on.
@@ -527,6 +529,7 @@ impl Default for Preferences {
             video_viewer_muted: None,
             auto_maps: false,
             system_video: false,
+            video_autoplay: false,
             unified_list: true,
             unified_all: false,
             thread_width: None,
@@ -709,6 +712,7 @@ impl Preferences {
             video_viewer_muted: map.get("video_viewer_muted").and_then(Value::as_bool),
             auto_maps: map.get("auto_maps").and_then(Value::as_bool).unwrap_or(false),
             system_video: map.get("system_video").and_then(Value::as_bool).unwrap_or(false),
+            video_autoplay: map.get("video_autoplay").and_then(Value::as_bool).unwrap_or(false),
             unified_list: map.get("unified_list").and_then(Value::as_bool).unwrap_or(true),
             unified_all: map.get("unified_all").and_then(Value::as_bool).unwrap_or(false),
             emoji_dock: map.get("emoji_dock").and_then(Value::as_bool).unwrap_or(false),
@@ -790,7 +794,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json() });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -1111,6 +1115,15 @@ mod scale_tests {
             Preferences { video_viewer_muted: choice, ..Preferences::default() }.encode(&mut map);
             assert_eq!(Preferences::from_map(&map).video_viewer_muted, choice);
         }
+    }
+
+    #[test]
+    fn video_autoplay_is_off_by_default_and_round_trips() {
+        assert!(!Preferences::default().video_autoplay);
+        assert!(!Preferences::from_map(&serde_json::Map::new()).video_autoplay);
+        let mut map = serde_json::Map::new();
+        Preferences { video_autoplay: true, ..Preferences::default() }.encode(&mut map);
+        assert!(Preferences::from_map(&map).video_autoplay);
     }
 
     #[test]

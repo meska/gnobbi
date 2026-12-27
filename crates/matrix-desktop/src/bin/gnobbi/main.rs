@@ -350,19 +350,23 @@ impl App {
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
 
-    /// One sound choice of the grid viewer for every account: a change made in any of them reaches the others and the settings.
-    fn sync_viewer_sound(&mut self) {
-        let choice = &mut self.prefs.video_viewer_muted;
-        let mut chosen = false;
+    /// One sound and one Autoplay choice of the viewer for every account: a change made in any of them reaches the others and the settings.
+    fn sync_viewer_choices(&mut self) {
+        let (muted, autoplay) = (&mut self.prefs.video_viewer_muted, &mut self.prefs.video_autoplay);
+        let (mut sound, mut flipped) = (false, false);
         for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
-            chosen |= s.sync_viewer_muted(choice);
+            sound |= s.sync_viewer_muted(muted);
+            flipped |= s.sync_autoplay(autoplay);
         }
-        if !chosen { return; }
+        if !sound && !flipped { return; }
         // Those already visited above still hold the old value.
-        for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) { s.sync_viewer_muted(choice); }
+        for s in self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)) {
+            s.sync_viewer_muted(muted);
+            s.sync_autoplay(autoplay);
+        }
         if let Some(dirs) = &self.dirs {
-            let muted = *choice;
-            Preferences::update_later(dirs, move |p| p.video_viewer_muted = muted, |e| matrix_domain::qeprintln!("video sound choice not saved: {e}"));
+            let (muted, autoplay) = (*muted, *autoplay);
+            Preferences::update_later(dirs, move |p| (p.video_viewer_muted, p.video_autoplay) = (muted, autoplay), |e| matrix_domain::qeprintln!("video viewer choice not saved: {e}"));
         }
     }
 
@@ -870,8 +874,8 @@ impl eframe::App for App {
         self.tray(ctx);
         let total = matrix_desktop::notifications::badge_total(self.session.iter().chain(self.parked.iter().map(|p| &p.session)).map(|s| s.unread_total()));
         matrix_desktop::taskbar_badge::sync_overlay(&mut self.overlay_total, frame, total);
-        // Before the polls: parked accounts draw their own windows, so they share the sound choice too.
-        self.sync_viewer_sound();
+        // Before the polls: parked accounts draw their own windows, so they share the viewer's choices too.
+        self.sync_viewer_choices();
         let Some(session) = &mut self.session else {
             // Signed out of every account: the share extension must not keep offering their chats.
             #[cfg(target_os = "ios")]

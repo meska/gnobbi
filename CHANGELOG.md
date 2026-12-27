@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Scheda Video: nel visualizzatore c'è lo switch «Autoplay»; alla fine di un video parte il successivo, fino al più vecchio. Il successivo viene scaricato in anticipo; se non si carica si passa a quello dopo (dopo tre di fila ci si ferma sull'errore). Non c'è dove l'app apre i video nel lettore di sistema (Android).
 - Un'immagine che non si riesce a decifrare non viene più riscaricata di continuo.
 - Video dalla galleria con più account: la scelta muto o audio vale anche nelle finestre degli altri account ed è salvata subito.
 - «Media, file e link»: la lista non salta più quando arrivano nuovi elementi; alla riapertura torna sull'elemento giusto, e se quello non c'è più smette di caricare la cronologia.

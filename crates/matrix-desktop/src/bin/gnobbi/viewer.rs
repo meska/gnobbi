@@ -156,6 +156,8 @@ pub enum Control {
     Seek(f32),
     /// iOS: the Fullscreen icon hands the same player to AVKit.
     NativeFullscreen,
+    /// The Autoplay switch was flipped.
+    Autoplay(bool),
 }
 
 #[cfg(target_os = "macos")]
@@ -189,6 +191,8 @@ pub struct Viewer {
     /// The video playing inside the viewer (Apple, from memory); `None` elsewhere.
     playing: Option<Playing>,
     controls: Vec<Control>,
+    /// The Autoplay switch and whether it is on; `None` where there is none. Set by the session before `show`.
+    autoplay: Option<bool>,
     fullscreen: bool,
     #[cfg(test)]
     apple_controls: bool,
@@ -210,7 +214,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -295,6 +299,10 @@ impl Viewer {
             { self.fullscreen_restore = None; }
         }
         self.playing = playing;
+    }
+
+    pub fn set_autoplay(&mut self, autoplay: Option<bool>) {
+        self.autoplay = autoplay;
     }
 
     /// The Fullscreen icon: AVKit on iOS (`native`), else the viewer's own fullscreen.
@@ -490,6 +498,8 @@ impl Viewer {
                     egui::Rect::from_min_max(bottom.min, bottom.max - egui::vec2(0., crate::metrics::button() + 8.))
                 } else { bottom };
                 self.controls(ui, controls_area, &resp, floating, full);
+                // Where the counter ends: the switch starts after it.
+                let mut counter_right = screen.left();
                 if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
                     // Bottom left, on the line of the download icon at the bottom right, on the same dark disc.
                     let side = crate::metrics::button();
@@ -497,10 +507,19 @@ impl Viewer {
                     let width = (ui.painter().layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE).size().x + side).max(side);
                     let rect = egui::Rect::from_min_size(screen.left_bottom() + egui::vec2(OVERLAY_INSET, -(OVERLAY_INSET + side)), egui::vec2(width, side));
                     ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(OVERLAY_ALPHA));
+                    counter_right = rect.right();
                     ui.scope(|ui| {
                         ui.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
                         ui.put(rect, egui::Label::new(text).selectable(false));
                     });
+                }
+                if let Some(on) = self.autoplay {
+                    // Bottom right, on the counter's line; beside the download disc where there is one.
+                    let taken = if floating && saves { crate::metrics::button() + OVERLAY_INSET } else { 0. };
+                    let corner = screen.right_bottom() - egui::vec2(OVERLAY_INSET + taken, OVERLAY_INSET);
+                    if autoplay_switch(ui, corner, corner.x - counter_right - OVERLAY_INSET, on) {
+                        self.controls.push(Control::Autoplay(!on));
+                    }
                 }
                 if floating {
                     let (close, save) = overlay(ui, screen, saves);
@@ -624,6 +643,34 @@ impl Viewer {
         if self.pinched { self.drag = egui::Vec2::ZERO; }
         shown
     }
+}
+
+/// «Autoplay» and its switch on a dark pill whose bottom right corner is `corner`, at most `room` wide: a long label is cut
+/// short, or left out where not even a few letters fit (a screen reader always says it whole). The whole pill is the target.
+fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool) -> bool {
+    let (side, label) = (crate::metrics::button(), i18n::t("Autoplay"));
+    let (pad, gap, track) = (12., 8., crate::settings::TOGGLE);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.into(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE);
+    let text_room = room - (pad + gap + track.x + pad);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_room);
+    let text = (text_room >= 32.).then(|| ui.painter().layout_job(job));
+    let size = egui::vec2(pad + text.as_ref().map_or(0., |t| t.size().x + gap) + track.x + pad, side);
+    let rect = egui::Rect::from_min_size(corner - size, size);
+    let resp = ui.interact(rect, ui.id().with("video-autoplay"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Switch, true, on, label));
+    let hot = resp.hovered() || resp.has_focus();
+    let painter = ui.painter();
+    painter.rect_filled(rect, side / 2., egui::Color32::from_black_alpha(if hot { OVERLAY_HOT_ALPHA } else { OVERLAY_ALPHA }));
+    if resp.has_focus() { painter.rect_stroke(rect, side / 2., egui::Stroke::new(1.5, egui::Color32::WHITE), egui::StrokeKind::Inside); }
+    // Text first, switch after it; the two trade sides in a right-to-left language.
+    let mirrored = |r: egui::Rect| egui::Rect::from_center_size(crate::dir::flip_pos(rect, r.center()), r.size());
+    if let Some(text) = text {
+        let at = egui::Rect::from_min_size(egui::pos2(rect.left() + pad, rect.center().y - text.size().y / 2.), text.size());
+        painter.galley(mirrored(at).min, text, egui::Color32::WHITE);
+    }
+    let knobs = mirrored(egui::Rect::from_min_size(egui::pos2(rect.right() - pad - track.x, rect.center().y - track.y / 2.), track));
+    crate::settings::paint_toggle(painter, knobs, on, if on { ui.visuals().hyperlink_color } else { TRACK_REST }, egui::Color32::WHITE);
+    resp.clicked()
 }
 
 fn fullscreen_button(ui: &mut egui::Ui, rect: egui::Rect, fullscreen: bool) -> bool {

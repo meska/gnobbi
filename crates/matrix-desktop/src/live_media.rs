@@ -241,6 +241,10 @@ impl LiveMedia {
         self.bytes_command = Some(MediaCommand::VideoBytes { tag, event });
         true
     }
+    /// The video whose bytes are being read.
+    pub fn video_bytes_pending(&self) -> Option<&EventId> {
+        self.bytes.as_ref()
+    }
     /// The bytes of a video asked with `request_video_bytes` (or the error), once.
     pub fn take_video_bytes(&mut self) -> Option<(EventId, Result<std::sync::Arc<[u8]>, MediaError>)> {
         self.bytes_done.take()

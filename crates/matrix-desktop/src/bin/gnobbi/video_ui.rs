@@ -30,6 +30,7 @@ pub struct VideoUi {
     backend: Backend,
     bytes: Bytes,
     textures: BTreeMap<(Surface, String), egui::TextureHandle>,
+    keep: Option<String>,
     /// The system can play from memory here (Apple); elsewhere nothing is asked for and the bubbles keep their thumbnail.
     supported: bool,
     /// Linux preference «System player»: no in-app player and no probe, a Play goes straight to the system's.
@@ -48,7 +49,7 @@ struct LinuxProbe {
 impl VideoUi {
     pub fn with(supported: bool, open: impl FnOnce(Bytes) -> Open) -> Self {
         let bytes = Bytes::default();
-        Self { logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, system: false, #[cfg(target_os = "linux")] probe: None }
+        Self { keep: None, logic: Players::new(), backend: Backend::new(open(bytes.clone())), bytes, textures: BTreeMap::new(), supported, system: false, #[cfg(target_os = "linux")] probe: None }
     }
 
     pub fn system() -> Self {
@@ -144,6 +145,11 @@ impl VideoUi {
         self.bytes.borrow().contains_key(key)
     }
 
+    /// Bytes held although nothing shows them: the video read ahead by autoplay.
+    pub fn keep(&mut self, key: Option<&str>) {
+        self.keep = key.map(str::to_owned);
+    }
+
     pub fn put(&mut self, key: &str, bytes: Arc<[u8]>) {
         self.bytes.borrow_mut().insert(key.to_owned(), bytes);
     }
@@ -175,7 +181,7 @@ impl VideoUi {
         }
         // Memory and textures follow what is shown.
         let full = self.logic.fullscreen_key().map(str::to_owned);
-        self.bytes.borrow_mut().retain(|key, _| seen.contains(key) || full.as_deref() == Some(key));
+        self.bytes.borrow_mut().retain(|key, _| seen.contains(key) || full.as_deref() == Some(key) || self.keep.as_deref() == Some(key));
         self.textures.retain(|(surface, key), _| match surface {
             Surface::Inline => seen.contains(key),
             Surface::Fullscreen => full.as_deref() == Some(key),
@@ -200,7 +206,7 @@ impl VideoUi {
         self.logic.tap(tap, key)
     }
 
-    /// `muted`: the user's remembered choice; `None` starts muted on phones, with sound elsewhere.
+    /// `muted`: the sound autoplay carries on with, or the user's remembered choice; `None` starts muted on phones, with sound elsewhere.
     pub fn open_fullscreen(&mut self, key: &str, muted: Option<bool>) {
         self.logic.set_start_muted(muted.unwrap_or_else(crate::mobile::touch));
         let cmds = self.logic.open_fullscreen(key);
@@ -218,6 +224,11 @@ impl VideoUi {
 
     pub fn fullscreen(&self) -> Option<(&str, FullscreenView)> {
         Some((self.logic.fullscreen_key()?, self.logic.fullscreen_view()?))
+    }
+
+    /// The viewer's video `key` has played to its end: `Some(muted)`.
+    pub fn ended(&self, key: &str) -> Option<bool> {
+        self.logic.fullscreen_ended().filter(|_| self.logic.fullscreen_key() == Some(key))
     }
 
     pub fn fullscreen_texture(&self) -> Option<&egui::TextureHandle> {

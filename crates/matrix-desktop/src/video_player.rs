@@ -228,6 +228,11 @@ impl Players {
         self.fullscreen.as_ref().map(|f| f.view)
     }
 
+    /// The fullscreen video has played to its end and waits on the last frame: `Some(muted)`.
+    pub fn fullscreen_ended(&self) -> Option<bool> {
+        self.fullscreen.as_ref().filter(|f| f.at_end).map(|f| f.view.muted)
+    }
+
     /// Open the fullscreen, with sound unless `set_start_muted`; every inline player is released meanwhile.
     pub fn open_fullscreen(&mut self, key: &str) -> Vec<Cmd> {
         let mut out = self.close_fullscreen();
