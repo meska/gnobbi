@@ -4,13 +4,15 @@
 /// (name, a, b, c, d, tx, ty of the `tkhd` matrix, displayed size, corners top-left, top-right, bottom-left, bottom-right)
 pub type Turn = (&'static str, [i32; 6], (usize, usize), &'static str);
 
-pub const TURNS: [Turn; 6] = [
+pub const TURNS: [Turn; 8] = [
     ("0", [1, 0, 0, 1, 0, 0], (64, 48), "RGBW"),
     ("90", [0, 1, -1, 0, 48, 0], (48, 64), "BRWG"),
     ("180", [-1, 0, 0, -1, 64, 48], (64, 48), "WBGR"),
     ("270", [0, -1, 1, 0, 0, 64], (48, 64), "GWRB"),
     ("mirrored", [-1, 0, 0, 1, 64, 0], (64, 48), "GRWB"),
     ("mirrored 90", [0, -1, -1, 0, 48, 64], (48, 64), "WGBR"),
+    ("mirrored 180", [1, 0, 0, -1, 0, 48], (64, 48), "BWRG"),
+    ("mirrored 270", [0, 1, 1, 0, 0, 0], (48, 64), "RBGW"),
 ];
 
 /// `clip` with the matrix of its first `tkhd` (version 0) replaced.

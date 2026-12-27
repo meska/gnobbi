@@ -150,7 +150,7 @@ mod tests {
         use quad_turns::{TURNS, turned};
         let quad = include_bytes!("../tests/fixtures/quad.mp4");
         let found: Vec<_> = TURNS.iter().map(|t| orientation(&turned(quad, t.1))).map(|o| (o.turn, o.mirrored)).collect();
-        assert_eq!(found, [(0, false), (90, false), (180, false), (270, false), (0, true), (90, true)]);
+        assert_eq!(found, [(0, false), (90, false), (180, false), (270, false), (0, true), (90, true), (180, true), (270, true)]);
         let clip = turned(quad, TURNS[1].1);
         // Cut anywhere, the answer is the right one or «upright», never a panic.
         for end in 0..clip.len() {
