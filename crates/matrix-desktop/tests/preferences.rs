@@ -88,6 +88,7 @@ fn roundtrip_keeps_values() {
         link_previews: false,
         auto_maps: true,
         system_video: true,
+        video_viewer_muted: Some(true),
         unified_list: false,
         unified_all: true,
         update_check_enabled: false,

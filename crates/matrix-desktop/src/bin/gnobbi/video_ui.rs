@@ -200,8 +200,9 @@ impl VideoUi {
         self.logic.tap(tap, key)
     }
 
-    pub fn open_fullscreen(&mut self, key: &str) {
-        self.logic.set_start_muted(crate::mobile::touch());
+    /// `muted`: the user's remembered choice; `None` starts muted on phones, with sound elsewhere.
+    pub fn open_fullscreen(&mut self, key: &str, muted: Option<bool>) {
+        self.logic.set_start_muted(muted.unwrap_or_else(crate::mobile::touch));
         let cmds = self.logic.open_fullscreen(key);
         // Before the player starts: a muted video must not stop the music of another app.
         if let Some(view) = self.logic.fullscreen_view() { apply_audio_session(view.muted); }
@@ -400,7 +401,7 @@ mod tests {
         ui.put("a", vec![1u8].into());
         frames(&mut ui, &ctx, &["a"], 3);
         state.borrow_mut().log.clear();
-        ui.open_fullscreen("a");
+        ui.open_fullscreen("a", None);
         assert!(state.borrow().dropped, "the bubble's player makes way for the viewer's");
         frames(&mut ui, &ctx, &["a"], 3);
         assert_eq!(state.borrow().log, ["mute false", "loop false", "play"]);
@@ -425,7 +426,7 @@ mod tests {
         ui.put("a", vec![1u8].into());
         crate::mobile::FORCE_TOUCH.set(true);
         SESSIONS.take();
-        ui.open_fullscreen("a");
+        ui.open_fullscreen("a", None);
         crate::mobile::FORCE_TOUCH.set(false);
         frames(&mut ui, &ctx, &["a"], 2);
         assert_eq!(state.borrow().log, ["mute true", "loop false", "play"]);
