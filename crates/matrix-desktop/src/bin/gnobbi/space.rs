@@ -57,6 +57,8 @@ pub fn menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &Design
         popup = popup.open(true);
     }
     popup.show(|ui| crate::dir::popup(ui, |ui| {
+        // The menu is as wide as its longest entry: wrapped, «amministratore» breaks in the middle of the word.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         // Opened by the keyboard or the hook: the click above did not ask.
         if !session.space_facts.as_ref().is_some_and(|(s, _)| *s == scope) {
             session.space_facts_for(scope.clone());
