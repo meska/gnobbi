@@ -37,6 +37,13 @@ fn disc_button(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, icon: crate::i
     }).inner
 }
 
+/// A button of the top row or a stepping button: themed on the panel, a white icon on its dark disc when it floats over the media.
+fn bar_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, over: bool) -> egui::Response {
+    if !over { return crate::icons::button(ui, icon, false, label); }
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+    disc_button(ui, rect, ui.scope_id().with(label), icon, false, label)
+}
+
 /// macOS: content under a transparent titlebar, no visible title (the window keeps its title for Mission Control and the Window menu).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn integrated_titlebar(b: egui::ViewportBuilder) -> egui::ViewportBuilder {
@@ -195,11 +202,13 @@ pub struct Viewer {
     drag: egui::Vec2,
     /// The press has had two fingers or a zoomed photo: it pans or zooms, it never steps or closes.
     pinched: bool,
+    /// Phone held sideways: a tap has put the controls away (kept while stepping).
+    bare: bool,
 }
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -209,7 +218,7 @@ impl Viewer {
 
     /// Shows another picture of the chat from the start: normal size, its own original on the way.
     pub fn go(&mut self, to: &Item) {
-        *self = Self { window: self.window.take(), ..Self::new(to.id.clone(), to.video, to.name.clone()) };
+        *self = Self { window: self.window.take(), bare: self.bare, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
     }
 
     /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for (a picture not in the list, e.g. opened from a thread, never asks).
@@ -309,10 +318,11 @@ impl Viewer {
     }
 
     /// The paused video shows Play; without an in-app player the same disc offers the system fallback.
-    fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) {
-        if !self.video || self.opening || self.failed { return; }
+    /// True when the picture was tapped on the disc: that tap is taken.
+    fn play_disc(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, action: &mut Action) -> bool {
+        if !self.video || self.opening || self.failed { return false; }
         let paused = self.apple_controls() && self.playing.as_ref().is_some_and(|(_, view)| view.state == PlayerState::Paused);
-        if self.plays() && !paused { return; }
+        if self.plays() && !paused { return false; }
         let disc = egui::Rect::from_center_size(area.center(), egui::Vec2::splat(crate::mobile::target(PLAY_DISC)));
         ui.painter().circle_filled(disc.center(), disc.width() / 2., egui::Color32::from_black_alpha(PLAY_ALPHA));
         let clicked = if paused {
@@ -321,15 +331,18 @@ impl Viewer {
         } else {
             crate::icons::button_ink(ui, disc, ui.id().with("viewer-play"), crate::icons::Icon::Play, true, 20., i18n::t("Play"), Some(egui::Color32::WHITE), true, true, 1.).clicked()
         };
-        if !paused && (clicked || (resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p)))) {
+        let tapped = resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| disc.contains(p));
+        if !paused && (clicked || tapped) {
             self.opening = true;
             self.share = false;
             *action = Action::Open;
         }
+        tapped
     }
 
-    /// Play/pause, the position bar and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too.
-    fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool) {
+    /// Play/pause, the position bar and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too
+    /// (not on a phone held sideways, where that tap hides the controls).
+    fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool, wide: bool) {
         let Some((_, view)) = self.playing.as_ref().filter(|(_, v)| matches!(v.state, PlayerState::Playing | PlayerState::Paused)) else { return };
         let view = *view;
         let side = crate::mobile::target(TOUCH_CONTROL);
@@ -366,7 +379,7 @@ impl Viewer {
                 self.fullscreen_restore = None;
             }
         }
-        if pressed || (resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
+        if pressed || (!wide && resp.clicked() && !bar_resp.hovered() && resp.interact_pointer_pos().is_some_and(|p| !button.contains(p) && !bar.contains(p) && !mute.contains(p) && (!self.apple_controls() || !expand.contains(p)))) {
             self.controls.push(Control::TogglePlay);
         }
     }
@@ -392,85 +405,87 @@ impl Viewer {
         let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
         let floating = !crate::mobile::touch();
-        // The controls and the picture stay in the safe area, above everything; the panel colour runs under its bands to the screen edges.
+        // A phone held sideways: the media takes the whole height and the controls float over it, inside the safe area.
+        let window = ctx.viewport_rect();
+        let wide = phone && window.width() > window.height() && window.height() <= 600.;
+        // The whole window (on a phone upright the safe area), above everything; the panel colour runs under the bands to the screen edges.
+        let canvas = if wide { window } else { screen };
         let fill = ctx.global_style().visuals.panel_fill;
         let saves = !self.avatar;
         let sharing = shares();
-        egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
+        egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(canvas.min).constrain(false)
             .show(ctx, |ui| {
+                // An Area clips to the safe area: sideways the media and the backdrop go beyond it.
+                if wide { ui.set_clip_rect(canvas); }
                 let mut background = ui.painter().clone();
                 background.set_clip_rect(ctx.viewport_rect());
                 background.rect_filled(frame(ctx.viewport_rect(), titlebar), 0., fill);
                 egui::Frame::NONE.show(ui, |ui| {
-                ui.set_min_size(screen.size());
-                ui.set_max_size(screen.size());
-                if !self.fullscreen { ui.horizontal(|ui| {
-                    if floating { ui.add_space(8.); }
-                    if !floating {
-                        if crate::icons::button(ui, crate::icons::Icon::X, false, i18n::t("Close")).clicked() { action = Action::Close; }
-                        if saves && sharing {
-                            // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
-                            let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
-                            if ui.add_enabled_ui(self.video || self.original.is_some(), |ui| crate::icons::button(ui, icon, false, i18n::t("Share"))).inner.clicked() && !self.opening {
-                                self.opening = true;
-                                self.share = true;
-                                action = Action::Open;
-                            }
-                        } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { action = self.save_action(); }
-                    }
-                    if !self.avatar && self.window.is_none() && crate::icons::button(ui, crate::icons::Icon::ArrowSquareOut, false, i18n::t("Message")).clicked() { action = Action::Origin; }
-                    if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
-                        self.opening = true;
-                        self.share = false;
-                        action = Action::Open;
-                    }
-                }); }
-                if self.opening && let Some((got, total)) = transfer {
-                    ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
-                }
+                ui.set_min_size(canvas.size());
+                ui.set_max_size(canvas.size());
+                // Upright and on the desktop the bar takes its own strip above the picture.
+                if !wide { self.top(ui, false, floating, (saves, sharing), transfer, &mut action); }
+                let area = if wide { canvas } else { ui.available_rect_before_wrap().intersect(screen) }; // the Area's own rect is not bounded by the window
+                // Where the media is fitted: sideways the full height, between the notch sides so that nothing of it is hidden.
+                let media = if wide { egui::Rect::from_x_y_ranges(screen.x_range(), window.y_range()) } else { area };
+                let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
+                let shown = !(wide && self.bare) || self.failed;
                 if let (Some(anim), Some(original)) = (&self.anim, &self.original) {
                     anim.step(ui.ctx(), original);
                 }
                 let playing_frame = self.playing.as_ref().and_then(|(frame, _)| frame.clone());
                 let tex = playing_frame.or_else(|| self.original.clone()).or_else(|| thumbnail.cloned());
-                // A photo that failed for good says so and can be asked again, over its thumbnail if it has one.
-                if self.failed && self.original.is_none() {
-                    if failure(ui, !self.video && !self.avatar) { action = Action::Retry; }
-                }
-                let area = ui.available_rect_before_wrap().intersect(screen); // the Area's own rect is not bounded by the window
-                let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
+                let mut on_disc = false;
                 if let Some(tex) = tex {
-                    self.picture(ui, area, &resp, &tex, phone, (previous, next), &mut action);
+                    self.picture(ui, (area, media), &resp, &tex, phone, (previous, next), &mut action);
                     // The disc sits on the picture the video already has: a poster is a thing to play, not a still.
-                    self.play_disc(ui, area, &resp, &mut action);
+                    if shown { on_disc = self.play_disc(ui, media, &resp, &mut action); }
                 } else if self.failed {
-                    self.unopenable(ui, area, &resp, phone, (previous, next), &mut action);
+                    self.unopenable(ui, media, &resp, phone, (previous, next), &mut action);
                 } else {
                     // Nothing drawn yet (a play disc, or a spinner while it loads): the swipe still steps.
                     self.gesture(ui, area, &resp, egui::Vec2::ZERO, false, phone, (previous, next), &mut action);
                     if self.video && !self.opening {
-                        self.play_disc(ui, area, &resp, &mut action);
+                        if shown { on_disc = self.play_disc(ui, media, &resp, &mut action); }
                     } else {
-                        ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
+                        ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                     }
                 }
                 if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
-                    ui.put(egui::Rect::from_center_size(area.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
+                    ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
+                if wide {
+                    // Sideways the tap is for the controls; on the disc of a paused video it still resumes.
+                    if on_disc {
+                        if self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Paused) { self.controls.push(Control::TogglePlay); }
+                    } else if resp.clicked() {
+                        self.bare = !self.bare;
+                        ui.ctx().request_repaint();
+                    }
+                    // After the picture, so that it is painted over it.
+                    if shown {
+                        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen));
+                        self.top(&mut over, true, floating, (saves, sharing), transfer, &mut action);
+                    }
+                }
+                if shown {
                 // Stepping buttons over the picture's sides (the swipe does the same on a phone).
                 let reach = crate::mobile::target(TOUCH_CONTROL);
-                for (item, side, icon, label) in [(previous, area.left_center() + egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretLeft, i18n::t("Previous")), (next, area.right_center() - egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretRight, i18n::t("Next"))] {
+                for (item, side, icon, label) in [(previous, media.left_center() + egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretLeft, i18n::t("Previous")), (next, media.right_center() - egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretRight, i18n::t("Next"))] {
                     if let Some(item) = item {
                         let rect = egui::Rect::from_center_size(side, egui::Vec2::splat(reach));
-                        if crate::icons::button_at(ui, rect, ui.id().with(("step", label)), icon, false, crate::metrics::get().icon, label, None, true, 1.).clicked() {
+                        let id = ui.id().with(("step", label));
+                        let step = if wide { disc_button(ui, rect, id, icon, false, label) } else { crate::icons::button_at(ui, rect, id, icon, false, crate::metrics::get().icon, label, None, true, 1.) };
+                        if step.clicked() {
                             action = Action::Go(item.clone());
                         }
                     }
                 }
+                let bottom = if wide { screen } else { area };
                 let controls_area = if !self.avatar && items.iter().any(|i| i.id == self.id) {
-                    egui::Rect::from_min_max(area.min, area.max - egui::vec2(0., crate::metrics::button() + 8.))
-                } else { area };
-                self.controls(ui, controls_area, &resp, floating);
+                    egui::Rect::from_min_max(bottom.min, bottom.max - egui::vec2(0., crate::metrics::button() + 8.))
+                } else { bottom };
+                self.controls(ui, controls_area, &resp, floating, wide);
                 if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
                     // Bottom left, on the line of the download icon at the bottom right, on the same dark disc.
                     let side = crate::metrics::button();
@@ -488,9 +503,43 @@ impl Viewer {
                     if close { action = Action::Close; }
                     if save { action = self.save_action(); }
                 }
+                }
                 });
             });
         action
+    }
+
+    /// The top row, the transfer bar of a video being opened and the error of a failed picture; `over`: they float on the media.
+    fn top(&mut self, ui: &mut egui::Ui, over: bool, floating: bool, (saves, sharing): (bool, bool), transfer: Option<(u64, Option<u64>)>, action: &mut Action) {
+        if !self.fullscreen { ui.horizontal(|ui| {
+            if floating { ui.add_space(8.); }
+            if !floating {
+                if bar_button(ui, crate::icons::Icon::X, i18n::t("Close"), over).clicked() { *action = Action::Close; }
+                if saves && sharing {
+                    // The system share sheet takes the place of «Save as»: the file comes down, then `open_external` shares it.
+                    let icon = if cfg!(target_os = "android") { crate::icons::Icon::ShareNetwork } else { crate::icons::Icon::Export };
+                    if ui.add_enabled_ui(self.video || self.original.is_some(), |ui| bar_button(ui, icon, i18n::t("Share"), over)).inner.clicked() && !self.opening {
+                        self.opening = true;
+                        self.share = true;
+                        *action = Action::Open;
+                    }
+                } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { *action = self.save_action(); }
+            }
+            if !self.avatar && self.window.is_none() && bar_button(ui, crate::icons::Icon::ArrowSquareOut, i18n::t("Message"), over).clicked() { *action = Action::Origin; }
+            if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
+                self.opening = true;
+                self.share = false;
+                *action = Action::Open;
+            }
+        }); }
+        if self.opening && let Some((got, total)) = transfer {
+            ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
+        }
+        // A photo that failed for good says so and can be asked again, over its thumbnail if it has one.
+        if self.failed && self.original.is_none() {
+            let veil = if over { ui.visuals().panel_fill } else { egui::Color32::TRANSPARENT };
+            if egui::Frame::NONE.fill(veil).show(ui, |ui| failure(ui, !self.video && !self.avatar)).inner { *action = Action::Retry; }
+        }
     }
 
     /// Desktop only: a phone shows the share icon instead of «Save as», so there it is never asked.
@@ -508,10 +557,12 @@ impl Viewer {
 
     /// The picture with zoom, pan and the drag that steps or closes.
     #[allow(clippy::too_many_arguments)]
-    fn picture(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, neighbours: (Option<&Item>, Option<&Item>), action: &mut Action) {
-        let fitted = fit(tex.size_vec2(), area.size().max(egui::Vec2::splat(1.)));
+    fn picture(&mut self, ui: &mut egui::Ui, (area, media): (egui::Rect, egui::Rect), resp: &egui::Response, tex: &egui::TextureHandle, phone: bool, neighbours: (Option<&Item>, Option<&Item>), action: &mut Action) {
+        // `media`: where it is fitted; zoomed in it may use all of `area`.
+        let fitted = fit(tex.size_vec2(), media.size().max(egui::Vec2::splat(1.)));
         let shown = self.gesture(ui, area, resp, fitted, true, phone, neighbours, action);
-        let rect = egui::Rect::from_center_size(area.center() + self.offset(phone), shown);
+        let centre = if self.zoom > 1. { area.center() } else { media.center() };
+        let rect = egui::Rect::from_center_size(centre + self.offset(phone), shown);
         ui.painter().with_clip_rect(area).image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), egui::Color32::WHITE);
         if self.drag != egui::Vec2::ZERO { ui.ctx().request_repaint(); }
     }

@@ -261,7 +261,7 @@ const WIDE: (f32, f32) = (874., 402.);
 fn safe() -> Rect { Rect::from_min_max(pos2(62., 0.), pos2(874. - 62., 402. - 21.)) }
 
 /// A viewer on a touch screen, driven frame by frame; `size` of the window, `media` the pixels of the picture.
-struct Phone { ctx: egui::Context, v: Viewer, size: (f32, f32), tex: egui::TextureHandle, time: f64 }
+struct Phone { ctx: egui::Context, v: Viewer, size: (f32, f32), tex: egui::TextureHandle, time: f64, last: Vec<egui::epaint::ClippedShape> }
 
 impl Phone {
     fn new(size: (f32, f32), at: usize, media: [usize; 2]) -> Self {
@@ -272,7 +272,7 @@ impl Phone {
         let items = items();
         let tex = ctx.load_texture("media", egui::ColorImage::filled(media, egui::Color32::GRAY), Default::default());
         let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
-        let mut p = Self { ctx, v, size, tex, time: 0. };
+        let mut p = Self { ctx, v, size, tex, time: 0., last: Vec::new() };
         p.frame(vec![]);
         p.frame(vec![]);
         p
@@ -299,8 +299,15 @@ impl Phone {
         }).collect();
         fn flat(s: Shape, into: &mut Vec<Shape>) { if let Shape::Vec(v) = s { v.into_iter().for_each(|s| flat(s, into)); } else { into.push(s); } }
         let mut shapes = Vec::new();
+        self.last = out.shapes.clone();
         out.shapes.into_iter().for_each(|c| flat(c.shape, &mut shapes));
         (nodes, shapes)
+    }
+
+    /// The last frame's top-level shapes with their clip.
+    fn clipped(&mut self) -> Vec<egui::epaint::ClippedShape> {
+        self.frame(vec![]);
+        self.last.clone()
     }
 
     /// A tap on an empty spot of the picture, long after the last one (never a double tap).
@@ -336,13 +343,25 @@ fn a_sideways_phone_gives_the_media_the_whole_height_without_cropping() {
             ([1600, 900], vec2(402. * 16. / 9., 402.)),
             ([800, 600], vec2(536., 402.)),
             ([900, 1600], vec2(402. * 9. / 16., 402.)),
-            ([3000, 900], vec2(750., 225.)),
+            ([2000, 600], vec2(750., 225.)),
         ] {
             let got = Phone::new(WIDE, at, media).picture();
             let want = Rect::from_center_size(pos2(437., 201.), expected);
             assert!(close_to(got, want), "item {at} {media:?}: {got:?}, want {want:?}");
         }
     }
+}
+
+#[test]
+fn nothing_clips_the_media_or_the_backdrop_to_the_safe_area_sideways() {
+    let mut p = Phone::new(WIDE, 0, [800, 600]);
+    let window = Rect::from_min_size(pos2(0., 0.), vec2(WIDE.0, WIDE.1));
+    let (id, picture) = (p.tex.id(), p.picture());
+    let shapes = p.clipped();
+    let clip = shapes.iter().find(|s| s.shape.texture_id() == id).expect("picture painted").clip_rect;
+    assert!(clip.expand(0.5).contains_rect(picture), "picture {picture:?} cut by {clip:?}");
+    let fill = p.ctx.global_style().visuals.panel_fill;
+    assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == fill && r.rect.contains_rect(window) && s.clip_rect.contains_rect(window))), "backdrop does not cover the screen");
 }
 
 #[test]
