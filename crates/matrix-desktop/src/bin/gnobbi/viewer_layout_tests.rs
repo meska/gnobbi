@@ -253,3 +253,153 @@ fn the_stepping_buttons_stay_at_the_middle_of_the_sides_and_off_the_counter() {
     assert!((p.center().y - 400.).abs() < 40. && (n.center().y - 400.).abs() < 40., "{p:?} {n:?}");
     assert!(!c.intersects(p) && !c.intersects(n));
 }
+
+// Phone turned sideways: the media takes the whole height, the controls float over it inside the safe area and a tap hides them.
+
+const WIDE: (f32, f32) = (874., 402.);
+
+fn safe() -> Rect { Rect::from_min_max(pos2(62., 0.), pos2(874. - 62., 402. - 21.)) }
+
+/// A viewer on a touch screen, driven frame by frame; `size` of the window, `media` the pixels of the picture.
+struct Phone { ctx: egui::Context, v: Viewer, size: (f32, f32), tex: egui::TextureHandle, time: f64 }
+
+impl Phone {
+    fn new(size: (f32, f32), at: usize, media: [usize; 2]) -> Self {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let items = items();
+        let tex = ctx.load_texture("media", egui::ColorImage::filled(media, egui::Color32::GRAY), Default::default());
+        let v = Viewer::new(items[at].id.clone(), items[at].video, items[at].name.clone());
+        let mut p = Self { ctx, v, size, tex, time: 0. };
+        p.frame(vec![]);
+        p.frame(vec![]);
+        p
+    }
+
+    fn playing(mut self) -> Self {
+        self.v.apple_controls = true;
+        self.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Playing, muted: false, position: 2., duration: 10. })));
+        self.frame(vec![]);
+        self
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> (Vec<Node>, Vec<Shape>) {
+        self.time += 0.1;
+        let turned = self.size.0 > self.size.1;
+        let insets = egui::epaint::MarginF32 { left: if turned { 62. } else { 0. }, right: if turned { 62. } else { 0. }, top: if turned { 0. } else { 62. }, bottom: if turned { 21. } else { 34. } };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(self.size.0, self.size.1))), safe_area_insets: Some(egui::SafeAreaInsets(insets)), time: Some(self.time), events, ..Default::default() };
+        let (v, tex, items) = (&mut self.v, &self.tex, items());
+        let mut out = self.ctx.run_ui(raw, |ui| { v.show(ui.ctx(), Some(tex), &items, None); });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
+            let b = n.bounds()?;
+            Some((n.role(), n.label().or(n.value()).unwrap_or_default().to_owned(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))))
+        }).collect();
+        fn flat(s: Shape, into: &mut Vec<Shape>) { if let Shape::Vec(v) = s { v.into_iter().for_each(|s| flat(s, into)); } else { into.push(s); } }
+        let mut shapes = Vec::new();
+        out.shapes.into_iter().for_each(|c| flat(c.shape, &mut shapes));
+        (nodes, shapes)
+    }
+
+    /// A tap on an empty spot of the picture, long after the last one (never a double tap).
+    fn tap(&mut self) -> (Vec<Node>, Vec<Shape>) {
+        let at = pos2(self.size.0 * 0.3, self.size.1 * 0.4);
+        self.time += 1.;
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(vec![egui::Event::PointerGone]);
+        self.frame(vec![])
+    }
+
+    fn picture(&mut self) -> Rect {
+        let id = self.tex.id();
+        self.frame(vec![]).1.iter().find(|s| s.texture_id() == id).expect("picture painted").visual_bounding_rect()
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) { crate::mobile::FORCE_TOUCH.set(false); }
+}
+
+const CONTROLS: [&str; 8] = ["Close", "Share", "Message", "Previous", "Next", "Pause", "Mute", "Fullscreen"];
+
+fn close_to(a: Rect, b: Rect) -> bool { (a.min - b.min).length() < 1.5 && (a.max - b.max).length() < 1.5 }
+
+#[test]
+fn a_sideways_phone_gives_the_media_the_whole_height_without_cropping() {
+    for at in [0, 1] {
+        // 16:9, 4:3 and tall media fill the height; a very wide one fills the width between the notch sides.
+        for (media, expected) in [
+            ([1600, 900], vec2(402. * 16. / 9., 402.)),
+            ([800, 600], vec2(536., 402.)),
+            ([900, 1600], vec2(402. * 9. / 16., 402.)),
+            ([3000, 900], vec2(750., 225.)),
+        ] {
+            let got = Phone::new(WIDE, at, media).picture();
+            let want = Rect::from_center_size(pos2(437., 201.), expected);
+            assert!(close_to(got, want), "item {at} {media:?}: {got:?}, want {want:?}");
+        }
+    }
+}
+
+#[test]
+fn the_controls_float_over_the_media_inside_the_safe_area_on_dark_discs() {
+    let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();
+    let (nodes, shapes) = p.frame(vec![]);
+    for label in CONTROLS {
+        let r = named(&nodes, i18n::t(label)).unwrap_or_else(|| panic!("no «{label}»: {nodes:?}")).2;
+        assert!(safe().expand(0.5).contains_rect(r), "{label} {r:?} outside the safe area");
+        assert!(r.width() >= 43.5 && r.height() >= 43.5, "{label} {r:?} too small for a finger");
+        if !matches!(label, "Previous" | "Next") {
+            assert!(shapes.iter().any(|s| matches!(s, Shape::Rect(d) if d.fill.r() == 0 && d.fill.a() >= OVERLAY_ALPHA && close_to(d.rect, r))), "no dark disc under {label}");
+        }
+    }
+    let c = counter(&nodes, 1);
+    assert!(safe().contains_rect(c), "counter {c:?}");
+}
+
+#[test]
+fn a_tap_hides_the_controls_of_a_sideways_phone_and_the_next_one_brings_them_back() {
+    let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();
+    let before = p.picture();
+    let (nodes, _) = p.tap();
+    for label in CONTROLS {
+        assert!(named(&nodes, i18n::t(label)).is_none(), "«{label}» still there: {nodes:?}");
+    }
+    assert!(named(&nodes, "2 / 5").is_none(), "counter still there");
+    assert!(p.v.take_controls().is_empty(), "the tap that hides does not pause");
+    assert!(close_to(p.picture(), before), "the media does not move");
+    // The next item keeps them hidden, as Telegram does.
+    p.v.go(&items()[2]);
+    p.frame(vec![]);
+    assert!(named(&p.frame(vec![]).0, i18n::t("Close")).is_none(), "stepping must not bring the controls back");
+    let (nodes, _) = p.tap();
+    for label in ["Close", "Share", "Previous", "Next"] {
+        assert!(named(&nodes, i18n::t(label)).is_some(), "«{label}» not back: {nodes:?}");
+    }
+    assert!(named(&nodes, "3 / 5").is_some());
+}
+
+#[test]
+fn a_paused_video_still_resumes_from_the_play_disc_sideways() {
+    let mut p = Phone::new(WIDE, 1, [1600, 900]).playing();
+    p.v.set_video(Some((None, matrix_desktop::video_player::FullscreenView { state: PlayerState::Paused, muted: false, position: 2., duration: 10. })));
+    p.frame(vec![]);
+    let at = pos2(437., 201.);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    p.frame(vec![egui::Event::PointerMoved(at), button(true)]);
+    let (nodes, _) = p.frame(vec![button(false)]);
+    assert_eq!(p.v.take_controls(), vec![Control::TogglePlay]);
+    assert!(named(&nodes, i18n::t("Close")).is_some(), "resuming does not hide the controls");
+}
+
+#[test]
+fn a_portrait_phone_keeps_the_bar_above_the_picture_and_a_tap_hides_nothing() {
+    let mut p = Phone::new((402., 874.), 0, [900, 1600]);
+    let (nodes, _) = p.tap();
+    let close = named(&nodes, i18n::t("Close")).expect("close stays").2;
+    assert!(p.picture().top() >= close.bottom(), "picture under the bar");
+}
