@@ -167,6 +167,7 @@ struct Room {
     heights: Heights,
     pictures: Pictures,
     time: f64,
+    theme: matrix_desktop::DesignTokens,
 }
 
 /// One frame of the room: the column it was drawn in and the rectangles of the own bubbles, texts and day lines painted.
@@ -174,6 +175,7 @@ struct Painted {
     column: Rect,
     bubbles: Vec<Rect>,
     texts: Vec<(String, Rect)>,
+    fills: Vec<(egui::Color32, Rect)>,
 }
 
 const DAY_MS: u64 = 86_400_000;
@@ -211,7 +213,7 @@ impl Room {
             });
         }
         history.prepend_server(rows);
-        Room { events, history, ctx, heights: Heights::default(), pictures, time: 0. }
+        Room { events, history, ctx, heights: Heights::default(), pictures, time: 0., theme: matrix_desktop::DARK }
     }
 
     /// One frame of a `window` wide screen with side panels `list` and `info` wide, as the app lays out its three columns.
@@ -230,15 +232,18 @@ impl Room {
             }
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 column = ui.max_rect();
-                super::show(ui, 0, &self.events, &self.history, &mut self.heights, &self.pictures, &Default::default(), &mut Acts::default(), 3, &Default::default(), &matrix_desktop::DARK, None, None);
+                super::show(ui, 0, &self.events, &self.history, &mut self.heights, &self.pictures, &Default::default(), &mut Acts::default(), 3, &Default::default(), &self.theme, None, None);
             });
         });
         out.textures_delta.clear();
-        let mut painted = Painted { column, bubbles: Vec::new(), texts: Vec::new() };
+        let mut painted = Painted { column, bubbles: Vec::new(), texts: Vec::new(), fills: Vec::new() };
         fn walk(s: &egui::Shape, into: &mut Painted) {
             match s {
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
-                egui::Shape::Rect(r) if r.fill == crate::list::rgb(matrix_desktop::DARK.outgoing) => into.bubbles.push(r.rect),
+                egui::Shape::Rect(r) => {
+                    into.fills.push((r.fill, r.rect));
+                    if r.fill == crate::list::rgb(matrix_desktop::DARK.outgoing) { into.bubbles.push(r.rect); }
+                }
                 egui::Shape::Text(t) => into.texts.push((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
                 _ => {}
             }
@@ -320,4 +325,114 @@ fn a_long_status_line_wraps_with_a_margin() {
         let gap = crate::metrics::get().gap;
         assert!(rect.left() >= gap - 1. && rect.right() <= width - gap + 1., "{width}: {rect:?}");
     }
+}
+
+/// Three days of plain messages «d<day> m<n>», drawn by `show`: scrolled back, the day in view stays written at the top,
+/// on its own pill, in both themes, also after an older page arrives.
+#[test]
+fn the_day_in_view_stays_at_the_top_while_reading_older_messages() {
+    use matrix_desktop::{DARK, LIGHT};
+    let window = vec2(436., 800.);
+    let at = |day: u64, n: u64| 1_790_000_000_000 + day * 3 * DAY_MS + n * 1000;
+    let row = |day: u64, n: u64| {
+        let mut e = base("", &format!("d{day} m{n}"), false);
+        e.id.id = matrix_domain::TimelineId::Server(matrix_domain::EventId::new(format!("$d{day}m{n}:fixture.invalid")));
+        e.timestamp_ms = at(day, n);
+        e
+    };
+    let history_of = |events: &[DemoEvent]| {
+        let mut history = matrix_desktop::DemoHistory::new(events[0].id.scope.clone(), 0);
+        history.prepend_server(events.iter().map(|e| matrix_engine::history::HistoryEvent {
+            forwarded: false, poll: None, location: None, redacted: false, event_id: match &e.id.id { matrix_domain::TimelineId::Server(id) => id.clone(), _ => unreachable!() }, body: "x".into(), outgoing: false, timestamp_ms: e.timestamp_ms,
+            sender: HistorySender::new("@anna:fixture.invalid", Some("Anna")), video: None, audio: None, styles: Vec::new(), mentions: Vec::new(),
+            highlighted: false, thread_root: None, reply_to: None, status: false, status_row: None, thread: None, reactions: Vec::new(), utd: false,
+            attachment_name: None, attachment_size: None, media: None,
+        }).collect());
+        history
+    };
+    let labels: Vec<String> = (0..3).map(|d| matrix_desktop::time_fmt::day_label(at(d, 0))).collect();
+    for theme in [DARK, LIGHT] {
+        let events: Vec<DemoEvent> = (1..3).flat_map(|d| (0..30).map(move |n| (d, n))).map(|(d, n)| row(d, n)).collect();
+        let mut room = Room { history: history_of(&events), events, ctx: crate::icons::test_context(), heights: Heights::default(), pictures: Pictures::new(), time: 0., theme };
+        crate::metrics::apply(&room.ctx, &matrix_desktop::Preferences::default(), 1.);
+        let mut top_day = |room: &mut Room, wheel: f32| {
+            let p = room.frame(window, 0., 0., wheel);
+            for (text, r) in p.texts.iter().filter(|(text, _)| labels.contains(text)) {
+                assert!(p.fills.iter().any(|(fill, b)| *fill == crate::list::rgb(theme.surface) && b.contains_rect(*r)), "day {text} is bare text on the wallpaper");
+            }
+            let pinned = p.texts.iter().find(|(text, r)| labels.contains(text) && r.top() >= p.column.top() && r.top() < p.column.top() + 24.).map(|x| x.0.clone());
+            // The first message wholly under the pill.
+            let below = p.texts.iter().filter(|(text, r)| text.starts_with('d') && text.contains(" m") && r.top() > p.column.top() + 36.)
+                .min_by(|a, b| a.1.top().total_cmp(&b.1.top())).map(|x| x.0[1..x.0.find(' ').unwrap()].parse::<usize>().unwrap());
+            (pinned, below)
+        };
+        for _ in 0..8 {
+            top_day(&mut room, 0.);
+        }
+        assert_eq!(top_day(&mut room, 0.).0, None, "at the bottom no date floats over the newest messages");
+        let mut check = |room: &mut Room, wheels: usize| {
+            let mut checked = 0;
+            for _ in 0..wheels {
+                top_day(room, 200.);
+                // Settle the wheel's smoothing, then read the frame.
+                for _ in 0..12 {
+                    top_day(room, 0.);
+                }
+                let (pinned, below) = top_day(room, 0.);
+                // At a day change the next day's own line is near the top instead of the floating one.
+                if let (Some(pinned), Some(day)) = (&pinned, below) {
+                    assert!(*pinned == labels[day] || *pinned == labels[day - 1], "top says {pinned}, reading day {}", labels[day]);
+                    checked += 1;
+                }
+            }
+            checked
+        };
+        assert!(check(&mut room, 6) >= 4, "scrolled back in the newest day, its date is at the top");
+        let older: Vec<DemoEvent> = (0..30).map(|n| row(0, n)).collect();
+        room.events.splice(0..0, older);
+        room.history = history_of(&room.events);
+        assert!(check(&mut room, 30) >= 5, "the date follows into older days and pages");
+        // Right at the start the first day's own line is in view: no second copy over it.
+        for _ in 0..40 {
+            room.frame(window, 0., 0., 600.);
+        }
+        for _ in 0..12 {
+            room.frame(window, 0., 0., 0.);
+        }
+        let p = room.frame(window, 0., 0., 0.);
+        assert_eq!(p.texts.iter().filter(|(text, r)| *text == labels[0] && r.top() >= p.column.top() && r.bottom() <= p.column.bottom()).count(), 1, "the first day is written once");
+    }
+}
+
+/// An album sent across midnight is one bubble on the older day: the rows after it still get the new day's line.
+#[test]
+fn a_day_started_inside_an_album_still_gets_its_line() {
+    use chrono::TimeZone;
+    let midnight = chrono::Local.with_ymd_and_hms(2026, 3, 10, 0, 0, 0).unwrap().timestamp_millis() as u64;
+    let events: Vec<DemoEvent> = [-60_000i64, -2000, -1000, 1000, 2000, 60_000].iter().enumerate().map(|(i, off)| {
+        let mut e = base("", &format!("m{i}"), false);
+        if (1..5).contains(&i) {
+            e = with_media(e, MediaKind::Image, "Image", Some((400, 300)), "p.png");
+            e.text = String::new();
+            e.media.as_mut().unwrap().album = Some(matrix_engine::sending::Album { id: "a".into(), index: i as u8 - 1, count: 4 });
+        }
+        e.id.id = matrix_domain::TimelineId::Server(matrix_domain::EventId::new(format!("$a{i}:fixture.invalid")));
+        e.timestamp_ms = midnight.checked_add_signed(*off).unwrap();
+        e
+    }).collect();
+    let mut history = matrix_desktop::DemoHistory::new(events[0].id.scope.clone(), 0);
+    history.prepend_server(events.iter().map(|e| matrix_engine::history::HistoryEvent {
+        forwarded: false, poll: None, location: None, redacted: false, event_id: match &e.id.id { matrix_domain::TimelineId::Server(id) => id.clone(), _ => unreachable!() }, body: "x".into(), outgoing: false, timestamp_ms: e.timestamp_ms,
+        sender: HistorySender::new("@anna:fixture.invalid", Some("Anna")), video: None, audio: None, styles: Vec::new(), mentions: Vec::new(),
+        highlighted: false, thread_root: None, reply_to: None, status: false, status_row: None, thread: None, reactions: Vec::new(), utd: false,
+        attachment_name: None, attachment_size: None, media: None,
+    }).collect());
+    let mut room = Room { history, events, ctx: crate::icons::test_context(), heights: Heights::default(), pictures: Pictures::new(), time: 0., theme: matrix_desktop::DARK };
+    crate::metrics::apply(&room.ctx, &matrix_desktop::Preferences::default(), 1.);
+    for _ in 0..8 {
+        room.frame(vec2(436., 1600.), 0., 0., 0.);
+    }
+    let texts: Vec<String> = room.frame(vec2(436., 1600.), 0., 0., 0.).texts.into_iter().map(|t| t.0).collect();
+    let day = matrix_desktop::time_fmt::day_label(midnight);
+    assert!(texts.contains(&day), "no line for {day}: {texts:?}");
 }

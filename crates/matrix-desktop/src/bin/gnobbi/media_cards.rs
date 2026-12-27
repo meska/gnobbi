@@ -50,6 +50,8 @@ pub fn album_roles(events: &[DemoEvent]) -> Vec<Role> {
             && album_key(&events[end]) == key
             && album(&events[end]).map(|a| a.0) > album(&events[end - 1]).map(|a| a.0)
             && !carries_content(&events[end - 1])
+            // One bubble sits under one date line: a new day starts a new run.
+            && !matrix_desktop::time_fmt::starts_day(Some(events[end - 1].timestamp_ms), events[end].timestamp_ms)
         {
             end += 1;
         }

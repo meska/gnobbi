@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Chat: il giorno fra i messaggi è in una pillola leggibile anche sopra lo sfondo, e scorrendo indietro la data del giorno che stai leggendo resta in alto.
 - Una reazione con un testo lunghissimo ora è troncata con «…» invece di uscire dalla conversazione.
 - Con la conversazione molto stretta (zoom alto e pannello info aperto) schede file, riepiloghi dei thread, messaggi eliminati, sticker e menzioni lunghissime non finiscono più tagliati.
 - Zoom alto sul telefono: il nome della chat resta leggibile, «Cerca» e «Info» passano nel menu «⋮» quando non ci stanno.
