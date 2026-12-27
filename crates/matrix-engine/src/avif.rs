@@ -15,17 +15,24 @@ use std::{mem::MaybeUninit, ptr::NonNull};
 /// Most property associations a picture may declare, and the longest `auxC`: real files have a few, a few dozen bytes.
 const MAX_ASSOCIATIONS: u64 = 1024;
 const MAX_AUXC: usize = 256;
+/// Bytes of all `iref` boxes together: the parser searches the references once per property. Real files use ~30.
+const MAX_IREF: usize = 256;
 
 /// `avif-parse` copies every range `iloc` names and clones `auxC` once per `ipma` association, with no limit: a small
-/// file could ask for gigabytes. Walk those boxes first, copying nothing; `None` refuses the file.
+/// file could ask for gigabytes (or, with `iref`, minutes of CPU). Walk those boxes first, copying nothing; `None`
+/// refuses the file.
 fn bounded(data: &[u8]) -> Option<()> {
-    let (mut named, mut associations) = (0, 0);
+    let (mut named, mut associations, mut references) = (0, 0, 0);
     boxes(data, |kind, meta| {
         if kind != b"meta" {
             return Some(());
         }
         boxes(meta.get(4..)?, |kind, body| match kind {
             b"iloc" => located(body, data.len() as u64, &mut named),
+            b"iref" => {
+                references += body.len();
+                (references <= MAX_IREF).then_some(())
+            }
             b"iprp" => boxes(body, |kind, body| match kind {
                 b"ipco" => boxes(body, |kind, body| {
                     (kind != b"auxC" || body.len() <= MAX_AUXC).then_some(())
@@ -483,6 +490,11 @@ mod tests {
         // Bytes left after the entries, which the parser would read as boxes of their own.
         let ipma = [0, 0, 0, 0, 0, 0, 0, 0, 9];
         assert_eq!(super::bounded(&iprp(b"ipma", &ipma)), None);
+        // References are searched once per property: too many in one `iref`, or spread over several.
+        let long = meta(boxed(b"iref", &[0; 4096]));
+        assert_eq!(super::bounded(&long), None);
+        let many = meta(boxed(b"iref", &[0; 64]).repeat(8));
+        assert_eq!(super::bounded(&many), None);
         for good in [QUAD, QUAD10, ALPHA, PREMUL] {
             assert_eq!(super::bounded(good), Some(()));
         }
