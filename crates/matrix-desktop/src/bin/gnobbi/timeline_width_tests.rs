@@ -377,3 +377,36 @@ fn the_day_in_view_stays_at_the_top_while_reading_older_messages() {
         assert_eq!(p.texts.iter().filter(|(text, r)| *text == labels[0] && r.top() >= p.column.top() && r.bottom() <= p.column.bottom()).count(), 1, "the first day is written once");
     }
 }
+
+/// An album sent across midnight is one bubble on the older day: the rows after it still get the new day's line.
+#[test]
+fn a_day_started_inside_an_album_still_gets_its_line() {
+    use chrono::TimeZone;
+    let midnight = chrono::Local.with_ymd_and_hms(2026, 3, 10, 0, 0, 0).unwrap().timestamp_millis() as u64;
+    let events: Vec<DemoEvent> = [-60_000i64, -2000, -1000, 1000, 2000, 60_000].iter().enumerate().map(|(i, off)| {
+        let mut e = base("", &format!("m{i}"), false);
+        if (1..5).contains(&i) {
+            e = with_media(e, MediaKind::Image, "Image", Some((400, 300)), "p.png");
+            e.text = String::new();
+            e.media.as_mut().unwrap().album = Some(matrix_engine::sending::Album { id: "a".into(), index: i as u8 - 1, count: 4 });
+        }
+        e.id.id = matrix_domain::TimelineId::Server(matrix_domain::EventId::new(format!("$a{i}:fixture.invalid")));
+        e.timestamp_ms = midnight.checked_add_signed(*off).unwrap();
+        e
+    }).collect();
+    let mut history = matrix_desktop::DemoHistory::new(events[0].id.scope.clone(), 0);
+    history.prepend_server(events.iter().map(|e| matrix_engine::history::HistoryEvent {
+        forwarded: false, poll: None, location: None, redacted: false, event_id: match &e.id.id { matrix_domain::TimelineId::Server(id) => id.clone(), _ => unreachable!() }, body: "x".into(), outgoing: false, timestamp_ms: e.timestamp_ms,
+        sender: HistorySender::new("@anna:fixture.invalid", Some("Anna")), video: None, audio: None, styles: Vec::new(), mentions: Vec::new(),
+        highlighted: false, thread_root: None, reply_to: None, status: false, status_row: None, thread: None, reactions: Vec::new(), utd: false,
+        attachment_name: None, attachment_size: None, media: None,
+    }).collect());
+    let mut room = Room { history, events, ctx: crate::icons::test_context(), heights: Heights::default(), pictures: Pictures::new(), time: 0., theme: matrix_desktop::DARK };
+    crate::metrics::apply(&room.ctx, &matrix_desktop::Preferences::default(), 1.);
+    for _ in 0..8 {
+        room.frame(vec2(436., 1600.), 0., 0., 0.);
+    }
+    let texts: Vec<String> = room.frame(vec2(436., 1600.), 0., 0., 0.).texts.into_iter().map(|t| t.0).collect();
+    let day = matrix_desktop::time_fmt::day_label(midnight);
+    assert!(texts.contains(&day), "no line for {day}: {texts:?}");
+}
