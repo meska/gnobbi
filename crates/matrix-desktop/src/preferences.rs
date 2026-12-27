@@ -55,6 +55,21 @@ impl Theme {
 }
 
 impl Preferences {
+    /// iOS and Android (an `std::env::consts::OS` value): no tray and no window or Dock icon to choose.
+    pub fn phone_os(os: &str) -> bool {
+        matches!(os, "ios" | "android")
+    }
+
+    /// «Close to tray» as `os` applies it: a saved «on» does nothing on a phone.
+    pub fn closes_to_tray(&self, os: &str) -> bool {
+        self.close_to_tray && !Self::phone_os(os)
+    }
+
+    /// The «Icon» choice as `os` applies it: a phone keeps the default one.
+    pub fn icon_on(&self, os: &str) -> IconChoice {
+        if Self::phone_os(os) { IconChoice::default() } else { self.icon }
+    }
+
     /// The accent to paint with: the chosen one, or the OS accent (blue if unreadable).
     pub fn effective_accent(&self) -> Accent {
         self.accent.unwrap_or_else(|| crate::system_accent().unwrap_or(Accent::Blue))

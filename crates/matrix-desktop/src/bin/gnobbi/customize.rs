@@ -54,11 +54,14 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             changed |= ui.selectable_value(&mut p.wallpaper, w, w.label()).changed();
                         }
                     });
-                    choice(ui, tr("Icon"), p.icon.label(), |ui| {
-                        for i in IconChoice::ALL {
-                            changed |= ui.selectable_value(&mut p.icon, i, i.label()).changed();
-                        }
-                    });
+                    // The window and Dock icon: a phone has neither.
+                    if !matrix_desktop::Preferences::phone_os(crate::settings::os()) {
+                        choice(ui, tr("Icon"), p.icon.label(), |ui| {
+                            for i in IconChoice::ALL {
+                                changed |= ui.selectable_value(&mut p.icon, i, i.label()).changed();
+                            }
+                        });
+                    }
                     choice(ui, tr("Automatic night"), p.auto_night.label(), |ui| {
                         for a in AutoNight::ALL {
                             changed |= ui.selectable_value(&mut p.auto_night, a, a.label()).changed();

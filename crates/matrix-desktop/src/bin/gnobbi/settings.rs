@@ -4,6 +4,16 @@ use eframe::egui::{self, Sense, Vec2};
 use matrix_desktop::i18n::{self, t as tr};
 use matrix_desktop::{AppDirs, DesignTokens, Preferences};
 
+#[cfg(test)]
+thread_local! { pub static FORCE_OS: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
+
+/// The system the settings pages are drawn for (`std::env::consts::OS`; tests pick another one).
+pub fn os() -> &'static str {
+    #[cfg(test)]
+    if let Some(os) = FORCE_OS.get() { return os; }
+    std::env::consts::OS
+}
+
 /// The shared switch: fixed positive label, track on the right, on means active.
 pub fn switch(ui: &mut egui::Ui, label: &str, on: &mut bool, t: &DesignTokens) -> bool {
     let mut changed = false;
@@ -258,7 +268,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
-                    if cfg!(target_os = "linux") { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
+                    if os() == "linux" { changed |= switch(ui, tr("System player"), &mut p.system_video, t); }
                     // The size is read again each time the drawer comes on screen.
                     let (seen, pass) = (egui::Id::new("media-cache-seen"), ui.ctx().cumulative_pass_nr());
                     if ui.ctx().data(|d| d.get_temp::<u64>(seen)).is_none_or(|last| last + 1 < pass) {
@@ -287,15 +297,21 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                             ui.label(tr("Push not available"));
                         }
                     }
-                    // iOS has no tray (nor other desktop-only system rows): no System section.
-                    #[cfg(not(target_os = "ios"))]
-                    {
-                        section(ui, tr("System"), t);
-                        changed |= switch(ui, tr("Close to tray"), &mut p.close_to_tray, t);
-                    }
+                    // A phone has no tray: the section is there only when something is under it.
+                    let tray = !Preferences::phone_os(os());
                     // The updater engine exists on Linux, Windows, the macOS Developer ID app and the Android `direct` build (store builds have no updater).
                     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
-                    if (cfg!(not(any(target_os = "android", target_os = "macos"))) && !matrix_desktop::update::store_managed()) || matrix_desktop::update::self_updates() {
+                    let updates = (cfg!(not(any(target_os = "android", target_os = "macos"))) && !matrix_desktop::update::store_managed()) || matrix_desktop::update::self_updates();
+                    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos")))]
+                    let updates = false;
+                    if tray || updates {
+                        section(ui, tr("System"), t);
+                    }
+                    if tray {
+                        changed |= switch(ui, tr("Close to tray"), &mut p.close_to_tray, t);
+                    }
+                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "android", target_os = "macos"))]
+                    if updates {
                         changed |= switch(ui, tr("Automatic updates"), &mut p.update_check_enabled, t);
                         update_row(ui, dirs);
                     }
@@ -483,6 +499,80 @@ mod tests {
             assert!(!seen.iter().any(|s| s.contains(matrix_desktop::i18n::t("Notifications via email"))), "{width}: the email switches live in Account, not in the settings list");
             assert!(!seen.iter().any(|s| s == matrix_desktop::i18n::t("Email")), "{width}: the «Email» row lives in Account, not in the settings list");
         }
+    }
+
+    /// Every text of the settings list and of «Customize», drawn as on `os` with every desktop choice saved on.
+    fn rows_on(os: &'static str) -> [Vec<String>; 2] {
+        super::FORCE_OS.set(Some(os));
+        let saved = matrix_desktop::Preferences { close_to_tray: true, system_video: true, ..Default::default() };
+        let pages = [false, true].map(|custom| {
+            let ctx = crate::icons::test_context();
+            let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
+            let mut rail = crate::rail::State { settings: !custom, customize: custom, panel, ..Default::default() };
+            let mut seen = vec![];
+            for _ in 0..40 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 3000.))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    crate::metrics::apply(ui.ctx(), &saved, 1.);
+                    if custom {
+                        crate::customize::show(ui.ctx(), &mut rail, &saved, 1., None, &matrix_desktop::DARK);
+                    } else {
+                        super::show(ui.ctx(), &mut rail, &saved, false, None, &matrix_desktop::DARK);
+                    }
+                });
+                out.textures_delta.clear();
+                seen = texts(&out.shapes);
+            }
+            seen
+        });
+        super::FORCE_OS.set(None);
+        pages
+    }
+
+    /// Desktop-only rows: none on a phone, each one still on the desktop systems that have it.
+    #[test]
+    fn desktop_only_rows_follow_the_platform() {
+        let mut wrong = Vec::new();
+        for os in ["linux", "macos", "windows", "android", "ios"] {
+            let [drawer, custom] = rows_on(os);
+            let seen = [drawer.clone(), custom].concat();
+            let desktop = !matches!(os, "android" | "ios");
+            // «System» is also a value on «Customize»: the heading is looked for in the settings list only, and it needs a row under it.
+            // («Automatic updates» follows the build the test runs as, not the forced system.)
+            let under = drawer.iter().any(|s| s == tr_("Close to tray") || s == tr_("Automatic updates"));
+            if drawer.iter().any(|s| s == tr_("System")) != under {
+                wrong.push(format!("{os}: «System» section shown = {}", !under));
+            }
+            // The control rows: both pages were really drawn.
+            for row in ["Read receipts", "Notifications", "Send feedback", "Theme", "Automatic night"] {
+                assert!(seen.iter().any(|s| s == tr_(row)), "{os}: «{row}» missing: {seen:?}");
+            }
+            for (row, expected) in [("Close to tray", desktop), ("System player", os == "linux"), ("Icon", desktop)] {
+                if seen.iter().any(|s| s == tr_(row)) != expected {
+                    wrong.push(format!("{os}: «{row}» shown = {}", !expected));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Choices saved on do nothing on a phone and are kept as they are on the desktop.
+    #[test]
+    fn saved_desktop_choices_are_inert_on_a_phone() {
+        use matrix_desktop::IconChoice;
+        let saved = matrix_desktop::Preferences { close_to_tray: true, icon: IconChoice::Gnome, ..Default::default() };
+        for os in ["android", "ios"] {
+            assert!(!saved.closes_to_tray(os), "{os}: close to tray");
+            assert_eq!(saved.icon_on(os), IconChoice::default(), "{os}: icon");
+        }
+        for os in ["linux", "macos", "windows"] {
+            assert!(saved.closes_to_tray(os), "{os}: close to tray");
+            assert_eq!(saved.icon_on(os), IconChoice::Gnome, "{os}: icon");
+        }
+    }
+
+    fn tr_(key: &'static str) -> &'static str {
+        matrix_desktop::i18n::t(key)
     }
 
     /// The drawer's save path writes «Layout boxes» to disk (it is copied field by field, so a missing line loses the switch).

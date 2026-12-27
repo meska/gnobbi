@@ -525,7 +525,7 @@ impl App {
             _ => Vec::new(),
         };
         let (self_dirs, self_root, theme, prefs) = (&self.dirs, &self.root, self.theme, self.prefs.clone());
-        let info = about::Info { icon: self.prefs.icon, version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs), sync: &rows };
+        let info = about::Info { icon: self.prefs.icon_on(settings::os()), version: b.version, sha: b.shown_sha(), date: &built, copyright: matrix_desktop::build_info::COPYRIGHT, site: "gnobbi.chat", github: matrix_desktop::build_info::GITHUB_URL, license: "MIT OR Apache-2.0", diagnostics: &|| diagnostics(ctx, self_dirs, self_root, theme, &prefs), sync: &rows };
         let out = about::show(ctx, self.rail.panel, self.rail.about, &info, &mut self.prefs.debug, &mut self.prefs.frame_times, &mut self.prefs.layout_boxes, &mut self.prefs.origin_labels, t);
         if out.debug_changed || out.frame_times_changed || out.layout_boxes_changed || out.origin_labels_changed {
             // On: the buffer is created here; off: it is dropped.
@@ -1912,7 +1912,7 @@ impl App {
         }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
-            && close_action(self.prefs.close_to_tray, reachable) == CloseAction::HideToTray
+            && close_action(self.prefs.closes_to_tray(settings::os()), reachable) == CloseAction::HideToTray
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             #[cfg(target_os = "macos")]
@@ -3102,7 +3102,7 @@ impl App {
                 let top = ui.cursor().top();
                 ui.vertical_centered(|ui| {
                     ui.allocate_ui_with_layout(egui::vec2(width, 0.), dir::col(), |ui| match &mut self.session {
-                        Some(session) => retry = sign_in_form(ui, session, self.trust.as_deref(), t, self.prefs.icon),
+                        Some(session) => retry = sign_in_form(ui, session, self.trust.as_deref(), t, self.prefs.icon_on(settings::os())),
                         None if self.reopening.is_some() => { ui.spinner(); }
                         None => { ui.label(i18n::t("Start failed")); }
                     });

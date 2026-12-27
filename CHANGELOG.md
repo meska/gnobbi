@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Impostazioni su telefono (Android e iPhone): non compaiono più le voci che valgono solo su computer («Chiudi nella tray», la scelta «Icona» e la sezione «Sistema» vuota).
 - Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.
 - Visualizzatore su desktop: la barra del video arriva al margine destro; lo spazio per «Salva con nome» resta solo quando i due sono sulla stessa riga.
 - Video registrati col telefono: nel visualizzatore e nelle bolle hanno lo stesso orientamento del lettore di sistema, anche se capovolti o specchiati.
