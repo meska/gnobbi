@@ -2043,7 +2043,8 @@ impl App {
             let room = s.sidebar.selected().map(|r| r.scope.clone());
             // A room just created, joined or opened from an alert is shown, not left behind the list.
             let started = egui::Id::new("shell-started");
-            if std::mem::take(&mut s.opened) {
+            let opened = std::mem::take(&mut s.opened);
+            if opened {
                 self.list_open = false;
             }
             // The open chat was left: back to the list, not into another chat.
@@ -2051,7 +2052,7 @@ impl App {
                 self.list_open = true;
             }
             // Started as one column (a phone): the list comes first, the room reopened from the last run stays behind it.
-            if single && ui.data(|d| d.get_temp::<bool>(started)).is_none() {
+            if single && !opened && ui.data(|d| d.get_temp::<bool>(started)).is_none() {
                 self.list_open = true;
             }
             ui.data_mut(|d| d.insert_temp(started, true));

@@ -115,6 +115,13 @@ fn after_a_termination_the_room_tab_and_position_come_back_from_identifiers_only
     s.draft_scope = s.sidebar.selected().map(|r| r.scope.clone());
     s.restore_or_remember_room();
     assert!(s.info_open && s.shared.as_ref().is_some_and(|x| x.tab == Tab::Photos), "panel not reopened");
+    // A phone starts on the list, and «back» closes what is above the room: not the panel that has just come back.
+    let mut app = crate::App::new(None, d.join("root"), None, None, false);
+    app.session = Some(s);
+    ctx.run_ui(egui::RawInput::default(), |ui| { app.side_on_top_now(ui, true); }).textures_delta.clear();
+    assert!(!app.list_open, "the list covers the restored panel");
+    let mut s = app.session.take().unwrap();
+    assert!(s.shared.is_some(), "the first frame of a phone closed the restored panel");
     // The newest window only: the anchor is further back, so older pages are asked until it is in.
     feed(&mut s, state(0, 20, MoreHits::Available));
     draw(&ctx, &mut s, 3);

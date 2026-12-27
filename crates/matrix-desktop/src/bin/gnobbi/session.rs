@@ -2246,7 +2246,8 @@ impl Session {
                 return false;
             }
             self.shared_restore = None;
-            self.info_open = true;
+            // The panel goes on screen, not behind the list a phone starts on.
+            (self.opened, self.info_open) = (true, true);
             self.open_shared(tab);
             if let (Some(shared), Some(anchor)) = (&mut self.shared, anchor) {
                 shared.restore(&anchor);
