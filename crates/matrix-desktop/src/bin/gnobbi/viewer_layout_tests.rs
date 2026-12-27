@@ -422,3 +422,14 @@ fn a_portrait_phone_keeps_the_bar_above_the_picture_and_a_tap_hides_nothing() {
     let close = named(&nodes, i18n::t("Close")).expect("close stays").2;
     assert!(p.picture().top() >= close.bottom(), "picture under the bar");
 }
+
+// Upright too the media takes all the room it can, with the controls over it and a tap hiding them.
+#[test]
+fn an_upright_phone_floats_the_controls_over_the_media_and_a_tap_hides_them() {
+    let mut p = Phone::new((402., 874.), 0, [900, 1950]);
+    let picture = p.picture();
+    let close = named(&p.frame(vec![]).0, i18n::t("Close")).expect("close").2;
+    assert!(picture.top() < close.bottom() && picture.width() >= 401., "bar takes its own strip: picture {picture:?}, close {close:?}");
+    let (nodes, _) = p.tap();
+    assert!(named(&nodes, i18n::t("Close")).is_none(), "a tap does not hide the controls");
+}
