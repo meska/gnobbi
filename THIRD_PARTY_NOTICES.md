@@ -577,7 +577,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - rand_pcg 0.10.2 — MIT OR Apache-2.0 — https://github.com/rust-random/rngs
 - rand_xoshiro 0.7.0 — MIT OR Apache-2.0 — https://github.com/rust-random/rngs
 - range-alloc 0.1.5 — MIT OR Apache-2.0 — https://github.com/gfx-rs/range-alloc
-- rav1d 1.1.0 — BSD-2-Clause — https://github.com/memorysafety/rav1d — vendored with a local patch (panics unwind to the caller instead of aborting; assembly sources left out); provenance, modified file and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, COPYING and vendor/rav1d-1.1.0.patch.
+- rav1d 1.1.0 — BSD-2-Clause — https://github.com/memorysafety/rav1d — vendored with a local patch (panics unwind to the caller instead of aborting; upstream commit 6c6f463785a546dea18fd9ca0f14634c2ee0557c, to drop with the next release; assembly sources left out); provenance, modified files and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, COPYING and vendor/rav1d-1.1.0.patch. License text below.
 - raw-cpuid 11.6.0 — MIT — https://github.com/gz/rust-cpuid
 - raw-window-handle 0.6.2 — MIT OR Apache-2.0 OR Zlib — https://github.com/rust-windowing/raw-window-handle
 - raw-window-metal 1.1.0 — MIT OR Apache-2.0 — https://github.com/rust-windowing/raw-window-metal
@@ -901,10 +901,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - zbus_names 4.3.4 — MIT — https://github.com/z-galaxy/zbus/
 - zbus_xml 5.2.1 — MIT — https://github.com/z-galaxy/zbus/
 - zcheapstr 1.1.0 — MIT — https://github.com/z-galaxy/zcheapstr/
-- zerocopy 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
 - zerocopy 0.7.35 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
-- zerocopy-derive 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
+- zerocopy 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
 - zerocopy-derive 0.7.35 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
+- zerocopy-derive 0.8.62 — BSD-2-Clause OR Apache-2.0 OR MIT — https://github.com/google/zerocopy
 - zerofrom 0.1.8 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zerofrom-derive 0.1.8 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zeroize 1.9.2 — Apache-2.0 OR MIT — https://github.com/RustCrypto/utils
@@ -923,6 +923,35 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - zvariant 5.15.0 — MIT — https://github.com/z-galaxy/zbus/
 - zvariant_derive 5.15.0 — MIT — https://github.com/z-galaxy/zbus/
 - zvariant_utils 4.2.0 — MIT — https://github.com/z-galaxy/zbus/
+
+## rav1d 1.1.0 (BSD-2-Clause)
+
+```
+Copyright © 2018-2019, VideoLAN and dav1d authors
+Copyright © 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Bundled font: Noto Color Emoji
 

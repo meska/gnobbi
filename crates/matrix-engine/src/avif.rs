@@ -12,7 +12,107 @@ use rav1d::include::dav1d::{
 use rav1d::src::lib::*;
 use std::{mem::MaybeUninit, ptr::NonNull};
 
+/// Most property associations a picture may declare, and the longest `auxC`: real files have a few, a few dozen bytes.
+const MAX_ASSOCIATIONS: u64 = 1024;
+const MAX_AUXC: usize = 256;
+
+/// `avif-parse` copies every range `iloc` names and clones `auxC` once per `ipma` association, with no limit: a small
+/// file could ask for gigabytes. Walk those boxes first, copying nothing; `None` refuses the file.
+fn bounded(data: &[u8]) -> Option<()> {
+    let (mut named, mut associations) = (0, 0);
+    boxes(data, |kind, meta| {
+        if kind != b"meta" {
+            return Some(());
+        }
+        boxes(meta.get(4..)?, |kind, body| match kind {
+            b"iloc" => located(body, data.len() as u64, &mut named),
+            b"iprp" => boxes(body, |kind, body| match kind {
+                b"ipco" => boxes(body, |kind, body| {
+                    (kind != b"auxC" || body.len() <= MAX_AUXC).then_some(())
+                }),
+                b"ipma" => associated(body, &mut associations),
+                _ => Some(()),
+            }),
+            _ => Some(()),
+        })
+    })
+}
+
+/// Calls `f` with the type and content of every box in `data`.
+fn boxes(mut data: &[u8], mut f: impl FnMut(&[u8], &[u8]) -> Option<()>) -> Option<()> {
+    while data.len() >= 8 {
+        let mut head = data;
+        let (header, size) = match be(&mut head, 4)? {
+            1 => (16, be(&mut data.get(8..)?, 8)?),
+            size => (8, size),
+        };
+        let size = usize::try_from(size).ok()?.min(data.len());
+        f(&data[4..8], data.get(header..size)?)?;
+        data = &data[size..];
+    }
+    Some(())
+}
+
+/// Takes a big-endian integer of `n` (at most 8) bytes off the front of `data`.
+fn be(data: &mut &[u8], n: usize) -> Option<u64> {
+    let (head, rest) = data.split_at_checked(n)?;
+    *data = rest;
+    Some(head.iter().fold(0, |v, &b| v << 8 | u64::from(b)))
+}
+
+/// Adds up the bytes an `iloc` names (no length means "to the end"), refusing more than the file holds.
+fn located(mut d: &[u8], file: u64, named: &mut u64) -> Option<()> {
+    let d = &mut d;
+    let version = be(d, 4)? >> 24;
+    let sizes = be(d, 2)? as usize;
+    let (offset, length, base) = (sizes >> 12, sizes >> 8 & 15, sizes >> 4 & 15);
+    let index = if version == 0 { 0 } else { sizes & 15 };
+    if version > 2
+        || [offset, length, base, index]
+            .iter()
+            .any(|s| ![0, 4, 8].contains(s))
+    {
+        return None;
+    }
+    let id = if version == 2 { 4 } else { 2 };
+    for _ in 0..be(d, id)? {
+        // item id, construction method (not in version 0), data reference, base offset
+        let skip = id + if version == 0 { 2 } else { 4 } + base;
+        *d = d.get(skip..)?;
+        for _ in 0..be(d, 2)? {
+            *d = d.get(index + offset..)?;
+            let bytes = match be(d, length)? {
+                0 => file,
+                bytes => bytes,
+            };
+            *named = named.checked_add(bytes).filter(|&n| n <= file)?;
+        }
+    }
+    Some(())
+}
+
+/// Counts the associations of an `ipma`, which must be all it holds: the parser would read the rest as more boxes.
+fn associated(mut d: &[u8], total: &mut u64) -> Option<()> {
+    let d = &mut d;
+    let head = be(d, 4)?;
+    let (id, width) = (
+        if head >> 24 == 0 { 2 } else { 4 },
+        if head & 1 == 1 { 2 } else { 1 },
+    );
+    for _ in 0..be(d, 4)? {
+        be(d, id)?;
+        let n = be(d, 1)?;
+        *total += n;
+        if *total > MAX_ASSOCIATIONS {
+            return None;
+        }
+        *d = d.get(n as usize * width..)?;
+    }
+    d.is_empty().then_some(())
+}
+
 fn parse(data: &[u8]) -> Result<AvifData, MediaError> {
+    bounded(data).ok_or(MediaError::InvalidImage)?;
     // The parser can panic on a broken file (a `debug_assert` among others): that is a broken picture too.
     std::panic::catch_unwind(|| avif_parse::read_avif(&mut &data[..]))
         .ok()
@@ -315,6 +415,8 @@ mod tests {
             let _ = decode(&bent).await; // any answer, as long as the process survives
         }
         // Every byte of every fixture, several ways: this is what reaches the `unwrap`s inside the decoder.
+        // A panic caught there would still leak the frames and reach the crash log, so none is allowed.
+        let panics = decoder_panics();
         for good in [QUAD, QUAD10, ALPHA, PREMUL] {
             for i in 0..good.len() {
                 for flip in [0x01, 0x80, 0xff] {
@@ -324,5 +426,76 @@ mod tests {
                 }
             }
         }
+        assert_eq!(decoder_panics(), panics);
+    }
+
+    /// Panics raised inside `rav1d` on this thread so far (one decoder thread: the caller's).
+    fn decoder_panics() -> usize {
+        thread_local!(static SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if info.location().is_some_and(|l| l.file().contains("rav1d")) {
+                    SEEN.set(SEEN.get() + 1);
+                }
+                previous(info);
+            }));
+        });
+        SEEN.get()
+    }
+
+    /// `quad.avif` whose `iloc` names one 4 KiB range fifty more times: the copies would outweigh the file.
+    #[tokio::test]
+    async fn avif_naming_more_bytes_than_it_has_is_refused() {
+        const BOMB: &[u8] = include_bytes!("../tests/fixtures/bomb.avif");
+        assert_eq!(
+            decode(BOMB).await.err(),
+            Some(crate::media_sdk::MediaError::InvalidImage)
+        );
+    }
+
+    #[test]
+    fn avif_boxes_that_would_multiply_memory_are_refused() {
+        fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+            let size = (body.len() as u32 + 8).to_be_bytes();
+            [&size[..], kind, body].concat()
+        }
+        fn meta(child: Vec<u8>) -> Vec<u8> {
+            boxed(b"meta", &[&[0; 4][..], &child].concat())
+        }
+        fn iprp(kind: &[u8], body: &[u8]) -> Vec<u8> {
+            meta(boxed(b"iprp", &boxed(kind, body)))
+        }
+        // Extents with no offset and no length cost no bytes: one item, 65535 times the whole file.
+        let iloc = [0, 0, 0, 0, 0x00, 0x00, 0, 1, 0, 1, 0, 0, 0xff, 0xff];
+        assert_eq!(super::bounded(&meta(boxed(b"iloc", &iloc))), None);
+        // A long `auxC`, cloned by every association.
+        let auxc = boxed(b"auxC", &[b'a'; 4096]);
+        assert_eq!(super::bounded(&iprp(b"ipco", &auxc)), None);
+        // 8 entries of 255 associations.
+        let mut ipma = vec![0, 0, 0, 0, 0, 0, 0, 8];
+        for _ in 0..8 {
+            ipma.extend([0, 1, 255]);
+            ipma.extend([1; 255]);
+        }
+        assert_eq!(super::bounded(&iprp(b"ipma", &ipma)), None);
+        // Bytes left after the entries, which the parser would read as boxes of their own.
+        let ipma = [0, 0, 0, 0, 0, 0, 0, 0, 9];
+        assert_eq!(super::bounded(&iprp(b"ipma", &ipma)), None);
+        for good in [QUAD, QUAD10, ALPHA, PREMUL] {
+            assert_eq!(super::bounded(good), Some(()));
+        }
+    }
+
+    /// 8000x6000 grey: over the pixel limit by what it declares, refused before any frame is decoded.
+    #[tokio::test]
+    async fn avif_over_the_pixel_limit_is_too_large() {
+        const HUGE: &[u8] = include_bytes!("../tests/fixtures/huge.avif");
+        assert_eq!(super::dimensions(HUGE), Ok((8000, 6000)));
+        assert_eq!(
+            decode(HUGE).await.err(),
+            Some(crate::media_sdk::MediaError::TooLarge)
+        );
     }
 }

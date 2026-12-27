@@ -37,9 +37,10 @@ ANNOTATIONS = {
         "LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.",
     ("rav1d", "1.1.0"):
         "https://github.com/memorysafety/rav1d — vendored with a local patch "
-        "(panics unwind to the caller instead of aborting; assembly sources left out); "
-        "provenance, modified file and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, "
-        "COPYING and vendor/rav1d-1.1.0.patch.",
+        "(panics unwind to the caller instead of aborting; upstream commit "
+        "6c6f463785a546dea18fd9ca0f14634c2ee0557c, to drop with the next release; assembly sources left out); "
+        "provenance, modified files and license in vendor/rav1d-1.1.0/GNOBBI-PATCH.md, "
+        "COPYING and vendor/rav1d-1.1.0.patch. License text below.",
 }
 
 HEADER = """# Third-party notices
@@ -56,6 +57,39 @@ FOOTER = """
 - File: `crates/matrix-desktop/assets/fonts/NotoColorEmoji.ttf`; license text next to it in `NotoColorEmoji-OFL.txt` (SHA-256 `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`).
 - The font is embedded in the Linux binary at build time (no network at run time, nothing extra in the AppImage); it is used for every emoji cluster, so the set is the same on every Linux system. macOS and Windows use the system emoji font.
 - The OFL allows bundling and redistribution with software; the font is not sold by itself and is not renamed or modified.
+
+## Bundled font: Phosphor Icons
+
+- Phosphor Icons, version 2.1 (the version string inside both font files is «Version 2.1»). Copyright (c) 2023 Phosphor Icons (licence file of the `core` repository); the font files name the licence of the `homepage` repository, which carries Copyright (c) 2020 Phosphor Icons. The MIT texts differ only in the year.
+- Source: https://github.com/phosphor-icons/core (icon set). The repository has no tag for version 2.1, so the source is not pinned to a tag.
+- SHA-256 `e35b3990f6877e1a0639f47deebb509d3e0c4a3be40ea221aaccafc4b1c592e7`: `crates/matrix-desktop/assets/fonts/Phosphor-subset.ttf` (Regular weight).
+- SHA-256 `c9cbf927fc276227790a78d0c55006e675a56379f99e00099ff2c1cf62ab4b87`: `crates/matrix-desktop/assets/fonts/Phosphor-Fill-subset.ttf` (Fill weight, for active and selected states).
+- Both files are subsets of the upstream fonts: they contain only the glyphs the app uses, listed in `crates/matrix-desktop/src/bin/gnobbi/icons.rs`.
+- The fonts are embedded in the binary at build time. Licence text (MIT):
+
+```
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## AppImage package
 
@@ -105,7 +139,10 @@ def main() -> int:
         lines.append(f"- {p['name']} {p['version']} — {p.get('license', 'NO LICENSE FIELD')}"
                      + (f" — {source}" if source else ""))
     with open("THIRD_PARTY_NOTICES.md", "w") as f:
-        f.write(HEADER + "\n" + "\n".join(lines) + "\n" + FOOTER)
+        # BSD-2 wants its text in the documentation shipped with the binaries.
+        with open("vendor/rav1d-1.1.0/COPYING") as copying:
+            rav1d = f"\n## rav1d 1.1.0 (BSD-2-Clause)\n\n```\n{copying.read().rstrip()}\n```\n"
+        f.write(HEADER + "\n" + "\n".join(lines) + "\n" + rav1d + FOOTER)
     print(f"THIRD_PARTY_NOTICES.md: {len(lines)} crates")
     return 0
 
