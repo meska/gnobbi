@@ -791,6 +791,15 @@ impl Client {
         self.inner.http_client.request_config
     }
 
+    /// Gnobbi: whether requests to this client's homeserver are waiting (or easing back) after a `429`.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn is_throttled(&self) -> bool {
+        let url = self.homeserver();
+        let host = url.host_str().unwrap_or_default();
+        let authority = url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
+        crate::http_client::throttle::server(&authority).is_holding()
+    }
+
     /// Check whether the client has been activated.
     ///
     /// A client is considered active when:

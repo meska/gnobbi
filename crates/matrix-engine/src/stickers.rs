@@ -1053,7 +1053,7 @@ mod sdk {
             let cases: [(u16, &str, &str, Result<usize, OperationError>); 8] = [
                 (502, "text/html", "<html>bad gateway</html>", Err(OperationError::Transport)),
                 (503, JSON, r#"{"errcode":"M_UNKNOWN","error":"down"}"#, Err(OperationError::Transport)),
-                (429, JSON, r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow","retry_after_ms":60000}"#, Err(OperationError::InvalidInput)),
+                (429, JSON, r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow","retry_after_ms":100}"#, Err(OperationError::InvalidInput)),
                 (403, JSON, r#"{"errcode":"M_FORBIDDEN","error":"no"}"#, Err(OperationError::Forbidden)),
                 (404, JSON, r#"{"errcode":"M_NOT_FOUND","error":"no"}"#, Err(OperationError::Unavailable)),
                 (400, JSON, r#"{"errcode":"M_BAD_JSON","error":"bad"}"#, Err(OperationError::InvalidInput)),

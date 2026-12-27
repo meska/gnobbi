@@ -5,6 +5,7 @@
 - Menu «⋮» della chat e della stanza in lista: «Media, file e link» apre subito la galleria, e «‹» torna alla chat.
 - Menu a comparsa più compatti.
 - «Media, file e link»: il nome del mese è più piccolo e con meno spazio sopra e sotto.
+- Server che risponde «troppe richieste»: Gnobbi aspetta il tempo indicato prima di ricontattarlo (gli altri server non ne risentono) e scarica al massimo 6 file alla volta da ciascun server.
 - «Media, file e link»: ogni scheda carica da sola la cronologia più vecchia finché riempie la schermata, almeno 12 elementi alla volta: il tasto «Altri risultati» non c'è più, anche quando i video (o i file, o i link) sono sporadici.
 - Video aperti dalla galleria: la scelta muto o audio viene ricordata; in chat partono sempre muti.
 - Le immagini AVIF si vedono in chat e a schermo intero.

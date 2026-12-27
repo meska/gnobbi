@@ -11,16 +11,21 @@ tokio::task_local! {
 }
 
 async fn cancellable<T>(
+    client: &matrix_sdk::Client,
     tag: &RequestTag,
     future: impl std::future::Future<Output = Result<T, MediaError>>,
 ) -> Result<T, MediaError> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut future = std::pin::pin!(future);
     loop {
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
         let now = tokio::time::Instant::now();
+        // Waiting out a server's 429 is not a failed download.
+        if client.is_throttled() {
+            deadline = now + Duration::from_secs(15);
+        }
         if now >= deadline {
             return Err(MediaError::Deadline);
         }
@@ -180,7 +185,7 @@ pub(crate) async fn download_video_thumbnail(
         .get_room(&room_id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
-    cancellable(tag, async {
+    cancellable(client, tag, async {
         let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error)?;
         if redacted(event.raw()) {
             return Err(MediaError::NotFound);
@@ -314,7 +319,7 @@ pub(crate) async fn download_png(
     let began = std::time::Instant::now();
     matrix_domain::vtrace!("engine download start id={} original={}", event_id, original);
     let svg_started = std::sync::atomic::AtomicBool::new(false);
-    let result = cancellable(tag, async {
+    let result = cancellable(client, tag, async {
         let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error);
         matrix_domain::vtrace!("engine event loaded id={} ok={} after_ms={}", event_id, event.is_ok(), began.elapsed().as_millis());
         let event = event?;
@@ -817,5 +822,43 @@ mod image_source_tests {
         assert!(image_source(&raw(text)).is_err());
         let no_mime = r#"{"type":"m.sticker","content":{"body":"x","info":{},"url":"mxc://x/abc"}}"#;
         assert!(image_source(&raw(no_mime)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    /// The 15 s deadline of a thumbnail does not run while the server makes us wait.
+    #[tokio::test]
+    async fn a_429_pause_does_not_consume_the_download_deadline() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await;
+            let _ = stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        });
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(format!("http://{address}"))
+            .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
+            .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11])
+            .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0))
+            .build()
+            .await
+            .unwrap();
+        // The refusal pauses the server; the resend finds the listener gone, which does not matter here.
+        let _ = client.send(matrix_sdk::ruma::api::client::discovery::get_supported_versions::Request::new()).await;
+        assert!(client.is_throttled());
+        let mut requests = crate::ViewRequests::new();
+        let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:fixture.invalid") };
+        let tag = requests.start(scope).unwrap();
+        // Longer than the deadline: only the pause and its recovery keep it alive.
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(16)).await;
+            Ok(())
+        };
+        assert!(cancellable(&client, &tag, slow).await.is_ok());
     }
 }
