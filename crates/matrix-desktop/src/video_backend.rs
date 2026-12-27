@@ -135,6 +135,11 @@ impl Backend {
         self.live.get(&(Surface::Fullscreen, key.to_owned()))?.player.muted()
     }
 
+    /// Whether the fullscreen player of `key` runs right now.
+    pub fn playing(&self, key: &str) -> bool {
+        self.live.get(&(Surface::Fullscreen, key.to_owned())).is_some_and(|e| e.player.playing())
+    }
+
     /// Pauses the fullscreen player of `key` itself, whatever the logic's view says (the native controller plays it too).
     #[cfg(target_os = "ios")]
     pub fn pause_live(&self, key: &str) {

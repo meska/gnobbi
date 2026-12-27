@@ -4076,7 +4076,7 @@ impl Session {
     }
 
     /// The viewer reached the last pictures the grid has: one more pass is asked for. Called when the viewer moves, and every frame by
-    /// autoplay waiting after the last video: then pass follows pass, with or without videos, until one comes, the history ends or a pass fails.
+    /// autoplay on the last loaded video: then pass follows pass, with or without videos, until one comes, the history ends or a pass fails.
     fn shared_more_for_viewer(&mut self) {
         let (Some(shared), Some(viewer)) = (&mut self.shared, &self.viewer) else { return };
         let items = shared.viewer_items();
@@ -4131,8 +4131,8 @@ impl Session {
             return;
         }
         if !self.video.supported() { return; }
-        // The user's own step tries a passing failure again (a read ahead may have met it); autoplay skips it.
-        if self.autoplayed.is_none() && self.video_failed.get(id.as_str()) == Some(&false) {
+        // A passing failure (a read ahead may have met it) is tried again on arrival, the user's or autoplay's: it skips only if that fails too.
+        if self.video_failed.get(id.as_str()) == Some(&false) {
             self.video_failed.remove(id.as_str());
         }
         if self.video_failed.contains_key(id.as_str()) {
@@ -4190,15 +4190,18 @@ impl Session {
         self.viewer_shared && self.video.supported() && self.shared.as_ref().is_some_and(|s| s.tab == crate::shared::Tab::Videos)
     }
 
-    /// The video right after the one that plays, read ahead while autoplay is on.
-    fn precache_target(&self) -> Option<EventId> {
+    /// The video right after the one that plays, read ahead while autoplay is on. After the last loaded one the next pages are
+    /// asked for now: waiting for the end would leave no time to read it ahead.
+    fn precache_target(&mut self) -> Option<EventId> {
         use matrix_desktop::video_player::PlayerState::{Paused, Playing};
         if !self.autoplay || !self.autoplay_offered() { return None; }
         let id = &self.viewer.as_ref()?.id;
         self.video.fullscreen().filter(|(key, view)| *key == id.as_str() && matches!(view.state, Playing | Paused))?;
         let items = self.viewer_items();
         let at = items.iter().position(|i| i.id == *id)?;
-        items[at + 1..].iter().find(|i| i.video).map(|i| i.id.clone())
+        let next = items[at + 1..].iter().find(|i| i.video).map(|i| i.id.clone());
+        if next.is_none() { self.shared_more_for_viewer(); }
+        next
     }
 
     /// The viewer's video reached its end, or the one autoplay went to did not load: the next one of the list starts; after the
@@ -4214,6 +4217,7 @@ impl Session {
         let Some(at) = items.iter().position(|i| i.id == id) else { return };
         match items[at + 1..].iter().find(|i| i.video) {
             Some(next) => {
+                if skipped.is_none() && !self.video.has(next.id.as_str()) { tracing::warn!("autoplay: the following video was not ready at the end"); }
                 self.autoplay_skips = if skipped.is_some() { self.autoplay_skips + 1 } else { 0 };
                 self.viewer_show(next, Some(muted));
                 ctx.request_repaint();
@@ -4253,7 +4257,7 @@ impl Session {
         if crate::suspend::away() && self.native_state != State::PictureInPicture && self.native.is_none() {
             self.video.pause_fullscreen();
         }
-        if self.native.is_some() { self.video.sync_muted(); }
+        if self.native.is_some() { self.video.sync_muted(); self.video.sync_playing(); }
         let Some(native) = &self.native else { return };
         let mut events: Vec<Event> = native.take().into_iter().map(|raw| match raw {
             Raw::PipStarted => Event::PipStarted,
@@ -4311,6 +4315,9 @@ impl Session {
                 }
                 Err(error) => {
                     use matrix_engine::media::MediaError::{InvalidImage, NotFound, TooLarge};
+                    // For the error log, to tell the cases apart on a phone: the kind of failure only, never which video.
+                    let ahead = self.precache.as_ref() == Some(&id) && !waiting;
+                    if ahead || (waiting && self.autoplayed.is_some()) { tracing::warn!("autoplay: video download failed, {error:?}, read ahead {ahead}"); }
                     // `true`: asking again gives the same answer (gone, over the cap, does not decrypt).
                     self.video_failed.insert(id.as_str().to_owned(), matches!(error, InvalidImage | NotFound | TooLarge));
                     if waiting {
@@ -4330,7 +4337,9 @@ impl Session {
         }
         self.video.keep(next.as_ref().map(EventId::as_str));
         self.precache = next;
-        if let Some(key) = self.video_wanted.iter().chain(&self.precache).map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().cloned())
+        // Bubbles under the viewer get nothing: `frame` would drop their bytes and they would be read over and over.
+        let covered = self.viewer.is_some() && !self.viewer_in_window();
+        if let Some(key) = self.video_wanted.iter().chain(&self.precache).map(|id| id.as_str().to_owned()).chain(self.video_seen.iter().filter(|_| !covered).cloned())
                 .find(|key| !self.video.has(key) && !self.video_failed.contains_key(key))
             && let id = EventId::new(&key)
             && let Some(scope) = self.media_scope(&id)
@@ -4346,9 +4355,10 @@ impl Session {
             self.keep_sound_choice(before);
         }
         let seen = std::mem::take(&mut self.video_seen);
-        self.video.frame(ctx, if crate::suspend::is_suspended() || (self.viewer.is_some() && !self.viewer_in_window()) { &[] } else { &seen });
+        self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen });
         // A video autoplay went to and the player cannot play: the error line, never another app opening by itself.
         if self.autoplayed.is_some() && self.video.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Error) {
+            tracing::warn!("autoplay: the player could not play the video");
             self.video.close_fullscreen();
             if let Some(viewer) = &mut self.viewer { viewer.failed = true; }
         }
@@ -6166,7 +6176,7 @@ mod leave_tests {
             impl Playback for Player {
                 fn play(&self) {} fn pause(&self) {} fn mute(&self, m: bool) { self.1.set(m) } fn set_looping(&self, _: bool) {}
                 fn seek(&self, _: f64) {} fn position(&self) -> f64 { 1. } fn duration(&self) -> f64 { 5. }
-                fn playing(&self) -> bool { true } fn failed(&self) -> bool { self.2 } fn ended(&self) -> bool { self.0.get() }
+                fn playing(&self) -> bool { !self.0.get() } fn failed(&self) -> bool { self.2 } fn ended(&self) -> bool { self.0.get() }
                 fn frame(&self) -> Option<Frame> { None }
             }
             let broken: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
@@ -6317,6 +6327,26 @@ mod leave_tests {
     }
 
     #[test]
+    fn a_step_to_the_next_video_keeps_its_read_ahead_in_flight() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        let asked = a.asked();
+        a.s.step_viewer(1);
+        a.frames();
+        let [(tag, event)] = &asked[..] else { panic!("one read ahead: {}", asked.len()) };
+        assert!(!tag.is_cancelled() && a.asked().is_empty());
+        a.s.media.apply(matrix_engine::media::MediaEvent::VideoBytes { tag: tag.clone(), event: event.clone(), result: Ok(vec![1u8].into()) });
+        a.frames();
+        assert_eq!(a.playing(), Some("$b"));
+    }
+
+    #[test]
+    fn the_autoplay_lines_pass_the_error_log_filter_whole() {
+        for line in ["autoplay: video download failed, Deadline, read ahead true", "autoplay: the following video was not ready at the end", "autoplay: the player could not play the video"] {
+            assert_eq!(matrix_desktop::error_log::redact(line), line);
+        }
+    }
+
+    #[test]
     fn the_read_ahead_is_dropped_with_the_switch_the_item_and_the_viewer() {
         let mut off = Autoplay::new(false, &["$a", "$b"]);
         assert!(off.serve(&[]).is_empty(), "switch off: nothing read ahead");
@@ -6349,7 +6379,7 @@ mod leave_tests {
         let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
         assert_eq!(a.serve(&["$b"]), ["$b"]);
         a.end();
-        assert_eq!(a.serve(&["$b"]), ["$c"], "not asked again");
+        assert_eq!(a.serve(&["$b"]), ["$b", "$c"], "tried once more, then skipped");
         assert_eq!((a.at(), a.playing()), ("$c", Some("$c")));
         // The user's own step tries the failed one again.
         a.s.step_viewer(-1);
@@ -6374,13 +6404,73 @@ mod leave_tests {
     }
 
     #[test]
+    fn a_read_ahead_that_failed_in_passing_is_tried_again_when_autoplay_gets_there() {
+        let mut a = Autoplay::new(true, &["$a", "$b", "$c"]);
+        assert_eq!(a.serve(&["$b"]), ["$b"]);
+        // The line is back by the end of the video.
+        a.end();
+        assert_eq!(a.serve(&[])[0], "$b");
+        assert_eq!((a.at(), a.playing()), ("$b", Some("$b")));
+    }
+
+    #[test]
+    fn autoplay_goes_on_after_a_video_started_by_the_system_controller() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        a.s.video.toggle_play();
+        // The controller presses Play on the same player: the view is told only by looking at it.
+        a.s.video.sync_playing();
+        a.end();
+        assert_eq!(a.at(), "$b");
+    }
+
+    #[test]
+    fn the_last_loaded_video_reads_ahead_the_next_page_when_it_arrives() {
+        let mut a = Autoplay::new(true, &["$a"]);
+        assert!(a.serve(&[]).is_empty());
+        a.s.shared.as_mut().unwrap().items.push(shared_video("$b"));
+        assert_eq!(a.serve(&[]), ["$b"]);
+        a.end();
+        assert_eq!(a.playing(), Some("$b"));
+    }
+
+    #[test]
+    fn pages_without_a_video_are_read_past_while_the_last_one_still_plays() {
+        let mut a = Autoplay::new(true, &["$a"]);
+        a.pages_asked();
+        // A page of photos only came: the history goes on.
+        a.s.shared.as_mut().unwrap().more = MoreHits::Available;
+        a.frames();
+        assert_eq!(a.pages_asked(), 1, "asked while $a plays, not only at its end");
+        let shared = a.s.shared.as_mut().unwrap();
+        shared.items.push(shared_video("$b"));
+        shared.more = MoreHits::None;
+        assert_eq!(a.serve(&[]), ["$b"]);
+        a.end();
+        assert_eq!(a.playing(), Some("$b"));
+        assert!(a.asked().is_empty());
+    }
+
+    #[test]
+    fn a_bubble_the_viewer_covers_does_not_take_the_lane_of_the_read_ahead() {
+        let mut a = Autoplay::new(true, &["$a", "$b"]);
+        a.s.media.cancel_video_bytes();
+        a.asked();
+        a.s.precache = None;
+        // The chat behind the viewer still draws its video, before the read ahead is asked.
+        a.s.video.put("$b", vec![1u8].into());
+        a.s.video_seen = vec!["$clip".into()];
+        a.s.drive_video(&a.ctx);
+        assert!(a.asked().is_empty(), "its bytes would be dropped at once, and asked again and again");
+    }
+
+    #[test]
     fn autoplay_stops_on_the_error_after_three_in_a_row_that_did_not_load() {
         let ids = ["$a", "$b", "$c", "$d", "$e"];
         let mut a = Autoplay::new(true, &ids);
         let fail = ["$b", "$c", "$d", "$e"];
         assert_eq!(a.serve(&fail), ["$b"]);
         a.end();
-        assert_eq!(a.serve(&fail), ["$c", "$d"]);
+        assert_eq!(a.serve(&fail), ["$b", "$c", "$d"]);
         assert_eq!(a.at(), "$d");
         let viewer = a.s.viewer.as_ref().unwrap();
         assert!(viewer.failed && !viewer.opening && a.s.video.fullscreen().is_none(), "the error line shows");

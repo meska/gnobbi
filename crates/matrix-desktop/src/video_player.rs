@@ -291,6 +291,14 @@ impl Players {
         }
     }
 
+    /// The system fullscreen pressed Play: the view follows. The player already runs, so there is no command.
+    pub fn fullscreen_set_playing(&mut self) {
+        if let Some(f) = self.fullscreen.as_mut().filter(|f| f.view.state == PlayerState::Paused) {
+            f.view.state = PlayerState::Playing;
+            f.at_end = false;
+        }
+    }
+
     /// Move the playhead to `secs`, kept inside the video.
     pub fn fullscreen_seek(&mut self, secs: f32) -> Vec<Cmd> {
         let Some(f) = self.fullscreen.as_mut() else { return vec![] };

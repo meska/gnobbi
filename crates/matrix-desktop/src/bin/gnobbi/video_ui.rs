@@ -274,6 +274,12 @@ impl VideoUi {
         apply_audio_session(muted);
     }
 
+    /// The system controller has its own Play on the same player: unless the view follows, the end of what it plays is never seen.
+    #[cfg(any(target_os = "ios", test))]
+    pub fn sync_playing(&mut self) {
+        if self.fullscreen().is_some_and(|(key, _)| self.backend.playing(key)) { self.logic.fullscreen_set_playing(); }
+    }
+
     pub fn seek(&mut self, secs: f32) {
         let cmds = self.logic.fullscreen_seek(secs);
         self.backend.run(&mut self.logic, cmds);
