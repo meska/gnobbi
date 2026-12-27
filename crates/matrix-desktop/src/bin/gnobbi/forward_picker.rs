@@ -8,8 +8,6 @@ use eframe::egui::{self, Color32, Rect, Sense, Vec2};
 use matrix_desktop::{DesignTokens, i18n};
 
 const PAD: f32 = 12.;
-const AVATAR: f32 = 40.;
-const CHECK: f32 = 22.;
 /// The card of a wide window.
 const CARD: Vec2 = Vec2::new(400., 560.);
 
@@ -141,33 +139,12 @@ fn chats(ui: &mut egui::Ui, s: &mut Picker, fill: Color32, t: &DesignTokens) {
         ui.allocate_rect(area, Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
         return;
     }
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let area = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.;
         for chat in &s.chats {
             let on = s.selected.contains(&chat.key);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
-            let resp = crate::metrics::clickable(ui.interact(rect, egui::Id::unique(("forward-row", &chat.key)), Sense::click()));
-            if on || resp.hovered() {
-                ui.painter().rect_filled(rect, 0., rgb(if on { t.selected } else { t.input }));
-            }
-            if resp.has_focus() {
-                ui.painter().rect_stroke(rect, 0., ui.visuals().selection.stroke, egui::StrokeKind::Inside);
-            }
-            // Worked out for LTR; `flip_pos`/`place` put each piece on its side.
-            let c = crate::dir::flip_pos(rect, egui::pos2(rect.left() + PAD + AVATAR / 2., rect.center().y));
-            crate::avatar::paint(ui, c, AVATAR, rgb(chat.color), &chat.avatar, &chat.initials, 15., rgb(t.avatar_text));
-            let left = rect.left() + PAD + AVATAR + PAD;
-            let name = one_line(ui, &chat.name, 15., rgb(t.text), (rect.right() - PAD - CHECK - PAD - left).max(20.));
-            ui.painter().galley(crate::dir::place(rect, egui::pos2(left, rect.center().y - name.size().y / 2.), name.size().x), name, rgb(t.text));
-            let k = crate::dir::flip_pos(rect, egui::pos2(rect.right() - PAD - CHECK / 2., rect.center().y));
-            if on {
-                ui.painter().circle_filled(k, CHECK / 2., rgb(t.accent));
-                crate::icons::paint(ui.painter(), k, Icon::Check, false, 14., rgb(t.on_accent));
-            } else {
-                ui.painter().circle_stroke(k, CHECK / 2. - 1., egui::Stroke::new(1.5, rgb(t.secondary)));
-            }
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &chat.name));
-            if resp.clicked() {
+            let id = egui::Id::unique(("forward-row", &chat.key));
+            if crate::touch_list::tapped(&crate::rows::choice_row(ui, id, &chat.name, "", (&chat.avatar, &chat.initials, chat.color), on, true, t)) {
                 match s.selected.iter().position(|k| *k == chat.key) {
                     Some(i) => drop(s.selected.remove(i)),
                     None => s.selected.push(chat.key.clone()),
@@ -175,6 +152,7 @@ fn chats(ui: &mut egui::Ui, s: &mut Picker, fill: Color32, t: &DesignTokens) {
             }
         }
     });
+    crate::touch_list::after(ui.ctx(), &area);
 }
 
 /// What the button says: the number of chosen chats, so the ones scrolled or searched away still count on screen.

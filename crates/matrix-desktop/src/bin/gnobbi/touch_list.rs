@@ -61,14 +61,6 @@ pub fn pressed(ui: &Ui, resp: &egui::Response) -> bool {
     true
 }
 
-/// `ui.radio_value` for a list on touch: the choice is made by a tap, not by the finger that stopped a fling.
-pub fn radio<T: PartialEq>(ui: &mut Ui, current: &mut T, value: T, text: &str) {
-    let r = ui.radio(*current == value, text);
-    if tapped(&r) {
-        *current = value;
-    }
-}
-
 /// A scrolling list under a simulated finger, on egui's own clock (no real sleeps): shared by the tests of every touch list.
 #[cfg(test)]
 pub(crate) mod pad {
@@ -182,7 +174,6 @@ mod tests {
     use super::pad::*;
     use super::*;
     use egui::{Vec2, pos2};
-    use std::{cell::Cell, rc::Rc};
 
     #[test]
     fn dragging_20_pt_from_a_row_scrolls_and_opens_nothing() {
@@ -292,43 +283,6 @@ mod tests {
         pad.wait(0.5);
         pad.down(pos2(100., 100.));
         assert!(!stopped(&pad.ctx), "the list was at rest");
-    }
-
-    /// Rows of exactly one list step, so a tap at x=20 hits the radio of the row under it.
-    fn radio_pad() -> (Pad, Rc<Cell<u8>>) {
-        let chosen = Rc::new(Cell::new(0u8));
-        let c = chosen.clone();
-        let pad = Pad::new(move |ui, range, _| {
-            ui.spacing_mut().item_spacing.y = 0.;
-            ui.spacing_mut().interact_size.y = ROW_H;
-            for i in range {
-                let mut cur = c.get();
-                radio(ui, &mut cur, i as u8 + 1, "x");
-                c.set(cur);
-            }
-        });
-        (pad, chosen)
-    }
-
-    #[test]
-    fn radio_is_chosen_by_a_tap_not_by_a_scroll_or_a_catch() {
-        let (mut pad, chosen) = radio_pad();
-        let p = pos2(20., 300.);
-        pad.down(p);
-        pad.drag(p, p - Vec2::new(0., 20.), 4);
-        pad.up(p - Vec2::new(0., 20.));
-        assert_eq!(chosen.get(), 0, "a scroll chooses nothing");
-
-        let (mut pad, chosen) = radio_pad();
-        pad.fling();
-        pad.down(pos2(20., 100.));
-        pad.up(pos2(20., 100.));
-        assert_eq!(chosen.get(), 0, "the finger that catches a fling chooses nothing");
-
-        let (mut pad, chosen) = radio_pad();
-        pad.down(pos2(20., 100.));
-        pad.up(pos2(20., 100.));
-        assert_ne!(chosen.get(), 0, "a plain tap chooses");
     }
 
     #[test]

@@ -32,6 +32,8 @@ mod avatar;
 mod avatar_editor;
 mod camera;
 mod pick;
+#[cfg(test)]
+mod picker_tests;
 mod composer;
 mod composer_state;
 mod dialog;

@@ -8,6 +8,7 @@ const PAD: i8 = 16;
 /// The card of a wide window, cut to the screen by `dir::fit`.
 const CARD: f32 = 340.;
 const PAGE: &str = "dialog-page-open";
+const FOOT: &str = "dialog-foot";
 
 /// True when the user closed it (X or Esc; only with `closable`). A click outside does not: it would throw away what was typed.
 pub fn show(ctx: &egui::Context, id: &str, title: &str, order: egui::Order, closable: bool, body: impl FnOnce(&mut egui::Ui)) -> bool {
@@ -76,6 +77,28 @@ pub fn show_wide(ctx: &egui::Context, id: &str, title: &str, order: egui::Order,
         }
     }));
     closed || (closable && modal.should_close() && !modal.backdrop_response.clicked())
+}
+
+/// A dialog's list: it takes all the height left above [`foot`], never a pixel cap. A desktop card is as short as its rows.
+pub fn list<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let below = ui.data(|d| d.get_temp::<f32>(ui.id().with(FOOT))).unwrap_or(2. * crate::metrics::button());
+    let max = (ui.available_height() - below - ui.spacing().item_spacing.y).max(crate::rows::ROW);
+    let page = crate::layout::compact(ui.ctx());
+    let area = egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max).auto_shrink([false, !page]).show(ui, body);
+    crate::touch_list::after(ui.ctx(), &area);
+    area.inner
+}
+
+/// What sits under [`list`] in the same `ui`: measured, so the next frame's list leaves exactly its room.
+pub fn foot<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let top = ui.cursor().top();
+    let out = body(ui);
+    let (key, height) = (ui.id().with(FOOT), ui.min_rect().bottom() - top);
+    if ui.data(|d| d.get_temp::<f32>(key)) != Some(height) {
+        ui.data_mut(|d| d.insert_temp(key, height));
+        ui.ctx().request_repaint();
+    }
+    out
 }
 
 #[derive(Clone, Copy)]

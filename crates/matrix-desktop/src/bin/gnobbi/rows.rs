@@ -24,6 +24,48 @@ impl<'a> Line<'a> {
     }
 }
 
+const AVATAR: f32 = 40.;
+const CHECK: f32 = 22.;
+const PAD: f32 = 12.;
+
+/// The row of every room or space chooser: picture (initials without one), name, a second line only if there is one,
+/// and the tick at the end. `multi` says several rows can be ticked. The caller reads the tap with `touch_list::tapped`.
+pub fn choice_row(ui: &mut egui::Ui, id: egui::Id, name: &str, sub: &str, (avatar, initials, color): (&crate::avatar::Avatar, &str, u32), on: bool, multi: bool, t: &matrix_desktop::DesignTokens) -> egui::Response {
+    use crate::list::{one_line, rgb};
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW.max(crate::metrics::button())), Sense::hover());
+    let resp = crate::metrics::clickable(ui.interact(rect, id, Sense::click()));
+    if on || resp.hovered() {
+        ui.painter().rect_filled(rect, 0., rgb(if on { t.selected } else { t.input }));
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, 0., ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+    }
+    // Worked out for LTR; `flip_pos`/`place` put each piece on its side.
+    let c = crate::dir::flip_pos(rect, egui::pos2(rect.left() + PAD + AVATAR / 2., rect.center().y));
+    crate::avatar::paint(ui, c, AVATAR, rgb(color), avatar, initials, 15., rgb(t.avatar_text));
+    let left = rect.left() + PAD + AVATAR + PAD;
+    let width = (rect.right() - PAD - CHECK - PAD - left).max(20.);
+    let first = one_line(ui, name, 15., rgb(t.text), width);
+    let second = (!sub.is_empty()).then(|| one_line(ui, sub, 12., rgb(t.secondary), width));
+    let mut y = rect.center().y - (first.size().y + second.as_ref().map_or(0., |g| LINE_GAP + g.size().y)) / 2.;
+    for (galley, color) in std::iter::once((first, t.text)).chain(second.map(|g| (g, t.secondary))) {
+        let h = galley.size().y;
+        ui.painter().galley(crate::dir::place(rect, egui::pos2(left, y), galley.size().x), galley, rgb(color));
+        y += h + LINE_GAP;
+    }
+    let k = crate::dir::flip_pos(rect, egui::pos2(rect.right() - PAD - CHECK / 2., rect.center().y));
+    if on {
+        ui.painter().circle_filled(k, CHECK / 2., rgb(t.accent));
+        crate::icons::paint(ui.painter(), k, crate::icons::Icon::Check, false, 14., rgb(t.on_accent));
+    } else {
+        ui.painter().circle_stroke(k, CHECK / 2. - 1., egui::Stroke::new(1.5, rgb(t.secondary)));
+    }
+    let spoken = format!("{name} {sub}");
+    let role = if multi { egui::Role::CheckBox } else { egui::Role::RadioButton };
+    resp.widget_info(|| egui::WidgetInfo::selected(role, true, on, spoken.trim_end()));
+    resp
+}
+
 pub fn duplicate_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
     let names: Vec<String> = names.into_iter().map(|name| name.trim().to_lowercase()).collect();
     let mut counts = std::collections::HashMap::new();

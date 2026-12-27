@@ -253,51 +253,11 @@ fn toggle(chosen: &mut Vec<RoomScope>, room: &RoomScope) {
     }
 }
 
-/// One row: checkbox, name, then «(id)» muted. The ID stays on the name's line when both fit whole; otherwise it moves to a second
-/// muted line (ellipsis there), so the name is never cut by it. The whole row toggles.
-fn pick_row(ui: &mut egui::Ui, name: &str, id: &str, mut on: bool, t: &DesignTokens) -> bool {
-    let (text, muted) = (rgb(t.text), rgb(t.secondary));
-    // A bare room ID says nothing to a person: only an alias or a user ID is shown (the filter still matches it).
-    let id = if id.starts_with('!') { String::new() } else { format!("({id})") };
-    let mut toggled = false;
-    let row = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
-        // The row is as wide as the list, so the empty part on the right ticks it too.
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            // A finger that only stops a fling does not tick the box either.
-            // The theme's box nearly vanishes on the card: outline and tick in the theme's own colours.
-            let boxed = ui.scope(|ui| {
-                let widgets = &mut ui.visuals_mut().widgets;
-                for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
-                    w.bg_stroke = egui::Stroke::new(1.5, if on { rgb(t.accent) } else { muted });
-                    w.bg_fill = if on { rgb(t.accent) } else { rgb(t.input) };
-                    w.fg_stroke.color = rgb(t.on_accent);
-                }
-                ui.add(egui::Checkbox::without_text(&mut on))
-            }).inner;
-            if crate::touch_list::tapped(&boxed) {
-                toggled = true;
-            }
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), text).size().x;
-            let inline = id.is_empty() || width(name) + ui.spacing().item_spacing.x + width(&id) <= ui.available_width();
-            if inline {
-                let mut job = egui::text::LayoutJob::default();
-                job.append(name, 0., egui::TextFormat::simple(font.clone(), text));
-                job.append(&id, ui.spacing().item_spacing.x, egui::TextFormat::simple(font.clone(), muted));
-                // Not selectable: a selectable label takes the click before the row does.
-                ui.add(egui::Label::new(job).selectable(false));
-            } else {
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(name).color(text)).truncate().selectable(false));
-                    ui.add(egui::Label::new(RichText::new(&id).size(12.).color(muted)).truncate().selectable(false));
-                });
-            }
-        });
-    });
-    // The checkbox has no text of its own: the screen reader reads the room from the row.
-    row.response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, format!("{name} {id}").trim_end().to_owned()));
-    toggled || crate::touch_list::tapped(&row.response)
+/// One row of «Add existing room»: the shared choice row with the alias or user ID under the name. True when tapped.
+fn pick_row(ui: &mut egui::Ui, name: &str, id: &str, picture: (&crate::avatar::Avatar, &str, u32), on: bool, t: &DesignTokens) -> bool {
+    // A bare room ID says nothing to a person (the filter still matches it).
+    let sub = if id.starts_with('!') { "" } else { id };
+    crate::touch_list::tapped(&crate::rows::choice_row(ui, ui.next_auto_id().with("pick-row"), name, sub, picture, on, true, t))
 }
 
 fn avatar(ui: &mut egui::Ui, avatars: &crate::timeline::Avatars, name: &str, mxc: Option<&str>, t: &DesignTokens) {
@@ -360,18 +320,20 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
             if rooms.is_empty() {
                 ui.label(RichText::new(i18n::t("No rooms")).color(secondary));
             }
-            // The list takes the whole dialog width, so the scrollbar sits on its edge.
-            let area = egui::ScrollArea::vertical().max_height(300.).auto_shrink([false, true]).show(ui, |ui| {
+            crate::dialog::list(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
                 for room in rooms {
-                    if pick_row(ui, &crate::list::clean_single_line(&room.name), &crate::list::clean_single_line(id_label(room)), pick.chosen.contains(&room.scope), t) {
+                    let picture = crate::avatar::lookup(&session.avatars, room.info.avatar.as_deref());
+                    if pick_row(ui, &crate::list::clean_single_line(&room.name), &crate::list::clean_single_line(id_label(room)), (&picture, &room.initials, room.color), pick.chosen.contains(&room.scope), t) {
                         toggle(&mut pick.chosen, &room.scope);
                     }
                 }
             });
-            crate::touch_list::after(ui.ctx(), &area);
-            ui.add_space(8.);
-            let label = i18n::t("Add ({n})").replace("{n}", &pick.chosen.len().to_string());
-            let (cancel, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), &label, (true, !pick.chosen.is_empty()), false, crate::dialog::Tone::Primary(t));
+            let (cancel, yes) = crate::dialog::foot(ui, |ui| {
+                ui.add_space(8.);
+                let label = i18n::t("Add ({n})").replace("{n}", &pick.chosen.len().to_string());
+                crate::dialog::actions(ui, i18n::t("Cancel"), &label, (true, !pick.chosen.is_empty()), false, crate::dialog::Tone::Primary(t))
+            });
             if yes.clicked() {
                 add = submit(std::mem::take(&mut pick.chosen), session.sidebar.rooms(), children);
             }
@@ -393,7 +355,7 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
         if children.children.is_empty() {
             ui.label(RichText::new(i18n::t("No rooms")).color(secondary));
         }
-        egui::ScrollArea::vertical().max_height(300.).show(ui, |ui| {
+        crate::dialog::list(ui, |ui| {
             for child in &children.children {
                 ui.horizontal(|ui| {
                     avatar(ui, &session.avatars, &child.name, child.avatar_url.as_deref(), t);
@@ -410,15 +372,17 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
                 });
             }
         });
-        if view.add_failed > 0 {
-            ui.colored_label(rgb(t.error), i18n::t("Not added: {n}").replace("{n}", &view.add_failed.to_string()));
-        }
-        if children.editable {
-            ui.add_space(8.);
-            if ui.button(i18n::t("Add existing room")).clicked() {
-                view.adding = Some(AddPick::default());
+        crate::dialog::foot(ui, |ui| {
+            if view.add_failed > 0 {
+                ui.colored_label(rgb(t.error), i18n::t("Not added: {n}").replace("{n}", &view.add_failed.to_string()));
             }
-        }
+            if children.editable {
+                ui.add_space(8.);
+                if ui.button(i18n::t("Add existing room")).clicked() {
+                    view.adding = Some(AddPick::default());
+                }
+            }
+        });
     });
     let space = view.scope.clone();
     if let Some(user) = promote {
@@ -447,12 +411,12 @@ mod tests {
         use eframe::egui;
         let texts = |id: &str| {
             let ctx = crate::icons::test_context();
-            let mut out = ctx.run_ui(Default::default(), |ui| { super::pick_row(ui, "Orto", id, false, &matrix_desktop::DARK); });
+            let mut out = ctx.run_ui(Default::default(), |ui| { super::pick_row(ui, "Orto", id, (&crate::avatar::Avatar::Loading, "", 0), false, &matrix_desktop::DARK); });
             out.textures_delta.clear();
             out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect::<String>()
         };
         assert_eq!(texts("!1tLUv:x.org"), "Orto");
-        assert!(texts("#orto:x.org").contains("(#orto:x.org)"));
+        assert!(texts("#orto:x.org").contains("#orto:x.org"));
     }
 
     #[test]
@@ -702,7 +666,7 @@ mod add_existing_tests {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
                 ui.set_width(width - 20.);
                 let top = ui.cursor().top();
-                toggled |= pick_row(ui, name, id, false, &t);
+                toggled |= pick_row(ui, name, id, (&crate::avatar::Avatar::Missing, "", 0), false, &t);
                 height = ui.min_rect().bottom() - top;
             });
             output.textures_delta.clear();
@@ -768,7 +732,7 @@ mod add_existing_tests {
         let t = matrix_desktop::Theme::Day.tokens();
         crate::touch_list::pad::Pad::new(move |ui, range, seen| {
             for i in range {
-                let ticked = ui.allocate_ui(egui::vec2(ui.available_width(), crate::touch_list::pad::ROW_H), |ui| pick_row(ui, &format!("Casa {i}"), "!a:x", false, &t)).inner;
+                let ticked = ui.allocate_ui(egui::vec2(ui.available_width(), crate::touch_list::pad::ROW_H), |ui| pick_row(ui, &format!("Casa {i}"), "!a:x", (&crate::avatar::Avatar::Missing, "", 0), false, &t)).inner;
                 seen.tapped.set(seen.tapped.get() | ticked);
             }
         })

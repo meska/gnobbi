@@ -789,15 +789,25 @@ pub fn space_picker(ctx: &egui::Context, session: &mut crate::session::Session, 
     };
     let (mut add, mut cancel) = (false, false);
     let closed = crate::dialog::show(ctx, "space-picker", i18n::t("Add to a space"), egui::Order::Foreground, true, |ui| {
-        let area = egui::ScrollArea::vertical().max_height(260.).show(ui, |ui| {
+        crate::dialog::list(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
             for space in spaces {
-                crate::touch_list::radio(ui, chosen, Some(space.scope.clone()), &space.name);
+                let room = session.sidebar.rooms().iter().find(|r| r.scope == space.scope);
+                let picture = crate::avatar::lookup(&session.avatars, room.and_then(|r| r.info.avatar.as_deref()));
+                let initials = room.map_or_else(|| matrix_desktop::initials(&clean_single_line(&space.name)), |r| r.initials.clone());
+                let on = chosen.as_ref() == Some(&space.scope);
+                let id = egui::Id::new(("space-pick-row", space.scope.room_id.as_str()));
+                let row = crate::rows::choice_row(ui, id, &clean_single_line(&space.name), "", (&picture, &initials, room.map_or(crate::AVATAR, |r| r.color)), on, false, t);
+                if crate::touch_list::tapped(&row) {
+                    *chosen = Some(space.scope.clone());
+                }
             }
         });
-        crate::touch_list::after(ui.ctx(), &area);
-        ui.add_space(8.);
-        let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Add"), (true, chosen.is_some()), false, crate::dialog::Tone::Primary(t));
-        (add, cancel) = (yes.clicked(), no);
+        crate::dialog::foot(ui, |ui| {
+            ui.add_space(8.);
+            let (no, yes) = crate::dialog::actions(ui, i18n::t("Cancel"), i18n::t("Add"), (true, chosen.is_some()), false, crate::dialog::Tone::Primary(t));
+            (add, cancel) = (yes.clicked(), no);
+        });
     });
     if add && let Some((room, Some(space))) = session.space_pick.take() {
         session.room_action(room, crate::session::RoomAction::AddTo(space));
