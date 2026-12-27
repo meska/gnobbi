@@ -501,3 +501,33 @@ fn on_the_desktop_the_autoplay_switch_sits_beside_the_download_disc() {
     let save = download(&nodes, false);
     assert!(!switch.intersects(save) && switch.right() <= save.left(), "{switch:?} {save:?}");
 }
+
+#[test]
+fn on_the_desktop_the_video_controls_reach_the_right_margin_unless_they_share_the_download_line() {
+    // Windowed and fullscreen (the separate window draws with the same `show`), with and without a fullscreen button.
+    for (size, fullscreen, apple) in [((1280., 800.), false, true), ((1280., 800.), true, true), ((1280., 800.), false, false), ((772., 600.), false, true)] {
+        let mut p = Phone::new(size, 1, [64, 36]).playing();
+        crate::mobile::FORCE_TOUCH.set(false);
+        (p.v.apple_controls, p.v.fullscreen) = (apple, fullscreen);
+        p.v.set_autoplay(Some(false));
+        let last = if !apple { "Mute" } else if fullscreen { "Exit fullscreen" } else { "Fullscreen" };
+        let rect = |nodes: &[Node], name: &str| named(nodes, i18n::t(name)).unwrap_or_else(|| panic!("no «{name}»: {nodes:?}")).2;
+        // In the list the row is lifted above the download's line: the same margin on both sides.
+        p.frame(vec![]);
+        let nodes = p.frame(vec![]).0;
+        let (pause, end, save, switch) = (rect(&nodes, "Pause"), rect(&nodes, last), download(&nodes, false), rect(&nodes, "Autoplay"));
+        assert!((size.0 - end.right() - pause.left()).abs() <= 0.5, "{size:?} fullscreen={fullscreen} apple={apple}: {end:?} short of the margin, left is {pause:?}");
+        for other in [save, pause, rect(&nodes, "Mute"), end] {
+            assert!(!switch.intersects(other), "{size:?}: switch {switch:?} over {other:?}");
+        }
+        assert!(!save.intersects(end), "{size:?}: download {save:?} over {end:?}");
+        // Outside the list the row shares the download's line and stops before it.
+        p.v.id = EventId::new("$gone");
+        p.v.set_autoplay(None);
+        p.frame(vec![]);
+        let nodes = p.frame(vec![]).0;
+        let (end, save) = (rect(&nodes, last), download(&nodes, false));
+        assert!(end.y_range().intersects(save.y_range()), "{size:?}: not on one line, {end:?} {save:?}");
+        assert!(end.right() <= save.left() - 7.5, "{size:?} apple={apple}: {end:?} over the download {save:?}");
+    }
+}

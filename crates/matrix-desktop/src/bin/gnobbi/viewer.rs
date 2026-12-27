@@ -352,12 +352,12 @@ impl Viewer {
 
     /// Play/pause, the position bar and mute along the bottom of the picture; a tap on the picture itself pauses and resumes too
     /// (not on a phone, where that tap hides the controls).
-    fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, floating: bool, full: bool) {
+    fn controls(&mut self, ui: &mut egui::Ui, area: egui::Rect, resp: &egui::Response, by_download: bool, full: bool) {
         let Some((_, view)) = self.playing.as_ref().filter(|(_, v)| matches!(v.state, PlayerState::Playing | PlayerState::Paused)) else { return };
         let view = *view;
         let side = crate::mobile::target(TOUCH_CONTROL);
-        // On desktop the download disc sits in the bottom right corner.
-        let right = area.right() - OVERLAY_INSET - if floating { crate::metrics::button() + 2. * OVERLAY_INSET } else { 0. };
+        // Room for the desktop download disc only when the row is on its line.
+        let right = area.right() - OVERLAY_INSET - if by_download { crate::metrics::button() + 2. * OVERLAY_INSET } else { 0. };
         let button = egui::Rect::from_min_size(egui::pos2(area.left() + OVERLAY_INSET, area.bottom() - OVERLAY_INSET - side), egui::Vec2::splat(side));
         let expand = egui::Rect::from_min_size(egui::pos2(right - side, button.top()), egui::Vec2::splat(side));
         let mute_right = if self.apple_controls() { expand.left() - OVERLAY_INSET } else { right };
@@ -494,10 +494,12 @@ impl Viewer {
                     }
                 }
                 let bottom = if full { screen } else { area };
-                let controls_area = if !self.avatar && items.iter().any(|i| i.id == self.id) {
+                // In the list the row is lifted above the counter's and the download's line.
+                let lifted = !self.avatar && items.iter().any(|i| i.id == self.id);
+                let controls_area = if lifted {
                     egui::Rect::from_min_max(bottom.min, bottom.max - egui::vec2(0., crate::metrics::button() + 8.))
                 } else { bottom };
-                self.controls(ui, controls_area, &resp, floating, full);
+                self.controls(ui, controls_area, &resp, floating && saves && !lifted, full);
                 // Where the counter ends: the switch starts after it.
                 let mut counter_right = screen.left();
                 if let Some(at) = items.iter().position(|i| i.id == self.id) && !self.avatar {
