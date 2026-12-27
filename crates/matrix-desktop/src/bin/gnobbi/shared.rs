@@ -12,6 +12,8 @@ pub fn columns(single: bool) -> usize {
 }
 
 const GAP: f32 = 2.;
+/// Passes in a row that may bring nothing to the tab before the search stops at «More results».
+const EMPTY_PASSES: u8 = 10;
 /// Air between a month's last items and the name of the next one.
 const MONTH_GAP: f32 = 12.;
 
@@ -82,8 +84,9 @@ pub struct State {
     pub more: MoreHits,
     /// Pictures on screen this frame: the thumbnails the session asks for first.
     pub visible: Vec<EventId>,
-    /// Scroll position of the last automatic ask for older items: a new one needs the list to be scrolled again.
-    asked_at: f32,
+    /// Items of the tab at the last automatic ask, and the asks in a row since that number last moved.
+    had: usize,
+    empty: u8,
     /// The picture the closed viewer stopped on: the grid scrolls to it and lights it for a moment.
     pub reveal: Option<EventId>,
     lit: Option<(EventId, f64)>,
@@ -91,13 +94,11 @@ pub struct State {
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), asked_at: -1., reveal: None, lit: None }
+        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), had: 0, empty: 0, reveal: None, lit: None }
     }
 
     pub fn set(&mut self, state: SharedState) {
         (self.items, self.more) = (state.items, state.more);
-        // A held list is shown as it is: the automatic ask for its first position counts as made (scrolling to the end or the button still page).
-        self.asked_at = 0.;
     }
 
     /// The engine's answer over what is held. A refresh reads only the newest window, so it never shortens the list: the held items older
@@ -137,9 +138,9 @@ impl State {
         self.reveal = self.items.iter().any(|i| i.event_id == id.as_str()).then(|| id.clone());
     }
 
-    /// The other view of the held media list. Its scroll is its own and starts at the top, so the switch itself asks for no older items.
+    /// The other view of the held media list: its own scroll, and its own search for what fills it.
     pub fn switch(&mut self, tab: Tab) {
-        (self.tab, self.asked_at, self.reveal) = (tab, 0., None);
+        (self.tab, self.had, self.empty, self.reveal) = (tab, 0, 0, None);
     }
 
     /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
@@ -301,15 +302,31 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                 }
             }
         }
+        // Less than a quarter of a screen of the tab left below the view (not filled yet, or scrolled near the end): the next pass is
+        // asked for. `Loading` from here on, so one at a time; an error or the room's start ends it.
+        let count = st.items.iter().filter(|i| tab.holds(i.kind)).count();
+        let short = ui.cursor().top() < ui.clip_rect().bottom() + ui.clip_rect().height() / 4.;
+        if count != st.had {
+            (st.had, st.empty) = (count, 0);
+        }
+        let auto = st.more == MoreHits::Available && short && st.empty < EMPTY_PASSES;
+        if auto {
+            st.empty += 1;
+            out.more = true;
+            // The command leaves on the next frame: without one it would wait for an input.
+            ui.ctx().request_repaint();
+        }
         ui.add_space(8.);
-        match st.more {
+        match if auto { MoreHits::Loading } else { st.more } {
             MoreHits::Loading => {
                 ui.vertical_centered(|ui| ui.spinner());
             }
             MoreHits::Available | MoreHits::Failed => {
                 let label = if st.more == MoreHits::Failed { i18n::t("Retry") } else { i18n::t("More results") };
                 ui.vertical_centered(|ui| {
-                    if ui.add(egui::Button::new(label).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() { out.more = true; }
+                    if ui.add(egui::Button::new(label).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() {
+                        (st.empty, out.more) = (0, true);
+                    }
                 });
             }
             MoreHits::None if !st.items.iter().any(|i| tab.holds(i.kind)) => {
@@ -319,12 +336,6 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         }
         ui.add_space(8.);
     });
-    // The end of the list was scrolled to: another pass, once for each place the list was scrolled to.
-    let offset = area.state.offset().y;
-    if st.more == MoreHits::Available && offset + area.inner_rect.height() >= area.content_size.y - 2. && st.asked_at != offset {
-        st.asked_at = offset;
-        out.more = true;
-    }
     crate::touch_list::after(ui.ctx(), &area);
     out
 }
@@ -549,19 +560,17 @@ mod tests {
     }
 
     #[test]
-    fn shared_list_from_the_cache_asks_for_no_pass_by_itself() {
-        for (n, size, cols) in [(0, egui::vec2(436., 900.), 3), (3, egui::vec2(436., 900.), 3), (20, egui::vec2(420., 800.), 5)] {
+    fn a_list_from_the_cache_asks_only_while_the_screen_is_not_full() {
+        for (size, cols) in [(egui::vec2(436., 900.), 3), (egui::vec2(420., 800.), 5)] {
             let mut st = State::new(scope(), Tab::Photos);
-            st.set(held(n));
-            assert!(!asks_more(&mut st, size, cols, false), "{n} items: a pass was asked for");
-            assert_ne!(st.more, MoreHits::Loading, "{n} items");
+            st.set(held(60));
+            assert!(!asks_more(&mut st, size, cols, false), "a full screen asked for a pass");
+            assert!(asks_more(&mut st, size, cols, true), "scrolled to the end, the next pass is asked for");
+            st.set(held(3));
+            assert!(asks_more(&mut st, size, cols, false), "three pictures leave the screen empty");
+            st.switch(Tab::Videos);
+            assert!(asks_more(&mut st, size, cols, false), "no video held: the tab looks for them");
         }
-        let mut st = State::new(scope(), Tab::Photos);
-        st.set(held(60));
-        assert!(asks_more(&mut st, egui::vec2(436., 900.), 3, true), "scrolled to the end, the next pass is asked for");
-        st.set(held(3));
-        st.switch(Tab::Videos);
-        assert!(!asks_more(&mut st, egui::vec2(436., 900.), 3, false), "a switch of tab asked for a pass");
     }
 
     /// Every tap on a grid of points over the panel in turn (a fresh frame sequence each): what the panel reported for each.

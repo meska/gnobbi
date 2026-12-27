@@ -4,6 +4,7 @@
 //! An encrypted room reaches the session already decrypted and filtered by the engine (`shared_media::pass`): same path, run on both ids.
 use super::*;
 use crate::shared::Tab;
+use matrix_desktop::i18n;
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::operations::{SharedItem, SharedKind, SharedState};
 
@@ -346,4 +347,80 @@ fn a_new_engine_trusts_no_held_list() {
     s.open_shared(Tab::Photos);
     assert!(ids(&s).is_empty());
     assert_eq!(list_queries(&s), 1, "the list was not read again");
+}
+
+/// Frames of the panel as the app draws it, unanswered: how many further passes it asked the engine for.
+fn draw(s: &mut Session, press: Option<&str>) -> usize {
+    s.op_queue.clear();
+    let ctx = crate::icons::test_context();
+    let mut frame = |ui: &mut egui::Ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); };
+    match press {
+        Some(label) => { crate::media_cards::probe::press(egui::vec2(420., 700.), Some(label), frame); }
+        None => for _ in 0..5 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), ..Default::default() };
+            ctx.run_ui(input, &mut frame).textures_delta.clear();
+        },
+    }
+    s.op_queue.iter().filter(|c| matches!(c, OperationCommand::MoreSharedMedia)).count()
+}
+
+fn photos(n: usize, more: MoreHits) -> SharedState {
+    state_of(&(0..n).map(|i| format!("$p{i}")).collect::<Vec<_>>(), more)
+}
+
+#[test]
+fn a_page_with_nothing_of_the_tab_asks_for_the_next_one_at_a_time() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    feed(&mut s, PLAIN, photos(40, MoreHits::Available));
+    assert_eq!(draw(&mut s, None), 1, "no video in the page: one request, not one per frame");
+    assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Loading, "the spinner, not «No results»");
+    assert_eq!(draw(&mut s, None), 0, "one is in flight");
+    feed(&mut s, PLAIN, photos(70, MoreHits::Available));
+    assert_eq!(draw(&mut s, None), 1, "still no video: the next one");
+}
+
+#[test]
+fn autoload_stops_on_a_full_screen_at_the_end_and_on_an_error() {
+    let clips = |n: usize, more| SharedState { items: (0..n).map(|i| item(&format!("$v{i}"), SharedKind::Video)).collect(), more, next: None };
+    for (what, answer) in [("screen full", clips(80, MoreHits::Available)), ("history over", photos(40, MoreHits::None)), ("failed", photos(40, MoreHits::Failed))] {
+        let mut s = session(PLAIN);
+        s.open_shared(Tab::Videos);
+        feed(&mut s, PLAIN, answer);
+        assert_eq!(draw(&mut s, None), 0, "{what}");
+    }
+}
+
+#[test]
+fn passes_that_find_nothing_are_capped_for_every_tab_until_asked_again() {
+    for tab in [Tab::Videos, Tab::Files, Tab::Links] {
+        let mut s = session(PLAIN);
+        s.open_shared(tab);
+        let answer = |s: &mut Session| assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: state(&[], SharedKind::Image, MoreHits::Available) }));
+        let mut asked = 0;
+        for _ in 0..30 {
+            answer(&mut s);
+            asked += draw(&mut s, None);
+        }
+        assert_eq!(asked, 10, "{tab:?}");
+        assert_eq!(draw(&mut s, Some(i18n::t("More results"))), 1, "{tab:?}: the button still pages");
+        answer(&mut s);
+        assert_eq!(draw(&mut s, None), 1, "{tab:?}: and searching starts again");
+    }
+}
+
+#[test]
+fn another_tab_starts_its_own_search_and_a_closed_panel_asks_nothing() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    for _ in 0..30 {
+        feed(&mut s, PLAIN, photos(3, MoreHits::Available));
+        draw(&mut s, None);
+    }
+    assert_eq!(draw(&mut s, None), 0, "capped");
+    s.open_shared(Tab::Photos);
+    assert_eq!(draw(&mut s, None), 1, "three photos do not fill the screen");
+    feed(&mut s, PLAIN, photos(3, MoreHits::Available));
+    s.close_shared(scope(PLAIN));
+    assert_eq!(draw(&mut s, None), 0);
 }
