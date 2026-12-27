@@ -381,17 +381,21 @@ impl Viewer {
         if key(egui::Key::ArrowRight) && let Some(n) = next { action = Action::Go(n.clone()); }
         // The left-edge back swipe of the chat below does not start under an open viewer: there it steps back.
         crate::mobile::cancel_back_drag(ctx);
-        let screen = frame(ctx.content_rect(), cfg!(target_os = "macos") && !self.fullscreen);
+        let titlebar = cfg!(target_os = "macos") && !self.fullscreen;
+        let screen = frame(ctx.content_rect(), titlebar);
         let phone = crate::mobile::touch();
         // Desktop (mouse): close and download float over the picture; a touch screen keeps them in the top row.
         let floating = !crate::mobile::touch();
-        // The whole window (on a phone the safe area), above everything, on the panel colour.
+        // The controls and the picture stay in the safe area, above everything; the panel colour runs under its bands to the screen edges.
         let fill = ctx.global_style().visuals.panel_fill;
         let saves = !self.avatar;
         let sharing = shares();
         egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false)
             .show(ctx, |ui| {
-                egui::Frame::NONE.fill(fill).show(ui, |ui| {
+                let mut background = ui.painter().clone();
+                background.set_clip_rect(ctx.viewport_rect());
+                background.rect_filled(frame(ctx.viewport_rect(), titlebar), 0., fill);
+                egui::Frame::NONE.show(ui, |ui| {
                 ui.set_min_size(screen.size());
                 ui.set_max_size(screen.size());
                 if !self.fullscreen { ui.horizontal(|ui| {

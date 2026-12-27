@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Foto e video a schermo intero su telefono: un solo colore di sfondo da bordo a bordo, anche sotto la barra di stato e l'indicatore Home (su Android fino al 14 anche le barre di sistema).
 - Una reazione con un testo lunghissimo ora è troncata con «…» invece di uscire dalla conversazione.
 - Con la conversazione molto stretta (zoom alto e pannello info aperto) schede file, riepiloghi dei thread, messaggi eliminati, sticker e menzioni lunghissime non finiscono più tagliati.
 - Zoom alto sul telefono: il nome della chat resta leggibile, «Cerca» e «Info» passano nel menu «⋮» quando non ci stanno.

@@ -266,3 +266,32 @@ fn tap_with(state: PlayerState) -> Action {
     run(&mut v, Some(&tex), &ctx, (1280., 800.), vec![]);
     run(&mut v, Some(&tex), &ctx, (1280., 800.), click(pos2(640., 400.)))
 }
+
+/// One colour edge to edge: the safe-area bands of a phone take the viewer's own background, loading, failed or with a picture.
+#[test]
+fn background_covers_the_safe_area_bands_in_every_state() {
+    let ctx = crate::icons::test_context();
+    let picture = ctx.load_texture("p", egui::ColorImage::filled([4, 4], egui::Color32::RED), Default::default());
+    for theme in [matrix_desktop::Theme::Dark, matrix_desktop::Theme::Day] {
+        ctx.set_visuals(crate::visuals(&theme.tokens_with(matrix_desktop::Accent::Blue), theme.is_dark()));
+        let fill = ctx.global_style().visuals.panel_fill;
+        for (size, insets) in [(vec2(436., 900.), (59., 0., 34., 0.)), (vec2(900., 436.), (0., 59., 21., 59.))] {
+            for (failed, thumbnail) in [(false, None), (true, None), (false, Some(&picture))] {
+                let screen = egui::Rect::from_min_size(pos2(0., 0.), size);
+                let (top, left, bottom, right) = insets;
+                let safe = egui::SafeAreaInsets(egui::epaint::MarginF32 { top, left, bottom, right });
+                let mut v = Viewer::new(EventId::new("$a"), false, "a.png".into());
+                v.failed = failed;
+                let mut shapes = vec![];
+                // Two frames: a new area only measures on the first.
+                for time in [0., 1.] {
+                    let raw = egui::RawInput { screen_rect: Some(screen), safe_area_insets: Some(safe), time: Some(time), ..Default::default() };
+                    let mut out = ctx.run_ui(raw, |ui| { v.show(ui.ctx(), thumbnail, &[], None); });
+                    out.textures_delta.clear();
+                    shapes = out.shapes;
+                }
+                assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill && r.rect.contains_rect(screen) && s.clip_rect.contains_rect(screen))), "{theme:?} {size:?} failed={failed} picture={}", thumbnail.is_some());
+            }
+        }
+    }
+}
