@@ -272,9 +272,9 @@ impl AccountStore {
             .build()
             .await
             .map_err(|_| crate::auth::AuthError::Storage)?;
-        // Cached thumbnails/previews: 30 days since last access; 500 MB is enforced only at cleanup, which the SDK runs by
+        // Cached thumbnails, pictures and videos: 30 days since last access; 500 MB is enforced only at cleanup, which the SDK runs by
         // itself on the first cache call after start and then daily (so the cache can exceed it in between).
-        // `max_file_size` stays at the 20 MiB default: an original between 20 and 25 MiB is never cached.
+        // `max_file_size` stays at the 20 MiB default: a larger picture or video is never cached.
         // A failure here only leaves the SDK default policy: the account must still open.
         let policy = matrix_sdk::media::MediaRetentionPolicy::new()
             .with_max_cache_size(Some(500 * 1024 * 1024))

@@ -55,7 +55,7 @@ fn redacted<T>(raw: &matrix_sdk::ruma::serde::Raw<T>) -> bool {
 
 /// The event from the local event cache first (a restart with no network still shows the stored media), the server otherwise.
 /// A cached event the SDK could not decrypt is asked again: it may decrypt now, and only the server round trip tells.
-async fn local_or_fetch_event(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::EventId) -> matrix_sdk::Result<matrix_sdk::deserialized_responses::TimelineEvent> {
+pub(crate) async fn local_or_fetch_event(room: &matrix_sdk::Room, id: &matrix_sdk::ruma::EventId) -> matrix_sdk::Result<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::deserialized_responses::TimelineEventKind;
     let event = room.load_or_fetch_event(id, None).await?;
     if matches!(event.kind, TimelineEventKind::UnableToDecrypt { .. }) { room.event(id, None).await } else { Ok(event) }
@@ -70,8 +70,8 @@ pub fn thumb_key(mxc: &str) -> String {
     format!("{mxc}|{}x{}|scale", THUMB_SIZE.0, THUMB_SIZE.1)
 }
 
-/// Largest original the SDK store keeps (`MediaRetentionPolicy` default `max_file_size`): above it nothing is cloned for the store.
-const MEDIA_STORE_MAX_FILE: usize = 20 * 1024 * 1024;
+/// Largest original (picture or video) the SDK store keeps (`MediaRetentionPolicy` default `max_file_size`): above it nothing is cloned for the store.
+pub(crate) const MEDIA_STORE_MAX_FILE: usize = 20 * 1024 * 1024;
 
 /// Disk-then-network read through the SDK media store (sealed at rest, retention in `persistence.rs`).
 /// Like `Media::get_media_content(use_cache=true)` but the network leg keeps the receive-time cap of `config`.

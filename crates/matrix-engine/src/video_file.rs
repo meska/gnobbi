@@ -5,7 +5,7 @@ use matrix_sdk::media::MediaFetcher as _;
 use crate::auth::AccountSession;
 use crate::{RequestTag, media::MediaError};
 use matrix_domain::EventId;
-use matrix_sdk::media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters};
+use matrix_sdk::media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
 use matrix_sdk::ruma::events::room::MediaSource;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -93,16 +93,35 @@ fn extension(mime: Option<&str>, name: Option<&str>) -> Option<&'static str> {
     })
 }
 
+/// The store key of a video: the whole source (a plain `url`, or a `file` with its keys), never the bare MXC, which the
+/// SDK and the picture path share between the two. So a plain event naming an encrypted MXC can neither plant ciphertext
+/// under the real video's entry nor be handed its plaintext. The store keeps only a keyed hash of the key.
+fn video_key(source: &MediaSource) -> MediaRequestParameters {
+    let uri = format!("gnobbi-video:{}", serde_json::to_string(source).unwrap_or_default());
+    MediaRequestParameters { source: MediaSource::Plain(uri.into()), format: MediaFormat::File }
+}
+
 /// Fetch `source` through the SDK (auth and E2EE decryption included), refusing more
 /// than `max_bytes` while the body is received. `progress` gets the bytes received so
-/// far; a cancelled `tag` aborts the request. No media-store (cache) access.
+/// far; a cancelled `tag` aborts the request. `keep` (a video): the sealed SDK media store is read first and written
+/// after, so it is downloaded once; its retention is the account's (`persistence.rs`).
 pub(crate) async fn fetch_bytes(
     client: &matrix_sdk::Client,
     source: MediaSource,
     max_bytes: usize,
     tag: &RequestTag,
+    keep: bool,
     mut progress: impl FnMut(usize),
 ) -> Result<Vec<u8>, MediaError> {
+    let kept = keep.then(|| video_key(&source));
+    // A store error is only a miss: it never fails the download.
+    if let Some(key) = &kept
+        && let Ok(store) = client.media_store().lock().await
+        && let Ok(Some(hit)) = store.get_media_content(key).await
+        && hit.len() <= max_bytes
+    {
+        return if tag.is_cancelled() { Err(MediaError::Cancelled) } else { Ok(hit) };
+    }
     // shortcut: one leaked 8-byte counter per download, `RequestConfig` is `Copy`; replace if the SDK gains a progress hook.
     let received: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
     let request = MediaRequestParameters {
@@ -149,6 +168,14 @@ pub(crate) async fn fetch_bytes(
     if bytes.len() != reported {
         progress(bytes.len());
     }
+    // shortcut: above the store's per-file limit a video is downloaded at every run; raising it needs the owner's OK.
+    if let Some(key) = &kept
+        && !bytes.is_empty()
+        && bytes.len() <= crate::media_sdk::MEDIA_STORE_MAX_FILE
+        && let Ok(store) = client.media_store().lock().await
+    {
+        let _ = store.add_media_content(key, bytes.clone(), IgnoreMediaRetentionPolicy::No).await;
+    }
     Ok(bytes)
 }
 
@@ -160,9 +187,10 @@ pub(crate) async fn fetch_to_file(
     profile: &Path,
     max_bytes: usize,
     tag: &RequestTag,
+    keep: bool,
     progress: impl FnMut(usize),
 ) -> Result<VideoFile, MediaError> {
-    let bytes = fetch_bytes(client, source, max_bytes, tag, progress).await?;
+    let bytes = fetch_bytes(client, source, max_bytes, tag, keep, progress).await?;
     write_temp(&bytes, ext, profile)
 }
 
@@ -220,7 +248,8 @@ pub(crate) async fn attachment(
     tag: &RequestTag,
     event: &EventId,
     any: bool,
-) -> Result<(MediaSource, Option<u64>, Option<String>, Option<String>), MediaError> {
+    // The last field: an `m.video`, the kind kept in the store.
+) -> Result<(MediaSource, Option<u64>, Option<String>, Option<String>, bool), MediaError> {
     if tag.scope().account_id != account {
         return Err(MediaError::InvalidScope);
     }
@@ -232,15 +261,15 @@ pub(crate) async fn attachment(
         .get_room(&room_id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
-    let event = room
-        .event(&event_id, None)
+    // The event cache first: a stored video opens with no request at all.
+    let event = crate::media_sdk::local_or_fetch_event(&room, &event_id)
         .await
         .map_err(|_| MediaError::Failed)?;
     attachment_content(event.raw(), any)
 }
 
-/// `(source, declared size, MIME, file name)` of an attachment event.
-fn attachment_content<T>(raw: &matrix_sdk::ruma::serde::Raw<T>, any: bool) -> Result<(MediaSource, Option<u64>, Option<String>, Option<String>), MediaError> {
+/// `(source, declared size, MIME, file name, is a video)` of an attachment event.
+fn attachment_content<T>(raw: &matrix_sdk::ruma::serde::Raw<T>, any: bool) -> Result<(MediaSource, Option<u64>, Option<String>, Option<String>, bool), MediaError> {
     use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent};
     if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
         use matrix_sdk::ruma::events::sticker::{StickerEventContent, StickerMediaSource};
@@ -252,24 +281,24 @@ fn attachment_content<T>(raw: &matrix_sdk::ruma::serde::Raw<T>, any: bool) -> Re
             StickerMediaSource::Encrypted(file) => MediaSource::Encrypted(file),
             _ => return Err(MediaError::UnsupportedType),
         };
-        return Ok((source, sticker.info.size.map(u64::from), sticker.info.mimetype, None));
+        return Ok((source, sticker.info.size.map(u64::from), sticker.info.mimetype, None, false));
     }
     let content = raw
         .get_field::<RoomMessageEventContent>("content")
         .map_err(|_| MediaError::UnsupportedType)?
         .ok_or(MediaError::UnsupportedType)?;
     macro_rules! parts {
-        ($m:expr) => {{
+        ($m:expr, $video:expr) => {{
             let m = $m;
             let i = m.info.as_deref();
-            { let name = Some(m.filename().to_owned()); (m.source, i.and_then(|i| i.size).map(u64::from), i.and_then(|i| i.mimetype.clone()), name) }
+            { let name = Some(m.filename().to_owned()); (m.source, i.and_then(|i| i.size).map(u64::from), i.and_then(|i| i.mimetype.clone()), name, $video) }
         }};
     }
     Ok(match content.msgtype {
-        MessageType::Video(v) => parts!(v),
-        MessageType::Audio(a) => parts!(a),
-        MessageType::Image(i) if any => parts!(i),
-        MessageType::File(f) if any => parts!(f),
+        MessageType::Video(v) => parts!(v, true),
+        MessageType::Audio(a) => parts!(a, false),
+        MessageType::Image(i) if any => parts!(i, false),
+        MessageType::File(f) if any => parts!(f, false),
         _ => return Err(MediaError::UnsupportedType),
     })
 }
@@ -285,7 +314,7 @@ pub async fn download_video(
     max_bytes: usize,
     progress: impl FnMut(usize),
 ) -> Result<VideoFile, MediaError> {
-    let (source, size, mime, name) = attachment(client, account, tag, event, true).await?;
+    let (source, size, mime, name, video) = attachment(client, account, tag, event, true).await?;
     // Decided before anything is fetched: a file with no safe extension is for «Save», not «Open».
     let ext = extension(mime.as_deref(), name.as_deref()).ok_or(MediaError::UnsupportedType)?;
     if size.is_some_and(|size| size > max_bytes as u64) {
@@ -294,7 +323,7 @@ pub async fn download_video(
     // What the app already fetched by itself is not downloaded again.
     match crate::media::auto_get(tag.scope(), event) {
         Some(bytes) => write_temp(&bytes, ext, profile),
-        None => fetch_to_file(client, source, ext, profile, max_bytes, tag, progress).await,
+        None => fetch_to_file(client, source, ext, profile, max_bytes, tag, video, progress).await,
     }
 }
 
@@ -308,13 +337,13 @@ pub async fn video_bytes(
     max_bytes: usize,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<std::sync::Arc<[u8]>, MediaError> {
-    let (source, size, ..) = attachment(client, account, tag, event, false).await?;
+    let (source, size, _, _, video) = attachment(client, account, tag, event, false).await?;
     if size.is_some_and(|size| size > max_bytes as u64) {
         return Err(MediaError::TooLarge);
     }
     let bytes = match crate::media::auto_get(tag.scope(), event) {
         Some(bytes) => bytes,
-        None => fetch_bytes(client, source, max_bytes, tag, |n| progress(n as u64, size)).await?,
+        None => fetch_bytes(client, source, max_bytes, tag, video, |n| progress(n as u64, size)).await?,
     };
     if bytes.is_empty() { Err(MediaError::Failed) } else { Ok(bytes.into()) }
 }
@@ -334,7 +363,7 @@ pub async fn download_audio(
     if size.is_some_and(|size| size > max_bytes as u64) {
         return Err(MediaError::TooLarge);
     }
-    let bytes = fetch_bytes(client, source, max_bytes, tag, |_| ()).await?;
+    let bytes = fetch_bytes(client, source, max_bytes, tag, false, |_| ()).await?;
     // Decoding is CPU-bound: keep it off the async worker's thread.
     tokio::task::spawn_blocking(move || opened_audio(&bytes))
         .await
@@ -379,13 +408,13 @@ pub async fn save_attachment_with_progress(
 ) -> Result<(), MediaError> {
     // Taken first: an exit before the write (or the save being stopped) closes the document's descriptor.
     let document = crate::key_export::save_fd(dest);
-    let (source, size, ..) = attachment(client, account, tag, event, true).await?;
+    let (source, size, _, _, video) = attachment(client, account, tag, event, true).await?;
     if size.is_some_and(|size| size > max_bytes as u64) {
         return Err(MediaError::TooLarge);
     }
     match crate::media::auto_get(tag.scope(), event) {
         Some(bytes) => write_dest(document, dest, bytes).await,
-        None => save_source(client, source, dest, document, max_bytes, tag, |n| progress(n as u64, size)).await,
+        None => save_source(client, source, dest, document, max_bytes, tag, video, |n| progress(n as u64, size)).await,
     }
 }
 
@@ -399,14 +428,14 @@ pub async fn prefetch_attachment(
     max_bytes: usize,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<(), MediaError> {
-    let (source, size, ..) = attachment(client, account, tag, event, true).await?;
+    let (source, size, _, _, video) = attachment(client, account, tag, event, true).await?;
     if size.is_some_and(|size| size > max_bytes as u64) {
         return Err(MediaError::TooLarge);
     }
     if crate::media::auto_get(tag.scope(), event).is_some() {
         return Ok(());
     }
-    let bytes = fetch_bytes(client, source, max_bytes, tag, |n| progress(n as u64, size)).await?;
+    let bytes = fetch_bytes(client, source, max_bytes, tag, video, |n| progress(n as u64, size)).await?;
     // Bigger than the whole budget: it would be dropped at once, so the user's Open or Save fetches it as before.
     if crate::media::auto_put(tag.scope(), event, bytes) { Ok(()) } else { Err(MediaError::TooLarge) }
 }
@@ -418,9 +447,10 @@ async fn save_source(
     document: Option<std::fs::File>,
     max_bytes: usize,
     tag: &RequestTag,
+    keep: bool,
     progress: impl FnMut(usize),
 ) -> Result<(), MediaError> {
-    let bytes = fetch_bytes(client, source, max_bytes, tag, progress).await?;
+    let bytes = fetch_bytes(client, source, max_bytes, tag, keep, progress).await?;
     write_dest(document, dest, bytes).await
 }
 
@@ -501,7 +531,7 @@ mod tests {
         let event = matrix_sdk::ruma::serde::Raw::<serde_json::Value>::from_json_string(
             r#"{"type":"m.sticker","content":{"body":"sticker","url":"mxc://example.org/sticker","info":{"mimetype":"image/png","size":42}}}"#.to_owned()
         ).unwrap();
-        let (source, size, mime, _) = attachment_content(&event, true).expect("stickers can be saved");
+        let (source, size, mime, ..) = attachment_content(&event, true).expect("stickers can be saved");
         assert!(matches!(source, MediaSource::Plain(_)));
         assert_eq!(size, Some(42));
         assert_eq!(mime.as_deref(), Some("image/png"));
@@ -612,6 +642,7 @@ mod tests {
                 &profile,
                 CHUNK * CHUNKS,
                 &tag,
+                false,
                 |n| seen.push(n),
             )
             .await
@@ -645,6 +676,7 @@ mod tests {
                 &profile,
                 CHUNK * 2 + 1,
                 &tag,
+                false,
                 |_| {},
             )
             .await;
@@ -669,6 +701,7 @@ mod tests {
                 &profile,
                 CHUNK * CHUNKS,
                 &tag,
+                false,
                 |_| views.cancel(),
             )
             .await;
@@ -683,7 +716,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (_views, tag), profile) =
                 (body_client(Vec::new()).await, tag(), temp_profile());
-            let result = fetch_to_file(&client, source(), "mp4", &profile, CHUNK, &tag, |_| ()).await;
+            let result = fetch_to_file(&client, source(), "mp4", &profile, CHUNK, &tag, false, |_| ()).await;
             assert!(matches!(result, Err(MediaError::Failed)), "{result:?}");
             assert_eq!(files(&profile), 0);
             std::fs::remove_dir_all(profile).unwrap();
@@ -783,7 +816,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (_views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             let dest = profile.join("scelto.pdf");
-            save_source(&client, source(), &dest, None, 3000, &tag, |_| ()).await.unwrap();
+            save_source(&client, source(), &dest, None, 3000, &tag, false, |_| ()).await.unwrap();
             assert_eq!(std::fs::read(&dest).unwrap(), vec![9; 3000]);
             assert_eq!(names(&profile), ["scelto.pdf"], "no .part, no video-tmp");
             std::fs::remove_dir_all(profile).unwrap();
@@ -795,7 +828,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (_views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             let dest = profile.join("scelto.pdf");
-            let result = save_source(&client, source(), &dest, None, 2999, &tag, |_| ()).await;
+            let result = save_source(&client, source(), &dest, None, 2999, &tag, false, |_| ()).await;
             assert!(matches!(result, Err(MediaError::TooLarge)), "{result:?}");
             assert!(names(&profile).is_empty());
             std::fs::remove_dir_all(profile).unwrap();
@@ -807,7 +840,7 @@ mod tests {
         runtime().block_on(async {
             let (client, (mut views, tag), profile) = (body_client(vec![9; 3000]).await, tag(), temp_profile());
             views.cancel();
-            let result = save_source(&client, source(), &profile.join("x"), None, 3000, &tag, |_| ()).await;
+            let result = save_source(&client, source(), &profile.join("x"), None, 3000, &tag, false, |_| ()).await;
             assert!(matches!(result, Err(MediaError::Cancelled)), "{result:?}");
             assert!(names(&profile).is_empty());
             std::fs::remove_dir_all(profile).unwrap();
@@ -832,7 +865,7 @@ mod tests {
             let (client, (_views, tag), profile) = (body_client(ciphertext.clone()).await, tag(), temp_profile());
             let dest = profile.join("riservato.txt");
             let source = MediaSource::Encrypted(Box::new(file));
-            save_source(&client, source, &dest, None, ciphertext.len(), &tag, |_| ()).await.unwrap();
+            save_source(&client, source, &dest, None, ciphertext.len(), &tag, false, |_| ()).await.unwrap();
             assert_eq!(std::fs::read(&dest).unwrap(), plaintext);
             assert_eq!(names(&profile), ["riservato.txt"]);
             std::fs::remove_dir_all(profile).unwrap();
