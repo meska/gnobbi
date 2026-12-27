@@ -101,6 +101,7 @@ mod roomedit;
 mod space;
 mod stickers;
 mod screen_awake;
+mod scroll_keys;
 mod secret_clip;
 mod session;
 mod shared;
@@ -3916,6 +3917,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
         let (dirs, root, trust, link, multi) = slot.lock().unwrap().take().expect("creator runs once");
         register_emoji_font(&cc.egui_ctx);
+        scroll_keys::install(&cc.egui_ctx);
         #[cfg(target_os = "android")]
         {
             let _ = eframe::egui_winit::clipboard::ANDROID_TEXT.set(paste_menu::system_text);

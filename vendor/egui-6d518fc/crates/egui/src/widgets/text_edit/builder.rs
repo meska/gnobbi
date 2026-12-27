@@ -1041,6 +1041,12 @@ impl<'t> TextEdit<'t> {
             state.text_offset = align_offset;
         }
 
+        // For key handlers that must leave Home/End to a field being written in.
+        if ui.memory(|mem| mem.has_focus(id)) {
+            let written = !text.as_str().is_empty();
+            ui.data_mut(|d| d.insert_temp(Id::new("focused_text_written"), (id, written)));
+        }
+
         let selection_changed = if let (Some(cursor_range), Some(prev_cursor_range)) =
             (cursor_range, prev_cursor_range)
         {

@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Desktop: PagSu e PagGiù scorrono di una schermata, Inizio e Fine vanno in cima e in fondo (chat, thread, lista stanze, galleria, pannelli, impostazioni). La lista scelta è quella sotto il puntatore, altrimenti la chat; mentre si scrive un messaggio Inizio e Fine restano al testo e PagSu/PagGiù scorrono la chat.
 - Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.
 - Visualizzatore su desktop: la barra del video arriva al margine destro; lo spazio per «Salva con nome» resta solo quando i due sono sulla stessa riga.
 - Autoplay dei video: il successivo viene scaricato in anticipo anche quando sta in una pagina non ancora caricata, e i video della chat coperta dal visualizzatore non gli passano più davanti. Se lo scaricamento anticipato fallisce, il video viene richiesto di nuovo quando tocca a lui invece di essere saltato subito; su iPhone l'autoplay continua anche se il video è stato avviato dal lettore a tutto schermo del sistema.

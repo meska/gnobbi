@@ -747,6 +747,16 @@ impl ScrollArea {
     }
 }
 
+/// Temporary data: `Vec<(Id, LayerId, Rect)>`, every vertical [`ScrollArea`] with something to scroll, as shown in this pass of `viewport`.
+pub fn key_scroll_targets(viewport: crate::ViewportId) -> Id {
+    Id::new(("key_scroll_targets", viewport))
+}
+
+/// Temporary data: `(Id, f32)`, the area a key asked to scroll vertically and by how much (infinite: to that end).
+pub fn key_scroll_request() -> Id {
+    Id::new("key_scroll_request")
+}
+
 struct Prepared {
     id: Id,
     state: State,
@@ -1456,6 +1466,29 @@ impl Prepared {
                         state.offset_target[d] = None;
                     }
                 }
+            }
+        }
+
+        if direction_enabled[1]
+            && content_is_too_large[1]
+            && scroll_source.mouse_wheel
+            && ui.is_enabled()
+        {
+            let (viewport, layer) = (ui.ctx().viewport_id(), ui.layer_id());
+            let request = ui.ctx().data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<(Id, crate::LayerId, Rect)>>(key_scroll_targets(viewport))
+                    .push((id, layer, inner_rect));
+                d.get_temp::<(Id, f32)>(key_scroll_request())
+            });
+            if let Some((target, delta)) = request
+                && target == id
+            {
+                state.offset[1] = (state.offset[1] + delta).clamp(0.0, max_offset[1].max(0.0));
+                state.vel[1] = 0.0;
+                state.offset_target[1] = None;
+                state.scroll_stuck_to_end[1] = false;
+                had_explicit_scroll_adjustment[1] = true;
+                ui.request_repaint();
             }
         }
 
