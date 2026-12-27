@@ -113,11 +113,13 @@ pub struct State {
     top: Option<(String, f32, usize)>,
     /// An item the view must be scrolled back to (id, offset from the top), as soon as it is in the list.
     hold: Option<(String, f32)>,
+    /// The date (ms) of the item given to `restore`: the search for it ends at older ones.
+    sought: Option<u64>,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None }
     }
 
     /// The item that says where the view is, for a later `restore`; `None` at the top of the list.
@@ -129,20 +131,42 @@ impl State {
         }
     }
 
-    /// Opens on `anchor`: older history is asked for until it is in the list.
-    pub fn restore(&mut self, anchor: &str) {
-        self.hold = Some((anchor.to_owned(), 0.));
+    /// The date of `anchor`, also while it is still searched for.
+    pub fn anchor_ts(&self) -> Option<u64> {
+        let id = self.anchor()?;
+        self.items.iter().find(|i| i.event_id == id).map(|i| i.ts).or(self.sought)
     }
 
-    /// Item `id`, number `at` of the tab, is drawn at `rect`: brings the held one back and notes the first on screen.
-    fn see(&mut self, ui: &egui::Ui, rect: egui::Rect, id: &str, at: usize, top: &mut Option<(String, f32, usize)>) {
-        if let Some((_, dy)) = self.hold.take_if(|(held, _)| held == id) {
-            ui.scroll_with_delta_animation(Vec2::new(0., dy - (rect.top() - ui.clip_rect().top())), egui::style::ScrollAnimation::none());
-            ui.ctx().request_repaint();
-            *top = Some((id.to_owned(), dy, at));
+    /// Opens on `anchor`: older history is asked for until it is in the list or what is read is older than `ts`.
+    /// With no date only the first read is looked at.
+    pub fn restore(&mut self, anchor: &str, ts: Option<u64>) {
+        (self.hold, self.sought) = (Some((anchor.to_owned(), 0.)), ts);
+    }
+
+    /// Item `id`, number `at` of the tab, is drawn at `rect`: notes where the held one is and which is the first on screen.
+    fn see(&self, ui: &egui::Ui, rect: egui::Rect, id: &str, at: usize, top: &mut Option<(String, f32, usize)>, held: &mut Option<(f32, usize)>) {
+        if self.hold.as_ref().is_some_and(|(h, _)| h == id) {
+            *held = Some((rect.top(), at));
         } else if top.is_none() && rect.bottom() > ui.clip_rect().top() {
             *top = Some((id.to_owned(), rect.top() - ui.clip_rect().top(), at));
         }
+    }
+
+    /// Scrolls the held item, drawn at `y`, back to its place. A restored one waits for a screen of rows from it down,
+    /// or for the room's start: a shorter list would clamp the view somewhere else.
+    fn place(&mut self, ui: &egui::Ui, y: f32, at: usize, top: &mut Option<(String, f32, usize)>) {
+        let (more, waits) = (self.more, self.sought.is_some());
+        let below = ui.cursor().top() - y;
+        let Some((id, dy)) = self.hold.take_if(|(_, dy)| !waits || more == MoreHits::None || below + *dy >= ui.clip_rect().height()) else { return };
+        self.sought = None;
+        let delta = dy - (y - ui.clip_rect().top());
+        ui.scroll_with_delta_animation(Vec2::new(0., delta), egui::style::ScrollAnimation::none());
+        // This pass has the rows in the wrong place: draw it again instead of painting it.
+        if delta.abs() > 0.5 {
+            ui.ctx().request_discard("gallery anchor");
+        }
+        ui.ctx().request_repaint();
+        *top = Some((id, dy, at));
     }
 
     pub fn set(&mut self, state: SharedState) {
@@ -188,7 +212,7 @@ impl State {
 
     /// The other view of the held media list: its own scroll, and its own search for what fills it.
     pub fn switch(&mut self, tab: Tab) {
-        (self.tab, self.goal, self.reveal, self.top, self.hold) = (tab, None, None, None, None);
+        (self.tab, self.goal, self.reveal, self.top, self.hold, self.sought) = (tab, None, None, None, None, None);
     }
 
     /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
@@ -257,13 +281,14 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     ui.add_space(8.);
     st.visible.clear();
     let tab = st.tab;
-    let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).show(ui, |ui| {
+    // An animated area moves a frame late even for an instant scroll; only the viewer's `reveal` wants the animation.
+    let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).animated(st.reveal.is_some()).show(ui, |ui| {
         let scrolled = ui.clip_rect().top() - ui.cursor().top() > 8.;
         ui.add_space(2.);
         let width = ui.available_width();
         // A finger or the wheel says where to be: nothing is brought back over it.
         if ui.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta().y != 0.) {
-            st.hold = None;
+            (st.hold, st.sought) = (None, None);
         }
         // Items came in or left above the first one on screen (news, a refresh): it stays where it was.
         if st.hold.is_none() && scrolled && let Some((id, dy, at)) = &st.top
@@ -271,7 +296,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         {
             st.hold = Some((id.clone(), *dy));
         }
-        let mut top = None;
+        let (mut top, mut held) = (None, None);
         // Held outside `st` while the rows are drawn, so `st` can take notes on them.
         let items = std::mem::take(&mut st.items);
         let shown = shown(&items, tab, &chrono::Local);
@@ -289,7 +314,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         ui.horizontal(|ui| {
                             for i in row {
                                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
-                                st.see(ui, rect, &i.event_id, at, &mut top);
+                                st.see(ui, rect, &i.event_id, at, &mut top, &mut held);
                                 at += 1;
                                 if st.reveal.as_ref().is_some_and(|r| r.as_str() == i.event_id) {
                                     ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -337,7 +362,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         });
                     });
                     ui.separator();
-                    st.see(ui, egui::Rect::from_min_max(start, ui.cursor().min), &i.event_id, at, &mut top);
+                    st.see(ui, egui::Rect::from_min_max(start, ui.cursor().min), &i.event_id, at, &mut top, &mut held);
                 }
             }
             Tab::Links => {
@@ -360,7 +385,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                         });
                         ui.add_space(6.);
                     }).response;
-                    st.see(ui, row.rect, &i.event_id, at, &mut top);
+                    st.see(ui, row.rect, &i.event_id, at, &mut top, &mut held);
                     if let Some(u) = url {
                         let resp = crate::metrics::clickable(ui.interact(row.rect, ui.id().with(("shared-link", &i.event_id)), egui::Sense::click()));
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, i.url.as_deref().unwrap_or_default()));
@@ -372,12 +397,19 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         }
         drop(shown);
         st.items = items;
-        st.top = top;
-        // A held item further back than what is read: older pages until it shows, or until there are none.
-        let seeking = st.hold.as_ref().is_some_and(|(id, _)| !st.items.iter().any(|i| &i.event_id == id));
-        if seeking && st.more == MoreHits::None {
-            st.hold = None;
+        if let Some((y, at)) = held {
+            st.place(ui, y, at, &mut top);
         }
+        st.top = top;
+        // A held item further back than what is read: older pages until it shows with enough under it, or until what is read is older.
+        let past = held.is_none() && match st.sought {
+            Some(ts) => st.items.last().is_some_and(|oldest| oldest.ts < ts),
+            None => !st.items.is_empty(),
+        };
+        if past || st.more == MoreHits::None {
+            (st.hold, st.sought) = (None, None);
+        }
+        let seeking = st.hold.is_some();
         // Less than a quarter of a screen of the tab left below the view (not filled yet, or scrolled near the end) starts a round: one pass
         // at a time (`Loading` in between) until the screen is full and `ROUND` more items are in, however many passes find nothing. An
         // error waits for «Retry», the room's start ends it, and a closed panel or another tab draws no more of this one.

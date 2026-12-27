@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- «Media, file e link»: la lista non salta più quando arrivano nuovi elementi; alla riapertura torna sull'elemento giusto, e se quello non c'è più smette di caricare la cronologia.
 - Scelta di stanze, spazi e persone (inoltra, aggiungi a uno spazio, aggiungi stanza, invita): la lista usa tutta l'altezza disponibile con i pulsanti in basso, e ogni riga ha immagine o iniziali.
 - «Media, file e link»: tornando da un'altra app la galleria resta com'era (scheda, elementi e posizione) invece di ricaricarsi; se il sistema ha chiuso l'app, si riapre su stanza, scheda e posizione.
 - Menu «⋮» della chat e della stanza in lista: «Media, file e link» apre subito la galleria, e «‹» torna alla chat.

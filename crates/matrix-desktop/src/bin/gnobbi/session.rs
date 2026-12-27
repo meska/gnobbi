@@ -500,7 +500,7 @@ pub struct Session {
     /// `last_room` in the profile folder: the room on screen, written at every change and reopened at the next start.
     last_file: std::path::PathBuf,
     last_room: Option<String>,
-    /// `shared_view` in the profile folder: room, tab and first item on screen of the open «Media, files and links», identifiers only.
+    /// `shared_view` in the profile folder: room, tab and first item on screen (id and date) of the open «Media, files and links», no content.
     shared_file: std::path::PathBuf,
     shared_saved: String,
     /// What `shared_file` held at the start, until the last room is back on screen and the panel reopens (or the user went elsewhere).
@@ -2249,6 +2249,7 @@ impl Session {
             let (room, tab, anchor) = (lines.next(), lines.next().and_then(crate::shared::Tab::from_key), lines.next().map(str::to_owned).filter(|a| !a.is_empty()));
             // Opened from the ⋮ menu: «‹» goes back to the chat, not to the info page.
             let direct = lines.next() == Some("direct");
+            let ts = lines.next().and_then(|t| t.parse().ok());
             let elsewhere = self.sidebar.picks() != 0 || self.pending_open.is_some() || self.shared.is_some()
                 || !self.restoring && selected.as_ref().is_some_and(|s| Some(s.room_id.as_str()) != room);
             let Some(tab) = tab.filter(|_| !elsewhere) else {
@@ -2265,12 +2266,12 @@ impl Session {
             self.open_shared(tab);
             if let Some(shared) = &mut self.shared {
                 shared.direct = direct;
-                if let Some(anchor) = anchor { shared.restore(&anchor); }
+                if let Some(anchor) = anchor { shared.restore(&anchor, ts); }
             }
             return true;
         }
         let open = self.shared.as_ref().filter(|s| self.info_open && !s.in_window && selected.as_ref() == Some(&s.scope));
-        let now = open.map(|s| format!("{}\n{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default(), if s.direct { "direct" } else { "" })).unwrap_or_default();
+        let now = open.map(|s| format!("{}\n{}\n{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default(), if s.direct { "direct" } else { "" }, s.anchor_ts().map(|t| t.to_string()).unwrap_or_default())).unwrap_or_default();
         if now != self.shared_saved {
             let tmp = self.shared_file.with_extension("tmp");
             let done = if now.is_empty() { std::fs::remove_file(&self.shared_file) } else { std::fs::write(&tmp, &now).and_then(|()| std::fs::rename(&tmp, &self.shared_file)) };
