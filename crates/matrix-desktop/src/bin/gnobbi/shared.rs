@@ -14,8 +14,6 @@ pub fn columns(single: bool) -> usize {
 const GAP: f32 = 2.;
 /// Items a round of older-history search brings to the tab, at least, before it may stop on a full screen.
 const ROUND: usize = 12;
-/// Air between a month's last items and the name of the next one.
-const MONTH_GAP: f32 = 12.;
 
 /// The tabs of the panel. Photos and videos are two views of the engine's one media list, so switching between them asks for nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,14 +58,20 @@ fn month_row(ui: &mut egui::Ui, i: &SharedItem, last: &mut Option<(i32, u32)>, n
         return;
     }
     // The name belongs to the items under it: more air above than below, none above the first.
+    let m = crate::metrics::get();
     if last.replace(month).is_some() {
-        ui.add_space(MONTH_GAP);
+        ui.add_space(m.gap);
     }
-    ui.horizontal(|ui| {
-        ui.add_space(12.);
-        ui.add(egui::Label::new(RichText::new(time_fmt::month_label_in(i.ts, now, &chrono::Local)).color(rgb(t.secondary))).selectable(false).truncate());
+    ui.scope(|ui| {
+        // Nothing to press: the line is as tall as its text, not as a button.
+        ui.spacing_mut().interact_size.y = 0.;
+        ui.horizontal(|ui| {
+            ui.add_space(f32::from(crate::metrics::BAR_MARGIN));
+            let name = RichText::new(time_fmt::month_label_in(i.ts, now, &chrono::Local)).size(m.secondary).color(rgb(t.secondary));
+            ui.add(egui::Label::new(name).selectable(false).truncate());
+        });
     });
-    ui.add_space(4.);
+    ui.add_space(m.gap / 2.);
 }
 
 /// Side of a grid cell for `width` points and `cols` columns.
@@ -471,6 +475,34 @@ mod tests {
             st.set(page(&[("$a", march), ("$b", feb), ("$c", feb)], MoreHits::None));
             assert_eq!(month_names(&mut st).len(), 2, "{tab:?}");
         }
+    }
+
+    /// Small text and no button-tall line around it, even where `interact_size` is a finger's.
+    #[test]
+    fn a_month_name_is_small_and_close_to_its_items() {
+        let mut st = State::new(scope(), Tab::Photos);
+        st.set(SharedState { items: vec![dated("$m", SharedKind::Image, at(2020, 3, 2)), dated("$f", SharedKind::Image, at(2020, 2, 2))], more: MoreHits::None, next: None });
+        let ctx = crate::icons::test_context();
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(360., 700.))), ..Default::default() }, |ui| {
+            ui.spacing_mut().interact_size.y = 44.;
+            show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
+        });
+        output.textures_delta.clear();
+        let names: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(x) if x.galley.text().contains("2020") => Some((x.pos.y, x.galley.size().y, x.galley.job.sections[0].format.font_id.size)),
+            _ => None,
+        }).collect();
+        let cells: Vec<_> = output.shapes.iter().map(|s| s.shape.visual_bounding_rect()).filter(|r| r.width() > 100. && (r.width() - r.height()).abs() < 1.).collect();
+        assert_eq!(names.len(), 2);
+        let m = crate::metrics::get();
+        for (top, height, size) in &names {
+            assert_eq!(*size, m.secondary);
+            let below = cells.iter().map(|c| c.top()).filter(|y| *y > *top).fold(f32::MAX, f32::min) - (top + height);
+            assert!(below <= m.gap, "under the name: {below}");
+        }
+        let first_end = cells.iter().filter(|c| c.top() < names[1].0).map(|c| c.bottom()).fold(0., f32::max);
+        let above = names[1].0 - first_end;
+        assert!(above >= m.gap && above <= m.gap + 2. * GAP, "above the second name: {above}");
     }
 
     fn picture(id: &str, kind: SharedKind) -> SharedItem {

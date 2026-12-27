@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- «Media, file e link»: il nome del mese è più piccolo e con meno spazio sopra e sotto.
 - «Media, file e link»: ogni scheda carica da sola la cronologia più vecchia finché riempie la schermata, almeno 12 elementi alla volta: il tasto «Altri risultati» non c'è più, anche quando i video (o i file, o i link) sono sporadici.
 - Video aperti dalla galleria: la scelta muto o audio viene ricordata; in chat partono sempre muti.
 - Le immagini AVIF si vedono in chat e a schermo intero.
