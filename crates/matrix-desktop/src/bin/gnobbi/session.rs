@@ -2234,7 +2234,9 @@ impl Session {
         let selected = self.sidebar.selected().map(|r| r.scope.clone());
         if let Some(saved) = &self.shared_restore {
             let mut lines = saved.lines();
-            let (room, tab, anchor) = (lines.next(), lines.next().and_then(crate::shared::Tab::from_key), lines.next().map(str::to_owned));
+            let (room, tab, anchor) = (lines.next(), lines.next().and_then(crate::shared::Tab::from_key), lines.next().map(str::to_owned).filter(|a| !a.is_empty()));
+            // Opened from the ⋮ menu: «‹» goes back to the chat, not to the info page.
+            let direct = lines.next() == Some("direct");
             let elsewhere = self.sidebar.picks() != 0 || self.pending_open.is_some() || self.shared.is_some()
                 || !self.restoring && selected.as_ref().is_some_and(|s| Some(s.room_id.as_str()) != room);
             let Some(tab) = tab.filter(|_| !elsewhere) else {
@@ -2249,13 +2251,14 @@ impl Session {
             // The panel goes on screen, not behind the list a phone starts on.
             (self.opened, self.info_open) = (true, true);
             self.open_shared(tab);
-            if let (Some(shared), Some(anchor)) = (&mut self.shared, anchor) {
-                shared.restore(&anchor);
+            if let Some(shared) = &mut self.shared {
+                shared.direct = direct;
+                if let Some(anchor) = anchor { shared.restore(&anchor); }
             }
             return true;
         }
         let open = self.shared.as_ref().filter(|s| self.info_open && !s.in_window && selected.as_ref() == Some(&s.scope));
-        let now = open.map(|s| format!("{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default())).unwrap_or_default();
+        let now = open.map(|s| format!("{}\n{}\n{}\n{}", s.scope.room_id.as_str(), s.tab.key(), s.anchor().unwrap_or_default(), if s.direct { "direct" } else { "" })).unwrap_or_default();
         if now != self.shared_saved {
             let tmp = self.shared_file.with_extension("tmp");
             let done = if now.is_empty() { std::fs::remove_file(&self.shared_file) } else { std::fs::write(&tmp, &now).and_then(|()| std::fs::rename(&tmp, &self.shared_file)) };

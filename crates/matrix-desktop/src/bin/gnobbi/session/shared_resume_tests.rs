@@ -104,9 +104,10 @@ fn after_a_termination_the_room_tab_and_position_come_back_from_identifiers_only
     s.restore_or_remember_room();
     assert!(s.open_room(&scope()));
     let before = scrolled(&mut s, &ctx);
+    s.shared.as_mut().unwrap().direct = true;
     s.restore_or_remember_room();
     let saved = std::fs::read_to_string(d.join("root/shared_view")).expect("nothing saved");
-    assert!(saved.lines().all(|l| l == ROOM || l == "photos" || l.starts_with('$')) && !saved.contains("secret"), "{saved}");
+    assert!(saved.lines().all(|l| l == ROOM || l == "photos" || l == "direct" || l.starts_with('$')) && !saved.contains("secret"), "{saved}");
     drop(s);
 
     let (mut s, ctx) = (session(&d), crate::icons::test_context());
@@ -115,6 +116,7 @@ fn after_a_termination_the_room_tab_and_position_come_back_from_identifiers_only
     s.draft_scope = s.sidebar.selected().map(|r| r.scope.clone());
     s.restore_or_remember_room();
     assert!(s.info_open && s.shared.as_ref().is_some_and(|x| x.tab == Tab::Photos), "panel not reopened");
+    assert!(s.direct_gallery(false), "opened from the menu, «back» still goes to the chat");
     // A phone starts on the list, and «back» closes what is above the room: not the panel that has just come back.
     let mut app = crate::App::new(None, d.join("root"), None, None, false);
     app.session = Some(s);
