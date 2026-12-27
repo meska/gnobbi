@@ -415,6 +415,20 @@ pub fn keep_screen_on(on: bool) {
     }
 }
 
+/// Android up to 14 draws the system bars itself: they take the viewer's colour while it is open (`None` restores them).
+/// Elsewhere the app paints under the bars and there is nothing to do.
+pub fn set_viewer_bars(fill: Option<egui::Color32>) {
+    #[cfg(target_os = "android")]
+    {
+        use jni::{jni_sig, jni_str};
+        // Opaque colours are never 0, which stands for «restore».
+        let argb = fill.map_or(0, |c| i32::from_be_bytes([255, c.r(), c.g(), c.b()]));
+        on_activity("viewer bars", |env, activity| env.call_method(activity, jni_str!("setViewerBars"), jni_sig!("(I)V"), &[argb.into()]).map(|_| ()));
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = fill;
+}
+
 /// Android: the engine's hook for a flow with one of the account's own devices (`set_own_flow_hook`). A request left waiting
 /// posts a local notification if the app is in the background (the activity decides), anything else removes it.
 #[cfg(target_os = "android")]

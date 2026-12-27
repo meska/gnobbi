@@ -377,6 +377,30 @@ public class MainActivity extends NativeActivity {
         });
     }
 
+    /** Called by the engine over JNI: the full-screen viewer's colour for the system bars, 0 when it closes. */
+    public void setViewerBars(int argb) {
+        runOnUiThread(() -> viewerBars(getWindow(), argb));
+    }
+
+    /** Status colour, navigation colour and navigation contrast scrim as they were before the viewer; null when it is closed. */
+    private static int[] usualBars;
+
+    // Deprecated and ignored for the colours from Android 15, where the app already draws under the bars.
+    @SuppressWarnings("deprecation")
+    static void viewerBars(Window w, int argb) {
+        boolean open = argb != 0;
+        if (open && usualBars == null) {
+            boolean scrim = Build.VERSION.SDK_INT >= 29 && w.isNavigationBarContrastEnforced();
+            usualBars = new int[] {w.getStatusBarColor(), w.getNavigationBarColor(), scrim ? 1 : 0};
+        }
+        if (usualBars == null) return;
+        w.setStatusBarColor(open ? argb : usualBars[0]);
+        w.setNavigationBarColor(open ? argb : usualBars[1]);
+        // The three-button bar otherwise lays a grey veil over the colour.
+        if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(!open && usualBars[2] == 1);
+        if (!open) usualBars = null;
+    }
+
     /** Called by the engine over JNI: a received location opens in the system maps app (the `geo:lat,lon?q=lat,lon` URI built by `map_url` in location.rs). */
     public boolean openMap(String geoUri) {
         try {

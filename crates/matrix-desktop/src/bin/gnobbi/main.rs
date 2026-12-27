@@ -248,6 +248,8 @@ struct App {
     /// OS text scale (1.0 when unknown), read at start and when the window regains focus.
     system_scale: f32,
     was_focused: bool,
+    /// The colour the open viewer gave the system bars; `None`: the usual ones.
+    viewer_bars: Option<Color32>,
     was_away: bool,
     session: Option<Session>,
     /// Test hook: GNOBBI_EGUI_SHOT=<file.png> saves what the window paints after a few frames and exits.
@@ -341,7 +343,7 @@ impl App {
             }
         }
         let frame_times = (prefs.debug && prefs.frame_times).then(frame_times::FrameTimes::new);
-        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
+        App { prefs, dirs: dirs.cloned(), list_open: false, nav: mobile::Nav::from_env(), rail: rail::State { layouts: dirs.map(matrix_desktop::RailLayouts::load).unwrap_or_default(), ..Default::default() }, rail_account: None, root: root.clone(), recorded: false, parked, merged: Default::default(), merged_open: None, merged_hit: None, share_key: Vec::new(), trust: trust.clone(), wake: None, tray: TrayHandle::start(), #[cfg(target_os = "macos")] menubar: None, insets: mobile::Insets::from_env(), quitting: false, window_visible: true, overlay_total: None, new_form: Default::default(), device_fields: Default::default(), password_fields: Default::default(), password_sent: false, email_fields: Default::default(), account_form: Default::default(), poll_form: Default::default(), confirm: None, sign_out: None, theme, tokens: theme.tokens_with(matrix_desktop::current_accent()), applied: None, system_scale: metrics::system_scale(), was_focused: true, viewer_bars: None, was_away: false, shot: matrix_desktop::hooks::var_os("GNOBBI_EGUI_SHOT").map(|p| (p.into(), std::time::Instant::now())),
             pending_link: link.map(|l| (l, std::time::Instant::now())), pending_web: None, opening_web: None, failed_web: None, shot_sent: false, frame_times, hook_sent: false, hook_added: false, auto_login2: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN2").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), hook_type: false, hook_alias: false, hook_member: false, hook_hit: false, alias_input: String::new(), hook_keys: false, hook_menu_at: None, hook_viewer: None,
             auto_login: matrix_desktop::hooks::var_os("GNOBBI_EGUI_LOGIN").and_then(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok()), session, start_error, login_sent: false, startup, startup_notice: None, account_notice: None, link_notice: None, reopening: None, remembered_root: None, signing_in_again: false, recovery_switch: false, add_from: None, discarding: Vec::new(), share: None, shortcuts: Default::default() }
     }
@@ -1240,6 +1242,9 @@ impl eframe::App for App {
         }
         if self.open_failed() { self.sign_out_step(&ctx); }
         if let Some(s) = &mut self.session && !s.viewer_in_window() { s.show_viewer(&ctx); }
+        // Read after the frame's close, so every way out of the viewer gives the bars back.
+        let bars = self.session.as_ref().filter(|s| s.viewer.is_some() && !s.viewer_in_window()).map(|_| ctx.global_style().visuals.panel_fill);
+        if std::mem::replace(&mut self.viewer_bars, bars) != bars { mobile::set_viewer_bars(bars); }
         if let Some(s) = &mut self.session {
             #[cfg(debug_assertions)]
             stickers::fixture(&ctx, &mut s.stickers, &mut s.avatars);
@@ -4589,9 +4594,13 @@ mod tests {
         };
         app.session.as_mut().unwrap().info_open = true;
         app.session.as_mut().unwrap().viewer = Some(viewer::Viewer::new(EventId::new("$photo"), false, "a.png".into()));
+        let mut quiet = ctx.run_ui(egui::RawInput::default(), |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
+        quiet.textures_delta.clear();
+        assert_eq!(app.viewer_bars, Some(ctx.global_style().visuals.panel_fill), "open viewer: the system bars take its colour");
         assert!(esc(&mut app, false), "viewer on top: the panel stays");
         app.session.as_mut().unwrap().viewer = None;
         assert!(esc(&mut app, true), "menu on top: the panel stays");
+        assert_eq!(app.viewer_bars, None, "closed viewer: the usual bars are back");
         egui::Popup::close_all(&ctx);
         assert!(!esc(&mut app, false), "nothing on top: Esc closes the panel");
     }
