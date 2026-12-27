@@ -232,7 +232,7 @@ pub async fn fetch_audio(
     tag: &crate::RequestTag,
     progress: impl FnMut(usize),
 ) -> Result<Pcm16k, SttError> {
-    let bytes = crate::video_file::fetch_bytes(client, source, crate::media::MAX_MEDIA_BYTES, tag, progress)
+    let bytes = crate::video_file::fetch_bytes(client, source, crate::media::MAX_MEDIA_BYTES, tag, false, progress)
         .await.map_err(|e| if e == crate::media::MediaError::Cancelled { SttError::Cancelled } else { SttError::Engine })?;
     let mut bytes = Zeroizing::new(bytes);
     if tag.is_cancelled() { return Err(SttError::Cancelled); }

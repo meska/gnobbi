@@ -290,3 +290,149 @@ fn disposable_media_cache_plain_event_with_an_encrypted_mxc_does_not_poison_the_
         assert_eq!(shown.bytes, png, "after restart: served ciphertext instead of the picture");
     });
 }
+
+/// Pseudo-random bytes behind an MP4 header: nothing decodes them here, and any run of them in a file is the video in the clear.
+fn media_cache_mp4(len: usize) -> Vec<u8> {
+    let mut out = b"\0\0\0\x18ftypmp42".to_vec();
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    while out.len() < len {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        out.extend_from_slice(&seed.to_le_bytes());
+    }
+    out
+}
+
+/// Login on a fresh store, an encrypted or plain room with one video in it, its store entries removed: the next read is a real miss.
+async fn media_cache_video_room(config: &serde_json::Value, root: &std::path::Path, id: u64, url: &str, encrypted: bool, video: &[u8])
+    -> (crate::auth::AccountSession, matrix_domain::RoomScope, matrix_domain::EventId, String) {
+    use matrix_domain::{RoomId, RoomScope};
+    let mut body = serde_json::json!({"visibility":"private", "name": format!("video-cache-{id}")});
+    if encrypted {
+        body["initial_state"] = serde_json::json!([{"type":"m.room.encryption", "state_key":"", "content":{"algorithm":"m.megolm.v1.aes-sha2"}}]);
+    }
+    let room_id = room_request(config, "alice", reqwest::Method::POST, "createRoom", body).await["room_id"].as_str().unwrap().to_owned();
+    let scope = RoomScope { account_id: AccountId::new(id), room_id: RoomId::new(&room_id) };
+    let session = AccountStore::create(root, AccountId::new(id)).unwrap()
+        .password_login_with_http(HomeserverUrl::parse(url).unwrap(), "@alice:matrix-desktop.test",
+            config["alice_password"].as_str().unwrap(), "media cache fixture passphrase", http(config)).await.unwrap();
+    let client = session.client.as_ref().unwrap();
+    client.encryption().wait_for_e2ee_initialization_tasks().await;
+    crate::room_sync::RoomSync::sliding_catch_up(client).await.unwrap();
+    let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(&room_id).unwrap()).unwrap();
+    let timeline = matrix_sdk_ui::timeline::RoomExt::timeline(&room).await.unwrap();
+    let event = crate::sending::queue_attachment_waiting(client, &room, &timeline, ("v.mp4".into(), video.to_vec()),
+        "video/mp4".parse().unwrap(), Default::default(), None).await.unwrap();
+    let sent = room.event(&matrix_sdk::ruma::EventId::parse(event.as_str()).unwrap(), None).await.unwrap();
+    let content = sent.raw().get_field::<serde_json::Value>("content").unwrap().unwrap();
+    let mxc = content["url"].as_str().or(content["file"]["url"].as_str()).unwrap().to_owned();
+    client.media_store().lock().await.unwrap().remove_media_content_for_uri(<&matrix_sdk::ruma::MxcUri>::from(mxc.as_str())).await.unwrap();
+    (session, scope, event, mxc)
+}
+
+async fn media_cache_video(session: &crate::auth::AccountSession, tag: &crate::RequestTag, event: &matrix_domain::EventId) -> Result<std::sync::Arc<[u8]>, crate::media::MediaError> {
+    crate::video_file::video_bytes(session.client.as_ref().unwrap(), session.account_id, tag, event, crate::video_file::MAX_VIDEO_BYTES, |_, _| ()).await
+}
+
+// A video read once is never asked for again: not after the background (the memory caches are dropped with the workers)
+// and not after a restart, with the homeserver unreachable. Nothing of it is on disk in the clear.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; run with tools/auth_smoke.py"]
+fn disposable_media_cache_video_reopens_without_the_network_after_background_and_restart() {
+    let config = fixture();
+    let root = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
+    runtime().block_on(async {
+        let relay = CountingRelay::start(config["url"].as_str().unwrap()).await;
+        let video = media_cache_mp4(3 * 1024 * 1024);
+        for (encrypted, id) in [(false, 301u64), (true, 302u64)] {
+            let label = if encrypted { "encrypted" } else { "plain" };
+            let (session, scope, event, _) = media_cache_video_room(&config, root, id, &relay.url(), encrypted, &video).await;
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(scope.clone()).unwrap();
+            let down = || relay.down.load(std::sync::atomic::Ordering::Relaxed);
+            let mark = down();
+            assert!(*media_cache_video(&session, &tag, &event).await.unwrap() == *video.as_slice(), "{label}");
+            assert!(down() - mark > video.len() as u64, "{label}: control: the first read downloads");
+
+            // Background: the workers end and take the in-memory caches with them.
+            crate::media::auto_clear(session.account_id);
+            let mark = relay.total();
+            assert!(*media_cache_video(&session, &tag, &event).await.unwrap() == *video.as_slice(), "{label}");
+            assert_eq!(relay.total(), mark, "{label}: after background the video was asked to the server again");
+
+            drop(session);
+            let mut files = Vec::new();
+            files_under(&root.join(format!("account-{id}")), &mut files);
+            assert!(!files.is_empty());
+            let chunks = [&video[..64], &video[video.len() / 2..][..64], &video[video.len() - 64..]];
+            assert!(!files.iter().any(|f| std::fs::read(f).is_ok_and(|b| chunks.iter().any(|c| b.windows(c.len()).any(|w| w == *c)))), "{label}: plaintext video on disk");
+
+            // Restart with no network at all.
+            let mark = relay.total();
+            relay.offline.store(true, std::sync::atomic::Ordering::Relaxed);
+            let session = AccountStore::open(root, AccountId::new(id)).unwrap().restore_with_http("media cache fixture passphrase", http(&config)).await.unwrap();
+            let shown = media_cache_video(&session, &tag, &event).await;
+            // Auto download and the system player read the same copy.
+            let profile = root.join(format!("video-profile-{id}"));
+            std::fs::create_dir_all(&profile).unwrap();
+            let client = session.client.as_ref().unwrap();
+            let fetched = crate::video_file::prefetch_attachment(client, session.account_id, &tag, &event, video.len(), |_, _| ()).await;
+            crate::media::auto_clear(session.account_id);
+            let opened = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len(), |_| ()).await;
+            assert!(shown.is_ok_and(|b| *b == *video.as_slice()), "{label}: restart");
+            assert_eq!(fetched, Ok(()), "{label}: restart, auto download");
+            assert!(std::fs::read(opened.expect("restart, system player").path()).unwrap() == video, "{label}");
+            assert_eq!(relay.total(), mark, "{label}: something crossed the relay after the restart");
+
+            relay.offline.store(false, std::sync::atomic::Ordering::Relaxed);
+
+            // The receive cap still holds on a stored copy.
+            crate::media::auto_clear(session.account_id);
+            let capped = crate::video_file::download_video(client, session.account_id, &tag, &event, &profile, video.len() - 1, |_| ()).await;
+            assert!(matches!(capped, Err(crate::media::MediaError::TooLarge)), "{label}: {:?}", capped.map(|_| ()));
+
+            // Logout: the store goes with the account.
+            let mut session = session;
+            session.logout().await.unwrap();
+            drop(session);
+            let mut left = Vec::new();
+            files_under(&root.join(format!("account-{id}")), &mut left);
+            assert!(left.iter().all(|f| f.file_name().unwrap() == ".lock"), "{label}: left after logout: {left:?}");
+        }
+    });
+}
+
+// A plain `m.video` naming the MXC of an encrypted one must neither plant ciphertext under the real video's copy
+// nor be handed the real video's plaintext.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable Synapse; run with tools/auth_smoke.py"]
+fn disposable_media_cache_plain_video_naming_an_encrypted_mxc_neither_poisons_nor_reads_it() {
+    let config = fixture();
+    let root = std::path::Path::new(config["ca"].as_str().unwrap()).parent().unwrap();
+    runtime().block_on(async {
+        let video = media_cache_mp4(64 * 1024);
+        // Hostile read first (planting), then real first (reading).
+        for (hostile_first, id) in [(true, 303u64), (false, 304u64)] {
+            let (session, scope, real, mxc) = media_cache_video_room(&config, root, id, config["url"].as_str().unwrap(), true, &video).await;
+            let room = session.client.as_ref().unwrap().get_room(&matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).unwrap()).unwrap();
+            let hostile = room.send_raw("m.room.message", serde_json::json!({"msgtype":"m.video", "body":"x.mp4", "url": mxc, "info":{"mimetype":"video/mp4"}})).await.unwrap();
+            let hostile = matrix_domain::EventId::new(hostile.response.event_id.as_str());
+            let mut views = crate::ViewRequests::new();
+            let tag = views.start(scope.clone()).unwrap();
+            if !hostile_first {
+                assert_eq!(media_cache_video(&session, &tag, &real).await.unwrap().as_ref(), video.as_slice());
+            }
+            let got = media_cache_video(&session, &tag, &hostile).await;
+            assert!(!got.is_ok_and(|b| b.as_ref() == video.as_slice()), "the hostile event read the decrypted video");
+            crate::media::auto_clear(session.account_id);
+            assert!(*media_cache_video(&session, &tag, &real).await.unwrap() == *video.as_slice(), "hostile_first={hostile_first}: served ciphertext instead of the video");
+            drop(session);
+            let session = AccountStore::open(root, AccountId::new(id)).unwrap().restore_with_http("media cache fixture passphrase", http(&config)).await.unwrap();
+            crate::media::auto_clear(session.account_id);
+            assert!(*media_cache_video(&session, &tag, &real).await.unwrap() == *video.as_slice(), "hostile_first={hostile_first}: after restart");
+        }
+    });
+}
