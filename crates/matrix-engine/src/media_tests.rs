@@ -281,7 +281,7 @@ fn video_thumbnail_receive_cap_precedes_mime_and_decode() {
                     assert!(matches!(result, Err(crate::media::MediaError::TooLarge)), "{case}: expected TooLarge, error={:?}, decoder entries={entries:?}", result.as_ref().err());
                     assert_eq!(entries, (0, 0), "{case}: no MIME sniff or decode");
                 } else if case == "bad-hash" {
-                    assert!(matches!(result, Err(crate::media::MediaError::Failed)));
+                    assert!(matches!(result, Err(crate::media::MediaError::InvalidImage)));
                     assert_eq!(entries, (0, 0));
                 } else if case.starts_with("no-") {
                     assert!(matches!(result, Ok(None)));
@@ -1253,6 +1253,8 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             if thumbnail { event["content"]["info"]["thumbnail_file"] = file; }
             event
         };
+        // A 200 whose body is one byte over the largest download cap.
+        const OVER_CAP: &str = "200 over cap";
         // (case, event reply, media reply, original allowed, expected)
         let table = [
             ("media 404", ("200 OK", image.clone()), "404 Not Found", true, MediaError::NotFound),
@@ -1263,6 +1265,11 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             ("thumbnail fault, originals off", ("200 OK", image.clone()), "502 Bad Gateway", false, MediaError::Failed),
             ("thumbnail 429, originals off", ("200 OK", image.clone()), "429 Too Many Requests", false, MediaError::Failed),
             ("sender thumbnail fault, originals off", ("200 OK", encrypted(true)), "502 Bad Gateway", false, MediaError::Failed),
+            // Downloaded whole but the hash does not match: the same bytes come back, so it is final.
+            ("sender thumbnail does not decrypt, originals off", ("200 OK", encrypted(true)), "200 OK", false, MediaError::InvalidImage),
+            ("original does not decrypt", ("200 OK", encrypted(false)), "200 OK", true, MediaError::InvalidImage),
+            ("thumbnail over the cap, originals off", ("200 OK", image.clone()), OVER_CAP, false, MediaError::InvalidImage),
+            ("original over the cap", ("200 OK", encrypted(false)), OVER_CAP, true, MediaError::TooLarge),
             // Nothing was read and nothing else may be: not a fault, asking again gives the same answer.
             ("thumbnail 404, originals off", ("200 OK", image), "404 Not Found", false, MediaError::InvalidImage),
             ("encrypted without thumbnail, originals off", ("200 OK", encrypted(false)), "502 Bad Gateway", false, MediaError::InvalidImage),
@@ -1284,7 +1291,7 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
                     let path = headers.split_whitespace().nth(1).unwrap().to_owned();
                     let (status, response) = if path.contains("/sync?") { ("200 OK", serde_json::to_vec(&sync).unwrap()) }
                         else if path.contains("/event/") { (event_status, serde_json::to_vec(&event).unwrap()) }
-                        else if path.contains("/thumbnail/") || path.contains("/download/") { (media_status, br#"{"errcode":"M_NOT_FOUND","error":"x"}"#.to_vec()) }
+                        else if path.contains("/thumbnail/") || path.contains("/download/") { if media_status == OVER_CAP { ("200 OK", vec![0; crate::media::MAX_MEDIA_BYTES + 1]) } else { (media_status, br#"{"errcode":"M_NOT_FOUND","error":"x"}"#.to_vec()) } }
                         else { ("200 OK", b"{}".to_vec()) };
                     let header = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", response.len());
                     if stream.write_all(header.as_bytes()).await.is_ok() { let _ = stream.write_all(&response).await; }

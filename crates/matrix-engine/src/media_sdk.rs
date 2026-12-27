@@ -44,17 +44,26 @@ async fn cancellable<T>(
     }
 }
 
-/// A fetch error the caller can act on: over the cap, gone for good (404), or anything else (may pass: 5xx, network).
+/// The download arrived whole and then failed decryption or its hash check (the only IO there): asking again gives the same bytes.
+fn undecryptable(error: &matrix_sdk::Error) -> bool {
+    matches!(error, matrix_sdk::Error::Io(_) | matrix_sdk::Error::DecryptorError(_))
+}
+
+/// A fetch error the caller can act on: over the cap, gone for good (404, does not decrypt), or anything else (may pass: 5xx, network).
 fn fetch_error(error: matrix_sdk::Error) -> MediaError {
     match &error {
+        _ if undecryptable(&error) => MediaError::InvalidImage,
         matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. }) => MediaError::TooLarge,
         _ if error.as_client_api_error().is_some_and(|e| e.status_code == 404) => MediaError::NotFound,
         _ => MediaError::Failed,
     }
 }
 
-/// Worth asking again later: anything but a clear «no» (too large, or a client error other than 429).
+/// Worth asking again later: anything but a clear «no» (too large, does not decrypt, or a client error other than 429).
 fn passing_fault(error: &matrix_sdk::Error) -> bool {
+    if undecryptable(error) {
+        return false;
+    }
     if matches!(error, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. })) {
         return false;
     }
