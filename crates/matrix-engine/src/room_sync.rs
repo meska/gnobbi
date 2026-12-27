@@ -3002,7 +3002,7 @@ pub(crate) async fn loaded(room: &matrix_sdk::Room, timeline: &std::sync::Arc<ma
             MsgLikeKind::Sticker(sticker) => {
                 use matrix_sdk::ruma::events::sticker::StickerMediaSource;
                 let content = sticker.content();
-                let animated = crate::history::can_animate(content.info.mimetype.as_deref());
+                let animated = crate::history::sticker_can_animate(content.info.mimetype.as_deref());
                 let url = match &content.source {
                     StickerMediaSource::Plain(uri) => Some(uri.to_string()),
                     StickerMediaSource::Encrypted(file) => Some(file.url.to_string()),

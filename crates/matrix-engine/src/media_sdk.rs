@@ -333,7 +333,11 @@ pub(crate) async fn download_png(
         };
         // A server thumbnail of a GIF/WebP/APNG is a still: when the original may be read, go for it, capped while
         // received. Otherwise (over the download limit or the user's settings) the still thumbnail is what is shown.
-        let may_move = crate::history::can_animate(Some(&mime));
+        let may_move = if event.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
+            crate::history::sticker_can_animate(Some(&mime))
+        } else {
+            crate::history::can_animate(Some(&mime))
+        };
         // A server cannot thumbnail an SVG either: it is fetched whole (same automatic-download rule) and rasterised here.
         let animated = mime == SVG_MIME || (may_move && original_allowed);
         if may_move && !original && !original_allowed {
