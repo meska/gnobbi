@@ -730,6 +730,21 @@ menu	Bring All to Front	ყველა წინ
 	Sat	შაბ
 	Sun	კვი
 
+# Months
+	January	იანვარი
+	February	თებერვალი
+	March	მარტი
+	April	აპრილი
+	May	მაისი
+	June	ივნისი
+	July	ივლისი
+	August	აგვისტო
+	September	სექტემბერი
+	October	ოქტომბერი
+	November	ნოემბერი
+	December	დეკემბერი
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	არჩეულია
 	Based on {votes}	დაფუძნებულია {votes}-ზე

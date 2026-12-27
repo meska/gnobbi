@@ -854,6 +854,21 @@ message	Unpin	Sgancia
 	Sat	sab
 	Sun	dom
 
+# Months
+	January	Gennaio
+	February	Febbraio
+	March	Marzo
+	April	Aprile
+	May	Maggio
+	June	Giugno
+	July	Luglio
+	August	Agosto
+	September	Settembre
+	October	Ottobre
+	November	Novembre
+	December	Dicembre
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	selezionata
 	Based on {votes}	Basato su {votes}

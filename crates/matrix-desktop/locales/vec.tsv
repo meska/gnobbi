@@ -826,6 +826,21 @@ room_access	Public	Pùblica
 	Sparkles	Scintile
 	Stickers not saved	Adesivi no salvài
 	Sun	Dom
+
+# Months
+	January	Zenaro
+	February	Febraro
+	March	Marso
+	April	Avril
+	May	Majo
+	June	Zugno
+	July	Lujo
+	August	Agosto
+	September	Setenbre
+	October	Otobre
+	November	Novenbre
+	December	Dizenbre
+	{month} {year}	{month} {year}
 	Symbols	Sìmboli
 	Text size	Grandesa del testo
 	The image is too large (25 MB at most).	L'imàxine la xe massa granda (25 MB al massimo).

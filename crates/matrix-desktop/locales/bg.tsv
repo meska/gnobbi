@@ -730,6 +730,21 @@ menu	Bring All to Front	Всички най-отпред
 	Sat	сб
 	Sun	нд
 
+# Months
+	January	Януари
+	February	Февруари
+	March	Март
+	April	Април
+	May	Май
+	June	Юни
+	July	Юли
+	August	Август
+	September	Септември
+	October	Октомври
+	November	Ноември
+	December	Декември
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	избрана
 	Based on {votes}	Въз основа на {votes}

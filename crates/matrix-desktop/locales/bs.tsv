@@ -645,6 +645,21 @@ menu	Bring All to Front	Prebaci sve naprijed
 	Sat	sub
 	Sun	ned
 
+# Months
+	January	Januar
+	February	Februar
+	March	Mart
+	April	April
+	May	Maj
+	June	Juni
+	July	Juli
+	August	August
+	September	Septembar
+	October	Oktobar
+	November	Novembar
+	December	Decembar
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	odabrano
 	Based on {votes}	Na osnovu {votes}

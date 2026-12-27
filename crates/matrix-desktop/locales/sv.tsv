@@ -730,6 +730,21 @@ menu	Bring All to Front	Lägg alla överst
 	Sat	lör
 	Sun	sön
 
+# Months
+	January	Januari
+	February	Februari
+	March	Mars
+	April	April
+	May	Maj
+	June	Juni
+	July	Juli
+	August	Augusti
+	September	September
+	October	Oktober
+	November	November
+	December	December
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	vald
 	Based on {votes}	Baserat på {votes}

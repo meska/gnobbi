@@ -1265,6 +1265,8 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         message_hits::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        shared::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
         report::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         link_card::demo(&ctx, &t);

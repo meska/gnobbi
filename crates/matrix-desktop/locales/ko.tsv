@@ -645,6 +645,21 @@ menu	Bring All to Front	모두 앞으로 가져오기
 	Sat	토
 	Sun	일
 
+# Months
+	January	1월
+	February	2월
+	March	3월
+	April	4월
+	May	5월
+	June	6월
+	July	7월
+	August	8월
+	September	9월
+	October	10월
+	November	11월
+	December	12월
+	{month} {year}	{year}년 {month}
+
 # Poll results
 	selected	선택됨
 	Based on {votes}	{votes} 기준

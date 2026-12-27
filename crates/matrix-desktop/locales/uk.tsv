@@ -730,6 +730,21 @@ menu	Bring All to Front	Усі вікна на передній план
 	Sat	сб
 	Sun	нд
 
+# Months
+	January	Січень
+	February	Лютий
+	March	Березень
+	April	Квітень
+	May	Травень
+	June	Червень
+	July	Липень
+	August	Серпень
+	September	Вересень
+	October	Жовтень
+	November	Листопад
+	December	Грудень
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	вибрано
 	Based on {votes}	На основі: {votes}

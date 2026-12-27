@@ -730,6 +730,21 @@ menu	Bring All to Front	Все окна — на передний план
 	Sat	Сб
 	Sun	Вс
 
+# Months
+	January	Январь
+	February	Февраль
+	March	Март
+	April	Апрель
+	May	Май
+	June	Июнь
+	July	Июль
+	August	Август
+	September	Сентябрь
+	October	Октябрь
+	November	Ноябрь
+	December	Декабрь
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	выбрано
 	Based on {votes}	На основе: {votes}

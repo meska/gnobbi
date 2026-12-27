@@ -4,6 +4,7 @@
 //! Rules (day = calendar day in the zone, so midnight and DST switches follow the wall clock, never 24 h blocks):
 //! - today: the time only; yesterday up to 6 days back: abbreviated weekday + time; older: short date + time.
 //! - separator between days (`day_label`): «Today» / «Yesterday» / abbreviated weekday / short date (no time).
+//! - separator between months (`month_label_in`): the month's name in the app language, with the year when it is not the current one.
 //! - weekday abbreviations follow the app language; short date order/separators (year always 2 digits),
 //!   12/24 h and AM/PM text come from the system locale, read once through the platform formatter (macOS CFDateFormatter, Windows GetLocaleInfoEx,
 //!   Linux nl_langinfo) as an ICU-style pattern: d/dd, M/MM, y (always printed with 2 digits), H/HH, h/hh, m/mm,
@@ -139,6 +140,26 @@ pub fn starts_day_in<Tz: TimeZone>(prev_ms: Option<u64>, ms: u64, tz: &Tz) -> bo
         (Some(p), Some(t)) => p.date_naive() != t.date_naive(),
         (None, Some(_)) => true,
         _ => false,
+    }
+}
+
+/// Year and month (1..=12) of `ms` on the wall clock of `tz`: what a list grouped by month compares.
+pub fn month_in<Tz: TimeZone>(ms: u64, tz: &Tz) -> Option<(i32, u32)> {
+    local(ms, tz).map(|t| (t.year(), t.month()))
+}
+
+/// Month separator (Telegram): the month's name, with the year when it is not the current one; empty when out of range.
+pub fn month_label_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz) -> String {
+    use crate::i18n::t;
+    let Some((year, month)) = month_in(ms, tz) else {
+        return String::new();
+    };
+    let names = [t("January"), t("February"), t("March"), t("April"), t("May"), t("June"), t("July"), t("August"), t("September"), t("October"), t("November"), t("December")];
+    let name = names[month as usize - 1];
+    if month_in(now_ms, tz).is_some_and(|(y, _)| y == year) {
+        name.to_owned()
+    } else {
+        t("{month} {year}").replace("{month}", name).replace("{year}", &year.to_string())
     }
 }
 
@@ -518,6 +539,26 @@ mod tests {
         assert_eq!(last_message_stamp(None), None);
         assert_eq!(last_message_spoken("14:27"), "last message at 14:27");
         assert_eq!(last_message_spoken("28/10/26"), "last message on 28/10/26");
+    }
+
+    #[test]
+    fn month_follows_the_wall_clock_and_names_the_year_only_when_it_is_another() {
+        use crate::i18n::{apply, Preference};
+        let (z, rome, now) = (utc(), FixedOffset::east_opt(3600).unwrap(), ms(2026, 12, 27, 12, 0));
+        // 23:30 UTC on the last day of November is already December in Rome.
+        let edge = ms(2026, 11, 30, 23, 30);
+        assert_eq!((month_in(edge, &z), month_in(edge, &rome)), (Some((2026, 11)), Some((2026, 12))));
+        apply(Preference::Fixed("en"), None);
+        assert_eq!((month_label_in(edge, now, &z), month_label_in(edge, now, &rome)), ("November".to_owned(), "December".to_owned()));
+        // The last half hour of 2025 in UTC is January of this year in Rome.
+        let eve = ms(2025, 12, 31, 23, 30);
+        assert_eq!((month_label_in(eve, now, &z), month_label_in(eve, now, &rome)), ("December 2025".to_owned(), "January".to_owned()));
+        apply(Preference::Fixed("it"), None);
+        assert_eq!((month_label_in(eve, now, &z), month_label_in(edge, now, &z)), ("Dicembre 2025".to_owned(), "Novembre".to_owned()));
+        apply(Preference::Fixed("ja"), None);
+        assert_eq!(month_label_in(eve, now, &z), "2025年12月");
+        apply(Preference::Fixed("en"), None);
+        assert_eq!(month_label_in(u64::MAX, now, &z), "");
     }
 
     #[test]

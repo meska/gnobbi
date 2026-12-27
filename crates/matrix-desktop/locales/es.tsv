@@ -645,6 +645,21 @@ menu	Bring All to Front	Traer todo al frente
 	Sat	sáb
 	Sun	dom
 
+# Months
+	January	Enero
+	February	Febrero
+	March	Marzo
+	April	Abril
+	May	Mayo
+	June	Junio
+	July	Julio
+	August	Agosto
+	September	Septiembre
+	October	Octubre
+	November	Noviembre
+	December	Diciembre
+	{month} {year}	{month} de {year}
+
 # Poll results
 	selected	seleccionada
 	Based on {votes}	Basado en {votes}

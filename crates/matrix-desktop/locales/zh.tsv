@@ -730,6 +730,21 @@ menu	Bring All to Front	全部置于前面
 	Sat	周六
 	Sun	周日
 
+# Months
+	January	1月
+	February	2月
+	March	3月
+	April	4月
+	May	5月
+	June	6月
+	July	7月
+	August	8月
+	September	9月
+	October	10月
+	November	11月
+	December	12月
+	{month} {year}	{year}年{month}
+
 # Poll results
 	selected	已选择
 	Based on {votes}	基于 {votes}

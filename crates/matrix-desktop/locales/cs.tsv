@@ -644,6 +644,21 @@ menu	Bring All to Front	Všechna okna do popředí
 	Sat	so
 	Sun	ne
 
+# Months
+	January	Leden
+	February	Únor
+	March	Březen
+	April	Duben
+	May	Květen
+	June	Červen
+	July	Červenec
+	August	Srpen
+	September	Září
+	October	Říjen
+	November	Listopad
+	December	Prosinec
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	vybráno
 	Based on {votes}	Na základě {votes}

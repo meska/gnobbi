@@ -25,6 +25,7 @@
 - Finestra separata di una chat: ora rispondono i clic su foto e video, file (apri, scarica, salva), messaggi vocali, reazioni e nome di chi scrive (la sua scheda si apre nella finestra).
 - Telefono: messaggi fissati, avvisi e testata della chat si vedono solo nella chat; info, «Media, file e link», membri, ricerca e thread sono pagine a sé, ognuna con il suo «indietro».
 - «Media, file e link»: la scheda Media è divisa in «Foto» (con GIF e sticker) e «Video»; il visualizzatore scorre solo fra gli elementi della scheda da cui è aperto.
+- «Media, file e link»: foto, video, file e link sono raggruppati per mese, con il nome del mese sopra ogni gruppo (e l'anno, se non è quello in corso).
 
 ## 0.3.1 - 2026-12-26
 

@@ -644,6 +644,21 @@ menu	Bring All to Front	すべてを手前に移動
 	Sat	土
 	Sun	日
 
+# Months
+	January	1月
+	February	2月
+	March	3月
+	April	4月
+	May	5月
+	June	6月
+	July	7月
+	August	8月
+	September	9月
+	October	10月
+	November	11月
+	December	12月
+	{month} {year}	{year}年{month}
+
 # Poll results
 	selected	選択済み
 	Based on {votes}	{votes}に基づく

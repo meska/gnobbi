@@ -391,6 +391,21 @@ message	Unpin	Solve
 	More reactions	Plures reactiones
 	Thu	Iov
 	Sun	Sol
+
+# Months
+	January	Ianuarius
+	February	Februarius
+	March	Martius
+	April	Aprilis
+	May	Maius
+	June	Iunius
+	July	Iulius
+	August	Augustus
+	September	September
+	October	October
+	November	November
+	December	December
+	{month} {year}	{month} {year}
 	selected	selectum
 	Based on {votes}	Ex {votes}
 	Anonymous poll	Rogatio anonyma

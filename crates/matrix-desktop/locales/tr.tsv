@@ -645,6 +645,21 @@ menu	Bring All to Front	Tümünü öne getir
 	Sat	Cmt
 	Sun	Paz
 
+# Months
+	January	Ocak
+	February	Şubat
+	March	Mart
+	April	Nisan
+	May	Mayıs
+	June	Haziran
+	July	Temmuz
+	August	Ağustos
+	September	Eylül
+	October	Ekim
+	November	Kasım
+	December	Aralık
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	seçili
 	Based on {votes}	{votes} temelinde

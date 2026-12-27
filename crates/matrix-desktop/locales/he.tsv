@@ -645,6 +645,21 @@ menu	Bring All to Front	העברת הכול לחזית
 	Sat	שבת
 	Sun	יום א׳
 
+# Months
+	January	ינואר
+	February	פברואר
+	March	מרץ
+	April	אפריל
+	May	מאי
+	June	יוני
+	July	יולי
+	August	אוגוסט
+	September	ספטמבר
+	October	אוקטובר
+	November	נובמבר
+	December	דצמבר
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	נבחרה
 	Based on {votes}	על סמך {votes}

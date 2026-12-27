@@ -2,7 +2,7 @@
 //! The engine pages the history (`matrix_engine::shared_media`); this draws what it found and says when the list's end was reached.
 use crate::list::rgb;
 use eframe::egui::{self, RichText, Vec2};
-use matrix_desktop::{DesignTokens, i18n};
+use matrix_desktop::{DesignTokens, i18n, time_fmt};
 use matrix_domain::EventId;
 use matrix_engine::operations::{MoreHits, SharedItem, SharedKind, SharedState, SharedTab};
 
@@ -12,6 +12,8 @@ pub fn columns(single: bool) -> usize {
 }
 
 const GAP: f32 = 2.;
+/// Air between a month's last items and the name of the next one.
+const MONTH_GAP: f32 = 12.;
 
 /// The tabs of the panel. Photos and videos are two views of the engine's one media list, so switching between them asks for nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,31 @@ impl Tab {
             Tab::Files | Tab::Links => true,
         }
     }
+}
+
+/// The items of `tab` with the newest month first; inside a month they keep the list's order. A list already in time order is unchanged:
+/// only an item stamped out of turn moves, so a month is never opened twice.
+fn shown<'a, Tz: chrono::TimeZone>(items: &'a [SharedItem], tab: Tab, tz: &Tz) -> Vec<&'a SharedItem> {
+    let mut shown: Vec<&SharedItem> = items.iter().filter(|i| tab.holds(i.kind)).collect();
+    shown.sort_by_key(|i| std::cmp::Reverse(time_fmt::month_in(i.ts, tz)));
+    shown
+}
+
+/// The line that opens the month of `i` when it is another than `last`'s: its name at the panel's margin, nothing to press.
+fn month_row(ui: &mut egui::Ui, i: &SharedItem, last: &mut Option<(i32, u32)>, now: u64, t: &DesignTokens) {
+    let Some(month) = time_fmt::month_in(i.ts, &chrono::Local) else { return };
+    if *last == Some(month) {
+        return;
+    }
+    // The name belongs to the items under it: more air above than below, none above the first.
+    if last.replace(month).is_some() {
+        ui.add_space(MONTH_GAP);
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(12.);
+        ui.add(egui::Label::new(RichText::new(time_fmt::month_label_in(i.ts, now, &chrono::Local)).color(rgb(t.secondary))).selectable(false).truncate());
+    });
+    ui.add_space(4.);
 }
 
 /// Side of a grid cell for `width` points and `cols` columns.
@@ -117,7 +144,7 @@ impl State {
 
     /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
     pub fn viewer_items(&self) -> Vec<crate::viewer::Item> {
-        self.items.iter().filter(|i| self.tab.holds(i.kind) && matches!(i.kind, SharedKind::Image | SharedKind::Video)).map(item).collect()
+        shown(&self.items, self.tab, &chrono::Local).into_iter().filter(|i| matches!(i.kind, SharedKind::Image | SharedKind::Video)).map(item).collect()
     }
 }
 
@@ -157,8 +184,7 @@ fn tab_label(tab: Tab) -> &'static str {
 
 /// Sender and day under an item.
 fn byline(i: &SharedItem, t: &DesignTokens) -> RichText {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let day = matrix_desktop::time_fmt::day_label_in(i.ts, now, &chrono::Local, matrix_desktop::time_fmt::active());
+    let day = time_fmt::day_label(i.ts);
     RichText::new(format!("{} · {day}", crate::list::clean_single_line(&i.sender_name))).size(crate::metrics::get().secondary).color(rgb(t.secondary))
 }
 
@@ -185,41 +211,48 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     let area = egui::ScrollArea::vertical().id_salt(("shared", tab as u8)).auto_shrink(false).show(ui, |ui| {
         ui.add_space(2.);
         let width = ui.available_width();
+        let shown = shown(&st.items, tab, &chrono::Local);
+        let month = |i: &SharedItem| time_fmt::month_in(i.ts, &chrono::Local);
+        let (now, mut last) = (time_fmt::now_ms(), None);
         match st.tab {
             Tab::Photos | Tab::Videos => {
                 let s = side(width, cols);
                 ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-                let shown: Vec<&SharedItem> = st.items.iter().filter(|i| tab.holds(i.kind)).collect();
-                for row in shown.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        for i in row {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
-                            if st.reveal.as_ref().is_some_and(|r| r.as_str() == i.event_id) {
-                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-                                st.lit = st.reveal.take().map(|r| (r, ui.input(|x| x.time) + 0.8));
+                // A month's last row ends where the month does: the next one starts on a line of its own, under its name.
+                for group in shown.chunk_by(|a, b| month(a) == month(b)) {
+                    month_row(ui, group[0], &mut last, now, t);
+                    for row in group.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            for i in row {
+                                let (rect, _) = ui.allocate_exact_size(Vec2::splat(s), egui::Sense::hover());
+                                if st.reveal.as_ref().is_some_and(|r| r.as_str() == i.event_id) {
+                                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                                    st.lit = st.reveal.take().map(|r| (r, ui.input(|x| x.time) + 0.8));
+                                }
+                                let left = st.lit.as_ref().filter(|(l, _)| l.as_str() == i.event_id).map(|(_, until)| until - ui.input(|x| x.time));
+                                if left.is_some_and(|l| l <= 0.) { st.lit = None; }
+                                if !ui.is_rect_visible(rect) {
+                                    continue;
+                                }
+                                let id = EventId::new(&i.event_id);
+                                let video = (i.kind == SharedKind::Video).then(|| i.duration_ms.map(matrix_engine::history::duration_label));
+                                if crate::media_cards::square_cell(ui, rect, pictures.get(&id), video.as_ref().map(Option::as_deref), &i.event_id, t) {
+                                    out.picture = Some((id.clone(), i.kind == SharedKind::Video, picture_name(i)));
+                                }
+                                // After the cell: a border under the picture shows only at its rounded corners.
+                                if let Some(left) = left.filter(|l| *l > 0.) {
+                                    ui.painter().rect_stroke(rect, 0., egui::Stroke::new(3., rgb(t.accent)), egui::StrokeKind::Inside);
+                                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+                                }
+                                st.visible.push(id);
                             }
-                            let left = st.lit.as_ref().filter(|(l, _)| l.as_str() == i.event_id).map(|(_, until)| until - ui.input(|x| x.time));
-                            if left.is_some_and(|l| l <= 0.) { st.lit = None; }
-                            if !ui.is_rect_visible(rect) {
-                                continue;
-                            }
-                            let id = EventId::new(&i.event_id);
-                            let video = (i.kind == SharedKind::Video).then(|| i.duration_ms.map(matrix_engine::history::duration_label));
-                            if crate::media_cards::square_cell(ui, rect, pictures.get(&id), video.as_ref().map(Option::as_deref), &i.event_id, t) {
-                                out.picture = Some((id.clone(), i.kind == SharedKind::Video, picture_name(i)));
-                            }
-                            // After the cell: a border under the picture shows only at its rounded corners.
-                            if let Some(left) = left.filter(|l| *l > 0.) {
-                                ui.painter().rect_stroke(rect, 0., egui::Stroke::new(3., rgb(t.accent)), egui::StrokeKind::Inside);
-                                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
-                            }
-                            st.visible.push(id);
-                        }
-                    });
+                        });
+                    }
                 }
             }
             Tab::Files => {
-                for i in &st.items {
+                for i in shown {
+                    month_row(ui, i, &mut last, now, t);
                     let id = EventId::new(&i.event_id);
                     ui.add_space(6.);
                     ui.horizontal(|ui| {
@@ -240,7 +273,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                 }
             }
             Tab::Links => {
-                for i in &st.items {
+                for i in shown {
+                    month_row(ui, i, &mut last, now, t);
                     let url = i.url.as_deref().and_then(matrix_desktop::SafeWebUrl::parse);
                     let row = ui.scope(|ui| {
                         ui.add_space(6.);
@@ -295,9 +329,139 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
     out
 }
 
+/// Debug builds, GNOBBI_EGUI_VIEW=shared-months[-empty] (GNOBBI_EGUI_SHARED_TAB=videos|files|links picks the tab): the panel alone over
+/// made-up items of four months, one with a single item and one of last year, for screenshots without an account. Photos and Videos answer taps.
+#[cfg(debug_assertions)]
+pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
+    use chrono::{Datelike, Local, Months};
+    let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
+    let Some(state) = view.strip_prefix("shared-months") else { return };
+    thread_local!(static DEMO: std::cell::RefCell<Option<(State, crate::timeline::Pictures)>> = const { std::cell::RefCell::new(None) });
+    DEMO.with_borrow_mut(|d| {
+        let (st, pictures) = d.get_or_insert_with(|| {
+            let tab = match matrix_desktop::hooks::var("GNOBBI_EGUI_SHARED_TAB").as_deref() { Ok("videos") => Tab::Videos, Ok("files") => Tab::Files, Ok("links") => Tab::Links, _ => Tab::Photos };
+            let mut st = State::new(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!demo:x") }, tab);
+            let (mut items, mut pictures) = (Vec::new(), crate::timeline::Pictures::default());
+            const SHADES: [[u8; 12]; 5] = [
+                [0x6a, 0x9f, 0xc8, 0xd9, 0xc0, 0x7a, 0x3f, 0x7a, 0x55, 0x2c, 0x4d, 0x3a],
+                [0xe8, 0x8a, 0x9a, 0xf2, 0xc2, 0x6b, 0x9a, 0x6a, 0xc8, 0xe8, 0x6a, 0x6a],
+                [0xd9, 0xc0, 0x7a, 0xc8, 0x7a, 0x5a, 0x6a, 0x9f, 0xc8, 0x3f, 0x7a, 0x55],
+                [0x2f, 0x4f, 0x6f, 0x8f, 0xb8, 0xd8, 0xf0, 0xe0, 0xc0, 0x5f, 0x7f, 0x4f],
+                [0x7a, 0x5a, 0xc8, 0xc8, 0x6a, 0x9f, 0x3a, 0x2c, 0x4d, 0xf2, 0xc2, 0x6b],
+            ];
+            // (months back, items): this month, a month of one item, a fuller one, last year's.
+            for (back, count) in if state == "-empty" { vec![] } else { vec![(0, 7), (1, 1), (2, 5), (13, 4)] } {
+                let Some(first) = Local::now().date_naive().with_day(1).and_then(|d| d.checked_sub_months(Months::new(back))) else { continue };
+                for n in (0..count).rev() {
+                    let ts = first.with_day(n + 1).and_then(|d| d.and_hms_opt(12, 0, 0)).and_then(|d| d.and_local_timezone(Local).earliest()).map_or(0, |d| d.timestamp_millis() as u64);
+                    let id = format!("$demo-{back}-{n}");
+                    let (kind, name, url) = match tab.list() {
+                        SharedTab::Media if n % 3 == 1 => (SharedKind::Video, String::new(), None),
+                        SharedTab::Media => (SharedKind::Image, String::new(), None),
+                        SharedTab::Files => (SharedKind::File, ["Verbale assemblea.pdf", "Preventivo caldaia.pdf", "Orari palestra.xlsx"][n as usize % 3].to_owned(), None),
+                        SharedTab::Links => (SharedKind::Link, "Guarda qui".to_owned(), Some(format!("https://example.org/pagina-{back}-{n}"))),
+                    };
+                    if tab.list() == SharedTab::Media {
+                        let shade = &SHADES[(back + n) as usize % SHADES.len()];
+                        pictures.insert(EventId::new(&id), ctx.load_texture(&id, egui::ColorImage::from_rgb([2, 2], shade), egui::TextureOptions::LINEAR));
+                    }
+                    items.push(SharedItem { event_id: id, kind, sender: "@anna:x".into(), sender_name: "Anna".into(), ts, name, size: Some(1_480_000), duration_ms: Some(65_000 + 7_000 * u64::from(n)), url, thread_root: None });
+                }
+            }
+            st.set(SharedState { items, more: MoreHits::None, next: None });
+            (st, pictures)
+        });
+        let (all, safe, single) = (ctx.viewport_rect(), ctx.content_rect(), crate::layout::compact(ctx));
+        egui::Area::new(egui::Id::unique("shared-demo")).order(egui::Order::Middle).fixed_pos(all.min).show(ctx, |ui| {
+            egui::Painter::new(ctx.clone(), ui.layer_id(), all).rect_filled(all, 0., crate::chat_background(t));
+            ui.allocate_rect(all, egui::Sense::hover());
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(safe));
+            let mut out = Out::default();
+            crate::dir::panel_end("shared-demo").exact_size(if single { safe.width() } else { 420. }).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
+                if single { ui.add_space(4.); }
+                out = show(ui, st, pictures, None, &Default::default(), columns(single), t);
+            }));
+            // The other two tabs are other lists of the engine: only the two views of the media list switch here.
+            if let Some(tab) = out.tab.filter(|n| n.list() == st.tab.list()) { st.switch(tab); }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Noon of a day on the machine's clock: its month is the same in every zone the tests may run in.
+    fn at(y: i32, m: u32, d: u32) -> u64 {
+        use chrono::TimeZone;
+        chrono::Local.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap().timestamp_millis() as u64
+    }
+
+    fn dated(id: &str, kind: SharedKind, ts: u64) -> SharedItem {
+        SharedItem { ts, ..picture(id, kind) }
+    }
+
+    /// The names of the months drawn over `st`, top to bottom, with where each starts. The fixtures are of 2019 and 2020, so every name carries its year.
+    fn month_names(st: &mut State) -> Vec<egui::Pos2> {
+        let ctx = crate::icons::test_context();
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(360., 700.))), ..Default::default() }, |ui| {
+            show(ui, st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT);
+        });
+        output.textures_delta.clear();
+        output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(x) if x.galley.text().contains("2019") || x.galley.text().contains("2020") => Some(x.pos),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn months_follow_the_local_clock_and_an_item_out_of_turn_joins_its_month() {
+        use chrono::{FixedOffset, TimeZone, Utc};
+        use SharedKind::{Image, Video};
+        let ms = |y, mo, d, h| Utc.with_ymd_and_hms(y, mo, d, h, 30, 0).unwrap().timestamp_millis() as u64;
+        let (utc, rome) = (FixedOffset::east_opt(0).unwrap(), FixedOffset::east_opt(3600).unwrap());
+        // Newest first, as the engine gives them. «$late» carries a December stamp among November's; «$edge» is 23:30 UTC of 30 November
+        // and «$eve» 23:30 UTC of 31 December 2025: both are in the next month on a clock one hour ahead.
+        let items = [
+            dated("$dec", Image, ms(2026, 12, 5, 10)), dated("$edge", Image, ms(2026, 11, 30, 23)), dated("$nov", Video, ms(2026, 11, 12, 10)), dated("$late", Image, ms(2026, 12, 1, 10)),
+            dated("$one", Image, ms(2026, 10, 3, 10)), dated("$eve", Image, ms(2025, 12, 31, 23)), dated("$old", Image, ms(2025, 12, 1, 10)),
+        ];
+        let groups = |tz: &FixedOffset| {
+            shown(&items, Tab::Photos, tz).chunk_by(|a, b| time_fmt::month_in(a.ts, tz) == time_fmt::month_in(b.ts, tz)).map(|g| g.iter().map(|i| i.event_id.clone()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>()
+        };
+        // November holds one photo only (its video is on the other tab) and is still a month of its own.
+        assert_eq!(groups(&utc), ["$dec $late", "$edge", "$one", "$eve $old"]);
+        assert_eq!(groups(&rome), ["$dec $edge $late", "$one", "$eve", "$old"]);
+        assert_eq!(shown(&items, Tab::Videos, &utc).len(), 1);
+    }
+
+    #[test]
+    fn a_month_is_named_once_over_pages_and_refreshes_and_leaves_with_its_last_item() {
+        let page = |ids: &[(&str, u64)], more| SharedState { items: ids.iter().map(|(id, ts)| dated(id, SharedKind::Image, *ts)).collect(), more, next: None };
+        let (march, feb, dec) = (at(2020, 3, 20), at(2020, 2, 10), at(2019, 12, 24));
+        let mut st = State::new(scope(), Tab::Photos);
+        st.set(page(&[("$m2", march), ("$m1", at(2020, 3, 2)), ("$f1", feb)], MoreHits::Available));
+        let names = month_names(&mut st);
+        assert_eq!(names.len(), 2, "March and February");
+        assert!(names[0].x >= 12. && names[0].x == names[1].x && names[0].y < names[1].y, "{names:?}");
+        // The next page completes February and reaches last year: one more name, not two.
+        st.set(page(&[("$m2", march), ("$m1", at(2020, 3, 2)), ("$f1", feb), ("$f0", at(2020, 2, 1)), ("$d", dec)], MoreHits::Available));
+        assert_eq!(month_names(&mut st).len(), 3);
+        // A new picture arrives in the newest window: it joins March.
+        st.refresh(page(&[("$m3", at(2020, 3, 28)), ("$m2", march), ("$m1", at(2020, 3, 2))], MoreHits::Available));
+        assert_eq!(month_names(&mut st).len(), 3);
+        assert_eq!(st.visible.iter().map(|e| e.as_str().to_owned()).collect::<Vec<_>>(), ["$m3", "$m2", "$m1", "$f1", "$f0", "$d"]);
+        assert_eq!(st.viewer_items().iter().map(|i| i.id.as_str().to_owned()).collect::<Vec<_>>(), ["$m3", "$m2", "$m1", "$f1", "$f0", "$d"], "the names are no step of the viewer");
+        // The only picture of December 2019 is redacted: its name goes with it.
+        assert!(st.drop_gone(|id| id == "$d"));
+        assert_eq!(month_names(&mut st).len(), 2);
+        // Files and links are grouped the same way.
+        for tab in [Tab::Files, Tab::Links] {
+            let mut st = State::new(scope(), tab);
+            st.set(page(&[("$a", march), ("$b", feb), ("$c", feb)], MoreHits::None));
+            assert_eq!(month_names(&mut st).len(), 2, "{tab:?}");
+        }
+    }
 
     fn picture(id: &str, kind: SharedKind) -> SharedItem {
         SharedItem { event_id: id.into(), kind, sender: "@a:s".into(), sender_name: "A".into(), ts: 0, name: String::new(), size: None, duration_ms: None, url: None, thread_root: None }

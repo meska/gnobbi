@@ -645,6 +645,21 @@ menu	Bring All to Front	Összes előtérbe hozása
 	Sat	Szo
 	Sun	V
 
+# Months
+	January	Január
+	February	Február
+	March	Március
+	April	Április
+	May	Május
+	June	Június
+	July	Július
+	August	Augusztus
+	September	Szeptember
+	October	Október
+	November	November
+	December	December
+	{month} {year}	{year}. {month}
+
 # Poll results
 	selected	kiválasztva
 	Based on {votes}	Alapja: {votes}

@@ -644,6 +644,21 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	Sat	sob.
 	Sun	niedz.
 
+# Months
+	January	Styczeń
+	February	Luty
+	March	Marzec
+	April	Kwiecień
+	May	Maj
+	June	Czerwiec
+	July	Lipiec
+	August	Sierpień
+	September	Wrzesień
+	October	Październik
+	November	Listopad
+	December	Grudzień
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	wybrano
 	Based on {votes}	Na podstawie {votes}

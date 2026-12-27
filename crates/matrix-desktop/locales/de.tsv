@@ -730,6 +730,21 @@ menu	Bring All to Front	Alle nach vorne bringen
 	Sat	Sa.
 	Sun	So.
 
+# Months
+	January	Januar
+	February	Februar
+	March	März
+	April	April
+	May	Mai
+	June	Juni
+	July	Juli
+	August	August
+	September	September
+	October	Oktober
+	November	November
+	December	Dezember
+	{month} {year}	{month} {year}
+
 # Poll results
 	selected	ausgewählt
 	Based on {votes}	Basierend auf {votes}

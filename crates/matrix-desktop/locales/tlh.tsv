@@ -834,6 +834,21 @@ room_access	Public	HochvaD
 	Sparkles	ghon
 	Stickers not saved	nagh machmey pollu'be'
 	Sun	jaj wa'
+
+# Months
+	January	jar wa'
+	February	jar cha'
+	March	jar wej
+	April	jar loS
+	May	jar vagh
+	June	jar jav
+	July	jar Soch
+	August	jar chorgh
+	September	jar Hut
+	October	jar wa'maH
+	November	jar wa'maH wa'
+	December	jar wa'maH cha'
+	{month} {year}	{month} {year}
 	Text size	mu'mey tIn
 	The image is too large (25 MB at most).	vo'nIng tlhoy tIn (25 MB neH).
 	The name cannot be empty.	chImlaHbe' pong.
