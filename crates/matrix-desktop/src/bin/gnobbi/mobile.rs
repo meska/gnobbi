@@ -627,8 +627,13 @@ pub fn nav_offsets(progress: f32, width: f32, rtl: bool) -> (f32, f32) {
     (sign * -0.3 * (1. - progress) * width, sign * progress * width)
 }
 
+#[cfg(test)]
+thread_local! { pub static FORCE_REDUCE_MOTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
 /// iOS «Reduce Motion» (Settings > Accessibility); false elsewhere.
 pub fn reduce_motion() -> bool {
+    #[cfg(test)]
+    if FORCE_REDUCE_MOTION.get() { return true; }
     #[cfg(target_os = "ios")]
     {
         unsafe extern "C" {
@@ -642,6 +647,50 @@ pub fn reduce_motion() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| cfg!(debug_assertions) && matrix_desktop::hooks::var_os("GNOBBI_EGUI_REDUCE_MOTION").is_some())
     }
+}
+
+/// A screen reader is on: iOS and macOS say so for VoiceOver, Android for touch exploration (TalkBack). Elsewhere it is
+/// whether an assistive technology has asked for the accessibility tree, read through `node` (a widget of this pass).
+#[cfg_attr(any(target_os = "ios", target_os = "macos", target_os = "android"), allow(unused_variables))]
+pub fn screen_reader(ctx: &egui::Context, node: egui::Id) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        unsafe extern "C" {
+            fn UIAccessibilityIsVoiceOverRunning() -> bool;
+        }
+        unsafe { UIAccessibilityIsVoiceOverRunning() }
+    }
+    // macOS: the tree is asked by window managers and launchers too, so ask for VoiceOver itself.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // SAFETY: AppKit's shared workspace and a BOOL property of it.
+        unsafe {
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            msg_send![workspace, isVoiceOverEnabled]
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        touch_exploration()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    {
+        ctx.accesskit_node_builder(node, |_| ()).is_some()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn touch_exploration() -> bool {
+    use jni::{jni_sig, jni_str};
+    let mut on = false;
+    on_activity("touch exploration", |env, activity| {
+        let name = env.new_string("accessibility")?;
+        let manager = env.call_method(activity, jni_str!("getSystemService"), jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"), &[(&name).into()])?.l()?;
+        on = env.call_method(&manager, jni_str!("isTouchExplorationEnabled"), jni_sig!("()Z"), &[])?.z()?;
+        Ok(())
+    });
+    on
 }
 
 /// Test hook: GNOBBI_EGUI_NAV_PROGRESS=<0..1> holds the one-column navigation (chat over list, or the drawer on top) at that point, the page under it drawn too.

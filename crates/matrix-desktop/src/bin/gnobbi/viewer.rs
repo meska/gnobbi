@@ -25,11 +25,30 @@ const PLAY_ALPHA: u8 = 140;
 const PLAY_DISC: f32 = 56.;
 /// What is left to play in the position bar: 3:1 both from the veil under it and from the white played part.
 const TRACK_REST: egui::Color32 = egui::Color32::from_gray(118);
+/// Idle seconds before the controls over the media fade away, and how long the fade lasts.
+const IDLE: f64 = 3.;
+const FADE: f32 = 0.2;
+/// egui's animations are per context: each opened viewer takes its own.
+static FADES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// A video control's and a stepping button's square on touch.
 const TOUCH_CONTROL: f32 = 44.;
 
+/// The pass in which the pointer was last on a control over the media.
+fn over_key() -> egui::Id {
+    egui::Id::new("viewer-over-control")
+}
+
+/// `rect` is a control over the media: a pointer resting on it keeps them all there.
+fn mark(ui: &egui::Ui, rect: egui::Rect) {
+    if ui.rect_contains_pointer(rect) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|d| d.insert_temp(over_key(), pass));
+    }
+}
+
 /// A white icon on its dark disc, over the picture or the video.
 fn disc_button(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, icon: crate::icons::Icon, fill: bool, label: &str) -> egui::Response {
+    mark(ui, rect);
     // The disc itself darkens under the pointer: the stock hover fill is a light square that would swallow the white icon.
     let hot = ui.rect_contains_pointer(rect) || ui.memory(|m| m.has_focus(id));
     ui.painter().rect_filled(rect, rect.height() / 2., egui::Color32::from_black_alpha(if hot { OVERLAY_HOT_ALPHA } else { OVERLAY_ALPHA }));
@@ -208,13 +227,20 @@ pub struct Viewer {
     drag: egui::Vec2,
     /// The press has had two fingers or a zoomed photo: it pans or zooms, it never steps or closes.
     pinched: bool,
-    /// Phone: a tap has put the controls away (kept while stepping).
+    /// The controls are put away: idle for `IDLE`, or a tap on a phone (kept while stepping).
     bare: bool,
+    /// The controls' animation; `None` until the first frame, which is where they fade in from.
+    fade: Option<egui::Id>,
+    /// When the idle count started.
+    active_at: Option<f64>,
+    /// Last frame: something kept the controls; the video was paused, finished or broken.
+    held: bool,
+    stopped: bool,
 }
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -224,7 +250,7 @@ impl Viewer {
 
     /// Shows another picture of the chat from the start: normal size, its own original on the way.
     pub fn go(&mut self, to: &Item) {
-        *self = Self { window: self.window.take(), bare: self.bare, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
+        *self = Self { window: self.window.take(), bare: self.bare, fade: self.fade, active_at: self.active_at, ..Self::new(to.id.clone(), to.video, to.name.clone()) };
     }
 
     /// The viewer is on one of the first pictures of what the chat has loaded: older ones may be asked for (a picture not in the list, e.g. opened from a thread, never asks).
@@ -363,6 +389,7 @@ impl Viewer {
         let mute_right = if self.apple_controls() { expand.left() - OVERLAY_INSET } else { right };
         let mute = egui::Rect::from_min_size(egui::pos2((mute_right - side).max(button.right() + 56.), button.top()), egui::Vec2::splat(side));
         let bar = egui::Rect::from_min_max(egui::pos2(button.right() + OVERLAY_INSET, button.center().y - side / 2.), egui::pos2((mute.left() - OVERLAY_INSET).max(button.right() + 48.), button.center().y + side / 2.));
+        mark(ui, bar);
         let bar_resp = ui.interact(bar, ui.id().with("video-bar"), egui::Sense::click_and_drag());
         if let Some(at) = bar_resp.interact_pointer_pos().filter(|_| bar_resp.is_pointer_button_down_on() || bar_resp.clicked()) {
             self.controls.push(Control::Seek(seek_to(at.x, bar.x_range(), f64::from(view.duration)) as f32));
@@ -425,7 +452,20 @@ impl Viewer {
         let fill = ctx.global_style().visuals.panel_fill;
         let saves = !self.avatar;
         let sharing = shares();
-        egui::Area::new(egui::Id::new("viewer-full")).order(egui::Order::Foreground).fixed_pos(canvas.min).constrain(false)
+        let (moved, used, woke) = ctx.input(|i| {
+            let moved = !phone && i.events.iter().any(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseWheel { .. }));
+            let used = i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. }));
+            // Desktop: any key. Some arrive only as the text they type or as a clipboard command.
+            let typed = !phone && i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+            (moved, used, typed || i.key_pressed(egui::Key::Tab))
+        });
+        // A video that stops (paused, finished, broken) shows them again; an end that autoplay is about to leave does not.
+        let leaving = self.autoplay == Some(true) && items.iter().skip_while(|i| i.id != self.id).skip(1).any(|i| i.video);
+        let stopped = self.failed || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Error || (v.state == PlayerState::Paused && !leaving));
+        // On a phone a tap decides for itself, below.
+        if moved || woke || (stopped && !self.stopped) { self.bare = false; }
+        self.stopped = stopped;
+        egui::Area::new(egui::Id::new("viewer-full")).fade_in(!crate::mobile::reduce_motion()).order(egui::Order::Foreground).fixed_pos(canvas.min).constrain(false)
             .show(ctx, |ui| {
                 // An Area clips to the safe area: on a phone the media and the backdrop go beyond it.
                 if full { ui.set_clip_rect(canvas); }
@@ -441,7 +481,12 @@ impl Viewer {
                 // Where the media is fitted: the whole window upright; sideways between the notch sides so that nothing of it is hidden.
                 let media = if !full { area } else if window.width() > window.height() { egui::Rect::from_x_y_ranges(screen.x_range(), window.y_range()) } else { window };
                 let resp = ui.interact(area, ui.id().with("viewer-area"), egui::Sense::click_and_drag());
-                let shown = !(full && self.bare) || self.failed;
+                let shown = !self.bare || self.failed;
+                let still = crate::mobile::reduce_motion();
+                let opening = self.fade.is_none() && !still;
+                let id = *self.fade.get_or_insert_with(|| egui::Id::new(("viewer-controls", FADES.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
+                let alpha = ui.ctx().animate_bool_with_time(id, shown && !opening, if still { 0. } else { FADE });
+                if opening { ui.ctx().request_repaint(); }
                 if let (Some(anim), Some(original)) = (&self.anim, &self.original) {
                     anim.step(ui.ctx(), original);
                 }
@@ -466,6 +511,14 @@ impl Viewer {
                 if self.opening || self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Loading) {
                     ui.put(egui::Rect::from_center_size(media.center(), egui::Vec2::splat(24.)), egui::Spinner::new());
                 }
+                // Tablet and desktop: a tap or click on the bare picture brings them back and does nothing else.
+                // (A mouse that moved has already done so before the click.)
+                if !full && !shown && resp.clicked() {
+                    self.bare = false;
+                    ui.ctx().request_repaint();
+                }
+                // Fading: they are still drawn, fainter. Coming in, they take taps from the first frame.
+                let shown_now = shown || alpha > 0.;
                 if full {
                     // On a phone the tap is for the controls; on the disc of a paused video it still resumes.
                     if on_disc {
@@ -474,18 +527,23 @@ impl Viewer {
                         self.bare = !self.bare;
                         ui.ctx().request_repaint();
                     }
+                }
+                // Everything drawn from here on fades with the controls.
+                ui.multiply_opacity(alpha);
+                if full {
                     // After the picture, so that it is painted over it.
-                    if shown {
+                    if shown_now {
                         let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen));
                         self.top(&mut over, true, floating, (saves, sharing), transfer, &mut action);
                     }
                 }
-                if shown {
+                if shown_now {
                 // Stepping buttons over the picture's sides (the swipe does the same on a phone).
                 let reach = crate::mobile::target(TOUCH_CONTROL);
                 for (item, side, icon, label) in [(previous, media.left_center() + egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretLeft, i18n::t("Previous")), (next, media.right_center() - egui::vec2(reach / 2. + 4., 0.), crate::icons::Icon::CaretRight, i18n::t("Next"))] {
                     if let Some(item) = item {
                         let rect = egui::Rect::from_center_size(side, egui::Vec2::splat(reach));
+                        mark(ui, rect);
                         let id = ui.id().with(("step", label));
                         let step = if full { disc_button(ui, rect, id, icon, false, label) } else { crate::icons::button_at(ui, rect, id, icon, false, crate::metrics::get().icon, label, None, true, 1.) };
                         if step.clicked() {
@@ -509,6 +567,7 @@ impl Viewer {
                     let width = (ui.painter().layout_no_wrap(text.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE).size().x + side).max(side);
                     let rect = egui::Rect::from_min_size(screen.left_bottom() + egui::vec2(OVERLAY_INSET, -(OVERLAY_INSET + side)), egui::vec2(width, side));
                     ui.painter().rect_filled(rect, side / 2., egui::Color32::from_black_alpha(OVERLAY_ALPHA));
+                    mark(ui, rect);
                     counter_right = rect.right();
                     ui.scope(|ui| {
                         ui.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
@@ -529,9 +588,42 @@ impl Viewer {
                     if save { action = self.save_action(); }
                 }
                 }
+                self.count_idle(ui, resp.layer_id, resp.id, used || moved || woke);
+                // Desktop: the pointer resting on the media leaves with the controls.
+                if !phone && self.bare && !self.failed && resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::None); }
                 });
             });
         action
+    }
+
+    /// The idle count, at the end of the frame: anything in `keeps` restarts it, `IDLE` seconds without any put the controls away.
+    fn count_idle(&mut self, ui: &egui::Ui, layer: egui::LayerId, area: egui::Id, used: bool) {
+        let ctx = ui.ctx();
+        let pass = ctx.cumulative_pass_nr();
+        let playing = self.playing.as_ref().is_some_and(|(_, v)| v.state == PlayerState::Playing);
+        // Keyboard focus on a control of the viewer (not on what lies under it).
+        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|r| r.id != area).is_some_and(|r| r.layer_id == layer);
+        let keeps = self.failed || self.opening || (if self.video { !playing } else { self.original.is_none() })
+            || self.zoom > 1. || focused
+            || (!crate::mobile::touch() && ctx.data(|d| d.get_temp::<u64>(over_key())) == Some(pass))
+            || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
+        let now = ctx.input(|i| i.time);
+        // The frame a hold ends starts the count too: it may have lasted long with nothing drawn.
+        let restart = std::mem::replace(&mut self.held, keeps) || keeps || used;
+        if self.bare { return; }
+        let since = self.active_at.filter(|_| !restart).unwrap_or(now);
+        self.active_at = Some(since);
+        let left = IDLE - (now - since);
+        if keeps {
+        } else if left > 0. {
+            ctx.request_repaint_after(Duration::from_secs_f64(left));
+        } else if crate::mobile::screen_reader(ctx, area) {
+            self.active_at = Some(now);
+            ctx.request_repaint_after(Duration::from_secs_f64(IDLE));
+        } else {
+            self.bare = true;
+            ctx.request_repaint();
+        }
     }
 
     /// The top row, the transfer bar of a video being opened and the error of a failed picture; `over`: they float on the media.
@@ -661,6 +753,7 @@ fn autoplay_switch(ui: &mut egui::Ui, corner: egui::Pos2, room: f32, on: bool) -
     let text = (text_room >= 32.).then(|| ui.painter().layout_job(job));
     let size = egui::vec2(pad + text.as_ref().map_or(0., |t| t.size().x + gap) + track.x + pad, side);
     let rect = egui::Rect::from_min_size(corner - size, size);
+    mark(ui, rect);
     let resp = ui.interact(rect, ui.id().with("video-autoplay"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Switch, true, on, label));
     let hot = resp.hovered() || resp.has_focus();
@@ -1250,3 +1343,6 @@ mod layout_tests;
 #[cfg(test)]
 #[path = "viewer_state_tests.rs"]
 mod state_tests;
+#[cfg(test)]
+#[path = "viewer_idle_tests.rs"]
+mod idle_tests;
