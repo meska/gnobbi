@@ -546,6 +546,7 @@ features = [
     "fs",
     "rt",
     "macros",
+    "time",
 ]
 default-features = false
 

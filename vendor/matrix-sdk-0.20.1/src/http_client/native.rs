@@ -30,7 +30,9 @@ use reqwest::tls;
 use ruma::api::{IncomingResponse, IncomingResponseExt as _, error::FromHttpResponseError};
 use tracing::{debug, info, warn};
 
-use super::{DEFAULT_REQUEST_TIMEOUT, HttpClient, TransmissionProgress, response_to_http_response};
+use super::{
+    DEFAULT_REQUEST_TIMEOUT, HttpClient, TransmissionProgress, response_to_http_response, throttle,
+};
 use crate::{
     HttpResult,
     config::RequestConfig,
@@ -281,6 +283,59 @@ pub(super) async fn execute_request(
     config: RequestConfig,
     send_progress: SharedObservable<TransmissionProgress>,
 ) -> Result<http::Response<Bytes>, HttpError> {
+    // Gnobbi: per-homeserver cap and 429 pause, see `throttle`.
+    let server = throttle::server(request.uri().authority().map_or("", |a| a.as_str()));
+    let (lane, resendable) = throttle::lane(request.method(), request.uri().path());
+    let _permit = server.permit(lane).await;
+    let mut resends = if resendable { 2 } else { 0 };
+
+    loop {
+        server.wait(lane).await;
+        let sent = tokio::time::Instant::now();
+        let response = start_request(client, request, config, send_progress.clone()).await?;
+
+        if response.status() != http::StatusCode::TOO_MANY_REQUESTS
+            || !throttle::pauses_the_server(request.uri().path())
+        {
+            if response.status().is_success() {
+                server.accepted(sent);
+            }
+            return match config.max_response_size {
+                Some(limit) => {
+                    bounded_response_to_http_response(response, limit, config.response_progress)
+                        .await
+                }
+                None => Ok(response_to_http_response(response).await?),
+            };
+        }
+
+        // Status and headers are enough to pause, even if the body is unreadable.
+        let mut head = http::Response::new(&[][..]);
+        *head.status_mut() = response.status();
+        *head.headers_mut() = response.headers().clone();
+        let response =
+            bounded_response_to_http_response(response, throttle::REFUSAL_MAX_BYTES, None)
+                .await
+                .inspect_err(|_| server.refused(head))?;
+        let (parts, body) = response.into_parts();
+        server.refused(http::Response::from_parts(parts.clone(), &body[..]));
+
+        if let Some(limit) = config.max_response_size.filter(|limit| body.len() > *limit) {
+            return Err(HttpError::ResponseTooLarge { limit });
+        }
+        if resends == 0 {
+            return Ok(http::Response::from_parts(parts, body));
+        }
+        resends -= 1;
+    }
+}
+
+async fn start_request(
+    client: &reqwest::Client,
+    request: &http::Request<Bytes>,
+    config: RequestConfig,
+    send_progress: SharedObservable<TransmissionProgress>,
+) -> Result<reqwest::Response, HttpError> {
     use std::convert::Infallible;
 
     use futures_util::stream;
@@ -320,13 +375,7 @@ pub(super) async fn execute_request(
         request
     };
 
-    let response = client.execute(request).await?;
-    match config.max_response_size {
-        Some(limit) => {
-            bounded_response_to_http_response(response, limit, config.response_progress).await
-        }
-        None => Ok(response_to_http_response(response).await?),
-    }
+    Ok(client.execute(request).await?)
 }
 
 async fn bounded_response_to_http_response(

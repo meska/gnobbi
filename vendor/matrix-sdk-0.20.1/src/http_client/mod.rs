@@ -42,6 +42,8 @@ use crate::{HttpResult, config::RequestConfig, error::HttpError};
 
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod throttle;
 #[cfg(target_family = "wasm")]
 mod wasm;
 

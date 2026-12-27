@@ -1141,3 +1141,316 @@ diff --git a/src/event_cache/mod.rs b/src/event_cache/mod.rs
 
          Ok(())
      }
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-27 14:07:30
++++ b/Cargo.toml	2026-12-27 14:07:30
+@@ -546,6 +546,7 @@
+     "fs",
+     "rt",
+     "macros",
++    "time",
+ ]
+ default-features = false
+
+diff -ruN a/src/client/mod.rs b/src/client/mod.rs
+--- a/src/client/mod.rs	2026-12-27 14:07:30
++++ b/src/client/mod.rs	2026-12-27 14:07:30
+@@ -791,6 +791,15 @@
+         self.inner.http_client.request_config
+     }
+
++    /// Gnobbi: whether requests to this client's homeserver are waiting (or easing back) after a `429`.
++    #[cfg(not(target_family = "wasm"))]
++    pub fn is_throttled(&self) -> bool {
++        let url = self.homeserver();
++        let host = url.host_str().unwrap_or_default();
++        let authority = url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
++        crate::http_client::throttle::server(&authority).is_holding()
++    }
++
+     /// Check whether the client has been activated.
+     ///
+     /// A client is considered active when:
+diff -ruN a/src/http_client/mod.rs b/src/http_client/mod.rs
+--- a/src/http_client/mod.rs	2026-12-27 14:07:30
++++ b/src/http_client/mod.rs	2026-12-27 14:07:30
+@@ -42,6 +42,8 @@
+
+ #[cfg(not(target_family = "wasm"))]
+ mod native;
++#[cfg(not(target_family = "wasm"))]
++pub(crate) mod throttle;
+ #[cfg(target_family = "wasm")]
+ mod wasm;
+
+diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
+--- a/src/http_client/native.rs	2026-12-27 14:07:30
++++ b/src/http_client/native.rs	2026-12-27 14:07:30
+@@ -30,7 +30,9 @@
+ use ruma::api::{IncomingResponse, IncomingResponseExt as _, error::FromHttpResponseError};
+ use tracing::{debug, info, warn};
+
+-use super::{DEFAULT_REQUEST_TIMEOUT, HttpClient, TransmissionProgress, response_to_http_response};
++use super::{
++    DEFAULT_REQUEST_TIMEOUT, HttpClient, TransmissionProgress, response_to_http_response, throttle,
++};
+ use crate::{
+     HttpResult,
+     config::RequestConfig,
+@@ -281,6 +283,59 @@
+     config: RequestConfig,
+     send_progress: SharedObservable<TransmissionProgress>,
+ ) -> Result<http::Response<Bytes>, HttpError> {
++    // Gnobbi: per-homeserver cap and 429 pause, see `throttle`.
++    let server = throttle::server(request.uri().authority().map_or("", |a| a.as_str()));
++    let (lane, resendable) = throttle::lane(request.method(), request.uri().path());
++    let _permit = server.permit(lane).await;
++    let mut resends = if resendable { 2 } else { 0 };
++
++    loop {
++        server.wait(lane).await;
++        let sent = tokio::time::Instant::now();
++        let response = start_request(client, request, config, send_progress.clone()).await?;
++
++        if response.status() != http::StatusCode::TOO_MANY_REQUESTS
++            || !throttle::pauses_the_server(request.uri().path())
++        {
++            if response.status().is_success() {
++                server.accepted(sent);
++            }
++            return match config.max_response_size {
++                Some(limit) => {
++                    bounded_response_to_http_response(response, limit, config.response_progress)
++                        .await
++                }
++                None => Ok(response_to_http_response(response).await?),
++            };
++        }
++
++        // Status and headers are enough to pause, even if the body is unreadable.
++        let mut head = http::Response::new(&[][..]);
++        *head.status_mut() = response.status();
++        *head.headers_mut() = response.headers().clone();
++        let response =
++            bounded_response_to_http_response(response, throttle::REFUSAL_MAX_BYTES, None)
++                .await
++                .inspect_err(|_| server.refused(head))?;
++        let (parts, body) = response.into_parts();
++        server.refused(http::Response::from_parts(parts.clone(), &body[..]));
++
++        if let Some(limit) = config.max_response_size.filter(|limit| body.len() > *limit) {
++            return Err(HttpError::ResponseTooLarge { limit });
++        }
++        if resends == 0 {
++            return Ok(http::Response::from_parts(parts, body));
++        }
++        resends -= 1;
++    }
++}
++
++async fn start_request(
++    client: &reqwest::Client,
++    request: &http::Request<Bytes>,
++    config: RequestConfig,
++    send_progress: SharedObservable<TransmissionProgress>,
++) -> Result<reqwest::Response, HttpError> {
+     use std::convert::Infallible;
+
+     use futures_util::stream;
+@@ -320,13 +375,7 @@
+         request
+     };
+
+-    let response = client.execute(request).await?;
+-    match config.max_response_size {
+-        Some(limit) => {
+-            bounded_response_to_http_response(response, limit, config.response_progress).await
+-        }
+-        None => Ok(response_to_http_response(response).await?),
+-    }
++    Ok(client.execute(request).await?)
+ }
+
+ async fn bounded_response_to_http_response(
+diff -ruN a/src/http_client/throttle.rs b/src/http_client/throttle.rs
+--- a/src/http_client/throttle.rs	1970-01-01 01:00:00
++++ b/src/http_client/throttle.rs	2026-12-27 14:07:30
+@@ -0,0 +1,178 @@
++//! Gnobbi: courtesy towards each homeserver, shared by every client of the process that talks to it: bounded parallel
++//! reads, a common pause after a `429`, and requests let through one at a time when the pause ends.
++
++use std::{
++    collections::HashMap,
++    sync::{Arc, LazyLock, Mutex, MutexGuard},
++    time::Duration,
++};
++
++use ruma::api::{
++    EndpointError as _,
++    error::{Error as ApiError, ErrorKind, RetryAfter},
++};
++use tokio::{
++    sync::{Semaphore, SemaphorePermit},
++    time::{Instant, sleep, sleep_until},
++};
++use tracing::warn;
++
++/// Like a browser per host. Sync and writes have no cap, so a queue of downloads never holds them up.
++const MEDIA_PARALLEL: usize = 6;
++const READ_PARALLEL: usize = 8;
++/// After a pause, for this long, each lane lets one request through every [`SPACING`].
++const RECOVERY: Duration = Duration::from_secs(10);
++const SPACING: Duration = Duration::from_millis(200);
++/// Without an indication from the server: 2, 4, 8, ... seconds, up to this.
++const MAX_BACKOFF: Duration = Duration::from_secs(60);
++/// A server cannot silence an account for longer than this in one answer.
++const MAX_PAUSE: Duration = Duration::from_secs(3600);
++
++#[derive(Clone, Copy)]
++pub(super) enum Lane {
++    Other,
++    Read,
++    Media,
++}
++
++/// Also tells whether the request can be sent again after a `429` without surprising the caller: reads and syncs.
++pub(super) fn lane(method: &http::Method, path: &str) -> (Lane, bool) {
++    if path.ends_with("/sync") {
++        (Lane::Other, true)
++    } else if method != http::Method::GET {
++        (Lane::Other, false)
++    } else if path.contains("/media/") {
++        (Lane::Media, true)
++    } else {
++        (Lane::Read, true)
++    }
++}
++
++/// Synapse limits these per action and per user (a second presence update within 10 s is refused): the caller handles
++/// the refusal, and it says nothing about the rest of the traffic.
++pub(super) fn pauses_the_server(path: &str) -> bool {
++    !(path.contains("/presence/") || path.ends_with("/login"))
++}
++
++#[derive(Default)]
++struct Pause {
++    until: Option<Instant>,
++    strikes: u32,
++}
++
++pub(crate) struct Server {
++    pause: Mutex<Pause>,
++    turns: [tokio::sync::Mutex<()>; 3],
++    media: Semaphore,
++    reads: Semaphore,
++}
++
++static SERVERS: LazyLock<Mutex<HashMap<String, Arc<Server>>>> = LazyLock::new(Default::default);
++
++fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
++    mutex.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// The state shared by all requests to one `host[:port]`.
++pub(crate) fn server(authority: &str) -> Arc<Server> {
++    lock(&SERVERS)
++        .entry(authority.to_ascii_lowercase())
++        .or_insert_with(|| {
++            Arc::new(Server {
++                pause: Default::default(),
++                turns: Default::default(),
++                media: Semaphore::new(MEDIA_PARALLEL),
++                reads: Semaphore::new(READ_PARALLEL),
++            })
++        })
++        .clone()
++}
++
++impl Server {
++    pub(super) async fn permit(&self, lane: Lane) -> Option<SemaphorePermit<'_>> {
++        match lane {
++            Lane::Other => None,
++            // Never closed, so never an error.
++            Lane::Read => self.reads.acquire().await.ok(),
++            Lane::Media => self.media.acquire().await.ok(),
++        }
++    }
++
++    /// Paused, or just out of a pause.
++    pub(crate) fn is_holding(&self) -> bool {
++        lock(&self.pause)
++            .until
++            .is_some_and(|until| Instant::now() < until + RECOVERY)
++    }
++
++    /// Returns when a request may leave. Waiters queue per lane (fair, and cancelling one frees its turn).
++    pub(super) async fn wait(&self, lane: Lane) {
++        if !self.is_holding() {
++            return;
++        }
++        let _turn = self.turns[lane as usize].lock().await;
++        loop {
++            let until = lock(&self.pause).until;
++            if let Some(until) = until {
++                sleep_until(until).await;
++            }
++            sleep(SPACING).await;
++            // Another 429 may have arrived meanwhile.
++            if lock(&self.pause)
++                .until
++                .is_none_or(|until| until <= Instant::now())
++            {
++                return;
++            }
++        }
++    }
++
++    /// A `429` arrived: everything to this server waits.
++    pub(super) fn refused(&self, response: http::Response<&[u8]>) {
++        let header = response
++            .headers()
++            .get(http::header::RETRY_AFTER)
++            .and_then(|value| RetryAfter::try_from(value).ok());
++        let error = ApiError::from_http_response(response);
++        let asked = match error.error_kind() {
++            Some(ErrorKind::LimitExceeded(limit)) => limit.retry_after,
++            _ => None,
++        };
++        let asked = asked.or(header).map(|after| match after {
++            RetryAfter::Delay(delay) => delay,
++            RetryAfter::DateTime(at) => at
++                .duration_since(std::time::SystemTime::now())
++                .unwrap_or_default(),
++        });
++
++        let now = Instant::now();
++        let mut pause = lock(&self.pause);
++        // Requests already in flight when the pause began are the same episode, not a reason to back off more.
++        let new_episode = pause.until.is_none_or(|until| until <= now);
++        if new_episode {
++            pause.strikes += 1;
++        }
++        let wait = asked
++            .unwrap_or_else(|| Duration::from_secs(1 << pause.strikes.min(6)).min(MAX_BACKOFF))
++            .min(MAX_PAUSE);
++        pause.until = pause.until.max(Some(now + wait));
++        if new_episode {
++            // No URL, server name or token: this goes to the error log.
++            warn!(
++                "429 from a homeserver: its requests wait {} ms",
++                wait.as_millis()
++            );
++        }
++    }
++
++    /// A request sent after the last pause got through: the next backoff starts from the bottom.
++    pub(super) fn accepted(&self, sent: Instant) {
++        let mut pause = lock(&self.pause);
++        if pause.until.is_some_and(|until| sent >= until) {
++            pause.strikes = 0;
++        }
++    }
++}
++
++/// Most a `429` body is read, whatever the request's own limit.
++pub(super) const REFUSAL_MAX_BYTES: usize = 64 * 1024;

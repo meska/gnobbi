@@ -11,16 +11,21 @@ tokio::task_local! {
 }
 
 async fn cancellable<T>(
+    client: &matrix_sdk::Client,
     tag: &RequestTag,
     future: impl std::future::Future<Output = Result<T, MediaError>>,
 ) -> Result<T, MediaError> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut future = std::pin::pin!(future);
     loop {
         if tag.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
         let now = tokio::time::Instant::now();
+        // Waiting out a server's 429 is not a failed download.
+        if client.is_throttled() {
+            deadline = now + Duration::from_secs(15);
+        }
         if now >= deadline {
             return Err(MediaError::Deadline);
         }
@@ -180,7 +185,7 @@ pub(crate) async fn download_video_thumbnail(
         .get_room(&room_id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
         .ok_or(MediaError::InvalidScope)?;
-    cancellable(tag, async {
+    cancellable(client, tag, async {
         let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error)?;
         if redacted(event.raw()) {
             return Err(MediaError::NotFound);
@@ -314,7 +319,7 @@ pub(crate) async fn download_png(
     let began = std::time::Instant::now();
     matrix_domain::vtrace!("engine download start id={} original={}", event_id, original);
     let svg_started = std::sync::atomic::AtomicBool::new(false);
-    let result = cancellable(tag, async {
+    let result = cancellable(client, tag, async {
         let event = local_or_fetch_event(&room, &event_id).await.map_err(fetch_error);
         matrix_domain::vtrace!("engine event loaded id={} ok={} after_ms={}", event_id, event.is_ok(), began.elapsed().as_millis());
         let event = event?;
