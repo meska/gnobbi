@@ -67,10 +67,13 @@ pub enum Backend {
 impl Backend {
     /// Call on a worker only when video is first needed, not at app startup.
     pub fn packaged() -> Self {
-        match packaged_location() {
-            Ok((path, pin)) => Self::detect(path, pin, std::time::Duration::from_secs(15)),
-            Err(_) => Self::Unavailable,
-        }
+        let Ok((path, pin)) = packaged_location() else {
+            tracing::warn!("video: this package has no video player component");
+            return Self::Unavailable;
+        };
+        let backend = Self::detect(path, pin, std::time::Duration::from_secs(15));
+        if !backend.available() { tracing::warn!("video: the player component did not start (missing or GStreamer not usable)"); }
+        backend
     }
     /// The packaged helper, probed once per run, on first use (a worker, never startup).
     pub fn shared() -> Self {

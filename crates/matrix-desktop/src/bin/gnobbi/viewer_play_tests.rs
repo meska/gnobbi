@@ -69,7 +69,7 @@ fn failed_preview_keeps_open_fallback() {
     let mut v = Viewer::new(EventId::new("$v"), true, "clip".into());
     v.failed = true;
     let mut actions = Vec::new();
-    crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Open")), |ui| {
+    crate::media_cards::probe::press(vec2(436., 800.), Some(i18n::t("Open with system app")), |ui| {
         actions.push(matches!(v.show(ui.ctx(), None, &[], None), Action::Open));
     });
     assert!(actions.into_iter().any(|a| a));

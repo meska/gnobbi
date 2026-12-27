@@ -457,8 +457,6 @@ pub struct Session {
     video_wanted: Option<EventId>,
     /// Videos whose bytes could not be had; `true` when it is final. A passing failure is asked again only on the user's own step.
     video_failed: std::collections::HashMap<String, bool>,
-    /// The viewer's video got as far as playing or pausing (Linux): a later failure offers «Open», an earlier one is the Play's answer.
-    video_started: bool,
     /// `Preferences::video_viewer_muted`, mirrored by [`Session::sync_viewer_muted`].
     viewer_muted: Option<bool>,
     /// The user changed it in the viewer and the preference does not know yet.
@@ -853,7 +851,6 @@ impl Session {
             thread_ask: Default::default(),
             video_wanted: None,
             video_failed: Default::default(),
-            video_started: false,
             viewer_muted: None,
             viewer_muted_unsaved: false,
             autoplay: false,
@@ -4100,7 +4097,7 @@ impl Session {
         self.media.cancel_original();
         (self.viewer_asked_at, self.viewer_failed_at, self.viewer_retries) = (None, None, 0);
         if !video { self.media.request_original(scope, id.clone()); }
-        // The tap is the user's Play: without an in-app player it goes straight to the system's (Linux), no viewer in between.
+        // The tap is the user's Play: with the «System player» preference (Linux) it goes straight there, no viewer in between.
         if video {
             self.video.request_probe();
             if self.video.external() {
@@ -4130,7 +4127,10 @@ impl Session {
             if let Some(viewer) = &mut self.viewer { viewer.opening = true; }
             return;
         }
-        if !self.video.supported() { return; }
+        if !self.video.supported() {
+            if self.video.missing() && let Some(viewer) = &mut self.viewer { (viewer.opening, viewer.failed) = (false, true); }
+            return;
+        }
         // A passing failure (a read ahead may have met it) is tried again on arrival, the user's or autoplay's: it skips only if that fails too.
         if self.video_failed.get(id.as_str()) == Some(&false) {
             self.video_failed.remove(id.as_str());
@@ -4148,7 +4148,6 @@ impl Session {
     }
 
     fn viewer_video_play(&mut self, id: &EventId) {
-        self.video_started = false;
         // Autoplay carries the sound on; else the grid viewer's remembered choice.
         self.video.open_fullscreen(id.as_str(), self.autoplayed.or(self.viewer_muted.filter(|_| self.viewer_shared)));
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.id == *id) { viewer.opening = false; }
@@ -4293,13 +4292,8 @@ impl Session {
         if pending && !self.video.probe_pending() {
             if !self.video.supported() {
                 let waiting = self.video_wanted.take();
-                match self.viewer.as_ref().filter(|v| waiting.as_ref() == Some(&v.id)).map(|v| (v.id.clone(), v.name.clone())) {
-                    Some((id, name)) if self.video.external() => {
-                        self.close_viewer();
-                        self.open_file(id, name);
-                    }
-                    _ => if let Some(viewer) = &mut self.viewer { viewer.opening = false; },
-                }
+                let failed = self.video.missing();
+                if let Some(viewer) = self.viewer.as_mut().filter(|v| waiting.as_ref() == Some(&v.id)) { (viewer.opening, viewer.failed) = (false, failed); }
             } else if let Some(id) = self.video_wanted.clone() && self.video.has(id.as_str()) {
                 self.video_wanted = None;
                 self.viewer_video_play(&id);
@@ -4356,24 +4350,11 @@ impl Session {
         }
         let seen = std::mem::take(&mut self.video_seen);
         self.video.frame(ctx, if crate::suspend::is_suspended() || covered { &[] } else { &seen });
-        // A video autoplay went to and the player cannot play: the error line, never another app opening by itself.
-        if self.autoplayed.is_some() && self.video.fullscreen().is_some_and(|(_, view)| view.state == matrix_desktop::video_player::PlayerState::Error) {
-            tracing::warn!("autoplay: the player could not play the video");
+        // The player cannot play this clip: the error line with its button, never another app opening by itself.
+        if let Some(viewer) = &mut self.viewer && self.video.fullscreen().is_some_and(|(key, view)| key == viewer.id.as_str() && view.state == matrix_desktop::video_player::PlayerState::Error) {
+            tracing::warn!("video: the player could not play the clip");
             self.video.close_fullscreen();
-            if let Some(viewer) = &mut self.viewer { viewer.failed = true; }
-        }
-        // The Play that opened the viewer met a clip the player cannot decode: the system's player gets it now, no second Play.
-        if cfg!(target_os = "linux") && let Some(viewer) = &self.viewer
-            && let Some((key, view)) = self.video.fullscreen() && key == viewer.id.as_str() {
-            match view.state {
-                matrix_desktop::video_player::PlayerState::Playing | matrix_desktop::video_player::PlayerState::Paused => self.video_started = true,
-                matrix_desktop::video_player::PlayerState::Error if !self.video_started => {
-                    let (id, name) = (viewer.id.clone(), viewer.name.clone());
-                    self.close_viewer();
-                    self.open_file(id, name);
-                }
-                _ => {}
-            }
+            viewer.failed = true;
         }
         self.autoplay_next(ctx);
     }
@@ -6085,45 +6066,46 @@ mod leave_tests {
         }
     }
 
-    /// A tap on a video the app cannot play (no helper, or the «System player» preference) is the user's Play: the system's
-    /// player gets the file, the viewer never opens, and nothing reaches the opener without that tap.
+    /// «System player» is the user's choice: the tap goes straight to it, no viewer, and nothing before that tap. Without the
+    /// preference a missing player never opens another app: the viewer shows its error line.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_tap_goes_straight_to_the_system_player_when_the_app_has_none_and_never_before() {
+    fn a_tap_goes_to_the_system_player_only_when_the_preference_says_so() {
         let ctx = crate::icons::test_context();
         let no_player = || crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
         let preference = || { let mut ui = crate::video_ui::VideoUi::with(true, |_| Box::new(|_| panic!("no in-app player is opened"))); ui.set_system(true); ui };
-        for (name, video) in [("no backend", no_player as fn() -> crate::video_ui::VideoUi), ("preference", preference)] {
+        for (name, video, external) in [("no backend", no_player as fn() -> crate::video_ui::VideoUi, false), ("preference", preference, true)] {
             let mut s = session();
             s.draft_scope = Some(scope("a"));
             s.video = video();
             s.video_seen = vec!["$clip".into()];
             s.drive_video(&ctx);
             assert!(s.file_request().is_none() && s.viewer.is_none(), "{name}: showing the bubble starts nothing");
-            s.open_viewer(EventId::new("$clip"), true, "clip.mp4".into());
-            assert_eq!((s.file_request(), s.viewer.is_none()), (Some(false), true), "{name}: Play opens the file, not the viewer");
+            s.open_viewer(EventId::new("$clip"), true, "clip.webm".into());
+            s.drive_video(&ctx);
+            assert_eq!(s.file_request(), external.then_some(false), "{name}");
+            assert_eq!(s.viewer.as_ref().map(|v| (v.failed, v.opening)), (!external).then_some((true, false)), "{name}");
         }
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_tap_that_waits_for_the_probe_ends_in_the_system_player_when_there_is_no_helper() {
+    fn a_tap_that_waits_for_the_probe_ends_on_the_error_line_when_there_is_no_helper() {
         let ctx = crate::icons::test_context();
         let mut s = session();
         s.draft_scope = Some(scope("a"));
         s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
         s.video.settle_probe_unavailable();
-        s.open_viewer(EventId::new("$clip"), true, "clip.mp4".into());
+        s.open_viewer(EventId::new("$clip"), true, "clip.webm".into());
         assert!(s.viewer.as_ref().unwrap().opening && s.file_request().is_none(), "waiting for the probe, nothing opened");
         s.drive_video(&ctx);
-        assert_eq!((s.file_request(), s.viewer.is_none()), (Some(false), true));
+        let viewer = s.viewer.as_ref().expect("the viewer stays");
+        assert_eq!((viewer.failed, viewer.opening, s.file_request()), (true, false, None));
     }
 
-    /// The helper is there but cannot decode this clip (H.264 missing): the Play that opened the viewer ends in the system's player;
-    /// a clip that played and then failed only offers «Open».
-    #[cfg(target_os = "linux")]
+    /// The player is there but cannot play this clip (a codec is missing), at once or half way: the error line, never another app.
     #[test]
-    fn a_clip_the_helper_cannot_decode_goes_to_the_system_player_on_the_same_play() {
+    fn a_clip_the_player_cannot_play_ends_on_the_error_line_and_opens_nothing() {
         use matrix_desktop::video_backend::{Frame, Playback};
         use std::{cell::Cell, rc::Rc};
         struct Player(Rc<Cell<bool>>);
@@ -6140,7 +6122,7 @@ mod leave_tests {
             fn ended(&self) -> bool { false }
             fn frame(&self) -> Option<Frame> { None }
         }
-        for (played_first, to_system) in [(false, true), (true, false)] {
+        for played_first in [false, true] {
             let mut s = session();
             s.draft_scope = Some(scope("a"));
             let fail = Rc::new(Cell::new(!played_first));
@@ -6150,12 +6132,13 @@ mod leave_tests {
             }));
             let event = EventId::new("$clip");
             s.video.put(event.as_str(), vec![1u8].into());
-            s.open_viewer(event, true, "clip.mp4".into());
+            s.open_viewer(event, true, "clip.webm".into());
             let ctx = crate::icons::test_context();
             for _ in 0..3 { s.drive_video(&ctx); }
             fail.set(true);
             for _ in 0..3 { s.drive_video(&ctx); }
-            assert_eq!((s.file_request(), s.viewer.is_none()), (to_system.then_some(false), to_system), "played_first={played_first}");
+            let viewer = s.viewer.as_ref().expect("the viewer stays");
+            assert_eq!((viewer.failed, s.file_request()), (true, None), "played_first={played_first}");
         }
     }
 

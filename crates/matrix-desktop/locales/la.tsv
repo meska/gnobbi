@@ -487,6 +487,7 @@ room_access	Invite only	Solo invitatu
 	Banned list unavailable	Index prohibitorum non praesto est
 	Can't write to this location	In hoc loco scribi non potest
 	Cannot open the content	Contentum aperiri non potest
+	Open with system app	Programmate systematis aperi
 	Change password	Muta signum arcanum
 	Checking permissions…	Permissiones inspiciuntur…
 	Choose a file that does not exist yet	Elige documentum quod nondum exstat

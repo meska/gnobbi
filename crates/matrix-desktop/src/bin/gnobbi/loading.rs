@@ -282,7 +282,12 @@ impl Line {
 /// A failure and (with `retry`) «Retry» on one line, from the `align` edge or centred; the button goes under the text only when
 /// both do not fit, on the same edge. True when pressed.
 pub fn error_line(ui: &mut egui::Ui, text: &str, retry: bool, ink: Color32, align: egui::Align) -> bool {
-    let (label, side) = (i18n::t("Retry"), crate::metrics::button());
+    action_line(ui, text, retry.then(|| i18n::t("Retry")), ink, align)
+}
+
+/// `error_line` with a button of its own (`action`: its label).
+pub fn action_line(ui: &mut egui::Ui, text: &str, action: Option<&str>, ink: Color32, align: egui::Align) -> bool {
+    let (retry, label, side) = (action.is_some(), action.unwrap_or_default(), crate::metrics::button());
     let width = |s: &str, style: egui::TextStyle| ui.painter().layout_no_wrap(s.into(), style.resolve(ui.style()), Color32::WHITE).size().x;
     let button = if retry { (width(label, egui::TextStyle::Button) + 2. * ui.spacing().button_padding.x).max(side) + ui.spacing().item_spacing.x } else { 0. };
     let free = ui.available_width() - width(text, egui::TextStyle::Body) - button;

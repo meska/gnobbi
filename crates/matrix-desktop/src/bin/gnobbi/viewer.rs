@@ -66,11 +66,11 @@ pub fn titlebar_strip(ui: &mut egui::Ui, fill: egui::Color32) {
     });
 }
 
-/// The error line of a failed picture, centred, with «Retry» (if `retry`); true when pressed.
-fn failure(ui: &mut egui::Ui, retry: bool) -> bool {
+/// The error line of a failed item, centred, with its button (`action`: the label); true when pressed.
+fn failure(ui: &mut egui::Ui, action: Option<&str>) -> bool {
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
         let ink = ui.visuals().text_color();
-        crate::loading::error_line(ui, i18n::t("Cannot open the content"), retry, ink, egui::Align::Center)
+        crate::loading::action_line(ui, i18n::t("Cannot open the content"), action, ink, egui::Align::Center)
     }).inner
 }
 
@@ -551,19 +551,22 @@ impl Viewer {
                 } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { *action = self.save_action(); }
             }
             if !self.avatar && self.window.is_none() && bar_button(ui, crate::icons::Icon::ArrowSquareOut, i18n::t("Message"), over).clicked() { *action = Action::Origin; }
-            if self.video && self.failed && !sharing && ui.add_enabled(!self.opening, egui::Button::new(i18n::t("Open")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() {
-                self.opening = true;
-                self.share = false;
-                *action = Action::Open;
-            }
         }); }
         if self.opening && let Some((got, total)) = transfer {
             ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
         }
-        // A photo that failed for good says so and can be asked again, over its thumbnail if it has one.
+        // What failed for good says so over its thumbnail, if it has one: a photo can be asked again, a video can go to another app.
         if self.failed && self.original.is_none() {
             let veil = if over { ui.visuals().panel_fill } else { egui::Color32::TRANSPARENT };
-            if egui::Frame::NONE.fill(veil).show(ui, |ui| failure(ui, !self.video && !self.avatar)).inner { *action = Action::Retry; }
+            let button = if self.video { Some(i18n::t("Open with system app")) } else { (!self.avatar).then(|| i18n::t("Retry")) };
+            if egui::Frame::NONE.fill(veil).show(ui, |ui| failure(ui, button)).inner {
+                if self.video {
+                    (self.opening, self.share) = (true, false);
+                    *action = Action::Open;
+                } else {
+                    *action = Action::Retry;
+                }
+            }
         }
     }
 
@@ -1095,6 +1098,26 @@ mod tests {
             }
         }
         i18n::apply(i18n::Preference::Fixed("en"), None);
+    }
+
+    /// A video nothing here can play: one sentence and, beside it, the only way to another app, asked by the user.
+    #[test]
+    fn a_video_that_cannot_play_offers_the_system_app_beside_the_error() {
+        use matrix_desktop::i18n;
+        for (touch, width) in [(true, 436.), (false, 1280.)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            let mut v = Viewer::new(EventId::new("$a"), true, "clip.webm".into());
+            v.failed = true;
+            let out = crate::media_cards::probe::bounds(vec2(width, 800.), |ui| { v.show(ui.ctx(), None, &[], None); });
+            let find = |name: &str| out.iter().find(|n| n.1 == name).unwrap_or_else(|| panic!("no «{name}»: {out:?}")).2;
+            let (text, open) = (find(i18n::t("Cannot open the content")), find(i18n::t("Open with system app")));
+            assert!((text.center().y - open.center().y).abs() < 1. && open.left() >= text.right(), "beside: {text:?} {open:?}");
+            assert!(out.iter().all(|b| b.1 != i18n::t("Retry") && b.1 != i18n::t("Play")), "{out:?}");
+            let mut got = Vec::new();
+            crate::media_cards::probe::press(vec2(width, 800.), Some(i18n::t("Open with system app")), |ui| { got.push(v.show(ui.ctx(), None, &[], None)); });
+            crate::mobile::FORCE_TOUCH.set(false);
+            assert!(got.iter().any(|a| matches!(a, Action::Open)) && !v.share, "touch={touch}");
+        }
     }
 
     #[test]

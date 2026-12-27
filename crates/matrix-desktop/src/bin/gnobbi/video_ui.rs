@@ -77,10 +77,15 @@ impl VideoUi {
         self.system = on && cfg!(target_os = "linux");
     }
 
-    /// A Play on a bubble goes to the system's player without the viewer: the preference says so, or the app has none here.
-    /// (Linux only; the other platforms keep their own paths.)
+    /// A Play on a bubble goes to the system's player without the viewer: only because the preference says so.
+    /// (Linux only: `set_system` is off elsewhere.)
     pub fn external(&self) -> bool {
-        cfg!(target_os = "linux") && (self.system || (!self.probe_pending() && !self.supported))
+        self.system
+    }
+
+    /// Linux: the app's player should be there and is not, so the viewer says so. (Elsewhere without one, Play goes to the system.)
+    pub fn missing(&self) -> bool {
+        cfg!(target_os = "linux") && !self.system && !self.probe_pending() && !self.supported
     }
 
     pub fn request_probe(&mut self) {

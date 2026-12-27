@@ -86,7 +86,11 @@ impl LinuxPlayback {
                 }
                 Ok(())
             };
-            if let Err(error) = run() { worker_state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(error); }
+            if let Err(error) = run() {
+                // For the error log: the kind of failure only, never which video.
+                tracing::warn!("video player: {error:?}");
+                worker_state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(error);
+            }
             worker_stopped.store(true, Ordering::Release);
         })).is_err() {
             state.lock().unwrap_or_else(|e| e.into_inner()).error = Some(VideoError::BackendFault);
