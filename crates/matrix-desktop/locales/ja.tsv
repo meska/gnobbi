@@ -659,6 +659,8 @@ menu	Bring All to Front	すべてを手前に移動
 	November	11月
 	December	12月
 	{month} {year}	{year}年{month}
+	Calendar	カレンダー
+	Couldn't load pictures	画像を読み込めませんでした
 
 # Poll results
 	selected	選択済み

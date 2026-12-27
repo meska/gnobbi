@@ -745,6 +745,8 @@ menu	Bring All to Front	全部置于前面
 	November	11月
 	December	12月
 	{month} {year}	{year}年{month}
+	Calendar	日历
+	Couldn't load pictures	无法加载图片
 
 # Poll results
 	selected	已选择

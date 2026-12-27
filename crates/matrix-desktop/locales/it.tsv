@@ -869,6 +869,8 @@ message	Unpin	Sgancia
 	November	Novembre
 	December	Dicembre
 	{month} {year}	{month} {year}
+	Calendar	Calendario
+	Couldn't load pictures	Impossibile caricare le immagini
 
 # Poll results
 	selected	selezionata

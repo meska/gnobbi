@@ -27,6 +27,7 @@ icons! {
     CaretDown = 0xe136 "caret-down",
     CaretUp = 0xe13c "caret-up",
     CaretLeft = 0xe138 "caret-left",
+    CalendarBlank = 0xe10a "calendar-blank",
     X = 0xe4f6 "x",
     Plus = 0xe3d4 "plus",
     Minus = 0xe32a "minus",

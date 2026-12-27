@@ -745,6 +745,8 @@ menu	Bring All to Front	Всички най-отпред
 	November	Ноември
 	December	Декември
 	{month} {year}	{month} {year}
+	Calendar	Календар
+	Couldn't load pictures	Снимките не се заредиха
 
 # Poll results
 	selected	избрана

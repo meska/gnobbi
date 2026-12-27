@@ -745,6 +745,8 @@ menu	Bring All to Front	ყველა წინ
 	November	ნოემბერი
 	December	დეკემბერი
 	{month} {year}	{month} {year}
+	Calendar	კალენდარი
+	Couldn't load pictures	სურათები ვერ ჩაიტვირთა
 
 # Poll results
 	selected	არჩეულია

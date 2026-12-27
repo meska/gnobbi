@@ -660,6 +660,8 @@ menu	Bring All to Front	העברת הכול לחזית
 	November	נובמבר
 	December	דצמבר
 	{month} {year}	{month} {year}
+	Calendar	לוח שנה
+	Couldn't load pictures	לא ניתן לטעון את התמונות
 
 # Poll results
 	selected	נבחרה

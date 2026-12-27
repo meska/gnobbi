@@ -745,6 +745,8 @@ menu	Bring All to Front	Lägg alla överst
 	November	November
 	December	December
 	{month} {year}	{month} {year}
+	Calendar	Kalender
+	Couldn't load pictures	Det gick inte att läsa in bilderna
 
 # Poll results
 	selected	vald

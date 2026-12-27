@@ -660,6 +660,8 @@ menu	Bring All to Front	إحضار الكل إلى المقدمة
 	November	نوفمبر
 	December	ديسمبر
 	{month} {year}	{month} {year}
+	Calendar	التقويم
+	Couldn't load pictures	تعذّر تحميل الصور
 
 # Poll results
 	selected	محدد

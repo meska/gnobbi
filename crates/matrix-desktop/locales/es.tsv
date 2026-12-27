@@ -660,6 +660,8 @@ menu	Bring All to Front	Traer todo al frente
 	November	Noviembre
 	December	Diciembre
 	{month} {year}	{month} de {year}
+	Calendar	Calendario
+	Couldn't load pictures	No se pudieron cargar las imágenes
 
 # Poll results
 	selected	seleccionada

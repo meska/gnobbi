@@ -322,7 +322,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
             } else if w.search_open {
                 let state = local_search(w.messages.as_ref().unwrap_or(&DemoHistory::new(scope.clone(), 0)), &w.search_term);
                 crate::layout::side_panel(ui, "search", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {
-                    crate::info::search(ui, &mut w.search_term, &state, &mut false, None, t);
+                    crate::info::search(ui, &mut w.search_term, &state, &mut false, None, None, t);
                     // This window has no jump to a result yet: no pointing hand over the rows.
                     if ui.rect_contains_pointer(ui.max_rect()) && ui.ctx().output(|o| o.cursor_icon) == egui::CursorIcon::PointingHand {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);

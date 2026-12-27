@@ -660,6 +660,8 @@ menu	Bring All to Front	Tout ramener au premier plan
 	November	Novembre
 	December	Décembre
 	{month} {year}	{month} {year}
+	Calendar	Calendrier
+	Couldn't load pictures	Impossible de charger les images
 
 # Poll results
 	selected	sélectionnée

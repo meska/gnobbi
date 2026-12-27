@@ -150,17 +150,26 @@ pub fn month_in<Tz: TimeZone>(ms: u64, tz: &Tz) -> Option<(i32, u32)> {
 
 /// Month separator (Telegram): the month's name, with the year when it is not the current one; empty when out of range.
 pub fn month_label_in<Tz: TimeZone>(ms: u64, now_ms: u64, tz: &Tz) -> String {
-    use crate::i18n::t;
     let Some((year, month)) = month_in(ms, tz) else {
         return String::new();
     };
-    let names = [t("January"), t("February"), t("March"), t("April"), t("May"), t("June"), t("July"), t("August"), t("September"), t("October"), t("November"), t("December")];
-    let name = names[month as usize - 1];
     if month_in(now_ms, tz).is_some_and(|(y, _)| y == year) {
-        name.to_owned()
+        month_name(month).to_owned()
     } else {
-        t("{month} {year}").replace("{month}", name).replace("{year}", &year.to_string())
+        month_year(year, month)
     }
+}
+
+/// Name of `month` (1..=12) in the app language; empty when out of range.
+pub fn month_name(month: u32) -> &'static str {
+    use crate::i18n::t;
+    let names = [t("January"), t("February"), t("March"), t("April"), t("May"), t("June"), t("July"), t("August"), t("September"), t("October"), t("November"), t("December")];
+    names.get(month.wrapping_sub(1) as usize).copied().unwrap_or("")
+}
+
+/// Title of a calendar month: its name and the year, in the order of the app language.
+pub fn month_year(year: i32, month: u32) -> String {
+    crate::i18n::t("{month} {year}").replace("{month}", month_name(month)).replace("{year}", &year.to_string())
 }
 
 /// Time of `ms` in `tz`; «--:--» when out of range.

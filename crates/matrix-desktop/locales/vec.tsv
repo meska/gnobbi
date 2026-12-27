@@ -845,6 +845,8 @@ room_access	Public	Pùblica
 	November	Novenbre
 	December	Dizenbre
 	{month} {year}	{month} {year}
+	Calendar	Calendario
+	Couldn't load pictures	No se pol cargare łe foto
 	Symbols	Sìmboli
 	Text size	Grandesa del testo
 	The image is too large (25 MB at most).	L'imàxine la xe massa granda (25 MB al massimo).

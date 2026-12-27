@@ -456,7 +456,9 @@ pub fn member_row(ui: &mut egui::Ui, avatars: &crate::avatar::Avatars, m: &Membe
 }
 
 /// Message search of the open room. `back`: a page of its own (one column), with «‹» in the field's row.
-pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, back: Option<&mut bool>, t: &DesignTokens) -> Option<matrix_engine::operations::MessageHit> {
+/// `calendar`: the room can be opened at a date; the button after the field sets it when pressed.
+#[allow(clippy::too_many_arguments)]
+pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::operations::MessageSearchState, more_clicked: &mut bool, back: Option<&mut bool>, calendar: Option<&mut bool>, t: &DesignTokens) -> Option<matrix_engine::operations::MessageHit> {
     let mut selected = None;
     use matrix_engine::operations::MessageSearchState as S;
     ui.add_space(12.);
@@ -468,8 +470,12 @@ pub fn search(ui: &mut egui::Ui, term: &mut String, state: &matrix_engine::opera
             }
             None => ui.add_space(12.),
         }
-        let w = ui.available_width() - 12.;
+        // The button's own box is its margin, like «‹» on the other side.
+        let w = ui.available_width() - if calendar.is_some() { 4. + crate::metrics::button() + ui.spacing().item_spacing.x } else { 12. };
         crate::metrics::search(ui, [w, crate::metrics::button()], term, i18n::t("Search in room"));
+        if let Some(calendar) = calendar {
+            *calendar = crate::icons::button(ui, crate::icons::Icon::CalendarBlank, false, i18n::t("Calendar")).clicked();
+        }
     });
     ui.add_space(8.);
     match state {
@@ -1264,7 +1270,7 @@ mod tests {
             };
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 500.))), time: Some(step as f64 * 0.05), events, ..Default::default() };
             let mut frame = ctx.run_ui(raw, |ui| {
-                if let Some(h) = search(ui, &mut term, &state, &mut false, None, &matrix_desktop::LIGHT) { chosen = Some(h.event_id); }
+                if let Some(h) = search(ui, &mut term, &state, &mut false, None, None, &matrix_desktop::LIGHT) { chosen = Some(h.event_id); }
             });
             frame.textures_delta.clear();
             if step == 2 {

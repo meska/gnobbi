@@ -43,6 +43,7 @@ mod devices;
 mod dir;
 mod explore;
 mod emoji_picker;
+mod calendar;
 mod forward_picker;
 mod pinned;
 mod page;
@@ -1292,6 +1293,8 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         forward_picker::demo(&ctx, &t);
         #[cfg(debug_assertions)]
+        calendar::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
         pinned::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         message_hits::demo(&ctx, &t);
@@ -2386,7 +2389,7 @@ impl App {
             let mut selected = None;
             let (mut more, mut back) = (false, false);
             let below = composer_height(ui.ctx());
-            layout::side_panel(ui, "search", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), t))); });
+            layout::side_panel(ui, "search", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), None, t))); });
             self.list_open |= back;
             if more { s.more_messages(); }
             if let Some(hit) = selected {

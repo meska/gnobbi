@@ -660,6 +660,8 @@ menu	Bring All to Front	Összes előtérbe hozása
 	November	November
 	December	December
 	{month} {year}	{year}. {month}
+	Calendar	Naptár
+	Couldn't load pictures	A képek nem töltődtek be
 
 # Poll results
 	selected	kiválasztva

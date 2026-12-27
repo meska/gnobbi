@@ -745,6 +745,8 @@ menu	Bring All to Front	Все окна — на передний план
 	November	Ноябрь
 	December	Декабрь
 	{month} {year}	{month} {year}
+	Calendar	Календарь
+	Couldn't load pictures	Не удалось загрузить изображения
 
 # Poll results
 	selected	выбрано

@@ -660,6 +660,8 @@ menu	Bring All to Front	Prebaci sve naprijed
 	November	Novembar
 	December	Decembar
 	{month} {year}	{month} {year}
+	Calendar	Kalendar
+	Couldn't load pictures	Slike se nisu učitale
 
 # Poll results
 	selected	odabrano

@@ -660,6 +660,8 @@ menu	Bring All to Front	Tümünü öne getir
 	November	Kasım
 	December	Aralık
 	{month} {year}	{month} {year}
+	Calendar	Takvim
+	Couldn't load pictures	Resimler yüklenemedi
 
 # Poll results
 	selected	seçili

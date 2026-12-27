@@ -406,6 +406,8 @@ message	Unpin	Solve
 	November	November
 	December	December
 	{month} {year}	{month} {year}
+	Calendar	Calendarium
+	Couldn't load pictures	Imagines arcessi non potuerunt
 	selected	selectum
 	Based on {votes}	Ex {votes}
 	Anonymous poll	Rogatio anonyma

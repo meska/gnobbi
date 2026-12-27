@@ -659,6 +659,8 @@ menu	Bring All to Front	Przesuń wszystko na wierzch
 	November	Listopad
 	December	Grudzień
 	{month} {year}	{month} {year}
+	Calendar	Kalendarz
+	Couldn't load pictures	Nie udało się wczytać obrazów
 
 # Poll results
 	selected	wybrano

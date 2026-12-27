@@ -660,6 +660,8 @@ menu	Bring All to Front	Trazer tudo para a frente
 	November	Novembro
 	December	Dezembro
 	{month} {year}	{month} de {year}
+	Calendar	Calendário
+	Couldn't load pictures	Não foi possível carregar as imagens
 
 # Poll results
 	selected	selecionada

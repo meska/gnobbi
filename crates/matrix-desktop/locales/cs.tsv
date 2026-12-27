@@ -659,6 +659,8 @@ menu	Bring All to Front	Všechna okna do popředí
 	November	Listopad
 	December	Prosinec
 	{month} {year}	{month} {year}
+	Calendar	Kalendář
+	Couldn't load pictures	Obrázky se nepodařilo načíst
 
 # Poll results
 	selected	vybráno

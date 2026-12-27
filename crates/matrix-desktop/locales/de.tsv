@@ -745,6 +745,8 @@ menu	Bring All to Front	Alle nach vorne bringen
 	November	November
 	December	Dezember
 	{month} {year}	{month} {year}
+	Calendar	Kalender
+	Couldn't load pictures	Bilder konnten nicht geladen werden
 
 # Poll results
 	selected	ausgewählt

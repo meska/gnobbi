@@ -745,6 +745,8 @@ menu	Bring All to Front	Όλα μπροστά
 	November	Νοέμβριος
 	December	Δεκέμβριος
 	{month} {year}	{month} {year}
+	Calendar	Ημερολόγιο
+	Couldn't load pictures	Δεν φορτώθηκαν οι εικόνες
 
 # Poll results
 	selected	επιλεγμένη

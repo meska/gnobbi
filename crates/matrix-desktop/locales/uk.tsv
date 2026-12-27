@@ -745,6 +745,8 @@ menu	Bring All to Front	Усі вікна на передній план
 	November	Листопад
 	December	Грудень
 	{month} {year}	{month} {year}
+	Calendar	Календар
+	Couldn't load pictures	Не вдалося завантажити зображення
 
 # Poll results
 	selected	вибрано
