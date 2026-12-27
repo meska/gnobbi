@@ -257,6 +257,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
         });
         let Some(generation) = generation else { return };
         crate::suspend::background();
+        crate::screen_awake::set_away(true);
         let app = UIApplication::sharedApplication(mtm);
         let expired = block2::RcBlock::new(move || release(generation, mtm));
         let task = app.beginBackgroundTaskWithName_expirationHandler(Some(&NSString::from_str("Gnobbi stores")), Some(&expired));
@@ -272,6 +273,7 @@ pub fn observe_lifecycle(ctx: &egui::Context) {
     let ctx = ctx.clone();
     let front = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
         crate::suspend::foreground();
+        crate::screen_awake::set_away(false);
         // Also on the short return (no restart): a push may have set the badge, the egui focus does not tell.
         matrix_desktop::notifications::reset_badge();
         let action = LIFE.with(|l| {
@@ -393,6 +395,23 @@ pub fn set_bar_icons(light_theme: bool) {
     });
     if let Err(e) = res {
         log::warn!("gnobbi bar icons: {e:?}");
+    }
+}
+
+/// Android: `FLAG_KEEP_SCREEN_ON` (`MainActivity.keepScreenOn`, which hops to the UI thread and drops it while paused).
+#[cfg(target_os = "android")]
+pub fn keep_screen_on(on: bool) {
+    use jni::{jni_sig, jni_str, objects::JObject};
+    let (Ok(ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return };
+    // SAFETY: as in android_insets.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let res = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        // SAFETY: the activity is a global ref owned by android-activity; JObject has no Drop and is not kept.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        env.call_method(&activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &[on.into()]).map(|_| ())
+    });
+    if let Err(e) = res {
+        log::warn!("gnobbi keep screen on: {e:?}");
     }
 }
 

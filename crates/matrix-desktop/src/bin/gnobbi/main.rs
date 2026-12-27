@@ -98,6 +98,7 @@ mod rows;
 mod roomedit;
 mod space;
 mod stickers;
+mod screen_awake;
 mod secret_clip;
 mod session;
 mod shared;
@@ -592,6 +593,12 @@ impl App {
         }
     }
 
+    /// Read from the state, so no way out of the viewer can leave the screen on: before each frame (early returns
+    /// included) and after painting it.
+    fn keep_awake(&self) {
+        screen_awake::set("viewer", self.session.as_ref().is_some_and(|s| s.viewer.is_some()));
+    }
+
     /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
     /// What the presence machine hears this frame: input and focus from egui, minimized or tray-hidden, the mobile lifecycle.
     fn presence_event(&mut self, ctx: &egui::Context) -> Option<matrix_engine::presence::Event> {
@@ -812,6 +819,7 @@ impl eframe::App for App {
     /// Runs before every frame and also with the window minimized, occluded or hidden (then `ui` does not run):
     /// draining the backend here lets notifications go out with the window out of sight.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.keep_awake();
         // Back from the background: the workers were ended (store and locks released); start them again.
         if suspend::take_resumed() {
             // The window focus does not follow the app lifecycle on iOS: do not wait for it to rewrite the badge.
@@ -1335,6 +1343,7 @@ impl eframe::App for App {
             if done || modal.should_close() { self.failed_web = None; }
         }
         secret_clip::forward_copies(&ctx);
+        self.keep_awake();
         if matrix_desktop::hooks::menu_trace_on() && let Some(t) = UI_BEGAN.with(|b| b.get()) && t.elapsed() > Duration::from_millis(500) { matrix_desktop::menu_trace!("ui() itself took {:.3}s", t.elapsed().as_secs_f64()); }
         if let Some(f) = &mut self.frame_times { f.end(); f.show(&ctx, &self.tokens); }
     }
@@ -4585,6 +4594,44 @@ mod tests {
         assert!(esc(&mut app, true), "menu on top: the panel stays");
         egui::Popup::close_all(&ctx);
         assert!(!esc(&mut app, false), "nothing on top: Esc closes the panel");
+    }
+
+    /// The viewer keeps the screen on; every way out (closed, dropped by the session, signed out) gives it back.
+    #[test]
+    fn the_screen_stays_on_only_while_the_viewer_is_open() {
+        use eframe::App as _;
+        use matrix_domain::{AccountId, EventId};
+        let _only = crate::suspend::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gnobbi-awake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut session = Session::start(&dirs, dir.join("root"), None).expect("session");
+        let _ = std::fs::remove_dir_all(&dir);
+        session.sidebar = matrix_desktop::Sidebar::connected(AccountId::new(1));
+        session.account = Some(AccountId::new(1));
+        let mut app = App::new(None, dir.join("root"), None, None, false);
+        app.session = Some(session);
+        let ctx = crate::icons::test_context();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut paint = |app: &mut App| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+            ctx.run_ui(input, |ui| app.ui(ui, &mut frame)).textures_delta.clear();
+            screen_awake::is_on()
+        };
+        let open = |app: &mut App| app.session.as_mut().unwrap().viewer = Some(viewer::Viewer::new(EventId::new("$photo"), false, "a.png".into()));
+        assert!(!paint(&mut app), "nothing open");
+        open(&mut app);
+        assert!(paint(&mut app), "viewer open");
+        app.session.as_mut().unwrap().close_viewer();
+        assert!(!paint(&mut app), "closed by X, gesture or back");
+        open(&mut app);
+        assert!(paint(&mut app));
+        app.session.as_mut().unwrap().viewer = None;
+        assert!(!paint(&mut app), "dropped by the session");
+        open(&mut app);
+        assert!(paint(&mut app));
+        app.session = None;
+        assert!(!paint(&mut app), "signed out");
     }
 
     /// Rectangles (text, buttons, frames) the «Account unavailable» screen paints at `width`, except the full-window background.

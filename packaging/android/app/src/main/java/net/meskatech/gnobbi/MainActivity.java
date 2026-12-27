@@ -48,6 +48,7 @@ public class MainActivity extends NativeActivity {
         Native.onUiMode(Native.uiMode(this)); // before super: super wakes the Rust thread, which must not draw a frame with a stale mode
         super.onResume();
         resumed = true;
+        screenOn.apply(getWindow(), true);
         Notifier.clearVerification(this);
     }
 
@@ -80,7 +81,28 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onPause() {
         resumed = false;
+        screenOn.apply(getWindow(), false);
         super.onPause();
+    }
+
+    /** The engine's wish to keep the screen on, honoured only while the activity is resumed. */
+    static final class ScreenOn {
+        boolean wanted;
+
+        void apply(Window w, boolean resumed) {
+            if (wanted && resumed) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private final ScreenOn screenOn = new ScreenOn();
+
+    /** Called by the engine over JNI (`screen_awake.rs`, the one place that decides). */
+    public void keepScreenOn(boolean on) {
+        runOnUiThread(() -> {
+            screenOn.wanted = on;
+            screenOn.apply(getWindow(), resumed);
+        });
     }
 
     /** NativeActivity.onCreate forces an unspecified state over the manifest, and Android then opens the keyboard for ImeView's focus. */
