@@ -1019,6 +1019,7 @@ impl Session {
         std::mem::swap(&mut self.op_route, &mut new.op_route);
         std::mem::swap(&mut self.ver_route, &mut new.ver_route);
         std::mem::swap(&mut self.media_route, &mut new.media_route);
+        self.media.rerouted();
         std::mem::swap(&mut self.avatar_slot, &mut new.avatar_slot);
         self.history = HistorySession::new();
         self.pending = self.history.select(self.sidebar.selected().map(|r| r.scope.clone()));
@@ -1533,6 +1534,12 @@ impl Session {
     fn drive_media(&mut self, ctx: &egui::Context) -> bool {
         self.drive_video(ctx);
         let mut changed = false;
+        // The tiles on screen are the shown account's: parked ones (marked by `search_from`) neither take nor publish.
+        let shown = self.search_from.is_none();
+        for id in if shown { crate::media_cards::take_retries(ctx) } else { Vec::new() } {
+            self.media.try_again(&EventId::new(&id));
+            changed = true;
+        }
         // An animation dropped from memory that is painted again: the bytes are in the SDK's media cache, decode them once more, with the scope of the room (main or a window) that shows it.
         let mut reload = None;
         if !self.media.loading() {
@@ -1561,6 +1568,7 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
+            for id in wanted.iter().filter(|id| on_screen.contains(id) && !self.pictures.contains_key(id)) { self.media.lost(id); }
             // The viewer's own picture first: its thumbnail is what shows if the original does not open.
             if let Some(v) = self.viewer.as_ref().filter(|v| v.window.is_none() && v.is_event() && !self.pictures.contains_key(&v.id)) { wanted.insert(0, v.id.clone()); }
             for (id, kind) in files {
@@ -1570,6 +1578,7 @@ impl Session {
             // The grid's pictures on screen come first (a window's view is picked with that window, below).
             if let Some(shared) = self.shared.as_ref().filter(|s| !s.in_window && s.tab.list() == SharedTab::Media) {
                 let on_screen: Vec<_> = shared.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
+                for id in &on_screen { self.media.lost(id); }
                 videos.extend(shared.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
             }
@@ -1610,9 +1619,11 @@ impl Session {
                 }
             }
             wanted.retain(|id| !self.pictures.contains_key(id) || self.media.needs_refresh(id));
+            for id in wanted.iter().filter(|id| w.heights.on_screen.contains(id) && !self.pictures.contains_key(id)) { self.media.lost(id); }
             let grid = self.shared.as_ref().filter(|s| s.in_window && s.tab.list() == SharedTab::Media && s.scope == *scope);
             if let Some(grid) = grid {
                 let on_screen: Vec<_> = grid.visible.iter().filter(|id| !self.pictures.contains_key(*id)).cloned().collect();
+                for id in &on_screen { self.media.lost(id); }
                 videos.extend(grid.items.iter().filter(|i| i.kind == matrix_engine::operations::SharedKind::Video).map(|i| EventId::new(&i.event_id)));
                 wanted.splice(0..0, on_screen);
             }
@@ -1743,6 +1754,7 @@ impl Session {
             if let Some(wait) = self.media.retry_in() { ctx.request_repaint_after(wait); }
         }
         self.trim_pictures();
+        if shown { crate::media_cards::set_failed(ctx, self.media.failed().iter().map(|e| e.as_str().to_owned()).collect()); }
         if let Some((id, result)) = self.media.take_original() {
             if let Some(generation) = self.media.take_copy() {
                 // A later copy wins over this answer.
@@ -4305,7 +4317,7 @@ impl Session {
         let items = self.viewer_items();
         let at = self.viewer.as_ref().and_then(|v| items.iter().position(|i| i.id == v.id)).unwrap_or(0);
         let near = items[at.saturating_sub(WINDOW)..(at + WINDOW + 1).min(items.len())].iter().map(|i| &i.id).chain(self.viewer.iter().map(|v| &v.id));
-        let keep: std::collections::HashSet<&EventId> = near.chain(&self.heights.on_screen).chain(self.thread.iter().flat_map(|t| &t.heights.on_screen)).chain(self.windows.iter().flat_map(|(_, w)| &w.heights.on_screen)).collect();
+        let keep: std::collections::HashSet<&EventId> = near.chain(&self.heights.on_screen).chain(self.shared.iter().flat_map(|s| &s.visible)).chain(self.thread.iter().flat_map(|t| &t.heights.on_screen)).chain(self.windows.iter().flat_map(|(_, w)| &w.heights.on_screen)).collect();
         let still = &self.still;
         self.pictures.retain(|id, _| keep.contains(id) || !still.contains(id));
     }
@@ -7118,6 +7130,175 @@ mod leave_tests {
         s.drive_media(&ctx);
         assert!(s.pictures.contains_key(&EventId::new("$cached:t.invalid")));
         assert!(s.media.event().is_none());
+    }
+
+    #[test]
+    fn a_grid_thumbnail_dropped_by_the_viewer_is_asked_again_when_it_shows() {
+        use matrix_engine::media::{DownloadedPng, MediaCommand, MediaEvent, MediaVariant, Preview};
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let one = std::num::NonZeroUsize::new(2).unwrap();
+        let (tx, mut asked) = matrix_engine::bounded_writes::<MediaCommand>(one, |_| false);
+        let (mut answers, rx) = matrix_engine::bounded(one);
+        s.media_route = Some((tx, rx));
+        s.draft_scope = Some(bots());
+        s.messages = Some(DemoHistory::new(bots(), 0));
+        s.shared = Some(crate::shared::State::new(bots(), crate::shared::Tab::Photos));
+        let old = EventId::new("$old:t.invalid");
+        s.shared.as_mut().unwrap().visible = vec![old.clone()];
+        s.drive_media(&ctx);
+        let Ok(MediaCommand::Download { tag, event, .. }) = asked.try_recv() else { panic!("the visible tile is asked for") };
+        let preview = Preview { width: 1, height: 1, rgba: vec![255; 4], anim: None };
+        let _ = answers.try_send(MediaEvent::Downloaded { tag, event, result: Ok(DownloadedPng { variant: MediaVariant::Thumbnail, bytes: Vec::new(), preview }) });
+        s.drive_media(&ctx);
+        assert!(s.pictures.contains_key(&old));
+        // Scrolled away, then a long walk in the viewer fills the memory over its cap.
+        s.shared.as_mut().unwrap().visible.clear();
+        let heavy = ctx.load_texture("heavy", egui::ColorImage::filled([1300, 1300], egui::Color32::GRAY), Default::default());
+        for n in 0..40 { s.pictures.insert(EventId::new(&format!("$p{n}:t.invalid")), heavy.clone()); }
+        s.viewer = Some(crate::viewer::Viewer::new(EventId::new("$p0:t.invalid"), false, "p.png".into()));
+        s.drive_media(&ctx);
+        assert!(!s.pictures.contains_key(&old), "dropped to hold the cap");
+        // Closed, scrolled back to it.
+        s.viewer = None;
+        s.shared.as_mut().unwrap().visible = vec![old.clone()];
+        while asked.try_recv().is_ok() {}
+        s.drive_media(&ctx);
+        assert!(matches!(asked.try_recv(), Ok(MediaCommand::Download { event, .. }) if event == old), "the tile on screen has no picture: it must be asked again");
+    }
+
+    type CountedRoute = matrix_engine::Receiver<matrix_engine::media::MediaCommand>;
+    type RouteAnswers = matrix_engine::Sender<matrix_engine::media::MediaEvent>;
+
+    /// A counted media route in place of the worker's.
+    fn media_route(s: &mut Session) -> (CountedRoute, RouteAnswers) {
+        let two = std::num::NonZeroUsize::new(2).unwrap();
+        let (tx, asked) = matrix_engine::bounded_writes(two, |_| false);
+        let (answers, rx) = matrix_engine::bounded(two);
+        s.media_route = Some((tx, rx));
+        (asked, answers)
+    }
+
+    /// The thumbnails asked since the last call.
+    fn thumbnails_asked(asked: &mut CountedRoute) -> Vec<(matrix_engine::RequestTag, EventId)> {
+        std::iter::from_fn(|| asked.try_recv().ok()).filter_map(|c| match c { matrix_engine::media::MediaCommand::Download { tag, event, original: false, .. } => Some((tag, event)), _ => None }).collect()
+    }
+
+    fn thumbnail_answer(answers: &mut RouteAnswers, (tag, event): (matrix_engine::RequestTag, EventId), ok: bool) {
+        use matrix_engine::media::{DownloadedPng, MediaError, MediaEvent, MediaVariant, Preview};
+        let result = if ok { Ok(DownloadedPng { variant: MediaVariant::Thumbnail, bytes: Vec::new(), preview: Preview { width: 1, height: 1, rgba: vec![255; 4], anim: None } }) } else { Err(MediaError::Failed) };
+        assert!(answers.try_send(MediaEvent::Downloaded { tag, event, result }).is_ok());
+    }
+
+    /// The shared-media grid of the open room with `ids` on screen.
+    fn grid_on_screen(s: &mut Session, ids: &[&EventId]) {
+        s.draft_scope = Some(bots());
+        if s.messages.is_none() { s.messages = Some(DemoHistory::new(bots(), 0)); }
+        let mut grid = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
+        grid.visible = ids.iter().map(|i| (*i).clone()).collect();
+        s.shared = Some(grid);
+    }
+
+    #[test]
+    fn a_thumbnail_in_flight_is_asked_again_after_the_return_from_the_background() {
+        let ((mut s, dir), ctx) = (session_in_dir(), crate::icons::test_context());
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        assert!(s.open_room(&bots()));
+        for _ in 0..3 { s.poll(&ctx, false, false); }
+        let (mut asked, _answers) = media_route(&mut s);
+        let old = EventId::new("$old:t.invalid");
+        grid_on_screen(&mut s, &[&old]);
+        s.drive_media(&ctx);
+        assert_eq!(thumbnails_asked(&mut asked).len(), 1, "in flight");
+        s.account = Some(AccountId::new(1));
+        assert!(s.reconnect(&dirs, dir.join("root"), None).is_ok());
+        let (mut asked, _answers) = media_route(&mut s);
+        for _ in 0..6 { s.poll(&ctx, false, false); }
+        grid_on_screen(&mut s, &[&old]);
+        s.drive_media(&ctx);
+        let again: Vec<_> = thumbnails_asked(&mut asked).into_iter().map(|(_, e)| e).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(again, vec![old], "the new worker must be asked");
+    }
+
+    #[test]
+    fn a_parked_account_does_not_hide_or_take_the_retry_of_the_shown_one() {
+        let (mut s, mut parked, ctx) = (session(), session(), crate::icons::test_context());
+        // As main.rs marks them before polling each with the same context.
+        parked.search_from = Some(String::new());
+        let (mut asked, mut answers) = media_route(&mut s);
+        let old = EventId::new("$old:t.invalid");
+        grid_on_screen(&mut s, &[&old]);
+        s.drive_media(&ctx);
+        thumbnail_answer(&mut answers, thumbnails_asked(&mut asked).remove(0), false);
+        s.drive_media(&ctx);
+        parked.drive_media(&ctx);
+        assert!(crate::media_cards::is_failed(&ctx, old.as_str()), "the shown account's failed tile keeps «Retry»");
+        crate::media_cards::press_retry(&ctx, old.as_str());
+        parked.drive_media(&ctx);
+        s.drive_media(&ctx);
+        assert_eq!(thumbnails_asked(&mut asked).len(), 1, "the press reaches the shown account");
+    }
+
+    #[test]
+    fn a_tile_on_screen_under_the_viewer_is_read_once() {
+        let (mut s, ctx) = (session(), crate::icons::test_context());
+        let (mut asked, mut answers) = media_route(&mut s);
+        let old = EventId::new("$old:t.invalid");
+        grid_on_screen(&mut s, &[&old]);
+        let heavy = ctx.load_texture("heavy", egui::ColorImage::filled([1300, 1300], egui::Color32::GRAY), Default::default());
+        for n in 0..40 { s.pictures.insert(EventId::new(&format!("$p{n}:t.invalid")), heavy.clone()); }
+        s.viewer = Some(crate::viewer::Viewer::new(EventId::new("$p0:t.invalid"), false, "p.png".into()));
+        let mut reads = 0;
+        for _ in 0..10 {
+            s.drive_media(&ctx);
+            for read in thumbnails_asked(&mut asked) {
+                reads += usize::from(read.1 == old);
+                thumbnail_answer(&mut answers, read, true);
+            }
+        }
+        assert_eq!((reads, s.pictures.contains_key(&old)), (1, true));
+    }
+
+    /// The picture of `id` is delivered, dropped from memory, and must be asked again while on screen.
+    fn dropped_is_asked_again(s: &mut Session, id: &EventId) {
+        let ctx = crate::icons::test_context();
+        let (mut asked, mut answers) = media_route(s);
+        s.drive_media(&ctx);
+        thumbnail_answer(&mut answers, thumbnails_asked(&mut asked).remove(0), true);
+        s.drive_media(&ctx);
+        assert!(s.pictures.remove(id).is_some());
+        s.thumbs.clear();
+        thumbnails_asked(&mut asked);
+        s.drive_media(&ctx);
+        assert_eq!(thumbnails_asked(&mut asked).into_iter().map(|(_, e)| e).collect::<Vec<_>>(), vec![id.clone()]);
+    }
+
+    #[test]
+    fn a_dropped_picture_of_the_chat_is_asked_again() {
+        let (mut s, id) = (session(), EventId::new("$chat:t.invalid"));
+        s.draft_scope = Some(bots());
+        s.messages = Some(DemoHistory::seeded(bots(), image_row(id.as_str())));
+        s.heights.on_screen = vec![id.clone()];
+        dropped_is_asked_again(&mut s, &id);
+    }
+
+    #[test]
+    fn a_dropped_picture_of_a_window_is_asked_again() {
+        let (mut s, id) = (session(), EventId::new("$window:t.invalid"));
+        window_with_rows(&mut s, bots(), vec![image_row(id.as_str())]);
+        s.windows.iter_mut().next().unwrap().1.heights.on_screen = vec![id.clone()];
+        dropped_is_asked_again(&mut s, &id);
+    }
+
+    #[test]
+    fn a_dropped_thumbnail_of_a_window_grid_is_asked_again() {
+        let (mut s, id) = (session(), EventId::new("$grid:t.invalid"));
+        window_with_rows(&mut s, bots(), Vec::new());
+        s.windows.iter_mut().next().unwrap().1.messages = Some(DemoHistory::new(bots(), 0));
+        let mut grid = crate::shared::State::new(bots(), crate::shared::Tab::Photos);
+        (grid.visible, grid.in_window) = (vec![id.clone()], true);
+        s.shared = Some(grid);
+        dropped_is_asked_again(&mut s, &id);
     }
 
     fn sender_row(id: &str, avatar: &str) -> matrix_desktop::DemoEvent {

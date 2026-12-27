@@ -766,6 +766,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_tile_offers_retry_and_the_press_does_not_open_the_picture() {
+        let mut st = State::new(scope(), Tab::Photos);
+        st.set(SharedState { items: vec![picture("$a", SharedKind::Image)], more: MoreHits::None, next: None });
+        let (mut opened, mut retried) = (false, Vec::new());
+        crate::media_cards::probe::press(egui::vec2(360., 700.), Some(i18n::t("Retry")), |ui| {
+            crate::media_cards::set_failed(ui.ctx(), ["$a".to_owned()].into());
+            opened |= show(ui, &mut st, &Default::default(), None, &Default::default(), 3, &matrix_desktop::LIGHT).picture.is_some();
+            retried.extend(crate::media_cards::take_retries(ui.ctx()));
+        });
+        assert_eq!((retried, opened), (vec!["$a".to_owned()], false));
+    }
+
+    #[test]
     fn a_cell_whose_media_is_gone_leaves_the_grid_and_the_others_keep_their_order() {
         let mut st = State::new(scope(), Tab::Photos);
         st.set(SharedState { items: ["$a", "$b", "$c", "$d"].map(|id| picture(id, SharedKind::Image)).into(), more: MoreHits::None, next: None });

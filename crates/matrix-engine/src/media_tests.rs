@@ -1246,14 +1246,28 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             "content":{"msgtype":"m.image", "body":"a.png", "info":{"mimetype":"image/png"}, "url":"mxc://fixture.invalid/gone"}});
         let redacted = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
             "content":{}, "unsigned":{"redacted_because":{"type":"m.room.redaction", "event_id":"$r", "sender":"@alice:fixture.invalid", "origin_server_ts":2, "redacts":"$image", "content":{}}}});
-        // (case, event reply, media reply, expected)
+        let encrypted = |thumbnail: bool| {
+            let file = serde_json::json!({"url":"mxc://fixture.invalid/enc", "v":"v2", "iv":"AAAAAAAAAAAAAAAAAAAAAA", "hashes":{"sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}, "key":{"kty":"oct", "key_ops":["encrypt","decrypt"], "alg":"A256CTR", "k":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ext":true}});
+            let mut event = serde_json::json!({"type":"m.room.message", "event_id":"$image", "room_id":"!image:fixture.invalid", "sender":"@alice:fixture.invalid", "origin_server_ts":1,
+                "content":{"msgtype":"m.image", "body":"a.png", "info":{"mimetype":"image/png"}, "file":file.clone()}});
+            if thumbnail { event["content"]["info"]["thumbnail_file"] = file; }
+            event
+        };
+        // (case, event reply, media reply, original allowed, expected)
         let table = [
-            ("media 404", ("200 OK", image.clone()), "404 Not Found", MediaError::NotFound),
-            ("event 404", ("404 Not Found", serde_json::json!({"errcode":"M_NOT_FOUND","error":"x"})), "404 Not Found", MediaError::NotFound),
-            ("redacted", ("200 OK", redacted), "404 Not Found", MediaError::NotFound),
-            ("server fault", ("200 OK", image), "502 Bad Gateway", MediaError::Failed),
+            ("media 404", ("200 OK", image.clone()), "404 Not Found", true, MediaError::NotFound),
+            ("event 404", ("404 Not Found", serde_json::json!({"errcode":"M_NOT_FOUND","error":"x"})), "404 Not Found", true, MediaError::NotFound),
+            ("redacted", ("200 OK", redacted), "404 Not Found", true, MediaError::NotFound),
+            ("server fault", ("200 OK", image.clone()), "502 Bad Gateway", true, MediaError::Failed),
+            // Only the thumbnail may be read: its passing fault must stay one that is asked again.
+            ("thumbnail fault, originals off", ("200 OK", image.clone()), "502 Bad Gateway", false, MediaError::Failed),
+            ("thumbnail 429, originals off", ("200 OK", image.clone()), "429 Too Many Requests", false, MediaError::Failed),
+            ("sender thumbnail fault, originals off", ("200 OK", encrypted(true)), "502 Bad Gateway", false, MediaError::Failed),
+            // Nothing was read and nothing else may be: not a fault, asking again gives the same answer.
+            ("thumbnail 404, originals off", ("200 OK", image), "404 Not Found", false, MediaError::InvalidImage),
+            ("encrypted without thumbnail, originals off", ("200 OK", encrypted(false)), "502 Bad Gateway", false, MediaError::InvalidImage),
         ];
-        for (case, (event_status, event), media_status, expected) in table {
+        for (case, (event_status, event), media_status, allowed, expected) in table {
             let sync = serde_json::json!({"pos":"1", "lists":{"all_rooms":{"count":1}}, "extensions":{}, "rooms":{"!image:fixture.invalid":{"initial":true, "joined_count":1, "required_state":[{"type":"m.room.member", "state_key":"@alice:fixture.invalid", "sender":"@alice:fixture.invalid", "event_id":"$member", "origin_server_ts":1, "content":{"membership":"join"}}], "timeline":[]}}});
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
@@ -1285,7 +1299,7 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let mut views = crate::ViewRequests::new();
             let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
-            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false, true).await;
+            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false, allowed).await;
             server.abort();
             assert_eq!(got.err(), Some(expected), "{case}");
         }

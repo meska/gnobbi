@@ -22,6 +22,10 @@ pub struct LiveMedia {
     preview: Option<Preview>,
     /// Events already answered (picture or error); never asked again.
     settled: HashSet<EventId>,
+    /// Events answered with a picture: asked again if the app drops it (`lost`).
+    pictured: HashSet<EventId>,
+    /// Events that ended in an error: their tile offers «Retry».
+    broken: HashSet<EventId>,
     /// Events whose media the server says is gone (404, redacted): the grid drops their cell.
     gone: HashSet<EventId>,
     /// Transient failures: attempts so far and when the next read may start.
@@ -33,6 +37,8 @@ pub struct LiveMedia {
     large: Option<EventId>,
     large_command: Option<MediaCommand>,
     large_done: Option<(EventId, Result<Preview, MediaError>)>,
+    /// The large lane holds a video, not a picture.
+    large_video: bool,
     /// The original on the lane is for «Copy»: the clipboard generation of that tap.
     copy: Option<u64>,
     video_done: Option<(EventId, Result<VideoFile, MediaError>)>,
@@ -89,6 +95,8 @@ impl LiveMedia {
         self.error = None;
         self.preview = None;
         self.settled.clear();
+        self.pictured.clear();
+        self.broken.clear();
         self.gone.clear();
         self.retry.clear();
         self.videos.clear();
@@ -98,6 +106,31 @@ impl LiveMedia {
         self.cancel_audio();
         self.cancel_video_bytes();
         self.stop_fetch(false);
+    }
+    /// The engine's route was replaced: what the old one took is never answered (unsent commands stay queued for the new one).
+    /// The reads the app starts again by itself are dropped; the ones someone waits for fail, as on a closed route.
+    pub fn rerouted(&mut self) {
+        if self.loading && self.command.is_none() {
+            self.views.cancel();
+            self.loading = false;
+        }
+        if self.large_command.is_none() && let Some(event) = self.large.take() {
+            if self.large_video { self.video_done = Some((event, Err(MediaError::Failed))); }
+            else { self.large_done = Some((event, Err(MediaError::Failed))); }
+        }
+        if self.save_command.is_none() && let Some(event) = self.saving.take() {
+            self.save_done = Some((event, Err(MediaError::Failed)));
+        }
+        if self.fetch_command.is_none() { self.stop_fetch(false); }
+        if self.bytes_command.is_none() && self.bytes.is_some() { self.cancel_video_bytes(); }
+        if self.audio_command.is_none() && let Some(event) = self.audio.take() {
+            self.audio_done = Some((event, Err(MediaError::Failed)));
+        }
+        #[cfg(feature = "stt-whisper")]
+        if self.speech_command.is_none() && let Some(event) = self.speech.take() {
+            self.speech_done = Some((event, Err(matrix_engine::transcribe::SttError::Engine)));
+        }
+        self.transfer = None;
     }
     /// Fetch the original of `event` into memory (`max_bytes` at most). One at a time: a fetch the user asked for replaces
     /// the one the app started, and an automatic one waits for the lane and is never started again after it failed.
@@ -268,6 +301,7 @@ impl LiveMedia {
         matrix_domain::vtrace!("media request_original id={} replaces_unsent={}", event.as_str(), self.large_command.is_some());
         self.large = Some(event.clone());
         self.large_done = None;
+        self.large_video = false;
         self.large_command = Some(MediaCommand::Download {
             tag,
             event,
@@ -294,6 +328,7 @@ impl LiveMedia {
         self.large = Some(event.clone());
         self.large_done = None;
         self.video_done = None;
+        self.large_video = true;
         self.large_command = Some(MediaCommand::OpenVideo { tag, event });
     }
     /// The finished video download (file or error), once.
@@ -351,6 +386,21 @@ impl LiveMedia {
     /// Lets `next_inline` ask for `event` again (its decoded frames were dropped from memory).
     pub fn forget(&mut self, event: &EventId) {
         self.settled.remove(event);
+    }
+    /// A tile on screen has no picture: if one was delivered it was dropped since, so it is asked again. Errors stay.
+    pub fn lost(&mut self, event: &EventId) {
+        if self.pictured.remove(event) { self.settled.remove(event); }
+    }
+    /// The last read of `event` failed: for good, or until the next attempt starts.
+    pub fn failed(&self) -> HashSet<EventId> {
+        let reading = self.event.as_ref().filter(|_| self.loading);
+        self.broken.iter().chain(self.retry.keys()).filter(|e| Some(*e) != reading).cloned().collect()
+    }
+    /// The user's «Retry»: asked again at once.
+    pub fn try_again(&mut self, event: &EventId) {
+        self.settled.remove(event);
+        self.broken.remove(event);
+        self.retry.remove(event);
     }
     pub fn event(&self) -> Option<&EventId> {
         self.event.as_ref()
@@ -479,6 +529,7 @@ impl LiveMedia {
                     self.error = Some(MediaError::Failed);
                     self.loading = false;
                     self.settled.extend(self.event.clone());
+                    self.broken.extend(self.event.clone());
                 }
             }
         }
@@ -593,10 +644,21 @@ impl LiveMedia {
         if matches!(&result, Ok(download) if download.variant == matrix_engine::media::MediaVariant::Original) {
             self.fetched.insert(event.clone());
         }
-        self.settled.insert(event);
+        self.settled.insert(event.clone());
         match result {
-            Ok(download) => self.preview = Some(download.preview),
-            Err(error) => self.error = Some(error),
+            Ok(download) => {
+                self.retry.remove(&event);
+                self.broken.remove(&event);
+                self.pictured.insert(event);
+                self.preview = Some(download.preview);
+            }
+            Err(error) => {
+                // These answers cannot change by asking again (nothing readable, gone, too large; a video without a poster): no «Retry».
+                if !matches!(error, MediaError::NotFound | MediaError::InvalidImage | MediaError::UnsupportedType | MediaError::TooLarge) {
+                    self.broken.insert(event);
+                }
+                self.error = Some(error);
+            }
         }
         true
     }
@@ -647,6 +709,52 @@ mod tests {
         assert!(media.retry_in().is_none());
         media.clear();
         assert!(!media.gone("$gone"), "another room starts clean");
+    }
+
+    #[test]
+    fn a_failed_thumbnail_is_reported_and_retry_asks_for_it_at_once() {
+        let (mut media, id) = (LiveMedia::default(), EventId::new("$broken:fixture.invalid"));
+        let asked = answer(&mut media, std::slice::from_ref(&id), Err(MediaError::InvalidScope));
+        assert_eq!(asked, Some(id.clone()));
+        media.lost(&id);
+        assert!(media.failed().contains(&id) && answer(&mut media, std::slice::from_ref(&id), Err(MediaError::Failed)).is_none(), "an error is not a dropped picture");
+        media.try_again(&id);
+        assert!(media.failed().is_empty());
+        assert_eq!(answer(&mut media, std::slice::from_ref(&id), Err(MediaError::Failed)), Some(id));
+    }
+
+    #[test]
+    fn an_answer_that_asking_again_cannot_change_offers_no_retry() {
+        for error in [MediaError::InvalidImage, MediaError::UnsupportedType, MediaError::TooLarge] {
+            let (mut media, id) = (LiveMedia::default(), EventId::new("$none:fixture.invalid"));
+            assert_eq!(answer(&mut media, std::slice::from_ref(&id), Err(error)), Some(id.clone()));
+            assert!(media.failed().is_empty(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_route_fails_what_was_waited_for_and_keeps_what_was_not_sent() {
+        let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+        let (mut media, id) = (LiveMedia::default(), EventId::new("$a:fixture.invalid"));
+        let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(8).unwrap());
+        media.request_original(scope.clone(), id.clone());
+        media.request_audio(scope.clone(), id.clone());
+        media.request_fetch(scope.clone(), id.clone(), 10, false);
+        assert!(media.request_video_bytes(scope.clone(), id.clone()));
+        media.flush(&mut tx);
+        assert!(media.request_save(scope.clone(), id.clone(), "unsent".into()));
+        media.rerouted();
+        assert_eq!(media.take_original().map(|(e, r)| (e, r.err())), Some((id.clone(), Some(MediaError::Failed))));
+        assert_eq!(media.take_audio().map(|(e, r)| (e, r.err())), Some((id.clone(), Some(MediaError::Failed))));
+        assert!(!media.fetching(&id) && media.request_video_bytes(scope.clone(), id.clone()), "started again by the app");
+        assert!(media.take_saved().is_none(), "the unsent save goes to the new route");
+        while rx.try_recv().is_ok() {}
+        media.flush(&mut tx);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(c, MediaCommand::Save { .. })));
+        media.request_video(scope, id.clone());
+        media.flush(&mut tx);
+        media.rerouted();
+        assert_eq!(media.take_video().map(|(e, r)| (e, r.err())), Some((id, Some(MediaError::Failed))));
     }
 
     #[test]

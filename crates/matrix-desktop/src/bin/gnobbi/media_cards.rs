@@ -155,11 +155,13 @@ fn cell(ui: &mut egui::Ui, rect: Rect, e: &DemoEvent, pictures: &Pictures, acts:
             egui::Image::new(tex).uv(cover(tex.size_vec2(), rect.size())).fit_to_exact_size(rect.size()).corner_radius(round).paint_at(ui, rect);
         }
         None => {
-            ui.painter().rect_filled(rect, round, rgb(t.surface).gamma_multiply(0.8));
+            waiting_fill(ui.painter(), rect, round, t);
+            if !video && !is_failed(ui.ctx(), id.as_str()) { placeholder_icon(ui.painter(), rect, rgb(t.secondary)); }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
-    if video {
+    let failed = !pictures.contains_key(id) && is_failed(ui.ctx(), id.as_str());
+    if video && !failed {
         play_badge(ui, rect, e.video.as_ref().and_then(|v| v.duration.as_deref()));
     }
     let resp = crate::metrics::clickable(ui.interact(rect, ui.id().with(("album-cell", id.as_str())), egui::Sense::click()));
@@ -167,6 +169,7 @@ fn cell(ui: &mut egui::Ui, rect: Rect, e: &DemoEvent, pictures: &Pictures, acts:
     if resp.clicked() {
         acts.picture = Some((id.clone(), video, e.attachment_name.clone().unwrap_or_else(|| i18n::t(if video { "video" } else { "image" }).into())));
     }
+    if failed { retry_button(ui, rect, id.as_str(), t); }
     // Drawn last, so that a press on it is the pill's and not the cell's.
     if pictures.get(id).is_none() || video {
         tile_pill(ui, rect, e, acts);
@@ -182,16 +185,20 @@ pub fn square_cell(ui: &mut egui::Ui, rect: Rect, tex: Option<&egui::TextureHand
             egui::Image::new(tex).uv(cover(tex.size_vec2(), rect.size())).fit_to_exact_size(rect.size()).corner_radius(round).paint_at(ui, rect);
         }
         None => {
-            ui.painter().rect_filled(rect, round, rgb(t.surface).gamma_multiply(0.8));
+            waiting_fill(ui.painter(), rect, round, t);
+            if video.is_none() && !is_failed(ui.ctx(), key) { placeholder_icon(ui.painter(), rect, rgb(t.secondary)); }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
-    if let Some(duration) = video {
+    let failed = tex.is_none() && is_failed(ui.ctx(), key);
+    if let Some(duration) = video.filter(|_| !failed) {
         play_badge(ui, rect, duration);
     }
     let resp = crate::metrics::clickable(ui.interact(rect, ui.id().with(("shared-cell", key)), egui::Sense::click()));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t(if video.is_some() { "Video" } else { "Image" })));
-    crate::touch_list::tapped(&resp)
+    let opened = crate::touch_list::tapped(&resp);
+    if failed { retry_button(ui, rect, key, t); }
+    opened
 }
 
 /// The album: its pictures and videos in a grid of `width`. Files of an album (sent with «Send as file») stay one card each.
@@ -256,8 +263,46 @@ pub fn placeholder_icon(p: &egui::Painter, tile: Rect, color: Color32) {
 /// An empty tile of the shape of a picture still to come.
 pub fn tile(ui: &mut egui::Ui, size: Vec2, t: &DesignTokens) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    ui.painter().rect_filled(rect, 8., rgb(t.surface).gamma_multiply(0.8));
+    waiting_fill(ui.painter(), rect, 8., t);
     resp
+}
+
+/// The body of a tile without its picture: a fill and an edge that stand out on every theme's background.
+fn waiting_fill(p: &egui::Painter, rect: Rect, round: impl Into<CornerRadius>, t: &DesignTokens) {
+    p.rect(rect, round, rgb(t.input), egui::Stroke::new(1., rgb(t.border)), egui::StrokeKind::Inside);
+}
+
+fn failed_key() -> egui::Id { egui::Id::new("thumb-failed") }
+fn retry_key() -> egui::Id { egui::Id::new("thumb-retry") }
+
+/// The events whose thumbnail could not be read, as the session knows them this frame.
+pub fn set_failed(ctx: &egui::Context, ids: std::collections::HashSet<String>) {
+    ctx.data_mut(|d| d.insert_temp(failed_key(), std::sync::Arc::new(ids)));
+}
+
+pub fn is_failed(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(failed_key())).is_some_and(|f| f.contains(id))
+}
+
+/// The «Retry» presses since the last call.
+pub fn take_retries(ctx: &egui::Context) -> Vec<String> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<String>>(retry_key())).unwrap_or_default()
+}
+
+/// The «Retry» button in the middle of a failed tile. Call it after the tile's own click sense, so the press is this one's;
+/// a press elsewhere on the tile still opens the viewer.
+pub fn retry_button(ui: &mut egui::Ui, tile: Rect, id: &str, t: &DesignTokens) {
+    let side = crate::mobile::target(32.).min(tile.width()).min(tile.height());
+    let rect = Rect::from_center_size(tile.center(), Vec2::splat(side));
+    let resp = crate::icons::button_ink(ui, rect, ui.id().with(("thumb-retry", id)), crate::icons::Icon::ArrowClockwise, false, side * 0.6, i18n::t("Retry"), Some(rgb(t.error)), true, true, 1.);
+    if crate::touch_list::tapped(&resp) {
+        press_retry(ui.ctx(), id);
+    }
+}
+
+pub fn press_retry(ctx: &egui::Context, id: &str) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<String>>(retry_key()).push(id.to_owned()));
+    ctx.request_repaint();
 }
 
 /// What the download pill of a tile asked for.

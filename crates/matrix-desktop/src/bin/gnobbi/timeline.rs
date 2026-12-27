@@ -1559,11 +1559,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if video { crate::media_cards::tile_pill(ui, rect, e, acts); }
                                 Some(rect)
                             }
-                            None if (media.dims.is_some() || video || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
+                            None if (media.dims.is_some() || video || crate::media_cards::is_failed(ui.ctx(), id.as_str()) || acts.auto.as_ref().is_some_and(|a| a.button(e).is_some())) && !sticker && matches!(media.kind, MediaKind::Image | MediaKind::Video) => {
                                 // A tile of the picture's shape with its label, until the thumbnail arrives (or when it cannot).
                                 let tile = crate::media_cards::tile(ui, crate::media_cards::single_size(media.dims, None, media_width, side), t);
                                 let rect = tile.rect;
-                                if video {
+                                let failed = crate::media_cards::is_failed(ui.ctx(), id.as_str());
+                                if failed {
+                                } else if video {
                                     crate::media_cards::video_badge(ui, rect, e);
                                 } else {
                                     crate::media_cards::placeholder_icon(ui.painter(), rect, rgb(t.secondary));
@@ -1572,6 +1574,7 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                                 if crate::metrics::clickable(tile).clicked() {
                                     open(acts);
                                 }
+                                if failed { crate::media_cards::retry_button(ui, rect, id.as_str(), t); }
                                 crate::media_cards::tile_pill(ui, rect, e, acts);
                                 Some(rect)
                             }

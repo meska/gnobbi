@@ -53,6 +53,14 @@ fn fetch_error(error: matrix_sdk::Error) -> MediaError {
     }
 }
 
+/// Worth asking again later: anything but a clear «no» (too large, or a client error other than 429).
+fn passing_fault(error: &matrix_sdk::Error) -> bool {
+    if matches!(error, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::ResponseTooLarge { .. })) {
+        return false;
+    }
+    error.as_client_api_error().is_none_or(|e| e.status_code.as_u16() == 429 || e.status_code.is_server_error())
+}
+
 /// A redacted event keeps no content: its media is gone like a 404.
 fn redacted<T>(raw: &matrix_sdk::ruma::serde::Raw<T>) -> bool {
     raw.get_field::<serde_json::Value>("unsigned").ok().flatten().is_some_and(|u| u.get("redacted_because").is_some())
@@ -348,6 +356,8 @@ pub(crate) async fn download_png(
         if may_move && !original && !original_allowed {
             tracing::warn!(target: "matrix_engine::room_sync", %event_id, "original not downloaded (limit or settings): shown still");
         }
+        // A thumbnail read that failed in passing (network, 429, 5xx) must stay retryable if nothing else can be read.
+        let mut passing = false;
         if !original && encrypted_file.is_none() && !animated {
             // Server thumbnail first; any miss (404, over the cap, not an image) falls back to the original.
             let request = matrix_sdk::media::MediaRequestParameters {
@@ -360,8 +370,9 @@ pub(crate) async fn download_png(
                 .request_config()
                 .timeout(Some(Duration::MAX))
                 .max_response_size(Some(THUMBNAIL_MAX_BYTES));
-            if let Ok(bytes) = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES)
-                .await
+            let got = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES).await;
+            passing = got.as_ref().is_err_and(passing_fault);
+            if let Ok(bytes) = got
                 && let Some(thumb_mime) = mime_of(&bytes)
                 && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
             {
@@ -386,7 +397,9 @@ pub(crate) async fn download_png(
                 .request_config()
                 .timeout(Some(Duration::MAX))
                 .max_response_size(Some(THUMBNAIL_MAX_BYTES));
-            if let Ok(bytes) = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES).await
+            let got = fetch_cached(client, &request, config, THUMBNAIL_MAX_BYTES).await;
+            passing = got.as_ref().is_err_and(passing_fault);
+            if let Ok(bytes) = got
                 && let Some(thumb_mime) = mime_of(&bytes)
                 && let Ok(preview) = decode_png(bytes.clone(), thumb_mime, tag).await
             {
@@ -394,7 +407,7 @@ pub(crate) async fn download_png(
             }
         }
         if !original && !original_allowed {
-            return Err(MediaError::InvalidImage);
+            return Err(if passing { MediaError::Failed } else { MediaError::InvalidImage });
         }
         // A thumbnail miss must not bypass the automatic original's declared-size cap.
         if !original && event.raw().get_field::<serde_json::Value>("content").ok().flatten()
