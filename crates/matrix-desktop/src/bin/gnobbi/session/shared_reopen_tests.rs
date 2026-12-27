@@ -459,3 +459,87 @@ fn another_tab_starts_its_own_search_and_a_closed_panel_asks_nothing() {
     s.close_shared(scope(PLAIN));
     assert_eq!(draw(&mut s), 0);
 }
+
+/// What the screen reader finds on the panel.
+fn says(s: &mut Session, what: &str) -> bool {
+    crate::media_cards::probe::bounds(egui::vec2(420., 700.), |ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); })
+        .iter().any(|(_, name, _)| name == i18n::t(what))
+}
+
+#[test]
+fn no_results_is_said_only_once_the_room_start_is_reached() {
+    for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
+        let mut s = session(PLAIN);
+        s.open_shared(tab);
+        assert!(!says(&mut s, "No results"), "{tab:?}: before the first answer");
+        let answer = |s: &mut Session, more| assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: state(&[], SharedKind::Image, more) }));
+        answer(&mut s, MoreHits::Available);
+        assert!(!says(&mut s, "No results"), "{tab:?}: older history still to read");
+        answer(&mut s, MoreHits::None);
+        assert!(says(&mut s, "No results"), "{tab:?}");
+        assert_eq!(draw(&mut s), 0, "{tab:?}: nothing left to ask");
+    }
+}
+
+#[test]
+fn a_failed_pass_leaves_retry_through_a_switch_of_view_and_retry_asks_once() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    feed(&mut s, PLAIN, photos(3, MoreHits::Failed));
+    for tab in [Tab::Photos, Tab::Videos] {
+        s.open_shared(tab);
+        assert_eq!(draw(&mut s), 0, "{tab:?}: no retry by itself");
+        assert!(says(&mut s, "Retry"), "{tab:?}");
+    }
+    s.op_queue.clear();
+    crate::media_cards::probe::press(egui::vec2(420., 700.), Some(i18n::t("Retry")), |ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); });
+    assert_eq!(s.op_queue.iter().filter(|c| matches!(c, OperationCommand::MoreSharedMedia)).count(), 1);
+}
+
+#[test]
+fn a_late_answer_of_the_list_left_behind_does_not_touch_the_new_tab() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    feed(&mut s, PLAIN, photos(40, MoreHits::Available));
+    assert_eq!(draw(&mut s), 1);
+    s.open_shared(Tab::Files);
+    assert!(!s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: Tab::Videos.list(), state: photos(70, MoreHits::Available) }));
+    assert!(ids(&s).is_empty());
+    assert_eq!(draw(&mut s), 0, "the first read of the files is still in flight");
+}
+
+#[test]
+fn switching_from_videos_to_photos_starts_a_new_round_even_with_as_many_items() {
+    let mut s = session(PLAIN);
+    let held = |photos: usize| {
+        let mut st = state_of(&(0..10).map(|i| format!("$v{i}")).collect::<Vec<_>>(), MoreHits::Available);
+        st.items.iter_mut().for_each(|i| i.kind = SharedKind::Video);
+        st.items.extend(state_of(&(0..photos).map(|i| format!("$p{i}")).collect::<Vec<_>>(), MoreHits::Available).items);
+        st
+    };
+    s.open_shared(Tab::Videos);
+    feed(&mut s, PLAIN, state(&[], SharedKind::Video, MoreHits::Available));
+    assert_eq!(draw(&mut s), 1, "the videos' round, from zero");
+    feed(&mut s, PLAIN, held(10));
+    s.open_shared(Tab::Photos);
+    assert_eq!(draw(&mut s), 1, "ten photos do not fill the screen");
+    // A full screen: the photos' round wants twelve more than the ten it began with, not what the videos' one wanted.
+    feed(&mut s, PLAIN, held(15));
+    assert_eq!(drawn(&mut s, 200.).0, 1);
+}
+
+#[test]
+fn the_frame_that_asks_for_a_pass_already_draws_the_spinner() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    feed(&mut s, PLAIN, photos(3, MoreHits::Available));
+    s.op_queue.clear();
+    let ctx = crate::icons::test_context();
+    ctx.enable_accesskit();
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), ..Default::default() };
+    let mut output = ctx.run_ui(input, |ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); });
+    output.textures_delta.clear();
+    assert!(s.op_queue.iter().any(|c| matches!(c, OperationCommand::MoreSharedMedia)), "this frame asks");
+    let nodes = output.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes);
+    assert!(nodes.into_iter().any(|(_, n)| n.role() == egui::accesskit::Role::ProgressIndicator), "no spinner on the frame of the request");
+}
