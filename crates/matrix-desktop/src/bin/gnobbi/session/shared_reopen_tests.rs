@@ -349,19 +349,28 @@ fn a_new_engine_trusts_no_held_list() {
     assert_eq!(list_queries(&s), 1, "the list was not read again");
 }
 
-/// Frames of the panel as the app draws it, unanswered: how many further passes it asked the engine for.
-fn draw(s: &mut Session, press: Option<&str>) -> usize {
+/// Frames of the panel as the app draws it on a screen `height` points tall, unanswered: how many further passes it asked the engine for,
+/// and the texts of the last frame.
+fn drawn(s: &mut Session, height: f32) -> (usize, Vec<String>) {
     s.op_queue.clear();
     let ctx = crate::icons::test_context();
-    let mut frame = |ui: &mut egui::Ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); };
-    match press {
-        Some(label) => { crate::media_cards::probe::press(egui::vec2(420., 700.), Some(label), frame); }
-        None => for _ in 0..5 {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 700.))), ..Default::default() };
-            ctx.run_ui(input, &mut frame).textures_delta.clear();
-        },
+    let mut texts = Vec::new();
+    for _ in 0..5 {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., height))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| { s.shared_view(ui, 420., false, 5, &matrix_desktop::LIGHT); });
+        output.textures_delta.clear();
+        texts = output.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some(t.galley.text().to_owned()), _ => None }).collect();
     }
-    s.op_queue.iter().filter(|c| matches!(c, OperationCommand::MoreSharedMedia)).count()
+    (s.op_queue.iter().filter(|c| matches!(c, OperationCommand::MoreSharedMedia)).count(), texts)
+}
+
+fn draw(s: &mut Session) -> usize { drawn(s, 700.).0 }
+
+/// The engine's answer for `tab`: the `n` items of the tab it holds so far.
+fn answer(s: &mut Session, tab: Tab, n: usize, more: MoreHits) {
+    let kind = match tab { Tab::Photos => SharedKind::Image, Tab::Videos => SharedKind::Video, Tab::Files => SharedKind::File, Tab::Links => SharedKind::Link };
+    let items = (0..n).map(|i| item(&format!("$n{i}"), kind)).collect();
+    assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: SharedState { items, more, next: None } }));
 }
 
 fn photos(n: usize, more: MoreHits) -> SharedState {
@@ -373,11 +382,11 @@ fn a_page_with_nothing_of_the_tab_asks_for_the_next_one_at_a_time() {
     let mut s = session(PLAIN);
     s.open_shared(Tab::Videos);
     feed(&mut s, PLAIN, photos(40, MoreHits::Available));
-    assert_eq!(draw(&mut s, None), 1, "no video in the page: one request, not one per frame");
+    assert_eq!(draw(&mut s), 1, "no video in the page: one request, not one per frame");
     assert_eq!(s.shared.as_ref().unwrap().more, MoreHits::Loading, "the spinner, not «No results»");
-    assert_eq!(draw(&mut s, None), 0, "one is in flight");
+    assert_eq!(draw(&mut s), 0, "one is in flight");
     feed(&mut s, PLAIN, photos(70, MoreHits::Available));
-    assert_eq!(draw(&mut s, None), 1, "still no video: the next one");
+    assert_eq!(draw(&mut s), 1, "still no video: the next one");
 }
 
 #[test]
@@ -387,40 +396,66 @@ fn autoload_stops_on_a_full_screen_at_the_end_and_on_an_error() {
         let mut s = session(PLAIN);
         s.open_shared(Tab::Videos);
         feed(&mut s, PLAIN, answer);
-        assert_eq!(draw(&mut s, None), 0, "{what}");
+        assert_eq!(draw(&mut s), 0, "{what}");
     }
 }
 
 #[test]
-fn passes_that_find_nothing_are_capped_for_every_tab_until_asked_again() {
-    for tab in [Tab::Videos, Tab::Files, Tab::Links] {
+fn passes_that_find_nothing_go_on_in_every_tab_with_no_button() {
+    for tab in [Tab::Photos, Tab::Videos, Tab::Files, Tab::Links] {
         let mut s = session(PLAIN);
         s.open_shared(tab);
-        let answer = |s: &mut Session| assert!(s.handle_result(OperationResult::SharedMedia { scope: scope(PLAIN), tab: tab.list(), state: state(&[], SharedKind::Image, MoreHits::Available) }));
-        let mut asked = 0;
-        for _ in 0..30 {
-            answer(&mut s);
-            asked += draw(&mut s, None);
+        for pass in 0..30 {
+            answer(&mut s, tab, 0, MoreHits::Available);
+            let (asked, texts) = drawn(&mut s, 700.);
+            assert_eq!(asked, 1, "{tab:?}: pass {pass}");
+            assert!(!texts.iter().any(|t| t == i18n::t("More results")), "{tab:?}: {texts:?}");
         }
-        assert_eq!(asked, 10, "{tab:?}");
-        assert_eq!(draw(&mut s, Some(i18n::t("More results"))), 1, "{tab:?}: the button still pages");
-        answer(&mut s);
-        assert_eq!(draw(&mut s, None), 1, "{tab:?}: and searching starts again");
+        answer(&mut s, tab, 0, MoreHits::None);
+        let (asked, texts) = drawn(&mut s, 700.);
+        assert!(asked == 0 && texts.iter().any(|t| t == i18n::t("No results")), "{tab:?}: the room's start: {texts:?}");
     }
+}
+
+#[test]
+fn a_round_brings_at_least_twelve_items_even_past_a_full_screen() {
+    for (tab, height) in [(Tab::Photos, 200.), (Tab::Videos, 200.), (Tab::Files, 300.), (Tab::Links, 300.)] {
+        let mut s = session(PLAIN);
+        s.open_shared(tab);
+        let mut n = 0;
+        answer(&mut s, tab, n, MoreHits::Available);
+        while drawn(&mut s, height).0 == 1 && n < 40 {
+            n += if n % 3 == 0 { 1 } else { 2 };
+            answer(&mut s, tab, n, MoreHits::Available);
+        }
+        assert!((12..14).contains(&n), "{tab:?}: stopped at {n}");
+    }
+}
+
+#[test]
+fn a_failed_pass_waits_for_retry_and_the_search_goes_on_after_it() {
+    let mut s = session(PLAIN);
+    s.open_shared(Tab::Videos);
+    answer(&mut s, Tab::Videos, 0, MoreHits::Available);
+    assert_eq!(draw(&mut s), 1);
+    answer(&mut s, Tab::Videos, 0, MoreHits::Failed);
+    let (asked, texts) = drawn(&mut s, 700.);
+    assert!(asked == 0 && texts.iter().any(|t| t == i18n::t("Retry")), "no loop on an error: {texts:?}");
+    s.more_shared(); // what «Retry» does
+    answer(&mut s, Tab::Videos, 0, MoreHits::Available);
+    assert_eq!(draw(&mut s), 1);
 }
 
 #[test]
 fn another_tab_starts_its_own_search_and_a_closed_panel_asks_nothing() {
     let mut s = session(PLAIN);
     s.open_shared(Tab::Videos);
-    for _ in 0..30 {
-        feed(&mut s, PLAIN, photos(3, MoreHits::Available));
-        draw(&mut s, None);
-    }
-    assert_eq!(draw(&mut s, None), 0, "capped");
+    feed(&mut s, PLAIN, photos(3, MoreHits::Available));
+    assert_eq!(draw(&mut s), 1);
     s.open_shared(Tab::Photos);
-    assert_eq!(draw(&mut s, None), 1, "three photos do not fill the screen");
+    feed(&mut s, PLAIN, photos(3, MoreHits::Available));
+    assert_eq!(draw(&mut s), 1, "three photos do not fill the screen");
     feed(&mut s, PLAIN, photos(3, MoreHits::Available));
     s.close_shared(scope(PLAIN));
-    assert_eq!(draw(&mut s, None), 0);
+    assert_eq!(draw(&mut s), 0);
 }

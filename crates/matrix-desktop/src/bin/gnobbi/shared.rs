@@ -12,8 +12,8 @@ pub fn columns(single: bool) -> usize {
 }
 
 const GAP: f32 = 2.;
-/// Passes in a row that may bring nothing to the tab before the search stops at «More results».
-const EMPTY_PASSES: u8 = 10;
+/// Items a round of older-history search brings to the tab, at least, before it may stop on a full screen.
+const ROUND: usize = 12;
 /// Air between a month's last items and the name of the next one.
 const MONTH_GAP: f32 = 12.;
 
@@ -84,9 +84,8 @@ pub struct State {
     pub more: MoreHits,
     /// Pictures on screen this frame: the thumbnails the session asks for first.
     pub visible: Vec<EventId>,
-    /// Items of the tab at the last automatic ask, and the asks in a row since that number last moved.
-    had: usize,
-    empty: u8,
+    /// The round of search in progress: the items the tab must reach. Set when the screen runs short, kept until reached and filled.
+    goal: Option<usize>,
     /// The picture the closed viewer stopped on: the grid scrolls to it and lights it for a moment.
     pub reveal: Option<EventId>,
     lit: Option<(EventId, f64)>,
@@ -94,7 +93,7 @@ pub struct State {
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), had: 0, empty: 0, reveal: None, lit: None }
+        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None }
     }
 
     pub fn set(&mut self, state: SharedState) {
@@ -140,7 +139,7 @@ impl State {
 
     /// The other view of the held media list: its own scroll, and its own search for what fills it.
     pub fn switch(&mut self, tab: Tab) {
-        (self.tab, self.had, self.empty, self.reveal) = (tab, 0, 0, None);
+        (self.tab, self.goal, self.reveal) = (tab, None, None);
     }
 
     /// The pictures or the videos of the tab, in the order of the grid: what the viewer steps through.
@@ -302,16 +301,18 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
                 }
             }
         }
-        // Less than a quarter of a screen of the tab left below the view (not filled yet, or scrolled near the end): the next pass is
-        // asked for. `Loading` from here on, so one at a time; an error or the room's start ends it.
+        // Less than a quarter of a screen of the tab left below the view (not filled yet, or scrolled near the end) starts a round: one pass
+        // at a time (`Loading` in between) until the screen is full and `ROUND` more items are in, however many passes find nothing. An
+        // error waits for «Retry», the room's start ends it, and a closed panel or another tab draws no more of this one.
         let count = st.items.iter().filter(|i| tab.holds(i.kind)).count();
         let short = ui.cursor().top() < ui.clip_rect().bottom() + ui.clip_rect().height() / 4.;
-        if count != st.had {
-            (st.had, st.empty) = (count, 0);
+        if short {
+            st.goal.get_or_insert(count + ROUND);
+        } else if st.goal.is_some_and(|goal| count >= goal) {
+            st.goal = None;
         }
-        let auto = st.more == MoreHits::Available && short && st.empty < EMPTY_PASSES;
+        let auto = st.more == MoreHits::Available && st.goal.is_some();
         if auto {
-            st.empty += 1;
             out.more = true;
             // The command leaves on the next frame: without one it would wait for an input.
             ui.ctx().request_repaint();
@@ -321,14 +322,12 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
             MoreHits::Loading => {
                 ui.vertical_centered(|ui| ui.spinner());
             }
-            MoreHits::Available | MoreHits::Failed => {
-                let label = if st.more == MoreHits::Failed { i18n::t("Retry") } else { i18n::t("More results") };
+            MoreHits::Failed => {
                 ui.vertical_centered(|ui| {
-                    if ui.add(egui::Button::new(label).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() {
-                        (st.empty, out.more) = (0, true);
-                    }
+                    if ui.add(egui::Button::new(i18n::t("Retry")).min_size(Vec2::splat(crate::mobile::target(0.)))).clicked() { out.more = true; }
                 });
             }
+            MoreHits::Available => {}
             MoreHits::None if !st.items.iter().any(|i| tab.holds(i.kind)) => {
                 ui.vertical_centered(|ui| ui.label(RichText::new(i18n::t("No results")).color(rgb(t.secondary))));
             }
