@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Scelta di stanze, spazi e persone (inoltra, aggiungi a uno spazio, aggiungi stanza, invita): la lista usa tutta l'altezza disponibile con i pulsanti in basso, e ogni riga ha immagine o iniziali.
 - «Media, file e link»: tornando da un'altra app la galleria resta com'era (scheda, elementi e posizione) invece di ricaricarsi; se il sistema ha chiuso l'app, si riapre su stanza, scheda e posizione.
 - Menu «⋮» della chat e della stanza in lista: «Media, file e link» apre subito la galleria, e «‹» torna alla chat.
 - Menu a comparsa più compatti.
