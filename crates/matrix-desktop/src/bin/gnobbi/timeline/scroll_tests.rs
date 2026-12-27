@@ -281,6 +281,17 @@ fn an_album_is_one_row_and_the_view_stays_at_the_bottom() {
 }
 
 #[test]
+fn the_new_messages_line_shows_over_an_album_whichever_picture_is_the_first_unread() {
+    for unread in 0..3 {
+        let mut rig = Rig::new(ROWS);
+        rig.events.extend((0..3).map(album_item));
+        rig.heights.divider = Some(eid(&rig.events[ROWS + unread]));
+        rig.settle();
+        rig.text_rect(matrix_desktop::i18n::t("New messages"));
+    }
+}
+
+#[test]
 fn at_the_bottom_a_new_message_keeps_the_view_at_the_bottom() {
     for slack in SLACKS {
         let mut rig = Rig::new(ROWS);
