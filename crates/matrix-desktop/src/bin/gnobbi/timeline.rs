@@ -2202,8 +2202,10 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         // One row, drawn into `ui` where the cursor is; returns the painted height and that of the date and «New messages» lines over the bubble.
         let mut draw = |ui: &mut egui::Ui, i: usize, e: &DemoEvent, acts: &mut Acts, lead_slot: Option<f32>| {
         let top = ui.cursor().top();
-        let divider = heights.divider.as_ref().is_some_and(|d| e.id.id == matrix_domain::TimelineId::Server(d.clone()));
-        let day = history.day_separator(if let Role::Leader(start) = roles[i] { start } else { i });
+        // An album is drawn on its last row only: the lines over it speak for every row of the run.
+        let start = if let Role::Leader(start) = roles[i] { start } else { i };
+        let divider = heights.divider.as_ref().is_some_and(|d| events[start..=i].iter().any(|e| matches!(&e.id.id, matrix_domain::TimelineId::Server(id) if id == d)));
+        let day = history.day_separator(start);
         let paint_lead = |ui: &mut egui::Ui| {
             if divider { new_messages_line(ui, t); }
             if let Some(day) = day.as_deref() {
