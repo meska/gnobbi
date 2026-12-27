@@ -129,6 +129,15 @@ fn menu_item(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, ink: Opti
     ui.button(item_job(icon, label, ink, t))
 }
 
+/// Desktop height of a popup menu row.
+pub const MENU_ROW: f32 = 28.;
+
+/// Rows of a popup menu: no air between them, and a finger still gets its target.
+pub fn menu_style(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = 0.;
+    ui.spacing_mut().interact_size.y = crate::mobile::target(MENU_ROW);
+}
+
 /// Thin line between the groups of the room menu; with a title it is the group label (icon, secondary colour) and the line sits above it.
 pub fn menu_divider(ui: &mut egui::Ui, title: Option<(crate::icons::Icon, &str)>, t: &DesignTokens) {
     ui.add_space(2.);
@@ -403,6 +412,7 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
             ui.add_space(12.);
             let plus = crate::icons::button(ui, crate::icons::Icon::Plus, false, i18n::t("New"));
             egui::Popup::menu(&plus).show(|ui| crate::dir::popup(ui, |ui| {
+                menu_style(ui);
                 if ui.button(i18n::t("New chat")).clicked() {
                     *new_chat = true;
                     ui.close();
@@ -537,7 +547,11 @@ pub fn rooms(ui: &mut egui::Ui, session: &mut crate::session::Session, new_chat:
         session.all_search = search;
         match menu_pick {
             Some((0, scope, act)) => session.room_action(scope, act),
-            Some((slot, scope, act)) => parked[slot - 1].session.room_action(scope, act),
+            Some((slot, scope, act)) => {
+                // The gallery is on screen: that account comes forward, as for a tapped row.
+                if matches!(act, crate::session::RoomAction::Media) { (*open, chosen) = (Some((slot - 1, scope.clone())), true); }
+                parked[slot - 1].session.room_action(scope, act);
+            }
             None => {}
         }
         if let Some((slot, scope)) = pick {
@@ -678,14 +692,14 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, window: bool
     let frame = egui::Frame::popup(&menu.ctx().global_style()).outer_margin(8);
     menu.frame(frame).show(|ui| crate::dir::popup(ui, |ui| {
         use crate::session::RoomAction;
-        ui.spacing_mut().item_spacing.y = 2.;
+        menu_style(ui);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend); // an entry never wraps: the menu grows (and the area shifts into the screen) instead
-        if crate::mobile::touch() { ui.spacing_mut().interact_size.y = crate::touch_menu::ROW; } // finger-high rows, like the message menu
         if let Some((info, search)) = moved {
             if menu_item(ui, Icon::MagnifyingGlass, i18n::t("Search in room"), None, t).clicked() { (*search, *info) = (!*search, false); ui.close(); }
             if menu_item(ui, Icon::Info, i18n::t("Info"), None, t).clicked() { (*info, *search) = (!*info, false); ui.close(); }
-            menu_divider(ui, None, t);
         }
+        if menu_item(ui, Icon::Paperclip, i18n::t("Media, files and links"), None, t).clicked() { action = Some(RoomAction::Media); ui.close(); }
+        menu_divider(ui, None, t);
         let (pinned, low) = (room.pinned(), room.info.tags.iter().any(|t| t == "m.lowpriority"));
         for (icon, label, choice) in [
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -717,14 +731,24 @@ fn room_menu(menu: egui::Popup, room: &matrix_desktop::SidebarRoom, window: bool
 }
 
 /// «⋮» of the room header: the room menu of the list (right click, long press) for the open room, one body. Needs room for a 44 pt button.
-/// `moved`: the header's «Info» and «Search» flags when it has no room for their buttons; they become entries.
-pub fn header_menu(ui: &mut egui::Ui, session: &mut crate::session::Session, scope: &matrix_domain::RoomScope, window: bool, moved: Option<(&mut bool, &mut bool)>, t: &DesignTokens) {
+/// `info`, `search`: the panels of the window the header belongs to. `narrow`: no room for their buttons, they become entries.
+pub fn header_menu(ui: &mut egui::Ui, session: &mut crate::session::Session, scope: &matrix_domain::RoomScope, window: bool, narrow: bool, (info, search): (&mut bool, &mut bool), t: &DesignTokens) {
     let Some(room) = session.sidebar.rooms().iter().find(|r| r.scope == *scope).filter(|r| !r.info.pending()) else { return };
     let scope = scope.clone();
+    let moved = narrow.then_some((&mut *info, &mut *search));
     let (opened, choice) = header_button(ui, room, window, moved, &session.space_choices, &mut session.space_pick, t);
     // Opening asks which spaces take the room, as the list does.
     let action = choice.or(opened.then_some(crate::session::RoomAction::Spaces));
-    if let Some(action) = action { session.room_action(scope, action); }
+    match action {
+        // A window's panels are its own, not the session's.
+        Some(crate::session::RoomAction::Media) if window => {
+            let info_was_open = *info && !session.direct_gallery(true);
+            session.open_shared_direct(scope, true, info_was_open);
+            (*info, *search) = (true, false);
+        }
+        Some(action) => session.room_action(scope, action),
+        None => {}
+    }
 }
 
 /// The «⋮» button and its menu: whether it was clicked, and what was picked.
@@ -887,7 +911,7 @@ mod tests {
         };
         for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, secondary, true)], vec![button(at, secondary, false)], vec![], vec![]] { step(events, &mut found, &mut action); }
         let top = found.iter().filter(|(t, _)| t.chars().count() > 1).min_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap();
-        assert!(top.0.ends_with(&*matrix_desktop::i18n::t("Open in new window")), "the first entry opens a window: {found:?}");
+        assert!(top.0.ends_with(&*matrix_desktop::i18n::t("Media, files and links")), "the first entry is the gallery: {found:?}");
         let go = found.iter().find(|(t, _)| t.ends_with(&*matrix_desktop::i18n::t("Leave"))).unwrap_or_else(|| panic!("the menu has «Leave»: {found:?}")).1;
         for events in [vec![egui::Event::PointerMoved(go)], vec![button(go, primary, true)], vec![button(go, primary, false)], vec![]] { step(events, &mut found, &mut action); }
         assert!(matches!(action, Some(crate::session::RoomAction::Leave)));

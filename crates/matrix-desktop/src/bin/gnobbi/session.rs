@@ -206,6 +206,8 @@ pub enum RoomAction {
     RemoveFrom(matrix_domain::RoomScope),
     /// Open the room in its own window (or bring the open one forward).
     OpenWindow,
+    /// «Media, files and links» of the room, straight from the menu.
+    Media,
 }
 
 /// Where a composer's files and voice note go: the open room's, the thread drawer's, or a secondary window's own room.
@@ -3305,8 +3307,19 @@ impl Session {
             RoomAction::AddTo(space) => Some(OperationCommand::AddToSpace { scope, space }),
             RoomAction::RemoveFrom(space) => Some(OperationCommand::RemoveFromSpace { scope, space }),
             RoomAction::OpenWindow => { self.open_window(scope); None }
+            RoomAction::Media => { self.open_room_media(scope); None }
         };
         if let Some(command) = command { self.op_queue.push(command); }
+    }
+
+    /// The main window's «Media, files and links» from a room menu; the room may not be the open one yet.
+    fn open_room_media(&mut self, scope: matrix_domain::RoomScope) {
+        let info_was_open = self.info_open && !self.direct_gallery(false);
+        if !self.open_room(&scope) { return; }
+        // Switched now: the room change closes the gallery of the room left, it must not close this one.
+        if self.draft_scope.as_ref() != Some(&scope) { self.drive_history(); }
+        (self.opened, self.info_open, self.search_open, self.profile, self.chat_profile) = (true, true, false, None, None);
+        self.open_shared_direct(scope, false, info_was_open);
     }
 
     /// «Send feedback»: opens the DM with the feedback user (the SDK reuses or creates it), diagnostic line in its composer.
@@ -4419,6 +4432,17 @@ impl Session {
         self.open_shared_in(scope, tab, false);
     }
 
+    /// The gallery on screen came from a room menu: the Info flag under it is not a page the user opened.
+    pub fn direct_gallery(&self, in_window: bool) -> bool {
+        self.shared.as_ref().is_some_and(|s| s.direct && s.in_window == in_window)
+    }
+
+    /// Opened from a room menu: unless the Info page was already there, «back» closes it with the gallery.
+    pub fn open_shared_direct(&mut self, scope: matrix_domain::RoomScope, in_window: bool, info_was_open: bool) {
+        self.open_shared_in(scope, crate::shared::Tab::Photos, in_window);
+        if let Some(shared) = &mut self.shared { shared.direct = !info_was_open; }
+    }
+
     /// One view per account (the engine reads one list at a time): the last one opened, in the main window or in a room's own, wins.
     pub fn open_shared_in(&mut self, scope: matrix_domain::RoomScope, tab: crate::shared::Tab, in_window: bool) {
         if self.viewer_shared && self.viewer_in_window() && !(in_window && self.window_view() == Some(&scope)) { self.close_viewer(); }
@@ -4430,6 +4454,8 @@ impl Session {
         }
         let mut shared = crate::shared::State::new(scope.clone(), tab);
         shared.in_window = in_window;
+        // A tab change keeps the way back.
+        shared.direct = self.shared.as_ref().is_some_and(|s| s.direct && s.scope == scope && s.in_window == in_window);
         let tab = tab.list();
         // A live list is not read again: the engine goes on from its token. Any other (missing, failed, after a gap) is read from the newest page.
         self.shared_tick += 1;
@@ -4492,7 +4518,9 @@ impl Session {
     /// Closes it; the engine stops reading for it.
     pub fn close_shared(&mut self, scope: matrix_domain::RoomScope) {
         if self.viewer_shared && self.viewer_in_window() { self.close_viewer(); }
-        if self.shared.take().is_some() {
+        if let Some(shared) = self.shared.take() {
+            // No Info page to go back to. A window's flag is its own (`chat_window`).
+            if shared.direct && !shared.in_window { self.info_open = false; }
             self.viewer_shared = false;
             self.op_queue.push(OperationCommand::SharedMedia { scope, tab: None, resume: None });
         }

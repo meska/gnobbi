@@ -225,6 +225,7 @@ fn row(ui: &mut egui::Ui, m: &Member, duplicate: bool, perms: MemberPermissions,
                         popup = popup.open(true);
                     }
                     popup.show(|ui| crate::dir::popup(ui, |ui| {
+                        crate::list::menu_style(ui);
                         let mut ask = |ui: &mut egui::Ui, label: &str, ban| {
                             if ui.button(label).clicked() {
                                 act = Some(Act::Ask { user_id: m.user_id.clone(), name: m.name.clone(), ban });

@@ -311,6 +311,7 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
                 gallery = Some(ids);
                 ui.close();
             }
+            crate::list::menu_style(ui);
             for r in &rows {
                 if ui.add(r.button()).clicked() {
                     row = Some(*r);

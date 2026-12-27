@@ -4206,10 +4206,10 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
         let (Some(s), Some(scope), true) = (s.as_deref_mut(), scope, buttons) else { return };
         // Three buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
         if menu && ui.available_width() - 3. * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN {
-            list::header_menu(ui, s, scope, window, Some((info, search)), t);
+            list::header_menu(ui, s, scope, window, true, (info, search), t);
             return;
         }
-        list::header_menu(ui, s, scope, window, None, t);
+        list::header_menu(ui, s, scope, window, false, (&mut *info, &mut *search), t);
         if icons::button(ui, icons::Icon::Info, *info, i18n::t("Info")).clicked() {
             (*info, *search) = (!*info, false);
         }

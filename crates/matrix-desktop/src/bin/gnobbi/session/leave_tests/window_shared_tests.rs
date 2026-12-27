@@ -199,3 +199,20 @@ fn media_of_the_main_window_works_as_before_beside_a_window() {
     assert!(s.shared.is_none());
     assert_eq!(asked(&s).last(), Some(&(other(), None)));
 }
+
+/// «⋮» of the window: the entry opens the window's own gallery at once, and «‹» goes back to its chat, not to Info.
+#[test]
+fn the_menu_of_a_window_opens_its_gallery_and_back_returns_to_its_chat() {
+    let (mut s, ctx, _) = window_info();
+    s.windows.iter_mut().next().unwrap().1.info_open = false;
+    let shown = window_frame(&ctx, &mut s, vec![]);
+    let glyph = |shown: &Shown, icon: crate::icons::Icon| shown.iter().find(|(t, _)| t.chars().eq([icon.ch()])).map(|(_, p)| *p).unwrap_or_else(|| panic!("icon not drawn: {shown:?}"));
+    let shown = click_at(&ctx, &mut s, glyph(&shown, crate::icons::Icon::DotsThreeVertical));
+    let at = shown.iter().find(|(t, _)| t.ends_with(i18n::t("Media, files and links"))).map(|(_, p)| *p).unwrap_or_else(|| panic!("not in the menu: {shown:?}"));
+    let shown = click_at(&ctx, &mut s, at);
+    assert_eq!(s.window_view(), Some(&bots()));
+    click_at(&ctx, &mut s, glyph(&shown, crate::icons::Icon::CaretLeft));
+    assert!(s.shared.is_none(), "gallery closed");
+    assert!(!s.windows.iter().next().unwrap().1.info_open, "back to the chat, not to Info");
+    main_window_is_as_before(&s);
+}

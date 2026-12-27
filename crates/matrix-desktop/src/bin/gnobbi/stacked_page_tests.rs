@@ -248,3 +248,84 @@ fn the_reply_bar_quotes_the_message() {
     // The bubble holds all three lines: only the bar shows the first one alone.
     assert!(texts.contains(&line), "no quoted «{line}»: {texts:?}");
 }
+
+const MEDIA: &str = "Media, files and links";
+
+/// «⋮» then «Media, files and links»: the gallery of that room at once, and one «Back» to the chat.
+#[test]
+fn the_header_menu_opens_the_gallery_and_back_returns_to_the_chat() {
+    for (width, touch) in [(436., true), (1280., false)] {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut app = app();
+        draw(&ctx, &mut app, width, vec![]);
+        app.list_open = false;
+        let (_, buttons) = draw(&ctx, &mut app, width, vec![]);
+        let more = named(&buttons, "More").expect("menu button").1;
+        let (_, buttons) = click(&ctx, &mut app, width, more);
+        let entry = named(&buttons, MEDIA).unwrap_or_else(|| panic!("{width}: {MEDIA} not in the menu: {buttons:?}")).1;
+        let (_, buttons) = click(&ctx, &mut app, width, entry);
+        let s = app.session.as_ref().unwrap();
+        assert_eq!(s.shared.as_ref().map(|x| x.scope.clone()), s.draft_scope, "{width}: gallery of the open room");
+        // Beside the chat the menu is still there: choosing it again must not put an Info page under the gallery.
+        let buttons = if touch { buttons } else {
+            let (_, menu) = click(&ctx, &mut app, width, named(&buttons, "More").expect("menu button").1);
+            click(&ctx, &mut app, width, named(&menu, MEDIA).expect("entry").1).1
+        };
+        let back = named(&buttons, "Back").unwrap_or_else(|| panic!("{width}: no way back: {buttons:?}")).1;
+        click(&ctx, &mut app, width, back);
+        let s = app.session.as_ref().unwrap();
+        assert!(s.shared.is_none() && !s.info_open && !app.list_open, "{width}: back to the chat, not to Info or the list");
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// The menu of a row of the list: the gallery is that room's, also while another chat is the open one.
+#[test]
+fn the_list_menu_opens_the_gallery_of_its_own_room() {
+    for (width, touch) in [(436., true), (1280., false)] {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        let mut app = app();
+        let other = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!b:t.invalid") };
+        app.session.as_mut().unwrap().sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: other.clone(), name: "Garden".into(), unread: 0, info: RoomInfo { joined_members: 2, ..Default::default() } })));
+        draw(&ctx, &mut app, width, vec![]);
+        app.list_open = width < 700.;
+        draw(&ctx, &mut app, width, vec![]);
+        let at = text_at(&ctx, &mut app, width, "Garden");
+        let secondary = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        draw(&ctx, &mut app, width, vec![egui::Event::PointerMoved(at), secondary(true)]);
+        let (_, buttons) = draw(&ctx, &mut app, width, vec![secondary(false)]);
+        let entry = named(&buttons, MEDIA).unwrap_or_else(|| panic!("{width}: {MEDIA} not in the list menu: {buttons:?}")).1;
+        let (_, buttons) = click(&ctx, &mut app, width, entry);
+        let s = app.session.as_ref().unwrap();
+        assert_eq!(s.shared.as_ref().map(|x| &x.scope), Some(&other), "{width}");
+        assert_eq!(s.draft_scope.as_ref(), Some(&other), "{width}");
+        assert!(!app.list_open, "{width}: the gallery is on screen");
+        let back = named(&buttons, "Back").unwrap_or_else(|| panic!("{width}: no way back: {buttons:?}")).1;
+        click(&ctx, &mut app, width, back);
+        let s = app.session.as_ref().unwrap();
+        assert!(s.shared.is_none() && !s.info_open && !app.list_open, "{width}: back to that chat");
+    }
+    crate::mobile::FORCE_TOUCH.set(false);
+}
+
+/// Centre of the first text painted as exactly `text` (a room row: the list is left of the chat).
+fn text_at(ctx: &egui::Context, app: &mut App, width: f32, text: &str) -> egui::Pos2 {
+    fn walk(shape: &egui::Shape, text: &str, into: &mut Option<egui::Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == text => { into.get_or_insert(t.visual_bounding_rect().center()); }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, text, into)),
+            _ => {}
+        }
+    }
+    let t = app.tokens.clone();
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.))), ..Default::default() };
+    let mut out = ctx.run_ui(input, |ui| app.shell(ui, &t));
+    out.textures_delta.clear();
+    let mut at = None;
+    out.shapes.iter().for_each(|c| walk(&c.shape, text, &mut at));
+    at.unwrap_or_else(|| panic!("{text} not painted"))
+}

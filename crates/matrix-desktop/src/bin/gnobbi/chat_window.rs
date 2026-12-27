@@ -265,7 +265,9 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                 member_card(ui, s, w, t);
             } else if w.info_open && s.window_view() == Some(scope) {
                 // Three columns: the panel is as narrow as a phone.
+                let direct = s.shared.as_ref().is_some_and(|x| x.direct);
                 link = link.take().or(crate::layout::side_panel(ui, "shared", Some(300.), 0., |ui, width, _| s.shared_view(ui, width, false, crate::shared::columns(true), t)));
+                if direct && s.window_view() != Some(scope) { w.info_open = false; }
             } else if w.info_open {
                 let (mut out, mut alias_action, mut back, mut ask_version) = (crate::info::Out::default(), None, false, false);
                 crate::layout::side_panel(ui, "info", Some(300.), 0., |ui, width, _| { crate::dir::panel_end("info").exact_size(width).resizable(false).show_separator_line(false).frame(crate::bar(t)).show(ui, |ui| crate::dir::scope(ui, |ui| {

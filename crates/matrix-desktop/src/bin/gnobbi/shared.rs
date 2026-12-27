@@ -84,6 +84,8 @@ pub struct State {
     pub tab: Tab,
     /// Shown by the separate window of `scope`, not by the main one.
     pub in_window: bool,
+    /// Opened from a room menu, with no Info page under it: «back» goes to the chat.
+    pub direct: bool,
     pub items: Vec<SharedItem>,
     pub more: MoreHits,
     /// Pictures on screen this frame: the thumbnails the session asks for first.
@@ -97,7 +99,7 @@ pub struct State {
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None }
     }
 
     pub fn set(&mut self, state: SharedState) {

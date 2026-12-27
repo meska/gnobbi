@@ -24,7 +24,7 @@ pub const HOLD: f64 = 0.35;
 pub const SLOP: f32 = 10.;
 const GAP: f32 = 8.;
 const MARGIN: f32 = 16.;
-pub const ROW: f32 = 48.;
+pub const ROW: f32 = crate::mobile::TOUCH;
 const CELL: f32 = 44.;
 const PAD: f32 = 4.;
 /// Height of the full emoji picker (`emoji_picker::picker`) in the block: the grid state reserves it, so the arrow moves nothing.
@@ -1074,9 +1074,9 @@ mod tests {
     fn heights_of_the_block_follow_the_entries_and_the_grid() {
         use Action::*;
         let items = [Reply, Thread, Copy, Edit, Delete].map(|a| (a, false));
-        assert_eq!(heights(true, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (310., 8. + 44. + DIVIDER + PICKER_HEIGHT));
+        assert_eq!(heights(true, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (290., 8. + 44. + DIVIDER + PICKER_HEIGHT));
         // No right to react: no row, no line, no grid. Reactions alone: the row, and the grid under it.
-        assert_eq!(heights(false, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (8. + 249., 0.));
+        assert_eq!(heights(false, &items, 0, ROW, CELL, 8., PICKER_HEIGHT), (8. + 229., 0.));
         assert_eq!(heights(true, &[], 0, ROW, CELL, 8., PICKER_HEIGHT), (52., 8. + 44. + DIVIDER + PICKER_HEIGHT));
         // A poll waiting to be closed grows one row (the «Cancel» of the first tap); once it shows, it is counted.
         let poll = [(Reply, false), (EndPoll, false)];

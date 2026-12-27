@@ -4,7 +4,7 @@ use eframe::egui;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Smallest side of anything tappable on a touch screen (iOS HIG 44 pt, Android 48 dp).
-const TOUCH: f32 = if cfg!(target_os = "android") { 48. } else { 44. };
+pub(crate) const TOUCH: f32 = if cfg!(target_os = "android") { 48. } else { 44. };
 
 /// Home indicator height iOS reports in landscape on notch phones.
 const LANDSCAPE_HOME: f32 = 21.;
