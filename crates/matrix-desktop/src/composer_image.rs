@@ -113,7 +113,11 @@ pub fn thumbnail(data: &[u8]) -> Option<egui::ColorImage> {
 
 /// `thumbnail` fitted in a `side` px square.
 pub fn thumbnail_at(data: &[u8], side: u32) -> Option<egui::ColorImage> {
-    let image = decoded(data).ok()?;
+    let avif = (data.len() <= MAX_IMAGE_BYTES).then(|| matrix_engine::media_sdk::avif_picture(data, MAX_IMAGE_PIXELS as u64)).flatten();
+    let image = match avif {
+        Some(picture) => picture.into(),
+        None => decoded(data).ok()?,
+    };
     let image = if image.width() > side || image.height() > side { image.thumbnail(side, side) } else { image };
     let image = image.to_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied(
@@ -193,6 +197,11 @@ mod tests {
         let mut jpeg = Vec::new();
         image::DynamicImage::new_rgb8(200, 100).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
         assert_eq!(thumbnail(&jpeg).unwrap().size, [96, 48]);
+    }
+
+    #[test]
+    fn an_avif_has_a_thumbnail_too() {
+        assert!(thumbnail(include_bytes!("../../matrix-engine/tests/fixtures/quad.avif")).is_some());
     }
 
     #[test]

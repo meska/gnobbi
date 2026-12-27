@@ -406,6 +406,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_avif_is_measured_and_decoded_like_any_picture() {
+        const QUAD: &[u8] = include_bytes!("../tests/fixtures/quad.avif");
+        let picture = super::decode_limited(QUAD, None).unwrap();
+        assert_eq!(super::image_size(QUAD), Some((picture.width(), picture.height())));
+        assert!(crate::stickers::decode(QUAD).is_ok());
+    }
+
+    #[test]
     fn a_video_thumbnail_is_its_first_frame_and_a_missing_decoder_is_none() {
         let thumb = super::video_thumbnail_with(b"mp4", |_| Some(png_of(640, 360))).unwrap();
         assert_eq!((thumb.width, thumb.height, thumb.content_type.as_ref()), (320u32.into(), 180u32.into(), "image/png"));
@@ -605,6 +613,9 @@ fn decode_limited(data: &[u8], format: Option<image::ImageFormat>) -> Option<ima
 
 #[cfg(feature = "sdk")]
 fn decode_with_limit(data: &[u8], format: Option<image::ImageFormat>, max_alloc: u64) -> Option<image::DynamicImage> {
+    if format.is_none() && let Some(picture) = crate::media_sdk::avif_picture(data, max_alloc / 4) {
+        return Some(picture.into());
+    }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
     match format {
         Some(format) => reader.set_format(format),
@@ -677,6 +688,9 @@ fn video_thumbnail_with(data: &[u8], frame: impl FnOnce(&[u8]) -> Option<Vec<u8>
 /// Pixel size read from the header only, without decoding the image.
 #[cfg(feature = "sdk")]
 fn image_size(data: &[u8]) -> Option<(u32, u32)> {
+    if crate::media_sdk::mime_of(data) == Some("image/avif") {
+        return crate::avif::dimensions(data).ok();
+    }
     image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?

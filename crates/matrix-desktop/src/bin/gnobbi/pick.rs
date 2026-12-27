@@ -39,7 +39,7 @@ pub fn done_many(title: &str) -> Vec<PathBuf> {
 }
 
 /// Extensions the «Photo or video» entry offers.
-const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "mp4", "mov", "m4v", "webm", "mkv"];
+const MEDIA: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "mp4", "mov", "m4v", "webm", "mkv"];
 
 /// Pickers for the attach menu: any number of files, or only pictures and videos.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -800,6 +800,11 @@ mod tests {
             assert_eq!(std::fs::read(path).unwrap(), name.as_bytes());
         }
         root.close().unwrap();
+    }
+
+    #[test]
+    fn photo_or_video_offers_avif() {
+        assert!(MEDIA.contains(&"avif"));
     }
 
     #[test]

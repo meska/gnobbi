@@ -280,6 +280,9 @@ mod sdk {
         if data.len() > crate::media::MAX_MEDIA_BYTES {
             return Err(OperationError::InvalidInput);
         }
+        if let Some(picture) = crate::media_sdk::avif_picture(data, crate::media::MAX_IMAGE_PIXELS) {
+            return Ok((picture.width(), picture.height(), picture.into_raw()));
+        }
         let reader = || image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|_| OperationError::InvalidInput);
         let (w, h) = reader()?.into_dimensions().map_err(|_| OperationError::InvalidInput)?;
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > crate::media::MAX_IMAGE_PIXELS {

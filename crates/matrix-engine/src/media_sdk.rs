@@ -502,6 +502,15 @@ pub(crate) fn mime_of(bytes: &[u8]) -> Option<&'static str> {
     sniff(bytes)
 }
 
+/// The pixels of an AVIF, which `image` cannot decode, up to `max_pixels`; `None` for anything else or a broken one.
+pub fn avif_picture(data: &[u8], max_pixels: u64) -> Option<image::RgbaImage> {
+    if sniff(data) != Some("image/avif") {
+        return None;
+    }
+    let (w, h) = crate::avif::dimensions(data).ok()?;
+    (u64::from(w) * u64::from(h) <= max_pixels).then(|| crate::avif::decode(data).ok()).flatten()
+}
+
 /// `mime_of` without the test probe (the cache check must not count as a sniff).
 fn sniff(bytes: &[u8]) -> Option<&'static str> {
     // `image` only knows the magic with a few fixed `ftyp` sizes.
