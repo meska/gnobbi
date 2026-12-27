@@ -287,7 +287,8 @@ pub(super) async fn execute_request(
     let server = throttle::server(request.uri().authority().map_or("", |a| a.as_str()));
     let (lane, resendable) = throttle::lane(request.method(), request.uri().path());
     let _permit = server.permit(lane).await;
-    let mut resends = if resendable { 2 } else { 0 };
+    // With its retries on, the SDK sends a refused request again itself (after this same pause): ours would multiply them.
+    let mut resends = if resendable && config.retry_limit == Some(0) { 2 } else { 0 };
 
     loop {
         server.wait(lane).await;

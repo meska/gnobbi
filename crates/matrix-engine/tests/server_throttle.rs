@@ -168,6 +168,24 @@ async fn without_an_indication_the_wait_grows() {
 }
 
 #[tokio::test]
+async fn a_request_the_sdk_retries_is_not_sent_again_by_the_transport_too() {
+    let server = Server::start(|_, _| limited(r#","retry_after_ms":100"#)).await;
+    let client = Client::builder()
+        .homeserver_url(format!("http://{}", server.address))
+        .sliding_sync_version_builder(matrix_engine::sdk::sliding_sync::VersionBuilder::None)
+        .server_versions([MatrixVersion::V1_11])
+        // As the SDK's own `short_retry()` calls: three attempts in all.
+        .request_config(RequestConfig::new().retry_limit(3))
+        .build()
+        .await
+        .unwrap();
+    assert!(!read(&client).await);
+    let seen = server.times("versions");
+    assert_eq!(seen.len(), 3, "the SDK's attempts, not multiplied");
+    assert!(seen[1] - seen[0] >= Duration::from_millis(100), "{:?}", seen[1] - seen[0]);
+}
+
+#[tokio::test]
 async fn only_that_server_waits_and_its_accounts_wait_together() {
     let slow = Server::start(|n, _| if n == 0 { limited(r#","retry_after_ms":2000"#) } else { ok() }).await;
     let other = Server::start(|_, _| ok()).await;

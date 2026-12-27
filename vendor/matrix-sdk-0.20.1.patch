@@ -1197,7 +1197,7 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
  use crate::{
      HttpResult,
      config::RequestConfig,
-@@ -281,6 +283,59 @@
+@@ -281,6 +283,60 @@
      config: RequestConfig,
      send_progress: SharedObservable<TransmissionProgress>,
  ) -> Result<http::Response<Bytes>, HttpError> {
@@ -1205,7 +1205,8 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
 +    let server = throttle::server(request.uri().authority().map_or("", |a| a.as_str()));
 +    let (lane, resendable) = throttle::lane(request.method(), request.uri().path());
 +    let _permit = server.permit(lane).await;
-+    let mut resends = if resendable { 2 } else { 0 };
++    // With its retries on, the SDK sends a refused request again itself (after this same pause): ours would multiply them.
++    let mut resends = if resendable && config.retry_limit == Some(0) { 2 } else { 0 };
 +
 +    loop {
 +        server.wait(lane).await;
@@ -1257,7 +1258,7 @@ diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
      use std::convert::Infallible;
 
      use futures_util::stream;
-@@ -320,13 +375,7 @@
+@@ -320,13 +376,7 @@
          request
      };
 
