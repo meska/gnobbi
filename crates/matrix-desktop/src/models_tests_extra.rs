@@ -234,19 +234,22 @@ fn real_packs_translate_italian() {
     let dirs = AppDirs { config: root.path().join("c"), data: root.path().join("d"), cache: root.path().join("k") };
     let client = reqwest::Client::new();
     let pair = |pair: &str| models::MODELS.iter().find(|m| m.id == format!("opus-mt-{pair}")).unwrap();
-    for name in ["it-en", "en-fr"] {
+    for name in ["it-en", "en-it", "en-fr"] {
         let model = pair(name);
         let url = format!("{base}/{}", model.url.rsplit('/').next().unwrap());
         models::install(&client, &url, model, &models::path(&dirs, model).unwrap(), &AtomicBool::new(false), &mut |_| {}).unwrap();
     }
-    let run = |to: &str| {
-        let text = zeroize::Zeroizing::new("Buongiorno, come stai oggi? Il tempo a Roma è bello.".to_owned());
+    let run = |from: &str, to: &str, text: &str| {
+        let text = zeroize::Zeroizing::new(text.to_owned());
         let open = |p: &str| models::open_dir(&dirs, pair(p)).map_err(|_| SttError::ModelInvalid);
-        translate(Transcript { text, lang: None, engine: EngineId::Apple }, &Lang::Tag("it".into()), &Lang::Tag(to.into()), &open, &AtomicBool::new(false)).unwrap().to_lowercase()
+        translate(Transcript { text, lang: None, engine: EngineId::Apple }, &Lang::Tag(from.into()), &Lang::Tag(to.into()), &open, &AtomicBool::new(false)).unwrap().to_lowercase()
     };
-    let english = run("en");
+    let italian = "Buongiorno, come stai oggi? Il tempo a Roma è bello.";
+    let english = run("it", "en", italian);
     assert!(["good morning", "how are you", "weather", "rome"].iter().all(|w| english.contains(w)), "{english}");
-    let french = run("fr");
+    let back = run("en", "it", "Good morning, how are you today? The weather in Rome is nice.");
+    assert!(["buongiorno", "oggi", "roma"].iter().all(|w| back.contains(w)), "{back}");
+    let french = run("it", "fr", italian);
     assert!(["bonjour", "rome"].iter().all(|w| french.contains(w)), "{french}");
 }
 

@@ -829,10 +829,13 @@ mod tests {
     fn a_pair_that_is_not_on_disk_reports_its_size_without_a_worker() {
         let dir = std::env::temp_dir().join(format!("gnobbi-translate-missing-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
-        back.exec(Order::Translate { job: 3, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
-        let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: 3, mb }) = u { Some(mb) } else { None });
-        assert_eq!(got, Some(pair_models("it", "fr").iter().map(|m| m.size).sum::<u64>() / 1_000_000));
-        assert_eq!(pair_models("it", "fr").len(), 2);
+        // The size asked for in the consent is the catalogue's, for each direction and through English.
+        let size = |pair: &str| models::MODELS.iter().find(|m| m.id == format!("opus-mt-{pair}")).unwrap().size;
+        for (job, from, to, pairs) in [(1, "it", "en", &["it-en"][..]), (2, "en", "it", &["en-it"]), (3, "it", "fr", &["it-en", "en-fr"])] {
+            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
+            assert_eq!(got, Some(pairs.iter().map(|p| size(p)).sum::<u64>() / 1_000_000), "{from}>{to}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
