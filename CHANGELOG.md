@@ -1,6 +1,9 @@
 # Changelog
 
 ## Non ancora rilasciato
+
+## 0.4.0 - 2026-12-28
+
 - Modalità debug: nel visualizzatore di foto e video, in alto a destra, compaiono il formato letto dai byte (MIME o contenitore), i codec del video, le dimensioni in pixel e il peso, anche quando il contenuto non si apre.
 - Info stanza e spazio: «Modifica» compare solo se hai il permesso di cambiare qualcosa, la pagina mostra solo quei campi, e i comandi seguono subito i cambi di permessi.
 - Sticker e GIF tolti dal loro pack, o di un pack eliminato o disattivato, non compaiono più in Recenti e Preferiti.
@@ -58,6 +61,124 @@
 - Telefono: messaggi fissati, avvisi e testata della chat si vedono solo nella chat; info, «Media, file e link», membri, ricerca e thread sono pagine a sé, ognuna con il suo «indietro».
 - «Media, file e link»: la scheda Media è divisa in «Foto» (con GIF e sticker) e «Video»; il visualizzatore scorre solo fra gli elementi della scheda da cui è aperto.
 - «Media, file e link»: foto, video, file e link sono raggruppati per mese, con il nome del mese sopra ogni gruppo (e l'anno, se non è quello in corso).
+- THIRD_PARTY_NOTICES: add Phosphor Icons licence for the bundled icon fonts
+- Linux AppStream metadata: add four demo screenshots
+- Calls: ring, decline and the voice call of a direct chat wired to its window
+- Calls: the look of a voice call (header button, call bar, incoming card)
+- Calls: the SFU cannot skip decryption or play a track nobody accepted
+- Calls: voice media through LiveKit (crate matrix-call), off by default
+- Viewer: in debug mode show the format of the open photo or video
+- Go to date: a sticker, poll or location sent from a day's view goes back to the live chat
+- Go to date: a late answer is dropped, sending cancels a day on its way
+- Go to date: the room search opens the calendar and the chat opens on the chosen day
+- Month calendar for «go to a date»: the component and its button in the room search
+- Go to date: open a room on a chosen day
+- Phone: Back with the Emoji, Sticker or GIF panel open slides it out with the page instead of squeezing it
+- Calls: MatrixRTC signalling and media keys in matrix-engine (no media yet)
+- Stickers and GIFs: show the message at once, send it once, Retry when it fails
+- Stickers: one pack that cannot be read no longer empties the whole panel
+- Page keys: keep the chosen list under a menu, one request per window, let go only of the list moved
+- Stickers: what left its pack, or whose pack is gone or disabled, no longer shows in Recent and Favourites
+- Room and space info: offer only what the power levels allow
+- D-Bus: zbus 5.19.1 (RUSTSEC-2026-0724)
+- Video: play WebM on Apple by repacking VP9/AV1 and Opus as MP4 in memory
+- Location: the map reopens on the last sent place after a restart too, sealed in the SDK media store
+- IOS push: no message content with «Message preview» off
+- Stickers: someone else's sticker or GIF offers only «Add», over the picture, without the star
+- Settings on phones: centre the label on its dropdown, space the download groups
+- Voice notes: one download button, and «Transcribe» beside it
+- Open a room in server order: the full list replaces the saved one, so a tapped message no longer shows above older ones
+- Media viewer: the controls fade away after three idle seconds
+- Video: a clip the app cannot play shows an error instead of opening another program
+- Settings: hide the desktop-only rows on phones
+- Desktop: PageUp, PageDown, Home and End scroll the view in use, from one shared handler
+- Video: cover the two remaining mirrored turns
+- Video: show recordings turned and mirrored as their track matrix says
+- Voice notes: the progress bars move smoothly while playing, on every platform
+- Media viewer: on the desktop the video controls reach the right margin
+- Autoplay: read the next video ahead also across pages, and keep going after a failed read
+- Media cache: no download waits for a cleanup
+- Media cache: clean when it grows past the chosen size
+- Media cache: size chosen on the device, space used and clear
+- Videos tab viewer: an Autoplay switch that goes on to the next video at the end
+- Videos from the grid: every account shares the muted or sound choice, saved at once
+- Media that does not decrypt is final: read once, never downloaded again
+- Media, files and links: the search for the saved position ends at its date, and new items no longer make the list jump
+- Changelog: the room and space choosers
+- Room and space choosers: full-height lists, pictures on every row, buttons at the bottom
+- Pictures: no tile stays empty, a dropped thumbnail is read again and a failed one offers «Retry»
+- Changelog: the media panel stays as it was after the background
+- A restored media panel opened from the room menu still goes back to the chat
+- A restored media panel is shown on a phone, not closed by the list the app starts on
+- Media, files and links stay as they were after the background, and reopen on their tab and position after a termination
+- Chat menu: «Media, files and links» opens the gallery, popup menus are tighter
+- Rate limits: a refused read the SDK already retries is not sent again by the transport too
+- Shared media: a smaller, tighter month name
+- Rate limits: wait out a homeserver's 429 and cap parallel reads per server
+- Media, files and links: no «More results» button, at least 12 items per round
+- Keep downloaded videos in the SDK's sealed media store
+- Video viewer of the media grid remembers muted or sound; bubbles stay muted
+- Media, files and links: the open tab loads older history until the screen is full
+- AVIF picked from «Photo or video» on desktop: offered, previewed and sent as a picture
+- AVIF: cap the references the container parser searches
+- AVIF: refuse containers that multiply memory, stop the decoder panic on broken files
+- AVIF pictures show in the bubble and in the full-screen viewer
+- Error_log: close the privacy filter leaks (URL queries, end of a value, quoted panic text, paths) and add the hostile-input tests
+- Viewer: dark veil under the video position bar, so it reads on light frames
+- Error_log: a block left open by the line limit is redacted to the end
+- Error_log: no recursion in the filter and bounded input; redact serde quoted text
+- Error_log: redact whole values of sensitive fields, filter panic and crash text; open a pending text file read-only
+- Error_log: privacy tests on the written files (tracing, panic, rotation, 0600, Copy log text); Authorization: Bearer <token> no longer leaks the token
+- Debug mode: «Copy log» copies the error log like «Copy diagnostics»
+- Send feedback: the filtered log joins the feedback composer as a pending gnobbi-log.txt (nothing when there is no log or it exceeds the upload limit)
+- Error_log: local privacy-filtered ring buffer for warn/error events and panics
+- Media, files and links: a month separator above each group, as in Telegram
+- Viewer on an upright phone: controls float over the media, a tap hides them
+- Viewer: failing test for the upright phone layout (controls over the media)
+- Viewer on a phone held sideways: media at full height, controls floating over it, a tap hides them
+- Viewer: tests for the sideways phone layout (media full height, controls over it, tap to hide)
+- Animate APNG stickers sent as image/png
+- Viewer and send previews play GIF, WebP and APNG: the original keeps its still and gets the bubble's frames; frames go with the viewer or preview that holds them
+- Full-screen viewer: one background colour from edge to edge, system bars included
+- Phone: keep the screen on while the picture/video viewer is open
+- Keep the «New messages» line when the first unread is a hidden album picture
+- Timeline: an album sent across midnight splits, so the new day keeps its line
+- Space menu: keep every entry on one line now that the leave reason no longer widens it
+- Timeline: the day between messages sits on a pill, and the day being read stays at the top while scrolling back
+- Devices: the phone page closes with the back arrow in the drawer layout test
+- UI polish: one «Retry» line, readable off buttons, translated verification emoji, viewer overlay icons
+- UI audit polish: dialogs as cards or phone pages, one Cancel/action row, reply quote bar
+- Timeline: file cards, threads, deleted rows, stickers and huge mentions fit a very narrow column
+- Timeline: cut a very long reaction key with an ellipsis inside its pill
+- Keep the phone composer under full-screen overlays after a rotation
+- IOS: coherent audio session for muted videos, voice notes and recording
+- Phone pages stay over the composer overlay
+- UI polish: one way to close pages, full German and Russian catalogs, wrapped status lines and update button, rail names, member row alignment, shared measures
+- Devices: keep the key fields and their buttons inside the drawer at any zoom and language
+- Offline: say «Waiting for network…» over the room list and in the chat header
+- Narrow chat: move Search and Info into the header menu, and lay side panels over a chat too narrow to share
+- Shared media: keep the four tabs inside the panel in every language
+- Shared media: split the Media tab into Photos (GIFs and stickers included) and Videos
+- Next goes field by field when changing or resetting the password; type after an AutoFill at the end of the value; log nothing about it
+- SVG: draw received pictures in a killable child process, no preview on iOS and Android
+- SVG: bound entity expansion before parsing, refuse drawings of a vanishing size
+- SVG: cap sheet selectors/work, class and style length, raw attribute and xmlns counts; spaced ids no longer refuse the file
+- SVG: inherited markers, style-sheet ids read whole, clipPath transform, stroke outline and dash edges, gradient stop cap, measured-time ladder 64/512/side
+- SVG: pattern tiles under patternTransform, ids the engine reads differently, mask and clip content under the scale of its user, style rule count, edge rows of one path
+- SVG: measure nesting on the parsed tree, follow links as the engine does, bound layer bytes, dashes and filter work
+- SVG: close the review blockers (depth, link and marker expansion, filter regions, cost budget, one raster at a time with a deadline)
+- Test Synapse: SVG pictures end to end, plain and encrypted room (m.image and m.file .svg, bad input, hrefs, PNG/JPEG control)
+- SVG pictures in chat: rasterised in the engine (512 px bubble, 2048 px viewer) through the same download, in-memory cache and settled-failure path as other pictures; m.file named .svg routed as a picture
+- Safe SVG rasteriser: no image hrefs, input, element-expansion and raster-side limits, typed errors
+- Esc with the viewer or a chat list menu open keeps the info panel
+- Separate chat window: members, member card, addresses and join requests in the Info panel
+- Separate chat window: handle clicks on media, files, voice notes, reactions and senders
+- Stickers: keep a pack whose room cannot be closed when deleting it
+- Timeline: ignore invalid edits and keep the latest edit after back-pagination
+- Timeline: read each member once per translation; optimise store key derivation in dev builds
+- Phone: pages over the chat are alone on screen, without the chat header and pinned bar
+- Show another user's card at once and fill it as each answer arrives
+- Notification tap: keep the «not available» line until the user touches the screen or changes room
 
 ## 0.3.1 - 2026-12-26
 

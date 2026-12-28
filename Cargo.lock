@@ -3054,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-nse"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "log",
  "matrix-sdk",
@@ -3068,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-share"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "gnobbi-nse",
  "matrix-domain",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "gnobbi-video-gst"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -4516,7 +4516,7 @@ dependencies = [
 
 [[package]]
 name = "matrix-call"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "livekit",
@@ -4529,7 +4529,7 @@ dependencies = [
 
 [[package]]
 name = "matrix-desktop"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -4595,14 +4595,14 @@ dependencies = [
 
 [[package]]
 name = "matrix-domain"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "matrix-engine"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "async_cell",
  "avif-parse",
