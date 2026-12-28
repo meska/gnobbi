@@ -12,9 +12,9 @@ build = "build.rs"
 matrix-domain = { path = "../matrix-domain" }
 livekit = { version = "=0.15.0", default-features = false, features = ["native", "rustls-tls-native-roots"] }
 # livekit brings `ring` next to the app's aws-lc: without a chosen provider rustls panics.
-rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 futures-util = { version = "=0.3.34", default-features = false }
-tokio = { version = "=1.55.0", default-features = false, features = ["rt", "sync", "macros"] }
+tokio = { version = "=1.55.1", default-features = false, features = ["rt", "sync", "macros"] }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 
 # The `jni` of livekit's own Android entry points (the app's JNI code is on a newer one).
@@ -25,4 +25,4 @@ jni = { version = "=0.21.1", default-features = false }
 sha2 = { version = "=0.10.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time", "macros", "sync"] }
+tokio = { version = "=1.55.1", default-features = false, features = ["rt", "time", "macros", "sync"] }

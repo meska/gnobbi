@@ -533,7 +533,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - openssl-probe 0.2.1 — MIT OR Apache-2.0 — https://github.com/rustls/openssl-probe
 - option-ext 0.2.0 — MPL-2.0 — https://github.com/soc/option-ext.git
 - option-operations 0.6.1 — MIT/Apache-2.0 — https://github.com/fengalin/option-operations
-- opus-pure 0.2.6 — BSD-3-Clause — https://github.com/stephenberry/opus-pure
+- opus-pure 0.2.7 — BSD-3-Clause — https://github.com/stephenberry/opus-pure
 - orbclient 0.3.55 — MIT — https://gitlab.redox-os.org/redox-os/orbclient
 - ordered-float 5.5.1 — MIT — https://github.com/reem/rust-ordered-float
 - ordered-stream 0.2.0 — MIT OR Apache-2.0 — https://github.com/danieldg/ordered-stream
@@ -666,7 +666,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - rustc_version 0.4.1 — MIT OR Apache-2.0 — https://github.com/djc/rustc-version-rs
 - rustix 0.38.44 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/bytecodealliance/rustix
 - rustix 1.1.6 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/bytecodealliance/rustix
-- rustls 0.23.46 — Apache-2.0 OR ISC OR MIT — https://github.com/rustls/rustls
+- rustls 0.23.49 — Apache-2.0 OR ISC OR MIT — https://github.com/rustls/rustls
 - rustls-native-certs 0.8.4 — Apache-2.0 OR ISC OR MIT — https://github.com/rustls/rustls-native-certs
 - rustls-pki-types 1.15.1 — MIT OR Apache-2.0 — https://github.com/rustls/pki-types
 - rustls-platform-verifier 0.7.1 — MIT OR Apache-2.0 — https://github.com/rustls/rustls-platform-verifier
@@ -690,12 +690,12 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - send_wrapper 0.6.0 — MIT/Apache-2.0 — https://github.com/thk1/send_wrapper
 - sentencepiece 0.14.0 — MIT OR Apache-2.0 — https://github.com/danieldk/sentencepiece.git
 - sentencepiece-sys 0.14.0 — Apache-2.0 — https://github.com/danieldk/sentencepiece — bundles SentencePiece (Apache-2.0), see "Native code" below.
-- serde 1.0.229 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
+- serde 1.0.230 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
 - serde-tuple-vec-map 1.0.1 — MIT — https://github.com/daboross/serde-tuple-vec-map/
 - serde-wasm-bindgen 0.6.5 — MIT — https://github.com/RReverser/serde-wasm-bindgen
 - serde_bytes 0.11.19 — MIT OR Apache-2.0 — https://github.com/serde-rs/bytes
-- serde_core 1.0.229 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
-- serde_derive 1.0.229 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
+- serde_core 1.0.230 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
+- serde_derive 1.0.230 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
 - serde_html_form 0.4.1 — MIT — https://codeberg.org/jplatte/serde_html_form
 - serde_json 1.0.157 — MIT OR Apache-2.0 — https://github.com/serde-rs/json
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0 — https://github.com/dtolnay/path-to-error
@@ -776,7 +776,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - tinystr 0.8.4 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - tinyvec 1.13.3 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/tinyvec
 - to_method 1.1.0 — CC0-1.0 — https://github.com/whentze/to_method
-- tokio 1.55.0 — MIT — https://github.com/tokio-rs/tokio
+- tokio 1.55.1 — MIT — https://github.com/tokio-rs/tokio
 - tokio-macros 2.7.2 — MIT — https://github.com/tokio-rs/tokio
 - tokio-rustls 0.26.6 — MIT OR Apache-2.0 — https://github.com/rustls/tokio-rustls
 - tokio-stream 0.1.19 — MIT — https://github.com/tokio-rs/tokio
@@ -965,7 +965,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - zerotrie 0.2.5 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zerovec 0.11.8 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - zerovec-derive 0.11.6 — Unicode-3.0 — https://github.com/unicode-org/icu4x
-- zip 9.10.0 — MIT — https://github.com/zip-rs/zip2
+- zip 9.10.1 — MIT — https://github.com/zip-rs/zip2
 - zlib-rs 0.6.8 — Zlib — https://github.com/trifectatechfoundation/zlib-rs
 - zmij 1.0.23 — MIT — https://github.com/dtolnay/zmij
 - zstd 0.14.5 — BSD-3-Clause — https://github.com/gyscos/zstd-rs
