@@ -983,6 +983,7 @@ room_access	Public	Publicum
 	Not enough space	Spatium non sufficit
 	Invalid download	Depositio invalida
 	Transcription failed	Transcriptio defecit
+	CPU not supported (no AVX2)	Processorium non sustinetur (AVX2 deest)
 	Transcription	Transcriptio
 	Not installed	Non installatum
 	Installed · 60 MB	Installatum · 60 MB

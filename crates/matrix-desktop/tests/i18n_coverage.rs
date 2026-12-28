@@ -160,7 +160,7 @@ fn transcription_labels_are_translated_in_italian() {
     assert!(errors.is_empty(), "{errors:?}");
     for key in ["Italian", "English", "French", "German", "Spanish", "Transcription", "Language", "Auto", "Download · 60 MB",
         "Not installed", "Installed · 60 MB", "Download {n} %", "In progress {n} %",
-        "In progress", "No speech", "Too long", "Unsupported language", "Network unavailable",
+        "In progress", "No speech", "Too long", "CPU not supported (no AVX2)", "Unsupported language", "Network unavailable",
         "Not enough space", "Invalid download", "Transcription failed", "Retry", "Cancel", "Delete",
         "Transcribe", "Hide transcription"] {
         assert!(catalog.get("").is_some_and(|rows| rows.contains_key(key)), "missing Italian transcription key: {key}");

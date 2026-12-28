@@ -36,12 +36,13 @@ impl Press {
 }
 
 #[derive(Clone, Copy)]
-pub enum Error { TooLong, Language, Network, Storage, Invalid, Failed, Translation }
+pub enum Error { TooLong, Cpu, Language, Network, Storage, Invalid, Failed, Translation }
 
 impl Error {
     fn label(self) -> &'static str {
         match self {
             Self::TooLong => i18n::t("Too long"),
+            Self::Cpu => i18n::t("CPU not supported (no AVX2)"),
             Self::Language => i18n::t("Unsupported language"),
             Self::Network => i18n::t("Network unavailable"),
             Self::Storage => i18n::t("Not enough space"),
@@ -395,7 +396,7 @@ mod tests {
         assert_eq!(pressed("Cancel", Row::Queued), Some(std::mem::discriminant(&Press::Cancel)));
         assert_eq!(pressed("Cancel", Row::Running(None)), Some(std::mem::discriminant(&Press::Cancel)));
         assert_eq!(pressed("Cancel", Row::Running(Some(70))), Some(std::mem::discriminant(&Press::Cancel)));
-        for error in [Error::TooLong, Error::Language, Error::Network, Error::Storage, Error::Invalid, Error::Failed] {
+        for error in [Error::TooLong, Error::Cpu, Error::Language, Error::Network, Error::Storage, Error::Invalid, Error::Failed] {
             assert_eq!(pressed("Retry", Row::Failed(error)), Some(std::mem::discriminant(&Press::Start)));
         }
         let ctx = context();

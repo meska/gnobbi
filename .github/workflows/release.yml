@@ -103,6 +103,8 @@ jobs:
           fetch-depth: 0 # build number = rev-list count (build.rs)
       - uses: Swatinem/rust-cache@v2
         with:
+          # A cache restored from older .cargo/config.toml [env] would keep its ggml: cargo does not rebuild it.
+          prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }}
           key: ${{ matrix.runner }} # build scripts cached on a newer glibc runner would not start on the 22.04 one
       - name: System packages
         run: |
@@ -150,6 +152,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }} # see the linux job
       # ggml (whisper.cpp) refuses MSVC cl on ARM64: clang-cl via Ninja, in the ARM64 MSVC environment; /EHsc because cmake-rs drops it.
       - name: clang-cl for ggml (ARM64)
         if: matrix.arch == 'aarch64'
@@ -204,6 +208,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }} # see the linux job
       - name: Build
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -246,6 +252,8 @@ jobs:
             packaging/android/**/*.gradle*
             packaging/android/gradle/wrapper/gradle-wrapper.properties
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }} # see the linux job
       - name: Native library
         # Same command as tools/android-build.sh; GNOBBI_BUILD switches the updater on (build.rs). The runner's NDK is used.
         run: |

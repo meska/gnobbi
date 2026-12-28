@@ -983,6 +983,7 @@ room_access	Public	Pùblica
 	Not enough space	Spassio mia bastante
 	Invalid download	Descarga mia valida
 	Transcription failed	Trascrizion falìa
+	CPU not supported (no AVX2)	CPU mia suportada (manca AVX2)
 	Transcription	Trascrizion
 	Not installed	Mia instalà
 	Installed · 60 MB	Instalà · 60 MB

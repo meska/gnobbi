@@ -1069,6 +1069,7 @@ room_access	Invite only	Только по приглашению
 	Not enough space	Недостаточно места
 	Invalid download	Повреждённая загрузка
 	Transcription failed	Расшифровка не удалась
+	CPU not supported (no AVX2)	Процессор не поддерживается (нет AVX2)
 	Transcription	Расшифровка
 	Not installed	Не установлено
 	Installed · 60 MB	Установлено · 60 МБ

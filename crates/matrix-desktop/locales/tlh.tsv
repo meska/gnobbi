@@ -981,6 +981,7 @@ room_access	Public	HochvaD
 	Not enough space	logh puS
 	Invalid download	yIlI' lughbe'
 	Transcription failed	ghItlh Qapbe'
+	CPU not supported (no AVX2)	CPU Qapbe' (AVX2 tu'lu'be')
 	Transcription	ghItlh
 	Not installed	pollu'be'
 	Installed · 60 MB	pollu' · 60 MB

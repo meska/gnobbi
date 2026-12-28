@@ -2,13 +2,16 @@
 jobs = 4
 
 [env]
-# GGML_NATIVE=OFF alone still enables AVX2 on native x86 builds.
+# whisper.cpp: never tune for the build machine; these sets and no others, read by ggml on x86 only.
+# transcribe.rs checks the CPU for each of them before calling whisper: a test reads the linked ggml.
+# A target built before a change here keeps the old ggml (that test fails): `cargo clean -p whisper-rs-sys`.
 GGML_NATIVE = { value = "OFF", force = true }
-GGML_AVX = { value = "OFF", force = true }
-GGML_AVX2 = { value = "OFF", force = true }
-GGML_BMI2 = { value = "OFF", force = true }
-GGML_FMA = { value = "OFF", force = true }
-GGML_F16C = { value = "OFF", force = true }
+GGML_SSE42 = { value = "ON", force = true }
+GGML_AVX = { value = "ON", force = true }
+GGML_AVX2 = { value = "ON", force = true }
+GGML_BMI2 = { value = "ON", force = true }
+GGML_FMA = { value = "ON", force = true }
+GGML_F16C = { value = "ON", force = true }
 # whisper.cpp declares an old CMake minimum and would keep the dynamic MSVC runtime despite crt-static.
 CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"
 CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"

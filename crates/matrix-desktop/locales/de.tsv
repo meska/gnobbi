@@ -1071,6 +1071,7 @@ message	Unpin	Lösen
 	Not enough space	Nicht genug Speicherplatz
 	Invalid download	Ungültiger Download
 	Transcription failed	Transkription fehlgeschlagen
+	CPU not supported (no AVX2)	CPU nicht unterstützt (kein AVX2)
 	Transcription	Transkription
 	Not installed	Nicht installiert
 	Installed · 60 MB	Installiert · 60 MB

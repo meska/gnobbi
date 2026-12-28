@@ -38,7 +38,7 @@ pub struct Transcript {
     pub engine: EngineId,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SttError { Unsupported, NoModel, ModelInvalid, TooLong, Decode, NoSpeech, Cancelled, Engine }
+pub enum SttError { Unsupported, Cpu, NoModel, ModelInvalid, TooLong, Decode, NoSpeech, Cancelled, Engine }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend { Whisper, Apple, Unsupported }
 
@@ -117,6 +117,8 @@ fn transcribe_whisper(
 
     if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
     if pcm.0.len() > LIMITE_DURATA as usize * 16_000 { return Err(SttError::TooLong); }
+    #[cfg(target_arch = "x86_64")]
+    check_cpu(cpu_has)?;
     whisper_rs::install_logging_hooks();
     let language = match lang {
         Lang::Auto => None,
@@ -136,6 +138,8 @@ fn transcribe_whisper(
     params.set_print_timestamps(false);
     params.set_debug_mode(false);
     params.set_language(language);
+    #[cfg(target_arch = "x86_64")]
+    params.set_n_threads(inference_threads(num_cpus::get_physical(), std::thread::available_parallelism().map_or(1, usize::from)));
 
     unsafe extern "C" fn abort(data: *mut std::ffi::c_void) -> bool {
         // SAFETY: data points to the live AtomicBool until full() returns.
@@ -184,6 +188,36 @@ fn transcribe_whisper(
     })
 }
 
+/// What .cargo/config.toml lets ggml use on x86_64: on a CPU without one of them it dies of an illegal instruction.
+#[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+const GGML_ISA: [&str; 6] = ["SSE42", "AVX", "AVX2", "BMI2", "FMA", "F16C"];
+
+#[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+fn check_cpu(has: impl Fn(&str) -> bool) -> Result<(), SttError> {
+    if GGML_ISA.iter().all(|isa| has(isa)) { Ok(()) } else { Err(SttError::Cpu) }
+}
+
+#[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+fn cpu_has(isa: &str) -> bool {
+    use std::arch::is_x86_feature_detected as detected;
+    match isa {
+        "SSE42" => detected!("sse4.2"),
+        "AVX" => detected!("avx"),
+        "AVX2" => detected!("avx2"),
+        "BMI2" => detected!("bmi2"),
+        "FMA" => detected!("fma"),
+        "F16C" => detected!("f16c"),
+        _ => false,
+    }
+}
+
+/// One thread per physical core: ggml's threads busy-wait, and on SMT siblings they were slower and erratic. At most 8:
+/// past it little is gained (12 cores: 0.98 s with 8, 0.80 s with 12).
+#[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+fn inference_threads(physical: usize, available: usize) -> std::ffi::c_int {
+    physical.min(available).clamp(1, 8) as std::ffi::c_int
+}
+
 /// Whisper writes non-speech as a bracketed tag (" [Musica]", "[BLANK_AUDIO]", "(music)", "♪"): not a transcript.
 #[cfg(feature = "stt-whisper")]
 fn is_annotation(segment: &str) -> bool {
@@ -219,11 +253,23 @@ pub fn engine_id() -> EngineId {
     if backend() == Backend::Apple { EngineId::Apple } else { EngineId::Whisper("base-q5_1".into()) }
 }
 
+#[cfg(feature = "stt-whisper")]
+const WHISPER_MODEL: Availability = Availability::NeedsModel { id: "base-q5_1", bytes: 59_707_625 };
+
+/// A CPU whisper cannot run on is not offered the model download.
+#[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+fn whisper_availability(has: impl Fn(&str) -> bool) -> Availability {
+    if check_cpu(has).is_ok() { WHISPER_MODEL } else { Availability::Unsupported }
+}
+
 pub fn availability(_lang: &Lang) -> Availability {
     #[cfg(feature = "stt-whisper")]
     {
         match backend() {
-            Backend::Whisper => Availability::NeedsModel { id: "base-q5_1", bytes: 59_707_625 },
+            #[cfg(target_arch = "x86_64")]
+            Backend::Whisper => whisper_availability(cpu_has),
+            #[cfg(not(target_arch = "x86_64"))]
+            Backend::Whisper => WHISPER_MODEL,
             Backend::Apple => {
                 #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
                 { crate::transcribe_apple::availability(_lang) }
@@ -516,6 +562,49 @@ mod tests {
             &cancelled,
             |_| {},
         ), Err(SttError::TooLong)));
+    }
+
+    #[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+    #[test]
+    fn one_thread_per_physical_core_up_to_eight() {
+        for (physical, available, threads) in [(12, 24, 8), (8, 16, 8), (6, 12, 6), (2, 4, 2), (16, 4, 4), (1, 1, 1), (0, 1, 1)] {
+            assert_eq!(inference_threads(physical, available), threads, "{physical} cores, {available} available");
+        }
+    }
+
+    #[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+    #[test]
+    fn a_cpu_lacking_any_set_ggml_is_built_with_is_refused() {
+        assert_eq!(check_cpu(|_| true), Ok(()));
+        for missing in GGML_ISA {
+            assert_eq!(check_cpu(|isa| isa != missing), Err(SttError::Cpu), "{missing}");
+        }
+        // Every name is known to cpu_has: this machine runs the tests, so it has them all.
+        assert_eq!(check_cpu(cpu_has), Ok(()));
+    }
+
+    #[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+    #[test]
+    fn a_cpu_whisper_cannot_run_on_is_not_offered_the_model() {
+        assert_eq!(whisper_availability(|_| true), WHISPER_MODEL);
+        assert_eq!(whisper_availability(|isa| isa != "AVX2"), Availability::Unsupported);
+    }
+
+    /// Reads the library actually linked: a target or CI cache from before a .cargo/config.toml change keeps the old one.
+    #[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
+    #[test]
+    fn the_linked_ggml_uses_exactly_the_checked_instruction_sets() {
+        let info = whisper_rs::print_system_info();
+        let mut built: Vec<&str> = info.split('|')
+            .filter_map(|entry| entry.trim().strip_suffix(" = 1")?.rsplit(' ').next())
+            .filter(|name| ["SSE", "SSSE", "AVX", "BMI", "FMA", "F16C", "AMX"].iter().any(|x86| name.starts_with(x86)))
+            // ggml does not report SSE4.2; SSE3 and SSSE3 come with it.
+            .filter(|name| !matches!(*name, "SSE3" | "SSSE3"))
+            .collect();
+        let mut checked: Vec<&str> = GGML_ISA.into_iter().filter(|isa| *isa != "SSE42").collect();
+        checked.sort_unstable();
+        built.sort_unstable();
+        assert_eq!(built, checked, "stale ggml? `cargo clean -p whisper-rs-sys` ({info})");
     }
 
     #[cfg(feature = "stt-whisper")]

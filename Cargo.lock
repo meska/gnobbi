@@ -4643,6 +4643,7 @@ dependencies = [
  "mime_guess",
  "mp4-atom",
  "ndk-context",
+ "num_cpus",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-core-foundation",

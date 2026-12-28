@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Trascrizione dei messaggi vocali molto più veloce su PC e Mac Intel. Serve un processore con AVX2: sugli altri la trascrizione non è proposta.
 - Sincronizzazione che restava «in attesa della rete» con un server Synapse recente, dopo l'aggiornamento da una versione vecchia dell'app: riparata da sola.
 - Sincronizzazione rifiutata dal server (errore 400): i tentativi si diradano fino a uno ogni 30 secondi, invece di ripetersi di continuo.
 - Aggiornamento di matrix-rust-sdk a 0.21.0: accesso e chiavi salvati restano.

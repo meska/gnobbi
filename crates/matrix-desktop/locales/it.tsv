@@ -1079,6 +1079,7 @@ room_access	Invite only	Solo su invito
 	Not enough space	Spazio insufficiente
 	Invalid download	Download non valido
 	Transcription failed	Trascrizione non riuscita
+	CPU not supported (no AVX2)	CPU non supportata (manca AVX2)
 	Transcription	Trascrizione
 	Not installed	Non installato
 	Installed · 60 MB	Installato · 60 MB
