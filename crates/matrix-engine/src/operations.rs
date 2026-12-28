@@ -545,6 +545,8 @@ pub enum OperationCommand {
     SendThreadSticker { scope: RoomScope, root: EventId, sticker: crate::stickers::Sticker },
     /// Send an `m.location` (the SDK's `send_location`); `moved`: a hand-picked point (`m.pin`, no GPS accuracy) instead of the GPS one; answered with `OperationResult::LocationSent`.
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix, moved: bool },
+    /// Keep the sent point and zoom for the next start, sealed on this device; no answer.
+    RememberPlace { fix: matrix_domain::Fix, zoom: f64 },
     /// Follow the pinned events of this room (None: of no room); answered, now and on every change, with `OperationResult::Pinned`.
     WatchPinned { scope: Option<RoomScope> },
     /// Pin or unpin an event; answered with `OperationResult::PinSet`.
@@ -609,6 +611,8 @@ pub enum OperationResult {
         room: String,
         result: Result<crate::stickers::StickerPack, OperationError>,
     },
+    /// The point and zoom kept by `OperationCommand::RememberPlace`, sent once when the account starts (if there is one).
+    LastPlace(matrix_domain::Fix, f64),
     LocationSent {
         scope: RoomScope,
         result: Result<(), OperationError>,

@@ -456,6 +456,63 @@ fn files_containing(dir: &std::path::Path, needle: &[u8], hits: &mut Vec<PathBuf
 }
 
 #[test]
+fn last_place_is_sealed_per_account_survives_restart_and_cleanup_and_goes_with_forget() {
+    use crate::location::{last_place, remember};
+    use matrix_domain::Fix;
+    use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaRetentionPolicy, store::IgnoreMediaRetentionPolicy};
+    use matrix_sdk::ruma::events::room::MediaSource;
+    let root = TestRoot::new("last-place");
+    let home = crate::discovery::HomeserverUrl::parse("https://fixture.invalid").ok().unwrap();
+    let request = |name: &str| MediaRequestParameters { source: MediaSource::Plain(format!("mxc://gnobbi.invalid/{name}").into()), format: MediaFormat::File };
+    // Made-up point.
+    let fix = Fix::new(-12.345678, 78.901234, Some(25.)).unwrap();
+    let saved = Some((Fix { accuracy: None, ..fix }, 11.));
+    block(async {
+        let open = async |store: &AccountStore| store.client(&home, PASSPHRASE, reqwest::Client::new()).await.ok().unwrap();
+        let a = AccountStore::create(&root.0, AccountId::new(1)).unwrap();
+        let client = open(&a).await;
+        assert_eq!(last_place(&client).await, None);
+        remember(&client, &Fix::new(1., 2., None).unwrap(), 5.).await;
+        remember(&client, &fix, 11.).await;
+        drop(client);
+        drop(a);
+        let a = AccountStore::open(&root.0, AccountId::new(1)).unwrap();
+        let client = open(&a).await;
+        assert_eq!(last_place(&client).await, saved, "read back after a restart, the newest");
+
+        for needle in ["-12.345678", "78.901234"] {
+            let mut hits = Vec::new();
+            files_containing(&root.0, needle.as_bytes(), &mut hits);
+            assert!(hits.is_empty(), "coordinate in clear in {hits:?}");
+        }
+        // Positive control: the same scan sees a value written plain.
+        client.state_store().set_custom_value(b"control", b"-12.345678".to_vec()).await.unwrap();
+        let mut hits = Vec::new();
+        files_containing(&root.0, b"-12.345678", &mut hits);
+        assert!(!hits.is_empty(), "the scan must see a plain value, or it proves nothing");
+
+        let b = AccountStore::create(&root.0, AccountId::new(2)).unwrap();
+        assert_eq!(last_place(&open(&b).await).await, None, "another account does not see it");
+
+        client.media_store().lock().await.unwrap().add_media_content(&request("cached"), vec![1; 100], IgnoreMediaRetentionPolicy::No).await.unwrap();
+        client.media().set_media_retention_policy(MediaRetentionPolicy::new().with_max_cache_size(Some(0))).await.unwrap();
+        client.media().clean().await.unwrap();
+        assert!(client.media_store().lock().await.unwrap().get_media_content(&request("cached")).await.unwrap().is_none(), "control: the cleanup ran");
+        assert_eq!(last_place(&client).await, saved, "the cleanup leaves it");
+
+        for bad in ["nonsense", "[91.0,0.0,3.0]", "[0.0,181.0,3.0]", "[0.0,0.0,null]", "[0.0,0.0]"] {
+            client.media_store().lock().await.unwrap().add_media_content(&request("last-place"), bad.into(), IgnoreMediaRetentionPolicy::Yes).await.unwrap();
+            assert_eq!(last_place(&client).await, None, "{bad}");
+        }
+        remember(&client, &fix, 11.).await;
+        assert_eq!(last_place(&client).await, saved);
+        drop(client);
+        a.forget().unwrap();
+        assert_eq!(last_place(&open(&a).await).await, None, "gone with the account");
+    });
+}
+
+#[test]
 fn index_key_is_not_in_clear_on_disk_and_needs_the_passphrase() {
     use matrix_sdk::StateStore;
     let root = TestRoot::new("search-clear");

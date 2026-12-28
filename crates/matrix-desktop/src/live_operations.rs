@@ -357,6 +357,7 @@ impl LiveOperations {
             | OperationResult::RoomUpgraded { .. }
             | OperationResult::MemberRights { .. }
             | OperationResult::PollVotes { .. }
+            | OperationResult::LastPlace(..)
             | OperationResult::EventChecked { .. }
             | OperationResult::Moderated { .. }
             | OperationResult::Thread { .. }

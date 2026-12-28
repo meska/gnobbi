@@ -1,6 +1,6 @@
 //! The full-screen map that chooses the point to send (`map_pick` is its look, `map_view` its projection). The centre of the
 //! map is the point: drag pans; pinch, double tap, the wheel, the mouse's two buttons and, on a focused map, `+`/`-` zoom; the
-//! arrows pan a focused map. The desktop dialog reopens on the last sent point and zoom (memory only). «Send» sends the centre. Untouched, the point is the
+//! arrows pan a focused map. The desktop dialog reopens on the last sent point and zoom, also after a restart. «Send» sends the centre. Untouched, the point is the
 //! reading (event `m.self`, with its accuracy); once the map was moved it is a chosen place (`m.pin`, no accuracy).
 //! Phone: opened by a tap on the panel's map, «Back» returns to the panel with nothing sent. Desktop: this IS the dialog; it
 //! starts from the system's position when one arrives and from a neutral world view otherwise.
@@ -268,7 +268,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, t: &matrix_desktop::DesignToke
     });
     if let Some((fix, moved, zoom)) = sent {
         if s.draft_scope.is_some() {
-            s.last_place = Some((fix, zoom)); // only when the send is queued
+            s.remember_place(fix, zoom); // only when the send is queued
         }
         s.send_location(fix, moved);
     }
@@ -703,6 +703,30 @@ mod tests {
         open(None, false);
         rig.run(&mut b, vec![]);
         assert_at(((NEUTRAL.lat, NEUTRAL.lon), MIN_ZOOM));
+    }
+
+    #[test]
+    fn a_queued_send_is_saved_and_the_saved_place_opens_the_dialog_after_a_restart() {
+        use matrix_engine::operations::{OperationCommand, OperationResult};
+        let rig = Rig::new("saved");
+        let mut s = rig.session("a");
+        let sent = rig.pick_and_send(&mut s);
+        let kept: Vec<_> = s.take_queued().into_iter().filter_map(|c| match c {
+            OperationCommand::RememberPlace { fix, zoom } => Some(((fix.lat, fix.lon), zoom)),
+            _ => None,
+        }).collect();
+        assert_eq!(kept, [sent]);
+
+        let mut restarted = rig.session("again");
+        restarted.answer(OperationResult::LastPlace(FAKE, 9.));
+        open(None, false);
+        rig.run(&mut restarted, vec![]);
+        assert_at(((FAKE.lat, FAKE.lon), 9.));
+        // A place sent in this run is newer than the saved one.
+        s.answer(OperationResult::LastPlace(FAKE, 9.));
+        open(None, false);
+        rig.run(&mut s, vec![]);
+        assert_at(sent);
     }
 
     #[test]

@@ -99,7 +99,7 @@ impl RoomListWorker {
         let (operation_commands, mut operations) =
             crate::bounded_writes::<crate::operations::OperationCommand>(
                 std::num::NonZeroUsize::new(8).unwrap(),
-                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. } | crate::operations::OperationCommand::SendLocation { .. } | crate::operations::OperationCommand::LiveStart { .. } | crate::operations::OperationCommand::LiveStop { .. }),
+                |c| matches!(c, crate::operations::OperationCommand::Apply(_) | crate::operations::OperationCommand::ThreadSend { .. } | crate::operations::OperationCommand::SendLocation { .. } | crate::operations::OperationCommand::RememberPlace { .. } | crate::operations::OperationCommand::LiveStart { .. } | crate::operations::OperationCommand::LiveStop { .. }),
             );
         let (mut operation_results, operation_events) =
             crate::bounded(std::num::NonZeroUsize::new(8).unwrap());
@@ -509,6 +509,10 @@ impl RoomListWorker {
                         let mut knocks: Option<(RoomScope, crate::knock_requests::Watch)> = None;
                         let mut _pinned: Option<crate::pinned::Following> = None;
                         let (join_progress_tx, mut join_progress) = tokio::sync::mpsc::unbounded_channel::<OperationResult>();
+                        // Once per start: where the last sent point was.
+                        if let Some((fix, zoom)) = crate::location::last_place(&operation_client).await {
+                            let _ = until_stopped(&operation_stop, operation_results.send(OperationResult::LastPlace(fix, zoom))).await;
+                        }
                         loop {
                             let command = tokio::select! {
                                 command = shutdown_receive(&operation_stop, &mut operations) => {
@@ -1240,6 +1244,10 @@ impl RoomListWorker {
                                 OperationCommand::SendLocation { scope, fix, moved } => {
                                     let result = crate::location::send(&operation_client, &operation_timelines, account, &scope, &fix, moved).await;
                                     OperationResult::LocationSent { scope, result }
+                                }
+                                OperationCommand::RememberPlace { fix, zoom } => {
+                                    crate::location::remember(&operation_client, &fix, zoom).await;
+                                    continue;
                                 }
                                 OperationCommand::PackPreview { room } => {
                                     let result = crate::stickers::preview(&operation_client, &room).await;

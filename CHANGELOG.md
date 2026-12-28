@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 - Sticker e GIF di altri: nel foglio che si apre toccandoli non c'è più la stellina; resta solo «Aggiungi ai miei sticker» o «Aggiungi alle mie GIF», come tastino sopra l'immagine.
+- Invio posizione su desktop: l'ultimo punto e zoom inviati si ricordano anche dopo il riavvio, cifrati sul dispositivo.
 - Chat aperta da una notifica (o mentre arrivano messaggi nuovi): il messaggio resta in fondo al suo posto, non più sopra messaggi più vecchi.
 
 - Messaggi vocali: un solo pulsante di download per messaggio, con «Trascrivi» (poi «Nascondi trascrizione») accanto, dove la trascrizione è disponibile.

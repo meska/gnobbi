@@ -2,7 +2,9 @@
 //! asset by ruma), through the room's send queue like every other message.
 use crate::operations::{OperationError, sent_event};
 use matrix_domain::{Fix, RoomScope};
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
 use matrix_sdk::ruma::events::location::AssetType;
+use matrix_sdk::ruma::events::room::MediaSource;
 
 /// The geo URI and asset of the event: the GPS fix is `m.self` with its accuracy; a point the user moved is an `m.pin`
 /// (MSC3488) and declares no accuracy, which would be the GPS one's.
@@ -43,6 +45,27 @@ pub(crate) async fn send(
             _ => Ok(()),
         },
     }
+}
+
+/// The last sent point and zoom, kept in the account's sealed media store.
+pub(crate) async fn remember(client: &matrix_sdk::Client, fix: &Fix, zoom: f64) {
+    let Ok(bytes) = serde_json::to_vec(&(fix.lat, fix.lon, zoom)) else { return };
+    let Ok(store) = client.media_store().lock().await else { return };
+    // The store encrypts the bytes; a row that ignores the retention policy survives every cleanup. A failed write only
+    // means the map does not reopen there.
+    let _ = store.add_media_content(&place_key(), bytes, IgnoreMediaRetentionPolicy::Yes).await;
+}
+
+/// What `remember` kept; `None` when there is nothing or it cannot be read.
+pub(crate) async fn last_place(client: &matrix_sdk::Client) -> Option<(Fix, f64)> {
+    let bytes = crate::media_cache::read(async { client.media_store().lock().await.ok()?.get_media_content(&place_key()).await.ok()? }).await?;
+    let (lat, lon, zoom): (f64, f64, f64) = serde_json::from_slice(&bytes).ok()?;
+    zoom.is_finite().then_some((Fix::new(lat, lon, None)?, zoom))
+}
+
+/// A name under which no server has media.
+fn place_key() -> MediaRequestParameters {
+    MediaRequestParameters { source: MediaSource::Plain("mxc://gnobbi.invalid/last-place".into()), format: MediaFormat::File }
 }
 
 #[cfg(test)]

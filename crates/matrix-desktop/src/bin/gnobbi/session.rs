@@ -1338,6 +1338,22 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
+    pub fn take_queued(&mut self) -> Vec<OperationCommand> {
+        std::mem::take(&mut self.op_queue)
+    }
+
+    #[cfg(test)]
+    pub fn answer(&mut self, result: OperationResult) {
+        self.handle_result(result);
+    }
+
+    /// The sent point and zoom: the map reopens there, also after a restart.
+    pub fn remember_place(&mut self, fix: matrix_domain::Fix, zoom: f64) {
+        self.last_place = Some((fix, zoom));
+        self.op_queue.push(OperationCommand::RememberPlace { fix, zoom });
+    }
+
     /// The dialog's «Share live»: the share starts in the open room with the point just read as its first position.
     pub fn start_live(&mut self, span: crate::live_location::Span, fix: matrix_domain::Fix) {
         if let Some(scope) = self.draft_scope.clone() {
@@ -2924,6 +2940,10 @@ impl Session {
             OperationResult::StickerEdited { result } => {
                 self.stickers.edited(result);
                 return Some(true);
+            }
+            OperationResult::LastPlace(fix, zoom) => {
+                self.last_place.get_or_insert((*fix, *zoom)); // a place sent in this run is newer
+                return Some(false);
             }
             OperationResult::LocationSent { result, .. } => {
                 self.location_pending = false;
