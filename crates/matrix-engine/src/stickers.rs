@@ -819,7 +819,7 @@ mod sdk {
                     };
                     let request = matrix_sdk::media::MediaRequestParameters { source, format: matrix_sdk::media::MediaFormat::File };
                     let config = client.request_config().timeout(Some(std::time::Duration::from_secs(60))).max_response_size(Some(crate::media::MAX_MEDIA_BYTES));
-                    let bytes = tokio::time::timeout(std::time::Duration::from_secs(60), matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config))
+                    let bytes = tokio::time::timeout(std::time::Duration::from_secs(60), matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config, None))
                         .await
                         .map_err(|_| OperationError::Transport)?
                         .map_err(|e| fetch_error(&e))?;

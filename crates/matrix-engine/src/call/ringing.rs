@@ -33,10 +33,11 @@ pub async fn can_call(client: &Client) -> Result<bool, matrix_sdk::HttpError> {
         return Ok(false);
     }
     match client.fetch_rtc_transports().await {
+        // `None`: the server has no transport discovery.
         Ok(transports) => Ok(transports
-            .iter()
+            .into_iter()
+            .flatten()
             .any(|t| matches!(t, RtcTransport::LiveKit(_)))),
-        Err(error) if error.is_endpoint_not_implemented() => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -211,3 +212,7 @@ pub async fn over(ring: &Incoming) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ringing_tests.rs"]
+mod tests;

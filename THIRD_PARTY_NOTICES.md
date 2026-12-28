@@ -30,7 +30,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - arc-swap 1.9.3 — MIT OR Apache-2.0 — https://github.com/vorner/arc-swap
 - archery 1.2.3 — MIT — https://github.com/orium/archery
 - arrayref 0.3.9 — BSD-2-Clause — https://github.com/droundy/arrayref
-- arrayvec 0.7.8 — MIT OR Apache-2.0 — https://github.com/bluss/arrayvec
+- arrayvec 0.7.9 — MIT OR Apache-2.0 — https://github.com/bluss/arrayvec
 - as-raw-xcb-connection 1.0.1 — MIT OR Apache-2.0 — https://github.com/psychon/as-raw-xcb-connection
 - as_variant 1.3.0 — MPL-2.0 — https://github.com/jplatte/as_variant
 - ash 0.38.0+1.3.281 — MIT OR Apache-2.0 — https://github.com/ash-rs/ash
@@ -62,7 +62,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - avif-parse 2.1.0 — MPL-2.0 — https://github.com/kornelski/avif-parse
 - aws-lc-rs 1.18.2 — ISC AND (Apache-2.0 OR ISC) — https://github.com/aws/aws-lc-rs
 - aws-lc-sys 0.46.0 — ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) — https://github.com/aws/aws-lc-rs
-- backon 1.6.0 — Apache-2.0 — https://github.com/Xuanwo/backon
+- backon 1.7.1 — Apache-2.0 — https://github.com/Xuanwo/backon
 - base16ct 1.0.0 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
 - base64 0.21.7 — MIT OR Apache-2.0 — https://github.com/marshallpierce/rust-base64
 - base64 0.22.1 — MIT OR Apache-2.0 — https://github.com/marshallpierce/rust-base64
@@ -75,7 +75,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - bitflags 2.13.2 — MIT OR Apache-2.0 — https://github.com/bitflags/bitflags
 - bitpacking 0.9.3 — MIT — https://github.com/quickwit-oss/bitpacking
 - bitreader 0.3.11 — MIT OR Apache-2.0 — https://github.com/irauta/bitreader
-- blake3 1.8.7 — CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception — https://github.com/BLAKE3-team/BLAKE3
+- blake3 1.8.9 — CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception — https://github.com/BLAKE3-team/BLAKE3
 - block 0.1.6 — MIT — http://github.com/SSheldon/rust-block
 - block-buffer 0.10.4 — MIT OR Apache-2.0 — https://github.com/RustCrypto/utils
 - block-buffer 0.12.1 — MIT OR Apache-2.0 — https://github.com/RustCrypto/utils
@@ -90,7 +90,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - bumpalo 3.20.3 — MIT OR Apache-2.0 — https://github.com/fitzgen/bumpalo
 - bytemuck 1.25.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/bytemuck
 - bytemuck_derive 1.12.1 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/bytemuck
-- byteorder 1.5.0 — Unlicense OR MIT — https://github.com/BurntSushi/byteorder
+- byteorder 1.5.1 — Unlicense OR MIT — https://github.com/BurntSushi/byteorder
 - byteorder-lite 0.1.0 — Unlicense OR MIT — https://github.com/image-rs/byteorder-lite
 - bytes 1.12.2 — MIT — https://github.com/tokio-rs/bytes
 - bytesize 2.7.0 — Apache-2.0 — https://github.com/bytesize-rs/bytesize
@@ -126,8 +126,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - concurrent-queue 2.5.0 — Apache-2.0 OR MIT — https://github.com/smol-rs/concurrent-queue
 - const-oid 0.10.2 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
 - const_panic 0.2.17 — Zlib — https://github.com/rodrimati1992/const_panic/
-- constant_time_eq 0.4.2 — CC0-1.0 OR MIT-0 OR Apache-2.0 — https://github.com/cesarb/constant_time_eq
-- constant_time_eq 0.6.1 — CC0-1.0 OR MIT-0 OR Apache-2.0 — https://codeberg.org/cesarb/constant_time_eq
+- constant_time_eq 0.6.2 — CC0-1.0 OR MIT-0 OR Apache-2.0 — https://codeberg.org/cesarb/constant_time_eq
 - core-foundation 0.10.0 — MIT OR Apache-2.0 — https://github.com/servo/core-foundation-rs
 - core-foundation 0.9.4 — MIT OR Apache-2.0 — https://github.com/servo/core-foundation-rs
 - core-foundation-sys 0.8.7 — MIT OR Apache-2.0 — https://github.com/servo/core-foundation-rs
@@ -261,6 +260,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - frostem 1.20260821.8 — BSD-3-Clause — https://github.com/Xuanwo/frostem
 - fs2 0.4.3 — MIT/Apache-2.0 — https://github.com/danburkert/fs2-rs
 - fs4 0.13.1 — MIT OR Apache-2.0 — https://github.com/al8n/fs4-rs
+- fs4 1.1.1 — MIT OR Apache-2.0 — https://github.com/al8n/fs4
 - fs_extra 1.3.0 — MIT — https://github.com/webdesus/fs_extra
 - futures-channel 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
 - futures-core 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
@@ -289,7 +289,6 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - glib-sys 0.22.11 — MIT — https://github.com/gtk-rs/gtk-rs-core
 - glifo 0.3.0 — Apache-2.0 OR MIT — https://github.com/linebender/vello
 - glob 0.3.4 — MIT OR Apache-2.0 — https://github.com/rust-lang/glob
-- gloo-timers 0.3.0 — MIT OR Apache-2.0 — https://github.com/rustwasm/gloo/tree/master/crates/timers
 - gloo-timers 0.4.1 — MIT OR Apache-2.0 — https://github.com/rustwasm/gloo/tree/master/crates/timers
 - gloo-utils 0.3.1 — MIT OR Apache-2.0 — https://github.com/rustwasm/gloo/tree/master/crates/utils
 - glow 0.17.0 — MIT OR Apache-2.0 OR Zlib — https://github.com/grovesNL/glow
@@ -323,10 +322,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - hex 0.4.3 — MIT OR Apache-2.0 — https://github.com/KokaKiwi/rust-hex
 - hkdf 0.13.0 — MIT OR Apache-2.0 — https://github.com/RustCrypto/KDFs/
 - hmac 0.13.0 — MIT OR Apache-2.0 — https://github.com/RustCrypto/MACs
-- hpke 0.14.1 — MIT/Apache-2.0 — https://github.com/rozbb/rust-hpke
+- hpke 0.15.3 — MIT/Apache-2.0 — https://github.com/rozbb/rust-hpke
 - html5ever 0.39.0 — MIT OR Apache-2.0 — https://github.com/servo/html5ever
 - htmlescape 0.3.1 — Apache-2.0 / MIT / MPL-2.0 — https://github.com/veddan/rust-htmlescape
-- http 1.5.0 — MIT OR Apache-2.0 — https://github.com/hyperium/http
+- http 1.6.0 — MIT OR Apache-2.0 — https://github.com/hyperium/http
 - http-auth 0.1.10 — MIT/Apache-2.0 — https://github.com/scottlamb/http-auth
 - http-body 1.1.0 — MIT — https://github.com/hyperium/http-body
 - http-body-util 0.1.5 — MIT — https://github.com/hyperium/http-body
@@ -361,9 +360,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - itertools 0.14.0 — MIT OR Apache-2.0 — https://github.com/rust-itertools/itertools
 - itertools 0.15.0 — MIT OR Apache-2.0 — https://github.com/rust-itertools/itertools
 - itoa 1.0.18 — MIT OR Apache-2.0 — https://github.com/dtolnay/itoa
-- jiff 1.0.3 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
-- jiff-core 1.0.2 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
-- jiff-static 1.0.3 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
+- jiff 1.1.1 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
+- jiff-core 1.1.1 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
+- jiff-static 1.1.1 — Unlicense OR MIT — https://github.com/BurntSushi/jiff
 - jni 0.21.1 — MIT/Apache-2.0 — https://github.com/jni-rs/jni-rs
 - jni 0.22.5 — MIT OR Apache-2.0 — https://github.com/jni-rs/jni-rs
 - jni-macros 0.22.5 — MIT OR Apache-2.0 — https://github.com/jni-rs/jni-rs
@@ -389,7 +388,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - libloading 0.8.9 — ISC — https://github.com/nagisa/rust_libloading/
 - libm 0.2.16 — MIT — https://github.com/rust-lang/compiler-builtins
 - libredox 0.1.25 — MIT — https://gitlab.redox-os.org/redox-os/libredox.git
-- libsqlite3-sys 0.39.1 — MIT — https://github.com/rusqlite/rusqlite
+- libsqlite3-sys 0.40.0 — MIT — https://github.com/rusqlite/rusqlite
 - libwebrtc 0.5.2 — Apache-2.0 — https://github.com/livekit/rust-sdks — vendored with local modifications (accepting remote audio is checked and applied in one step); provenance, modified files and license in vendor/libwebrtc-0.5.2/GNOBBI-PATCH.md and vendor/libwebrtc-0.5.2.patch.
 - linebender_resource_handle 0.1.1 — Apache-2.0 OR MIT — https://github.com/linebender/raw_resource_handle
 - link-cplusplus 1.0.12 — MIT OR Apache-2.0 — https://github.com/dtolnay/link-cplusplus
@@ -427,16 +426,16 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - matchers 0.2.0 — MIT — https://github.com/hawkw/matchers
 - matrix-pickle 0.2.3 — Apache-2.0 — https://github.com/matrix-org/matrix-pickle
 - matrix-pickle-derive 0.2.3 — Apache-2.0 — https://github.com/matrix-org/matrix-pickle
-- matrix-sdk 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, modified files and license in vendor/matrix-sdk-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-0.20.1.patch.
-- matrix-sdk-base 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-common 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-crypto 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-indexeddb 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-qrcode 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-search 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (word-start and accent-insensitive plain-text search, newest first); provenance, modified file and license in vendor/matrix-sdk-search-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-search-0.20.1.patch.
-- matrix-sdk-sqlite 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-store-encryption 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
-- matrix-sdk-ui 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.
+- matrix-sdk 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (optional receive-time response body limit; Room::leave returns Forbidden; offline thread pagination across gaps; thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, modified files and license in vendor/matrix-sdk-0.21.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-0.21.0.patch.
+- matrix-sdk-base 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-common 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-crypto 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-indexeddb 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-qrcode 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-search 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (word-start and accent-insensitive plain-text search, newest first); provenance, modified file and license in vendor/matrix-sdk-search-0.21.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-search-0.21.0.patch.
+- matrix-sdk-sqlite 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-store-encryption 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk
+- matrix-sdk-ui 0.21.0 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); provenance, modified file and license in vendor/matrix-sdk-ui-0.21.0/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-ui-0.21.0.patch.
 - matrix_indexed_db_futures 0.7.0 — MIT — https://github.com/matrix-org/rust-indexed-db
 - matrix_indexed_db_futures_macros_internal 1.0.0 — MIT — https://github.com/matrix-org/rust-indexed-db
 - matroska-demuxer 0.8.3 — Zlib OR MIT OR Apache-2.0 — https://github.com/hasenbanck/matroska-demuxer
@@ -565,7 +564,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - pico-args 0.5.0 — MIT — https://github.com/RazrFalcon/pico-args
 - pin-project 1.1.13 — Apache-2.0 OR MIT — https://github.com/taiki-e/pin-project
 - pin-project-internal 1.1.13 — Apache-2.0 OR MIT — https://github.com/taiki-e/pin-project
-- pin-project-lite 0.2.18 — Apache-2.0 OR MIT — https://github.com/taiki-e/pin-project-lite
+- pin-project-lite 0.2.19 — Apache-2.0 OR MIT — https://github.com/taiki-e/pin-project-lite
 - piper 0.2.5 — MIT OR Apache-2.0 — https://github.com/smol-rs/piper
 - pkcs8 0.11.0 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
 - pkg-config 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/pkg-config-rs
@@ -589,14 +588,14 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - proc-macro-crate 3.5.0 — MIT OR Apache-2.0 — https://github.com/bkchr/proc-macro-crate
 - proc-macro2 1.0.107 — MIT OR Apache-2.0 — https://github.com/dtolnay/proc-macro2
 - profiling 1.0.18 — MIT OR Apache-2.0 — https://github.com/aclysma/profiling
-- prost 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
+- prost 0.14.6 — Apache-2.0 — https://github.com/tokio-rs/prost
 - prost-build 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
-- prost-derive 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
+- prost-derive 0.14.6 — Apache-2.0 — https://github.com/tokio-rs/prost
 - prost-types 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
 - pulldown-cmark 0.13.6 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pulldown-cmark-escape 0.11.0 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pxfm 0.1.30 — BSD-3-Clause OR Apache-2.0 — https://github.com/awxkee/pxfm
-- qrcode 0.14.1 — MIT OR Apache-2.0 — https://github.com/kennytm/qrcode-rust
+- qrcode 0.15.0 — MIT OR Apache-2.0 — https://github.com/kennytm/qrcode-rust
 - quick-error 2.0.1 — MIT/Apache-2.0 — http://github.com/tailhook/quick-error
 - quick-xml 0.41.0 — MIT — https://github.com/tafia/quick-xml
 - quinn 0.11.12 — MIT OR Apache-2.0 — https://github.com/quinn-rs/quinn
@@ -660,7 +659,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - ruma-identifiers-validation 0.14.1 — MIT — https://github.com/ruma/ruma
 - ruma-macros 0.20.3 — MIT — https://github.com/ruma/ruma
 - ruma-signatures 0.23.0 — MIT — https://github.com/ruma/ruma
-- rusqlite 0.41.1 — MIT — https://github.com/rusqlite/rusqlite
+- rusqlite 0.43.0 — MIT — https://github.com/rusqlite/rusqlite
 - rustc-hash 1.1.0 — Apache-2.0/MIT — https://github.com/rust-lang-nursery/rustc-hash
 - rustc-hash 2.1.3 — Apache-2.0 OR MIT — https://github.com/rust-lang/rustc-hash
 - rustc_version 0.4.1 — MIT OR Apache-2.0 — https://github.com/djc/rustc-version-rs
@@ -696,7 +695,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - serde_bytes 0.11.19 — MIT OR Apache-2.0 — https://github.com/serde-rs/bytes
 - serde_core 1.0.230 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
 - serde_derive 1.0.230 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
-- serde_html_form 0.4.1 — MIT — https://codeberg.org/jplatte/serde_html_form
+- serde_html_form 0.4.2 — MIT — https://codeberg.org/jplatte/serde_html_form
 - serde_json 1.0.157 — MIT OR Apache-2.0 — https://github.com/serde-rs/json
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0 — https://github.com/dtolnay/path-to-error
 - serde_repr 0.1.21 — MIT OR Apache-2.0 — https://github.com/dtolnay/serde-repr
@@ -833,7 +832,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - vello_cpu 0.2.0 — Apache-2.0 OR MIT — https://github.com/linebender/vello
 - version-compare 0.2.2 — MIT — https://gitlab.com/timvisee/version-compare
 - version_check 0.9.5 — MIT/Apache-2.0 — https://github.com/SergioBenitez/version_check
-- vodozemac 0.11.2 — Apache-2.0 — https://github.com/matrix-org/vodozemac
+- vodozemac 0.12.0 — Apache-2.0 — https://github.com/matrix-org/vodozemac
 - vswhom 0.1.0 — MIT — https://github.com/nabijaczleweli/vswhom.rs
 - vswhom-sys 0.1.3 — MIT — https://github.com/nabijaczleweli/vswhom-sys.rs
 - walkdir 2.5.0 — Unlicense/MIT — https://github.com/BurntSushi/walkdir

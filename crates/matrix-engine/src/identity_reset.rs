@@ -147,10 +147,10 @@ impl IdentityReset {
         if done == Err(ResetError::WrongPassword) {
             return Err(ResetError::WrongPassword);
         }
-        // `auth` returns Ok both for «cancelled» and for «the PUT went through», and an error can come after the
-        // PUT: whether the identity changed is read from the server, not from the flag or the error.
+        // `auth` returns Ok(false) for «cancelled or done elsewhere», and an error can come after the PUT:
+        // unless it says the PUT went through, whether the identity changed is read from the server.
         let cancelled = self.cancelled.load(Ordering::SeqCst);
-        if (done.is_ok() && !cancelled) || server_master(&self.client).await.is_ok_and(|m| m != self.before) {
+        if done == Ok(true) || server_master(&self.client).await.is_ok_and(|m| m != self.before) {
             drop(self.saved.lock().ok().and_then(|mut s| s.take()));
             return new_backup_and_key(&self.client).await;
         }

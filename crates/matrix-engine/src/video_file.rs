@@ -8,7 +8,7 @@ use matrix_domain::EventId;
 use matrix_sdk::media::{DefaultMediaFetcher, MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::events::room::MediaSource;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{io::Write, time::Duration};
 
 /// Default cap for one video; the caller may pass a lower one.
@@ -124,8 +124,7 @@ pub(crate) async fn fetch_bytes(
     {
         return if tag.is_cancelled() { Err(MediaError::Cancelled) } else { Ok(hit) };
     }
-    // shortcut: one leaked 8-byte counter per download, `RequestConfig` is `Copy`; replace if the SDK gains a progress hook.
-    let received: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+    let received = matrix_sdk::SharedObservable::new(matrix_sdk::TransmissionProgress::default());
     let request = MediaRequestParameters {
         source,
         format: MediaFormat::File,
@@ -133,10 +132,9 @@ pub(crate) async fn fetch_bytes(
     let config = client
         .request_config()
         .timeout(Some(Duration::MAX))
-        .max_response_size(Some(max_bytes))
-        .response_progress(Some(received));
-    let fetch =
-        DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config);
+        .max_response_size(Some(max_bytes));
+    let fetch = DefaultMediaFetcher
+        .fetch_media_content_with_config(client, &request, config, Some(received.clone()));
     let mut fetch = std::pin::pin!(fetch);
     let mut reported = 0;
     let bytes = loop {
@@ -156,7 +154,7 @@ pub(crate) async fn fetch_bytes(
                 })?;
             }
             Err(_) => {
-                let now = received.load(Ordering::Relaxed);
+                let now = received.get().current;
                 if now != reported {
                     reported = now;
                     progress(now);

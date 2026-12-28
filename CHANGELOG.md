@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Aggiornamento di matrix-rust-sdk a 0.21.0: accesso e chiavi salvati restano.
 - Ritorno dal background: la chat aperta mostra gli ultimi messaggi in fondo, con quelli nuovi sotto. Prima i messaggi più vecchi potevano finire in fondo al posto degli ultimi.
 - Chat scorsa indietro: dopo l'arrivo di messaggi nuovi i messaggi più vecchi si caricano ancora, invece di restare su «Impossibile caricare».
 - «Vai alla data»: mesi, giorni e frecce fuori dal periodo della stanza sono chiaramente grigi in tutti i temi e non si possono toccare.

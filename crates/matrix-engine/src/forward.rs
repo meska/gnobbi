@@ -524,7 +524,7 @@ async fn fetch(client: &matrix_sdk::Client, origin: &Origin, cap: usize) -> Resu
         Origin::Encrypted(file) => MediaSource::Encrypted(Box::new(serde_json::from_value(file.clone()).map_err(|_| ForwardError::Transport)?)),
     };
     let config = client.request_config().timeout(Some(std::time::Duration::MAX)).max_response_size(Some(cap));
-    DefaultMediaFetcher.fetch_media_content_with_config(client, &MediaRequestParameters { source, format: MediaFormat::File }, config).await.map_err(|_| ForwardError::Transport)
+    DefaultMediaFetcher.fetch_media_content_with_config(client, &MediaRequestParameters { source, format: MediaFormat::File }, config, None).await.map_err(|_| ForwardError::Transport)
 }
 
 /// The SDK's attachment metadata from the `info` of the original message.

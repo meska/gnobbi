@@ -144,6 +144,14 @@ async fn clean_to(client: &matrix_sdk::Client, size: u64) {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // A store born before SDK 0.21 has no auto-vacuum, so `clean` frees no space: rewrite the media database (no keys
+    // in it). That also turns auto-vacuum on. It gives up while another process has it open: a later cleanup retries.
+    if size_of(client).await.is_some_and(|used| used > size + SLACK)
+        && let Ok(store) = client.media_store().lock().await
+        && let Err(error) = store.optimize().await
+    {
+        tracing::warn!(%error, "media cache not compacted");
+    }
 }
 
 struct Running(u64);

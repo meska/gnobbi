@@ -115,7 +115,7 @@ pub(crate) async fn fetch_cached(
         return Ok(hit);
     }
     let bytes = matrix_sdk::media::DefaultMediaFetcher
-        .fetch_media_content_with_config(client, request, config)
+        .fetch_media_content_with_config(client, request, config, None)
         .await?;
     if bytes.len() <= MEDIA_STORE_MAX_FILE && sniff(&bytes).is_some() {
         crate::media_cache::keep(client, request, bytes.clone(), since).await;

@@ -1,6 +1,6 @@
 //! Attachment probe against a disposable homeserver (read-only verification).
 //! Driven by the attachment_probe script inside a private namespace. Exercises
-//! the official matrix-sdk 0.20.0 attachment path for: image with caption and
+//! the official matrix-sdk 0.21.0 attachment path for: image with caption and
 //! thumbnail, generic file with caption, voice note (MSC3245/MSC1767 blocks),
 //! the queued send (RoomSendQueue) and the encrypted-room behaviour (encrypted
 //! media + encrypted thumbnail, metadata inside the Megolm event). Two
