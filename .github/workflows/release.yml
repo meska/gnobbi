@@ -112,7 +112,7 @@ jobs:
             libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools
       - name: Build
         run: |
-          cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper
+          cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper,mt-local
           file target/dist/gnobbi | grep -F "${{ matrix.machine }}" # a wrong-architecture binary must not be published under this name
       - name: Package
         run: |
@@ -159,7 +159,7 @@ jobs:
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" arm64 && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV } }
           "CMAKE_GENERATOR=Ninja", "CMAKE_C_COMPILER=clang-cl", "CMAKE_CXX_COMPILER=clang-cl", "CMAKE_CXX_FLAGS=/EHsc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Build
-        run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper # native on each runner: target\release is the same path on x64 and ARM64
+        run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper,mt-local # native on each runner: target\release is the same path on x64 and ARM64
       - name: Check exe architecture
         shell: pwsh
         run: |
@@ -207,8 +207,8 @@ jobs:
       - name: Build
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple
-          cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple
+          cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local
+          cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local
           mkdir -p target/release
           lipo -create target/aarch64-apple-darwin/release/gnobbi target/x86_64-apple-darwin/release/gnobbi -output target/release/gnobbi
           case "$(lipo -archs target/release/gnobbi)" in
@@ -251,7 +251,7 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           cargo install cargo-ndk --locked --version 4.1.2
-          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault,stt-whisper --crate-type cdylib
+          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault,stt-whisper,mt-local --crate-type cdylib
       - name: APK
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}

@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- Messaggi vocali: sotto la trascrizione c'è «Traduci», nella lingua di Gnobbi (italiano, inglese, francese, tedesco o spagnolo). La traduzione avviene sul dispositivo, dopo aver scaricato il modello con il tuo consenso; su iPhone serve iOS 26.
+
 ## 0.4.0 - 2026-12-28
 
 - Modalità debug: nel visualizzatore di foto e video, in alto a destra, compaiono il formato letto dai byte (MIME o contenitore), i codec del video, le dimensioni in pixel e il peso, anche quando il contenuto non si apre.

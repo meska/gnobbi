@@ -969,6 +969,9 @@ room_access	Public	Publicum
 	Spanish	Hispanice
 	Transcribe	Exscribe
 	Hide transcription	Cela transcriptionem
+	Translate	Verte
+	Hide translation	Cela versionem
+	Translation failed	Translatio defecit
 	Download · 60 MB	Depone · 60 MB
 	Download {n} %	Depone {n} %
 	In progress	In itinere

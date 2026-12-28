@@ -25,6 +25,12 @@ ANNOTATIONS = {
     ("whisper-rs-sys", "0.15.0"):
         "https://codeberg.org/tazz4843/whisper-rs — bundles whisper.cpp and ggml "
         "(MIT), see \"Native code\" below.",
+    ("ct2rs-sys", "0.12.0"):
+        "https://github.com/jkawamoto/ctranslate2-rs — bundles CTranslate2 "
+        "(MIT), see \"Native code\" below.",
+    ("sentencepiece-sys", "0.14.0"):
+        "https://github.com/danieldk/sentencepiece — bundles SentencePiece "
+        "(Apache-2.0), see \"Native code\" below.",
     ("matrix-sdk-search", "0.20.1"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
         "modifications (word-start and accent-insensitive plain-text search, newest first); provenance, "
@@ -139,9 +145,17 @@ The translation feature (cargo feature `mt-local`) builds CTranslate2 from the s
 ## Translation models: OPUS-MT (CTranslate2 int8)
 
 - Files `opus-mt-<pair>-ct2-int8.zip` for it-en, en-it, fr-en, en-fr, de-en, en-de, es-en, en-es. They are not in the app packages: the app downloads them only after the user opts in, from https://github.com/meska/gnobbi-models/releases/tag/v1 (size and SHA-256 of each archive are pinned in `crates/matrix-desktop/src/models.rs`). Each archive carries its licence text and attribution.
-- By the Language Technology Research Group at the University of Helsinki (Helsinki-NLP), https://huggingface.co/Helsinki-NLP; the pinned source commits are listed in the README of https://github.com/meska/gnobbi-models.
+- By the Language Technology Research Group at the University of Helsinki (Helsinki-NLP), https://huggingface.co/Helsinki-NLP. Source repository `Helsinki-NLP/opus-mt-<pair>` at these commits:
+  - it-en: commit `42556a0848fc726f4d27399f20b19ff6f01afe11`, Apache-2.0.
+  - en-it: commit `be5a254d936f1a8c8da080406ca582a6615e6658`, Apache-2.0.
+  - fr-en: commit `c4aed37b318c763fd177aa449b44e3b783cc6c02`, Apache-2.0.
+  - en-fr: commit `dd7f6540a7a48a7f4db59e5c0b9c42c8eea67f18`, Apache-2.0.
+  - de-en: commit `1a922f3b32a8e809e17a47d4b32142d8105924e5`, Apache-2.0.
+  - en-de: commit `6183067f769a302e3861815543b9f312c71b0ca4`, CC-BY-4.0.
+  - es-en: commit `c96e2c5399ebfae4fc43d9669556b9afa74bb69d`, Apache-2.0.
+  - en-es: commit `5bc4493d463cf000c1f0b50f8d56886a392ed4ab`, Apache-2.0.
 - Modified: converted to the CTranslate2 format and quantized to int8.
-- en-de: Creative Commons Attribution 4.0 International (CC-BY-4.0), https://creativecommons.org/licenses/by/4.0/. The other seven pairs: Apache License 2.0.
+- Full text of CC-BY-4.0 (en-de): https://creativecommons.org/licenses/by/4.0/.
 - J. Tiedemann and S. Thottingal, "OPUS-MT - Building open translation services for the World", EAMT 2020.
 """
 

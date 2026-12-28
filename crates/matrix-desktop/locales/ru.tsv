@@ -1055,6 +1055,9 @@ room_access	Invite only	Только по приглашению
 	Spanish	Испанский
 	Transcribe	Расшифровать
 	Hide transcription	Скрыть расшифровку
+	Translate	Перевести
+	Hide translation	Скрыть перевод
+	Translation failed	Перевод не удался
 	Download · 60 MB	Скачать · 60 МБ
 	Download {n} %	Загрузка {n} %
 	In progress	Выполняется

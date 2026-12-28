@@ -9,6 +9,13 @@ const MAX_WORDS: usize = 60;
 /// Sentences per engine call; cancellation is checked between calls.
 const BATCH: usize = 8;
 
+/// Ruy's bundled cpuinfo has no Windows ARM64 port, yet its header reads this global: all false means
+/// «no dot-product kernels», the same answer its failed initialisation gives.
+#[cfg(all(windows, target_arch = "aarch64"))]
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+static cpuinfo_isa: [u8; 64] = [0; 64];
+
 /// Folder of the verified model of a pair («it-en»).
 pub type OpenPair = dyn Fn(&str) -> Result<PathBuf, SttError> + Send + Sync;
 
