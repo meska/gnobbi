@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Restrict the conservative no-logging rule to transcription-specific source files.
-mapfile -d '' files < <(find crates packaging/apple/stt -type f \( -iname '*transcrib*.rs' -o -iname '*transcript*.rs' -o -path 'packaging/apple/stt/*.swift' \) -print0 2>/dev/null || true)
+mapfile -d '' files < <(find crates packaging/apple/stt -type f \( -iname '*transcrib*.rs' -o -iname '*transcript*.rs' -o -iname 'translat*.rs' -o -path 'packaging/apple/stt/*.swift' \) -print0 2>/dev/null || true)
 if [ ${#files[@]} -eq 0 ]; then
   echo 'No transcription sources found' >&2
   exit 1

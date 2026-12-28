@@ -826,6 +826,23 @@ mod tests {
     }
 
     #[test]
+    fn an_indirect_pair_asks_once_for_the_missing_models_of_both_legs() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-translate-legs-{}", std::process::id()));
+        let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
+        let size = |pair: &str| pair_model(pair).unwrap().size;
+        // Every `Missing` answered to one request: its size in MB.
+        let mut asked = |job| {
+            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
+            back.poll().into_iter().filter_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(asked(1), [(size("it-en") + size("en-fr")) / 1_000_000]);
+        let dirs = AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        std::fs::create_dir_all(models::path(&dirs, pair_model("it-en").unwrap()).unwrap()).unwrap();
+        assert_eq!(asked(2), [size("en-fr") / 1_000_000]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_pair_that_is_not_on_disk_reports_its_size_without_a_worker() {
         let dir = std::env::temp_dir().join(format!("gnobbi-translate-missing-{}", std::process::id()));
         let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });

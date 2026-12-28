@@ -122,6 +122,28 @@ mod tests {
     }
 
     #[test]
+    fn the_twenty_ordered_pairs_use_only_the_eight_english_models() {
+        let codes = ["it", "en", "fr", "de", "es"];
+        let (mut direct, mut bridged, mut models) = (0, 0, std::collections::BTreeSet::new());
+        for from in codes {
+            for to in codes {
+                let pairs = route(&tag(from), &tag(to)).unwrap();
+                if from == to {
+                    assert!(pairs.is_empty(), "{from}>{to}");
+                } else if from == "en" || to == "en" {
+                    assert_eq!(pairs, [format!("{from}-{to}")]);
+                    direct += 1;
+                } else {
+                    assert_eq!(pairs, [format!("{from}-en"), format!("en-{to}")]);
+                    bridged += 1;
+                }
+                models.extend(pairs);
+            }
+        }
+        assert_eq!((direct, bridged, models.len()), (8, 12, 8));
+    }
+
+    #[test]
     fn text_is_cut_at_sentence_ends_and_long_runs() {
         assert_eq!(sentences(" Ciao. Come va?  Sono le 3.30… bene "), ["Ciao.", "Come va?", "Sono le 3.30…", "bene"]);
         assert!(sentences("  ").is_empty());
