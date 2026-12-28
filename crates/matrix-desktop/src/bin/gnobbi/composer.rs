@@ -495,8 +495,9 @@ pub fn timeline_pull(ui: &egui::Ui, timeline: egui::Rect) {
 
 /// The phone panel under the bar: Emoji | Sticker tabs (`id` = the text field; None = blank while the keyboard is on its way).
 fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: Option<egui::Id>, compact: bool, draft: &mut String, stickers: &mut Option<(&mut crate::stickers::Panel, &crate::avatar::Avatars)>, t: &matrix_desktop::DesignTokens) {
-    // The bar's row may have grown the ui past the screen: the panel ends at the screen's edge.
-    let w = ui.available_width().min(ui.ctx().content_rect().right() - ui.max_rect().left());
+    // The bar's row may have grown the ui past the screen: the panel is never wider than the screen. Its width must not depend on
+    // where the page is: sliding out on «Back» it would shrink under zero.
+    let w = ui.available_width().min(ui.ctx().content_rect().width());
     let left = ui.max_rect().left();
     ui.allocate_rect(egui::Rect::from_min_size(egui::pos2(left, row_bottom), egui::vec2(w, h)), egui::Sense::hover());
     // The phone bar is see-through over the timeline; under the panel the messages would show behind the emoji.
@@ -506,10 +507,13 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     egui::Painter::new(ui.ctx().clone(), ui.layer_id(), ui.ctx().viewport_rect()).rect_filled(under, 0., fill);
     let Some(id) = id.filter(|_| draw > 0.) else { return };
     // The tab row starts 6 pt under the bar's pill (the strip keeps its bottom edge, so it only loses 6 pt of body).
-    let rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom + 6.), egui::vec2(w, (draw - 6.).max(0.))).intersect(ui.ctx().viewport_rect());
+    // Only the height is cut to the screen: a page sliding out keeps its layout, the clip hides what is off the screen.
+    let screen = ui.ctx().viewport_rect();
+    let mut rect = egui::Rect::from_min_size(egui::pos2(left, row_bottom + 6.), egui::vec2(w, (draw - 6.).max(0.)));
+    rect.max.y = rect.max.y.min(screen.bottom());
     let tab = egui::Id::new(crate::stickers::TAB_ID);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    ui.set_clip_rect(rect);
+    ui.set_clip_rect(rect.intersect(screen));
     let ui = &mut ui;
     let head = Head { tabs: stickers.is_some(), ..Default::default() };
     let sticker_tab = head.tabs && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
@@ -1405,6 +1409,40 @@ mod tests {
     }
 
     fn tray(bar: &Bar) -> crate::composer_state::Tray { bar.ctx.data(|d| d.get_temp(eframe::egui::Id::new(super::TRAY_ID))).unwrap_or_default() }
+
+    /// «Back» slides the room page off the screen with the panel still open: the panel keeps its width and goes with it.
+    #[test]
+    fn phone_panel_slides_out_with_the_page_without_squeezing() {
+        use eframe::egui;
+        let _one = crate::mobile::KEYBOARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        crate::mobile::FORCE_TOUCH.set(true);
+        // 0 Emoji, 1 Sticker, 2 GIF
+        for tab in 0..3 {
+            let bar = Bar::new(436.);
+            bar.ctx.data_mut(|d| { d.insert_temp(egui::Id::new(crate::stickers::TAB_ID), tab > 0); d.insert_temp(egui::Id::new(crate::stickers::GIF_ID), tab == 2); });
+            bar.click("composer-emoji-button");
+            for _ in 0..6 { bar.frame(vec![]); }
+            let search_width = |dx: f32| {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 1200.))), ..Default::default() };
+                let mut out = bar.ctx.run_ui(input, |ui| {
+                    let mut page = crate::mobile::nav_layer(ui, dx);
+                    super::panel(egui::Frame::NONE, true).show(&mut page, |ui| {
+                        let (mut draft, mut b, mut c, mut d, mut e, mut f) = (String::new(), crate::attach::Acts::default(), false, Vec::new(), None, None);
+                        let (mut panel, avatars) = (crate::stickers::Panel::default(), crate::avatar::Avatars::new());
+                        super::show(ui, "", &mut draft, super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), Some((&mut panel, &avatars)), &matrix_desktop::LIGHT);
+                    });
+                });
+                out.textures_delta.clear();
+                let tree = out.platform_output.accesskit_update.expect("accesskit");
+                let width = tree.nodes.iter().find(|(_, n)| n.role() == egui::accesskit::Role::TextInput).and_then(|(_, n)| n.bounds()).map(|r| r.x1 - r.x0);
+                width
+            };
+            let rest = search_width(0.);
+            assert!(rest.is_some(), "tab {tab}: the search field is drawn");
+            for dx in [100., 300., 420., 436.] { assert_eq!(search_width(dx), rest, "tab {tab}, dx {dx}"); }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+    }
 
     /// The phone panel's tab row starts below the message field, not against it, at every zoom and on both tabs.
     #[test]
