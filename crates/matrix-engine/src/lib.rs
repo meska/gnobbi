@@ -383,6 +383,8 @@ mod video_pixels;
 pub mod video_play;
 #[cfg(any(target_os = "ios", target_os = "macos", test))]
 pub(crate) mod video_webm;
+#[cfg(all(feature = "vp8", any(target_os = "ios", target_os = "macos")))]
+mod video_vp8;
 pub mod wake;
 pub use generation::{GenerationExhausted, RequestTag, ViewRequests};
 mod channel;

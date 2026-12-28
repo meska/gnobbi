@@ -66,8 +66,46 @@ fn main() {
         assert!((0.45..0.8).contains(&webm.position()), "seek {}", webm.position());
         println!("webm: ok");
     }
-    for (name, bytes) in [("vp8", &include_bytes!("fixtures/vp8.webm")[..]), ("vorbis", &include_bytes!("fixtures/vp9_vorbis.webm")[..])] {
-        assert!(VideoPlayer::open_memory(std::sync::Arc::from(bytes)).is_none(), "{name} is not covered");
+    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp9_vorbis.webm")[..])).is_none(), "VP9 with Vorbis is not covered");
+    // VP8 (no system decoder, `vp8` feature): the player opens at once and the pictures arrive once it is converted.
+    // With Opus, with a sound that cannot be played (silent), with an alpha channel (ignored) and odd sides (cut to even).
+    #[cfg(not(feature = "vp8"))]
+    assert!(VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp8_opus.webm")[..])).is_none(), "no VP8 in this build");
+    #[cfg(feature = "vp8")]
+    {
+        for (name, bytes, size) in [
+            ("vp8+opus", &include_bytes!("fixtures/vp8_opus.webm")[..], (320, 240)),
+            ("vp8+vorbis", &include_bytes!("fixtures/vp8_vorbis.webm")[..], (320, 240)),
+            ("vp8+alpha", &include_bytes!("fixtures/vp8_alpha.webm")[..], (160, 120)),
+        ] {
+            let player = VideoPlayer::open_memory(std::sync::Arc::from(bytes)).unwrap_or_else(|| panic!("{name} opens"));
+            player.mute(true);
+            player.play();
+            let start = Instant::now();
+            let mut red = 0;
+            while start.elapsed().as_secs() < 15 && !player.failed() && red < 3 {
+                turn();
+                if let Some(f) = player.frame() {
+                    assert_eq!((f.width, f.height), size, "{name}");
+                    let middle = &f.rgba[(f.height / 2 * f.width + f.width / 2) * 4..];
+                    if middle[0] > 200 && middle[1] < 60 && middle[2] < 60 { red += 1; }
+                }
+            }
+            assert!(!player.failed() && red >= 3, "{name}: red {red}");
+            assert!((0.9..1.2).contains(&player.duration()), "{name}: length {}", player.duration());
+            println!("{name}: ok after {:?}", start.elapsed());
+        }
+        // A damaged picture: the player fails, the app goes on.
+        let mut broken = include_bytes!("fixtures/vp8_opus.webm").to_vec();
+        let at = broken.windows(3).position(|w| w == [0x9d, 0x01, 0x2a]).expect("a keyframe");
+        broken[at] = 0;
+        let player = VideoPlayer::open_memory(broken.into()).expect("the header is sound");
+        let start = Instant::now();
+        while start.elapsed().as_secs() < 8 && !player.failed() { turn(); }
+        assert!(player.failed(), "a damaged VP8 picture must be reported");
+        // Closing while it is being converted is harmless.
+        drop(VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp8_opus.webm")[..])));
+        for _ in 0..30 { turn(); }
     }
 
     let path = std::env::temp_dir().join(format!("not-video-{}.mp4", std::process::id()));

@@ -9,8 +9,8 @@ use std::{io::Cursor, result::Result};
 const MAX_BYTES: usize = crate::media::MAX_SAVE_BYTES;
 const MAX_SAMPLES: usize = 1_000_000;
 const MAX_SECONDS: u64 = 4 * 3600;
-const MAX_SIDE: u64 = 4096;
-const MAX_PIXELS: u64 = 4096 * 2304;
+pub(crate) const MAX_SIDE: u64 = 4096;
+pub(crate) const MAX_PIXELS: u64 = 4096 * 2304;
 
 /// Video units per second of the MP4 written here (microseconds); Opus always runs at 48 kHz.
 const VIDEO_SCALE: u32 = 1_000_000;
@@ -31,11 +31,23 @@ struct Sample {
 /// The same pictures and sound as an MP4. `decodes` says whether the system has a decoder for a video codec; the error is
 /// a short reason with nothing from the file in it.
 pub fn to_mp4(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &'static str> {
-    // The demuxer is not ours and the input is hostile: a panic in it (an overflow in a debug build) is a bad file.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(webm, decodes))).unwrap_or(Err("damaged file"))
+    to_mp4_until(webm, decodes, &std::sync::atomic::AtomicBool::new(false))
 }
 
-fn convert(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &'static str> {
+/// `to_mp4` that gives up when `stop` is set: a VP8 clip is decoded and encoded again, which takes a while.
+fn to_mp4_until(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<Vec<u8>, &'static str> {
+    // The demuxer is not ours and the input is hostile: a panic in it (an overflow in a debug build) is a bad file.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(demux(webm)?, decodes, stop))).unwrap_or(Err("damaged file"))
+}
+
+struct Tracks {
+    video: TrackEntry,
+    audio: Option<TrackEntry>,
+    pictures: Vec<Sample>,
+    sounds: Vec<Sample>,
+}
+
+fn demux(webm: &[u8]) -> Result<Tracks, &'static str> {
     if webm.len() > MAX_BYTES {
         return Err("file too large");
     }
@@ -47,23 +59,6 @@ fn convert(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &
     if video.content_encodings().is_some() || audio.as_ref().is_some_and(|a| a.content_encodings().is_some()) {
         return Err("compressed or encrypted track");
     }
-    let fourcc: &[u8; 4] = match video.codec_id() {
-        "V_VP9" => b"vp09",
-        "V_AV1" => b"av01",
-        _ => return Err("video codec not supported"),
-    };
-    if audio.as_ref().is_some_and(|a| a.codec_id() != "A_OPUS") {
-        return Err("audio codec not supported");
-    }
-    let size = video.video().ok_or("damaged file")?;
-    let (width, height) = (size.pixel_width().get(), size.pixel_height().get());
-    if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
-        return Err("picture too large");
-    }
-    if !decodes(fourcc) {
-        return Err("no system decoder for this video");
-    }
-
     let (mut pictures, mut sounds) = (Vec::<Sample>::new(), Vec::<Sample>::new());
     let (mut frame, mut total) = (Frame::default(), 0usize);
     // A file cut in the middle plays up to the cut.
@@ -84,10 +79,55 @@ fn convert(webm: &[u8], decodes: impl Fn(&[u8; 4]) -> bool) -> Result<Vec<u8>, &
             track.push(Sample { at, key: frame.is_keyframe == Some(true), data: std::mem::take(&mut frame.data) });
         }
     }
+    Ok(Tracks { video, audio, pictures, sounds })
+}
+
+/// VP8 has no system decoder: it is taken only where the build can encode it again (`video_vp8`).
+const VP8: bool = cfg!(all(feature = "vp8", any(target_os = "ios", target_os = "macos")));
+
+fn convert(tracks: Tracks, decodes: impl Fn(&[u8; 4]) -> bool, stop: &std::sync::atomic::AtomicBool) -> Result<Vec<u8>, &'static str> {
+    let Tracks { video, mut audio, mut pictures, mut sounds } = tracks;
+    let fourcc: &[u8; 4] = match video.codec_id() {
+        "V_VP9" => b"vp09",
+        "V_AV1" => b"av01",
+        "V_VP8" if VP8 => b"vp08",
+        _ => return Err("video codec not supported"),
+    };
+    if audio.as_ref().is_some_and(|a| a.codec_id() != "A_OPUS") {
+        if fourcc != b"vp08" {
+            return Err("audio codec not supported");
+        }
+        // The pictures of a VP8 clip are worth showing without their sound.
+        report("sound codec not supported, playing without sound");
+        (audio, sounds) = (None, Vec::new());
+    }
+    let size = video.video().ok_or("damaged file")?;
+    let (mut width, mut height) = (size.pixel_width().get(), size.pixel_height().get());
+    if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
+        return Err("picture too large");
+    }
+    if fourcc != b"vp08" && !decodes(fourcc) {
+        return Err("no system decoder for this video");
+    }
     let Some(head) = pictures.first() else { return Err("no pictures") };
     let codec = match fourcc {
         b"vp09" => vp9(&head.data, width as u16, height as u16)?,
-        _ => av1(&video, width as u16, height as u16)?,
+        b"av01" => av1(&video, width as u16, height as u16)?,
+        #[cfg(all(feature = "vp8", any(target_os = "ios", target_os = "macos")))]
+        _ => {
+            // What the sound leaves of the size limit is for the new pictures.
+            let budget = MAX_BYTES.saturating_sub(sounds.iter().map(|s| s.data.len()).sum());
+            let h264 = crate::video_vp8::to_h264(pictures.iter().map(|s| (s.at, &s.data[..])), budget, stop)?;
+            pictures = h264.pictures.into_iter().map(|p| Sample { at: pictures[p.source].at, key: p.key, data: p.data }).collect();
+            (width, height) = (h264.width.into(), h264.height.into());
+            let avcc = Avcc::new(&h264.sps, &h264.pps).map_err(|_| "cannot write")?;
+            Codec::Avc1(Avc1 { visual: visual(h264.width, h264.height), avcc, ..Default::default() })
+        }
+        #[cfg(not(all(feature = "vp8", any(target_os = "ios", target_os = "macos"))))]
+        _ => {
+            let _ = stop;
+            return Err("video codec not supported");
+        }
     };
     let start = pictures.iter().chain(&sounds).map(|s| s.at).min().unwrap_or(0);
 
@@ -295,20 +335,45 @@ fn write(tracks: Vec<Trak>, samples: [&[Sample]; 2]) -> Result<Vec<u8>, &'static
     Ok(out)
 }
 
-/// `bytes` as the Apple player can open them: a WebM is repacked, anything else passes. `None` when it cannot be played.
+/// Whether `bytes` are a WebM whose pictures are VP8 and this build can show them: converting them takes a while.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
-pub(crate) fn playable(bytes: std::sync::Arc<[u8]>) -> Option<std::sync::Arc<[u8]>> {
+pub(crate) fn is_vp8(bytes: &[u8]) -> bool {
+    VP8 && is_webm(bytes)
+        && std::panic::catch_unwind(|| {
+            MatroskaFile::open(Cursor::new(bytes)).is_ok_and(|file| file.tracks().iter().find(|t| t.track_type() == TrackType::Video).is_some_and(|t| t.codec_id() == "V_VP8"))
+        })
+        .unwrap_or(false)
+}
+
+/// The pictures of a VP8 clip at these times (nanoseconds), decoded without converting the file.
+#[cfg(all(feature = "vp8", any(target_os = "ios", target_os = "macos")))]
+pub(crate) fn vp8_pictures(bytes: &[u8], times: &[u64]) -> Vec<crate::video_play::Frame> {
+    std::panic::catch_unwind(|| demux(bytes).map(|t| crate::video_vp8::pictures(t.pictures.iter().map(|s| (s.at, &s.data[..])), times)).unwrap_or_default()).unwrap_or_default()
+}
+
+/// `bytes` as the Apple player can open them: a WebM is repacked, anything else passes. `None` when it cannot be played.
+/// For VP8 call it off the main thread (`is_vp8`); `stop` gives up.
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub(crate) fn playable(bytes: std::sync::Arc<[u8]>, stop: &std::sync::atomic::AtomicBool) -> Option<std::sync::Arc<[u8]>> {
     if !is_webm(&bytes) {
         return Some(bytes);
     }
-    // shortcut: repacked on the caller's (main) thread, a copy of the file; move it off if long clips stutter the UI.
-    match to_mp4(&bytes, system::decodes) {
+    // shortcut: VP9/AV1 are repacked on the caller's (main) thread, a copy of the file; move it off if long clips stutter the UI.
+    match to_mp4_until(&bytes, system::decodes, stop) {
         Ok(mp4) => Some(mp4.into()),
         Err(reason) => {
-            system::report(reason);
+            report(reason);
             None
         }
     }
+}
+
+/// One line in the log, with nothing from the file in it.
+fn report(reason: &'static str) {
+    #[cfg(feature = "sdk")]
+    tracing::warn!("webm: {reason}");
+    #[cfg(not(feature = "sdk"))]
+    let _ = reason;
 }
 
 #[cfg(any(target_os = "ios", target_os = "macos"))]
@@ -360,13 +425,6 @@ mod system {
             status != COULD_NOT_FIND_DECODER
         }
     }
-
-    pub(super) fn report(reason: &'static str) {
-        #[cfg(feature = "sdk")]
-        tracing::warn!("webm not played: {reason}");
-        #[cfg(not(feature = "sdk"))]
-        let _ = reason;
-    }
 }
 
 #[cfg(test)]
@@ -417,8 +475,10 @@ mod tests {
 
     #[test]
     fn what_the_system_cannot_play_is_named() {
-        let vp8 = to_mp4(include_bytes!("../tests/fixtures/vp8.webm"), |_| true);
-        assert_eq!(vp8.unwrap_err(), "video codec not supported");
+        if !VP8 {
+            let vp8 = to_mp4(include_bytes!("../tests/fixtures/vp8.webm"), |_| true);
+            assert_eq!(vp8.unwrap_err(), "video codec not supported");
+        }
         let vorbis = to_mp4(include_bytes!("../tests/fixtures/vp9_vorbis.webm"), |_| true);
         assert_eq!(vorbis.unwrap_err(), "audio codec not supported");
         assert_eq!(to_mp4(VP9_OPUS, |_| false).unwrap_err(), "no system decoder for this video");

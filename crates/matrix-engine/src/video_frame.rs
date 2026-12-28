@@ -39,7 +39,7 @@ fn poster(frames: impl Iterator<Item = Frame>) -> Option<Vec<u8>> {
 }
 
 /// The picture scaled down to `SIDE` on its longest side (never up).
-#[cfg(any(windows, target_os = "android", target_os = "linux"))]
+#[cfg(any(windows, target_os = "android", target_os = "linux", all(feature = "vp8", any(target_os = "ios", target_os = "macos"))))]
 fn fit(frame: Frame) -> Frame {
     let longest = frame.width.max(frame.height);
     if longest <= SIDE {
@@ -135,8 +135,13 @@ pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>>
     use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
 
     static NAMES: AtomicU64 = AtomicU64::new(0);
+    // VP8 has no system decoder: its pictures come straight from libvpx.
+    #[cfg(feature = "vp8")]
+    if crate::video_webm::is_vp8(file) {
+        return poster(crate::video_webm::vp8_pictures(file, &[0, 1_000_000_000, 2_000_000_000, 4_000_000_000]).into_iter().map(fit));
+    }
     // A WebM is repacked as MP4 first (`video_webm`); what cannot be has no poster.
-    let file = crate::video_webm::playable(file.into())?;
+    let file = crate::video_webm::playable(file.into(), &Default::default())?;
     // QuickTime brand «qt  » at byte 8, anything else MP4 (AVFoundation picks the container by the extension).
     let ext = if file.get(8..12) == Some(b"qt  ") { "mov" } else { "mp4" };
     let path = dir.join(format!("poster-{}-{}.{ext}", std::process::id(), NAMES.fetch_add(1, Ordering::Relaxed)));
@@ -260,6 +265,12 @@ mod apple_tests {
             let [r, g, b, _] = image::load_from_memory(&webm.expect("a VP9 frame")).unwrap().into_rgba8().get_pixel(160, 120).0;
             assert!(r > 200 && g < 60 && b < 60, "red webm: {r} {g} {b}");
         }
-        assert!(super::test_first_frame(include_bytes!("../tests/fixtures/vp8.webm")).is_none());
+        let vp8 = super::test_first_frame(include_bytes!("../tests/fixtures/vp8_alpha.webm"));
+        if cfg!(feature = "vp8") {
+            let [r, g, b, _] = image::load_from_memory(&vp8.expect("a VP8 frame")).unwrap().into_rgba8().get_pixel(80, 60).0;
+            assert!(r > 200 && g < 60 && b < 60, "red VP8: {r} {g} {b}");
+        } else {
+            assert!(vp8.is_none());
+        }
     }
 }

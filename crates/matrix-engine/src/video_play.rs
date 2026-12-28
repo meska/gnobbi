@@ -55,7 +55,7 @@ impl VideoPlayer {
     }
     /// Plays from memory: nothing is written to disk (the bytes may be a decrypted attachment). Same rules as `open`.
     pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
-        av::Av::open_memory(crate::video_webm::playable(bytes)?).map(|av| Self { av })
+        av::Av::open_memory(bytes).map(|av| Self { av })
     }
     /// A looping player starts over at the end and never pauses there; a non-looping one pauses on the last frame.
     pub fn set_looping(&self, on: bool) { self.av.set_looping(on) }
@@ -120,7 +120,10 @@ mod av {
     use objc2_core_media::CMTime;
     use objc2_core_video::{CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress};
     use objc2_foundation::{NSData, NSDictionary, NSNumber, NSObjectProtocol, NSString, NSURL};
-    use std::{cell::Cell, path::Path, sync::Arc};
+    use std::{cell::Cell, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock}};
+
+    /// The bytes AVFoundation reads; for a VP8 clip they are made on the first request, on the loader's own queue.
+    type Media = LazyLock<Option<Arc<[u8]>>, Box<dyn FnOnce() -> Option<Arc<[u8]>> + Send>>;
 
     /// kCVPixelFormatType_32BGRA.
     const BGRA: i32 = 0x4247_5241;
@@ -131,7 +134,7 @@ mod av {
     define_class!(
         /// Answers AVFoundation's byte requests from memory, so the file never exists on disk.
         #[unsafe(super(NSObject))]
-        #[ivars = Arc<[u8]>]
+        #[ivars = Media]
         struct Loader;
 
         unsafe impl NSObjectProtocol for Loader {}
@@ -139,20 +142,23 @@ mod av {
         unsafe impl AVAssetResourceLoaderDelegate for Loader {
             #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
             fn should_wait(&self, _loader: &AVAssetResourceLoader, request: &AVAssetResourceLoadingRequest) -> bool {
-                let data = self.ivars();
                 unsafe {
-                    if let Some(info) = request.contentInformationRequest() {
-                        info.setContentType(Some(&NSString::from_str(container(data).1)));
-                        info.setContentLength(data.len() as i64);
-                        info.setByteRangeAccessSupported(true);
-                    }
-                    if let Some(req) = request.dataRequest() {
-                        let range = byte_range(data.len(), req.requestedOffset(), req.requestedLength() as i64);
-                        for chunk in data[range].chunks(CHUNK) {
-                            req.respondWithData(&NSData::with_bytes(chunk));
+                    if let Some(data) = LazyLock::force(self.ivars()).as_ref() {
+                        if let Some(info) = request.contentInformationRequest() {
+                            info.setContentType(Some(&NSString::from_str(container(data).1)));
+                            info.setContentLength(data.len() as i64);
+                            info.setByteRangeAccessSupported(true);
                         }
+                        if let Some(req) = request.dataRequest() {
+                            let range = byte_range(data.len(), req.requestedOffset(), req.requestedLength() as i64);
+                            for chunk in data[range].chunks(CHUNK) {
+                                req.respondWithData(&NSData::with_bytes(chunk));
+                            }
+                        }
+                        request.finishLoading();
+                    } else {
+                        request.finishLoadingWithError(None);
                     }
-                    request.finishLoading();
                 }
                 true
             }
@@ -160,8 +166,8 @@ mod av {
     );
 
     impl Loader {
-        fn new(bytes: Arc<[u8]>) -> Retained<Self> {
-            unsafe { msg_send![super(Self::alloc().set_ivars(bytes)), init] }
+        fn new(media: Media) -> Retained<Self> {
+            unsafe { msg_send![super(Self::alloc().set_ivars(media)), init] }
         }
     }
 
@@ -174,6 +180,8 @@ mod av {
         orientation: Orientation,
         /// The resource loader holds its delegate weakly.
         _loader: Option<Retained<Loader>>,
+        /// Set when the player goes away, so a conversion still running gives up.
+        stop: Arc<AtomicBool>,
     }
 
     fn seconds(t: CMTime) -> f64 {
@@ -186,23 +194,35 @@ mod av {
             let mtm = MainThreadMarker::new()?;
             let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
             let how = std::fs::read(path).map(|file| orientation(&file)).unwrap_or_default();
-            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, how, mtm))
+            Some(Self::start(unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }, None, how, false, mtm))
         }
 
         pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
             let mtm = MainThreadMarker::new()?;
+            let stop = Arc::new(AtomicBool::new(false));
+            // VP8 is converted off the main thread and the player waits for it; anything else is ready now.
+            let slow = crate::video_webm::is_vp8(&bytes);
+            let (ext, how, media): (_, _, Media) = if slow {
+                let stop = stop.clone();
+                ("mp4", Orientation::default(), LazyLock::new(Box::new(move || crate::video_webm::playable(bytes, &stop))))
+            } else {
+                let bytes = crate::video_webm::playable(bytes, &stop)?;
+                (container(&bytes).0, orientation(&bytes), LazyLock::new(Box::new(move || Some(bytes))))
+            };
             unsafe {
-                let ext = container(&bytes).0;
                 let url = NSURL::URLWithString(&NSString::from_str(&format!("gnobbi-memory://video/clip.{ext}")))?;
                 let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
-                let how = orientation(&bytes);
-                let loader: Retained<Loader> = Loader::new(bytes);
-                asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(DispatchQueue::main()));
-                Some(Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, mtm))
+                let loader: Retained<Loader> = Loader::new(media);
+                let own = slow.then(|| DispatchQueue::new("gnobbi.webm", None));
+                let queue = own.as_deref().unwrap_or_else(|| DispatchQueue::main());
+                asset.resourceLoader().setDelegate_queue(Some(ProtocolObject::from_ref(&*loader)), Some(queue));
+                let mut player = Self::start(AVPlayerItem::playerItemWithAsset(&asset, mtm), Some(loader), how, slow, mtm);
+                player.stop = stop;
+                Some(player)
             }
         }
 
-        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, mtm: MainThreadMarker) -> Self {
+        fn start(item: Retained<AVPlayerItem>, loader: Option<Retained<Loader>>, orientation: Orientation, slow: bool, mtm: MainThreadMarker) -> Self {
             unsafe {
                 let format: Retained<AnyObject> = Retained::into_super(Retained::into_super(NSNumber::new_i32(BGRA))).into_super();
                 let key = NSString::from_str("PixelFormatType"); // kCVPixelBufferPixelFormatTypeKey
@@ -210,10 +230,10 @@ mod av {
                 let output = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes));
                 item.addOutput(&output);
                 let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
-                if loader.is_some() {
+                if loader.is_some() && !slow {
                     player.setAutomaticallyWaitsToMinimizeStalling(false); // the loader answers at once; waiting only delays the start
                 }
-                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader }
+                Self { player, item, output, looping: Cell::new(false), orientation, _loader: loader, stop: Arc::default() }
             }
         }
         pub fn set_looping(&self, on: bool) {
@@ -256,6 +276,7 @@ mod av {
 
     impl Drop for Av {
         fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
             unsafe {
                 self.player.pause();
                 self.item.removeOutput(&self.output);

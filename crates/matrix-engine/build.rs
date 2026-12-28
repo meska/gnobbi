@@ -9,8 +9,27 @@ fn run(cmd: &mut Command) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// VP8 on Apple (`vp8`): the shim over libvpx, compiled with the headers that come with the libwebrtc the app links.
+#[cfg(feature = "vp8")]
+fn vp8() {
+    if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() != Ok("apple") {
+        return;
+    }
+    println!("cargo:rerun-if-changed=csrc/vp8.c");
+    println!("cargo:rerun-if-env-changed=LK_CUSTOM_WEBRTC");
+    let webrtc = PathBuf::from(env::var_os("LK_CUSTOM_WEBRTC").expect("vp8: set LK_CUSTOM_WEBRTC, see packaging/build-libwebrtc.sh (desktop) or fetch-libwebrtc.sh"));
+    cc::Build::new().file("csrc/vp8.c").include(webrtc.join("include/third_party/libvpx/source/libvpx")).compile("gnobbi_vp8");
+    if env::var_os("CARGO_FEATURE_VP8_LINK").is_some() {
+        println!("cargo:rustc-link-search=native={}", webrtc.join("lib").display());
+        // Not bundled into this crate's rlib: the whole library is hundreds of MB.
+        println!("cargo:rustc-link-lib=static:-bundle=webrtc");
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    #[cfg(feature = "vp8")]
+    vp8();
     println!("cargo:rerun-if-changed=../../packaging/apple/stt/gnobbi_stt.swift");
     if env::var_os("CARGO_FEATURE_STT_APPLE").is_none() || env::var("CARGO_CFG_TARGET_VENDOR").as_deref() != Ok("apple") {
         return;
