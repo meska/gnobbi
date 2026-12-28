@@ -27,5 +27,5 @@
 
 `matrix-sdk-sqlite` 0.21.0 frees space with `incremental_vacuum`, which does nothing on a database created without auto-vacuum (every 0.20.1 one), and `convert_to_incremental_auto_vacuum` stays off: it swaps every file at open, key store included, while the NSE and the share extension use the same stores.
 
-- Media store: after a cleanup that leaves it over the target, `matrix-engine` (`media_cache.rs`) calls its `optimize()`, which compacts it once and turns auto-vacuum on.
+- Media store: after a cleanup that leaves it over the target, `matrix-engine` (`media_cache.rs`) calls its `optimize()` only if the database header says it has no auto-vacuum. That compacts it and turns auto-vacuum on, so it happens once; if it gives up (another process, disk space) a later cleanup retries. Stores born with auto-vacuum are never rewritten.
 - State store and event cache: left as they are. What a removed room or a cleared timeline frees is reused by later writes, but the file does not shrink on disk.

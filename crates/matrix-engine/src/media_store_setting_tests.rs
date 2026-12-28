@@ -91,7 +91,7 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
         std::fs::create_dir(&dir).unwrap();
         let client = sqlite_client(&dir).await;
         set_limit(2048 * MIB as u64);
-        let service = tokio::spawn(serve(client.clone()));
+        let service = tokio::spawn(serve(client.clone(), Some(dir.clone())));
         until(async || used().is_some()).await;
         let empty = used().unwrap();
         for name in ["a", "b"] {
@@ -168,13 +168,38 @@ fn a_store_born_without_auto_vacuum_still_shrinks_when_emptied() {
                 .add_media_content(&request(&format!("f{i}")), vec![1; 5 * MIB], IgnoreMediaRetentionPolicy::No).await.unwrap();
         }
         assert!(size_of(&client).await.unwrap() > 20 * MIB as u64);
-        clean_under(&client, 0, 300 * MIB as u64).await;
+        clean_under(&client, Some(&dir), 0, 300 * MIB as u64).await;
         assert!(size_of(&client).await.unwrap() < MIB as u64, "the space is given back");
         assert!(std::fs::metadata(&database).unwrap().len() < MIB as u64);
         assert!(!stored(&client, "f0").await);
         client.media_store().lock().await.unwrap()
             .add_media_content(&request("after"), vec![1; MIB], IgnoreMediaRetentionPolicy::No).await.unwrap();
         assert!(stored(&client, "after").await, "the rewritten store works");
+        drop(client);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+#[test]
+fn a_healthy_store_full_of_small_files_is_not_rewritten_by_cleanups() {
+    use std::os::unix::fs::MetadataExt;
+    run(async {
+        let dir = std::env::temp_dir().join(format!("gnobbi-media-small-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let client = sqlite_client(&dir).await;
+        for i in 0..6000 {
+            client.media_store().lock().await.unwrap()
+                .add_media_content(&request(&format!("f{i}")), vec![1; 4096], IgnoreMediaRetentionPolicy::No).await.unwrap();
+        }
+        let inode = || std::fs::metadata(dir.join("matrix-sdk-media.sqlite3")).unwrap().ino();
+        let born = inode();
+        let target = 16 * MIB as u64;
+        for round in 0..2 {
+            clean_to(&client, Some(&dir), target).await;
+            assert!(size_of(&client).await.unwrap() > target + SLACK, "the fixture's own overhead is above the slack");
+            assert_eq!(inode(), born, "rewritten at round {round}");
+        }
         drop(client);
         let _ = std::fs::remove_dir_all(dir);
     });

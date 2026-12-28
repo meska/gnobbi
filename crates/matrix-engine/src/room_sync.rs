@@ -476,7 +476,10 @@ impl RoomListWorker {
                         crate::media::auto_clear(account);
                         clean
                     });
-                    let cache_task = tokio::spawn(crate::media_cache::serve(client.clone()));
+                    let cache_task = tokio::spawn(crate::media_cache::serve(
+                        client.clone(),
+                        sync.session.store.as_ref().map(|s| s.path.clone()),
+                    ));
                     let verification_task = tokio::spawn(crate::verification::run_service(
                         client.clone(),
                         account,

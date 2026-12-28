@@ -4,6 +4,8 @@ use matrix_sdk::media::{MediaRequestParameters, MediaRetentionPolicy, store::Ign
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -121,15 +123,22 @@ fn headroom(size: u64) -> u64 {
 }
 
 /// Clean down to `target` and leave `size` as the limit.
-async fn clean_under(client: &matrix_sdk::Client, target: u64, size: u64) {
-    clean_to(client, target).await;
+async fn clean_under(client: &matrix_sdk::Client, dir: Option<&Path>, target: u64, size: u64) {
+    clean_to(client, dir, target).await;
     if client.media().set_media_retention_policy(policy(size)).await.is_err() {
         tracing::warn!("media retention policy not applied");
     }
 }
 
-/// Set `size` as the limit and clean down to it.
-async fn clean_to(client: &matrix_sdk::Client, size: u64) {
+/// Whether the media database in `dir` was born without auto-vacuum: bytes 52..56 of the SQLite header are zero.
+fn without_auto_vacuum(dir: &Path) -> bool {
+    let mut header = [0; 56];
+    std::fs::File::open(dir.join("matrix-sdk-media.sqlite3")).and_then(|mut file| file.read_exact(&mut header)).is_ok()
+        && header[52..] == [0; 4]
+}
+
+/// Set `size` as the limit and clean down to it. `dir` is the store's directory (`None`: kept in memory).
+async fn clean_to(client: &matrix_sdk::Client, dir: Option<&Path>, size: u64) {
     if client.media().set_media_retention_policy(policy(size)).await.is_err() {
         tracing::warn!("media retention policy not applied");
         return;
@@ -146,7 +155,9 @@ async fn clean_to(client: &matrix_sdk::Client, size: u64) {
     }
     // A store born before SDK 0.21 has no auto-vacuum, so `clean` frees no space: rewrite the media database (no keys
     // in it). That also turns auto-vacuum on. It gives up while another process has it open: a later cleanup retries.
-    if size_of(client).await.is_some_and(|used| used > size + SLACK)
+    // Only such a store: the file of a healthy one is above `size` by its own rows and indexes.
+    if dir.is_some_and(without_auto_vacuum)
+        && size_of(client).await.is_some_and(|used| used > size + SLACK)
         && let Ok(store) = client.media_store().lock().await
         && let Err(error) = store.optimize().await
     {
@@ -164,7 +175,8 @@ impl Drop for Running {
 }
 
 /// Keeps one account's store to the setting while its worker lives, and reports the space it takes.
-pub(crate) async fn serve(client: matrix_sdk::Client) {
+pub(crate) async fn serve(client: matrix_sdk::Client, dir: Option<PathBuf>) {
+    let dir = dir.as_deref();
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let running = Running(NEXT.fetch_add(1, Ordering::Relaxed));
     let mut wanted = state().wanted.subscribe();
@@ -185,13 +197,13 @@ pub(crate) async fn serve(client: matrix_sdk::Client) {
                 None => client.media().media_retention_policy().await.ok().and_then(|p| p.max_cache_size).unwrap_or(DEFAULT_SIZE),
             };
             // A zero limit removes every cached file and leaves what waits to be sent (it ignores the policy).
-            clean_under(&client, 0, keep).await;
+            clean_under(&client, dir, 0, keep).await;
         } else if let Some(size) = size && applied != Some(size) {
             let _alone = state().gate.write().await; // a write during the VACUUM would fail
-            clean_to(&client, size).await;
+            clean_to(&client, dir, size).await;
         } else if let Some(size) = size && size_of(&client).await.is_some_and(|used| over(used, size, left)) {
             let _alone = state().gate.write().await;
-            clean_under(&client, headroom(size), size).await;
+            clean_under(&client, dir, headroom(size), size).await;
         } else {
             cleaned = false;
         }
