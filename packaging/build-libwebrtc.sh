@@ -78,7 +78,11 @@ rm -rf "$out" src/out-*
 case $os in
     linux) bash "$vendor/build_linux.sh" --arch $arch --profile release ;;
     mac) bash "$vendor/build_macos.sh" --arch $arch --profile release ;;
-    win) cmd //c "$(cygpath -w "$vendor/build_windows.cmd")" --arch $arch --profile release ;;
+    win)
+        # A checkout without history leaves the commit time at 0 and lld-link refuses the negative timestamp.
+        git -C src log -1 --format=%ct >src/build/util/LASTCHANGE.committime
+        cmd //c "$(cygpath -w "$vendor/build_windows.cmd")" --arch $arch --profile release
+        ;;
 esac
 
 # The gate: no FFmpeg, OpenH264 or software H.264 codec defined in the library.
