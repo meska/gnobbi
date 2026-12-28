@@ -65,8 +65,15 @@ fi
 # ninja comes with the checkout, so no host needs to install it.
 export PATH="$PATH:$work/src/third_party/ninja"
 
+revision=$(sed -n "s/.*webrtc\.git@\([0-9a-f]\{40\}\)'.*/\1/p" "$vendor/.gclient")
+if [ -z "$revision" ] || [ "$(git -C src rev-parse HEAD)" != "$revision" ]; then
+    echo "error: $work/src is not the pinned WebRTC revision, use an empty work directory" >&2
+    exit 1
+fi
+
 out=$work/$os-$arch-release
-rm -rf "$out"
+# A leftover out directory, also of another architecture, ends up among the headers of the package.
+rm -rf "$out" src/out-*
 case $os in
     linux) bash "$vendor/build_linux.sh" --arch $arch --profile release ;;
     mac) bash "$vendor/build_macos.sh" --arch $arch --profile release ;;
@@ -97,16 +104,37 @@ fi
 [ -f "$out/LICENSE.md" ] || { echo "error: $out/LICENSE.md is missing" >&2; exit 1; }
 echo "gate passed: $(wc -l <symbols.txt | tr -d ' ') symbols, none from FFmpeg or H.264 codecs"
 
-zip=$work/webrtc-$os-$arch-release.zip
-rm -f "$zip"
-"$py" -m zipfile -c "$(basename "$zip")" "$os-$arch-release"
-"$py" - "$(basename "$zip")" "$os-$arch-release/lib/$lib" <<'PY'
-import hashlib, sys
-for path in sys.argv[1:]:
+case $os in
+    linux) host=$(ar --version | head -1) ;;
+    mac) host=$(xcodebuild -version | tr '\n' ' ') ;;
+    win) host=windows ;;
+esac
+# Writes what the library was made of (crates/matrix-call/build.rs reads it), then a zip whose bytes
+# depend only on the files: sorted entries, no timestamps.
+"$py" - "$os-$arch-release" "$lib" "$revision" "$depot_tools_rev" \
+    "$(cat src/third_party/llvm-build/Release+Asserts/cr_build_revision)" "$host" <<'PY'
+import hashlib, os, sys, zipfile
+out, lib, revision, depot_tools, clang, host = sys.argv[1:]
+
+def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
-    print(h.hexdigest(), path)
+    return h.hexdigest()
+
+library = sha256(f"{out}/lib/{lib}")
+with open(f"{out}/gnobbi-libwebrtc.txt", "w", newline="\n") as f:
+    f.write(f"revision {revision}\nsha256 {library}\ndepot_tools {depot_tools}\nclang {clang.strip()}\nhost {host.strip()}\n")
+name = f"webrtc-{out}.zip"
+with zipfile.ZipFile(name, "w") as z:
+    for path in sorted(os.path.join(d, n).replace(os.sep, "/") for d, _, names in os.walk(out) for n in names):
+        entry = zipfile.ZipInfo(path)  # dated 1980-01-01
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        entry.external_attr = 0o644 << 16
+        with open(path, "rb") as f:
+            z.writestr(entry, f.read())
+print(library, f"{out}/lib/{lib}")
+print(sha256(name), name)
 PY
 echo "LK_CUSTOM_WEBRTC=$out"

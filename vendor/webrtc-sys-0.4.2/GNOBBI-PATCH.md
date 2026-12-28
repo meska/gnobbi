@@ -11,9 +11,10 @@ WebRTC starts to play a remote stream before the application can put a decryptor
 - `src/rtp_transceiver.cpp`, `src/rtp_transceiver.rs`, `include/livekit/rtp_transceiver.h`: `RtpTransceiver::allow_remote_audio()`, called by `RemoteAudioTrack::enable()` of our patched `livekit` through our patched `libwebrtc`. In one task on the signaling thread it checks that the transceiver receives, reads the receiver's SSRC and opens the stream, so no description of the SFU is applied in between.
 - `src/rtp_transceiver.cpp`: `current_direction()` gives `Inactive` instead of aborting the process when no answer has been applied yet.
 
-libwebrtc without FFmpeg and H.264, built by `packaging/build-libwebrtc.sh` (not yet what `calls` links):
+libwebrtc without FFmpeg and H.264, built by `packaging/build-libwebrtc.sh` (what `calls` links on desktop, checked by `crates/matrix-call/build.rs`):
 
 - `libwebrtc/build_linux.sh`, `build_macos.sh`, `build_windows.cmd`: `rtc_use_h264=false`, no `ffmpeg_branding`. On Windows a failed `gn` or `ninja` now stops the script.
 - `libwebrtc/.gclient`: the revision is pinned instead of the moving `m150_release` branch.
+- `libwebrtc/build_linux.sh`, `build_macos.sh`: object files are archived in sorted order, so two builds give the same library.
 
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.

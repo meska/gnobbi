@@ -181,7 +181,7 @@ ninja -C "$OUTPUT_DIR" $libcxx_archives
 # Start from scratch: `ar -rc` only replaces members it is given, so members left
 # over from a previous build with different args would survive into the archive.
 rm -f "$ARTIFACTS_DIR/lib/libwebrtc.a"
-ar -rc "$ARTIFACTS_DIR/lib/libwebrtc.a" `find "$OUTPUT_DIR/obj" -name '*.o' -not -path "*/third_party/nasm/*"`
+ar -rc "$ARTIFACTS_DIR/lib/libwebrtc.a" `find "$OUTPUT_DIR/obj" -name '*.o' -not -path "*/third_party/nasm/*" | LC_ALL=C sort`
 src/third_party/llvm-build/Release+Asserts/bin/llvm-objcopy --redefine-syms="$COMMAND_DIR/boringssl_prefix_symbols.txt" "$ARTIFACTS_DIR/lib/libwebrtc.a"
 
 # prefix the bundled ffmpeg's symbols too, so they don't conflict with an ffmpeg
