@@ -1071,6 +1071,9 @@ message	Unpin	Lösen
 	Transcription	Transkription
 	Not installed	Nicht installiert
 	Installed · 60 MB	Installiert · 60 MB
+	Translation	Übersetzung
+	Download · {n} MB	Herunterladen · {n} MB
+	Installed · {n} MB	Installiert · {n} MB
 	Auto	Auto
 	Copy image	Bild kopieren
 	Image copied	Bild kopiert

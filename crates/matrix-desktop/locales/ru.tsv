@@ -1069,6 +1069,9 @@ room_access	Invite only	Только по приглашению
 	Transcription	Расшифровка
 	Not installed	Не установлено
 	Installed · 60 MB	Установлено · 60 МБ
+	Translation	Перевод
+	Download · {n} MB	Скачать · {n} МБ
+	Installed · {n} MB	Установлено · {n} МБ
 	Auto	Авто
 	Zoom in	Увеличить
 	Zoom out	Уменьшить

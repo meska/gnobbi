@@ -2,15 +2,15 @@ use crate::{models::{self, Model}, AppDirs};
 use std::{io::Read, sync::atomic::AtomicBool};
 
 const HASH: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-static SMALL: Model = Model { id: "test-model", url: "https://huggingface.co/example", size: 5, sha256: HASH };
+static SMALL: Model = Model { id: "test-model", url: "https://huggingface.co/example", size: 5, sha256: HASH, kind: models::Kind::Speech };
 fn dirs(root: &std::path::Path) -> AppDirs { AppDirs { config: root.join("c"), data: root.join("d"), cache: root.join("k") } }
 
 #[test]
 fn url_policy_is_exact_and_never_downgrades() {
-    for url in ["https://huggingface.co/a", "https://us.aws.cdn.hf.co/a", "https://cas-bridge.xethub.hf.co/a"] {
+    for url in ["https://huggingface.co/a", "https://us.aws.cdn.hf.co/a", "https://cas-bridge.xethub.hf.co/a", "https://github.com/a", "https://release-assets.githubusercontent.com/a"] {
         assert!(models::allowed(&url.parse().unwrap()), "{url}");
     }
-    for url in ["http://huggingface.co/a", "https://huggingface.co.evil.example/a", "https://evil.example/a", "https://hf.co/a"] {
+    for url in ["http://huggingface.co/a", "https://huggingface.co.evil.example/a", "https://evil.example/a", "https://hf.co/a", "http://github.com/a", "https://raw.githubusercontent.com/a"] {
         assert!(!models::allowed(&url.parse().unwrap()), "{url}");
     }
 }
@@ -88,4 +88,112 @@ fn cancelled_before_download_does_not_make_a_request() {
     let cancel = AtomicBool::new(true);
     assert!(models::download(&dirs, &models::MODELS[0], &cancel, &mut |_| {}).is_err());
     assert!(!dirs.models().unwrap().join(format!("{}.bin.part", models::MODELS[0].id)).exists());
+}
+
+/// The tree hash of an archive whose every file holds its own name.
+fn tree_of_names() -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for name in models::PACK_FILES {
+        hash.update(name.as_bytes());
+        hash.update((name.len() as u64).to_le_bytes());
+        hash.update(name.as_bytes());
+    }
+    hex(hash)
+}
+fn hex(hash: sha2::Sha256) -> String { use sha2::Digest; hash.finalize().iter().map(|b| format!("{b:02x}")).collect() }
+
+fn pack(names: &[&str]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in names {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn install(body: Vec<u8>, tree: &str, dest: &std::path::Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let (size, sha) = (body.len() as u64, hex(Sha256::new_with_prefix(&body)));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/pack.zip", listener.local_addr().unwrap());
+    std::thread::spawn(move || if let Ok((mut s, _)) = listener.accept() {
+        let _ = s.read(&mut [0; 2048]);
+        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n").as_bytes());
+        let _ = s.write_all(&body);
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let model = Model { id: "test-pair", url: "", size, sha256: sha.leak(), kind: models::Kind::Translation { tree_sha256: tree.to_owned().leak() } };
+    models::install(&client, &url, &model, dest, &AtomicBool::new(false), &mut |_| {})
+}
+
+fn left_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| !n.ends_with(".lock")).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_translation_archive_unpacks_only_its_own_files_and_is_rechecked_on_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    let model = Model { id: "test-pair", url: "", size: 0, sha256: "", kind: models::Kind::Translation { tree_sha256: tree_of_names().leak() } };
+    let dest = models::path(&dirs, &model).unwrap();
+    let parent = dest.parent().unwrap();
+    assert!(parent.ends_with("models/translation"));
+    let mut names = models::PACK_FILES.to_vec();
+    names.push("../escape");
+    install(pack(&names), &tree_of_names(), &dest).unwrap();
+    assert_eq!(left_in(parent), ["test-pair"], "no archive, partial or scratch folder stays");
+    assert_eq!(left_in(&dest).len(), models::PACK_FILES.len());
+    assert!(!parent.join("escape").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dest.join("model.bin")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(models::open_dir(&dirs, &model).unwrap(), dest);
+    std::fs::write(dest.join("source.spm"), b"changed").unwrap();
+    assert!(models::open_dir(&dirs, &model).is_err());
+    models::delete(&dirs, &model).unwrap();
+    models::delete(&dirs, &model).unwrap();
+    assert!(!dest.exists());
+}
+
+#[test]
+fn a_wrong_or_incomplete_translation_archive_installs_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("pair");
+    assert!(install(pack(&models::PACK_FILES), &"0".repeat(64), &dest).is_err());
+    assert!(install(pack(&models::PACK_FILES[1..]), &tree_of_names(), &dest).is_err());
+    assert!(install(b"not a zip".to_vec(), &tree_of_names(), &dest).is_err());
+    assert!(left_in(tmp.path()).is_empty());
+}
+
+#[test]
+fn the_catalogue_pins_every_language_pair_to_one_release() {
+    let pairs: Vec<_> = models::MODELS.iter().filter(|m| matches!(m.kind, models::Kind::Translation { .. })).collect();
+    let ids: Vec<_> = pairs.iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["it-en", "en-it", "fr-en", "en-fr", "de-en", "en-de", "es-en", "en-es"].map(|p| format!("opus-mt-{p}")));
+    for m in pairs {
+        assert_eq!(m.url, format!("https://github.com/meska/gnobbi-models/releases/download/v1/{}-ct2-int8.zip", m.id));
+        assert!(models::allowed(&m.url.parse().unwrap()));
+        assert!(m.size > 0 && m.sha256.len() == 64);
+    }
+}
+
+#[test]
+fn cleanup_removes_what_a_killed_translation_download_left() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    let model = models::MODELS.last().unwrap();
+    let dest = models::path(&dirs, model).unwrap();
+    let parent = dest.parent().unwrap();
+    std::fs::write(parent.join(format!("{}.zip.part", model.id)), b"x").unwrap();
+    std::fs::write(parent.join(format!("{}.zip", model.id)), b"x").unwrap();
+    std::fs::create_dir(parent.join(format!("{}.tmp", model.id))).unwrap();
+    models::cleanup(&dirs).unwrap();
+    assert!(left_in(parent).is_empty());
 }

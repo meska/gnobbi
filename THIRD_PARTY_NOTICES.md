@@ -1074,3 +1074,11 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - SHA-256: `422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898`.
 - Conversion to ggml: `ggerganov/whisper.cpp`, MIT License (model card at that commit: `license: mit`).
 - Original weights: Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
+
+## Translation models: OPUS-MT (CTranslate2 int8)
+
+- Files `opus-mt-<pair>-ct2-int8.zip` for it-en, en-it, fr-en, en-fr, de-en, en-de, es-en, en-es. They are not in the app packages: the app downloads them only after the user opts in, from https://github.com/meska/gnobbi-models/releases/tag/v1 (size and SHA-256 of each archive are pinned in `crates/matrix-desktop/src/models.rs`). Each archive carries its licence text and attribution.
+- By the Language Technology Research Group at the University of Helsinki (Helsinki-NLP), https://huggingface.co/Helsinki-NLP; the pinned source commits are listed in the README of https://github.com/meska/gnobbi-models.
+- Modified: converted to the CTranslate2 format and quantized to int8.
+- en-de: Creative Commons Attribution 4.0 International (CC-BY-4.0), https://creativecommons.org/licenses/by/4.0/. The other seven pairs: Apache License 2.0.
+- J. Tiedemann and S. Thottingal, "OPUS-MT - Building open translation services for the World", EAMT 2020.

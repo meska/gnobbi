@@ -612,6 +612,8 @@ pub struct Session {
     speech_run: crate::speech_job::Run,
     #[cfg(feature = "stt-whisper")]
     speech_back: crate::speech_job::Back,
+    #[cfg(feature = "stt-whisper")]
+    translation: crate::speech_job::Translation,
     /// Sender photos by mxc; `None` = asked and none came (initials stay).
     pub avatars: crate::avatar::Avatars,
     avatar_failed: std::collections::HashMap<String, std::time::Instant>,
@@ -965,6 +967,8 @@ impl Session {
             speech_run: Default::default(),
             #[cfg(feature = "stt-whisper")]
             speech_back: crate::speech_job::Back::new(dirs.clone()),
+            #[cfg(feature = "stt-whisper")]
+            translation: crate::speech_job::Translation::new(dirs.clone()),
             avatars: Default::default(),
             avatar_failed: Default::default(),
             member_avatars: Vec::new(),
@@ -1637,6 +1641,11 @@ impl Session {
         if visible { self.speech_back.check_model(); }
         self.speech_run.set_language(state.language);
         state.model = self.speech_run.model();
+        state.translation = (cfg!(feature = "mt-local") && visible).then(|| self.translation.row(ctx));
+        if let Some(press) = state.translation_action.take() {
+            self.translation.press(press, ctx);
+            ctx.request_repaint();
+        }
         if let Some(press) = state.action.take() {
             self.speech_run.settings(&mut self.speech, press);
             ctx.request_repaint();

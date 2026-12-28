@@ -134,6 +134,9 @@ pub struct Settings {
     pub language: Option<&'static str>,
     pub model: Model,
     pub action: Option<Press>,
+    /// `None` hides the translation row (feature `mt-local` off).
+    pub translation: Option<Model>,
+    pub translation_action: Option<Press>,
 }
 
 pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
@@ -146,21 +149,35 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
         ui.selectable_value(&mut state.language, None, auto);
         for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
     });
-    if matches!(backend, Availability::NeedsModel { .. }) {
-        let (status, label, press) = match state.model {
-            Model::Absent => (i18n::t("Not installed").to_owned(), download(), Press::Download),
-            Model::Download(n) => (progress(n, true), i18n::t("Cancel"), Press::Cancel),
-            Model::Installed => (i18n::t("Installed · 60 MB").to_owned(), i18n::t("Delete"), Press::Delete),
-        };
-        ui.horizontal(|ui| {
-            ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
-                if button(ui, label) { state.action = Some(press); }
-                ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(status).wrap());
-                });
+    if matches!(backend, Availability::NeedsModel { .. })
+        && let Some(press) = model_row(ui, state.model, i18n::t("Installed · 60 MB"), download())
+    {
+        state.action = Some(press);
+    }
+    if let Some(model) = state.translation {
+        crate::settings::section(ui, i18n::t("Translation"), t);
+        let mb = (crate::speech_job::translation_bytes() / 1_000_000).to_string();
+        let (installed, fetch) = (i18n::t("Installed · {n} MB").replace("{n}", &mb), i18n::t("Download · {n} MB").replace("{n}", &mb));
+        if let Some(press) = model_row(ui, model, &installed, &fetch) { state.translation_action = Some(press); }
+    }
+}
+
+fn model_row(ui: &mut Ui, model: Model, installed: &str, fetch: &str) -> Option<Press> {
+    let (status, label, press) = match model {
+        Model::Absent => (i18n::t("Not installed").to_owned(), fetch, Press::Download),
+        Model::Download(n) => (progress(n, true), i18n::t("Cancel"), Press::Cancel),
+        Model::Installed => (installed.to_owned(), i18n::t("Delete"), Press::Delete),
+    };
+    let mut pressed = None;
+    ui.horizontal(|ui| {
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            if button(ui, label) { pressed = Some(press); }
+            ui.with_layout(crate::dir::row(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(status).wrap());
             });
         });
-    }
+    });
+    pressed
 }
 
 #[cfg(test)]
@@ -256,6 +273,26 @@ mod tests {
             let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.action.take().map(|p| std::mem::discriminant(&p)) });
             if support() == Availability::Unsupported { assert!(got.is_none()); } else { assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}"); }
         }
+    }
+
+    #[test]
+    fn the_translation_row_is_hidden_until_asked_and_follows_its_state() {
+        let t = &matrix_desktop::LIGHT;
+        if support() == Availability::Unsupported { return; }
+        let size = (crate::speech_job::translation_bytes() / 1_000_000).to_string();
+        let fetch = format!("Download · {size} MB");
+        for (model, name, want) in [(Model::Absent, fetch.as_str(), Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
+            // The speech row is installed and shows «Delete»: its press goes to `action`, never to the translation one.
+            let mut state = Settings { model: Model::Download(0), translation: Some(model), ..Default::default() };
+            if matches!(model, Model::Download(_)) { state.model = Model::Installed; }
+            if matches!(model, Model::Installed) { state.model = Model::Absent; }
+            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });
+            assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}");
+        }
+        let mut hidden = Settings::default();
+        let ctx = context();
+        let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| settings(ui, &mut hidden, t))).last().unwrap();
+        assert!(!nodes.iter().any(|(l, _)| *l == fetch || l == "Translation"), "{nodes:?}");
     }
 
     #[test]

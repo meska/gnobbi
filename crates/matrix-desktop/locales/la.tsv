@@ -983,6 +983,9 @@ room_access	Public	Publicum
 	Transcription	Transcriptio
 	Not installed	Non installatum
 	Installed · 60 MB	Installatum · 60 MB
+	Translation	Translatio
+	Download · {n} MB	Depone · {n} MB
+	Installed · {n} MB	Installatum · {n} MB
 	Auto	Sponte
 	Copy image	Imaginem exscribe
 	Image copied	Imago exscripta

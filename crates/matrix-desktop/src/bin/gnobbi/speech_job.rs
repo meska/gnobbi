@@ -428,6 +428,88 @@ fn download(dirs: &AppDirs, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8
     models::download(dirs, model, cancel, &mut |bytes| percent.store((bytes.saturating_mul(100) / model.size).min(100) as u8, Ordering::Relaxed))
 }
 
+fn translation_models() -> impl Iterator<Item = &'static models::Model> {
+    models::MODELS.iter().filter(|m| matches!(m.kind, models::Kind::Translation { .. }))
+}
+
+/// What the translation row downloads: every language pair.
+pub fn translation_bytes() -> u64 { translation_models().map(|m| m.size).sum() }
+
+/// The translation row of the settings: all pairs are checked, downloaded and removed together.
+pub struct Translation {
+    dirs: AppDirs,
+    state: Model,
+    checked: bool,
+    check: Option<mpsc::Receiver<bool>>,
+    download: Option<(Arc<AtomicBool>, Arc<AtomicU8>, mpsc::Receiver<bool>)>,
+}
+
+impl Translation {
+    pub fn new(dirs: AppDirs) -> Self { Self { dirs, state: Model::Absent, checked: false, check: None, download: None } }
+
+    /// One frame of the visible row: the first one starts the check of the files, then answers are collected.
+    pub fn row(&mut self, ctx: &eframe::egui::Context) -> Model {
+        if !std::mem::replace(&mut self.checked, true) {
+            let (dirs, ctx, (tx, rx)) = (self.dirs.clone(), ctx.clone(), mpsc::channel());
+            self.check = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(translation_models().all(|m| models::open_dir(&dirs, m).is_ok()));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(Ok(installed)) = self.check.as_ref().map(|r| r.try_recv()) {
+            self.check = None;
+            if installed { self.state = Model::Installed; }
+        }
+        if let Some((_, percent, rx)) = &self.download {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    if matches!(self.state, Model::Download(_)) { self.state = Model::Download(percent.load(Ordering::Relaxed)); }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                done => {
+                    self.state = if done == Ok(true) { Model::Installed } else { Model::Absent };
+                    self.download = None;
+                }
+            }
+        }
+        self.state
+    }
+
+    pub fn press(&mut self, press: Press, ctx: &eframe::egui::Context) {
+        match press {
+            Press::Download if self.download.is_none() => {
+                let (cancel, percent, (tx, rx)) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU8::new(0)), mpsc::channel());
+                self.download = Some((cancel.clone(), percent.clone(), rx));
+                (self.state, self.check) = (Model::Download(0), None);
+                let (dirs, ctx) = (self.dirs.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let (total, mut before) = (translation_bytes().max(1), 0);
+                    let ok = translation_models().all(|model| {
+                        let done = models::download(&dirs, model, &cancel, &mut |bytes| percent.store(((before + bytes).saturating_mul(100) / total).min(100) as u8, Ordering::Relaxed));
+                        before += model.size;
+                        done.is_ok()
+                    });
+                    let _ = tx.send(ok);
+                    ctx.request_repaint();
+                });
+            }
+            Press::Cancel => if let Some((cancel, ..)) = &self.download {
+                cancel.store(true, Ordering::Release);
+                self.state = Model::Absent;
+            },
+            Press::Delete => {
+                self.check = None;
+                for model in translation_models() {
+                    if let Err(e) = models::delete(&self.dirs, model) { matrix_domain::qeprintln!("translation model removal: {e}"); }
+                }
+                self.state = Model::Absent;
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

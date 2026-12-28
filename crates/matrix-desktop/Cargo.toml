@@ -29,6 +29,8 @@ tokio = { version = "=1.55.0", default-features = false, features = ["rt", "time
 sys-locale = "=0.3.2"
 # Warnings for the error log (already in the tree through the SDK).
 tracing = "=0.1.45"
+# Translation model archives and the Windows update zip (flate2 is already in the tree).
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
 unicode-segmentation = "=1.14.0"
 # Emoji picker data (names, shortcodes, groups, skin tones); already in the tree through the Matrix SDK.
 emojis = "=0.9.1"
@@ -46,8 +48,6 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit"] 
 # Desktop only: file dialogs and Wayland/X11. iOS and Android have none of them.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 # Map dialog of «Location» (MIT). No default features: the rustls provider is the one reqwest already has.
-# Windows update zip: reads only gnobbi.exe from it (flate2 is already in the tree).
-zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
 # Password prompt without echo for `gnobbi account` (MIT/Apache-2.0).
 rpassword = "=7.5.5"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
@@ -167,6 +167,8 @@ test = false
 calls = ["dep:matrix-call", "tokio/sync"]
 linux-video-helper = []
 stt-whisper = ["matrix-engine/stt-whisper"]
+# Local translation of transcripts; off until the engine is in.
+mt-local = ["stt-whisper"]
 # The Swift wrapper asks for @rpath/libswift_Concurrency; the app binary needs the rpath (build.rs).
 stt-apple = ["matrix-engine/stt-apple"]
 # Keeps the GNOBBI_EGUI_*/GNOBBI_DEBUG_* automation hooks in release builds (debug builds always have them).

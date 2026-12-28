@@ -1,16 +1,69 @@
 //! Opt-in speech model downloads; no request is started until `download` is called.
 use std::{io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
-pub struct Model { pub id: &'static str, pub url: &'static str, pub size: u64, pub sha256: &'static str }
+/// `Translation` is a zip of one language pair; `tree_sha256` is what `open_dir` checks once it is unpacked.
+pub enum Kind { Speech, Translation { tree_sha256: &'static str } }
+pub struct Model { pub id: &'static str, pub url: &'static str, pub size: u64, pub sha256: &'static str, pub kind: Kind }
+/// The only files a translation archive is unpacked into, in the order `tree_sha256` reads them.
+pub(crate) const PACK_FILES: [&str; 7] = ["model.bin", "config.json", "shared_vocabulary.json", "source.spm", "target.spm", "LICENSE", "NOTICE"];
 pub const MODELS: &[Model] = &[Model {
+    kind: Kind::Speech,
     id: "ggml-base-q5_1",
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
     size: 59_707_625,
     sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+}, Model {
+    id: "opus-mt-it-en",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-it-en-ct2-int8.zip",
+    size: 69_539_168,
+    sha256: "3b21cbda78024d79ab5eded07a3023355a1b5aad14dd18a8985dd8e5e16e8dae",
+    kind: Kind::Translation { tree_sha256: "fefd5eb9dc581c51b16eb517aba8e96955efc579f571da62ca9662590495c76a" },
+}, Model {
+    id: "opus-mt-en-it",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-en-it-ct2-int8.zip",
+    size: 69_751_025,
+    sha256: "c3a15cb75e59491823896f4b994e395326de66ea3d818d174634e7683fc1b4ff",
+    kind: Kind::Translation { tree_sha256: "b988a602545cdcb76a70ddf9936f3c7f71f69734b0040c74feb2502438cfd083" },
+}, Model {
+    id: "opus-mt-fr-en",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-fr-en-ct2-int8.zip",
+    size: 63_482_906,
+    sha256: "67b6c82dccc5da3a629e4d119fd703d81580ccad1e8ace897740ed18a970b5eb",
+    kind: Kind::Translation { tree_sha256: "469bfbb4f003893c5254978f05ff5eca0365b809c0b95b80f455f769dfb046a3" },
+}, Model {
+    id: "opus-mt-en-fr",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-en-fr-ct2-int8.zip",
+    size: 62_402_457,
+    sha256: "ee924c86e949934492ca14bb001965c726c30abde6ccd81adcbb1f5712d6ce8f",
+    kind: Kind::Translation { tree_sha256: "b5d71533ddbe948a47c46fde8454432b1f53ecc9207357e45242cee4b560ed8e" },
+}, Model {
+    id: "opus-mt-de-en",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-de-en-ct2-int8.zip",
+    size: 66_519_507,
+    sha256: "46d8033d30dbf5c665183869c825ed52fe69e6b05462f72a04ec08124ba93063",
+    kind: Kind::Translation { tree_sha256: "022e0b33bc4619aaafc089227a4c4a60f09cca5ed06d544d80c840afe36b6ad2" },
+}, Model {
+    id: "opus-mt-en-de",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-en-de-ct2-int8.zip",
+    size: 62_914_511,
+    sha256: "6961c60f4acf57ad2f1da72a670a3be709f1f6872af8b2c02bc63528d5840cee",
+    kind: Kind::Translation { tree_sha256: "1b4bc76f8165c70080306bfbe1fd2dd3c801c22e4b161c81321cd0f446bc3352" },
+}, Model {
+    id: "opus-mt-es-en",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-es-en-ct2-int8.zip",
+    size: 67_784_440,
+    sha256: "48ed5e7cf496668f46d6713c74322a1633a886e0b0f72b38e8bb90a88a7ae408",
+    kind: Kind::Translation { tree_sha256: "6f580e1e2c32b860bb8ed8267a8135fd397f08ed1aa43440e926d146962720ef" },
+}, Model {
+    id: "opus-mt-en-es",
+    url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-en-es-ct2-int8.zip",
+    size: 68_615_686,
+    sha256: "00353003c1267690b8a5d339be0538813c49f64cb6da38b10f694e3152783f11",
+    kind: Kind::Translation { tree_sha256: "16ea7ad25b17437e6f0768f0e4eb870abc579b33273581618a3aeabe045fb4d5" },
 }];
 
 pub(crate) fn allowed(url: &reqwest::Url) -> bool {
-    url.scheme() == "https" && matches!(url.host_str(), Some("huggingface.co" | "us.aws.cdn.hf.co" | "cdn-lfs.huggingface.co" | "cas-bridge.xethub.hf.co"))
+    url.scheme() == "https" && matches!(url.host_str(), Some("huggingface.co" | "us.aws.cdn.hf.co" | "cdn-lfs.huggingface.co" | "cas-bridge.xethub.hf.co" | "github.com" | "release-assets.githubusercontent.com"))
 }
 pub(crate) fn redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|a| {
@@ -22,7 +75,77 @@ pub fn path(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<PathBuf> {
     if model.id.is_empty() || !model.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid model id"));
     }
-    Ok(dirs.models()?.join(format!("{}.bin", model.id)))
+    match model.kind {
+        Kind::Speech => Ok(dirs.models()?.join(format!("{}.bin", model.id))),
+        Kind::Translation { .. } => {
+            let dir = dirs.models()?.with_file_name("translation");
+            crate::create_private_dir(&dir)?;
+            Ok(dir.join(model.id))
+        }
+    }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf { let mut s = path.as_os_str().to_owned(); s.push(suffix); s.into() }
+
+fn tree_sha256(dir: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for name in PACK_FILES {
+        let mut file = std::fs::File::open(dir.join(name))?;
+        hash.update(name.as_bytes());
+        hash.update(file.metadata()?.len().to_le_bytes());
+        std::io::copy(&mut file, &mut hash)?;
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The unpacked translation model, hashed before use: about 90 MB, never on the UI thread.
+pub fn open_dir(dirs: &crate::AppDirs, model: &Model) -> Result<PathBuf, String> {
+    let Kind::Translation { tree_sha256: expected } = model.kind else { return Err("invalid model".into()) };
+    let dir = path(dirs, model).map_err(|e| e.to_string())?;
+    if tree_sha256(&dir).map_err(|e| e.to_string())? != expected { return Err("invalid model".into()); }
+    Ok(dir)
+}
+
+pub fn delete(dirs: &crate::AppDirs, model: &Model) -> std::io::Result<()> {
+    let dest = path(dirs, model)?;
+    let removed = match model.kind { Kind::Speech => std::fs::remove_file(dest), Kind::Translation { .. } => std::fs::remove_dir_all(dest) };
+    match removed { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) }
+}
+
+/// Only the catalogued names are read from the archive, so no entry can write outside `into`.
+fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    crate::create_private_dir(into).map_err(|e| e.to_string())?;
+    for name in PACK_FILES {
+        let mut entry = zip.by_name(name).map_err(|e| e.to_string())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut out = options.open(into.join(name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Download, verify and unpack one translation archive; the folder appears only complete and verified.
+pub(crate) fn install(client: &reqwest::Client, url: &str, model: &Model, dest: &Path, cancel: &AtomicBool, progress: &mut impl FnMut(u64)) -> Result<(), String> {
+    let Kind::Translation { tree_sha256: tree } = model.kind else { return Err("invalid model".into()) };
+    let Some(_claim) = claim(dest).map_err(|e| e.to_string())? else { return Err("download in progress".into()) };
+    if tree_sha256(dest).is_ok_and(|h| h == tree) { return Ok(()); }
+    let (archive, tmp) = (with_suffix(dest, ".zip"), with_suffix(dest, ".tmp"));
+    download_with_client(client, url, model.size, model.sha256, &archive, cancel, progress)?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    let unpacked = unpack(&archive, &tmp).and_then(|()| {
+        if tree_sha256(&tmp).map_err(|e| e.to_string())? != tree { return Err("Hash".into()); }
+        if cancel.load(Ordering::Relaxed) { return Err("cancelled".into()); }
+        let _ = std::fs::remove_dir_all(dest);
+        std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
+    });
+    let _ = std::fs::remove_file(&archive);
+    if unpacked.is_err() { let _ = std::fs::remove_dir_all(&tmp); }
+    unpacked
 }
 
 /// The returned file is checked before use, not trusted merely because it exists.
@@ -56,7 +179,18 @@ fn remove_part(dest: &Path) -> std::io::Result<()> {
 pub fn cleanup(dirs: &crate::AppDirs) -> std::io::Result<()> {
     for model in MODELS {
         let dest = path(dirs, model)?;
-        if let Some(_claim) = claim(&dest)? { remove_part(&dest)?; }
+        let Some(_claim) = claim(&dest)? else { continue };
+        match model.kind {
+            Kind::Speech => remove_part(&dest)?,
+            Kind::Translation { .. } => {
+                let archive = with_suffix(&dest, ".zip");
+                if let Some(_archive_claim) = claim(&archive)? {
+                    remove_part(&archive)?;
+                    let _ = std::fs::remove_file(&archive);
+                    let _ = std::fs::remove_dir_all(with_suffix(&dest, ".tmp"));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -65,9 +199,17 @@ fn part_path(dest: &Path) -> PathBuf { let mut s = dest.as_os_str().to_owned(); 
 /// Called only by the explicit download action, on a worker thread.
 pub fn download(dirs: &crate::AppDirs, model: &'static Model, cancel: &AtomicBool, progress: &mut impl FnMut(u64)) -> Result<(), String> {
     let url = reqwest::Url::parse(model.url).map_err(|e| e.to_string())?;
-    if !allowed(&url) || url.host_str() != Some("huggingface.co") { return Err("invalid model URL".into()); }
+    let origin = match model.kind {
+        Kind::Speech => url.host_str() == Some("huggingface.co"),
+        Kind::Translation { .. } => url.host_str() == Some("github.com") && url.path().starts_with("/meska/gnobbi-models/releases/download/"),
+    };
+    if !allowed(&url) || !origin { return Err("invalid model URL".into()); }
     let client = crate::http::client_builder().redirect(redirect_policy()).connect_timeout(Duration::from_secs(20)).read_timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-    download_with_client(&client, model.url, model.size, model.sha256, &path(dirs, model).map_err(|e| e.to_string())?, cancel, progress)
+    let dest = path(dirs, model).map_err(|e| e.to_string())?;
+    match model.kind {
+        Kind::Speech => download_with_client(&client, model.url, model.size, model.sha256, &dest, cancel, progress),
+        Kind::Translation { .. } => install(&client, model.url, model, &dest, cancel, progress),
+    }
 }
 
 async fn cancelled(cancel: &AtomicBool) {
