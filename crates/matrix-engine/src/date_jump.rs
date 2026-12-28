@@ -1,6 +1,7 @@
 //! «Go to date»: the standard `timestamp_to_event` endpoint (Matrix 1.6) finds where a day starts, an SDK timeline focused on
 //! that message shows it. Which instant a local day starts at is the app's business (`matrix_desktop::calendar`).
 use crate::history::{HistoryEvent, ReactionCount};
+use crate::media_sdk::THUMB_SIZE;
 use crate::operations::{OperationCommand, OperationResult, SharedTab};
 use crate::room_sync::Timelines;
 use matrix_domain::{AccountId, EventId, RoomScope};
@@ -194,7 +195,7 @@ fn cache_keys(content: &Value) -> Vec<MediaRequestParameters> {
     let info = &content["info"];
     let own = json!({"url": info["thumbnail_url"], "file": info["thumbnail_file"]});
     let video = content["msgtype"] == "m.video";
-    let thumbnail = || MediaFormat::Thumbnail(MediaThumbnailSettings::new(320u32.into(), 240u32.into()));
+    let thumbnail = || MediaFormat::Thumbnail(MediaThumbnailSettings::new(THUMB_SIZE.0.into(), THUMB_SIZE.1.into()));
     let mut keys = Vec::new();
     for (value, original) in [(&own, false), (content, true)] {
         let source = if value["file"].is_object() {
@@ -273,7 +274,7 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
             };
             OperationResult::DayThumbs { scope, bounds, thumbs }
         }
-        OperationCommand::OpenDate { scope, since_ms } => {
+        OperationCommand::OpenDate { scope, since_ms, request } => {
             // Held for the whole open: two quick picks finish in the order they were made.
             let mut held = slot.lock().await;
             *held = None;
@@ -289,9 +290,9 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
                 },
                 None => Err(DateError::Unavailable),
             };
-            OperationResult::DateView { scope, result }
+            OperationResult::DateView { scope, request, result }
         }
-        OperationCommand::DatePage { scope, newer } => {
+        OperationCommand::DatePage { scope, newer, request } => {
             let mut held = slot.lock().await;
             let result = match (room_of(&client, account, &scope), held.as_mut().filter(|o| o.scope == scope)) {
                 (Some(room), Some(open)) => {
@@ -310,7 +311,7 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
                 }
                 _ => Err(DateError::Unavailable),
             };
-            OperationResult::DateView { scope, result }
+            OperationResult::DateView { scope, request, result }
         }
         _ => unreachable!("only the calendar commands come here"),
     }

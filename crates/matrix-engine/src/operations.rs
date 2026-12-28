@@ -340,11 +340,14 @@ pub enum OperationCommand {
     OpenDate {
         scope: RoomScope,
         since_ms: u64,
+        /// Comes back with the answer: the app drops the ones it no longer waits for.
+        request: u64,
     },
     /// Older or newer messages of the view `OpenDate` opened; the answer holds the whole view again.
     DatePage {
         scope: RoomScope,
         newer: bool,
+        request: u64,
     },
     /// One more pass over the room's older history for the open tab.
     MoreSharedMedia,
@@ -618,6 +621,7 @@ pub enum OperationResult {
     },
     DateView {
         scope: RoomScope,
+        request: u64,
         result: Result<crate::date_jump::DateView, crate::date_jump::DateError>,
     },
     StickerPacks {

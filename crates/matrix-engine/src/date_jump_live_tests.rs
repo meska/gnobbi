@@ -41,14 +41,14 @@ impl DateFixture {
     }
 
     async fn open(&self, since_ms: u64) -> Result<crate::date_jump::DateView, crate::date_jump::DateError> {
-        match self.run(crate::operations::OperationCommand::OpenDate { scope: self.scope.clone(), since_ms }).await {
+        match self.run(crate::operations::OperationCommand::OpenDate { scope: self.scope.clone(), since_ms, request: 0 }).await {
             crate::operations::OperationResult::DateView { result, .. } => result,
             _ => panic!("wrong answer"),
         }
     }
 
     async fn page(&self, newer: bool) -> crate::date_jump::DateView {
-        match self.run(crate::operations::OperationCommand::DatePage { scope: self.scope.clone(), newer }).await {
+        match self.run(crate::operations::OperationCommand::DatePage { scope: self.scope.clone(), newer, request: 0 }).await {
             crate::operations::OperationResult::DateView { result, .. } => result.expect("page"),
             _ => panic!("wrong answer"),
         }

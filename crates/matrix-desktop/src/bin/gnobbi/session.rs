@@ -1105,7 +1105,7 @@ impl Session {
                     }
                     self.room_activity(&scope);
                     // The reader is at the live end of a day's chat and something new came.
-                    if self.draft_scope.as_ref() == Some(&scope) && self.heights.at_bottom && self.date_view_at_end() {
+                    if self.draft_scope.as_ref() == Some(&scope) && self.heights.at_bottom && self.date_view_at_end() && self.date.opening.is_none() {
                         self.leave_date_view();
                     }
                     if self.draft_scope.as_ref() == Some(&scope) {
@@ -1928,7 +1928,7 @@ impl Session {
             self.upload_limit = None;
             crate::pick::UPLOAD_LIMIT.store(50 << 20, std::sync::atomic::Ordering::Relaxed);
             self.search_sent.clear();
-            self.date = Default::default();
+            self.date.reset();
             self.search_jump = self.jump_after_open.take().filter(|(room, _)| Some(room) == scope.as_ref()).map(|(_, jump)| jump);
             self.search = matrix_engine::operations::MessageSearchState::Idle;
             self.heights = Default::default();

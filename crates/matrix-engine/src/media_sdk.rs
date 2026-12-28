@@ -85,7 +85,7 @@ pub(crate) async fn local_or_fetch_event(room: &matrix_sdk::Room, id: &matrix_sd
 
 const VIDEO_THUMBNAIL_MAX_BYTES: usize = 1_048_576;
 const THUMBNAIL_MAX_BYTES: usize = 1_048_576;
-const THUMB_SIZE: (u32, u32) = (320, 240);
+pub(crate) const THUMB_SIZE: (u32, u32) = (320, 240);
 
 /// Memory-cache key of an image thumbnail: source, size and method (`MediaThumbnailSettings::new` scales).
 pub fn thumb_key(mxc: &str) -> String {

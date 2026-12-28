@@ -23,10 +23,19 @@ pub struct GoDate {
     pub calendar: Option<calendar::Calendar>,
     /// A chosen day whose chat is on its way.
     pub opening: Option<RoomScope>,
+    /// The latest day or page asked: only its answer is taken. It outlives the room (see `Session`'s reset).
+    request: u64,
     /// The chat shows a day's view.
     view: Option<View>,
     /// Pictures of a month being decoded.
     pictures: Option<((i32, u32), Pictures)>,
+}
+
+impl GoDate {
+    /// Another room: all forgotten but the count of what was asked.
+    pub(super) fn reset(&mut self) {
+        *self = Self { request: self.request, ..Default::default() };
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -117,13 +126,18 @@ impl Session {
             (self.search_open, self.thread) = (false, None);
         }
         self.date.opening = Some(scope.clone());
-        self.op_queue.push(OperationCommand::OpenDate { scope, since_ms: days::day_start_ms(&chrono::Local, date) });
+        self.date.request += 1;
+        // A page of the day being left is no longer waited for.
+        if let Some(view) = &mut self.date.view {
+            view.paging = None;
+        }
+        self.op_queue.push(OperationCommand::OpenDate { scope, since_ms: days::day_start_ms(&chrono::Local, date), request: self.date.request });
     }
 
     /// The reader scrolled a day's view: the next page at the end they reached, one at a time.
     pub fn date_scrolled(&mut self, near_top: bool, near_bottom: bool) {
         let Some(scope) = self.draft_scope.clone() else { return };
-        let Some(view) = self.date.view.as_mut().filter(|v| v.paging.is_none()) else { return };
+        let Some(view) = self.date.view.as_mut().filter(|v| v.paging.is_none() && self.date.opening.is_none()) else { return };
         let newer = if near_bottom && !view.at_end {
             true
         } else if near_top && !view.at_start {
@@ -132,11 +146,14 @@ impl Session {
             return;
         };
         view.paging = Some(newer);
-        self.op_queue.push(OperationCommand::DatePage { scope, newer });
+        self.date.request += 1;
+        self.op_queue.push(OperationCommand::DatePage { scope, newer, request: self.date.request });
     }
 
     /// Back to the live chat: the room is read again as when it was opened, at its end (or at `search_jump`).
     pub fn leave_date_view(&mut self) {
+        // A day still on its way is not wanted either.
+        self.date.opening = None;
         if self.date.view.take().is_none() {
             return;
         }
@@ -157,7 +174,7 @@ impl Session {
                 }
             }
             OperationResult::DayThumbs { scope, bounds, thumbs } => self.decode_pictures(scope, bounds, thumbs),
-            OperationResult::DateView { scope, result } => self.apply_date_view(scope, result),
+            OperationResult::DateView { scope, request, result } => self.apply_date_view(scope, request, result),
             other => return Err(other),
         }
         Ok(true)
@@ -204,8 +221,8 @@ impl Session {
         true
     }
 
-    fn apply_date_view(&mut self, scope: RoomScope, result: Result<DateView, DateError>) {
-        if self.draft_scope.as_ref() != Some(&scope) {
+    fn apply_date_view(&mut self, scope: RoomScope, request: u64, result: Result<DateView, DateError>) {
+        if self.draft_scope.as_ref() != Some(&scope) || request != self.date.request {
             return;
         }
         let opening = self.date.opening.take_if(|s| *s == scope).is_some();
@@ -263,9 +280,10 @@ mod tests {
         s.messages.as_ref().unwrap().events().iter().filter_map(|e| match &e.id.id { TimelineId::Server(id) => Some(id.as_str().to_owned()), _ => None }).collect()
     }
 
-    fn view(ids: &[&str], target: &str, at_end: bool) -> OperationResult {
+    /// The answer to the latest thing `s` asked.
+    fn view(s: &Session, ids: &[&str], target: &str, at_end: bool) -> OperationResult {
         let view = DateView { target: EventId::new(target), events: ids.iter().map(|id| row(id)).collect(), reactions: Vec::new(), at_start: false, at_end };
-        OperationResult::DateView { scope: scope(), result: Ok(view) }
+        OperationResult::DateView { scope: scope(), request: s.date.request, result: Ok(view) }
     }
 
     /// A room open on its live chat, with the search panel on it and the engine's history route captured.
@@ -313,7 +331,8 @@ mod tests {
         assert!(s.date.calendar.is_none() && !s.search_open, "one column: the chat takes the screen");
         assert!(matches!(s.op_queue.iter().last(), Some(OperationCommand::OpenDate { since_ms, .. }) if *since_ms == days::day_start_ms(&chrono::Local, today)));
 
-        s.handle_result(view(&["$before", "$first"], "$first", false));
+        let answer = view(&s, &["$before", "$first"], "$first", false);
+        s.handle_result(answer);
         assert!(s.date_view());
         assert_eq!(ids(&s), ["$before", "$first"]);
         assert_eq!(s.search_jump, Some((EventId::new("$first"), false)));
@@ -333,7 +352,8 @@ mod tests {
         s.date_scrolled(false, true);
         s.date_scrolled(false, true);
         assert_eq!(s.op_queue.iter().filter(|c| matches!(c, OperationCommand::DatePage { newer: true, .. })).count(), 1);
-        s.handle_result(view(&["$before", "$first", "$after"], "$first", true));
+        let answer = view(&s, &["$before", "$first", "$after"], "$first", true);
+        s.handle_result(answer);
         assert_eq!(ids(&s), ["$before", "$first", "$after"]);
         assert_eq!(s.search_jump, None, "a further page does not move the reader");
 
@@ -347,7 +367,8 @@ mod tests {
     fn a_jump_outside_the_day_goes_through_the_live_chat() {
         let (mut s, mut requests, _results) = open();
         s.date.opening = Some(scope());
-        s.handle_result(view(&["$first"], "$first", false));
+        let answer = view(&s, &["$first"], "$first", false);
+        s.handle_result(answer);
         s.search_jump = None;
         s.jump_to("$elsewhere");
         s.drive_history();
@@ -394,9 +415,52 @@ mod tests {
     fn an_empty_day_and_a_stale_answer_leave_the_chat_alone() {
         let (mut s, ..) = open();
         s.date.opening = Some(scope());
-        s.handle_result(OperationResult::DateView { scope: scope(), result: Err(DateError::NoMessage) });
+        s.handle_result(OperationResult::DateView { scope: scope(), request: s.date.request, result: Err(DateError::NoMessage) });
         assert!(!s.date_view() && s.date.opening.is_none() && s.notice.is_some());
-        s.handle_result(view(&["$late"], "$late", false));
+        let answer = view(&s, &["$late"], "$late", false);
+        s.handle_result(answer);
         assert!(!s.date_view(), "an answer nobody waits for");
+    }
+
+    fn pick_today(s: &mut Session) {
+        s.search_open = true;
+        s.queue_date_range();
+        s.handle_result(OperationResult::DateRange { scope: scope(), result: Ok(1_000) });
+        s.open_calendar();
+        let today = s.date.calendar.as_ref().unwrap().last;
+        s.calendar_action(calendar::Action::Day(today), true);
+    }
+
+    #[test]
+    fn a_late_page_of_the_day_just_left_is_not_taken_for_the_new_day() {
+        // Left for the live chat, or for another room and back, before picking again.
+        for other_room in [false, true] {
+            let (mut s, ..) = open();
+            pick_today(&mut s);
+            let answer = view(&s, &["$a1"], "$a1", false);
+            s.handle_result(answer);
+            s.date_scrolled(false, true);
+            let late = view(&s, &["$a1", "$a2"], "$a1", false);
+            s.leave_date_view();
+            if other_room {
+                s.date.reset();
+            }
+            pick_today(&mut s);
+            s.handle_result(late);
+            assert!(!s.date_view() && s.date.opening.is_some(), "{other_room}: the old page is dropped");
+            let answer = view(&s, &["$b1"], "$b1", false);
+            s.handle_result(answer);
+            assert_eq!(ids(&s), ["$b1"]);
+        }
+    }
+
+    #[test]
+    fn a_message_sent_while_a_day_is_on_its_way_cancels_it() {
+        let (mut s, ..) = open();
+        pick_today(&mut s);
+        s.submit_draft("hello".into());
+        let answer = view(&s, &["$a1"], "$a1", false);
+        s.handle_result(answer);
+        assert!(!s.date_view() && s.date.opening.is_none());
     }
 }
