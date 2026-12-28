@@ -52,6 +52,8 @@ pub struct Acts {
     pub picture: Option<(matrix_domain::EventId, bool, String)>,
     /// A tap on an `m.sticker`: its sheet opens (message, sticker, moving by mimetype), never the viewer.
     pub sticker: Option<(matrix_domain::EventId, matrix_engine::stickers::Sticker, bool)>,
+    /// «Retry» under a sticker the send queue gave up on.
+    pub retry: Option<matrix_domain::TransactionId>,
     /// Set by the app before drawing: the picture of each inline video that is playing, drawn in place of its thumbnail.
     pub video_frames: std::collections::HashMap<matrix_domain::EventId, egui::TextureHandle>,
     /// Set by `show`: the downloaded videos whose picture is on screen this frame (the ones that may play).
@@ -252,6 +254,34 @@ mod tests {
         assert!(super::previous_room_shows(Start, Some("!old:t")));
         assert!(!super::previous_room_shows(Start, None));
         for s in [More, Loading, Failed, Empty] { assert!(!super::previous_room_shows(s, Some("!old:t")), "pages pending: no row"); }
+    }
+
+    #[test]
+    fn an_unsent_sticker_shows_at_once_and_retry_names_its_message() {
+        let mut e = super::test_media("$txn", matrix_engine::history::MediaKind::Image, "Sticker", None);
+        let txn = matrix_domain::TransactionId::new("txn");
+        e.id.id = matrix_domain::TimelineId::Pending(txn.clone());
+        e.outgoing = true;
+        e.text.clear();
+        let ctx = crate::icons::test_context();
+        let retry = matrix_desktop::i18n::t("Retry");
+        for (state, offered) in [(matrix_desktop::DemoSendState::Pending, false), (matrix_desktop::DemoSendState::Failed, true)] {
+            e.send_state = Some(state);
+            let mut acts = super::Acts::default();
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 600.))), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { super::row(ui, &e, &Default::default(), &Default::default(), &mut acts, None, (false, false), false, &[], &[], &matrix_desktop::LIGHT); });
+                out.textures_delta.clear();
+                out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.text() == retry => Some(t.visual_bounding_rect().center()), _ => None })
+            };
+            let at = (0..3).map(|_| frame(Vec::new())).last().unwrap();
+            assert_eq!(at.is_some(), offered, "{state:?}");
+            if let Some(pos) = at {
+                let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                for events in [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] { frame(events); }
+                assert_eq!(acts.retry.as_ref(), Some(&txn));
+            }
+        }
     }
 
     /// The bars move only with new frames: asked by the viewport that draws the note (main or a chat window), and only while it plays.
@@ -1262,8 +1292,8 @@ pub struct Heights {
     pub restore: Option<(matrix_domain::EventId, f32)>,
     /// History results applied and start time while `restore` waits for its row: bound of the wait.
     pub restore_wait: (u8, Option<std::time::Instant>),
-    /// The round button was pressed: scroll (smoothly) until the bottom is reached.
-    go_bottom: bool,
+    /// The round button was pressed (or a sticker was sent): scroll until the bottom is reached.
+    pub go_bottom: bool,
     /// Rows at the last frame: more rows at the bottom means a new message.
     len: usize,
     /// Scroll offset at the end of the last frame: where the list is held while a message menu is open.
@@ -1358,6 +1388,18 @@ fn readers_width(n: usize) -> f32 {
 }
 
 /// Small round avatars of the people whose newest read message is this one; the pointer over them lists who and when.
+/// The picture of a sticker row: the message's own, else the one fetched by url for the tab.
+fn sticker_picture<'a>(e: &DemoEvent, pictures: &'a Pictures, avatars: &'a Avatars) -> Option<&'a egui::TextureHandle> {
+    let own = match &e.id.id { matrix_domain::TimelineId::Server(id) => pictures.get(id), _ => None };
+    own.or_else(|| match avatars.get(&e.media.as_ref()?.sticker.as_ref()?.url)? { crate::avatar::Avatar::Ready(tex) => Some(tex), _ => None })
+}
+
+/// Sized by the declared size when there is one: the tab's picture is a thumbnail and must not look smaller than the message's.
+fn sticker_size(media: &matrix_engine::history::Media, tex: &egui::TextureHandle, avail: f32) -> Vec2 {
+    let declared = media.sticker.as_ref().and_then(|s| Some(Vec2::new(s.width? as f32, s.height? as f32))).filter(|s| s.x > 0. && s.y > 0.);
+    crate::media_cards::single_size(None, declared.or_else(|| Some(tex.size_vec2())), avail, STICKER)
+}
+
 fn read_circles(ui: &mut egui::Ui, readers: &[crate::touch_menu::Reader], avatars: &Avatars, t: &DesignTokens) {
     if readers.is_empty() { return; }
     let list = |ui: &mut egui::Ui| { ui.set_width(220.); crate::touch_menu::read_rows(ui, 28., readers, avatars, t) };
@@ -1501,8 +1543,8 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
             let mut inline = body.is_some() && e.thread.is_none() && big.is_none() && tail_w + FOOT_GAP + foot_w <= inner;
             let mut w = text_w.max(if inline { tail_w + FOOT_GAP + foot_w } else { foot_w });
             // A loaded sticker is wider than the text limit: the bubble is sized for it, or an own one sticks out of a narrow column.
-            if sticker && let (Some(m), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) && let Some(tex) = pictures.get(id) {
-                w = w.max(crate::media_cards::single_size(m.dims, Some(tex.size_vec2()), max - margin.sum().x, STICKER).x);
+            if sticker && let Some(m) = &e.media && let Some(tex) = sticker_picture(e, pictures, avatars) {
+                w = w.max(sticker_size(m, tex, max - margin.sum().x).x);
             }
             if let Some(name) = label {
                 w = w.max(ui.painter().layout_no_wrap(name.to_owned(), egui::FontId::proportional(12.), Color32::WHITE).size().x.min(inner));
@@ -1586,6 +1628,27 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                     if hit.clicked() { acts.reply_jump = Some(r.event_id.clone()); }
                     ui.add_space(4.);
                 }
+                // A sticker on its way has no event yet: its picture is the one the tab already holds.
+                if sticker && let (Some(media), matrix_domain::TimelineId::Pending(txn)) = (&e.media, &e.id.id) {
+                    match sticker_picture(e, pictures, avatars) {
+                        Some(tex) => {
+                            let size = sticker_size(media, tex, max - margin.sum().x);
+                            let rect = ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(CornerRadius::same(8))).rect;
+                            crate::layout_boxes::mark(ui, rect, crate::layout_boxes::Kind::Media);
+                        }
+                        None => drop(ui.label(RichText::new(i18n::t("Sticker")).color(rgb(t.secondary)))),
+                    }
+                    if e.send_state == Some(matrix_desktop::DemoSendState::Failed) {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(crate::metrics::button());
+                            ui.spacing_mut().item_spacing.x = crate::metrics::get().gap;
+                            ui.label(RichText::new(i18n::t("Sticker not sent")).color(rgb(t.error)));
+                            if ui.add(egui::Button::new(i18n::t("Retry")).min_size(Vec2::splat(crate::metrics::button()))).clicked() {
+                                acts.retry = Some(txn.clone());
+                            }
+                        });
+                    }
+                }
                 if let (Some(media), matrix_domain::TimelineId::Server(id)) = (&e.media, &e.id.id) {
                     use matrix_engine::history::MediaKind;
                     let video = media.kind == MediaKind::Video;
@@ -1619,9 +1682,10 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                         // The card below draws it.
                     } else {
                         let media_width = max - margin.sum().x;
-                        let media_rect = match pictures.get(id) {
+                        // A confirmed sticker keeps the tab's picture until its own arrives: no blink after the echo.
+                        let media_rect = match pictures.get(id).or_else(|| if sticker { sticker_picture(e, pictures, avatars) } else { None }) {
                             Some(tex) => {
-                                let size = crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side);
+                                let size = if sticker { sticker_size(media, tex, media_width) } else { crate::media_cards::single_size(media.dims, Some(tex.size_vec2()), media_width, side) };
                                 let playing = acts.video_frames.get(id).cloned();
                                 let picture = ui.add(egui::Image::new(playing.as_ref().unwrap_or(tex)).fit_to_exact_size(size).corner_radius(CornerRadius::same(8)).sense(egui::Sense::click()));
                                 crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(picture.rect));

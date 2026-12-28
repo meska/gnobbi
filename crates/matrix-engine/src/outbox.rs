@@ -117,7 +117,7 @@ impl Outbox {
             if self.retry(&request.transaction_id) {
                 return Ok(None);
             }
-            let timeline = timelines.get(&room).await.map_err(|_| SendError::Unavailable)?;
+            let timeline = timelines.for_request(&room, request).await?;
             let (txn, handle) = queue_text(&self.client, &room, &timeline, request).await?;
             self.entries.lock().unwrap().insert(
                 txn.clone(),
@@ -169,8 +169,13 @@ impl Outbox {
                 else {
                     continue;
                 };
-                let Some((body, true)) = queued_text(serialized_event) else {
-                    continue;
+                let body = if crate::sending::is_sticker(&serialized_event, None) {
+                    String::new()
+                } else {
+                    let Some((body, true)) = queued_text(serialized_event) else {
+                        continue;
+                    };
+                    body
                 };
                 let id = TransactionId::new(echo.transaction_id.as_str());
                 let failed = send_error.is_some();

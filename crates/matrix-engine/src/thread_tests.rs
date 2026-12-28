@@ -173,7 +173,7 @@ fn disposable_thread_composer_sends_into_the_thread() {
         let voice = sync.send_in_thread(&scope, &root_id, None, "", Some(&note)).await.unwrap();
         // A sticker takes the same road: `m.sticker` with `m.thread`, set by the SDK.
         let sticker = crate::stickers::Sticker { shortcode: "ciao".into(), body: "Ciao".into(), url: "mxc://matrix-desktop.test/ciaoSticker1".into(), mimetype: Some("image/png".into()), width: Some(64), height: Some(64), size: None };
-        let sticker_id = sync.send_sticker_in_thread(&scope, &root_id, &sticker).await.unwrap();
+        let sticker_id = sync.send_text(&crate::sending::SendRequest { scope: scope.clone(), transaction_id: crate::sending::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(), sticker: Some(crate::sending::StickerSend { sticker: sticker.clone(), thread: Some(root_id.clone()) }) }).await.unwrap();
         // The other account reads what the server holds.
         let seen = |id: matrix_domain::EventId| {
             let (config, room) = (config.clone(), room.clone());
@@ -485,7 +485,6 @@ fn disposable_thread_sticker_is_a_thread_reply_and_main_sticker_is_not() {
         let root = room_request(&config, "alice", reqwest::Method::PUT, &format!("rooms/{room}/send/m.room.message/stk-root"),
             serde_json::json!({"msgtype":"m.text","body":"root"})).await["event_id"].as_str().unwrap().to_owned();
         let login = login(&config, "alice", 64).await;
-        let client = login.client.clone().unwrap();
         let mut sync = RoomSync::new(login);
         sync.sliding_round().await.unwrap();
         let scope = matrix_domain::RoomScope { account_id: AccountId::new(64), room_id: matrix_domain::RoomId::new(room.clone()) };
@@ -493,8 +492,8 @@ fn disposable_thread_sticker_is_a_thread_reply_and_main_sticker_is_not() {
         let tag = ViewRequests::new().start(scope.clone()).unwrap();
         sync.open_history(tag, crate::receipts::ReadVisibility { window_focused: true, room_foreground: true, bottom_gap_px: 0.0, public_receipts: true }).await.unwrap();
         let sticker = crate::stickers::Sticker { shortcode: "ciao".into(), body: "Ciao".into(), url: "mxc://matrix-desktop.test/ciaoSticker1".into(), mimetype: Some("image/png".into()), width: Some(64), height: Some(64), size: None };
-        let in_thread = sync.send_sticker_in_thread(&scope, &root_id, &sticker).await.unwrap();
-        let in_main = crate::stickers::send(&client, AccountId::new(64), &scope, &sticker).await.unwrap();
+        let in_thread = sync.send_text(&crate::sending::SendRequest { scope: scope.clone(), transaction_id: crate::sending::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(), sticker: Some(crate::sending::StickerSend { sticker: sticker.clone(), thread: Some(root_id.clone()) }) }).await.unwrap();
+        let in_main = sync.send_text(&crate::sending::SendRequest { scope: scope.clone(), transaction_id: crate::sending::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(), sticker: Some(crate::sending::StickerSend { sticker: sticker.clone(), thread: None }) }).await.unwrap();
         let seen = |id: matrix_domain::EventId| {
             let (config, room) = (config.clone(), room.clone());
             async move { room_request(&config, "bob", reqwest::Method::GET, &format!("rooms/{room}/event/{}", id.as_str()), serde_json::json!({})).await }
@@ -1624,7 +1623,7 @@ fn disposable_thread_badge_counts_main_messages_only_plain_and_encrypted() {
             alice.sliding_round().await.unwrap();
             let scope = matrix_domain::RoomScope { account_id: AccountId::new(n), room_id: matrix_domain::RoomId::new(room.clone()) };
             let peer_room = peer.get_room(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).unwrap();
-            let root = alice.send_text(&crate::sending::SendRequest { scope: scope.clone(),
+            let root = alice.send_text(&crate::sending::SendRequest { sticker: None, scope: scope.clone(),
                 transaction_id: matrix_domain::TransactionId::new(format!("badge-root-{n}")), body: "root".into(),
                 attachment: None, poll: None, mentions: Vec::new() }).await.unwrap();
             let root_ev = matrix_sdk::ruma::OwnedEventId::try_from(root.as_str().to_owned()).unwrap();

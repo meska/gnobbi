@@ -152,7 +152,7 @@ fn request(job: &Job, limit: u64) -> Option<SendRequest> {
         }
         None => None,
     };
-    Some(SendRequest { scope: job.scope.clone(), transaction_id: fresh_transaction_id(), body: job.body.clone(), attachment, poll: None, mentions: Vec::new() })
+    Some(SendRequest { sticker: None, scope: job.scope.clone(), transaction_id: fresh_transaction_id(), body: job.body.clone(), attachment, poll: None, mentions: Vec::new() })
 }
 
 /// The tick of a chat: the account's user id, not its slot (a tap on a notification swaps the slots under an open sheet).

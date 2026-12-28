@@ -101,6 +101,7 @@ fn app_mention_reaches_bob_with_metadata_and_notification() {
             &a,
             AccountId::new(1),
             &SendRequest {
+                sticker: None,
                 scope: scope.clone(),
                 transaction_id: fresh_transaction_id(),
                 body: body.clone(),

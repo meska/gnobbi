@@ -44,6 +44,7 @@ fn disposable_accounts_join_logout_one_worker_does_not_stop_the_other() {
     let (mut a_sends, mut a_results) = alice.take_send_route().unwrap();
     let (mut b_sends, mut b_results) = bob.take_send_route().unwrap();
     let request = |id, transaction: &str, body: &str| SendRequest {
+        sticker: None,
         scope: RoomScope { account_id: AccountId::new(id), room_id: RoomId::new(&room) },
         transaction_id: TransactionId::new(transaction), body: body.into(),
  attachment: None, poll: None, mentions: Vec::new(),

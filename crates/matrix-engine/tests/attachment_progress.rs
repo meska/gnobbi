@@ -168,6 +168,7 @@ fn upload_progress_plain_and_encrypted() {
             let (room, id) = room_pair(&a, &b, encrypted).await;
             let scope = RoomScope { account_id: acc(), room_id: RoomId::new(id.as_str()) };
             let request = SendRequest {
+                sticker: None,
                 scope,
                 transaction_id: fresh_transaction_id(),
                 body: String::new(),

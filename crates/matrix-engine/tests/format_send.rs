@@ -95,6 +95,7 @@ fn formatted_text_is_sent_and_rendered_by_the_receiver() {
                     &a,
                     AccountId::new(1),
                     &SendRequest {
+                        sticker: None,
                         scope,
                         transaction_id: fresh_transaction_id(),
                         body,

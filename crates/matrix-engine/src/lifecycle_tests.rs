@@ -109,6 +109,7 @@ fn disposable_lifecycle_full_result_queue_does_not_deadlock_shutdown() {
                 assert!(
                     sends
                         .send(SendRequest {
+                            sticker: None,
                             scope: RoomScope {
                                 account_id: AccountId::new(22),
                                 room_id: RoomId::new(&room)
@@ -356,6 +357,7 @@ fn disposable_lifecycle_shutdown_reports_unconfirmed_writes() {
         assert!(
             sends
                 .send(SendRequest {
+                    sticker: None,
                     scope: RoomScope {
                         account_id: AccountId::new(22),
                         room_id: RoomId::new(&room)
@@ -389,6 +391,7 @@ fn disposable_lifecycle_dropped_results_cannot_hide_unconfirmed_send() {
     let _paused = PausedServer::new(&config);
     runtime().block_on(async {
         assert!(sends.send(SendRequest {
+            sticker: None,
             scope: RoomScope { account_id: AccountId::new(22), room_id: RoomId::new(room) },
             transaction_id: TransactionId::new("p022-dropped-results"),
             body: "Unconfirmed after UI drop".into(),
@@ -407,6 +410,7 @@ fn disposable_lifecycle_reconnect_restores_ready_without_duplicate_send() {
     let (mut worker, mut events, room) = ready_worker(&config);
     let (mut sends, mut results) = worker.take_send_route().unwrap();
     let request = SendRequest {
+        sticker: None,
         scope: RoomScope {
             account_id: AccountId::new(22),
             room_id: RoomId::new(&room),
@@ -440,6 +444,7 @@ fn disposable_lifecycle_reconnect_restores_ready_without_duplicate_send() {
         // The queue is still usable after the reconnect: a second message goes out once, and the
         // first one is not sent again.
         let second = SendRequest {
+            sticker: None,
             transaction_id: TransactionId::new("p022-after-reconnect"),
             body: "after reconnect".into(),
             ..request.clone()
@@ -482,6 +487,7 @@ fn disposable_lifecycle_shutdown_deadline_is_explicit() {
             assert!(
                 sends
                     .send(SendRequest {
+                        sticker: None,
                         scope: RoomScope {
                             account_id: AccountId::new(22),
                             room_id: RoomId::new(&room)

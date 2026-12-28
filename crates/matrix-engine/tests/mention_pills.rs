@@ -193,7 +193,7 @@ fn mention_pills_received_and_sent() {
             let (a, scope) = (a.clone(), scope.clone());
             let body = body.to_owned();
             async move {
-                send_text(&a, AccountId::new(1), &SendRequest { scope, transaction_id: fresh_transaction_id(), body, attachment: None, poll: None, mentions })
+                send_text(&a, AccountId::new(1), &SendRequest { sticker: None, scope, transaction_id: fresh_transaction_id(), body, attachment: None, poll: None, mentions })
                     .await
                     .unwrap()
                     .as_str()

@@ -1,4 +1,4 @@
-//! Sticker packs (spec v1.19 `m.room.image_pack` + `m.image_pack.rooms`) and sending `m.sticker`.
+//! Sticker packs (spec v1.19 `m.room.image_pack` + `m.image_pack.rooms`) and the `m.sticker` content (sent by `outbox`).
 //! A sticker is sent with only the pack's plain `url` (no re-upload, no `file`), also in encrypted
 //! rooms: Megolm encrypts the event, the pack media is public on the homeserver by spec.
 //! Every pack of the user's own lives in a private room of its own, listed in the account data `chat.gnobbi.pack_rooms`
@@ -983,28 +983,6 @@ mod sdk {
         if failed && !read { Err(OperationError::Transport) } else { Ok(out) }
     }
 
-    pub async fn send(
-        client: &matrix_sdk::Client,
-        account: matrix_domain::AccountId,
-        scope: &matrix_domain::RoomScope,
-        sticker: &Sticker,
-    ) -> Result<matrix_domain::EventId, OperationError> {
-        if scope.account_id != account {
-            return Err(OperationError::WrongScope);
-        }
-        let content = content_of(sticker)?;
-        let id = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str()).map_err(|_| OperationError::WrongScope)?;
-        let room = client
-            .get_room(&id)
-            .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
-            .ok_or(OperationError::Unavailable)?;
-        let sent = tokio::time::timeout(std::time::Duration::from_secs(30), room.send(content))
-            .await
-            .map_err(|_| OperationError::Transport)?
-            .map_err(|e| crate::operations::classify(&e))?;
-        Ok(matrix_domain::EventId::new(sent.response.event_id.as_str()))
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1441,7 +1419,7 @@ mod sdk {
 #[cfg(feature = "sdk")]
 pub use sdk::{Prepared, decode, prepare};
 #[cfg(feature = "sdk")]
-pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs, send};
+pub(crate) use sdk::{EditQueue, content_of, edit, hidden_rooms, packs, preview, room_packs};
 #[cfg(all(test, feature = "sdk"))]
 pub(crate) use sdk::forget_made;
 

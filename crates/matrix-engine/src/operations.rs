@@ -539,10 +539,6 @@ pub enum OperationCommand {
     StickerPacks { scope: RoomScope },
     /// Packs in the room's state that the account has not enabled; answered with `OperationResult::RoomPacks`.
     RoomPacks { scope: RoomScope },
-    /// Send an `m.sticker` with the pack's plain `url`; answered with `OperationResult::StickerSent`.
-    SendSticker { scope: RoomScope, sticker: crate::stickers::Sticker },
-    /// The same into a thread (the SDK's thread `Timeline` adds `m.thread`); answered with `OperationResult::StickerSent`.
-    SendThreadSticker { scope: RoomScope, root: EventId, sticker: crate::stickers::Sticker },
     /// Send an `m.location` (the SDK's `send_location`); `moved`: a hand-picked point (`m.pin`, no GPS accuracy) instead of the GPS one; answered with `OperationResult::LocationSent`.
     SendLocation { scope: RoomScope, fix: matrix_domain::Fix, moved: bool },
     /// Keep the sent point and zoom for the next start, sealed on this device; no answer.
@@ -599,10 +595,6 @@ pub enum OperationResult {
     RoomPacks {
         scope: RoomScope,
         result: Result<Vec<crate::stickers::StickerPack>, OperationError>,
-    },
-    StickerSent {
-        scope: RoomScope,
-        result: Result<EventId, OperationError>,
     },
     StickerEdited {
         result: Result<(), OperationError>,

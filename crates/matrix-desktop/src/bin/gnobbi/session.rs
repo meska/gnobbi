@@ -1319,13 +1319,42 @@ impl Session {
 
     /// A sticker picked in a secondary window: it goes to that window's room.
     pub fn send_sticker_to(&mut self, scope: matrix_domain::RoomScope, sticker: matrix_engine::stickers::Sticker) {
-        self.op_queue.push(OperationCommand::SendSticker { scope, sticker });
+        if self.draft_scope.as_ref() == Some(&scope) { self.heights.go_bottom = true; }
+        self.queue_sticker(scope, sticker, None);
+    }
+
+    /// The texts' road: the send queue shows the echo at once and keeps the message for «Retry».
+    fn queue_sticker(&mut self, scope: matrix_domain::RoomScope, sticker: matrix_engine::stickers::Sticker, thread: Option<EventId>) {
+        let Some((tx, _)) = &mut self.send else { return };
+        tx.hold(true);
+        let transaction_id = matrix_engine::sending::fresh_transaction_id();
+        self.stickers.queued(transaction_id.clone(), &sticker.url);
+        self.history.activity(&scope);
+        self.outgoing.push_back(matrix_engine::sending::SendRequest {
+            scope,
+            transaction_id,
+            body: String::new(),
+            attachment: None,
+            poll: None,
+            mentions: Vec::new(),
+            sticker: Some(matrix_engine::sending::StickerSend { sticker, thread }),
+        });
+        self.flush_outgoing();
+    }
+
+    /// «Retry» under a message the queue gave up on: the same queued message, never a second one.
+    pub fn retry_send(&mut self, id: &matrix_domain::TransactionId) {
+        if let Some(control) = self.send_control.lock().unwrap().as_ref() {
+            control.retry(id);
+        }
     }
 
     /// A sticker picked in the thread drawer: an answer in that thread.
     pub fn send_sticker_thread(&mut self, sticker: matrix_engine::stickers::Sticker) {
-        if let (Some(scope), Some(th)) = (self.draft_scope.clone(), &self.thread) {
-            self.op_queue.push(OperationCommand::SendThreadSticker { scope, root: th.root.clone(), sticker });
+        if let (Some(scope), Some(th)) = (self.draft_scope.clone(), &mut self.thread) {
+            th.heights.go_bottom = true;
+            let root = th.root.clone();
+            self.queue_sticker(scope, sticker, Some(root));
         }
     }
 
@@ -1924,6 +1953,14 @@ impl Session {
                 self.sync_state.send(&event);
                 // Every word of the send queue (queued, sent, failed, retried) changes a row: read the room now, not at the next sync.
                 history_activity(&mut self.history, &mut self.windows, match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope });
+                // A failure before the echo (nothing queued, no row to retry from) is said above the composer.
+                match &event {
+                    SendEvent::Result(r) => if self.stickers.answered(&r.transaction_id) && r.result.is_err() { self.room_error = Some(i18n::t("Sticker not sent").into()); },
+                    SendEvent::Notice { transaction_id, notice: SendNotice::Queued, .. } => self.stickers.echoed(transaction_id),
+                    SendEvent::Notice { transaction_id, notice: SendNotice::Cancelled, .. } => { self.stickers.answered(transaction_id); }
+                    SendEvent::Notice { .. } => {}
+                }
+                if let Some(th) = &mut self.thread { th.activity(match &event { SendEvent::Result(r) => &r.scope, SendEvent::Notice { scope, .. } => scope }, self.draft_scope.as_ref()); }
                 if let SendEvent::Result(r) = &event && self.share_wait.remove(&r.transaction_id) {
                     self.share_done.push((r.transaction_id.clone(), r.result.is_ok()));
                 }
@@ -2980,10 +3017,6 @@ impl Session {
                 }
                 return Some(true);
             }
-            OperationResult::StickerSent { result, .. } => {
-                if result.is_err() { self.room_error = Some(i18n::t("Sticker not sent").into()); }
-                return Some(true);
-            }
             _ => {}
         }
         None
@@ -3740,6 +3773,7 @@ impl Session {
         let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true);
         let request = matrix_engine::sending::SendRequest {
+            sticker: None,
             scope,
             transaction_id: matrix_engine::sending::fresh_transaction_id(),
             body: String::new(),
@@ -5109,6 +5143,7 @@ impl Session {
         let (mut body, mut mentions) = (body, mentions);
         for (i, attachment) in files.into_iter().enumerate() {
             let request = matrix_engine::sending::SendRequest {
+                sticker: None,
                 scope: scope.clone(),
                 transaction_id: matrix_engine::sending::fresh_transaction_id(),
                 body: if i == last { std::mem::take(&mut body) } else { String::new() },
@@ -5901,6 +5936,7 @@ mod outgoing_queue_tests {
 
     fn req(id: &str, body: &str, file: bool, poll: bool) -> SendRequest {
         SendRequest {
+            sticker: None,
             scope: matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:test") },
             transaction_id: matrix_domain::TransactionId::new(id),
             body: body.into(),
@@ -7089,12 +7125,43 @@ mod leave_tests {
 
     #[test]
     fn a_sticker_chosen_while_the_window_draws_goes_to_the_window_room() {
-        let (mut s, ctx, _rx) = window_on_bots();
+        let (mut s, ctx, mut rx) = window_on_bots();
         s.stickers.chosen = Some(matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: None, width: None, height: None, size: None });
         window_frame(&ctx, &mut s, vec![]);
         assert!(s.stickers.chosen.is_none());
-        let sent: Vec<_> = s.op_queue.iter().filter_map(|c| if let OperationCommand::SendSticker { scope, .. } = c { Some(scope.clone()) } else { None }).collect();
-        assert_eq!(sent, [bots()]);
+        let sent = rx.try_recv().expect("the sticker is sent");
+        assert_eq!((sent.scope, sent.sticker.is_some()), (bots(), true));
+    }
+
+    // The echo comes from the send queue: a sticker takes the texts' road, not the operations' one (busy with pack reads).
+    #[test]
+    fn a_sticker_goes_on_the_send_route_at_once() {
+        let (mut s, _ctx, mut rx) = window_on_bots();
+        s.send_sticker_to(bots(), matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: None, width: None, height: None, size: None });
+        assert_eq!(rx.try_recv().map(|r| r.scope).ok(), Some(bots()));
+    }
+
+    // The echo is not the end of the send: the picture stays taken until the server confirms or the send fails.
+    #[test]
+    fn a_sticker_stays_taken_after_its_echo_until_the_send_ends() {
+        use matrix_engine::sending::{SendError, SendEvent, SendNotice, SendResult};
+        let (mut s, _ctx, _old) = window_on_bots();
+        let (tx, mut rx) = matrix_engine::bounded_writes::<matrix_engine::sending::SendRequest>(std::num::NonZeroUsize::new(4).unwrap(), |_| true);
+        let (mut events, rx_events) = matrix_engine::bounded::<SendEvent>(std::num::NonZeroUsize::new(4).unwrap());
+        s.send = Some((tx, rx_events));
+        let url = "mxc://t/s";
+        for outcome in [Ok(matrix_domain::EventId::new("$e")), Err(SendError::Transport)] {
+            s.send_sticker_to(bots(), matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: url.into(), mimetype: None, width: None, height: None, size: None });
+            let id = rx.try_recv().ok().expect("sent").transaction_id;
+            assert!(events.try_send(SendEvent::Notice { scope: bots(), transaction_id: id.clone(), notice: SendNotice::Queued }).is_ok());
+            s.drive_history();
+            s.stickers.age();
+            assert!(s.stickers.is_sending(url), "echoed, still on its way");
+            assert!(events.try_send(SendEvent::Result(SendResult { scope: bots(), transaction_id: id, result: outcome })).is_ok());
+            s.drive_history();
+            assert!(!s.stickers.is_sending(url), "a second send on purpose goes");
+        }
+        assert_eq!(s.room_error, None, "after the echo «Retry» under the message says it");
     }
 
     // The note a window recorded goes to the window's room, whatever the main composer shows (no microphone needed).

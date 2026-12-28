@@ -11,6 +11,7 @@ fn disposable_e2ee_missing_keys_remains_visible_in_history() {
         };
         let sent = alice
             .send_text(&crate::sending::SendRequest {
+                sticker: None,
                 scope,
                 transaction_id: matrix_domain::TransactionId::new("p023-missing"),
                 body: "Secret before new device città".into(),
@@ -56,6 +57,7 @@ fn disposable_e2ee_server_ciphertext_peer_decrypts_and_app_reads_reply() {
             room_id: matrix_domain::RoomId::new(&room),
         };
         let request = crate::sending::SendRequest {
+            sticker: None,
             scope: scope.clone(),
             transaction_id: matrix_domain::TransactionId::new("p023-encrypted-retry"),
             body: "private città 🦀\nsecond line".into(),
@@ -164,6 +166,7 @@ fn disposable_e2ee_unsupported_algorithm_does_not_send_plaintext() {
         let mut alice = crate::room_sync::RoomSync::new(login(&config, "alice", 23).await);
         alice.sliding_round().await.unwrap();
         let result = alice.send_text(&crate::sending::SendRequest {
+            sticker: None,
             scope: matrix_domain::RoomScope { account_id: AccountId::new(23), room_id: matrix_domain::RoomId::new(&room) },
             transaction_id: matrix_domain::TransactionId::new("p023-unsupported"),
             body: "must never become plaintext".into(), attachment: None, poll: None, mentions: Vec::new() }).await;
@@ -187,6 +190,7 @@ fn disposable_e2ee_redacted_ciphertext_shows_deleted_not_missing_keys() {
         };
         let sent = alice
             .send_text(&crate::sending::SendRequest {
+                sticker: None,
                 scope: scope.clone(),
                 transaction_id: matrix_domain::TransactionId::new("p023-redacted"),
                 body: "erased disposable content".into(),
@@ -228,6 +232,7 @@ fn disposable_e2ee_gui_store_and_history() {
         let (room, alice, _peer) = encrypted_pair(&config).await;
         alice
             .send_text(&crate::sending::SendRequest {
+                sticker: None,
                 scope: matrix_domain::RoomScope {
                     account_id: AccountId::new(23),
                     room_id: matrix_domain::RoomId::new(&room),

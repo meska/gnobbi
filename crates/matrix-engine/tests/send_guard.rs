@@ -20,6 +20,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 
 fn request(n: usize, attachment: bool) -> SendRequest {
     SendRequest {
+        sticker: None,
         scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:test") },
         transaction_id: TransactionId::new(format!("t{n}")),
         body: String::new(),

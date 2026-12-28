@@ -136,7 +136,7 @@ fn disposable_svg_preview_encrypted_room() {
         let (room, mut sync, bob) = encrypted_pair(&config).await;
         // Alice speaks first, as in the other encrypted tests: bob then knows her device and shares his room key with it.
         let scope = matrix_domain::RoomScope { account_id: AccountId::new(23), room_id: matrix_domain::RoomId::new(&room) };
-        let hello = crate::sending::SendRequest { scope, transaction_id: matrix_domain::TransactionId::new("svg-hello"), body: "hello".into(), attachment: None, poll: None, mentions: Vec::new() };
+        let hello = crate::sending::SendRequest { sticker: None, scope, transaction_id: matrix_domain::TransactionId::new("svg-hello"), body: "hello".into(), attachment: None, poll: None, mentions: Vec::new() };
         sync.send_text(&hello).await.unwrap();
         bob.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
         svg_scenarios(&config, &room, &bob, &mut sync, 23, true).await;

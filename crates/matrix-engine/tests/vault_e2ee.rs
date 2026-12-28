@@ -213,6 +213,7 @@ fn phase() {
                     let mut tries = 0;
                     let id = loop {
                         let request = SendRequest {
+                            sticker: None,
                             scope: scope.clone(),
                             transaction_id: TransactionId::new(format!("vault-e2ee-{}{}", who.key, opt("DIME_E2E_TAG"))),
                             body: env(&format!("DIME_E2E_OWN_BODY{}", opt("DIME_E2E_TAG"))),

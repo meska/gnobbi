@@ -55,6 +55,7 @@ fn png() -> Vec<u8> {
 
 async fn send(client: &Client, room_id: &OwnedRoomId, body: &str, attachment: Option<Attachment>) {
     let req = SendRequest {
+        sticker: None,
         scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(room_id.as_str()) },
         transaction_id: fresh_transaction_id(),
         body: body.to_owned(),

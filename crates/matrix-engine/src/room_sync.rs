@@ -1202,14 +1202,6 @@ impl RoomListWorker {
                                     let result = crate::stickers::room_packs(&operation_client, account, &scope).await;
                                     OperationResult::RoomPacks { scope, result }
                                 }
-                                OperationCommand::SendSticker { scope, sticker } => {
-                                    let result = crate::stickers::send(&operation_client, account, &scope, &sticker).await;
-                                    OperationResult::StickerSent { scope, result }
-                                }
-                                OperationCommand::SendThreadSticker { scope, root, sticker } => {
-                                    let result = crate::threads::send_sticker(&operation_client, &operation_timelines, account, &scope, &root, &sticker).await;
-                                    OperationResult::StickerSent { scope, result }
-                                }
                                 OperationCommand::LiveObserve { scope } => {
                                     live_seen = None;
                                     let Some(scope) = scope.filter(|s| s.account_id == account) else { continue };
@@ -1627,11 +1619,7 @@ impl RoomSync {
             let timeline = self.timelines.get(&room).await.map_err(|_| crate::sending::SendError::Unavailable)?;
             return crate::sending::send_attachment(client, &room, &timeline, request, file, None, self.timelines.1.clone()).await;
         }
-        let timeline = self
-            .timelines
-            .get(&room)
-            .await
-            .map_err(|_| crate::sending::SendError::Unavailable)?;
+        let timeline = self.timelines.for_request(&room, request).await?;
         crate::sending::send_text_waiting(client, &room, &timeline, request).await
     }
 
@@ -1727,12 +1715,6 @@ impl RoomSync {
     ) -> Result<matrix_domain::EventId, crate::operations::OperationError> {
         let client = self.session.client.as_ref().ok_or(crate::operations::OperationError::Unavailable)?;
         crate::threads::send_scoped(client, &self.timelines, self.session.account_id(), scope, root, reply_to, body, attachment).await?.await
-    }
-
-    /// A sticker into a thread; waits for the server.
-    pub async fn send_sticker_in_thread(&self, scope: &RoomScope, root: &matrix_domain::EventId, sticker: &crate::stickers::Sticker) -> Result<matrix_domain::EventId, crate::operations::OperationError> {
-        let client = self.session.client.as_ref().ok_or(crate::operations::OperationError::Unavailable)?;
-        crate::threads::send_sticker(client, &self.timelines, self.session.account_id(), scope, root, sticker).await
     }
 
     /// The room's threads, newest activity first (one `ThreadListService` page).
@@ -2780,6 +2762,22 @@ impl Timelines {
     ) -> Result<std::sync::Arc<matrix_sdk_ui::timeline::Timeline>, crate::history::HistoryError>
     {
         self.focused(room, None).await
+    }
+
+    /// Where a queued message goes: the thread of a sticker answering one, else the room.
+    pub(crate) async fn for_request(
+        &self,
+        room: &matrix_sdk::Room,
+        request: &crate::sending::SendRequest,
+    ) -> Result<std::sync::Arc<matrix_sdk_ui::timeline::Timeline>, crate::sending::SendError> {
+        match request.sticker.as_ref().and_then(|s| s.thread.as_ref()) {
+            Some(root) => {
+                let root = matrix_sdk::ruma::EventId::parse(root.as_str()).map_err(|_| crate::sending::SendError::InvalidInput)?;
+                self.thread(room, &root).await
+            }
+            None => self.get(room).await,
+        }
+        .map_err(|_| crate::sending::SendError::Unavailable)
     }
 
     /// The timeline item of `id`: in the room's own timeline (threaded replies are hidden there), else in one of its open threads.

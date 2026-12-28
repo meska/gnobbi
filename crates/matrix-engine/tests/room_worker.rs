@@ -47,6 +47,7 @@ fn shutdown_during_restore_does_not_claim_to_flush_queued_sends() {
     assert!(
         sends
             .try_send(SendRequest {
+                sticker: None,
                 scope: RoomScope {
                     account_id: AccountId::new(22),
                     room_id: RoomId::new("!fixture:invalid")

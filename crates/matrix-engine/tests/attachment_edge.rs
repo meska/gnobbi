@@ -69,6 +69,7 @@ fn request(
     voice: Option<Voice>,
 ) -> SendRequest {
     SendRequest {
+        sticker: None,
         scope: RoomScope {
             account_id: AccountId::new(1),
             room_id: RoomId::new(room.room_id().as_str()),

@@ -251,7 +251,10 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
                     let dropped: Vec<_> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
                     s.attach_all(&dropped, target.clone());
                     s.attach_all(&picked, target);
-                    if let Some(sticker) = s.stickers.chosen.take() { s.send_sticker_to(scope.clone(), sticker); }
+                    if let Some(sticker) = s.stickers.chosen.take() {
+                        w.heights.go_bottom = true;
+                        s.send_sticker_to(scope.clone(), sticker);
+                    }
                     deferred.push((scope.clone(), pasted, attach, voice));
                 }));
             }
@@ -374,6 +377,7 @@ pub fn show(ctx: &egui::Context, s: &mut crate::session::Session, root: &std::pa
     for (scope, mut acts, save) in clicked {
         if let Some((id, name)) = save { s.save(ctx, id, &name); }
         if let Some((id, video, name)) = acts.picture.take() { s.open_viewer_in(scope.clone(), id, video, name); }
+        if let Some(id) = acts.retry.take() { s.retry_send(&id); }
         if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
         if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
         if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }

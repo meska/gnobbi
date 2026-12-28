@@ -16,6 +16,8 @@ pub const MIN_CELL: f32 = 64.;
 pub const GAP: f32 = 4.;
 pub const ROWS: f32 = 3.5;
 const RECENT: usize = 30;
+/// A second tap on the same picture sooner than this is the same send.
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Columns and cell side that fill `width` exactly with cells of at least `MIN_CELL` (one column when narrower).
 pub fn grid(width: f32) -> (usize, f32) {
@@ -228,6 +230,9 @@ pub struct Panel {
     /// The tab was drawn this frame (the session asks for the packs and the pictures, then clears it).
     pub open: bool,
     pub chosen: Option<Sticker>,
+    /// Pictures just tapped, by url: when, and the message not yet confirmed or failed (`true`: its echo is shown).
+    // shortcut: by picture, not by chat, and freed only by the queue's word; key it by destination if a slow send is felt in another chat.
+    sending: std::collections::HashMap<String, (std::time::Instant, Option<(matrix_domain::TransactionId, bool)>)>,
     pub packs: Option<Result<Vec<StickerPack>, ()>>,
     pub scope: Option<matrix_domain::RoomScope>,
     pub fetched: Option<std::time::Instant>,
@@ -237,8 +242,12 @@ pub struct Panel {
     was_open: bool,
     pub local: Local,
     section: Option<Section>,
-    /// Pass of the last drawn frame: a gap means the drawer was closed and is opening again.
-    drawn: u64,
+    /// `section` is only held still after a send: a reopened tab chooses again.
+    held: bool,
+    /// Pass of the last drawn frame of each window: a gap means the drawer was closed and is opening again.
+    drawn: std::collections::HashMap<egui::ViewportId, u64>,
+    /// Recent as it was before the first send of this opening (window, GIF tab): nothing moves under the finger.
+    frozen: std::collections::HashMap<(egui::ViewportId, bool), Vec<Sticker>>,
     /// The first sticker went into a pack that did not exist yet: show it once it arrives.
     new_pack: bool,
     query: String,
@@ -271,6 +280,36 @@ impl LinkSheet {
 impl Panel {
     pub fn load(file: std::path::PathBuf) -> Self {
         Self { local: Local::load(file), ..Default::default() }
+    }
+
+    /// Whether `url` was just sent: its cell stays lit and another tap does nothing.
+    pub(crate) fn is_sending(&self, url: &str) -> bool {
+        self.sending.get(url).is_some_and(|(at, waiting)| waiting.is_some() || at.elapsed() < AGAIN)
+    }
+
+    /// Tests: the taps were long ago.
+    #[cfg(test)]
+    pub(crate) fn age(&mut self) {
+        self.sending.values_mut().for_each(|(at, _)| *at -= AGAIN);
+    }
+
+    /// The session handed the tapped picture to the send queue as `id`.
+    pub fn queued(&mut self, id: matrix_domain::TransactionId, url: &str) {
+        self.sending.insert(url.to_owned(), (std::time::Instant::now(), Some((id, false))));
+    }
+
+    fn waiting(&mut self, id: &matrix_domain::TransactionId) -> Option<&mut Option<(matrix_domain::TransactionId, bool)>> {
+        self.sending.values_mut().map(|(_, w)| w).find(|w| w.as_ref().is_some_and(|(t, _)| t == id))
+    }
+
+    /// The echo of `id` is in the room: its picture stays taken, a later failure is said under the message.
+    pub fn echoed(&mut self, id: &matrix_domain::TransactionId) {
+        if let Some(Some((_, echoed))) = self.waiting(id) { *echoed = true; }
+    }
+
+    /// `id` was confirmed, failed or withdrawn: its picture is free. True when it never showed an echo.
+    pub fn answered(&mut self, id: &matrix_domain::TransactionId) -> bool {
+        self.waiting(id).and_then(Option::take).is_some_and(|(_, echoed)| !echoed)
     }
 
     fn loaded(&self) -> &[StickerPack] {
@@ -500,11 +539,14 @@ fn focus_ring(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response) {
 /// One sticker of `side`: the picture whole, never stretched; its description for the screen reader.
 ///
 /// `play` (the GIF tab): it moves while painted, asking its frames in turn; otherwise only under the pointer.
-fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars, play: bool) -> egui::Response {
+fn cell(ui: &mut egui::Ui, side: f32, s: &Sticker, textures: &Avatars, play: bool, sending: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     #[cfg(test)]
     RECTS.with_borrow_mut(|r| r.0.push(rect));
-    if resp.hovered() || resp.has_focus() {
+    if sending || resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, 8., ui.visuals().selection.bg_fill);
+        ui.ctx().request_repaint_after(AGAIN);
+    } else if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(rect, 8., ui.visuals().widgets.hovered.weak_bg_fill);
     }
     focus_ring(ui, rect, &resp);
@@ -561,7 +603,7 @@ fn actions(ui: &mut egui::Ui, picked: &mut Option<(Sticker, bool)>, mut renaming
             }
         } else {
             ui.spacing_mut().item_spacing.x = 0.;
-            cell(ui, bar_slot(), s, textures, false);
+            cell(ui, bar_slot(), s, textures, false, false);
             if send && crate::icons::button(ui, Icon::PaperPlaneRight, false, i18n::t("Send")).clicked() {
                 *act = Some(Act::Send(s.clone()));
             }
@@ -681,9 +723,12 @@ fn section_after_save(target: Option<&str>) -> Option<Section> {
 pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &DesignTokens, w: f32, rows: f32, head: crate::emoji_picker::Head) {
     panel.open = true;
     let gif = ui.data(|d| d.get_temp::<bool>(egui::Id::new(GIF_ID))).unwrap_or(false);
-    let pass = ui.ctx().cumulative_pass_nr();
-    let reopened = pass > panel.drawn + 1;
-    panel.drawn = pass;
+    let (window, pass) = (ui.ctx().viewport_id(), ui.ctx().cumulative_pass_nr());
+    let reopened = panel.drawn.insert(window, pass).is_some_and(|last| !(last..=last + 1).contains(&pass));
+    if reopened {
+        panel.frozen.retain(|(w, _), _| *w != window);
+        if std::mem::take(&mut panel.held) { panel.section = None; }
+    }
     take_paste(ui, panel);
     ui.set_width(w);
     let slot = crate::metrics::button();
@@ -751,6 +796,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
             // The recent ones, then everything already in memory: the packs of this tab and, for GIFs, the favourites.
             Section::Recent => {
                 let (recent, favourites): (_, &[Sticker]) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &[]) };
+                let recent = panel.frozen.get(&(window, gif)).unwrap_or(recent);
                 recent_first(
                     Local::shown(recent, &packs).map(|s| (s, home(s))),
                     Local::shown(favourites, &packs).map(|s| (s, home(s))).chain(packs.iter().flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p))))),
@@ -778,7 +824,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         for row in entries.chunks(cols) {
             ui.horizontal(|ui| {
                 for (s, pack) in row {
-                    let r = cell(ui, side, s, textures, gif);
+                    let r = cell(ui, side, s, textures, gif, panel.is_sending(&s.url));
                     if r.clicked() {
                         act = Some(Act::Send(Sticker::clone(s)));
                     }
@@ -827,16 +873,24 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     }
     }
     if picked.is_some() {
+        panel.held = false;
         panel.section = picked;
         panel.new_pack = false;
         panel.query.clear();
     }
     match act {
-        Some(Act::Send(s)) => {
+        Some(Act::Send(s)) if !panel.is_sending(&s.url) => {
+            // Marked here too: the session takes `chosen` after this frame.
+            panel.sending.insert(s.url.clone(), (std::time::Instant::now(), None));
+            // The grid stays where the finger is: the first send must not jump to «Recent» under a second tap.
+            panel.held |= panel.section.is_none();
+            panel.section = Some(section);
+            panel.frozen.entry((window, gif)).or_insert_with(|| panel.local.lists(gif).0.clone());
             panel.local.used(&s, gif);
             panel.chosen = Some(s);
             ui.close();
         }
+        Some(Act::Send(_)) => {}
         Some(Act::Favourite(s)) => panel.local.toggle_favourite(&s, gif),
         Some(Act::Edit(e)) => panel.edit(e),
         None => {}
@@ -1112,7 +1166,7 @@ fn manage(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &Design
                     for row in p.stickers.chunks(cols) {
                         ui.horizontal(|ui| {
                             for s in row {
-                                if cell(ui, side, s, textures, false).clicked() {
+                                if cell(ui, side, s, textures, false, false).clicked() {
                                     (m.picked, m.renaming) = (Some((s.clone(), false)), None);
                                 }
                             }
@@ -1170,7 +1224,7 @@ fn link_sheet(ctx: &egui::Context, panel: &mut Panel, textures: &Avatars, t: &De
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(GAP);
                     for row in p.stickers.iter().take(2 * cols).collect::<Vec<_>>().chunks(cols) {
-                        ui.horizontal(|ui| row.iter().for_each(|s| drop(cell(ui, side, s, textures, false))));
+                        ui.horizontal(|ui| row.iter().for_each(|s| drop(cell(ui, side, s, textures, false, false))));
                     }
                 });
             }
@@ -1675,6 +1729,49 @@ mod tests {
         let (_, cells, slots) = frame(&ctx, 390., &mut panel, Vec::new());
         assert_eq!((cells.len(), slots.len()), (4, 0), "the grid plus the picked sticker, no pack bar");
         assert!(panel.chosen.is_none() && cells[3].height() >= 44.);
+    }
+
+    #[test]
+    fn a_double_tap_on_the_same_sticker_sends_it_once() {
+        let ctx = crate::icons::test_context();
+        let mut panel = Panel { packs: Some(Ok(vec![pack("a")])), ..Default::default() };
+        let (_, cells, _) = (0..3).map(|_| frame(&ctx, 390., &mut panel, Vec::new())).last().unwrap();
+        tap(&ctx, &mut panel, cells[2].center());
+        assert_eq!(panel.chosen.take().map(|s| s.shortcode), Some("s2".to_owned()));
+        tap(&ctx, &mut panel, cells[2].center());
+        assert_eq!(panel.chosen.take().map(|s| s.shortcode), None, "the second tap is the same send");
+    }
+
+    #[test]
+    fn the_picture_is_free_again_once_the_queue_answered_and_a_moment_passed() {
+        let mut panel = Panel::default();
+        let id = matrix_domain::TransactionId::new("t");
+        panel.queued(id.clone(), "mxc://t/a");
+        panel.echoed(&id);
+        panel.sending.get_mut("mxc://t/a").unwrap().0 -= AGAIN;
+        assert!(panel.is_sending("mxc://t/a"), "still being prepared, however long it takes");
+        assert!(!panel.answered(&id), "it showed its echo");
+        assert!(!panel.is_sending("mxc://t/a"), "a second send on purpose goes");
+    }
+
+    // The first tap must not move what is under the second one: Recent keeps its order until the tab reopens.
+    #[test]
+    fn recent_keeps_its_order_under_the_finger_until_the_tab_reopens() {
+        for gif in [false, true] {
+            let (ctx, mut panel) = two_packs(gif);
+            for n in [2, 1, 0] {
+                panel.local.used(&sticker(n), gif);
+            }
+            panel.section = Some(Section::Recent);
+            let (_, cells, _) = (0..3).map(|_| frame(&ctx, 390., &mut panel, Vec::new())).last().unwrap();
+            tap(&ctx, &mut panel, cells[2].center());
+            assert_eq!(panel.chosen.take().map(|s| s.shortcode), Some("s2".to_owned()), "gif {gif}");
+            tap(&ctx, &mut panel, cells[2].center());
+            assert_eq!(panel.chosen.take().map(|s| s.shortcode), None, "gif {gif}: the same sticker is still there");
+            assert_eq!(grid_numbers(&ctx, &mut panel), [0, 1, 2, 3, 4, 5], "gif {gif}: order held");
+            closed(&ctx);
+            assert_eq!(grid_numbers(&ctx, &mut panel), [2, 0, 1, 3, 4, 5], "gif {gif}: reopened");
+        }
     }
 
     /// The sticker numbers in the grid, in order: each cell is picked with a right click (keep them within the visible rows).

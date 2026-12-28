@@ -190,6 +190,7 @@ fn caption_received_plain_and_encrypted() {
                 let (a, scope) = (a.clone(), scope.clone());
                 async move {
                     let request = SendRequest {
+                        sticker: None,
                         scope, transaction_id: fresh_transaction_id(), body: body.into(),
                         attachment: Some(Attachment { filename: name.into(), data, voice: None, ..Default::default() }), poll: None, mentions: Vec::new(),
                     };

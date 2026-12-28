@@ -85,6 +85,7 @@ async fn send_as(
     extra: Attachment,
 ) {
     let request = SendRequest {
+        sticker: None,
         scope: RoomScope {
             account_id: AccountId::new(1),
             room_id: RoomId::new(room.room_id().as_str()),

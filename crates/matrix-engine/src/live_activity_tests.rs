@@ -42,6 +42,7 @@ fn activity_route_shutdown(close: bool) {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
         assert!(sends.send(crate::sending::SendRequest {
+            sticker: None,
             scope: matrix_domain::RoomScope { account_id: AccountId::new(22), room_id: matrix_domain::RoomId::new(&room) },
             transaction_id: matrix_domain::TransactionId::new("p055-drain"),
             body: "accepted write survives activity backpressure".into(),

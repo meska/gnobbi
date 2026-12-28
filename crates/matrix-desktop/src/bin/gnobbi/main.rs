@@ -2473,6 +2473,7 @@ impl App {
             if let Some((id, name)) = out.save { s.save(ui.ctx(), id, &name); }
             if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, sticker, animated)) = acts.sticker.take() { s.open_sticker_sheet(id, sticker, animated); }
+            if let Some(id) = acts.retry.take() { s.retry_send(&id); }
             if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
             if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
             if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }
@@ -2788,6 +2789,7 @@ impl App {
                 }
                 if let Some((id, video, name)) = acts.picture.take() { s.open_viewer(id, video, name); }
             if let Some((id, sticker, animated)) = acts.sticker.take() { s.open_sticker_sheet(id, sticker, animated); }
+            if let Some(id) = acts.retry.take() { s.retry_send(&id); }
                 if let Some((id, kind)) = acts.fetch.take() { s.fetch_media(id, kind); }
                 if let Some((id, name)) = acts.open_file.take() { s.open_file(id, name); }
                 if let Some((id, name)) = acts.share_file.take() { s.share_file(id, name); }

@@ -128,6 +128,7 @@ fn disposable_lifecycle_shutdown_drains_accepted_send_before_join() {
         assert!(
             sends
                 .send(SendRequest {
+                    sticker: None,
                     scope: RoomScope {
                         account_id: AccountId::new(22),
                         room_id: RoomId::new(&room)
@@ -721,6 +722,7 @@ fn disposable_send_reads_actual_event() {
         let mut sync = RoomSync::new(login(&config, "alice", 20).await);
         sync.sliding_round().await.unwrap();
         let request = SendRequest {
+            sticker: None,
             scope: RoomScope {
                 account_id: AccountId::new(20),
                 room_id: RoomId::new(room),
@@ -777,6 +779,7 @@ fn disposable_send_worker_survives_offline_retry() {
             Some(crate::RoomListEvent::Status(crate::RoomSyncStatus::Ready))
         ) {}
         let request = SendRequest {
+            sticker: None,
             scope: RoomScope {
                 account_id: AccountId::new(20),
                 room_id: RoomId::new(&id),
@@ -2257,7 +2260,7 @@ fn disposable_poll_send_vote_end_and_limits() {
         sync.sliding_round().await.unwrap();
         let scope = RoomScope { account_id: AccountId::new(61), room_id: RoomId::new(&room) };
         let draft = PollDraft { question: "Dove?".into(), answers: vec!["Mare".into(), "Monti".into(), "Lago".into()], multiple: true, disclosed: false };
-        let send = |poll| SendRequest { scope: scope.clone(), transaction_id: TransactionId::new("p61-poll"), body: String::new(), attachment: None, poll, mentions: Vec::new() };
+        let send = |poll| SendRequest { sticker: None, scope: scope.clone(), transaction_id: TransactionId::new("p61-poll"), body: String::new(), attachment: None, poll, mentions: Vec::new() };
         let invalid = PollDraft { answers: vec!["solo".into()], ..draft.clone() };
         assert_eq!(sync.send_text(&send(Some(invalid))).await, Err(SendError::InvalidInput));
         let start = sync.send_text(&send(Some(draft))).await.expect("poll start accepted");

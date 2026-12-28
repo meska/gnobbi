@@ -86,6 +86,7 @@ async fn open(config: &serde_json::Value, who: &str, dir: &Path, restore: Option
 
 fn request(room: &Room, tx: &str, name: &str, data: &[u8]) -> SendRequest {
     SendRequest {
+        sticker: None,
         scope: RoomScope { account_id: account(), room_id: RoomId::new(room.room_id().as_str()) },
         transaction_id: TransactionId::new(tx),
         body: String::new(),

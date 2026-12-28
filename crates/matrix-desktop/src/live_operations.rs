@@ -367,7 +367,6 @@ impl LiveOperations {
             | OperationResult::ThreadSent { .. }
             | OperationResult::StickerPacks { .. }
             | OperationResult::RoomPacks { .. }
-            | OperationResult::StickerSent { .. }
             | OperationResult::LocationSent { .. }
             | OperationResult::LiveShares { .. }
             | OperationResult::LiveStarted { .. }

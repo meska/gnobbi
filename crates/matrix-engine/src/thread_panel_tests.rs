@@ -31,7 +31,7 @@ impl PanelRoom {
         // attempt is aborted by the engine, so trying again leaves no second root.
         let mut sent = Err(crate::sending::SendError::Transport);
         for attempt in 0..3 {
-            let request = crate::sending::SendRequest { scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new(format!("panel-root-{n}-{attempt}")), body: "root".into(), attachment: None, poll: None, mentions: Vec::new() };
+            let request = crate::sending::SendRequest { sticker: None, scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new(format!("panel-root-{n}-{attempt}")), body: "root".into(), attachment: None, poll: None, mentions: Vec::new() };
             sent = alice.send_text(&request).await;
             if sent.is_ok() { break; }
         }

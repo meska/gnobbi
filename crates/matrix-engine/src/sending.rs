@@ -12,6 +12,15 @@ pub struct SendRequest {
     pub poll: Option<matrix_domain::PollDraft>,
     /// Users named in `body` by their `label`; ignored for attachments.
     pub mentions: Vec<Mention>,
+    /// An `m.sticker` instead of a text (GIFs too); `body` is then ignored.
+    pub sticker: Option<StickerSend>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StickerSend {
+    pub sticker: crate::stickers::Sticker,
+    /// Root of the thread it answers; `None`: the room.
+    pub thread: Option<EventId>,
 }
 
 /// A user picked from the completion list; `label` is the text shown in the body («@Anna»).
@@ -708,7 +717,7 @@ pub(crate) fn room_for(
     if request.scope.account_id != account {
         return Err(SendError::WrongScope);
     }
-    if (request.body.trim().is_empty() && request.attachment.is_none() && request.poll.is_none())
+    if (request.body.trim().is_empty() && request.attachment.is_none() && request.poll.is_none() && request.sticker.is_none())
         || request.transaction_id.as_str().is_empty()
         || (request.poll.is_some() && request.attachment.is_some())
         || request.poll.as_ref().is_some_and(|p| p.validate().is_err())
@@ -786,7 +795,14 @@ pub(crate) fn poll_start(draft: &matrix_domain::PollDraft) -> matrix_sdk::ruma::
     NewUnstablePollStartEventContent::plain_text(draft.fallback_text(), block).into()
 }
 
-/// Put a text on the room's SDK send queue. The queue picks the transaction ID, keeps the message
+/// A queued `m.sticker` (with this `url`, when given).
+#[cfg(feature = "sdk")]
+pub(crate) fn is_sticker(content: &matrix_sdk::store::SerializableEventContent, url: Option<&str>) -> bool {
+    let (raw, kind) = content.clone().into_raw();
+    kind == "m.sticker" && url.is_none_or(|u| raw.get_field::<String>("url").ok().flatten().as_deref() == Some(u))
+}
+
+/// Put a text (or poll, or sticker) on the room's SDK send queue. The queue picks the transaction ID, keeps the message
 /// across restarts and resends it with the same ID. The handle has no accessor for that ID, so it
 /// is read from the local echo the queue announces before `send` returns.
 #[cfg(feature = "sdk")]
@@ -798,16 +814,19 @@ pub(crate) async fn queue_text(
 ) -> Result<(matrix_sdk::ruma::OwnedTransactionId, matrix_sdk::send_queue::SendHandle), SendError> {
     use matrix_sdk::send_queue::{LocalEchoContent, RoomSendQueueUpdate::NewLocalEvent};
     let mut updates = client.send_queue().subscribe();
-    let content = match &request.poll {
-        Some(draft) => poll_start(draft).into(),
-        None => markdown_content(&request.body, &request.mentions).into(),
+    let content = match (&request.sticker, &request.poll) {
+        (Some(s), _) => crate::stickers::content_of(&s.sticker).map_err(|_| SendError::InvalidInput)?.into(),
+        (None, Some(draft)) => poll_start(draft).into(),
+        (None, None) => markdown_content(&request.body, &request.mentions).into(),
     };
     let handle = timeline.send(content).await.map_err(|_| SendError::Transport)?;
     while let Ok(update) = updates.try_recv() {
         if update.room_id == room.room_id()
             && let NewLocalEvent(echo) = update.update
             && let LocalEchoContent::Event { serialized_event, .. } = echo.content
-            && if request.poll.is_some() {
+            && if let Some(s) = &request.sticker {
+                is_sticker(&serialized_event, Some(&s.sticker.url))
+            } else if request.poll.is_some() {
                 serialized_event.into_raw().1 == POLL_START
             } else {
                 queued_text(serialized_event).is_some_and(|(body, plain)| plain && body == request.body)

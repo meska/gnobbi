@@ -56,6 +56,7 @@ fn disposable_withdraw_during_video_preparation_never_queues() {
         let txn = matrix_sdk::ruma::TransactionId::new();
         let uploads: crate::sending::Uploads = Default::default();
         let request = crate::sending::SendRequest {
+            sticker: None,
             scope: matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id) },
             transaction_id: matrix_domain::TransactionId::new(txn.as_str()), body: String::new(), attachment: None, poll: None, mentions: vec![],
         };
@@ -109,6 +110,7 @@ fn disposable_app_video_thumbnail_reaches_receiver() {
             crate::room_sync::RoomSync::sliding_catch_up(a).await.unwrap();
             let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(&id) };
             let request = crate::sending::SendRequest {
+                sticker: None,
                 scope, transaction_id: crate::sending::fresh_transaction_id(), body: String::new(),
                 attachment: Some(crate::sending::Attachment { filename: "clip.mp4".into(), data: vec![0, 0, 0, 1], ..Default::default() }),
                 poll: None, mentions: vec![],
@@ -148,6 +150,7 @@ fn disposable_app_video_thumbnail_reaches_receiver() {
                 image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(640, 480, image::Rgba([30, 200, 30, 255])))
                     .write_to(&mut std::io::Cursor::new(&mut original), image::ImageFormat::Png).unwrap();
                 let image_request = crate::sending::SendRequest {
+                    sticker: None,
                     scope: matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(&id) },
                     transaction_id: crate::sending::fresh_transaction_id(), body: String::new(),
                     attachment: Some(crate::sending::Attachment { filename: "image.png".into(), data: original.clone(), ..Default::default() }),

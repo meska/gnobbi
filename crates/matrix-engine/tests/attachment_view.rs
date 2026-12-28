@@ -108,6 +108,7 @@ async fn read(sync: &RoomSync, scope: &RoomScope, want: &[String]) -> Vec<Histor
 
 fn request(scope: &RoomScope, body: &str, name: &str, data: Vec<u8>, album: Option<Album>) -> SendRequest {
     SendRequest {
+        sticker: None,
         scope: scope.clone(),
         transaction_id: fresh_transaction_id(),
         body: body.into(),

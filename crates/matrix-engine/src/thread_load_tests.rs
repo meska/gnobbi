@@ -17,7 +17,7 @@ fn thread_load_probe(encrypted: bool, count: usize, n: u64) {
             peer.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
             alice.sliding_round().await.unwrap();
             let scope = matrix_domain::RoomScope { account_id: AccountId::new(n), room_id: matrix_domain::RoomId::new(room.clone()) };
-            let root = alice.send_text(&crate::sending::SendRequest { scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new(format!("timing-root-{n}")), body: "root".into(), attachment: None, poll: None, mentions: Vec::new() }).await.unwrap();
+            let root = alice.send_text(&crate::sending::SendRequest { sticker: None, scope: scope.clone(), transaction_id: matrix_domain::TransactionId::new(format!("timing-root-{n}")), body: "root".into(), attachment: None, poll: None, mentions: Vec::new() }).await.unwrap();
             let root_ev = matrix_sdk::ruma::OwnedEventId::try_from(root.as_str().to_owned()).unwrap();
             let peer_room = peer.get_room(&matrix_sdk::ruma::RoomId::parse(&room).unwrap()).unwrap();
             for i in 0..count {

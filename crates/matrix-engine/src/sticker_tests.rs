@@ -1,7 +1,13 @@
+/// A sticker on the room's send queue, as the app sends it; waits for the server.
+async fn send_sticker(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &matrix_domain::RoomScope, sticker: &crate::stickers::Sticker) -> Result<matrix_domain::EventId, crate::sending::SendError> {
+    let request = crate::sending::SendRequest { scope: scope.clone(), transaction_id: crate::sending::fresh_transaction_id(), body: String::new(), attachment: None, poll: None, mentions: Vec::new(), sticker: Some(crate::sending::StickerSend { sticker: sticker.clone(), thread: None }) };
+    crate::sending::send_text(client, account, &request).await
+}
+
 #[test]
 #[ignore = "requires disposable Synapse"]
 fn disposable_sticker_pack_is_listed_and_sent_with_the_plain_url_in_plain_and_encrypted_rooms() {
-    use crate::stickers::{Sticker, packs, send};
+    use crate::stickers::{Sticker, packs};
     runtime().block_on(async {
         let config = fixture();
         let alice = login(&config, "alice", 300).await;
@@ -28,7 +34,7 @@ fn disposable_sticker_pack_is_listed_and_sent_with_the_plain_url_in_plain_and_en
             assert_eq!(listed.len(), 1, "room {i}: {:?}", listed.iter().map(|p| &p.id).collect::<Vec<_>>());
             let sticker: &Sticker = &listed[0].stickers[0];
             assert_eq!((listed[0].name.as_str(), sticker.body.as_str(), sticker.mimetype.as_deref()), ("Prova", "Ciao", Some("image/png")));
-            let event = send(&client, account, &scope, sticker).await.expect("sticker sent");
+            let event = send_sticker(&client, account, &scope, sticker).await.expect("sticker sent");
             let raw = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{id}/event/{}", event.as_str()), serde_json::json!({})).await;
             if i == 0 {
                 assert_eq!(raw["type"], "m.sticker");
@@ -46,7 +52,7 @@ fn disposable_sticker_pack_is_listed_and_sent_with_the_plain_url_in_plain_and_en
 #[test]
 #[ignore = "requires disposable Synapse"]
 fn disposable_sticker_made_from_a_picture_is_a_synced_pack_and_reaches_a_second_account() {
-    use crate::stickers::{PackEdit, edit, packs, prepare, send};
+    use crate::stickers::{PackEdit, edit, packs, prepare};
     runtime().block_on(async {
         let config = fixture();
         let rooms_path = "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms";
@@ -76,7 +82,7 @@ fn disposable_sticker_made_from_a_picture_is_a_synced_pack_and_reaches_a_second_
         assert_eq!((state["pack"]["usage"][0].as_str(), state["images"]["gatto"]["info"]["w"].as_u64()), (Some("sticker"), Some(300)));
         // Bob, in the chat room only, reads the sticker event with the pack's url.
         let sticker = pack.stickers.iter().find(|s| s.shortcode == "gatto").unwrap();
-        let event = send(&client, account, &scope, sticker).await.expect("sticker sent");
+        let event = send_sticker(&client, account, &scope, sticker).await.expect("sticker sent");
         let raw = room_request(&config, "bob", reqwest::Method::GET, &format!("rooms/{room}/event/{}", event.as_str()), serde_json::json!({})).await;
         assert_eq!((raw["type"].as_str(), raw["content"]["url"].as_str(), raw["content"]["body"].as_str()), (Some("m.sticker"), Some(sticker.url.as_str()), Some("gatto")));
         assert_eq!((raw["content"]["info"]["w"].as_u64(), raw["content"]["info"]["mimetype"].as_str()), (Some(300), Some("image/png")));
@@ -211,7 +217,7 @@ fn disposable_sticker_library_never_shows_in_the_room_list_but_others_do() {
 #[test]
 #[ignore = "requires disposable Synapse"]
 fn disposable_gif_goes_out_animated_and_joins_the_stickers_with_its_mxc() {
-    use crate::{sending::{Attachment, SendRequest, fresh_transaction_id, send_text, tests::two_frame_gif}, stickers::{PackEdit, edit, packs, send}};
+    use crate::{sending::{Attachment, SendRequest, fresh_transaction_id, send_text, tests::two_frame_gif}, stickers::{PackEdit, edit, packs}};
     runtime().block_on(async {
         let config = fixture();
         let rooms_path = "user/@alice:matrix-desktop.test/account_data/m.image_pack.rooms";
@@ -224,7 +230,7 @@ fn disposable_gif_goes_out_animated_and_joins_the_stickers_with_its_mxc() {
         crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
         let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
         let gif = two_frame_gif(400, 300);
-        let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: "gatto felice.gif".into(), data: gif.clone(), voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
+        let request = SendRequest { sticker: None, scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: "gatto felice.gif".into(), data: gif.clone(), voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
         let sent = send_text(&client, account, &request).await.expect("gif sent");
         let event = |id: String| { let (config, room) = (config.clone(), room.clone()); async move { room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/event/{id}"), serde_json::json!({})).await } };
         let raw = event(sent.as_str().to_owned()).await;
@@ -245,7 +251,7 @@ fn disposable_gif_goes_out_animated_and_joins_the_stickers_with_its_mxc() {
         let sticker = listed.iter().flat_map(|p| &p.stickers).find(|s| s.shortcode == "gatto_felice").expect("sticker in the pack").clone();
         assert!(listed.iter().any(|p| crate::stickers::is_gif_pack(&p.id) && p.stickers.iter().any(|s| s.url == sticker.url)), "an animated message goes to the GIF pack");
         assert_eq!((sticker.url.as_str(), sticker.mimetype.as_deref(), sticker.width, sticker.size), (url.as_str(), Some("image/gif"), Some(400), Some(gif.len() as u32)));
-        let as_sticker = send(&client, account, &scope, &sticker).await.expect("sticker sent");
+        let as_sticker = send_sticker(&client, account, &scope, &sticker).await.expect("sticker sent");
         let raw = event(as_sticker.as_str().to_owned()).await;
         println!("GIF_STICKER {}", serde_json::json!({"type": raw["type"], "url": raw["content"]["url"], "info": raw["content"]["info"]}));
         assert_eq!((raw["type"].as_str(), raw["content"]["url"].as_str(), raw["content"]["info"]["mimetype"].as_str()), (Some("m.sticker"), Some(url.as_str()), Some("image/gif")));
@@ -293,7 +299,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
             let send_file = |name: &str, data: Vec<u8>| {
-                let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data, voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
+                let request = SendRequest { sticker: None, scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data, voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
                 let client = client.clone();
                 async move { send_text(&client, account, &request).await.expect("sent") }
             };
@@ -306,7 +312,7 @@ fn disposable_big_gif_joins_the_stickers_from_plain_and_encrypted_rooms_and_erro
             assert_eq!(added.mimetype.as_deref(), Some("image/gif"));
             assert!(added.url.starts_with("mxc://") && added.size.is_some_and(|n| n as usize <= crate::stickers::MAX_BYTES), "{added:?}");
             // Not a picture: a specific error, not the generic one.
-            let text = send_text(&client, account, &SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: "ciao".into(), attachment: None, poll: None, mentions: Vec::new() }).await.expect("text sent");
+            let text = send_text(&client, account, &SendRequest { sticker: None, scope: scope.clone(), transaction_id: fresh_transaction_id(), body: "ciao".into(), attachment: None, poll: None, mentions: Vec::new() }).await.expect("text sent");
             assert_eq!(edit(&client, PackEdit::AddMessage { pack: None, default_name: "Miei".into(), room: room.clone(), event: text.as_str().to_owned(), gif: false }).await, Err(OperationError::Unsupported));
         }
     });
@@ -342,7 +348,7 @@ fn disposable_two_pack_edits_queued_together_keep_one_pack_room_and_both_sticker
         let scope = RoomScope { account_id: account, room_id: matrix_domain::RoomId::new(&room) };
         let mut events = Vec::new();
         for name in ["uno.gif", "due.gif"] {
-            let request = SendRequest { scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data: two_frame_gif(40, 30), voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
+            let request = SendRequest { sticker: None, scope: scope.clone(), transaction_id: fresh_transaction_id(), body: String::new(), attachment: Some(Attachment { filename: name.into(), data: two_frame_gif(40, 30), voice: None, ..Default::default() }), poll: None, mentions: Vec::new() };
             events.push(send_text(&client, account, &request).await.expect("gif sent").as_str().to_owned());
         }
         // Two «add to my stickers» on a first use, handed over together exactly as the worker does (spawned, not awaited in turn).

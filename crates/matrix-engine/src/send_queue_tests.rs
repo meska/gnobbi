@@ -3,6 +3,7 @@
 
 fn queued(room: &str, id: &str, body: &str) -> crate::sending::SendRequest {
     crate::sending::SendRequest {
+        sticker: None,
         scope: matrix_domain::RoomScope {
             account_id: AccountId::new(22),
             room_id: matrix_domain::RoomId::new(room),
@@ -356,6 +357,52 @@ fn disposable_send_shows_a_local_echo_before_the_slow_server_answers() {
         }
         assert_eq!(shown, 1, "exactly one row after the server's copy");
         println!("send_timing queued_ms={queued_ms} local_echo_read_ms={echo_ms} server_confirmed_ms={confirmed_ms}");
+    });
+    worker.shutdown().unwrap();
+}
+
+/// A sticker shows as a local echo, and «Retry» after a failure sends that same one: the room holds it once.
+#[test]
+#[ignore = "requires disposable Synapse; needs the external test harness (not in this repo)"]
+fn disposable_send_queue_sticker_echo_and_retry_without_duplicates() {
+    use crate::{history::HistoryRequest, sending::{SendNotice, StickerSend}};
+    let config = fixture();
+    let relay = Relay::start(&config);
+    let (mut worker, _events, room) = relayed_worker(&config, &relay);
+    let (mut sends, mut results) = worker.take_send_route().unwrap();
+    let (mut commands, mut pages) = worker.take_history_route().unwrap();
+    let slot = worker.send_control();
+    let scope = matrix_domain::RoomScope { account_id: AccountId::new(22), room_id: matrix_domain::RoomId::new(room.as_str()) };
+    let mut views = crate::ViewRequests::new();
+    runtime().block_on(async {
+        let mut read = async || {
+            let tag = views.start(scope.clone()).unwrap();
+            assert!(commands.send(HistoryRequest { tag, before: None, open: false, until: None }).await.is_ok());
+            tokio::time::timeout(Duration::from_secs(30), pages.recv()).await.expect("page in time").expect("history route open").page.expect("page")
+        };
+        read().await;
+        relay.go_offline();
+        let sticker = crate::stickers::Sticker { shortcode: "ciao".into(), body: "Ciao".into(), url: "mxc://matrix-desktop.test/ciaoSticker1".into(), mimetype: Some("image/png".into()), width: Some(64), height: Some(64), size: None };
+        let mut request = queued(&room, "s-a", "");
+        request.sticker = Some(StickerSend { sticker, thread: None });
+        assert!(sends.send(request).await.is_ok());
+        // (`next_notice` skips `Queued`: read it straight from the route.)
+        let first = tokio::time::timeout(Duration::from_secs(5), results.recv()).await.expect("queued before any server answer").expect("send route open");
+        assert!(matches!(first, crate::sending::SendEvent::Notice { notice: SendNotice::Queued, .. }));
+        let page = read().await;
+        assert!(page.local.len() == 1 && page.local[0].event.media.as_ref().is_some_and(|m| m.sticker.is_some()), "the sticker is in the view before the server has it");
+        assert!(next_result(&mut results, 60).await.result.is_err());
+        assert!(read().await.local[0].failed);
+        relay.go_online();
+        let control = slot.lock().unwrap().clone().expect("send control");
+        // Two presses on «Retry».
+        assert!(control.retry(&matrix_domain::TransactionId::new("s-a")));
+        control.retry(&matrix_domain::TransactionId::new("s-a"));
+        let sent = sent_all(&mut results, &["s-a"], 40).await;
+        assert_eq!(sent.len(), 1);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let messages = room_request(&config, "alice", reqwest::Method::GET, &format!("rooms/{room}/messages?dir=f&limit=100"), serde_json::json!({})).await;
+        assert_eq!(messages["chunk"].as_array().unwrap().iter().filter(|e| e["type"] == "m.sticker").count(), 1);
     });
     worker.shutdown().unwrap();
 }
