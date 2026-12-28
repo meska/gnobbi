@@ -1174,3 +1174,38 @@ fn an_older_page_under_the_open_menu_in_a_short_room_does_not_move_the_bubble() 
         }
     }
 }
+
+fn press(rig: &mut Rig, key: egui::Key) {
+    let ev = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    rig.frame(vec![ev(true), ev(false)]);
+    rig.settle();
+}
+
+#[test]
+fn page_home_and_end_keys_move_the_chat_and_stay_there() {
+    let last = |rig: &Rig| rig.heights.visible.last().map(|(i, _)| *i);
+    let first = |rig: &Rig| rig.heights.visible.first().map(|(i, _)| *i).unwrap();
+    let mut rig = Rig::new(ROWS);
+    crate::scroll_keys::install(&rig.ctx);
+    rig.settle();
+    assert_eq!(last(&rig), Some(ROWS - 1));
+    let bottom = first(&rig);
+    press(&mut rig, egui::Key::PageUp);
+    let one = first(&rig);
+    assert!(one < bottom && last(&rig).unwrap() >= bottom.saturating_sub(1), "one screen up: first {one}, was {bottom}");
+    press(&mut rig, egui::Key::PageDown);
+    assert_eq!(last(&rig), Some(ROWS - 1), "and one screen back");
+    press(&mut rig, egui::Key::Home);
+    assert_eq!(first(&rig), 0, "Home: the oldest loaded message, not pulled back to the end");
+    assert!(!rig.heights.at_bottom);
+    // The older page that Home asks for lands above: the reader stays on the row they were on.
+    rig.events.splice(0..0, (0..10).map(|i| msg(&format!("old{i}"), 2)));
+    rig.settle();
+    // The row that was on top (now index 10) is still there, with at most the last older one peeking above it.
+    assert!((9..=10).contains(&first(&rig)), "the row read stays in view when older history arrives: {}", first(&rig));
+    press(&mut rig, egui::Key::Home);
+    assert_eq!(first(&rig), 0);
+    press(&mut rig, egui::Key::End);
+    assert_eq!(last(&rig), Some(rig.events.len() - 1), "End: the last message");
+    assert!(rig.heights.at_bottom);
+}

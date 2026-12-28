@@ -2107,7 +2107,8 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.pin = Some((id.clone(), 0, 0));
     }
     // The reader took over (wheel, drag, touch scroll): let go.
-    if ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging()) && jump.is_none() {
+    let key_scrolled = crate::scroll_keys::used(ui.ctx());
+    if (key_scrolled || ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging())) && jump.is_none() {
         heights.pin = None;
     }
     let new_rows = pinned..pinned + prepended;
@@ -2417,7 +2418,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     let near_end = end_gap <= matrix_engine::receipts::ReadVisibility::NEAR_BOTTOM_PX;
     if !locked {
         // The glue is animated and the rows below the band are only guessed: until the end is reached, a gap taller than the slack is not «scrolled up».
-        let took_over = ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging());
+        let took_over = key_scrolled || ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging());
         heights.gluing = (heights.gluing || glued) && !near_end && !took_over && !hide && pinned.is_none() && jump.is_none();
         heights.at_bottom = near_end || heights.gluing;
     } else {

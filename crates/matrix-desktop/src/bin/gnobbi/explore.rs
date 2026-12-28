@@ -400,15 +400,7 @@ fn scroll_rows(ui: &mut egui::Ui, len: usize, more: More, asked: &mut Option<usi
     let mut retry = false;
     // a phone gives the list the rest of the panel; a desktop window keeps its 380 pt cap
     let height = if crate::mobile::phone(ui.ctx()) { ui.available_height() } else { 380. };
-    let page = ui.input_mut(|i| {
-        let down = i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown);
-        let up = i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp);
-        f32::from(u8::from(up)) * height - f32::from(u8::from(down)) * height
-    });
     let out = egui::ScrollArea::vertical().max_height(height).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
-        if page != 0. {
-            ui.scroll_with_delta(Vec2::new(0., page));
-        }
         body(ui);
         match more {
             More::Loading => {
@@ -1182,7 +1174,9 @@ mod tests {
 
     impl Fake {
         fn new() -> Self {
-            Self { ctx: crate::icons::test_context(), rows: 10, more: More::Available, asked: None, requests: 0, events: vec![], clickable: vec![] }
+            let ctx = crate::icons::test_context();
+            crate::scroll_keys::install(&ctx);
+            Self { ctx, rows: 10, more: More::Available, asked: None, requests: 0, events: vec![], clickable: vec![] }
         }
         fn frame(&mut self) {
             let rows = self.rows;
@@ -1271,6 +1265,9 @@ mod tests {
         f.more = More::Failed(SearchError::Network);
         f.frames(20);
         assert_eq!(f.requests, 1, "no automatic retry");
+        // The retry line is added under the end of the list: page down to it.
+        f.key(egui::Key::PageDown);
+        f.frames(10);
         // click «Retry»
         let rect = *f.clickable.last().expect("the retry button");
         f.events.extend([egui::Event::PointerMoved(rect.center()), egui::Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);

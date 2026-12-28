@@ -4,6 +4,7 @@
 - Chat aperta da una notifica (o mentre arrivano messaggi nuovi): il messaggio resta in fondo al suo posto, non più sopra messaggi più vecchi.
 
 - Impostazioni su telefono (Android e iPhone): non compaiono più le voci che valgono solo su computer («Chiudi nella tray», la scelta «Icona» e la sezione «Sistema» vuota).
+- Desktop: PagSu e PagGiù scorrono di una schermata, Inizio e Fine vanno in cima e in fondo (chat, thread, lista stanze, galleria, pannelli, impostazioni). La lista scelta è quella sotto il puntatore, altrimenti la chat; mentre si scrive un messaggio Inizio e Fine restano al testo e PagSu/PagGiù scorrono la chat.
 - Messaggi vocali: l'avanzamento scorre fluido mentre suonano, anche nei thread e nella finestra separata, invece di andare a scatti.
 - Un video che Gnobbi non riesce a riprodurre (per esempio un WebM) non apre più da solo un altro programma: compare «Impossibile aprire il contenuto» con «Apri con il programma di sistema». La scelta «System player» su Linux resta rispettata.
 - Visualizzatore su desktop: la barra del video arriva al margine destro; lo spazio per «Salva con nome» resta solo quando i due sono sulla stessa riga.
