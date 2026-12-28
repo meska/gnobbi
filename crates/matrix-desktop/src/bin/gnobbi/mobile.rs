@@ -873,11 +873,15 @@ pub fn back_drag(ctx: &egui::Context) -> Option<BackDrag> {
 }
 
 /// Paint the rail behind the unsafe bands, without moving or unclipping its contents; `dx` = the list page's shift during a navigation move.
+/// From where `ui` has room left downwards: a bar already on top of the page (a running call) keeps its whole width.
 pub fn rail_background(ui: &egui::Ui, fill: egui::Color32, dx: f32) {
     let (all, safe) = (ui.ctx().viewport_rect(), ui.ctx().content_rect());
     if all != safe {
-        let rect = crate::dir::flip(safe, egui::Rect::from_min_max(egui::pos2(safe.left(), all.top()), egui::pos2((safe.left() + crate::rail::WIDTH).min(safe.right()), all.bottom()))).translate(egui::vec2(dx, 0.));
-        egui::Painter::new(ui.ctx().clone(), ui.layer_id(), all).rect_filled(rect, 0., fill);
+        let painter = egui::Painter::new(ui.ctx().clone(), ui.layer_id(), all);
+        for (from, to) in [(all.top(), safe.top()), (ui.available_rect_before_wrap().top(), all.bottom())] {
+            let rect = egui::Rect::from_min_max(egui::pos2(safe.left(), from), egui::pos2((safe.left() + crate::rail::WIDTH).min(safe.right()), to));
+            painter.rect_filled(crate::dir::flip(safe, rect).translate(egui::vec2(dx, 0.)), 0., fill);
+        }
     }
 }
 
@@ -1199,13 +1203,35 @@ mod tests {
                 }).collect();
                 if top > 0. {
                     assert!(rects.iter().any(|(clip, rect, fill)| *clip == screen && *rect == screen && *fill == crate::list_fill(&t)), "list: {theme:?}");
-                    let rail = egui::Rect::from_min_max(screen.min, egui::pos2(crate::rail::WIDTH, screen.bottom()));
-                    assert!(rects.iter().any(|(clip, rect, fill)| *clip == screen && *rect == rail && *fill == crate::chat_background(&t)), "rail: {theme:?}");
+                    for (from, to) in [(0., top), (top, screen.bottom())] {
+                        let band = egui::Rect::from_min_max(egui::pos2(0., from), egui::pos2(crate::rail::WIDTH, to));
+                        assert!(rects.iter().any(|(clip, rect, fill)| *clip == screen && *rect == band && *fill == crate::chat_background(&t)), "rail: {theme:?}");
+                    }
                 } else {
                     assert!(rects.is_empty(), "desktop paints no extra bands: {theme:?}");
                 }
             }
         }
+    }
+
+    /// A bar drawn above the list before the rail (a running call) is not painted over.
+    #[test]
+    fn rail_background_leaves_a_bar_on_top_alone() {
+        let t = matrix_desktop::DARK;
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(393., 852.))), safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { top: 59., bottom: 34., ..Default::default() })), ..Default::default() };
+        let mut bar = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(raw, |ui| {
+            let mut ui = safe_ui(ui, egui::Color32::BLACK);
+            bar = egui::Panel::top("call-bar").exact_size(56.).show(&mut ui, |_| {}).response.rect;
+            rail_background(&ui, crate::chat_background(&t), 0.);
+        });
+        out.textures_delta.clear();
+        let rail: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == crate::chat_background(&t) => Some(r.rect),
+            _ => None,
+        }).collect();
+        assert!(!rail.is_empty() && rail.iter().all(|r| !r.intersect(bar).is_positive()), "{bar:?} {rail:?}");
     }
 
     #[test]
