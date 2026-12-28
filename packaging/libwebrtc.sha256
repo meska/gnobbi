@@ -1,10 +1,12 @@
 # What packaging/build-libwebrtc.sh gave on 2026-12-28, WebRTC a6e44487fb2a1bf9d6e741fe25cb21d21d478215,
-# each built twice with identical bytes. Check from the work directory: sha256sum -c (macOS: shasum -a 256 -c)
+# Linux and macOS each built twice with identical bytes, Windows once. Check from the work directory: sha256sum -c (macOS: shasum -a 256 -c)
 # with --ignore-missing. The bytes also depend on the host: linux-x64 with GNU ar 2.40 (Debian),
-# mac-* with Xcode 27.3 (27C47). Another host or a GitHub runner may give different hashes.
+# mac-* with Xcode 27.3 (27C47), win-x64 with Visual Studio 2022 17.12 (MSVC 14.42). Another host or a GitHub runner may give different hashes.
 d4184ed1a35d0b27a40be0a5c09eaf1b70f108edd8206036aa53f2bf1f49dfdd  linux-x64-release/lib/libwebrtc.a
 31cdf5b8de2c2e1205ebe25bf1984a9653371ab8ff6f6c089f007d79af0e27fd  webrtc-linux-x64-release.zip
 ae8f499db5c1a9afb57a3a43be82c1faf7a16f241f4085772477de9bdda07788  mac-arm64-release/lib/libwebrtc.a
 ac1525484cc972e8b7149a7b3f878d166b34dc70f9e6b559c62552c4b74c6b71  webrtc-mac-arm64-release.zip
 0eafda7caef300a597fe58327b03695278bfb138ac9e49de8d35eda88abc42dd  mac-x64-release/lib/libwebrtc.a
 4cbcd9b432072cdbfd0167d5e4726e148e84cf8cedaa6c09731c552a4a898272  webrtc-mac-x64-release.zip
+1b76de21dd026ef8ef0bda0ee47c6565c4956f02aed863fe0b374aaa3e6e2758  win-x64-release/lib/webrtc.lib
+63a9baa97d899b61a02179b4ecacaa3705301dc6032cfecfbb28162c93511325  webrtc-win-x64-release.zip
