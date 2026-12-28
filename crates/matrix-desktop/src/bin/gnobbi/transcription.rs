@@ -118,6 +118,17 @@ fn progress(percent: u8, downloading: bool) -> String {
     label.replace("{n}", &percent.min(100).to_string())
 }
 
+/// Status and buttons on one centred line; what does not fit moves whole to the next one. The timeline's rows are only as
+/// tall as egui's text and its labels wrap word by word: here the row is as tall as a button and nothing wraps inside.
+fn status_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = crate::metrics::button();
+        ui.spacing_mut().item_spacing.x = crate::metrics::get().gap;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.horizontal_wrapped(add).inner
+    }).inner
+}
+
 pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
     let secondary = |text: &str| RichText::new(text).color(rgb(t.secondary));
     match row {
@@ -125,18 +136,20 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
             ui.add(egui::Label::new(secondary(text.as_str())).wrap().selectable(true));
         }
         Row::Empty => { ui.label(secondary(i18n::t("No speech"))); }
-        Row::Failed(error) => return ui.horizontal_wrapped(|ui| {
+        Row::Failed(error) => return status_row(ui, |ui| {
             ui.colored_label(rgb(t.text), error.label());
             button(ui, i18n::t("Retry")).then_some(Press::Start)
-        }).inner,
-        _ => return ui.horizontal_wrapped(|ui| {
+        }),
+        _ => return status_row(ui, |ui| {
             match row {
                 Row::Consent => if button(ui, download()) { return Some(Press::Download); },
                 Row::ConsentPair(mb) => if button(ui, &i18n::t("Download · {n} MB").replace("{n}", &mb.to_string())) { return Some(Press::Download); },
                 Row::Download(n) | Row::Running(Some(n)) => {
                     let label = progress(*n, matches!(row, Row::Download(_)));
-                    ui.vertical(|ui| {
-                        ui.set_width(120.);
+                    // Sized beforehand: a column laid out as it comes hangs from the top of the row.
+                    let text = ui.painter().layout_no_wrap(label.clone(), egui::TextStyle::Body.resolve(ui.style()), rgb(t.secondary)).size();
+                    let size = egui::vec2(text.x.max(120.), text.y + ui.spacing().item_spacing.y + 4.);
+                    ui.allocate_ui_with_layout(size, crate::dir::col(), |ui| {
                         let title = ui.label(secondary(&label));
                         ui.add(egui::ProgressBar::new(f32::from(*n) / 100.).fill(rgb(t.accent)).desired_width(120.).desired_height(4.)).labelled_by(title.id);
                     });
@@ -148,7 +161,7 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
                 _ => unreachable!(),
             }
             button(ui, i18n::t("Cancel")).then_some(Press::Cancel)
-        }).inner,
+        }),
     }
     None
 }
@@ -315,6 +328,61 @@ mod tests {
         let t = &matrix_desktop::LIGHT;
         let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| { bubble(ui, &row("ciao mondo"), t); })).last().unwrap();
         assert!(nodes.iter().any(|(l, _)| l == "ciao mondo"), "{nodes:?}");
+    }
+
+    /// The rects of a status row as the timeline draws it (touch: it lowers the row height back to egui's), in a `width` wide column.
+    fn status_rects(state: &Row, width: f32, touch: bool) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
+        crate::mobile::FORCE_TOUCH.set(touch);
+        let ctx = context();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.))), ..Default::default() };
+        let (mut buttons, mut rest) = (vec![], vec![]);
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                ui.spacing_mut().interact_size.y = egui::style::Spacing::default().interact_size.y;
+                ui.spacing_mut().item_spacing.x = 0.;
+                ui.vertical(|ui| { bubble(ui, state, &matrix_desktop::DARK); });
+            });
+            out.textures_delta.clear();
+            (buttons, rest) = (vec![], vec![]);
+            for (_, n) in out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes) {
+                use egui::accesskit::Role;
+                let Some(b) = n.bounds() else { continue };
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                match n.role() {
+                    Role::Button => buttons.push(rect),
+                    Role::Label | Role::ProgressIndicator => rest.push(rect),
+                    _ => {}
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        (buttons, rest)
+    }
+
+    #[test]
+    fn status_and_buttons_never_overlap_and_share_a_centre_line() {
+        let states = [Row::Consent, Row::ConsentPair(132), Row::Download(100), Row::Queued, Row::Running(None), Row::Running(Some(100)),
+            Row::Failed(Error::Storage), Row::Failed(Error::Translation)];
+        // 436 and 1280 windows' bubbles, the phone at zoom 150, and a column too narrow for one line.
+        let mut bad = std::collections::BTreeSet::new();
+        for (width, touch) in [(330., true), (250., true), (160., true), (330., false), (160., false)] {
+            for (n, state) in states.iter().enumerate() {
+                let (buttons, rest) = status_rects(state, width, touch);
+                let mut fail = |why: &str| { bad.insert(format!("{why}: state {n}, {width} pt, touch {touch}: buttons {buttons:?} status {rest:?}")); };
+                if buttons.is_empty() { fail("no button"); continue; }
+                let all: Vec<_> = buttons.iter().chain(&rest).collect();
+                for (i, a) in all.iter().enumerate() {
+                    if a.left() < -0.5 || a.right() > width + 0.5 { fail("outside"); }
+                    if all[i + 1..].iter().any(|b| a.expand(1.).intersects(b.expand(1.))) { fail("overlap or touching"); }
+                }
+                if rest.is_empty() { continue; }
+                let status = rest.iter().fold(egui::Rect::NOTHING, |all, r| all.union(*r));
+                let parts = if matches!(state, Row::Download(_) | Row::Running(Some(_))) { vec![status] } else { rest.clone() };
+                if buttons.iter().any(|b| b.top() < status.bottom() && parts.iter().any(|r| (r.center().y - b.center().y).abs() > 1.)) { fail("not centred"); }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

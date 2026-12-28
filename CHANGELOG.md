@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Messaggi vocali: lo stato della trascrizione (e della traduzione) e i pulsanti «Annulla», «Scarica» e «Riprova» stanno su una riga allineata; il pulsante che non ci sta va a capo intero.
 - Messaggi vocali: sotto la trascrizione c'è «Traduci», nella lingua di Gnobbi (italiano, inglese, francese, tedesco o spagnolo). La traduzione avviene sul dispositivo, dopo aver scaricato il modello con il tuo consenso; su iPhone serve iOS 26.
 
 ## 0.4.0 - 2026-12-28
