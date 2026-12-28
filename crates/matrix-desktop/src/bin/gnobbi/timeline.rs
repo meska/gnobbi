@@ -1251,6 +1251,8 @@ pub struct Heights {
     menu_changed: bool,
     /// A glue to the end is still travelling (a batch of rows taller than the slack arrived): keep following until the end is reached or the reader takes over.
     gluing: bool,
+    /// The list's id at the last frame: the only one whose page keys count as the reader taking over.
+    area: Option<egui::Id>,
     /// A freshly opened room stays unpainted until its rows are measured and the bottom anchor holds: no guessed-height frames on screen.
     ready: bool,
     passes: u8,
@@ -2164,7 +2166,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
         heights.pin = Some((id.clone(), 0, 0));
     }
     // The reader took over (wheel, drag, touch scroll): let go.
-    let key_scrolled = crate::scroll_keys::used(ui.ctx());
+    let key_scrolled = crate::scroll_keys::used(ui.ctx(), heights.area);
     if (key_scrolled || ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO || i.pointer.is_decidedly_dragging())) && jump.is_none() {
         heights.pin = None;
     }
@@ -2450,6 +2452,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             glued = true;
         }
     });
+    heights.area = Some(out.id);
     heights.visible = visible;
     heights.on_screen = on_screen;
     if let Some((_, frames, still)) = &mut heights.pin {

@@ -752,9 +752,9 @@ pub fn key_scroll_targets(viewport: crate::ViewportId) -> Id {
     Id::new(("key_scroll_targets", viewport))
 }
 
-/// Temporary data: `(Id, f32)`, the area a key asked to scroll vertically and by how much (infinite: to that end).
-pub fn key_scroll_request() -> Id {
-    Id::new("key_scroll_request")
+/// Temporary data: `(Id, f32)`, the area of `viewport` a key asked to scroll vertically and by how much (infinite: to that end).
+pub fn key_scroll_request(viewport: crate::ViewportId) -> Id {
+    Id::new(("key_scroll_request", viewport))
 }
 
 struct Prepared {
@@ -1478,7 +1478,7 @@ impl Prepared {
             let request = ui.ctx().data_mut(|d| {
                 d.get_temp_mut_or_default::<Vec<(Id, crate::LayerId, Rect)>>(key_scroll_targets(viewport))
                     .push((id, layer, inner_rect));
-                d.get_temp::<(Id, f32)>(key_scroll_request())
+                d.get_temp::<(Id, f32)>(key_scroll_request(viewport))
             });
             if let Some((target, delta)) = request
                 && target == id

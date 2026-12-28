@@ -65,13 +65,15 @@ struct Rig {
     /// What `show` returned as the message the menu was asked for, and the message lifted once it opened (the app's `s.lift`).
     menu: Option<matrix_domain::ScopedTimelineId>,
     lift: Option<matrix_domain::ScopedTimelineId>,
+    /// Another list beside the timeline, for keys that are not meant for it.
+    side: bool,
     /// Frame length (s) and where the finger is, for the touch helpers.
     dt: f64,
 }
 
 impl Rig {
     fn new(rows: usize) -> Self {
-        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.), acts: Acts::default(), texts: Vec::new(), menu: None, lift: None, dt: 0.05 };
+        let mut rig = Rig { ctx: egui::Context::default(), events: (0..rows).map(|i| msg(&format!("m{i}"), 2)).collect(), heights: Heights::default(), pictures: Pictures::default(), avatars: Avatars::default(), time: 0., jump: None, wants_frame: false, size: egui::vec2(400., 400.), acts: Acts::default(), texts: Vec::new(), menu: None, lift: None, side: false, dt: 0.05 };
         rig.settle();
         assert!(rig.heights.ready, "the room never finished opening");
         rig
@@ -86,7 +88,11 @@ impl Rig {
         let (events, heights, pictures, avatars, jump) = (&self.events, &mut self.heights, &self.pictures, &self.avatars, self.jump);
         let mut acts = Acts { lift: self.lift.clone().map(|id| (id, 1.)), ..Default::default() };
         let mut menu = None;
+        let side = self.side;
         let mut out = self.ctx.run_ui(raw, |ui| {
+            if side {
+                egui::Panel::left("side").exact_size(100.).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 20., 100, |ui, rows| for i in rows { ui.label(format!("{i}")); }));
+            }
             menu = show(ui, 0, events, &history, heights, pictures, avatars, &mut acts, 3, &Default::default(), &tokens, jump, None).2;
         });
         // What the app does with the answer (main.rs): a long press lifts the bubble and the finger's drag lets go.
@@ -1208,4 +1214,56 @@ fn page_home_and_end_keys_move_the_chat_and_stay_there() {
     press(&mut rig, egui::Key::End);
     assert_eq!(last(&rig), Some(rig.events.len() - 1), "End: the last message");
     assert!(rig.heights.at_bottom);
+}
+
+fn key_events(key: egui::Key) -> Vec<egui::Event> {
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }).into()
+}
+
+/// A jump whose pin is still holding, then a page key with the pointer at `x`.
+fn key_after_a_jump(x: f32) -> Rig {
+    let mut rig = Rig::new(2);
+    crate::scroll_keys::install(&rig.ctx);
+    rig.side = true;
+    rig.size = egui::vec2(500., 400.);
+    rig.events = (0..200).map(|i| msg(&format!("m{i}"), 6)).collect();
+    rig.settle();
+    rig.jump = Some(100);
+    rig.frame(vec![]);
+    rig.jump = None;
+    let mut events = vec![egui::Event::PointerMoved(egui::pos2(x, 200.))];
+    events.extend(key_events(egui::Key::PageUp));
+    rig.frame(events);
+    rig
+}
+
+#[test]
+fn a_page_key_on_the_timeline_lets_go_of_the_jump_target() {
+    assert!(key_after_a_jump(300.).heights.pin.is_none(), "the key did not release the pin");
+    assert!(key_after_a_jump(50.).heights.pin.is_some(), "a key for another list released the pin");
+}
+
+/// A tall batch arrives at the bottom and, while the glue to the end travels, a page key with the pointer at `x`.
+fn key_while_gluing(x: f32) -> Rig {
+    let mut rig = Rig::new(ROWS);
+    crate::scroll_keys::install(&rig.ctx);
+    rig.side = true;
+    rig.size = egui::vec2(500., 400.);
+    rig.settle();
+    rig.events.extend((0..10).map(|i| msg(&format!("new{i}"), 6)));
+    rig.frame(vec![]);
+    assert!(rig.heights.gluing, "no glue on the way");
+    let mut events = vec![egui::Event::PointerMoved(egui::pos2(x, 200.))];
+    events.extend(key_events(egui::Key::PageUp));
+    rig.frame(events);
+    rig
+}
+
+#[test]
+fn a_page_key_on_the_timeline_takes_over_from_the_glue_to_the_end() {
+    let mut rig = key_while_gluing(300.);
+    assert!(!rig.heights.gluing, "the glue went on over the key");
+    rig.settle();
+    assert!(!rig.heights.at_bottom, "pulled back to the end");
+    assert!(key_while_gluing(50.).heights.gluing, "a key for another list stopped the glue");
 }

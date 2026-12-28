@@ -115,11 +115,13 @@ pub struct State {
     hold: Option<(String, f32)>,
     /// The date (ms) of the item given to `restore`: the search for it ends at older ones.
     sought: Option<u64>,
+    /// The list's id at the last frame, for the page keys.
+    area: Option<egui::Id>,
 }
 
 impl State {
     pub fn new(scope: matrix_domain::RoomScope, tab: Tab) -> Self {
-        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None }
+        Self { scope, tab, in_window: false, direct: false, items: Vec::new(), more: MoreHits::Loading, visible: Vec::new(), goal: None, reveal: None, lit: None, top: None, hold: None, sought: None, area: None }
     }
 
     /// The item that says where the view is, for a later `restore`; `None` at the top of the list.
@@ -286,8 +288,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         let scrolled = ui.clip_rect().top() - ui.cursor().top() > 8.;
         ui.add_space(2.);
         let width = ui.available_width();
-        // A finger or the wheel says where to be: nothing is brought back over it.
-        if ui.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta().y != 0.) {
+        // A finger, the wheel or a page key says where to be: nothing is brought back over it.
+        if crate::scroll_keys::used(ui.ctx(), st.area) || ui.input(|i| i.pointer.is_decidedly_dragging() || i.smooth_scroll_delta().y != 0.) {
             (st.hold, st.sought) = (None, None);
         }
         // Items came in or left above the first one on screen (news, a refresh): it stays where it was.
@@ -444,6 +446,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut State, pictures: &crate::timeline::Pictu
         }
         ui.add_space(8.);
     });
+    st.area = Some(area.id);
     crate::touch_list::after(ui.ctx(), &area);
     out
 }
@@ -689,6 +692,47 @@ mod tests {
             output.textures_delta.clear();
         }
         asked
+    }
+
+    /// A restore still waiting for older pages, then the reader moves with `act`: the first item on screen before and after the page lands.
+    fn restore_then(act: Vec<egui::Event>) -> (usize, usize) {
+        let ctx = crate::icons::test_context();
+        crate::scroll_keys::install(&ctx);
+        let mut st = State::new(scope(), Tab::Photos);
+        st.set(held(100));
+        st.restore("$e150", Some(0));
+        let pictures = crate::timeline::Pictures::default();
+        let mut step = 0;
+        let mut frames = |st: &mut State, mut events: Vec<egui::Event>| {
+            for _ in 0..6 {
+                step += 1;
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 800.))), time: Some(f64::from(step) * 0.05), events: std::mem::take(&mut events), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| { show(ui, st, &pictures, None, &Default::default(), 5, &matrix_desktop::LIGHT); });
+                out.textures_delta.clear();
+            }
+        };
+        frames(&mut st, vec![]);
+        frames(&mut st, act);
+        let before = st.top.as_ref().map_or(0, |t| t.2);
+        st.set(SharedState { more: MoreHits::None, ..held(300) });
+        frames(&mut st, vec![]);
+        (before, st.top.as_ref().map_or(0, |t| t.2))
+    }
+
+    #[test]
+    fn the_wheel_cancels_a_pending_restore() {
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., -300.), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown };
+        let (before, after) = restore_then(vec![egui::Event::PointerMoved(egui::pos2(100., 300.)), wheel]);
+        assert!(before > 0, "the wheel moved");
+        assert_eq!(after, before, "the page that lands does not pull the view away");
+    }
+
+    #[test]
+    fn a_scroll_key_cancels_a_pending_restore_like_the_wheel() {
+        let key = |pressed| egui::Event::Key { key: egui::Key::PageDown, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        let (before, after) = restore_then(vec![key(true), key(false)]);
+        assert!(before > 0, "PageDown moved");
+        assert_eq!(after, before, "the page that lands does not pull the view away");
     }
 
     fn held(n: usize) -> SharedState {
