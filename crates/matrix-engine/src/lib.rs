@@ -337,6 +337,8 @@ mod video_orientation;
 #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))] // Apple only turns, the rest is Media Foundation's
 mod video_pixels;
 pub mod video_play;
+#[cfg(any(target_os = "ios", target_os = "macos", test))]
+pub(crate) mod video_webm;
 pub mod wake;
 pub use generation::{GenerationExhausted, RequestTag, ViewRequests};
 mod channel;

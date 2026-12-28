@@ -4,7 +4,7 @@
 - Sticker e GIF di altri: nel foglio che si apre toccandoli non c'è più la stellina; resta solo «Aggiungi ai miei sticker» o «Aggiungi alle mie GIF», come tastino sopra l'immagine.
 - Invio posizione su desktop: l'ultimo punto e zoom inviati si ricordano anche dopo il riavvio, cifrati sul dispositivo.
 - Chat aperta da una notifica (o mentre arrivano messaggi nuovi): il messaggio resta in fondo al suo posto, non più sopra messaggi più vecchi.
-
+- macOS e iPhone: i video WebM (VP9 o AV1 con audio Opus) si riproducono dentro Gnobbi, con miniatura, autoplay, barra e muto come gli MP4, quando il sistema ha il decoder (nel simulatore iOS non c'è). Gli altri (VP8, Vorbis, 4:4:4) mostrano subito la riga di errore invece di restare fermi.
 - Messaggi vocali: un solo pulsante di download per messaggio, con «Trascrivi» (poi «Nascondi trascrizione») accanto, dove la trascrizione è disponibile.
 - Impostazioni su telefono (Android e iPhone): non compaiono più le voci che valgono solo su computer («Chiudi nella tray», la scelta «Icona» e la sezione «Sistema» vuota).
 - Desktop: PagSu e PagGiù scorrono di una schermata, Inizio e Fine vanno in cima e in fondo (chat, thread, lista stanze, galleria, pannelli, impostazioni). La lista scelta è quella sotto il puntatore, altrimenti la chat; mentre si scrive un messaggio Inizio e Fine restano al testo e PagSu/PagGiù scorrono la chat.

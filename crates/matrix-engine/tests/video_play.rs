@@ -39,6 +39,37 @@ fn main() {
     assert!(player.playing());
     drop(player);
 
+    // WebM from memory: VP9 with Opus plays (pictures, length, seek); what has no decoder fails instead of staying black.
+    let webm = VideoPlayer::open_memory(std::sync::Arc::from(&include_bytes!("fixtures/vp9_opus.webm")[..]));
+    // The iOS Simulator has no VP9 decoder: there the answer is «cannot», at once.
+    if cfg!(target_abi = "sim") {
+        assert!(webm.is_none(), "no VP9 decoder in the Simulator");
+    } else {
+        let webm = webm.expect("VP9 and Opus open");
+        webm.mute(true);
+        webm.play();
+        let start = Instant::now();
+        let mut red = 0;
+        while start.elapsed().as_secs() < 8 && !webm.failed() && red < 3 {
+            turn();
+            if let Some(f) = webm.frame() {
+                assert_eq!((f.width, f.height), (320, 240));
+                if f.rgba[0] > 200 && f.rgba[1] < 60 && f.rgba[2] < 60 { red += 1; }
+            }
+        }
+        assert!(!webm.failed() && red >= 3, "red {red}");
+        assert!((0.9..1.2).contains(&webm.duration()), "length {}", webm.duration());
+        webm.pause();
+        webm.seek(0.7);
+        for _ in 0..30 { turn(); }
+        // The default tolerance may land on the keyframe at 0.5, as for any MP4.
+        assert!((0.45..0.8).contains(&webm.position()), "seek {}", webm.position());
+        println!("webm: ok");
+    }
+    for (name, bytes) in [("vp8", &include_bytes!("fixtures/vp8.webm")[..]), ("vorbis", &include_bytes!("fixtures/vp9_vorbis.webm")[..])] {
+        assert!(VideoPlayer::open_memory(std::sync::Arc::from(bytes)).is_none(), "{name} is not covered");
+    }
+
     let path = std::env::temp_dir().join(format!("not-video-{}.mp4", std::process::id()));
     std::fs::write(&path, b"nope").unwrap();
     let broken = VideoPlayer::open(&path).expect("opens, fails a moment later");

@@ -55,7 +55,7 @@ impl VideoPlayer {
     }
     /// Plays from memory: nothing is written to disk (the bytes may be a decrypted attachment). Same rules as `open`.
     pub fn open_memory(bytes: Arc<[u8]>) -> Option<Self> {
-        av::Av::open_memory(bytes).map(|av| Self { av })
+        av::Av::open_memory(crate::video_webm::playable(bytes)?).map(|av| Self { av })
     }
     /// A looping player starts over at the end and never pauses there; a non-looping one pauses on the last frame.
     pub fn set_looping(&self, on: bool) { self.av.set_looping(on) }

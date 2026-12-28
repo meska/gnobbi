@@ -135,6 +135,8 @@ pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>>
     use std::{io::Write, sync::atomic::{AtomicU64, Ordering}};
 
     static NAMES: AtomicU64 = AtomicU64::new(0);
+    // A WebM is repacked as MP4 first (`video_webm`); what cannot be has no poster.
+    let file = crate::video_webm::playable(file.into())?;
     // QuickTime brand «qt  » at byte 8, anything else MP4 (AVFoundation picks the container by the extension).
     let ext = if file.get(8..12) == Some(b"qt  ") { "mov" } else { "mp4" };
     let path = dir.join(format!("poster-{}-{}.{ext}", std::process::id(), NAMES.fetch_add(1, Ordering::Relaxed)));
@@ -147,7 +149,7 @@ pub(crate) fn first_frame(file: &[u8], dir: &std::path::Path) -> Option<Vec<u8>>
     let mut temp = crate::fsx::private_file(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(&path).ok()?;
     let _remove = Remove(path);
-    temp.write_all(file).ok()?;
+    temp.write_all(&file).ok()?;
 
     unsafe {
         let url = NSURL::fileURLWithPath(&NSString::from_str(_remove.0.to_str()?));
@@ -250,5 +252,14 @@ mod apple_tests {
         let [r, g, b, _] = image::load_from_memory(&png).unwrap().into_rgba8().get_pixel(32, 24).0;
         assert!(r > 200 && g < 60 && b < 60, "a clip fading in from black gets a lit frame: {r} {g} {b}");
         assert!(super::test_first_frame(b"not a video at all").is_none());
+        // WebM: repacked for AVFoundation; a codec without a system decoder has no poster.
+        let webm = super::test_first_frame(include_bytes!("../tests/fixtures/vp9_opus.webm"));
+        if cfg!(target_abi = "sim") {
+            assert!(webm.is_none());
+        } else {
+            let [r, g, b, _] = image::load_from_memory(&webm.expect("a VP9 frame")).unwrap().into_rgba8().get_pixel(160, 120).0;
+            assert!(r > 200 && g < 60 && b < 60, "red webm: {r} {g} {b}");
+        }
+        assert!(super::test_first_frame(include_bytes!("../tests/fixtures/vp8.webm")).is_none());
     }
 }

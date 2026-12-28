@@ -75,6 +75,9 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVPixelBuffer", "CVImageBuffer", "CVBuffer", "CVReturn"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGImage", "CGContext", "CGBitmapContext", "CGColorSpace"] }
+# WebM for AVFoundation (src/video_webm.rs): unpack the tracks, pack them as MP4 in memory.
+matroska-demuxer = "=0.8.3"
+mp4-atom = "=0.18.0"
 
 # Android: reqwest's platform verifier needs JNI and Java classes the NativeActivity app does not have, so TLS uses the embedded Mozilla roots.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -98,6 +101,9 @@ name = "sdk_smoke"
 required-features = ["sdk"]
 
 [dev-dependencies]
+# src/video_webm.rs is tested on every platform.
+matroska-demuxer = "=0.8.3"
+mp4-atom = "=0.18.0"
 # The version matrix-sdk-ui uses: src/stable_waker.rs is tested on the real cell.
 async_cell = "=0.2.3"
 tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["env-filter", "fmt", "std"] }

@@ -412,6 +412,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - matrix-sdk-ui 0.20.1 — Apache-2.0 — https://github.com/matrix-org/matrix-rust-sdk — vendored with local modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.
 - matrix_indexed_db_futures 0.7.0 — MIT — https://github.com/matrix-org/rust-indexed-db
 - matrix_indexed_db_futures_macros_internal 1.0.0 — MIT — https://github.com/matrix-org/rust-indexed-db
+- matroska-demuxer 0.8.3 — Zlib OR MIT OR Apache-2.0 — https://github.com/hasenbanck/matroska-demuxer
 - md5 0.8.1 — Apache-2.0 OR MIT — https://github.com/stainless-steel/md5
 - measure_time 0.9.0 — MIT — https://github.com/PSeitz/rust_measure_time
 - memchr 2.8.3 — Unlicense OR MIT — https://github.com/BurntSushi/memchr
@@ -426,6 +427,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - miniz_oxide 0.9.1 — MIT OR Zlib OR Apache-2.0 — https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 - mio 1.2.6 — MIT — https://github.com/tokio-rs/mio
 - moxcms 0.8.1 — BSD-3-Clause OR Apache-2.0 — https://github.com/awxkee/moxcms.git
+- mp4-atom 0.18.0 — MIT OR Apache-2.0 — https://github.com/kixelated/mp4-atom
 - muda 0.22.0 — Apache-2.0 OR MIT — https://github.com/tauri-apps/muda
 - muldiv 1.0.1 — MIT — https://github.com/sdroege/rust-muldiv
 - murmurhash32 0.4.0 — MIT — https://github.com/quickwit-inc/murmurhash32
