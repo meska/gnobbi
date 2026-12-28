@@ -129,6 +129,10 @@ name = "caption_variants"
 required-features = ["sdk"]
 
 [[test]]
+name = "sync_backoff"
+required-features = ["sdk"]
+
+[[test]]
 name = "sliding_sync_probe"
 required-features = ["sdk"]
 

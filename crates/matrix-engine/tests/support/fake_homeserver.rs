@@ -32,6 +32,8 @@ struct State {
     /// Mute server: TCP stays open but sliding sync is never answered (held forever), including
     /// requests already in flight when it turns on.
     mute: bool,
+    /// The encryption sync (the one with to-device) is refused with this 400 errcode; the room list is not.
+    reject_encryption: Option<&'static str>,
     pos: u64,
     rate_limited_join: bool,
     /// Classic `/v3/sync` hands out a `s…` token; sliding sync refuses it as `to_device.since`
@@ -61,6 +63,7 @@ impl Fake {
                 sync: SyncMode::Normal,
                 outage: false,
                 mute: false,
+                reject_encryption: None,
                 pos: 0,
                 rate_limited_join: false,
                 bad_to_device: None,
@@ -105,6 +108,13 @@ impl Fake {
             self.cut.notify_waiters();
         }
     }
+    pub fn reject_encryption(&self, errcode: Option<&'static str>) {
+        self.state.lock().unwrap().reject_encryption = errcode;
+        // A long-poll already held must not delay the next refusal.
+        if errcode.is_some() {
+            self.cut.notify_waiters();
+        }
+    }
     /// Mute server from now on: accept, read, never answer sliding sync, never close.
     pub fn set_mute(&self, on: bool) {
         self.state.lock().unwrap().mute = on;
@@ -129,7 +139,7 @@ impl Fake {
     }
 
     async fn serve(self, mut socket: TcpStream) {
-        let Some((method, path, request)) = read_request(&mut socket).await else {
+        let Some((method, path, body)) = read_request(&mut socket).await else {
             return;
         };
         if self.state.lock().unwrap().outage {
@@ -139,7 +149,7 @@ impl Fake {
         let bad_to_device = self.state.lock().unwrap().bad_to_device;
         let reply = match kind(&path) {
             "sliding" if bad_to_device.is_some() && path.contains("/v3/sync") => Some((200, r#"{"next_batch":"s72_1"}"#.to_owned())),
-            "sliding" if bad_to_device.is_some() && request.contains(r#""since":"s72_1""#) => Some((
+            "sliding" if bad_to_device.is_some() && body.contains(r#""since":"s72_1""#) => Some((
                 400,
                 serde_json::json!({"errcode": "M_INVALID_PARAM", "error": bad_to_device}).to_string(),
             )),
@@ -156,6 +166,22 @@ impl Fake {
                 200,
                 r#"{"user_id":"@a:fake.test","device_id":"D"}"#.to_owned(),
             )),
+            "sliding" if body.contains(r#""conn_id":"encryption""#) => {
+                let reject = self.state.lock().unwrap().reject_encryption;
+                match reject {
+                    Some(errcode) => {
+                        self.note(format!("{method} encryption rejected {errcode}"));
+                        Some((400, format!(r#"{{"errcode":"{errcode}","error":"refused"}}"#)))
+                    }
+                    None => {
+                        let reply = self.sliding(&path).await;
+                        if reply.is_some() {
+                            self.note(format!("{method} encryption accepted"));
+                        }
+                        reply
+                    }
+                }
+            }
             "sliding" => self.sliding(&path).await,
             "members" => {
                 self.note(format!("{method} members -> held"));

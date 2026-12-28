@@ -2,6 +2,8 @@
 
 ## Non ancora rilasciato
 
+- Sincronizzazione che restava «in attesa della rete» con un server Synapse recente, dopo l'aggiornamento da una versione vecchia dell'app: riparata da sola.
+- Sincronizzazione rifiutata dal server (errore 400): i tentativi si diradano fino a uno ogni 30 secondi, invece di ripetersi di continuo.
 - Aggiornamento di matrix-rust-sdk a 0.21.0: accesso e chiavi salvati restano.
 - Ritorno dal background: la chat aperta mostra gli ultimi messaggi in fondo, con quelli nuovi sotto. Prima i messaggi più vecchi potevano finire in fondo al posto degli ultimi.
 - Chat scorsa indietro: dopo l'arrivo di messaggi nuovi i messaggi più vecchi si caricano ancora, invece di restare su «Impossibile caricare».

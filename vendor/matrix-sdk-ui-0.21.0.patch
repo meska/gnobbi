@@ -108,3 +108,179 @@ diff -ruN a/src/timeline/controller/aggregations.rs b/src/timeline/controller/ag
      let TimelineItemContent::MsgLike(content) = item.content() else {
          info!("Edit of message event applies to {:?}, discarding", item.content().debug_string());
          return false;
+diff -ruN a/src/sync_service.rs b/src/sync_service.rs
+--- a/src/sync_service.rs
++++ b/src/sync_service.rs
+@@ -24,7 +24,14 @@
+ //! sync, if that is not desirable, the offline support for the [`SyncService`]
+ //! may be enabled using the [`SyncServiceBuilder::with_offline_mode`] setting.
+
+-use std::{pin::pin, sync::Arc, time::Duration};
++use std::{
++    pin::pin,
++    sync::{
++        Arc,
++        atomic::{AtomicU32, Ordering},
++    },
++    time::Duration,
++};
+
+ use eyeball::{SharedObservable, Subscriber};
+ use futures_util::{
+@@ -53,6 +60,20 @@
+
+ const OFFLINE_MODE_SLEEP_TIME: Duration = Duration::from_secs(1);
+
++/// Gnobbi: longest wait before sending again a sliding sync the server rejects
++/// with a 400. Short, because the other sync is stopped meanwhile.
++const REJECTED_SYNC_MAX_DELAY: Duration = Duration::from_secs(30);
++
++/// Gnobbi: `/versions` says nothing about a request the server refuses, so
++/// wait 1, 2, 4... seconds before repeating it.
++fn rejected_sync_delay(strikes: u32) -> Duration {
++    Duration::from_secs(1 << strikes.saturating_sub(1).min(5)).min(REJECTED_SYNC_MAX_DELAY)
++}
++
++/// Indexes of the two syncs in the supervisor's count of rejections.
++const ROOM_LIST: usize = 0;
++const ENCRYPTION: usize = 1;
++
+ /// Current state of the application.
+ ///
+ /// This is a high-level state indicating what's the status of the underlying
+@@ -159,6 +180,7 @@
+     async fn offline_check(
+         client: &Client,
+         receiver: &mut Receiver<TerminationReport>,
++        delay: Duration,
+     ) -> Option<TerminationReport> {
+         info!("Entering the offline mode");
+
+@@ -186,6 +208,9 @@
+         };
+
+         let wait_to_be_online = async move {
++            // Gnobbi: inside this future, so `stop()` and `start()` cut it short.
++            sleep(delay).await;
++
+             loop {
+                 // Encountering network failures when sending a request which
+                 // has with no retry limit set in the `RequestConfig` are
+@@ -259,6 +284,10 @@
+         let offline_mode = inner.with_offline_mode;
+         let parent_span = inner.parent_span.clone();
+
++        // Gnobbi: consecutive 400s of each sync (room list, encryption), zeroed by
++        // that sync's own success: one working must not reset the other.
++        let strikes = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
++
+         let future = async move {
+             loop {
+                 let (room_list_task, encryption_sync_task) = Self::spawn_child_tasks(
+@@ -267,6 +296,7 @@
+                     sync_permit_guard,
+                     sender.clone(),
+                     parent_span.clone(),
++                    strikes.clone(),
+                 )
+                 .await;
+
+@@ -324,13 +354,22 @@
+
+                 let has_unknown_token = report.has_unknown_token();
+
++                let delay = match report.origin {
++                    TerminationOrigin::RoomList if report.is_rejected() => Some(ROOM_LIST),
++                    TerminationOrigin::EncryptionSync if report.is_rejected() => Some(ENCRYPTION),
++                    _ => None,
++                }
++                .map_or(Duration::ZERO, |sync| {
++                    rejected_sync_delay(strikes[sync].fetch_add(1, Ordering::Relaxed) + 1)
++                });
++
+                 if let Some(error) = report.error {
+                     if offline_mode & !has_unknown_token {
+                         state.set(State::Offline);
+
+                         let client = room_list_service.client();
+
+-                        if let Some(report) = Self::offline_check(client, &mut receiver).await {
++                        if let Some(report) = Self::offline_check(client, &mut receiver, delay).await {
+                             if let Some(error) = report.error {
+                                 state.set(State::Error(Arc::new(error)));
+                             } else {
+@@ -366,10 +405,11 @@
+         sync_permit_guard: MaybeAcquiredPermit,
+         sender: Sender<TerminationReport>,
+         parent_span: Span,
++        strikes: Arc<[AtomicU32; 2]>,
+     ) -> (JoinHandle<()>, JoinHandle<()>) {
+         // First, take care of the room list.
+         let room_list_task = spawn(
+-            Self::room_list_sync_task(room_list_service, sender.clone())
++            Self::room_list_sync_task(room_list_service, sender.clone(), strikes.clone())
+                 .instrument(parent_span.clone()),
+         );
+
+@@ -379,6 +419,7 @@
+                 encryption_sync_service,
+                 sender.clone(),
+                 sync_permit_guard.acquire().await,
++                strikes,
+             )
+             .instrument(parent_span),
+         );
+@@ -390,6 +431,7 @@
+         encryption_sync: Arc<EncryptionSyncService>,
+         sender: Sender<TerminationReport>,
+         sync_permit_guard: OwnedMutexGuard<EncryptionSyncPermit>,
++        strikes: Arc<[AtomicU32; 2]>,
+     ) {
+         let encryption_sync_stream = encryption_sync.sync(sync_permit_guard);
+         let mut encryption_sync_stream = pin!(encryption_sync_stream);
+@@ -397,7 +439,7 @@
+         let termination_report = loop {
+             match encryption_sync_stream.next().await {
+                 Some(Ok(())) => {
+-                    // Carry on.
++                    strikes[ENCRYPTION].store(0, Ordering::Relaxed);
+                 }
+                 Some(Err(error)) => {
+                     let termination_report = TerminationReport::encryption_sync(Some(error));
+@@ -426,6 +468,7 @@
+     async fn room_list_sync_task(
+         room_list_service: Arc<RoomListService>,
+         sender: Sender<TerminationReport>,
++        strikes: Arc<[AtomicU32; 2]>,
+     ) {
+         let room_list_stream = room_list_service.sync();
+         let mut room_list_stream = pin!(room_list_stream);
+@@ -433,7 +476,7 @@
+         let termination_report = loop {
+             match room_list_stream.next().await {
+                 Some(Ok(())) => {
+-                    // Carry on.
++                    strikes[ROOM_LIST].store(0, Ordering::Relaxed);
+                 }
+                 Some(Err(error)) => {
+                     let termination_report = TerminationReport::room_list(Some(error));
+@@ -765,6 +808,19 @@
+             }
+             _ => false,
+         }
++    }
++
++    /// Gnobbi: a sliding sync answered with a 400 other than an expired `pos`,
++    /// which the next attempt fixes by itself.
++    fn is_rejected(&self) -> bool {
++        match &self.error {
++            Some(Error::RoomList(room_list_service::Error::SlidingSync(error)))
++            | Some(Error::EncryptionSync(encryption_sync_service::Error::SlidingSync(error))) => {
++                !self.has_expired()
++                    && error.as_client_api_error().is_some_and(|e| e.status_code.as_u16() == 400)
++            }
++            _ => false,
++        }
+     }
+
+     /// Check whether the termination is due to an unknown access token without
