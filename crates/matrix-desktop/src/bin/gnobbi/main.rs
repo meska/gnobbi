@@ -1419,6 +1419,7 @@ impl eframe::App for App {
             }
         }
         // The source of a model, from the (i) box: our own catalogue, so no question first.
+        #[cfg(feature = "stt-whisper")]
         if let Some(url) = transcription::take_source_link(&ctx) {
             self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
         }
