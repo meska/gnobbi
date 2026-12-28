@@ -6,8 +6,9 @@ The full diff is `vendor/webrtc-sys-0.4.2.patch`. libwebrtc itself is not rebuil
 
 WebRTC starts to play a remote stream before the application can put a decryptor on it, so an SFU could be heard for a moment in an encrypted call.
 
-- `src/audio_mixer.cpp`, `include/livekit/audio_mixer.h`: a playout mixer that wraps `AudioMixerImpl`. Every remote stream starts closed. `allow_remote_audio(ssrc)` opens it, only if a single stream has that SSRC, and then only audio made of packets received afterwards gets through. A stream that is removed loses the permission. The stream is read either way, so its sinks still get the audio.
+- `src/audio_mixer.cpp`, `include/livekit/audio_mixer.h`: a playout mixer that wraps `AudioMixerImpl`. Every remote stream starts closed. `allow_remote_audio(ssrc)` opens it, only if a single stream has that SSRC, and then only audio made of packets received afterwards gets through, less the first 10 ms. A second stream with the same SSRC closes the open one. A stream that is removed loses the permission. The stream is read either way, so its sinks still get the audio.
 - `src/peer_connection_factory.cpp`: that mixer is the factory's `audio_mixer`.
 - `src/audio_mixer.rs`: `allow_remote_audio` for Rust, called by `RemoteAudioTrack::enable()` of our patched `livekit`.
+- `src/rtp_transceiver.cpp`: `current_direction()` gives `Inactive` instead of aborting the process when no answer has been applied yet, which is when `enable()` asks.
 
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.

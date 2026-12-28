@@ -43,9 +43,10 @@ int64_t now_us() {
 }
 
 class GatedSource;
-// The live streams, to find one by SSRC. Never taken on the audio thread.
-webrtc::Mutex gate_mutex;
-std::set<GatedSource*> gate_sources;
+// The live streams, to find one by SSRC. Never taken on the audio thread. Never freed: a
+// source may outlive static destructors.
+webrtc::Mutex& gate_mutex = *new webrtc::Mutex;
+std::set<GatedSource*>& gate_sources = *new std::set<GatedSource*>;
 
 // Lives from AddSource() to RemoveSource(), and so does the permission: a stream that is added
 // again is closed again.
@@ -54,6 +55,9 @@ class GatedSource : public webrtc::AudioMixer::Source {
   explicit GatedSource(webrtc::AudioMixer::Source* inner)
       : inner_(inner), ssrc_(static_cast<uint32_t>(inner->Ssrc())) {
     webrtc::MutexLock lock(&gate_mutex);
+    // A second stream with the SSRC of an open one: we cannot tell which one was accepted.
+    for (GatedSource* other : gate_sources)
+      if (other->ssrc_ == ssrc_) other->close();
     gate_sources.insert(this);
   }
   ~GatedSource() override {
@@ -62,6 +66,7 @@ class GatedSource : public webrtc::AudioMixer::Source {
   }
 
   uint32_t ssrc() const { return ssrc_; }
+  void close() { open_since_us_ = kClosed; }
   void open() {
     int64_t closed = kClosed;
     open_since_us_.compare_exchange_strong(closed, now_us());
@@ -73,6 +78,7 @@ class GatedSource : public webrtc::AudioMixer::Source {
     const AudioFrameInfo info =
         inner_->GetAudioFrameWithInfo(sample_rate_hz, frame);
     const int64_t since = open_since_us_;
+    const bool was_fresh = fresh_;
     bool old = since == kClosed;
     for (const auto& packet : frame->packet_infos_)
       old |= packet.receive_time().us() <= since;
@@ -82,7 +88,8 @@ class GatedSource : public webrtc::AudioMixer::Source {
       fresh_ = true;
     }
     // Concealment made out of old audio carries no packet info: wait for a fresh packet.
-    if (!fresh_) {
+    // NetEq may still hold up to 10 ms of old audio: the first fresh frame is muted too.
+    if (!fresh_ || !was_fresh) {
       frame->Mute();
       return AudioFrameInfo::kMuted;
     }

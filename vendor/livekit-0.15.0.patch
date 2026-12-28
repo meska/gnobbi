@@ -1,20 +1,18 @@
-diff -ruN a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
-+++ b/Cargo.toml	2026-12-28 09:02:33.362255839 +0100
-@@ -166,6 +166,10 @@
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-12-28 11:42:23
+@@ -165,6 +165,10 @@
+
  [dependencies.libloading]
  version = "0.8.6"
-
++
 +# Gnobbi: `RemoteAudioTrack::enable` opens the playout gate of our patched copy.
 +[dependencies.webrtc-sys]
 +version = "=0.4.2"
-+
+
  [dependencies.libwebrtc]
  version = "0.5.2"
-
-diff -ruN a/src/room/mod.rs b/src/room/mod.rs
---- a/src/room/mod.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/room/mod.rs	2026-12-28 09:00:12.692554078 +0100
+--- a/src/room/mod.rs	2006-07-24 03:21:28
++++ b/src/room/mod.rs	2026-12-28 11:42:23
 @@ -747,9 +747,8 @@
          .await?;
          let rtc_engine = Arc::new(rtc_engine);
@@ -27,9 +25,8 @@ diff -ruN a/src/room/mod.rs b/src/room/mod.rs
 
          let pi = join_response.participant.unwrap();
          let pi_kind = pi.kind().into();
-diff -ruN a/src/room/participant/remote_participant.rs b/src/room/participant/remote_participant.rs
---- a/src/room/participant/remote_participant.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/room/participant/remote_participant.rs	2026-12-28 09:00:12.693131745 +0100
+--- a/src/room/participant/remote_participant.rs	2006-07-24 03:21:28
++++ b/src/room/participant/remote_participant.rs	2026-12-28 11:42:23
 @@ -226,7 +226,7 @@
              });
 
@@ -39,64 +36,64 @@ diff -ruN a/src/room/participant/remote_participant.rs b/src/room/participant/re
 
              remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
                                                         // publication
-diff -ruN a/src/room/track/remote_audio_track.rs b/src/room/track/remote_audio_track.rs
---- a/src/room/track/remote_audio_track.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/room/track/remote_audio_track.rs	2026-12-28 09:06:59.977673148 +0100
-@@ -25,6 +25,15 @@
-     inner: Arc<TrackInner>,
- }
-
-+/// Whether there is nothing left to wait for.
-+fn open_playout(sid: &TrackSid, ssrc: u32) -> bool {
-+    let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(ssrc);
-+    if streams > 1 {
-+        log::warn!("remote audio {sid} shares its ssrc with another stream, both stay silent");
-+    }
-+    streams != 0
-+}
-+
- impl Debug for RemoteAudioTrack {
-     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-         f.debug_struct("RemoteAudioTrack")
-@@ -71,8 +80,35 @@
+--- a/src/room/track/remote_audio_track.rs	2006-07-24 03:21:28
++++ b/src/room/track/remote_audio_track.rs	2026-12-28 11:42:23
+@@ -71,10 +71,53 @@
          self.inner.rtc_track.enabled()
      }
 
 +    /// Gnobbi: the application accepts this track, from now on the speakers may get it. Without
-+    /// an SSRC, or with one that two streams share, it stays silent.
++    /// an SSRC, or with one that two streams share, it stays silent. Needs a tokio runtime.
      pub fn enable(&self) {
          self.inner.rtc_track.set_enabled(true);
-+        let ssrc = self.transceiver().and_then(|transceiver| {
-+            let encodings = transceiver.receiver().parameters().encodings;
-+            encodings
-+                .into_iter()
-+                .find(|encoding| encoding.has_ssrc)
-+                .map(|encoding| encoding.ssrc)
-+        });
-+        let Some(ssrc) = ssrc else {
-+            log::warn!("remote audio {} has no ssrc, it stays silent", self.sid());
-+            return;
-+        };
-+        if open_playout(&self.sid(), ssrc) {
++        if self.open_playout() {
 +            return;
 +        }
 +        // The stream joins the mixer when our answer is applied, which may still be running.
-+        let (sid, track) = (self.sid(), self.inner.rtc_track.clone());
++        let track = self.clone();
 +        tokio::spawn(async move {
 +            for _ in 0..100 {
 +                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-+                if !track.enabled() || open_playout(&sid, ssrc) {
++                if !track.is_enabled() || track.open_playout() {
 +                    return;
 +                }
 +            }
-+            log::warn!("remote audio {sid} never reached the mixer, it stays silent");
++            log::warn!("remote audio {} never reached the mixer, it stays silent", track.sid());
 +        });
      }
 
++    /// Whether there is nothing left to wait for.
++    fn open_playout(&self) -> bool {
++        let Some(transceiver) = self.transceiver() else {
++            return false;
++        };
++        // Until the answer is applied our stream may not be in the mixer yet, and the only stream
++        // with its SSRC could be one the SFU made up on another section.
++        if !matches!(
++            transceiver.current_direction(),
++            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv)
++        ) {
++            return false;
++        }
++        let encodings = transceiver.receiver().parameters().encodings;
++        let Some(encoding) = encodings.into_iter().find(|encoding| encoding.has_ssrc) else {
++            return false;
++        };
++        let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(encoding.ssrc);
++        if streams > 1 {
++            log::warn!(
++                "remote audio {} shares its ssrc with another stream, both stay silent",
++                self.sid()
++            );
++        }
++        streams != 0
++    }
++
      pub fn disable(&self) {
-diff -ruN a/src/rtc_engine/rtc_events.rs b/src/rtc_engine/rtc_events.rs
---- a/src/rtc_engine/rtc_events.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/rtc_engine/rtc_events.rs	2026-12-28 09:00:12.695410369 +0100
+         self.inner.rtc_track.set_enabled(false);
+     }
+--- a/src/rtc_engine/rtc_events.rs	2006-07-24 03:21:28
++++ b/src/rtc_engine/rtc_events.rs	2026-12-28 11:42:23
 @@ -111,6 +111,11 @@
 
  fn on_track(target: proto::SignalTarget, emitter: RtcEmitter) -> rtc::peer_connection::OnTrack {

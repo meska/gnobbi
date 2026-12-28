@@ -1,6 +1,5 @@
-diff -ruN a/include/livekit/audio_mixer.h b/include/livekit/audio_mixer.h
---- a/include/livekit/audio_mixer.h	2006-07-24 03:21:28.000000000 +0200
-+++ b/include/livekit/audio_mixer.h	2026-12-28 09:02:33.360933506 +0100
+--- a/include/livekit/audio_mixer.h	2006-07-24 03:21:28
++++ b/include/livekit/audio_mixer.h	2026-12-28 11:42:24
 @@ -34,6 +34,12 @@
 
  namespace livekit_ffi {
@@ -14,10 +13,9 @@ diff -ruN a/include/livekit/audio_mixer.h b/include/livekit/audio_mixer.h
  class NativeAudioFrame {
   public:
    NativeAudioFrame(webrtc::AudioFrame* frame) : frame_(frame) {}
-diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
---- a/src/audio_mixer.cpp	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/audio_mixer.cpp	2026-12-28 09:21:11.593469449 +0100
-@@ -16,15 +16,140 @@
+--- a/src/audio_mixer.cpp	2006-07-24 03:21:28
++++ b/src/audio_mixer.cpp	2026-12-28 11:42:24
+@@ -16,16 +16,148 @@
 
  #include "livekit/audio_mixer.h"
 
@@ -37,7 +35,7 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 
  namespace livekit_ffi {
 +namespace {
-+
+
 +// Gnobbi: WebRTC plays a remote stream as soon as it exists, so also what arrived before the
 +// application put a decryptor on it. Here every stream starts closed.
 +constexpr int64_t kClosed = INT64_MAX;
@@ -48,9 +46,10 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +}
 +
 +class GatedSource;
-+// The live streams, to find one by SSRC. Never taken on the audio thread.
-+webrtc::Mutex gate_mutex;
-+std::set<GatedSource*> gate_sources;
++// The live streams, to find one by SSRC. Never taken on the audio thread. Never freed: a
++// source may outlive static destructors.
++webrtc::Mutex& gate_mutex = *new webrtc::Mutex;
++std::set<GatedSource*>& gate_sources = *new std::set<GatedSource*>;
 +
 +// Lives from AddSource() to RemoveSource(), and so does the permission: a stream that is added
 +// again is closed again.
@@ -59,6 +58,9 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +  explicit GatedSource(webrtc::AudioMixer::Source* inner)
 +      : inner_(inner), ssrc_(static_cast<uint32_t>(inner->Ssrc())) {
 +    webrtc::MutexLock lock(&gate_mutex);
++    // A second stream with the SSRC of an open one: we cannot tell which one was accepted.
++    for (GatedSource* other : gate_sources)
++      if (other->ssrc_ == ssrc_) other->close();
 +    gate_sources.insert(this);
 +  }
 +  ~GatedSource() override {
@@ -67,6 +69,7 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +  }
 +
 +  uint32_t ssrc() const { return ssrc_; }
++  void close() { open_since_us_ = kClosed; }
 +  void open() {
 +    int64_t closed = kClosed;
 +    open_since_us_.compare_exchange_strong(closed, now_us());
@@ -78,6 +81,7 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +    const AudioFrameInfo info =
 +        inner_->GetAudioFrameWithInfo(sample_rate_hz, frame);
 +    const int64_t since = open_since_us_;
++    const bool was_fresh = fresh_;
 +    bool old = since == kClosed;
 +    for (const auto& packet : frame->packet_infos_)
 +      old |= packet.receive_time().us() <= since;
@@ -87,7 +91,8 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +      fresh_ = true;
 +    }
 +    // Concealment made out of old audio carries no packet info: wait for a fresh packet.
-+    if (!fresh_) {
++    // NetEq may still hold up to 10 ms of old audio: the first fresh frame is muted too.
++    if (!fresh_ || !was_fresh) {
 +      frame->Mute();
 +      return AudioFrameInfo::kMuted;
 +    }
@@ -155,12 +160,12 @@ diff -ruN a/src/audio_mixer.cpp b/src/audio_mixer.cpp
 +  if (count == 1) match->open();
 +  return count;
 +}
-
++
  AudioMixer::AudioMixer() {
    audio_mixer_ = webrtc::AudioMixerImpl::Create();
-diff -ruN a/src/audio_mixer.rs b/src/audio_mixer.rs
---- a/src/audio_mixer.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/audio_mixer.rs	2026-12-28 09:02:33.361484506 +0100
+ }
+--- a/src/audio_mixer.rs	2006-07-24 03:21:28
++++ b/src/audio_mixer.rs	2026-12-28 11:42:24
 @@ -35,6 +35,8 @@
 
          fn create_audio_mixer() -> UniquePtr<AudioMixer>;
@@ -170,9 +175,8 @@ diff -ruN a/src/audio_mixer.rs b/src/audio_mixer.rs
          type NativeAudioFrame;
 
          unsafe fn update_frame(
-diff -ruN a/src/peer_connection_factory.cpp b/src/peer_connection_factory.cpp
---- a/src/peer_connection_factory.cpp	2006-07-24 03:21:28.000000000 +0200
-+++ b/src/peer_connection_factory.cpp	2026-12-28 09:02:33.361865256 +0100
+--- a/src/peer_connection_factory.cpp	2006-07-24 03:21:28
++++ b/src/peer_connection_factory.cpp	2026-12-28 11:42:24
 @@ -36,6 +36,7 @@
  #include "api/audio/audio_device.h"
  #include "api/audio_options.h"
@@ -189,3 +193,17 @@ diff -ruN a/src/peer_connection_factory.cpp b/src/peer_connection_factory.cpp
 
    auto video_encoder_factory =
        std::make_unique<livekit_ffi::VideoEncoderFactory>();
+--- a/src/rtp_transceiver.cpp	2006-07-24 03:21:28
++++ b/src/rtp_transceiver.cpp	2026-12-28 11:42:24
+@@ -88,8 +88,10 @@
+ }
+
+ RtpTransceiverDirection RtpTransceiver::current_direction() const {
++  // Gnobbi: empty until the first answer is applied, and value() aborts the process.
+   return static_cast<RtpTransceiverDirection>(
+-      transceiver_->current_direction().value());
++      transceiver_->current_direction().value_or(
++          webrtc::RtpTransceiverDirection::kInactive));
+ }
+
+ RtpTransceiverDirection RtpTransceiver::fired_direction() const {

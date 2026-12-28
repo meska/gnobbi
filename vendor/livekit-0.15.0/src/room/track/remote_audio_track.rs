@@ -25,15 +25,6 @@ pub struct RemoteAudioTrack {
     inner: Arc<TrackInner>,
 }
 
-/// Whether there is nothing left to wait for.
-fn open_playout(sid: &TrackSid, ssrc: u32) -> bool {
-    let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(ssrc);
-    if streams > 1 {
-        log::warn!("remote audio {sid} shares its ssrc with another stream, both stay silent");
-    }
-    streams != 0
-}
-
 impl Debug for RemoteAudioTrack {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteAudioTrack")
@@ -81,34 +72,50 @@ impl RemoteAudioTrack {
     }
 
     /// Gnobbi: the application accepts this track, from now on the speakers may get it. Without
-    /// an SSRC, or with one that two streams share, it stays silent.
+    /// an SSRC, or with one that two streams share, it stays silent. Needs a tokio runtime.
     pub fn enable(&self) {
         self.inner.rtc_track.set_enabled(true);
-        let ssrc = self.transceiver().and_then(|transceiver| {
-            let encodings = transceiver.receiver().parameters().encodings;
-            encodings
-                .into_iter()
-                .find(|encoding| encoding.has_ssrc)
-                .map(|encoding| encoding.ssrc)
-        });
-        let Some(ssrc) = ssrc else {
-            log::warn!("remote audio {} has no ssrc, it stays silent", self.sid());
-            return;
-        };
-        if open_playout(&self.sid(), ssrc) {
+        if self.open_playout() {
             return;
         }
         // The stream joins the mixer when our answer is applied, which may still be running.
-        let (sid, track) = (self.sid(), self.inner.rtc_track.clone());
+        let track = self.clone();
         tokio::spawn(async move {
             for _ in 0..100 {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                if !track.enabled() || open_playout(&sid, ssrc) {
+                if !track.is_enabled() || track.open_playout() {
                     return;
                 }
             }
-            log::warn!("remote audio {sid} never reached the mixer, it stays silent");
+            log::warn!("remote audio {} never reached the mixer, it stays silent", track.sid());
         });
+    }
+
+    /// Whether there is nothing left to wait for.
+    fn open_playout(&self) -> bool {
+        let Some(transceiver) = self.transceiver() else {
+            return false;
+        };
+        // Until the answer is applied our stream may not be in the mixer yet, and the only stream
+        // with its SSRC could be one the SFU made up on another section.
+        if !matches!(
+            transceiver.current_direction(),
+            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv)
+        ) {
+            return false;
+        }
+        let encodings = transceiver.receiver().parameters().encodings;
+        let Some(encoding) = encodings.into_iter().find(|encoding| encoding.has_ssrc) else {
+            return false;
+        };
+        let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(encoding.ssrc);
+        if streams > 1 {
+            log::warn!(
+                "remote audio {} shares its ssrc with another stream, both stay silent",
+                self.sid()
+            );
+        }
+        streams != 0
     }
 
     pub fn disable(&self) {
