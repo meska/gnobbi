@@ -648,75 +648,52 @@ fn translation_models() -> impl Iterator<Item = &'static models::Model> {
 /// What the translation row downloads: every language pair.
 pub fn translation_bytes() -> u64 { translation_models().map(|m| m.size).sum() }
 
-/// The translation row of the settings: all pairs are checked, downloaded and removed together.
+/// The translation row of the settings: all pairs are downloaded and removed together.
 pub struct Translation {
     dirs: AppDirs,
-    state: Model,
-    checked: bool,
-    check: Option<mpsc::Receiver<bool>>,
-    download: Option<(Arc<AtomicBool>, Arc<AtomicU8>, mpsc::Receiver<bool>)>,
+    download: Option<(Arc<AtomicBool>, Arc<AtomicU8>, std::thread::JoinHandle<()>)>,
 }
 
 impl Translation {
-    pub fn new(dirs: AppDirs) -> Self { Self { dirs, state: Model::Absent, checked: false, check: None, download: None } }
+    pub fn new(dirs: AppDirs) -> Self { Self { dirs, download: None } }
 
-    /// One frame of the visible row: the first one starts the check of the files, then answers are collected.
-    pub fn row(&mut self, ctx: &eframe::egui::Context) -> Model {
-        if !std::mem::replace(&mut self.checked, true) {
-            let (dirs, ctx, (tx, rx)) = (self.dirs.clone(), ctx.clone(), mpsc::channel());
-            self.check = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(translation_models().all(|m| models::open_dir(&dirs, m).is_ok()));
-                ctx.request_repaint();
-            });
-        }
-        if let Some(Ok(installed)) = self.check.as_ref().map(|r| r.try_recv()) {
-            self.check = None;
-            if installed { self.state = Model::Installed; }
-        }
-        if let Some((_, percent, rx)) = &self.download {
-            match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {
-                    if matches!(self.state, Model::Download(_)) { self.state = Model::Download(percent.load(Ordering::Relaxed)); }
-                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
-                }
-                done => {
-                    self.state = if done == Ok(true) { Model::Installed } else { Model::Absent };
-                    self.download = None;
-                }
+    /// The row's state and the bytes of the pairs on disk. A pack folder appears only complete and verified
+    /// (and is verified again at each use), so a look at the folders also sees what a note downloaded.
+    pub fn row(&mut self, ctx: &eframe::egui::Context) -> (Model, u64) {
+        if self.download.as_ref().is_some_and(|(.., thread)| thread.is_finished()) { self.download = None; }
+        let have: u64 = translation_models().filter(|m| models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).map(|m| m.size).sum();
+        let state = match &self.download {
+            Some((cancel, percent, _)) if !cancel.load(Ordering::Acquire) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                Model::Download(percent.load(Ordering::Relaxed))
             }
-        }
-        self.state
+            _ if have == translation_bytes() => Model::Installed,
+            _ => Model::Absent,
+        };
+        (state, have)
     }
 
     pub fn press(&mut self, press: Press, ctx: &eframe::egui::Context) {
         match press {
             Press::Download if self.download.is_none() => {
-                let (cancel, percent, (tx, rx)) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU8::new(0)), mpsc::channel());
-                self.download = Some((cancel.clone(), percent.clone(), rx));
-                (self.state, self.check) = (Model::Download(0), None);
-                let (dirs, ctx) = (self.dirs.clone(), ctx.clone());
-                std::thread::spawn(move || {
+                let (cancel, percent) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU8::new(0)));
+                let (dirs, ctx, stop, shown) = (self.dirs.clone(), ctx.clone(), cancel.clone(), percent.clone());
+                let thread = std::thread::spawn(move || {
                     let (total, mut before) = (translation_bytes().max(1), 0);
-                    let ok = translation_models().all(|model| {
-                        let done = models::download(&dirs, model, &cancel, &mut |bytes| percent.store(((before + bytes).saturating_mul(100) / total).min(100) as u8, Ordering::Relaxed));
+                    translation_models().all(|model| {
+                        let fetched = models::download(&dirs, model, &stop, &mut |bytes| shown.store(((before + bytes).saturating_mul(100) / total).min(100) as u8, Ordering::Relaxed));
                         before += model.size;
-                        done.is_ok()
+                        fetched.is_ok()
                     });
-                    let _ = tx.send(ok);
                     ctx.request_repaint();
                 });
+                self.download = Some((cancel, percent, thread));
             }
-            Press::Cancel => if let Some((cancel, ..)) = &self.download {
-                cancel.store(true, Ordering::Release);
-                self.state = Model::Absent;
-            },
+            Press::Cancel => if let Some((cancel, ..)) = &self.download { cancel.store(true, Ordering::Release); },
             Press::Delete => {
-                self.check = None;
                 for model in translation_models() {
                     if let Err(e) = models::delete(&self.dirs, model) { matrix_domain::qeprintln!("translation model removal: {e}"); }
                 }
-                self.state = Model::Absent;
             }
             _ => {}
         }
@@ -752,6 +729,21 @@ mod tests {
         assert_eq!(fetched(&take(run)), [note.clone()]);
         run.on_audio(view, cache, &event(note), Ok(pcm()));
         job_of(&take(run))
+    }
+
+    #[test]
+    fn the_settings_row_counts_the_pairs_on_disk_as_they_arrive_and_leave() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") };
+        let (mut row, ctx) = (Translation::new(dirs.clone()), eframe::egui::Context::default());
+        assert_eq!(row.row(&ctx), (Model::Absent, 0));
+        let pair = translation_models().next().unwrap();
+        std::fs::create_dir(models::path(&dirs, pair).unwrap()).unwrap(); // as a note's download leaves it
+        assert_eq!(row.row(&ctx), (Model::Absent, pair.size));
+        for model in translation_models().skip(1) { std::fs::create_dir(models::path(&dirs, model).unwrap()).unwrap(); }
+        assert_eq!(row.row(&ctx), (Model::Installed, translation_bytes()));
+        row.press(Press::Delete, &ctx);
+        assert_eq!(row.row(&ctx), (Model::Absent, 0));
     }
 
     #[test]

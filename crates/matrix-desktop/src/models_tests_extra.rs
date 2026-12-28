@@ -222,6 +222,14 @@ fn cleanup_removes_what_a_killed_translation_download_left() {
     assert!(left_in(parent).is_empty());
 }
 
+#[test]
+fn cleanup_creates_nothing_for_who_never_translated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = dirs(tmp.path());
+    models::cleanup(&dirs).unwrap();
+    assert!(!dirs.models().unwrap().with_file_name("translation").exists());
+}
+
 /// The real packs, served by a local web server (`GNOBBI_MT_BASE`, the folder with the release zips):
 /// installed through the catalogue checks, then translated by the engine, directly and through English.
 #[cfg(feature = "mt-local")]

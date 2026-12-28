@@ -175,7 +175,8 @@ pub struct Settings {
     pub model: Model,
     pub action: Option<Press>,
     /// `None` hides the translation row (feature `mt-local` off).
-    pub translation: Option<Model>,
+    /// With the state, the bytes of the pairs on disk.
+    pub translation: Option<(Model, u64)>,
     pub translation_action: Option<Press>,
 }
 
@@ -194,10 +195,14 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     {
         state.action = Some(press);
     }
-    if let Some(model) = state.translation {
+    if let Some((model, have)) = state.translation {
         crate::settings::section(ui, i18n::t("Translation"), t);
-        let mb = (crate::speech_job::translation_bytes() / 1_000_000).to_string();
-        let (installed, fetch) = (i18n::t("Installed · {n} MB").replace("{n}", &mb), i18n::t("Download · {n} MB").replace("{n}", &mb));
+        let mb = |bytes: u64| (bytes / 1_000_000).to_string();
+        let installed = i18n::t("Installed · {n} MB").replace("{n}", &mb(have));
+        let fetch = i18n::t("Download · {n} MB").replace("{n}", &mb(crate::speech_job::translation_bytes() - have));
+        // Only some pairs (a note downloaded them): they can be removed, the row below fetches the rest.
+        if model == Model::Absent && have > 0
+            && let Some(press) = model_row(ui, Model::Installed, &installed, &fetch) { state.translation_action = Some(press); }
         if let Some(press) = model_row(ui, model, &installed, &fetch) { state.translation_action = Some(press); }
     }
 }
@@ -351,9 +356,18 @@ mod tests {
         let fetch = format!("Download · {size} MB");
         for (model, name, want) in [(Model::Absent, fetch.as_str(), Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
             // The speech row is installed and shows «Delete»: its press goes to `action`, never to the translation one.
-            let mut state = Settings { model: Model::Download(0), translation: Some(model), ..Default::default() };
+            let have = if model == Model::Installed { crate::speech_job::translation_bytes() } else { 0 };
+            let mut state = Settings { model: Model::Download(0), translation: Some((model, have)), ..Default::default() };
             if matches!(model, Model::Download(_)) { state.model = Model::Installed; }
             if matches!(model, Model::Installed) { state.model = Model::Absent; }
+            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });
+            assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}");
+        }
+        // Some pairs came with a note: they can be removed, and the rest downloaded.
+        let have = 70_000_000;
+        let rest = format!("Download · {} MB", (crate::speech_job::translation_bytes() - have) / 1_000_000);
+        for (name, want) in [("Delete", Press::Delete), (rest.as_str(), Press::Download)] {
+            let mut state = Settings { model: Model::Download(0), translation: Some((Model::Absent, have)), ..Default::default() };
             let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });
             assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}");
         }

@@ -177,7 +177,10 @@ fn remove_part(dest: &Path) -> std::io::Result<()> {
 
 /// Remove orphan partials of catalogued models (those no live download holds), at startup.
 pub fn cleanup(dirs: &crate::AppDirs) -> std::io::Result<()> {
+    let translations = dirs.models()?.with_file_name("translation").is_dir();
     for model in MODELS {
+        // `path` creates the folder: who never translated gets no files at startup.
+        if matches!(model.kind, Kind::Translation { .. }) && !translations { continue; }
         let dest = path(dirs, model)?;
         let Some(_claim) = claim(&dest)? else { continue };
         match model.kind {
