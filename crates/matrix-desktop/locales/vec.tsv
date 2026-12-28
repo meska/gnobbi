@@ -992,3 +992,14 @@ room_access	Public	Pùblica
 tab	Direct	Direta
 tab	Join	Vien drento
 	Autoplay	Riproduzion automàtica
+
+# calls
+	Calling…	So drio ciamar…
+	Incoming call	Ciamada in rivo
+	Answer	Respondi
+	Microphone off	Microfono stuà
+	Turn microphone off	Stua el microfono
+	Turn microphone on	Inpissa el microfono
+	End call	Sara su la ciamada
+	Call failed	Ciamada no riussìa
+	Calls are not available on this server	Ciamade no disponibili su sto server

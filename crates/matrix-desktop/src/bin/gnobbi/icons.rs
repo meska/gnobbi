@@ -99,6 +99,9 @@ icons! {
     Export = 0xeaf0 "export",
     ShareNetwork = 0xe408 "share-network",
     Key = 0xe2d6 "key",
+    Phone = 0xe3b8 "phone",
+    PhoneDisconnect = 0xe3bc "phone-disconnect",
+    MicrophoneSlash = 0xe328 "microphone-slash",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

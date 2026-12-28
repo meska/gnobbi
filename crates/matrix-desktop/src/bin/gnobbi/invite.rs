@@ -122,7 +122,7 @@ pub fn draw(ui: &mut egui::Ui, inv: &Invite, t: &DesignTokens) -> Drawn {
 }
 
 /// A button of the screen's own colours in `rect`; under the pointer its fill takes a little of the ink.
-fn button(ui: &mut egui::Ui, rect: Rect, label: &str, fill: Color32, ink: Color32, line: Color32, on: bool, t: &DesignTokens) -> bool {
+pub fn button(ui: &mut egui::Ui, rect: Rect, label: &str, fill: Color32, ink: Color32, line: Color32, on: bool, t: &DesignTokens) -> bool {
     let m = crate::metrics::get();
     let (fill, ink, line) = if !on { (rgb(t.input), rgb(t.secondary), rgb(t.border)) } else if ui.rect_contains_pointer(rect) { (fill.lerp_to_gamma(ink, 0.14), ink, line) } else { (fill, ink, line) };
     let look = egui::Button::new(RichText::new(label).size(m.body).strong().color(ink)).fill(fill).stroke(Stroke::new(1.5, line)).corner_radius(m.radius + 2.).truncate();

@@ -1147,3 +1147,14 @@ emoji	Headphones	Kopfhörer
 emoji	Folder	Ordner
 emoji	Pin	Stecknadel
 	Autoplay	Autoplay
+
+# calls
+	Calling…	Rufe an…
+	Incoming call	Eingehender Anruf
+	Answer	Annehmen
+	Microphone off	Mikrofon aus
+	Turn microphone off	Mikrofon ausschalten
+	Turn microphone on	Mikrofon einschalten
+	End call	Anruf beenden
+	Call failed	Anruf fehlgeschlagen
+	Calls are not available on this server	Anrufe sind auf diesem Server nicht verfügbar

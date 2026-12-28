@@ -992,3 +992,14 @@ room_access	Public	Publicum
 tab	Direct	Directus
 tab	Join	Intra
 	Autoplay	Lusus automaticus
+
+# calls
+	Calling…	Vocatur…
+	Incoming call	Vocatio adveniens
+	Answer	Responde
+	Microphone off	Microphonum exstinctum
+	Turn microphone off	Microphonum exstingue
+	Turn microphone on	Microphonum accende
+	End call	Vocationem fini
+	Call failed	Vocatio defecit
+	Calls are not available on this server	Vocationes in hoc servitore praesto non sunt

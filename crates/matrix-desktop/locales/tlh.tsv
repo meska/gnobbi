@@ -990,3 +990,14 @@ room_access	Public	HochvaD
 tab	Direct	nIteb
 tab	Join	yI'el
 	Autoplay	much vang
+
+# calls
+	Calling…	rI'lI'…
+	Incoming call	rI'lu'lI'
+	Answer	yIjang
+	Microphone off	Daytlhay chu'Ha'lu'
+	Turn microphone off	Daytlhay yIchu'Ha'
+	Turn microphone on	Daytlhay yIchu'
+	End call	rI'ghach yIvan
+	Call failed	rI'ghach Qapbe'
+	Calls are not available on this server	jabwI'vam rI'laHbe'lu'

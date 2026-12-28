@@ -1147,3 +1147,14 @@ emoji	Headphones	Наушники
 emoji	Folder	Папка
 emoji	Pin	Булавка
 	Autoplay	Автовоспроизведение
+
+# calls
+	Calling…	Вызов…
+	Incoming call	Входящий звонок
+	Answer	Ответить
+	Microphone off	Микрофон выключен
+	Turn microphone off	Выключить микрофон
+	Turn microphone on	Включить микрофон
+	End call	Завершить звонок
+	Call failed	Не удалось позвонить
+	Calls are not available on this server	Звонки недоступны на этом сервере

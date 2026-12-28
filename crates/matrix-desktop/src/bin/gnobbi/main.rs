@@ -44,6 +44,9 @@ mod dir;
 mod explore;
 mod emoji_picker;
 mod calendar;
+// shortcut: only the demo draws it, add the session's state and the `calls` feature gate when the engine can ring.
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+mod calls;
 mod forward_picker;
 mod pinned;
 mod page;
@@ -1307,6 +1310,8 @@ impl eframe::App for App {
         link_card::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         invite::demo(&ctx, &t);
+        #[cfg(debug_assertions)]
+        calls::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         devices::demo(&ctx, &t);
         #[cfg(debug_assertions)]
