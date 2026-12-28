@@ -479,6 +479,7 @@ mod tests {
             rect: Default::default(),
             button,
             button_state,
+            activation_token: None,
         };
         assert_eq!(
             click_action(&click(MouseButton::Left, MouseButtonState::Up)),

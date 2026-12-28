@@ -378,7 +378,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - khronos-egl 6.0.0 — MIT/Apache-2.0 — https://github.com/timothee-haudebourg/khronos-egl
 - khronos_api 3.1.0 — Apache-2.0 — https://github.com/brendanzab/gl-rs/
 - konst 0.4.3 — Zlib — https://github.com/rodrimati1992/konst/
-- ksni 0.3.7 — Unlicense — https://github.com/iovxw/ksni
+- ksni 0.3.9 — Unlicense — https://github.com/iovxw/ksni
 - kstring 2.0.5 — MIT OR Apache-2.0 — https://github.com/cobalt-org/kstring
 - kurbo 0.13.1 — Apache-2.0 OR MIT — https://github.com/linebender/kurbo
 - language-tags 0.3.2 — MIT/Apache-2.0 — https://github.com/pyfisch/rust-language-tags
@@ -796,7 +796,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - tracing-core 0.1.36 — MIT — https://github.com/tokio-rs/tracing
 - tracing-log 0.2.0 — MIT — https://github.com/tokio-rs/tracing
 - tracing-subscriber 0.3.24 — MIT — https://github.com/tokio-rs/tracing
-- tray-icon 0.28.0 — MIT OR Apache-2.0 — https://github.com/tauri-apps/tray-icon
+- tray-icon 0.29.0 — MIT OR Apache-2.0 — https://github.com/tauri-apps/tray-icon
 - tree_magic_mini 3.2.2 — MIT — https://github.com/mbrubeck/tree_magic/
 - try-lock 0.2.5 — MIT — https://github.com/seanmonstar/try-lock
 - tungstenite 0.29.0 — MIT OR Apache-2.0 — https://github.com/snapview/tungstenite-rs
