@@ -3,6 +3,8 @@
 //! temp file, one over the cap is refused, in a plain and in an encrypted room.
 //! One synthetic account; the fixture config path comes from the environment.
 #![cfg(all(feature = "sdk", unix))]
+// The SDK sync future is deeper than the default query limit.
+#![recursion_limit = "256"]
 use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
 use matrix_engine::{
     ViewRequests,
