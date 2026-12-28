@@ -957,16 +957,19 @@ mod sdk {
         }
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
+        let (mut read, mut failed) = (false, false);
         for (room_id, key, enabled) in wanted {
             if !seen.insert((room_id.clone(), key.clone())) {
                 continue;
             }
             let content = match read_pack(client, &room_id, &key).await {
                 Ok(content) => content,
-                // A list short of a pack would read as «those stickers were removed».
-                Err(OperationError::Transport) => return Err(OperationError::Transport),
-                Err(_) => continue,
+                Err(e) => {
+                    failed |= e == OperationError::Transport;
+                    continue;
+                }
             };
+            read = true;
             let room_name = client.get_room(&room_id).and_then(|r| r.cached_display_name()).map(|n| n.to_string()).unwrap_or_default();
             if let Some(mut pack) = parse_pack(&format!("{room_id}/{key}"), &room_name, &content, can_edit(client, &room_id).await, enabled) {
                 if pack.own && shareable(client, &room_id).await {
@@ -976,7 +979,8 @@ mod sdk {
                 out.push(pack);
             }
         }
-        Ok(out)
+        // With nothing read, an empty list would look like «no packs».
+        if failed && !read { Err(OperationError::Transport) } else { Ok(out) }
     }
 
     pub async fn send(
@@ -1012,7 +1016,7 @@ mod sdk {
         const JSON: &str = "application/json";
 
         /// The room state read gets the given answer; the account data read is a 404 (no enabled packs yet).
-        async fn serve(status: u16, content_type: &'static str, body: &'static str) -> String {
+        async fn serve(status: u16, content_type: &'static str, body: &'static str, second: bool) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             tokio::spawn(async move {
@@ -1026,8 +1030,12 @@ mod sdk {
                             (200, JSON, r#"{"user_id":"@a:fake.test","access_token":"t","device_id":"D"}"#)
                         } else if path.contains("/versions") {
                             (200, JSON, r#"{"versions":["v1.11"],"unstable_features":{}}"#)
+                        } else if path.contains("/sync") && second {
+                            (200, JSON, r#"{"next_batch":"1","account_data":{"events":[{"type":"m.image_pack.rooms","content":{"rooms":{"!r:fake.test":{"p":{},"z":{}}}}}]}}"#)
                         } else if path.contains("/sync") {
                             (200, JSON, r#"{"next_batch":"1","account_data":{"events":[{"type":"m.image_pack.rooms","content":{"rooms":{"!r:fake.test":{"p":{}}}}}]}}"#)
+                        } else if path.contains("/state") && path.ends_with("/z") {
+                            (200, JSON, r#"{"images":{"a":{"url":"mxc://fake.test/a"}}}"#)
                         } else if path.contains("/state") {
                             (status, content_type, body)
                         } else {
@@ -1043,13 +1051,13 @@ mod sdk {
         }
 
         async fn read(status: u16, content_type: &'static str, body: &'static str) -> Result<usize, OperationError> {
-            let client = signed_in(status, content_type, body).await;
+            let client = signed_in(status, content_type, body, false).await;
             room_packs(&client, matrix_domain::AccountId::new(1), &scope()).await.map(|p| p.len())
         }
 
-        /// The account enables one pack, whose state read gets the given answer.
-        async fn listed(status: u16, content_type: &'static str, body: &'static str) -> Result<usize, OperationError> {
-            let client = signed_in(status, content_type, body).await;
+        /// The account enables one pack, whose state read gets the given answer; with `second` also a readable one, listed after it.
+        async fn listed(status: u16, content_type: &'static str, body: &'static str, second: bool) -> Result<usize, OperationError> {
+            let client = signed_in(status, content_type, body, second).await;
             client.sync_once(Default::default()).await.unwrap();
             packs(&client, matrix_domain::AccountId::new(1), &scope()).await.map(|p| p.len())
         }
@@ -1058,9 +1066,9 @@ mod sdk {
             matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new(ROOM) }
         }
 
-        async fn signed_in(status: u16, content_type: &'static str, body: &'static str) -> matrix_sdk::Client {
+        async fn signed_in(status: u16, content_type: &'static str, body: &'static str, second: bool) -> matrix_sdk::Client {
             let client = matrix_sdk::Client::builder()
-                .homeserver_url(serve(status, content_type, body).await)
+                .homeserver_url(serve(status, content_type, body, second).await)
                 .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None)
                 .request_config(matrix_sdk::config::RequestConfig::new().retry_limit(0)) // as the app: the retries are the app's
                 .build()
@@ -1105,11 +1113,12 @@ mod sdk {
         }
 
         #[tokio::test]
-        async fn a_pack_the_network_could_not_read_fails_the_list_instead_of_dropping_the_pack() {
-            assert_eq!(listed(502, "text/html", "<html>Bad Gateway</html>").await, Err(OperationError::Transport));
+        async fn a_pack_the_network_could_not_read_is_skipped_and_fails_the_list_only_when_none_was_read() {
+            assert_eq!(listed(502, "text/html", "<html>Bad Gateway</html>", false).await, Err(OperationError::Transport));
+            assert_eq!(listed(502, "text/html", "<html>Bad Gateway</html>", true).await, Ok(1), "the other pack still shows");
             // Gone for good (deleted, or a room left): the list is still good, without it.
-            assert_eq!(listed(404, JSON, r#"{"errcode":"M_NOT_FOUND","error":"x"}"#).await, Ok(0));
-            assert_eq!(listed(403, JSON, r#"{"errcode":"M_FORBIDDEN","error":"x"}"#).await, Ok(0));
+            assert_eq!(listed(404, JSON, r#"{"errcode":"M_NOT_FOUND","error":"x"}"#, false).await, Ok(0));
+            assert_eq!(listed(403, JSON, r#"{"errcode":"M_FORBIDDEN","error":"x"}"#, false).await, Ok(0));
         }
 
         #[test]
