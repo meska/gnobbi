@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - Ritorno dal background: la chat aperta mostra gli ultimi messaggi in fondo, con quelli nuovi sotto. Prima i messaggi più vecchi potevano finire in fondo al posto degli ultimi.
+- Chat scorsa indietro: dopo l'arrivo di messaggi nuovi i messaggi più vecchi si caricano ancora, invece di restare su «Impossibile caricare».
 - «Vai alla data»: mesi, giorni e frecce fuori dal periodo della stanza sono chiaramente grigi in tutti i temi e non si possono toccare.
 - Vai alla data: basta un tocco. Il giorno scelto si apre già con i messaggi che seguono il primo, anche quando dopo ci sono risposte in thread, reazioni o modifiche (prima restava in fondo, sotto i giorni precedenti).
 - Messaggi vocali: lo stato della trascrizione (e della traduzione) e i pulsanti «Annulla», «Scarica» e «Riprova» stanno su una riga allineata; il pulsante che non ci sta va a capo intero.

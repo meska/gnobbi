@@ -4114,6 +4114,30 @@ fn message_label(msgtype: &MessageType) -> String {
     }
 }
 
+/// Pages back until the Timeline holds `target`, the history starts, or the jump limits are hit.
+async fn page_back_to(
+    timeline: &matrix_sdk_ui::timeline::Timeline,
+    target: &matrix_sdk::ruma::EventId,
+    tag: &crate::RequestTag,
+) -> Result<(), crate::history::HistoryError> {
+    use crate::history::HistoryError;
+    let started = std::time::Instant::now();
+    let mut items = timeline.items().await.len();
+    // Big pages, and the caller converts the rows once at the end: converting them after every page made a jump quadratic.
+    while timeline.item_by_event_id(target).await.is_none() && jump_continues(started.elapsed(), items) && !tag.is_cancelled() {
+        let reached_start = page_back(timeline, JUMP_PAGE, None).await.map_err(|_| HistoryError::Transport)?;
+        items = timeline.items().await.len();
+        if reached_start {
+            break;
+        }
+    }
+    // Over the row cap without it: an error now, not one page per request until the UI's page limit.
+    if items >= JUMP_MAX_ROWS && timeline.item_by_event_id(target).await.is_none() {
+        return Err(HistoryError::Unavailable);
+    }
+    Ok(())
+}
+
 /// One page: the newest, or the one just older than the row `before` (the cursor of the
 /// previous page). Oldest first. The Timeline pages the server only when it holds too little.
 async fn load_history(
@@ -4138,6 +4162,12 @@ async fn load_history(
         let at = |rows: &[crate::history::HistoryEvent]| {
             rows.iter().position(|e| e.event_id.as_str() == anchor)
         };
+        // A limited sync leaves only the newest saved chunk loaded: the rows on screen may be older than it.
+        if at(&now.rows).is_none() {
+            let oldest = matrix_sdk::ruma::EventId::parse(&anchor).map_err(|_| HistoryError::Unavailable)?;
+            page_back_to(&timeline, &oldest, &tag).await?;
+            now = loaded(&room, &timeline).await;
+        }
         let mut shown = at(&now.rows).ok_or(HistoryError::Unavailable)?;
         if shown < PAGE && !now.at_start {
             let step;
@@ -4149,20 +4179,7 @@ async fn load_history(
         let goal = |rows: &[crate::history::HistoryEvent], shown: usize| until.as_ref().and_then(|u| rows[..shown].iter().position(|e| e.event_id == *u));
         if let Some(until) = &until && goal(&now.rows, shown).is_none() && !now.at_start {
             let target = matrix_sdk::ruma::EventId::parse(until.as_str()).map_err(|_| HistoryError::Unavailable)?;
-            let started = std::time::Instant::now();
-            let mut items = timeline.items().await.len();
-            // Big pages, and the rows are converted once at the end: converting them after every page made a jump quadratic.
-            while timeline.item_by_event_id(&target).await.is_none() && jump_continues(started.elapsed(), items) && !tag.is_cancelled() {
-                let reached_start = page_back(&timeline, JUMP_PAGE, None).await.map_err(|_| HistoryError::Transport)?;
-                items = timeline.items().await.len();
-                if reached_start {
-                    break;
-                }
-            }
-            // Over the row cap without it: an error now, not one page per request until the UI's page limit.
-            if items >= JUMP_MAX_ROWS && timeline.item_by_event_id(&target).await.is_none() {
-                return Err(HistoryError::Unavailable);
-            }
+            page_back_to(&timeline, &target, &tag).await?;
             now = loaded(&room, &timeline).await;
             shown = at(&now.rows).ok_or(HistoryError::Unavailable)?;
         }

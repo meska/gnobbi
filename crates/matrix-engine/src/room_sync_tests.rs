@@ -889,3 +889,95 @@ fn a_jump_stops_at_the_row_cap_or_the_time_cap() {
     assert!(!jump_continues(Duration::ZERO, JUMP_MAX_ROWS));
     assert!(!jump_continues(JUMP_FILL, 0));
 }
+
+/// A homeserver that answers only `/sync` (the batches given, in order) and `/messages` (the page given).
+fn scripted_server(syncs: Vec<serde_json::Value>, messages: serde_json::Value) -> String {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        let mut syncs = syncs.into_iter();
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            reader.read_exact(&mut vec![0; length]).unwrap();
+            let (status, body) = if first.contains("/sync") {
+                ("200 OK", syncs.next().expect("scripted sync"))
+            } else if first.contains("/messages") {
+                ("200 OK", messages.clone())
+            } else {
+                ("404 Not Found", serde_json::json!({"errcode": "M_UNRECOGNIZED", "error": ""}))
+            };
+            let body = body.to_string();
+            let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+        }
+    });
+    url
+}
+
+/// New messages from a limited sync unload all but the newest chunk of the Timeline: the page older than
+/// the rows already on screen must still arrive, in server order.
+#[test]
+fn older_page_arrives_after_new_messages_unloaded_the_rows_on_screen() {
+    use serde_json::json;
+    let room_id = "!gap:test";
+    let event = |n: usize| json!({"type": "m.room.message", "event_id": format!("$e{n:03}"), "sender": "@bob:test",
+        "origin_server_ts": 1_000_000 + n, "content": {"msgtype": "m.text", "body": format!("msg {n:03}")}});
+    let sync = |batch: &str, numbers: std::ops::Range<usize>, limited: bool| {
+        let mut timeline = json!({"events": numbers.map(event).collect::<Vec<_>>(), "limited": limited});
+        if limited {
+            timeline["prev_batch"] = json!("gap");
+        }
+        json!({"next_batch": batch, "rooms": {"join": {room_id: {"timeline": timeline}}}})
+    };
+    let url = scripted_server(
+        vec![sync("s1", 0..300, false), sync("s2", 300..303, true)],
+        json!({"start": "gap", "end": "older", "chunk": (275..300).rev().map(event).collect::<Vec<_>>()}),
+    );
+    runtime().block_on(async {
+        use matrix_sdk::{authentication::matrix::MatrixSession, store::RoomLoadSettings};
+        let client = matrix_sdk::Client::builder()
+            .homeserver_url(url)
+            .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11])
+            .build()
+            .await
+            .unwrap();
+        let session: MatrixSession = serde_json::from_value(json!({"user_id": "@alice:test", "device_id": "D", "access_token": "t"})).unwrap();
+        client.matrix_auth().restore_session(session, RoomLoadSettings::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let account = matrix_domain::AccountId::new(56);
+        let timelines = Timelines::new(None);
+        let mut views = crate::ViewRequests::new();
+        let mut page = async |before: Option<String>| {
+            let tag = views.start(RoomScope { account_id: account, room_id: RoomId::new(room_id) }).unwrap();
+            fetch_history(&client, &timelines, account, tag, before).await
+        };
+        let ids = |page: &crate::history::HistoryPage| page.events.iter().map(|e| e.event_id.as_str().to_owned()).collect::<Vec<_>>();
+        let expected = |numbers: std::ops::Range<usize>| numbers.map(|n| format!("$e{n:03}")).collect::<Vec<_>>();
+        let mut next = page(None).await.unwrap().next;
+        for _ in 0..8 {
+            next = page(next).await.unwrap().next;
+        }
+        assert_eq!(next.as_deref(), Some("$e075"), "nine pages on screen, more than one saved chunk");
+
+        client.sync_once(matrix_sdk::config::SyncSettings::default().token("s1")).await.unwrap();
+        let timeline = timelines.get(&client.get_room(<&matrix_sdk::ruma::RoomId>::try_from(room_id).unwrap()).unwrap()).await.unwrap();
+        for _ in 0..200 {
+            if timeline.item_by_event_id(matrix_sdk::ruma::event_id!("$e075")).await.is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(timeline.item_by_event_id(matrix_sdk::ruma::event_id!("$e075")).await.is_none(), "the SDK unloaded the older rows");
+
+        let older = page(next).await.expect("older page after new messages");
+        assert_eq!(ids(&older), expected(50..75));
+    });
+}

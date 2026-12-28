@@ -189,6 +189,8 @@ async fn back_from_background(encrypted: bool, missed: usize) {
         if let Some(request) = view.pending.take() {
             w.requests.send(request).await.unwrap_or_else(|_| panic!("history worker gone"));
             let result = w.results.recv().await.expect("history result");
+            // Checked here: the next `load_older` turns a failed page back into a loading one.
+            assert!(result.page.is_ok(), "right after the return: {:?}", result.page.as_ref().err());
             view.apply(result);
         }
         view.pending = view.history.load_older();
@@ -196,7 +198,10 @@ async fn back_from_background(encrypted: bool, missed: usize) {
     assert!(!view.history.older_failed(), "older page right after the return");
     let last = format!("msg {:03}", 59 + missed);
     view.run(&mut w, &scope, |v| v.shown().contains(&last)).await;
-    assert_eq!(view.shown(), numbered(first..60 + missed), "after the return");
+    // The older page asked right after the return may have added rows above `first`.
+    let top: usize = view.shown()[0][4..].parse().unwrap();
+    assert!(top <= first, "after the return: {:?}", view.shown());
+    assert_eq!(view.shown(), numbered(top..60 + missed), "after the return");
 
     // Older history still loads, unless the first message is already on screen (Tuwunel may answer with all of them).
     if view.shown()[0] == "msg 000" {
