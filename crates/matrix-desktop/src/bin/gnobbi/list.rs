@@ -281,44 +281,52 @@ pub fn sticker_ask_modal(ctx: &egui::Context, session: &mut crate::session::Sess
     }
 }
 
-/// The sheet a tap on a sticker opens: the sticker large, and «favourite» and «save» unless it is already in one of the own packs.
-/// «Save» is «Add to my GIFs» for a moving one. Shown over the chat like the other modals; Esc or a click outside closes it.
+/// The sheet a tap on a sticker opens: the sticker large and, unless it is already in one of the own packs, «add» laid over its corner.
+/// It is «Add to my GIFs» for a moving one. Shown over the chat like the other modals; Esc or a click outside closes it.
 pub fn sticker_sheet(ctx: &egui::Context, session: &mut crate::session::Session) {
     let Some((id, sticker, gif)) = session.sticker_sheet.clone() else { return };
     let mine = crate::stickers::in_packs(&session.stickers.packs, &sticker.url);
-    let favourite = session.stickers.local.is_favourite(&sticker, gif);
-    let (mut star, mut save) = (false, false);
+    let mut save = false;
     let pictures = &session.pictures;
-    let modal = egui::Modal::new(egui::Id::new("sticker-sheet")).show(ctx, |ui| (star, save) = sheet_body(ui, &id, pictures.get(&id), gif, mine, favourite));
-    if star { session.stickers.local.toggle_favourite(&sticker, gif); }
+    let modal = egui::Modal::new(egui::Id::new("sticker-sheet")).show(ctx, |ui| save = sheet_body(ui, &id, pictures.get(&id), gif, mine));
     if save { session.sticker_from_message(id, gif, false); }
     if save || modal.should_close() { session.sticker_sheet = None; }
 }
 
-/// What the sheet holds; true for «favourite» and for «save» when pressed.
-fn sheet_body(ui: &mut egui::Ui, id: &matrix_domain::EventId, tex: Option<&egui::TextureHandle>, gif: bool, mine: bool, favourite: bool) -> (bool, bool) {
-    let (mut star, mut save) = (false, false);
+/// What the sheet holds; true when «add» was pressed.
+fn sheet_body(ui: &mut egui::Ui, id: &matrix_domain::EventId, tex: Option<&egui::TextureHandle>, gif: bool, mine: bool) -> bool {
+    let mut save = false;
     crate::dir::scope(ui, |ui| {
         ui.set_max_width(crate::dir::fit(ui, 280.));
         ui.vertical_centered(|ui| {
+            let m = crate::metrics::get();
+            let (side, inset) = (crate::metrics::button(), m.gap / 2.);
+            let shown = tex.map_or(egui::Vec2::splat(side * 3.), |tex| {
+                let size = tex.size_vec2();
+                size * (256. / size.x.max(size.y).max(1.))
+            });
+            // Never smaller than the button, so it stays inside a very thin picture.
+            let (area, _) = ui.allocate_exact_size(shown.max(egui::Vec2::splat(side + 2. * inset)), egui::Sense::hover());
             match tex {
                 Some(tex) => {
-                    let size = tex.size_vec2();
-                    let shown = ui.add(egui::Image::new(tex).fit_to_exact_size(size * (256. / size.x.max(size.y).max(1.))));
-                    crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(shown.rect));
+                    ui.put(area, egui::Image::new(tex).fit_to_exact_size(shown));
+                    crate::animation::step(ui.ctx(), id.as_str(), tex, ui.is_rect_visible(area));
                 }
-                None => { ui.spinner(); }
+                None => { ui.put(area, egui::Spinner::new()); }
             }
             if !mine {
-                ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 2. * crate::metrics::button() - ui.spacing().item_spacing.x).max(0.) / 2.);
-                    star = crate::icons::button(ui, crate::icons::Icon::Star, favourite, if favourite { i18n::t("Remove from favourites") } else { i18n::t("Add to favourites") }).clicked();
-                    save = crate::icons::button(ui, crate::icons::Icon::Sticker, false, i18n::t(if gif { "Add to my GIFs" } else { "Add to my stickers" })).clicked();
-                });
+                let corner = crate::dir::flip(area, egui::Rect::from_min_size(area.max - egui::Vec2::splat(side + inset), egui::Vec2::splat(side)));
+                // A disc under the icon: readable over any picture, light or dark; the hover fill stays round.
+                let v = ui.visuals();
+                let fill = if ui.rect_contains_pointer(corner) { v.widgets.hovered.weak_bg_fill } else { v.window_fill };
+                ui.painter().circle(corner.center(), side / 2., fill, v.widgets.noninteractive.bg_stroke);
+                ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::TRANSPARENT;
+                let label = i18n::t(if gif { "Add to my GIFs" } else { "Add to my stickers" });
+                save = crate::icons::button_at(ui, corner, ui.scope_id().with("sticker-add"), crate::icons::Icon::Sticker, false, m.icon, label, None, true, 1.).clicked();
             }
         });
     });
-    (star, save)
+    save
 }
 
 /// Debug builds, GNOBBI_EGUI_VIEW=sticker-sheet: the sheet alone on a painted 400x300 picture, for screenshots without an account.
@@ -326,7 +334,7 @@ fn sheet_body(ui: &mut egui::Ui, id: &matrix_domain::EventId, tex: Option<&egui:
 pub fn sticker_sheet_demo(ctx: &egui::Context) {
     if matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").as_deref() != Ok("sticker-sheet") { return; }
     let tex = ctx.load_texture("sticker-sheet-demo", egui::ColorImage::new([400, 300], (0..400 * 300).map(|i| Color32::from_rgb((i % 400 * 255 / 400) as u8, (i / 400 * 255 / 300) as u8, 160)).collect()), Default::default());
-    egui::Modal::new(egui::Id::new("sticker-sheet-demo")).show(ctx, |ui| { sheet_body(ui, &matrix_domain::EventId::new("$demo"), Some(&tex), true, false, false); });
+    egui::Modal::new(egui::Id::new("sticker-sheet-demo")).show(ctx, |ui| { sheet_body(ui, &matrix_domain::EventId::new("$demo"), Some(&tex), true, false); });
 }
 
 /// The question of the confirmation for a room or space: «Uscire da <nome>?».
@@ -837,6 +845,39 @@ mod tests {
             out.textures_delta.clear();
         }
         assert_eq!(second[0], second[1]);
+    }
+
+    /// Someone else's sticker or GIF: one button, «add», laid over the picture's corner, no star; an own one has none. Favourites stay.
+    #[test]
+    fn the_sticker_sheet_only_offers_add_over_the_picture() {
+        use matrix_engine::stickers::{Sticker, StickerPack};
+        let dir = std::env::temp_dir().join(format!("gnobbi-sticker-sheet-{}", std::process::id()));
+        let dirs = matrix_desktop::AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") };
+        let mut s = crate::session::Session::start(&dirs, dir.join("root"), None).expect("session");
+        let event = matrix_domain::EventId::new("$s");
+        let sticker = Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: None, width: Some(400), height: Some(300), size: Some(1) };
+        for (gif, mine, add) in [(false, false, Some("Add to my stickers")), (true, false, Some("Add to my GIFs")), (false, true, None), (true, true, None)] {
+            if !s.stickers.local.is_favourite(&sticker, gif) { s.stickers.local.toggle_favourite(&sticker, gif); }
+            s.stickers.packs = Some(Ok(vec![StickerPack { id: "!r:x/p".into(), name: "p".into(), avatar: None, own: true, enabled: true, shared: None, link: None, stickers: if mine { vec![sticker.clone()] } else { Vec::new() } }]));
+            s.open_sticker_sheet(event.clone(), sticker.clone(), gif);
+            let mut sheet = egui::Rect::NOTHING;
+            let nodes = crate::media_cards::probe::bounds(egui::vec2(436., 800.), |ui| {
+                s.pictures.entry(event.clone()).or_insert_with(|| ui.ctx().load_texture("s", egui::ColorImage::filled([400, 300], egui::Color32::GRAY), Default::default()));
+                super::sticker_sheet(ui.ctx(), &mut s);
+                sheet = ui.ctx().memory(|m| m.area_rect(egui::Id::new("sticker-sheet"))).unwrap_or(sheet);
+            });
+            let buttons: Vec<_> = nodes.iter().filter(|n| n.0).collect();
+            assert_eq!(buttons.iter().map(|n| n.1.as_str()).collect::<Vec<_>>(), add.into_iter().collect::<Vec<_>>(), "gif {gif}, mine {mine}");
+            // The picture is 256×192: a row below it would make the sheet taller than picture and button.
+            assert!(sheet.height() < 192. + crate::metrics::button(), "gif {gif}, mine {mine}: nothing under the picture, {sheet:?}");
+            if let Some(button) = buttons.first() {
+                let r = button.2;
+                assert!(r.width() >= crate::metrics::button() && sheet.contains_rect(r), "{r:?} in {sheet:?}");
+                assert!(r.center().x > sheet.center().x && r.center().y > sheet.center().y, "bottom-right corner: {r:?} in {sheet:?}");
+            }
+            assert!(s.stickers.local.is_favourite(&sticker, gif), "the saved favourite stays");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A right click on a room row opens the room menu: the one body behind the single list and every row of the multi-account list.
