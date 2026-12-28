@@ -40,7 +40,6 @@ pub fn bar_slot() -> f32 {
 }
 
 /// `recent` (newest use first) followed by everything else of `all` (pack order), each url only once.
-/// A recent item that no pack has any more stays in front: it is saved locally and still shown.
 pub fn recent_first<T>(recent: impl IntoIterator<Item = T>, all: impl IntoIterator<Item = T>, url: impl Fn(&T) -> &str) -> Vec<T> {
     let mut seen = std::collections::HashSet::new();
     recent.into_iter().chain(all).filter(|item| seen.insert(url(item).to_owned())).collect()
@@ -98,6 +97,11 @@ impl Local {
     /// The recent and favourite lists of the Sticker tab (`gif == false`) or of the GIF tab.
     fn lists(&mut self, gif: bool) -> (&mut Vec<Sticker>, &mut Vec<Sticker>) {
         if gif { (&mut self.gif_recent, &mut self.gif_favourites) } else { (&mut self.recent, &mut self.favourites) }
+    }
+
+    /// The entries of a recent or favourite list that still exist. The others stay saved: their pack may come back.
+    pub fn shown<'a>(list: &'a [Sticker], packs: &'a [StickerPack]) -> impl Iterator<Item = &'a Sticker> {
+        list.iter().filter(move |s| packs.iter().any(|p| p.stickers.iter().any(|x| x.url == s.url)))
     }
 
     /// `s` was sent from a tab: first of that tab's recent ones, which stay at most `RECENT`.
@@ -658,9 +662,9 @@ fn error_line(ui: &mut egui::Ui, panel: &mut Panel) {
 /// The tab a panel opens on: Recent when it has something, else Favourites, else the first pack.
 fn first_section(local: &Local, packs: &[StickerPack], gif: bool) -> Section {
     let (recent, favourites) = if gif { (&local.gif_recent, &local.gif_favourites) } else { (&local.recent, &local.favourites) };
-    if !recent.is_empty() {
+    if Local::shown(recent, packs).next().is_some() {
         Section::Recent
-    } else if !favourites.is_empty() {
+    } else if Local::shown(favourites, packs).next().is_some() {
         Section::Favourites
     } else {
         packs.first().map_or(Section::Recent, |p| Section::Pack(p.id.clone()))
@@ -678,13 +682,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
     panel.open = true;
     let gif = ui.data(|d| d.get_temp::<bool>(egui::Id::new(GIF_ID))).unwrap_or(false);
     let pass = ui.ctx().cumulative_pass_nr();
-    if pass > panel.drawn + 1 {
-        // Reopened: an empty Recent or Favourites chosen by hand does not stay while the opening rule finds content.
-        let (recent, favourites) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &panel.local.favourites) };
-        if match panel.section { Some(Section::Recent) => recent.is_empty(), Some(Section::Favourites) => favourites.is_empty(), _ => false } {
-            panel.section = None;
-        }
-    }
+    let reopened = pass > panel.drawn + 1;
     panel.drawn = pass;
     take_paste(ui, panel);
     ui.set_width(w);
@@ -727,6 +725,14 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
         panel.section = Some(Section::Pack(id.clone()));
         panel.new_pack = false;
     }
+    if reopened {
+        // Reopened: an empty Recent or Favourites chosen by hand does not stay while the opening rule finds content.
+        let (recent, favourites) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &panel.local.favourites) };
+        let empty = |list| Local::shown(list, &packs).next().is_none();
+        if match panel.section { Some(Section::Recent) => empty(recent), Some(Section::Favourites) => empty(favourites), _ => false } {
+            panel.section = None;
+        }
+    }
     let query = panel.query.trim().to_lowercase();
     let known = |s: &Section| match s {
         Section::Pack(id) => packs.iter().any(|p| p.id == *id),
@@ -746,12 +752,12 @@ pub fn show(ui: &mut egui::Ui, panel: &mut Panel, textures: &Avatars, t: &Design
             Section::Recent => {
                 let (recent, favourites): (_, &[Sticker]) = if gif { (&panel.local.gif_recent, &panel.local.gif_favourites) } else { (&panel.local.recent, &[]) };
                 recent_first(
-                    recent.iter().map(|s| (s, home(s))),
-                    favourites.iter().map(|s| (s, home(s))).chain(packs.iter().flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p))))),
+                    Local::shown(recent, &packs).map(|s| (s, home(s))),
+                    Local::shown(favourites, &packs).map(|s| (s, home(s))).chain(packs.iter().flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p))))),
                     |(s, _)| &s.url,
                 )
             }
-            Section::Favourites => (if gif { &panel.local.gif_favourites } else { &panel.local.favourites }).iter().map(|s| (s, home(s))).collect(),
+            Section::Favourites => Local::shown(if gif { &panel.local.gif_favourites } else { &panel.local.favourites }, &packs).map(|s| (s, home(s))).collect(),
             Section::Pack(id) => packs.iter().filter(|p| p.id == *id).flat_map(|p| p.stickers.iter().map(move |s| (s, Some(p)))).collect(),
         }
     };
@@ -1705,12 +1711,53 @@ mod tests {
             for n in [4, 20, 1, 4] {
                 panel.local.used(&sticker(n), gif);
             }
-            assert_eq!(grid_numbers(&ctx, &mut panel), [4, 1, 20, 0, 2, 3, 5], "gif {gif}: order of use");
-            // Favourites held by no pack follow the recent ones on the GIF tab only.
-            panel.local.toggle_favourite(&sticker(30), gif);
+            assert_eq!(grid_numbers(&ctx, &mut panel), [4, 1, 0, 2, 3, 5], "gif {gif}: order of use");
+            // Favourites follow the recent ones on the GIF tab only.
+            panel.local.toggle_favourite(&sticker(3), gif);
             panel.local.toggle_favourite(&sticker(1), gif);
-            let expected: &[usize] = if gif { &[4, 1, 20, 30, 0, 2, 3, 5] } else { &[4, 1, 20, 0, 2, 3, 5] };
+            let expected: &[usize] = if gif { &[4, 1, 3, 0, 2, 5] } else { &[4, 1, 0, 2, 3, 5] };
             assert_eq!(grid_numbers(&ctx, &mut panel), expected, "gif {gif}: favourites");
+        }
+    }
+
+    #[test]
+    fn removed_stickers_and_gifs_leave_recent_and_favourites_without_being_erased() {
+        for gif in [false, true] {
+            let (ctx, mut panel) = two_packs(gif);
+            let file = std::env::temp_dir().join(format!("gnobbi-stickers-removed-{gif}-{}.json", std::process::id()));
+            panel.local = Local::load(file.clone());
+            for n in [1, 4] {
+                panel.local.used(&sticker(n), gif);
+                panel.local.toggle_favourite(&sticker(n), gif);
+            }
+            let saved = |panel: &mut Panel| { let (r, f) = panel.local.lists(gif); (r.len(), f.len()) };
+            let full = panel.packs.clone().unwrap().unwrap();
+            // Still loading, then a network error: nothing is shown, nothing is forgotten.
+            for packs in [None, Some(Err(()))] {
+                panel.packs = packs;
+                frame(&ctx, 390., &mut panel, Vec::new());
+                assert_eq!(saved(&mut panel), (2, 2), "gif {gif}");
+            }
+            let grid = |panel: &mut Panel, section| { panel.section = Some(section); grid_numbers(&ctx, panel) };
+            // 1 removed from its pack `a`.
+            let mut packs = full.clone();
+            packs[0].stickers.retain(|s| s.shortcode != "s1");
+            panel.packs = Some(Ok(packs));
+            assert_eq!(grid(&mut panel, Section::Recent), [4, 0, 2, 3, 5], "gif {gif}: removed from the pack");
+            assert_eq!(grid(&mut panel, Section::Favourites), [4], "gif {gif}: removed from the pack");
+            // Pack `b` deleted or disabled: it is no longer listed. Also after a restart.
+            panel.local = Local::load(file.clone());
+            panel.packs = Some(Ok(full[..1].to_vec()));
+            assert_eq!(grid(&mut panel, Section::Recent), [1, 0, 2], "gif {gif}: pack gone");
+            assert_eq!(grid(&mut panel, Section::Favourites), [1], "gif {gif}: pack gone");
+            // No pack left: the tab does not open on an empty list, and the entries are still saved.
+            assert_eq!(first_section(&panel.local, &[], gif), Section::Recent);
+            panel.packs = Some(Ok(Vec::new()));
+            assert_eq!(grid(&mut panel, Section::Recent), [0usize; 0], "gif {gif}: no packs");
+            assert_eq!(saved(&mut panel), (2, 2), "gif {gif}");
+            panel.packs = Some(Ok(full));
+            assert_eq!(grid(&mut panel, Section::Favourites), [4, 1], "gif {gif}: enabled again");
+            let _ = std::fs::remove_file(file);
         }
     }
 
@@ -1721,9 +1768,9 @@ mod tests {
             panel.local.used(&sticker(20), gif);
             panel.local.used(&sticker(4), gif);
             panel.local.toggle_favourite(&sticker(1), gif);
-            panel.local.toggle_favourite(&sticker(30), gif);
+            panel.local.toggle_favourite(&sticker(3), gif);
             panel.section = Some(Section::Favourites);
-            assert_eq!(grid_numbers(&ctx, &mut panel), [30, 1], "gif {gif}: favourites only");
+            assert_eq!(grid_numbers(&ctx, &mut panel), [3, 1], "gif {gif}: favourites only");
             panel.section = Some(Section::Pack(panel.loaded()[1].id.clone()));
             assert_eq!(grid_numbers(&ctx, &mut panel), [2, 3, 4, 5], "gif {gif}: that pack only, in its order");
             // Search looks in the packs only, from the clock too; a tap on the clock ends it.
@@ -1735,7 +1782,7 @@ mod tests {
             let (_, _, slots) = frame(&ctx, 390., &mut panel, Vec::new());
             tap(&ctx, &mut panel, slots[0].center());
             assert!(panel.query.is_empty(), "gif {gif}");
-            assert_eq!(grid_numbers(&ctx, &mut panel)[..2], [4, 20], "gif {gif}");
+            assert_eq!(grid_numbers(&ctx, &mut panel)[0], 4, "gif {gif}");
         }
     }
 
@@ -1820,9 +1867,9 @@ mod tests {
         local.used(&sticker(1), true);
         local.toggle_favourite(&sticker(2), true);
         assert_eq!((local.recent.len(), local.gif_recent.len(), local.is_favourite(&sticker(2), true), local.is_favourite(&sticker(2), false)), (1, 1, true, false));
-        assert_eq!(first_section(&local, &[], true), Section::Recent);
+        assert_eq!(first_section(&local, &[pack("a")], true), Section::Recent);
         local.gif_recent.clear();
-        assert_eq!(first_section(&local, &[], true), Section::Favourites);
+        assert_eq!(first_section(&local, &[pack("a")], true), Section::Favourites);
         let file = dir.join("new.json");
         let mut local = Local::load(file.clone());
         local.used(&sticker(3), true);
@@ -2066,7 +2113,6 @@ mod tests {
         let ctx = crate::icons::test_context();
         let mut panel = Panel { packs: Some(Ok(Vec::new())), ..Default::default() };
         panel.local.recent.push(sticker(1));
-        assert_eq!(shown(&mut panel, &ctx), 1);
         panel.add_rgba(8, 8, vec![255; 8 * 8 * 4]);
         draw_editor(&ctx, &mut panel, Vec::new());
         press_save(&ctx, &mut panel);

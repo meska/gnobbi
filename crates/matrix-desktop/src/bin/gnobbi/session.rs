@@ -2911,7 +2911,10 @@ impl Session {
     fn result_stickers(&mut self, result: &OperationResult) -> Option<bool> {
         match result {
             OperationResult::StickerPacks { scope, result } => {
-                if self.draft_scope.as_ref() == Some(scope) { self.stickers.packs = Some(result.clone().map_err(|_| ())); }
+                // A failed read leaves the packs already on screen.
+                if self.draft_scope.as_ref() == Some(scope) && (result.is_ok() || !matches!(self.stickers.packs, Some(Ok(_)))) {
+                    self.stickers.packs = Some(result.clone().map_err(|_| ()));
+                }
                 return Some(true);
             }
             OperationResult::RoomPacks { scope, result } => {
@@ -6684,6 +6687,18 @@ mod leave_tests {
         s.thread_ask.again = Some(std::time::Instant::now() + matrix_desktop::SETTLE);
         s.queue_thread_counts();
         assert!(s.thread_ask.again.is_none() && s.op_queue.is_empty());
+    }
+
+    #[test]
+    fn a_failed_packs_read_keeps_the_packs_already_on_screen() {
+        let mut s = session();
+        s.draft_scope = Some(bots());
+        let read = |s: &mut Session, result| s.handle_result(OperationResult::StickerPacks { scope: bots(), result });
+        read(&mut s, Err(matrix_engine::operations::OperationError::Transport));
+        assert_eq!(s.stickers.packs, Some(Err(())), "nothing to keep yet");
+        read(&mut s, Ok(Vec::new()));
+        read(&mut s, Err(matrix_engine::operations::OperationError::Transport));
+        assert_eq!(s.stickers.packs, Some(Ok(Vec::new())));
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
