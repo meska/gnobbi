@@ -55,6 +55,9 @@ pub struct State {
     pub password: bool,
     /// «Email»: opened from the settings.
     pub email: bool,
+    /// «Trascrizione» and «Traduzione»: opened from the settings.
+    pub speech_page: bool,
+    pub translation_page: bool,
     /// The devices drawer was just opened: the caller refreshes the list once and clears this.
     pub refresh_devices: bool,
     /// «Send feedback» was tapped; the shell hands it to the session and clears it.
@@ -73,7 +76,7 @@ pub struct State {
 impl State {
     /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize", "about" or "password").
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email)] {
+        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page), ("translation", &mut self.translation_page)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
     }
@@ -97,7 +100,13 @@ impl State {
 
     pub fn set_email(&mut self, on: bool) { self.only("email", on) }
 
-    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about || self.password || self.email }
+    pub fn set_speech_page(&mut self, on: bool) { self.only("speech", on) }
+
+    pub fn set_translation_page(&mut self, on: bool) { self.only("translation", on) }
+
+    pub fn close_drawers(&mut self) { self.only("", true) }
+
+    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about || self.password || self.email || self.speech_page || self.translation_page }
 }
 
 /// One space of the rail tree.

@@ -1027,3 +1027,4 @@ tab	Join	Vien drento
 	Translation happens on this device: the text is not sent out to be translated.	Ła traduzion ła vien fata so sto aparecio: el testo no'l vien mandà fora par esar tradoto.
 	Size: {n} MB	Grandesa: {n} MB
 	License: {name}	Łisensa: {name}
+	Only {from} → {to}	Soło {from} → {to}

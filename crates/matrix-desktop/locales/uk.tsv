@@ -885,3 +885,6 @@ emoji	Pin	Кнопка
 	Size: {n} MB	Розмір: {n} МБ
 	License: {name}	Ліцензія: {name}
 	Installed · {n} MB	Встановлено · {n} МБ
+	Translation	Переклад
+	Transcription	Транскрипція
+	Only {from} → {to}	Лише {from} → {to}

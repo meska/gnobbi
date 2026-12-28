@@ -800,3 +800,6 @@ emoji	Pin	Alfinete
 	Size: {n} MB	Tamanho: {n} MB
 	License: {name}	Licença: {name}
 	Installed · {n} MB	Instalado · {n} MB
+	Translation	Tradução
+	Transcription	Transcrição
+	Only {from} → {to}	Somente {from} → {to}

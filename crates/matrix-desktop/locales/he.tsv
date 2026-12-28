@@ -734,3 +734,6 @@ tab	Join	הצטרפות
 	Size: {n} MB	גודל: {n} MB
 	License: {name}	רישיון: {name}
 	Installed · {n} MB	מותקן · {n} MB
+	Translation	תרגום
+	Transcription	תמלול
+	Only {from} → {to}	רק {from} ← {to}

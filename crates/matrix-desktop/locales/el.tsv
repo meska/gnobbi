@@ -885,3 +885,6 @@ emoji	Pin	Πινέζα
 	Size: {n} MB	Μέγεθος: {n} MB
 	License: {name}	Άδεια: {name}
 	Installed · {n} MB	Εγκαταστάθηκε · {n} MB
+	Translation	Μετάφραση
+	Transcription	Μεταγραφή
+	Only {from} → {to}	Μόνο {from} → {to}

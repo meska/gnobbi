@@ -1189,3 +1189,4 @@ emoji	Pin	Puntina
 	Translation happens on this device: the text is not sent out to be translated.	La traduzione avviene su questo dispositivo: il testo non viene inviato fuori per essere tradotto.
 	Size: {n} MB	Dimensione: {n} MB
 	License: {name}	Licenza: {name}
+	Only {from} → {to}	Solo {from} → {to}

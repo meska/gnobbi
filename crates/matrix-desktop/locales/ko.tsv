@@ -734,3 +734,6 @@ tab	Join	참여
 	Size: {n} MB	크기: {n} MB
 	License: {name}	라이선스: {name}
 	Installed · {n} MB	설치됨 · {n} MB
+	Translation	번역
+	Transcription	음성 텍스트 변환
+	Only {from} → {to}	{from} → {to}만

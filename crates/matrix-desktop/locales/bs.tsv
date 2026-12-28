@@ -734,3 +734,6 @@ tab	Join	Pridruži
 	Size: {n} MB	Veličina: {n} MB
 	License: {name}	Licenca: {name}
 	Installed · {n} MB	Instalirano · {n} MB
+	Translation	Prijevod
+	Transcription	Transkripcija
+	Only {from} → {to}	Samo {from} → {to}

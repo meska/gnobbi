@@ -1182,3 +1182,4 @@ emoji	Pin	Stecknadel
 	Translation happens on this device: the text is not sent out to be translated.	Die Übersetzung läuft auf diesem Gerät: Der Text wird zum Übersetzen nirgendwohin gesendet.
 	Size: {n} MB	Größe: {n} MB
 	License: {name}	Lizenz: {name}
+	Only {from} → {to}	Nur {from} → {to}

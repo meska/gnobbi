@@ -1182,3 +1182,4 @@ emoji	Pin	Булавка
 	Translation happens on this device: the text is not sent out to be translated.	Перевод выполняется на этом устройстве: текст никуда не отправляется для перевода.
 	Size: {n} MB	Размер: {n} МБ
 	License: {name}	Лицензия: {name}
+	Only {from} → {to}	Только {from} → {to}

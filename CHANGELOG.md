@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Impostazioni: Trascrizione e Traduzione hanno ciascuna la sua pagina. In Traduzione c'è una riga per lingua (italiano, francese, tedesco, spagnolo, verso e dall'inglese), da scaricare o eliminare una alla volta; se c'è una sola direzione lo dice.
 - Chiamate audio (beta) con Element Call anche su macOS e Windows a 64 bit, oltre che su iOS e Android. Non ancora su Linux e Windows ARM.
 - Trascrizione dei messaggi vocali molto più veloce su PC e Mac Intel. Serve un processore con AVX2: sugli altri la trascrizione non è proposta.
 - Sincronizzazione che restava «in attesa della rete» con un server Synapse recente, dopo l'aggiornamento da una versione vecchia dell'app: riparata da sola.

@@ -885,3 +885,6 @@ emoji	Pin	图钉
 	Size: {n} MB	大小：{n} MB
 	License: {name}	许可证：{name}
 	Installed · {n} MB	已安装 · {n} MB
+	Translation	翻译
+	Transcription	转写
+	Only {from} → {to}	仅 {from} → {to}

@@ -819,3 +819,6 @@ tab	Join	შესვლა
 	Size: {n} MB	ზომა: {n} MB
 	License: {name}	ლიცენზია: {name}
 	Installed · {n} MB	დაყენებულია · {n} MB
+	Translation	თარგმანი
+	Transcription	ტრანსკრიფცია
+	Only {from} → {to}	მხოლოდ {from} → {to}

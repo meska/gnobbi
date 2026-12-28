@@ -799,3 +799,6 @@ emoji	Pin	ピン
 	Size: {n} MB	サイズ：{n} MB
 	License: {name}	ライセンス：{name}
 	Installed · {n} MB	インストール済み · {n} MB
+	Translation	翻訳
+	Transcription	文字起こし
+	Only {from} → {to}	{from} → {to} のみ

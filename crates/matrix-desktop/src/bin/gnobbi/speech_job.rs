@@ -1,7 +1,7 @@
 //! Runs the transcription controls. `Run` is a plain state machine (rows, queue, cache) that emits `Order`s;
 //! `Back` carries out the ones that are not the engine's media lane: the worker thread, the model download,
 //! the model removal. Nothing but the model is ever written to disk; text and audio live in `Zeroizing` memory.
-use crate::transcription::{Error, Model, Press, Row, View};
+use crate::transcription::{Error, LANGS, LangRow, Model, Press, Row, View};
 use matrix_desktop::{AppDirs, models, transcript_cache::{Generation, Key, TranscriptCache}};
 use matrix_domain::{EventId, ScopedTimelineId, TimelineId};
 #[cfg(feature = "mt-local")]
@@ -668,53 +668,61 @@ pub fn translation_models() -> impl Iterator<Item = &'static models::Model> {
     models::MODELS.iter().filter(|m| matches!(m.kind, models::Kind::Translation { .. }))
 }
 
-/// What the translation row downloads: every language pair.
-pub fn translation_bytes() -> u64 { translation_models().map(|m| m.size).sum() }
+/// The two models of a row: `lang` to English and back.
+pub fn lang_models(lang: &str) -> impl Iterator<Item = &'static models::Model> {
+    translation_models().filter(move |m| m.id.strip_prefix("opus-mt-").and_then(|p| p.split_once('-'))
+        .is_some_and(|(from, to)| (from == lang && to == "en") || (from == "en" && to == lang)))
+}
 
-/// The translation row of the settings: all pairs are downloaded and removed together.
+/// The translation rows of the settings: one language is downloaded and removed at a time.
 pub struct Translation {
     dirs: AppDirs,
-    download: Option<(Arc<AtomicBool>, Arc<AtomicU8>, std::thread::JoinHandle<()>)>,
+    downloads: Vec<(&'static str, Arc<AtomicBool>, Arc<AtomicU8>, std::thread::JoinHandle<()>)>,
 }
 
 impl Translation {
-    pub fn new(dirs: AppDirs) -> Self { Self { dirs, download: None } }
+    pub fn new(dirs: AppDirs) -> Self { Self { dirs, downloads: Vec::new() } }
 
-    /// The row's state and the pairs on disk. A pack folder appears only complete and verified
+    fn on_disk(&self, model: &models::Model) -> bool { models::path(&self.dirs, model).is_ok_and(|p| p.is_dir()) }
+
+    /// Each row's state and pairs on disk. A pack folder appears only complete and verified
     /// (and is verified again at each use), so a look at the folders also sees what a note downloaded.
-    pub fn row(&mut self, ctx: &eframe::egui::Context) -> (Model, Vec<&'static models::Model>) {
-        if self.download.as_ref().is_some_and(|(.., thread)| thread.is_finished()) { self.download = None; }
-        let have: Vec<_> = translation_models().filter(|m| models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).collect();
-        let state = match &self.download {
-            Some((cancel, percent, _)) if !cancel.load(Ordering::Acquire) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(200));
-                Model::Download(percent.load(Ordering::Relaxed))
-            }
-            _ if have.len() == translation_models().count() => Model::Installed,
-            _ => Model::Absent,
-        };
-        (state, have)
+    pub fn rows(&mut self, ctx: &eframe::egui::Context) -> Vec<LangRow> {
+        self.downloads.retain(|(.., thread)| !thread.is_finished());
+        LANGS.iter().copied().filter(|l| *l != "en").map(|lang| {
+            let have: Vec<_> = lang_models(lang).filter(|m| self.on_disk(m)).collect();
+            let state = match self.downloads.iter().find(|(l, cancel, ..)| *l == lang && !cancel.load(Ordering::Acquire)) {
+                Some((_, _, percent, _)) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    Model::Download(percent.load(Ordering::Relaxed))
+                }
+                None if have.len() == lang_models(lang).count() => Model::Installed,
+                None => Model::Absent,
+            };
+            LangRow { lang, state, have }
+        }).collect()
     }
 
-    pub fn press(&mut self, press: Press, ctx: &eframe::egui::Context) {
+    pub fn press(&mut self, lang: &'static str, press: Press, ctx: &eframe::egui::Context) {
         match press {
-            Press::Download if self.download.is_none() => {
+            Press::Download if !self.downloads.iter().any(|(l, ..)| *l == lang) => {
                 let (cancel, percent) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU8::new(0)));
                 let (dirs, ctx, stop, shown) = (self.dirs.clone(), ctx.clone(), cancel.clone(), percent.clone());
+                let missing: Vec<_> = lang_models(lang).filter(|m| !self.on_disk(m)).collect();
                 let thread = std::thread::spawn(move || {
-                    let (total, mut before) = (translation_bytes().max(1), 0);
-                    translation_models().all(|model| {
+                    let (total, mut before) = (missing.iter().map(|m| m.size).sum::<u64>().max(1), 0);
+                    missing.into_iter().all(|model| {
                         let fetched = models::download(&dirs, model, &stop, &mut |bytes| shown.store(((before + bytes).saturating_mul(100) / total).min(100) as u8, Ordering::Relaxed));
                         before += model.size;
                         fetched.is_ok()
                     });
                     ctx.request_repaint();
                 });
-                self.download = Some((cancel, percent, thread));
+                self.downloads.push((lang, cancel, percent, thread));
             }
-            Press::Cancel => if let Some((cancel, ..)) = &self.download { cancel.store(true, Ordering::Release); },
+            Press::Cancel => for (l, cancel, ..) in &self.downloads { if *l == lang { cancel.store(true, Ordering::Release); } },
             Press::Delete => {
-                for model in translation_models() {
+                for model in lang_models(lang) {
                     if let Err(e) = models::delete(&self.dirs, model) { matrix_domain::qeprintln!("translation model removal: {e}"); }
                 }
             }
@@ -755,18 +763,27 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_row_counts_the_pairs_on_disk_as_they_arrive_and_leave() {
+    fn the_settings_rows_count_the_pairs_on_disk_and_delete_only_their_own() {
         let tmp = tempfile::tempdir().unwrap();
         let dirs = AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") };
         let (mut row, ctx) = (Translation::new(dirs.clone()), eframe::egui::Context::default());
-        assert_eq!(row.row(&ctx), (Model::Absent, vec![]));
-        let pair = translation_models().next().unwrap();
-        std::fs::create_dir(models::path(&dirs, pair).unwrap()).unwrap(); // as a note's download leaves it
-        assert_eq!(row.row(&ctx), (Model::Absent, vec![pair]));
-        for model in translation_models().skip(1) { std::fs::create_dir(models::path(&dirs, model).unwrap()).unwrap(); }
-        assert_eq!(row.row(&ctx), (Model::Installed, translation_models().collect()));
-        row.press(Press::Delete, &ctx);
-        assert_eq!(row.row(&ctx), (Model::Absent, vec![]));
+        let shown = |row: &mut Translation| row.rows(&ctx).into_iter().map(|r| (r.lang, r.state, r.have.iter().map(|m| m.id.trim_start_matches("opus-mt-")).collect::<Vec<_>>())).collect::<Vec<_>>();
+        let absent = |lang| (lang, Model::Absent, vec![]);
+        assert_eq!(shown(&mut row), ["it", "fr", "de", "es"].map(absent));
+        let arrive = |pair: &str| std::fs::create_dir(models::path(&dirs, pair_model(pair).unwrap()).unwrap()).unwrap(); // as a download leaves it
+        arrive("it-en");
+        arrive("fr-en");
+        arrive("en-fr");
+        assert_eq!(shown(&mut row), [("it", Model::Absent, vec!["it-en"]), ("fr", Model::Installed, vec!["fr-en", "en-fr"]), absent("de"), absent("es")]);
+        row.press("it", Press::Delete, &ctx);
+        assert_eq!(shown(&mut row), [absent("it"), ("fr", Model::Installed, vec!["fr-en", "en-fr"]), absent("de"), absent("es")]);
+    }
+
+    /// Every pair of the catalogue belongs to exactly one row, so the rows' downloads cover them all and overlap nowhere.
+    #[test]
+    fn the_rows_split_the_catalogue() {
+        let rows: Vec<_> = LANGS.iter().filter(|l| **l != "en").flat_map(|l| { assert_eq!(lang_models(l).count(), 2, "{l}"); lang_models(l) }).collect();
+        assert_eq!(rows, translation_models().collect::<Vec<_>>());
     }
 
     #[test]

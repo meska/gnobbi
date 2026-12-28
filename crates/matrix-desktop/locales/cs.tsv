@@ -799,3 +799,6 @@ emoji	Pin	Špendlík
 	Size: {n} MB	Velikost: {n} MB
 	License: {name}	Licence: {name}
 	Installed · {n} MB	Nainstalováno · {n} MB
+	Translation	Překlad
+	Transcription	Přepis
+	Only {from} → {to}	Pouze {from} → {to}

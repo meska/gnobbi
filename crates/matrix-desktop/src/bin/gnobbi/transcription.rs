@@ -1,5 +1,5 @@
 //! Voice note controls. An absent row leaves the waveform untouched.
-use crate::{list::rgb, speech_job::{speech_model, translation_models}, touch_menu::Action};
+use crate::{list::rgb, speech_job::{lang_models, speech_model}, touch_menu::Action};
 use eframe::egui::{self, RichText, Ui};
 use matrix_desktop::{DesignTokens, i18n, models::Model as Catalogued};
 use matrix_domain::ScopedTimelineId;
@@ -318,16 +318,23 @@ pub struct Settings {
     pub language: Option<&'static str>,
     pub model: Model,
     pub action: Option<Press>,
-    /// `None` hides the translation row (feature `mt-local` off).
-    /// With the state, the pairs on disk.
-    pub translation: Option<(Model, Vec<&'static Catalogued>)>,
-    pub translation_action: Option<Press>,
+    /// One row per language beside English; `None` hides them (feature `mt-local` off).
+    pub translation: Option<Vec<LangRow>>,
+    /// The language of the row pressed.
+    pub translation_action: Option<(&'static str, Press)>,
 }
 
-pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
+/// A language ↔ English: its two models.
+pub struct LangRow {
+    pub lang: &'static str,
+    /// `Installed` only with both directions on disk.
+    pub state: Model,
+    pub have: Vec<&'static Catalogued>,
+}
+
+pub fn speech_page(ui: &mut Ui, state: &mut Settings) {
     let backend = support();
     if backend == Availability::Unsupported { return; }
-    crate::settings::section(ui, i18n::t("Transcription"), t);
     let auto = i18n::t("Auto");
     let current = state.language.map_or(auto, language_name);
     crate::settings::choice_in(ui, "transcription-language", i18n::t("Language"), current, |ui| {
@@ -335,41 +342,103 @@ pub fn settings(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
         for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
     });
     if matches!(backend, Availability::NeedsModel { .. })
-        && let Some(press) = model_row(ui, state.model, &installed_label(mb(speech_model().size)), &Download::speech())
+        && let Some(press) = model_row(ui, state.model, &installed_label(mb(speech_model().size)), None, &Download::speech())
     {
         state.action = Some(press);
     }
-    if let Some((model, have)) = &state.translation {
-        crate::settings::section(ui, i18n::t("Translation"), t);
-        let installed = installed_label(total_mb(have));
-        let missing: Vec<_> = translation_models().filter(|m| !have.contains(m)).collect();
-        // Only some pairs (a note downloaded them): they can be removed, the row below fetches the rest.
-        if *model == Model::Absent && !have.is_empty()
-            && let Some(press) = model_row(ui, Model::Installed, &installed, &Download::Translation(have)) { state.translation_action = Some(press); }
-        // Each row's button and box speak of its own pairs: those on disk, or those still to fetch.
-        let what = if *model == Model::Installed || missing.is_empty() { have } else { &missing };
-        if let Some(press) = model_row(ui, *model, &installed, &Download::Translation(what)) { state.translation_action = Some(press); }
+}
+
+/// A named row per language. Italian → French goes through English: it needs the Italian and the French row.
+pub fn translation_rows(ui: &mut Ui, state: &mut Settings) {
+    if support() == Availability::Unsupported { return; }
+    for row in state.translation.iter().flatten() {
+        let all: Vec<_> = lang_models(row.lang).collect();
+        let missing: Vec<_> = all.iter().copied().filter(|m| !row.have.contains(m)).collect();
+        ui.add_space(crate::metrics::get().gap);
+        let name = format!("{} – {}", language_name(row.lang), language_name("en"));
+        ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
+        // One direction only (a note fetched it): said by name, with both buttons.
+        let only = row.have.first().filter(|_| !missing.is_empty()).and_then(|m| m.id.strip_prefix("opus-mt-")?.split_once('-'))
+            .map(|(from, to)| i18n::t("Only {from} → {to}").replace("{from}", language_name(from)).replace("{to}", language_name(to)));
+        // The button and the box speak of what is still to fetch, else of what is on disk.
+        let what = Download::Translation(if missing.is_empty() { &all } else { &missing });
+        if let Some(press) = ui.push_id(row.lang, |ui| model_row(ui, row.state, &installed_label(total_mb(&all)), only, &what)).inner {
+            state.translation_action = Some((row.lang, press));
+        }
     }
+}
+
+/// The body of a page under the settings: same scroll and margins.
+fn page_body(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 0, bottom: 20 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.;
+                add(ui);
+            });
+        });
+    });
+}
+
+/// «Trascrizione» and «Traduzione», each a page over the settings; «‹» returns there. New preferences as in `settings::show`.
+pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_desktop::Preferences, dirs: Option<&matrix_desktop::AppDirs>, t: &DesignTokens) -> Option<matrix_desktop::Preferences> {
+    let mut p = prefs.clone();
+    let (mut speech_back, mut translation_back) = (false, false);
+    let speech_closed = crate::rail::drawer_back(ctx, rail.panel, "transcription-drawer", i18n::t("Transcription"), rail.speech_page, t, Some(&mut speech_back), |ui, rect| {
+        page_body(ui, rect, |ui| {
+            speech_page(ui, &mut rail.transcription);
+        });
+    });
+    let translation_closed = crate::rail::drawer_back(ctx, rail.panel, "translation-drawer", i18n::t("Translation"), rail.translation_page, t, Some(&mut translation_back), |ui, rect| {
+        page_body(ui, rect, |ui| {
+            translation_rows(ui, &mut rail.transcription);
+            ui.add_space(crate::metrics::get().gap);
+            let auto = i18n::t("Auto");
+            let current = p.translate_to.as_deref().map_or(auto, language_name);
+            let mut chosen = p.translate_to.clone();
+            crate::settings::choice_in(ui, "translate-to", i18n::t("Translate to"), current, |ui| {
+                ui.selectable_value(&mut chosen, None, auto);
+                for &code in LANGS { ui.selectable_value(&mut chosen, Some(code.to_owned()), language_name(code)); }
+            });
+            p.translate_to = chosen;
+        });
+    });
+    if speech_back || translation_back {
+        rail.set_settings(true);
+    } else {
+        rail.speech_page &= !speech_closed;
+        rail.translation_page &= !translation_closed;
+    }
+    if p.translate_to == prefs.translate_to {
+        return None;
+    }
+    crate::settings::persist(dirs, &p);
+    Some(p)
 }
 
 fn installed_label(mb: u64) -> String { i18n::t("Installed · {n} MB").replace("{n}", &mb.to_string()) }
 
-fn model_row(ui: &mut Ui, model: Model, installed: &str, what: &Download) -> Option<Press> {
+/// `part` is the status of a model only partly on disk: it can be completed or removed.
+fn model_row(ui: &mut Ui, model: Model, installed: &str, part: Option<String>, what: &Download) -> Option<Press> {
+    let delete = (model == Model::Absent && part.is_some()).then(|| i18n::t("Delete"));
     let (status, label, press) = match model {
-        Model::Absent => (i18n::t("Not installed").to_owned(), None, Press::Download),
+        Model::Absent => (part.unwrap_or_else(|| i18n::t("Not installed").to_owned()), None, Press::Download),
         Model::Download(n) => (progress(n, true), Some(i18n::t("Cancel")), Press::Cancel),
         Model::Installed => (installed.to_owned(), Some(i18n::t("Delete")), Press::Delete),
     };
-    let need = width(ui, &label.map_or_else(|| what.label(), str::to_owned));
-    let mut pressed = false;
+    let need = width(ui, &label.map_or_else(|| what.label(), str::to_owned)) + delete.map_or(0., |d| width(ui, d) - crate::metrics::button());
+    let mut pressed = None;
     let mut row = |ui: &mut Ui, status: Option<&str>| {
         ui.horizontal(|ui| {
             ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
                 // At the end of the row, but in reading order: the button, then its «i», as in the bubble.
                 let size = egui::vec2((need.ceil() + 1.).min(ui.available_width()), crate::metrics::button());
                 ui.allocate_ui_with_layout(size, crate::dir::row(egui::Align::Center), |ui| match label {
-                    Some(label) => { pressed |= button(ui, label); info(ui, what); }
-                    None => pressed |= offer(ui, what),
+                    Some(label) => { if button(ui, label) { pressed = Some(press); } info(ui, what); }
+                    None => {
+                        if delete.is_some_and(|d| button(ui, d)) { pressed = Some(Press::Delete); }
+                        if offer(ui, what) { pressed = Some(press); }
+                    }
                 });
                 if let Some(status) = status {
                     ui.with_layout(crate::dir::row(egui::Align::Center), |ui| { ui.add(egui::Label::new(status).wrap()); });
@@ -386,13 +455,13 @@ fn model_row(ui: &mut Ui, model: Model, installed: &str, what: &Download) -> Opt
     } else {
         row(ui, Some(&status));
     }
-    pressed.then_some(press)
+    pressed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::touch_menu::Action;
+    use crate::{speech_job::translation_models, touch_menu::Action};
     use matrix_desktop::models::MODELS;
 
     fn row(text: &str) -> Row { Row::Result(Arc::new(Zeroizing::new(text.into())), Some("it".into())) }
@@ -426,7 +495,8 @@ mod tests {
         let mut run = |ctx: &egui::Context, events| frame(ctx, events, &mut |ui| { if let Some(v) = draw(ui) { got = Some(v); } });
         let mut nodes = Vec::new();
         for _ in 0..3 { nodes = run(&ctx, vec![]); }
-        let at = nodes.iter().find(|(l, _)| l.contains(name)).unwrap_or_else(|| panic!("no control «{name}» in {nodes:?}")).1.center();
+        // The tree's order is not the screen's: the topmost match.
+        let at = nodes.iter().filter(|(l, _)| l.contains(name)).min_by(|a, b| a.1.top().total_cmp(&b.1.top())).unwrap_or_else(|| panic!("no control «{name}» in {nodes:?}")).1.center();
         for pressed in [None, Some(true), Some(false)] {
             let mut events = vec![egui::Event::PointerMoved(at)];
             if let Some(pressed) = pressed {
@@ -612,51 +682,56 @@ mod tests {
 
     #[test]
     fn the_settings_model_row_follows_the_state() {
-        let t = &matrix_desktop::LIGHT;
         for (model, name, want) in [(Model::Absent, "Download", Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
             let mut state = Settings { model, ..Default::default() };
-            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.action.take().map(|p| std::mem::discriminant(&p)) });
+            let got = tap(name, &mut |ui| { speech_page(ui, &mut state); state.action.take().map(|p| std::mem::discriminant(&p)) });
             if support() == Availability::Unsupported { assert!(got.is_none()); } else { assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}"); }
         }
     }
 
-    #[test]
-    fn the_translation_row_is_hidden_until_asked_and_follows_its_state() {
-        let t = &matrix_desktop::LIGHT;
-        if support() == Availability::Unsupported { return; }
-        let size = mb(crate::speech_job::translation_bytes()).to_string();
-        let fetch = format!("Download translation models ({size} MB)");
-        for (model, name, want) in [(Model::Absent, fetch.as_str(), Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
-            // The speech row is installed and shows «Delete»: its press goes to `action`, never to the translation one.
-            let have = if model == Model::Installed { translation_models().collect() } else { vec![] };
-            let mut state = Settings { model: Model::Download(0), translation: Some((model, have)), ..Default::default() };
-            if matches!(model, Model::Download(_)) { state.model = Model::Installed; }
-            if matches!(model, Model::Installed) { state.model = Model::Absent; }
-            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });
-            assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}");
-        }
-        // Some pairs came with a note: they can be removed, and the rest downloaded.
-        let rest = format!("Download translation models ({} MB)", total_mb(&pair(&ALL[1..7])));
-        for (name, want) in [("Delete", Press::Delete), (rest.as_str(), Press::Download)] {
-            let mut state = Settings { model: Model::Download(0), translation: Some((Model::Absent, pair(&["it-en", "en-es"]))), ..Default::default() };
-            let got = tap(name, &mut |ui| { settings(ui, &mut state, t); state.translation_action.take().map(|p| std::mem::discriminant(&p)) });
-            assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}");
-        }
-        let mut hidden = Settings::default();
-        let ctx = context();
-        let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| settings(ui, &mut hidden, t))).last().unwrap();
-        assert!(!nodes.iter().any(|(l, _)| *l == fetch || l == "Translation"), "{nodes:?}");
+    /// Rows as read from a disk holding `have`; `fetching` is the language being downloaded.
+    fn rows(have: &[&str], fetching: Option<&str>) -> Vec<LangRow> {
+        let have = pair(have);
+        LANGS.iter().copied().filter(|l| *l != "en").map(|lang| {
+            let have: Vec<_> = lang_models(lang).filter(|m| have.contains(m)).collect();
+            let state = if fetching == Some(lang) { Model::Download(10) } else if have.len() == 2 { Model::Installed } else { Model::Absent };
+            LangRow { lang, state, have }
+        }).collect()
     }
 
-    /// The translation field of the settings with these pairs on disk.
-    fn on_disk(names: &[&str]) -> Vec<&'static Catalogued> { pair(names) }
+    #[test]
+    fn each_button_of_a_row_reports_its_language() {
+        if support() == Availability::Unsupported { return; }
+        // The only row that is not «Not installed» alone, so the first control with that name is its own.
+        for (have, fetching, name, want) in [
+            (&[][..], None, "Download translation models", Press::Download),
+            (&["it-en"][..], None, "Delete", Press::Delete),
+            (&["it-en"][..], None, "Download translation model (70 MB)", Press::Download),
+            (&["it-en", "en-it"][..], None, "Delete", Press::Delete),
+            (&[][..], Some("it"), "Cancel", Press::Cancel),
+        ] {
+            let mut state = Settings { translation: Some(rows(have, fetching)), ..Default::default() };
+            let got = tap(name, &mut |ui| { translation_rows(ui, &mut state); state.translation_action.take().map(|(l, p)| (l, std::mem::discriminant(&p))) });
+            assert_eq!(got, Some(("it", std::mem::discriminant(&want))), "{have:?} {name}");
+        }
+        let mut state = Settings { translation: Some(rows(&["de-en", "en-de"], None)), ..Default::default() };
+        let got = tap("Delete", &mut |ui| { translation_rows(ui, &mut state); state.translation_action.take().map(|(l, _)| l) });
+        assert_eq!(got, Some("de"));
+        let ctx = context();
+        let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| translation_rows(ui, &mut Settings::default()))).last().unwrap();
+        assert!(nodes.iter().all(|(l, _)| !l.contains(" – ")), "{nodes:?}");
+    }
 
     const ALL: [&str; 8] = ["it-en", "en-it", "fr-en", "en-fr", "de-en", "en-de", "es-en", "en-es"];
 
-    /// The labels of the settings, then those after a tap on the `n`th «i» from the top, and where the controls are.
+    fn both(ui: &mut Ui, state: &mut Settings) {
+        speech_page(ui, state);
+        translation_rows(ui, state);
+    }
+
+    /// The labels of the two pages, then those after a tap on the `n`th «i» from the top, and where the controls are.
     fn settings_info(state: &mut Settings, n: usize, ctx: &egui::Context) -> (Vec<(String, egui::Rect)>, Vec<String>) {
-        let t = &matrix_desktop::LIGHT;
-        let mut draw = |ui: &mut Ui| settings(ui, state, t);
+        let mut draw = |ui: &mut Ui| both(ui, state);
         let mut before = Vec::new();
         for _ in 0..3 { before = frame(ctx, vec![], &mut draw); }
         let mut buttons: Vec<egui::Rect> = before.iter().filter(|(l, _)| l == "Info").map(|n| n.1).collect();
@@ -681,19 +756,21 @@ mod tests {
     #[test]
     fn what_is_installed_has_its_info_with_the_source_of_each_file() {
         if support() == Availability::Unsupported { return; }
-        let installed = || Settings { model: Model::Installed, translation: Some((Model::Installed, on_disk(&ALL))), ..Default::default() };
+        let installed = || Settings { model: Model::Installed, translation: Some(rows(&ALL, None)), ..Default::default() };
         let (before, speech) = settings_info(&mut installed(), 0, &context());
-        assert_eq!(before.iter().filter(|(l, _)| l == "Info").count(), 2, "{before:?}");
+        assert_eq!(before.iter().filter(|(l, _)| l == "Info").count(), 5, "{before:?}");
         // The «i» comes after its button, as in the bubble.
         let x = |name: &str| before.iter().filter(|(l, _)| l == name).map(|n| n.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap().x;
         assert!(x("Info") > x("Delete"), "{before:?}");
         assert!(speech.iter().any(|l| l == "ggml-base-q5_1 · huggingface.co"), "{speech:?}");
         let (ctx, mut state) = (context(), installed());
         settings_info(&mut state, 0, &ctx);
-        let link = tap_on(&ctx, "ggml-base-q5_1 · huggingface.co", &mut |ui| settings(ui, &mut state, &matrix_desktop::LIGHT));
+        let link = tap_on(&ctx, "ggml-base-q5_1 · huggingface.co", &mut |ui| both(ui, &mut state));
         assert_eq!(link.map(|url| url.as_str().to_owned()).as_deref(), Some(speech_model().url));
+        // The second «i» is the Italian row's: its two files and no other.
         let (_, translation) = settings_info(&mut installed(), 1, &context());
-        for name in ALL {
+        assert!(!translation.iter().any(|l| l.contains("opus-mt-fr")), "{translation:?}");
+        for name in ["it-en", "en-it"] {
             let line = format!("opus-mt-{name} · github.com");
             assert!(translation.iter().any(|l| *l == line), "missing {line:?} in {translation:?}");
         }
@@ -702,14 +779,69 @@ mod tests {
     #[test]
     fn with_one_pair_missing_the_button_and_the_box_speak_of_that_pair_only() {
         if support() == Availability::Unsupported { return; }
-        let mut state = Settings { model: Model::Installed, translation: Some((Model::Absent, on_disk(&ALL[1..]))), ..Default::default() };
-        // Speech, what is installed, what is missing.
-        let (before, after) = settings_info(&mut state, 2, &context());
+        let mut state = Settings { model: Model::Installed, translation: Some(rows(&ALL[1..], None)), ..Default::default() };
+        // Speech, then the Italian row.
+        let (before, after) = settings_info(&mut state, 1, &context());
         assert!(before.iter().any(|(l, _)| l == "Download translation model (70 MB)"), "{before:?}");
         for line in ["Translation model.", "Italian → English", "Size: 70 MB", "License: Apache-2.0", "opus-mt-it-en · github.com"] {
             assert!(after.iter().any(|l| l == line), "missing {line:?} in {after:?}");
         }
         assert!(!after.iter().any(|l| l.contains("CC-BY") || l.starts_with("opus-mt-en")), "{after:?}");
+    }
+
+    /// The translation page with these pairs on disk, as the app reads them from the folders.
+    fn translation_labels(names: &[&str]) -> Vec<String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = matrix_desktop::AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") };
+        for model in pair(names) { std::fs::create_dir(matrix_desktop::models::path(&dirs, model).unwrap()).unwrap(); }
+        let ctx = context();
+        let mut row = crate::speech_job::Translation::new(dirs);
+        let mut state = Settings { model: Model::Installed, translation: Some(row.rows(&ctx)), ..Default::default() };
+        // Taller than a frame of the other tests: every row is on it.
+        let nodes = (0..3).map(|_| frame(&ctx, vec![], &mut |ui| both(ui, &mut state))).last().unwrap();
+        // A text is in the tree twice, as the widget and as its run of glyphs: one of each place.
+        let mut seen: Vec<(String, egui::Rect)> = Vec::new();
+        for (text, rect) in nodes {
+            if !seen.iter().any(|(t, r)| *t == text && r.intersects(rect)) { seen.push((text, rect)); }
+        }
+        seen.into_iter().map(|n| n.0).collect()
+    }
+
+    fn count(labels: &[String], start: &str) -> usize { labels.iter().filter(|l| l.starts_with(start)).count() }
+
+    const NAMES: [&str; 4] = ["Italian – English", "French – English", "German – English", "Spanish – English"];
+
+    #[test]
+    fn each_language_has_its_named_row_whatever_is_installed() {
+        if support() == Availability::Unsupported { return; }
+        // Pairs on disk, then how many rows are whole, half and absent.
+        for (have, whole, half) in [
+            (&[][..], 0, &[][..]),
+            (&["it-en"], 0, &["Only Italian → English"]),
+            (&["en-de"], 0, &["Only English → German"]),
+            // What a note from Italian to French downloads: neither language works both ways.
+            (&["it-en", "en-fr"], 0, &["Only Italian → English", "Only English → French"]),
+            (&["it-en", "en-it", "en-fr"], 1, &["Only English → French"]),
+            (&ALL, 4, &[]),
+        ] {
+            let labels = translation_labels(have);
+            for name in NAMES { assert_eq!(labels.iter().filter(|l| *l == name).count(), 1, "{have:?}: {name} in {labels:?}"); }
+            // The speech model is installed too, and says so.
+            assert_eq!(count(&labels, "Installed · "), 1 + whole, "{have:?}: {labels:?}");
+            for line in half { assert!(labels.iter().any(|l| l == line), "{have:?}: {line} in {labels:?}"); }
+            assert_eq!(count(&labels, "Only "), half.len(), "{have:?}: {labels:?}");
+            assert_eq!(count(&labels, "Not installed"), 4 - whole - half.len(), "{have:?}: {labels:?}");
+            assert_eq!(count(&labels, "Download translation model"), 4 - whole, "{have:?}: {labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_size_on_a_row_is_the_size_of_its_own_models() {
+        if support() == Availability::Unsupported { return; }
+        let labels = translation_labels(&["it-en", "en-it", "fr-en"]);
+        for line in ["Installed · 139 MB", "Download translation model (62 MB)", "Download translation models (129 MB)", "Download translation models (136 MB)"] {
+            assert!(labels.iter().any(|l| l == line), "{line}: {labels:?}");
+        }
     }
 
     #[test]

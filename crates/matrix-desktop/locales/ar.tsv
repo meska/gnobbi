@@ -800,3 +800,6 @@ emoji	Pin	دَبُّوس
 	Size: {n} MB	الحجم: {n} م.ب
 	License: {name}	الترخيص: {name}
 	Installed · {n} MB	مثبَّت · {n} م.ب
+	Translation	الترجمة
+	Transcription	النسخ النصي
+	Only {from} → {to}	{from} ← {to} فقط

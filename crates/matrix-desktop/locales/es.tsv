@@ -857,3 +857,5 @@ emoji	Pin	Alfiler
 	Translation happens on this device: the text is not sent out to be translated.	La traducción se hace en este dispositivo: el texto no se envía fuera para traducirlo.
 	Size: {n} MB	Tamaño: {n} MB
 	License: {name}	Licencia: {name}
+	Transcription	Transcripción
+	Only {from} → {to}	Solo {from} → {to}

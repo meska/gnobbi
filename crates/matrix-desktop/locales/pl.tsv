@@ -799,3 +799,6 @@ emoji	Pin	Pinezka
 	Size: {n} MB	Rozmiar: {n} MB
 	License: {name}	Licencja: {name}
 	Installed · {n} MB	Zainstalowano · {n} MB
+	Translation	Tłumaczenie
+	Transcription	Transkrypcja
+	Only {from} → {to}	Tylko {from} → {to}

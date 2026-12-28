@@ -734,3 +734,6 @@ tab	Join	Katıl
 	Size: {n} MB	Boyut: {n} MB
 	License: {name}	Lisans: {name}
 	Installed · {n} MB	Yüklü · {n} MB
+	Translation	Çeviri
+	Transcription	Yazıya dökme
+	Only {from} → {to}	Yalnızca {from} → {to}

@@ -495,6 +495,7 @@ impl App {
         self.rail.about = false;
         self.rail.password = false;
         self.rail.email = false;
+        (self.rail.speech_page, self.rail.translation_page) = (false, false);
         self.rail_account = None;
     }
 
@@ -763,6 +764,7 @@ impl App {
                 self.rail.about = false;
                 self.rail.password = false;
                 self.rail.email = false;
+                (self.rail.speech_page, self.rail.translation_page) = (false, false);
                 self.remembered_root = None;
                 self.remember_current();
             }
@@ -1013,7 +1015,7 @@ impl eframe::App for App {
         session.watching = watching;
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         #[cfg(feature = "stt-whisper")]
-        session.speech_settings(&mut self.rail.transcription, self.rail.settings, ctx);
+        session.speech_settings(&mut self.rail.transcription, self.rail.settings || self.rail.speech_page || self.rail.translation_page, ctx);
         matrix_desktop::notifications::set_visible(session.reading.0.then(|| session.sidebar.selected().map(|r| (session.catalog_id, r.scope.clone()))).flatten());
         // The other accounts keep syncing: unread counts and notifications go on, read markers do not.
         let mut wake = None;
@@ -1200,7 +1202,7 @@ impl eframe::App for App {
                     && !(self.rail.devices && session.verification.as_ref().is_some_and(devices::modal_open)) && self.pending_web.is_none() && self.sign_out.is_none() && !self.account_form.editing()
                     && ![session.attachment.as_ref(), session.thread.as_ref().and_then(|th| th.attachment.as_ref())].into_iter().flatten().any(|p| p.shown.is_some())
                 {
-                    if self.rail.any_drawer() { (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false); }
+                    if self.rail.any_drawer() { self.rail.close_drawers(); }
                     else if session.quick_open { session.quick_open = false; }
                     else if let Some(a) = session.admin.as_mut().filter(|a| !a.busy && (a.dialog.is_some() || a.inviting)) { (a.dialog, a.inviting, a.failed) = (None, false, false); }
                     else if session.space_view.is_some() { session.space_view = None; }
@@ -1215,7 +1217,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.rail.translation_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -2196,7 +2198,7 @@ impl App {
         if let Some(session) = &mut self.session {
             if std::mem::take(&mut self.rail.feedback) {
                 session.send_feedback();
-                (self.rail.edit, self.rail.settings, self.rail.devices, self.rail.accounts, self.rail.customize, self.rail.about, self.rail.password, self.rail.email) = (false, false, false, false, false, false, false, false);
+                self.rail.close_drawers();
             }
             // «Lista unica»: the rail and «Organizza spazi» hold the spaces of every account, also while a space is open (the list then narrows, they do not).
             let every = matrix_desktop::rail_unified(self.prefs.unified_list, self.prefs.unified_all, self.parked.len());
@@ -3137,6 +3139,9 @@ impl App {
         self.sign_out_step(ui.ctx());
         let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
+        // Drawn after the settings, which stay under them on a phone.
+        #[cfg(feature = "stt-whisper")]
+        let new = transcription::pages(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t).or(new);
         self.about_page(ui.ctx(), t);
         self.password_page(ui.ctx(), t);
         self.email_page(ui.ctx(), t);

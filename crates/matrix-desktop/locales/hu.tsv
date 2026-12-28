@@ -800,3 +800,6 @@ emoji	Pin	Rajszeg
 	Size: {n} MB	Méret: {n} MB
 	License: {name}	Licenc: {name}
 	Installed · {n} MB	Telepítve · {n} MB
+	Translation	Fordítás
+	Transcription	Átirat
+	Only {from} → {to}	Csak {from} → {to}

@@ -244,8 +244,9 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     let mut p = prefs.clone();
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
+    let (mut transcription, mut translation) = (false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.speech_page || rail.translation_page);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -266,6 +267,13 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                         // Only meaningful with the merged list: greyed out (not hidden) while it is off.
                         ui.add_enabled_ui(p.unified_list, |ui| changed |= switch(ui, tr("Show rooms of all accounts"), &mut p.unified_all, t));
                     }
+                    #[cfg(feature = "stt-whisper")]
+                    if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported {
+                        transcription = nav_row(ui, tr("Transcription"), crate::icons::Icon::Microphone, t).clicked();
+                        if cfg!(feature = "mt-local") {
+                            translation = nav_row(ui, tr("Translation"), crate::icons::Icon::Globe, t).clicked();
+                        }
+                    }
                     section(ui, tr("Automatic download"), t);
                     changed |= auto_download(ui, &mut p.auto_download);
                     changed |= switch(ui, tr("Load maps automatically"), &mut p.auto_maps, t);
@@ -280,20 +288,6 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     changed |= resized;
                     if clear {
                         matrix_engine::media_cache::clear();
-                    }
-                    #[cfg(feature = "stt-whisper")]
-                    crate::transcription::settings(ui, &mut rail.transcription, t);
-                    #[cfg(feature = "mt-local")]
-                    if crate::transcription::support() != matrix_engine::transcribe::Availability::Unsupported {
-                        let auto = tr("Auto");
-                        let current = p.translate_to.as_deref().map_or(auto, crate::transcription::language_name);
-                        let mut chosen = p.translate_to.clone();
-                        choice_in(ui, "translate-to", tr("Translate to"), current, |ui| {
-                            ui.selectable_value(&mut chosen, None, auto);
-                            for &code in crate::transcription::LANGS { ui.selectable_value(&mut chosen, Some(code.to_owned()), crate::transcription::language_name(code)); }
-                        });
-                        changed |= chosen != p.translate_to;
-                        p.translate_to = chosen;
                     }
                     section(ui, tr("Notifications"), t);
                     changed |= switch(ui, tr("Notifications"), &mut p.notifications, t);
@@ -379,6 +373,12 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if about {
         rail.set_about(true);
+    }
+    if transcription {
+        rail.set_speech_page(true);
+    }
+    if translation {
+        rail.set_translation_page(true);
     }
     if !changed {
         return None;

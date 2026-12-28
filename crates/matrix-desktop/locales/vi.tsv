@@ -886,3 +886,6 @@ emoji	Pin	Ghim
 	Size: {n} MB	Kích thước: {n} MB
 	License: {name}	Giấy phép: {name}
 	Installed · {n} MB	Đã cài đặt · {n} MB
+	Translation	Bản dịch
+	Transcription	Phiên âm
+	Only {from} → {to}	Chỉ {from} → {to}

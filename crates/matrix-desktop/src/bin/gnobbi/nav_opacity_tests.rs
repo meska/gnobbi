@@ -42,15 +42,19 @@ fn settle(ctx: &egui::Context, app: &mut App, frames: usize) -> Vec<Option<u8>> 
 #[test]
 fn page_returned_to_keeps_its_opacity_after_the_slide() {
     type Open = fn(&mut crate::rail::State);
-    let menus: [(&str, Open); 4] = [
+    let menus: &[(&str, Open)] = &[
         ("Account", |r| r.set_accounts(true)),
         ("Devices", |r| r.set_devices(true)),
         ("Customize", |r| r.set_customize(true)),
         ("About", |r| r.set_about(true)),
+        #[cfg(feature = "stt-whisper")]
+        ("Transcription", |r| r.set_speech_page(true)),
+        #[cfg(feature = "mt-local")]
+        ("Translation", |r| r.set_translation_page(true)),
     ];
     crate::mobile::FORCE_TOUCH.set(true);
     let mut failures = Vec::new();
-    for (name, open) in menus {
+    for &(name, open) in menus {
         let ctx = crate::icons::test_context();
         let mut app = app();
         settle(&ctx, &mut app, 3);

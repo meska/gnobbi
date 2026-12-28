@@ -857,3 +857,5 @@ emoji	Pin	Punaise
 	Translation happens on this device: the text is not sent out to be translated.	La traduction se fait sur cet appareil : le texte n'est pas envoyé ailleurs pour être traduit.
 	Size: {n} MB	Taille : {n} Mo
 	License: {name}	Licence : {name}
+	Transcription	Transcription
+	Only {from} → {to}	{from} → {to} uniquement

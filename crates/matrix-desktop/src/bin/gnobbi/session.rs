@@ -1737,9 +1737,9 @@ impl Session {
         if visible { self.speech_back.check_model(); }
         self.speech_run.set_language(state.language);
         state.model = self.speech_run.model();
-        state.translation = (cfg!(feature = "mt-local") && visible).then(|| self.translation.row(ctx));
-        if let Some(press) = state.translation_action.take() {
-            self.translation.press(press, ctx);
+        state.translation = (cfg!(feature = "mt-local") && visible).then(|| self.translation.rows(ctx));
+        if let Some((lang, press)) = state.translation_action.take() {
+            self.translation.press(lang, press, ctx);
             ctx.request_repaint();
         }
         if let Some(press) = state.action.take() {

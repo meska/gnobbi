@@ -885,3 +885,6 @@ emoji	Pin	Кабърче
 	Size: {n} MB	Размер: {n} MB
 	License: {name}	Лиценз: {name}
 	Installed · {n} MB	Инсталиран · {n} MB
+	Translation	Превод
+	Transcription	Транскрипция
+	Only {from} → {to}	Само {from} → {to}
