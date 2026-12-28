@@ -2,6 +2,9 @@
 
 setlocal enabledelayedexpansion
 
+rem Before the loop: shift also moves %0, and %~dp0 would then name the current directory.
+set COMMAND_DIR=%~dp0
+
 set arch=
 set profile=release
 
@@ -36,7 +39,6 @@ if not exist depot_tools (
   git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
 )
 
-set COMMAND_DIR=%~dp0
 set PATH=%cd%\depot_tools;%PATH%
 set DEPOT_TOOLS_WIN_TOOLCHAIN=0
 set GYP_GENERATORS=ninja,msvs-ninja
