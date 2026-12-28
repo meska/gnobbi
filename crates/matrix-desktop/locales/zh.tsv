@@ -875,10 +875,11 @@ emoji	Pin	图钉
 	Download translation model ({n} MB)	下载翻译模型（{n} MB）
 	Download translation models ({n} MB)	下载翻译模型（{n} MB）
 	Speech recognition model.	语音识别模型。
-	Apple speech recognition model, downloaded by the system for the chosen language.	Apple 语音识别模型，由系统按所选语言下载。
+	Apple speech recognition model, downloaded by the system.	Apple 语音识别模型，由系统下载。
 	Translation model.	翻译模型。
 	Translation models.	翻译模型。
 	Downloaded only once: it stays on this device.	只需下载一次，之后保留在本设备上。
+	Downloaded only once: they stay on this device.	只需下载一次，之后保留在此设备上。
 	Transcription happens on this device: the audio does not leave it.	转写在本设备上完成：音频不会离开设备。
 	Translation happens on this device: the text is not sent out to be translated.	翻译在本设备上完成：文本不会发送到外部进行翻译。
 	Size: {n} MB	大小：{n} MB

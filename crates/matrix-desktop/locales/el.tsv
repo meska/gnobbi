@@ -875,10 +875,11 @@ emoji	Pin	Πινέζα
 	Download translation model ({n} MB)	Λήψη μοντέλου μετάφρασης ({n} MB)
 	Download translation models ({n} MB)	Λήψη μοντέλων μετάφρασης ({n} MB)
 	Speech recognition model.	Μοντέλο αναγνώρισης ομιλίας.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Μοντέλο αναγνώρισης ομιλίας της Apple, το οποίο κατεβάζει το σύστημα για την επιλεγμένη γλώσσα.
+	Apple speech recognition model, downloaded by the system.	Μοντέλο αναγνώρισης ομιλίας της Apple, με λήψη από το σύστημα.
 	Translation model.	Μοντέλο μετάφρασης.
 	Translation models.	Μοντέλα μετάφρασης.
 	Downloaded only once: it stays on this device.	Κατεβαίνει μόνο μία φορά και παραμένει σε αυτή τη συσκευή.
+	Downloaded only once: they stay on this device.	Η λήψη γίνεται μόνο μία φορά: μένουν σε αυτήν τη συσκευή.
 	Transcription happens on this device: the audio does not leave it.	Η απομαγνητοφώνηση γίνεται σε αυτή τη συσκευή: ο ήχος δεν βγαίνει από αυτήν.
 	Translation happens on this device: the text is not sent out to be translated.	Η μετάφραση γίνεται σε αυτή τη συσκευή: το κείμενο δεν αποστέλλεται αλλού για μετάφραση.
 	Size: {n} MB	Μέγεθος: {n} MB

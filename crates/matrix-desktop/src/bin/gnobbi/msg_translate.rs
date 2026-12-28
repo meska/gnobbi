@@ -198,7 +198,7 @@ pub fn show_bar(ui: &mut egui::Ui, bar: &Bar, t: &matrix_desktop::DesignTokens) 
     ui.horizontal(|ui| {
         ui.add_space(12.);
         if let Bar::Missing(models) = bar {
-            if crate::transcription::offer(ui, &crate::transcription::Download::pairs(models)) { pressed = Some(Press::Download); }
+            if crate::transcription::offer(ui, &crate::transcription::Download::Translation(models)) { pressed = Some(Press::Download); }
             return;
         }
         let mut button = |ui: &mut egui::Ui, label: &str, press: Press| {

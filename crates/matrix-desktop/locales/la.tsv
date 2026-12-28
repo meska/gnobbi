@@ -1016,10 +1016,11 @@ tab	Join	Intra
 	Download translation model ({n} MB)	Depone exemplar translationis ({n} MB)
 	Download translation models ({n} MB)	Depone exemplaria translationis ({n} MB)
 	Speech recognition model.	Exemplar ad vocem agnoscendam.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Exemplar Apple ad vocem agnoscendam, quod systema pro lingua electa deponit.
+	Apple speech recognition model, downloaded by the system.	Exemplar Applianum vocis agnoscendae, a systemate depromptum.
 	Translation model.	Exemplar translationis.
 	Translation models.	Exemplaria translationis.
 	Downloaded only once: it stays on this device.	Semel tantum deponitur et in hoc instrumento manet.
+	Downloaded only once: they stay on this device.	Semel tantum depromuntur: in hoc instrumento manent.
 	Transcription happens on this device: the audio does not leave it.	Transcriptio in hoc instrumento fit: sonus inde non exit.
 	Translation happens on this device: the text is not sent out to be translated.	Translatio in hoc instrumento fit: textus transferendus foras non mittitur.
 	Size: {n} MB	Magnitudo: {n} MB

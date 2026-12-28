@@ -1171,10 +1171,11 @@ emoji	Pin	Булавка
 	Download translation model ({n} MB)	Скачать модель перевода ({n} МБ)
 	Download translation models ({n} MB)	Скачать модели перевода ({n} МБ)
 	Speech recognition model.	Модель распознавания речи.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Модель распознавания речи Apple: система скачивает её для выбранного языка.
+	Apple speech recognition model, downloaded by the system.	Модель распознавания речи Apple, её загружает система.
 	Translation model.	Модель перевода.
 	Translation models.	Модели перевода.
 	Downloaded only once: it stays on this device.	Скачивается один раз и остаётся на этом устройстве.
+	Downloaded only once: they stay on this device.	Загружаются только один раз: остаются на этом устройстве.
 	Transcription happens on this device: the audio does not leave it.	Расшифровка выполняется на этом устройстве: аудио его не покидает.
 	Translation happens on this device: the text is not sent out to be translated.	Перевод выполняется на этом устройстве: текст никуда не отправляется для перевода.
 	Size: {n} MB	Размер: {n} МБ

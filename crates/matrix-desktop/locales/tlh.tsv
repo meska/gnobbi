@@ -1014,10 +1014,11 @@ tab	Join	yI'el
 	Download translation model ({n} MB)	mughwI' mIw yIlI' ({n} MB)
 	Download translation models ({n} MB)	mughwI' mIwmey yIlI' ({n} MB)
 	Speech recognition model.	ghogh yajmeH mIw.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Apple ghogh yajmeH mIw: Hol wIvlu'pu'bogh lI' pat.
+	Apple speech recognition model, downloaded by the system.	Apple QIch ngu'meH mIw, De'wI' ghom Sup.
 	Translation model.	mughmeH mIw.
 	Translation models.	mughmeH mIwmey.
 	Downloaded only once: it stays on this device.	wa'logh neH lI'lu', 'ej janvam DachtaH.
+	Downloaded only once: they stay on this device.	wa'logh neH Suplu': jan'e'Daq ratlh bIH.
 	Transcription happens on this device: the audio does not leave it.	janvamDaq ghItlh chenmoHlu': janvo' mejbe' ghogh.
 	Translation happens on this device: the text is not sent out to be translated.	janvamDaq mughlu': mughmeH ghItlh ngeHbe'lu'.
 	Size: {n} MB	'a': {n} MB

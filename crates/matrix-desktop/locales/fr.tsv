@@ -848,10 +848,11 @@ emoji	Pin	Punaise
 	Download translation model ({n} MB)	Télécharger le modèle de traduction ({n} Mo)
 	Download translation models ({n} MB)	Télécharger les modèles de traduction ({n} Mo)
 	Speech recognition model.	Modèle de reconnaissance vocale.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Modèle de reconnaissance vocale d'Apple, téléchargé par le système pour la langue choisie.
+	Apple speech recognition model, downloaded by the system.	Modèle de reconnaissance vocale d’Apple, téléchargé par le système.
 	Translation model.	Modèle de traduction.
 	Translation models.	Modèles de traduction.
 	Downloaded only once: it stays on this device.	Téléchargé une seule fois : il reste sur cet appareil.
+	Downloaded only once: they stay on this device.	Téléchargés une seule fois : ils restent sur cet appareil.
 	Transcription happens on this device: the audio does not leave it.	La transcription se fait sur cet appareil : l'audio n'en sort pas.
 	Translation happens on this device: the text is not sent out to be translated.	La traduction se fait sur cet appareil : le texte n'est pas envoyé ailleurs pour être traduit.
 	Size: {n} MB	Taille : {n} Mo

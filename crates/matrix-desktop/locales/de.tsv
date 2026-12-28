@@ -1171,10 +1171,11 @@ emoji	Pin	Stecknadel
 	Download translation model ({n} MB)	Übersetzungsmodell herunterladen ({n} MB)
 	Download translation models ({n} MB)	Übersetzungsmodelle herunterladen ({n} MB)
 	Speech recognition model.	Spracherkennungsmodell.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Spracherkennungsmodell von Apple, das das System für die gewählte Sprache herunterlädt.
+	Apple speech recognition model, downloaded by the system.	Spracherkennungsmodell von Apple, vom System heruntergeladen.
 	Translation model.	Übersetzungsmodell.
 	Translation models.	Übersetzungsmodelle.
 	Downloaded only once: it stays on this device.	Wird nur einmal heruntergeladen und bleibt auf diesem Gerät.
+	Downloaded only once: they stay on this device.	Wird nur einmal heruntergeladen: Die Modelle bleiben auf diesem Gerät.
 	Transcription happens on this device: the audio does not leave it.	Die Transkription läuft auf diesem Gerät: Der Ton verlässt es nicht.
 	Translation happens on this device: the text is not sent out to be translated.	Die Übersetzung läuft auf diesem Gerät: Der Text wird zum Übersetzen nirgendwohin gesendet.
 	Size: {n} MB	Größe: {n} MB

@@ -1016,10 +1016,11 @@ tab	Join	Vien drento
 	Download translation model ({n} MB)	Descarga modeło de traduzion ({n} MB)
 	Download translation models ({n} MB)	Descarga modełi de traduzion ({n} MB)
 	Speech recognition model.	Modeło par riconósar ła voze.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Modeło de Apple par riconósar ła voze, descargà dal sistema par ła łéngua sielta.
+	Apple speech recognition model, downloaded by the system.	Model de riconosimento vocale de Apple, scarigà dal sistema.
 	Translation model.	Modeło de traduzion.
 	Translation models.	Modełi de traduzion.
 	Downloaded only once: it stays on this device.	Se descarga solo ła prima volta: el resta so sto aparecio.
+	Downloaded only once: they stay on this device.	I se scarica na volta sola: i resta so sto dispositivo.
 	Transcription happens on this device: the audio does not leave it.	Ła trascrizion ła vien fata so sto aparecio: l'audio no'l va fora.
 	Translation happens on this device: the text is not sent out to be translated.	Ła traduzion ła vien fata so sto aparecio: el testo no'l vien mandà fora par esar tradoto.
 	Size: {n} MB	Grandesa: {n} MB

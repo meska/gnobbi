@@ -724,10 +724,11 @@ tab	Join	Katıl
 	Download translation model ({n} MB)	Çeviri modelini indir ({n} MB)
 	Download translation models ({n} MB)	Çeviri modellerini indir ({n} MB)
 	Speech recognition model.	Konuşma tanıma modeli.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Sistemin seçilen dil için indirdiği Apple konuşma tanıma modeli.
+	Apple speech recognition model, downloaded by the system.	Apple konuşma tanıma modeli, sistem tarafından indirilir.
 	Translation model.	Çeviri modeli.
 	Translation models.	Çeviri modelleri.
 	Downloaded only once: it stays on this device.	Yalnızca bir kez indirilir ve bu cihazda kalır.
+	Downloaded only once: they stay on this device.	Yalnızca bir kez indirilirler: bu cihazda kalırlar.
 	Transcription happens on this device: the audio does not leave it.	Yazıya dökme bu cihazda yapılır: ses cihazdan çıkmaz.
 	Translation happens on this device: the text is not sent out to be translated.	Çeviri bu cihazda yapılır: metin çevrilmek üzere dışarı gönderilmez.
 	Size: {n} MB	Boyut: {n} MB

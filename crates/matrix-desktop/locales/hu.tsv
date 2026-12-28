@@ -790,10 +790,11 @@ emoji	Pin	Rajszeg
 	Download translation model ({n} MB)	Fordítási modell letöltése ({n} MB)
 	Download translation models ({n} MB)	Fordítási modellek letöltése ({n} MB)
 	Speech recognition model.	Beszédfelismerő modell.
-	Apple speech recognition model, downloaded by the system for the chosen language.	Az Apple beszédfelismerő modellje, amelyet a rendszer tölt le a kiválasztott nyelvhez.
+	Apple speech recognition model, downloaded by the system.	Az Apple beszédfelismerő modellje, a rendszer tölti le.
 	Translation model.	Fordítási modell.
 	Translation models.	Fordítási modellek.
 	Downloaded only once: it stays on this device.	Csak egyszer töltődik le, és ezen az eszközön marad.
+	Downloaded only once: they stay on this device.	Csak egyszer kell letölteni: ezen az eszközön maradnak.
 	Transcription happens on this device: the audio does not leave it.	Az átirat ezen az eszközön készül: a hang nem hagyja el.
 	Translation happens on this device: the text is not sent out to be translated.	A fordítás ezen az eszközön történik: a szöveg nem kerül elküldésre fordításhoz.
 	Size: {n} MB	Méret: {n} MB
