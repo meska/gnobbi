@@ -5,10 +5,8 @@ use crate::{Fail, lite_client};
 use matrix_sdk::{
     attachment::AttachmentConfig,
     ruma::{
-        RoomId, UInt,
-        api::client::sync::sync_events::msc4186 as http,
-        assign,
-        events::{StateEventType, room::message::TextMessageEventContent},
+        RoomId,
+        events::room::message::TextMessageEventContent,
     },
 };
 use serde_json::json;
@@ -49,59 +47,19 @@ pub fn send_image(
             tokio::time::timeout(BUDGET, async {
                 let t0 = std::time::Instant::now();
                 let phase = |what: &str| if std::env::var_os("GNOBBI_SHARE_TIMING").is_some() { eprintln!("{what}: {} ms", t0.elapsed().as_millis()) };
-                let client = lite_client(dir, pass, HOLDER).await?;
-                client
-                    .set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
-                client
-                    .encryption()
-                    .enable_cross_process_store_lock(HOLDER.into())
-                    .await
-                    .map_err(|_| Fail::Store)?;
-                let ss = client
-                    .sliding_sync("share")
-                    .map_err(|_| Fail::Net)?
-                    .with_to_device_extension(
-                        assign!(http::request::ToDevice::default(), { enabled: true }),
-                    )
-                    .with_e2ee_extension(
-                        assign!(http::request::E2EE::default(), { enabled: true }),
-                    )
-                    .poll_timeout(Duration::ZERO)
-                    .network_timeout(Duration::from_secs(10))
-                    .build()
-                    .await
-                    .map_err(|_| Fail::Net)?;
-                phase("client+sync built");
-                ss.add_room_subscriptions(
-                    &[rid],
-                    Some(assign!(http::request::RoomSubscription::default(), {
-                        required_state: vec![
-                            (StateEventType::RoomEncryption, String::new()),
-                            (StateEventType::RoomMember, "$LAZY".into()),
-                        ],
-                        timeline_limit: UInt::from(0u32),
-                    })),
-                    false,
-                );
-                // Held until the block ends (also on error): matrix-sdk 0.20 locks the store only inside preshare_room_key
-                // (room/mod.rs:2504), not around query_keys or encrypt_room_event_raw (room/futures.rs:418). Reentrant: the SDK's own take nests.
-                let _lock = client
-                    .encryption()
-                    .spin_lock_store(Some(10_000))
-                    .await
-                    .map_err(|_| Fail::Store)?;
-                ss.sync_once().await.map_err(|_| Fail::Net)?;
-                phase("synced");
-                let room = client.get_room(rid).ok_or(Fail::Net)?;
-                let caption = caption
-                    .filter(|c| !c.is_empty())
-                    .map(TextMessageEventContent::plain);
-                let sent = room
-                    .send_attachment(filename, &mime, data, AttachmentConfig::new().caption(caption))
-                    .await
-                    .map_err(|_| Fail::Net)?;
-                phase("sent");
-                Ok(sent.event_id.to_string())
+                crate::with_room(dir, pass, HOLDER, rid, async |room| {
+                    phase("synced");
+                    let caption = caption
+                        .filter(|c| !c.is_empty())
+                        .map(TextMessageEventContent::plain);
+                    let sent = room
+                        .send_attachment(filename, &mime, data, AttachmentConfig::new().caption(caption))
+                        .await
+                        .map_err(|_| Fail::Net)?;
+                    phase("sent");
+                    Ok(sent.event_id.to_string())
+                })
+                .await?
             })
             .await
             .unwrap_or(Err(Fail::Net))

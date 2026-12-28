@@ -1123,11 +1123,22 @@ impl Session {
 
     #[cfg(feature = "calls")]
     fn drive_calls(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
-        let changed = self.calls.poll();
+        let mut changed = self.calls.poll();
+        #[cfg(target_os = "android")]
+        if let Some(account) = self.account
+            && let Some((scope, event)) = matrix_desktop::call::take_pushed_answer(self.catalog_id, account)
+        {
+            self.calls.ring_pushed(scope.room_id.as_str().to_owned(), event);
+            self.open_target(matrix_desktop::notifications::OpenTarget { catalog: self.catalog_id, scope, event: None, thread: None });
+            self.call(None);
+            changed = true;
+        }
         let now = std::time::Instant::now();
         let ring = self.calls.model.ring.as_ref();
         if ring.map(|r| &r.event) != self.ringing.as_ref().map(|r| &r.event) {
             if let Some(old) = self.ringing.take() {
+                #[cfg(target_os = "android")]
+                matrix_desktop::call::ring_over(&old.event);
                 matrix_desktop::notifications::clear_rooms(self.catalog_id, vec![old.scope]);
             }
             if let (Some(ring), Some(account_id)) = (self.calls.model.ring.clone(), self.account) {

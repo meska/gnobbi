@@ -9,11 +9,16 @@ use matrix_sdk::{
     config::{RequestConfig, StoreConfig},
     cross_process_lock::CrossProcessLockConfig,
     ruma::{
-        EventId, RoomId,
+        EventId, MilliSecondsSinceUnixEpoch, RoomId, UInt,
         api::client::{
             profile::{get_avatar_url, get_display_name}, room::get_room_event, state::get_state_event_for_key,
         },
-        events::{StateEventType, room::encrypted::Relation},
+        events::{
+            StateEventType,
+            direct::DirectEventContent,
+            room::encrypted::Relation,
+            rtc::notification::{NotificationType, RtcNotificationEventContent},
+        },
     },
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
 };
@@ -33,6 +38,8 @@ pub(crate) const HOLDER: &str = "gnobbi-nse";
 pub const NO_PREVIEW_FILE: &str = "push_no_preview";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
+/// Longest a call rings (same as matrix-engine `call::ringing::RING`).
+const RING_MS: u64 = 30_000;
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
 const AVATAR_BUDGET: Duration = Duration::from_secs(5);
 /// Sender picture: a square thumbnail this big, and at most this many bytes accepted while receiving (media rule: capped before buffering).
@@ -64,6 +71,13 @@ pub enum Outcome {
         sender: String,
         sender_id: String,
         room: Option<String>,
+    },
+    /// A call ringing for us (MSC4075 `ring`, one to one, not expired): `left_ms` is how long it still rings.
+    Ring {
+        sender: String,
+        sender_id: String,
+        room: Option<String>,
+        left_ms: u64,
     },
     /// Encrypted and the key is not (yet) available.
     Encrypted,
@@ -154,7 +168,9 @@ async fn sync_encryption(client: &Client) -> Result<(), Fail> {
 /// Pure: what to show for an event (already decrypted, or never encrypted).
 fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) -> Outcome {
     let content = &event["content"];
-    if event["type"] == "m.room.redaction" || content["m.relates_to"]["rel_type"] == "m.replace" {
+    // The rest of a call (who joins, who refuses): the ring is what alerts.
+    let in_call = matches!(event["type"].as_str(), Some("m.rtc.member" | "org.matrix.msc4143.rtc.member" | "m.rtc.decline" | "org.matrix.msc4310.rtc.decline"));
+    if in_call || event["type"] == "m.room.redaction" || content["m.relates_to"]["rel_type"] == "m.replace" {
         return Outcome::Suppress;
     }
     let thread_root = match serde_json::from_value::<Relation>(content["m.relates_to"].clone()) {
@@ -184,6 +200,29 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
         },
         _ => Outcome::Other { sender, sender_id, room, thread_root },
     }
+}
+
+/// How long the event still rings for `me`; `None` when it is not a ring addressed to us or its time is over.
+fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
+    if !matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification")) || event["sender"] == me {
+        return None;
+    }
+    let content: RtcNotificationEventContent = serde_json::from_value(event["content"].clone()).ok()?;
+    if content.notification_type != NotificationType::Ring || !content.mentions.as_ref().is_some_and(|m| m.room || m.user_ids.iter().any(|u| u == me)) {
+        return None;
+    }
+    let sent = MilliSecondsSinceUnixEpoch(UInt::new(event["origin_server_ts"].as_u64()?)?);
+    let left = u64::from(content.expiration_ts(sent, None).0).saturating_sub(now_ms).min(RING_MS);
+    (left > 0).then_some(left)
+}
+
+/// `m.direct` has the room. A lite client has no state store: the account data is asked to the server.
+async fn is_direct(client: &Client, room: &RoomId) -> bool {
+    if let Some(room) = client.get_room(room) {
+        return room.is_direct().await.unwrap_or(false);
+    }
+    let direct = client.account().fetch_account_data_static::<DirectEventContent>().await;
+    direct.ok().flatten().and_then(|raw| raw.deserialize().ok()).is_some_and(|d| d.values().any(|rooms| rooms.iter().any(|r| r == room)))
 }
 
 /// Body for display: trimmed, and every run of line breaks (blank lines, spaces between them) collapsed into one `\n`.
@@ -431,7 +470,47 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
                 .map(str::to_owned)
         }
     );
-    Ok(for_me(classify(&event, who, room), &event, client.user_id().map(|u| u.as_str())))
+    let outcome = for_me(classify(&event, who, room), &event, client.user_id().map(|u| u.as_str()));
+    let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
+    if let Some(left_ms) = client.user_id().and_then(|me| ring_left(&event, me.as_str(), now))
+        && let Outcome::Other { sender, sender_id, room, .. } = &outcome
+        && is_direct(client, rid).await
+    {
+        return Ok(Outcome::Ring { sender: sender.clone(), sender_id: sender_id.clone(), room: room.clone(), left_ms });
+    }
+    Ok(outcome)
+}
+
+/// The lite client with `room` brought in by one sliding sync pass, ready to send to it (encryption included): `then` runs with the
+/// crypto store lock held.
+pub async fn with_room<T>(dir: &Path, pass: &str, holder: &str, room: &RoomId, then: impl AsyncFnOnce(matrix_sdk::Room) -> T) -> Result<T, Fail> {
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as http, assign};
+    let client = lite_client(dir, pass, holder).await?;
+    client.set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
+    client.encryption().enable_cross_process_store_lock(holder.into()).await.map_err(|_| Fail::Store)?;
+    let ss = client
+        .sliding_sync("send")
+        .map_err(|_| Fail::Net)?
+        .with_to_device_extension(assign!(http::request::ToDevice::default(), { enabled: true }))
+        .with_e2ee_extension(assign!(http::request::E2EE::default(), { enabled: true }))
+        .poll_timeout(Duration::ZERO)
+        .network_timeout(Duration::from_secs(10))
+        .build()
+        .await
+        .map_err(|_| Fail::Net)?;
+    ss.add_room_subscriptions(
+        &[room],
+        Some(assign!(http::request::RoomSubscription::default(), {
+            required_state: vec![(StateEventType::RoomEncryption, String::new()), (StateEventType::RoomMember, "$LAZY".into())],
+            timeline_limit: UInt::from(0u32),
+        })),
+        false,
+    );
+    // Held until the block ends (also on error): matrix-sdk 0.20 locks the store only inside preshare_room_key
+    // (room/mod.rs:2504), not around query_keys or encrypt_room_event_raw (room/futures.rs:418). Reentrant: the SDK's own take nests.
+    let _lock = client.encryption().spin_lock_store(Some(10_000)).await.map_err(|_| Fail::Store)?;
+    ss.sync_once().await.map_err(|_| Fail::Net)?;
+    Ok(then(client.get_room(room).ok_or(Fail::Net)?).await)
 }
 
 /// A verification request for another member of a group is an ordinary event for us, not a request to us.
@@ -518,6 +597,10 @@ fn to_json(o: &Outcome) -> Value {
         // The shell words the text (it has the phone's language); the title is the name, else the MXID.
         Outcome::Verification { sender, sender_id, room } => {
             json!({"kind": "verification", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
+        }
+        // The iOS extension does not ring yet: the event shows like any other that is not text.
+        Outcome::Ring { sender, sender_id, room, .. } => {
+            json!({"kind": "other", "title": sender, "sender_id": sender_id, "group": group_name(sender, room.as_deref()), "thread_root": null})
         }
         Outcome::Encrypted => json!({"kind": "encrypted"}),
         Outcome::Suppress => json!({"kind": "suppress"}),
@@ -807,6 +890,44 @@ mod tests {
             ),
             Outcome::Suppress
         );
+    }
+
+    fn ring(kind: &str, content: Value) -> Value {
+        json!({"type": kind, "sender": "@bob:t", "origin_server_ts": 1_000_000, "content": content})
+    }
+
+    fn ring_content() -> Value {
+        json!({"sender_ts": 1_000_000, "lifetime": 30_000, "notification_type": "ring", "m.mentions": {"user_ids": ["@me:t"]}})
+    }
+
+    #[test]
+    fn only_a_live_ring_for_us_rings() {
+        for kind in ["org.matrix.msc4075.rtc.notification", "m.rtc.notification"] {
+            assert_eq!(ring_left(&ring(kind, ring_content()), "@me:t", 1_010_000), Some(20_000), "{kind}");
+        }
+        let e = |content| ring("m.rtc.notification", content);
+        assert_eq!(ring_left(&e(ring_content()), "@me:t", 1_030_000), None, "expired");
+        assert_eq!(ring_left(&e(ring_content()), "@bob:t", 1_010_000), None, "our own");
+        assert_eq!(ring_left(&e(ring_content()), "@other:t", 1_010_000), None, "not mentioned");
+        let mut c = ring_content();
+        c["notification_type"] = "notification".into();
+        assert_eq!(ring_left(&e(c), "@me:t", 1_010_000), None, "not a ring");
+        let mut c = ring_content();
+        c["m.mentions"] = json!({"room": true});
+        assert_eq!(ring_left(&e(c), "@me:t", 1_010_000), Some(20_000));
+        // A wrong clock of the caller does not keep it ringing, and no ring lasts more than 30 s.
+        let mut c = ring_content();
+        (c["sender_ts"], c["lifetime"]) = (json!(9_000_000), json!(600_000));
+        assert_eq!(ring_left(&e(c), "@me:t", 1_000_000), Some(30_000));
+        assert_eq!(ring_left(&ring("m.room.message", ring_content()), "@me:t", 1_010_000), None);
+        assert_eq!(ring_left(&e(json!({})), "@me:t", 1_010_000), None);
+    }
+
+    #[test]
+    fn the_rest_of_a_call_does_not_notify() {
+        for kind in ["m.rtc.member", "org.matrix.msc4143.rtc.member", "org.matrix.msc4310.rtc.decline", "m.rtc.decline"] {
+            assert_eq!(classify(&ring(kind, json!({})), None, None), Outcome::Suppress, "{kind}");
+        }
     }
 
     #[test]

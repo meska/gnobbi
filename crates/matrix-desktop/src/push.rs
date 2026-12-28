@@ -246,6 +246,8 @@ pub enum Alert {
     Generic,
     /// Nothing: Notifications switch off, or an edit/redaction.
     Suppress,
+    /// A call ringing for us (only in `calls` builds); `caller` is empty with the preview off.
+    Ring { caller: String, left_ms: u64 },
     /// Readable, but not text (image, file...): sender with the generic text.
     Sender(String),
     Text { title: String, body: String },
@@ -259,23 +261,28 @@ impl Alert {
             Alert::Suppress => "S".into(),
             Alert::Sender(s) => format!("O{}", s.replace('\n', " ")),
             Alert::Text { title, body } => format!("T{}\n{body}", title.replace('\n', " ")),
+            Alert::Ring { caller, left_ms } => format!("R{left_ms}\n{}", caller.replace('\n', " ")),
         }
     }
 }
 
 /// Pure: the alert for a push. `read` (fetch + decrypt) only runs when the content may be shown; a failure never invents content.
-pub fn alert(notifications: bool, preview: bool, lang: &str, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
+pub fn alert(notifications: bool, preview: bool, calls: bool, lang: &str, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
     if !notifications {
         return Alert::Suppress;
     }
-    if !preview {
+    // With calls the event is read also with the preview off: a ring has to ring, without saying who.
+    if !preview && !calls {
         return Alert::Generic;
     }
     match read() {
+        Ok(Outcome::Ring { sender, left_ms, .. }) if calls => Alert::Ring { caller: if preview { sender } else { String::new() }, left_ms },
+        Ok(Outcome::Suppress) => Alert::Suppress,
+        _ if !preview => Alert::Generic,
         Ok(Outcome::Message { sender, body, .. }) => Alert::Text { title: sender, body: matrix_engine::push::trim_body(&body) },
         Ok(Outcome::Other { sender, .. }) => Alert::Sender(sender),
         Ok(Outcome::Verification { sender, .. }) => Alert::Text { title: sender.clone(), body: crate::i18n::tr(lang, "", "Verification request from {name}").replace("{name}", &sender) },
-        Ok(Outcome::Suppress) => Alert::Suppress,
+        Ok(Outcome::Ring { sender, .. }) => Alert::Sender(sender),
         Ok(Outcome::Encrypted) | Err(_) => Alert::Generic,
     }
 }
@@ -293,13 +300,46 @@ mod android {
     // app in one process (R2); the lock holders differ ("main"/"gnobbi-nse") but this is not proven on a device. Upgrade when PA-4 shows lock contention.
     /// Warm: the running worker's client. Cold (the process was started for the push only): the lite reader with the Keystore secret.
     fn alert_for(files_dir: &str, account: &str, room: &str, event: &str) -> super::Alert {
-        // HOME as android_main sets it: the XDG fallbacks of app_dirs land in the app's private dir.
-        let Some(dirs) = crate::app_dirs(crate::Platform::CURRENT, |k| (k == "HOME").then(|| files_dir.to_owned())) else { return super::Alert::Generic };
+        let Some(dirs) = dirs(files_dir) else { return super::Alert::Generic };
         let prefs = crate::Preferences::load(&dirs);
-        super::alert(prefs.notifications, prefs.message_preview, crate::i18n::resolve(prefs.language), || {
+        super::alert(prefs.notifications, prefs.message_preview, cfg!(feature = "calls"), crate::i18n::resolve(prefs.language), || {
             matrix_engine::push::read_live(account, room, event, BUDGET)
                 .unwrap_or_else(|| matrix_engine::push::read_cold(&dirs.data, account, room, event, BUDGET))
         })
+    }
+
+    /// HOME as android_main sets it: the XDG fallbacks of app_dirs land in the app's private dir.
+    fn dirs(files_dir: &str) -> Option<crate::AppDirs> {
+        crate::app_dirs(crate::Platform::CURRENT, |k| (k == "HOME").then(|| files_dir.to_owned()))
+    }
+
+    /// A process started by a push or by a notification button has not run android_main: logger, and the service's Context for the
+    /// vault, in the engine's own slot (never ndk_context, which android-activity initializes itself).
+    fn start_cold(env: &mut Env, context: &JObject) -> jni::errors::Result<()> {
+        android_logger::init_once(android_logger::Config::default().with_tag("gnobbi").with_max_level(log::LevelFilter::Info));
+        if !matrix_engine::push::context_ready() {
+            let vm = env.get_java_vm()?;
+            let global = env.new_global_ref(context)?;
+            matrix_engine::push::init_context(vm.get_raw().cast(), global.as_raw().cast());
+            std::mem::forget(global);
+        }
+        Ok(())
+    }
+
+    /// «Decline» on the ringing notification: the caller stops waiting. Blocks; not on the main thread.
+    #[cfg(feature = "calls")]
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Calls_nativeDecline<'l>(
+        mut env: EnvUnowned<'l>, _: JClass<'l>, context: JObject<'l>, files_dir: JString<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>,
+    ) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            start_cold(env, &context)?;
+            let (files_dir, account, room, event) = (text(env, &files_dir)?, text(env, &account)?, text(env, &room)?, text(env, &event)?);
+            let sent = dirs(&files_dir).is_some_and(|d| matrix_engine::push::decline(&d.data, &account, &room, &event, BUDGET));
+            log::info!("call declined from the notification sent={sent}");
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
     }
 
     /// Alert for a push (see `Alert::wire`); the generic one on any error. Nothing of the message is logged.
@@ -307,16 +347,8 @@ mod android {
     pub extern "system" fn Java_net_meskatech_gnobbi_Native_nativeAlert<'l>(
         mut env: EnvUnowned<'l>, _: JClass<'l>, context: JObject<'l>, files_dir: JString<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>,
     ) -> JString<'l> {
-        // A process started by the push has not run android_main, so no logger yet: without this the reason a read failed is lost.
-        android_logger::init_once(android_logger::Config::default().with_tag("gnobbi").with_max_level(log::LevelFilter::Info));
         env.with_env(|env| -> jni::errors::Result<JString<'l>> {
-            // R1: the service's Context for the vault, in the engine's own slot (never ndk_context, which android-activity initializes itself).
-            if !matrix_engine::push::context_ready() {
-                let vm = env.get_java_vm()?;
-                let global = env.new_global_ref(&context)?;
-                matrix_engine::push::init_context(vm.get_raw().cast(), global.as_raw().cast());
-                std::mem::forget(global);
-            }
+            start_cold(env, &context)?;
             let (files_dir, account, room, event) = (text(env, &files_dir)?, text(env, &account)?, text(env, &room)?, text(env, &event)?);
             let alert = alert_for(&files_dir, &account, &room, &event);
             log::info!("push alert kind={}", alert.wire().chars().next().unwrap_or('G'));
@@ -577,25 +609,25 @@ mod tests {
 
     #[test]
     fn alert_shows_the_text_only_with_the_switch_and_the_preview_on() {
-        assert_eq!(alert(true, true, "en", msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
-        assert_eq!(alert(true, false, "en", || panic!("must not fetch with the preview off")), Alert::Generic);
-        assert_eq!(alert(false, true, "en", || panic!("must not fetch with notifications off")), Alert::Suppress);
+        assert_eq!(alert(true, true, false, "en", msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
+        assert_eq!(alert(true, false, false, "en", || panic!("must not fetch with the preview off")), Alert::Generic);
+        assert_eq!(alert(false, true, false, "en", || panic!("must not fetch with notifications off")), Alert::Suppress);
     }
 
     #[test]
     fn alert_falls_back_to_generic_and_never_invents_content() {
         for failed in [Err(Fail::Net), Err(Fail::Store), Err(Fail::BadInput), Ok(Outcome::Encrypted)] {
-            assert_eq!(alert(true, true, "en", || failed), Alert::Generic);
+            assert_eq!(alert(true, true, false, "en", || failed), Alert::Generic);
         }
-        assert_eq!(alert(true, true, "en", || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
-        assert_eq!(alert(true, true, "en", || Ok(Outcome::Suppress)), Alert::Suppress);
+        assert_eq!(alert(true, true, false, "en", || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
+        assert_eq!(alert(true, true, false, "en", || Ok(Outcome::Suppress)), Alert::Suppress);
     }
 
     #[test]
     fn alert_verification_text_is_safe_with_odd_names() {
         for lang in ["it", "en", "ar", "ja", "xx"] {
             for name in ["{name}", "Ann {name}", "a\nb", "😀", "x".repeat(2000).as_str()] {
-                let got = alert(true, true, lang, || Ok(Outcome::Verification { sender: name.into(), sender_id: "@a:t".into(), room: None }));
+                let got = alert(true, true, false, lang, || Ok(Outcome::Verification { sender: name.into(), sender_id: "@a:t".into(), room: None }));
                 let Alert::Text { title, body } = got else { panic!("{lang} {name:?}") };
                 assert_eq!(title, name);
                 assert!(body.contains(name) && !body.contains("{name}") || name.contains("{name}"), "{lang} {body:?}");
@@ -606,13 +638,25 @@ mod tests {
     #[test]
     fn alert_names_who_asks_to_verify() {
         let ask = |sender: &str| Ok(Outcome::Verification { sender: sender.into(), sender_id: "@a:t".into(), room: None });
-        assert_eq!(alert(true, true, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
+        assert_eq!(alert(true, true, false, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
         // a cold Android process never applied the language: the text follows the lang passed in
-        assert_eq!(alert(true, true, "it", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Richiesta di verifica da Ann".into() });
-        assert_eq!(alert(true, true, "it", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Richiesta di verifica da @a:t".into() });
+        assert_eq!(alert(true, true, false, "it", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Richiesta di verifica da Ann".into() });
+        assert_eq!(alert(true, true, false, "it", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Richiesta di verifica da @a:t".into() });
         // no display name: the engine already put the MXID in `sender`
-        assert_eq!(alert(true, true, "en", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
-        assert_eq!(alert(true, false, "en", || panic!("preview off")), Alert::Generic);
+        assert_eq!(alert(true, true, false, "en", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
+        assert_eq!(alert(true, false, false, "en", || panic!("preview off")), Alert::Generic);
+    }
+
+    #[test]
+    fn a_ring_rings_only_in_calls_builds_and_hides_the_caller_without_preview() {
+        let ring = || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000 });
+        let rings = |caller: &str| Alert::Ring { caller: caller.into(), left_ms: 20_000 };
+        assert_eq!(alert(true, true, true, "en", ring), rings("Ann"));
+        assert_eq!(alert(true, false, true, "en", ring), rings(""));
+        assert_eq!(alert(false, true, true, "en", || panic!("notifications off")), Alert::Suppress);
+        assert_eq!(alert(true, false, true, "en", msg), Alert::Generic, "no content with the preview off");
+        assert_eq!(alert(true, true, false, "en", ring), Alert::Sender("Ann".into()), "a build without calls");
+        assert_eq!(rings("A\nB").wire(), "R20000\nA B");
     }
 
     #[test]

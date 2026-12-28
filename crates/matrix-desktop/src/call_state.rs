@@ -162,6 +162,13 @@ impl Model {
         (self.capable && !self.busy()).then(|| self.begin(room, false, now))
     }
 
+    /// A ring the push service already rang for: the sync may not have brought it (nor the server's capability) yet.
+    pub fn ring_pushed(&mut self, room: String, event: String, now: Instant) {
+        if !self.busy() {
+            self.ring = Some(Incoming { room, event, until: now + Duration::from_secs(30) });
+        }
+    }
+
     pub fn answer(&mut self, now: Instant) -> Option<Cmd> {
         if self.busy() {
             return None;
@@ -422,6 +429,15 @@ mod tests {
         m.start("!r".into(), t);
         media(&mut m, 1, CallEvent::Ended(None), t);
         assert_eq!(m.phase(t), None);
+    }
+
+    #[test]
+    fn a_pushed_ring_is_answered_before_the_server_is_known() {
+        let (mut m, t) = (Model::default(), Instant::now());
+        m.ring_pushed("!r".into(), "$e".into(), t);
+        assert_eq!(m.answer(t), Some(Cmd::Join { id: 1, room: "!r".into(), ring: false }));
+        m.ring_pushed("!q".into(), "$f".into(), t);
+        assert!(m.ring.is_none(), "busy");
     }
 
     #[test]

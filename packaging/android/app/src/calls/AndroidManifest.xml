@@ -7,7 +7,19 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Incoming calls: self-managed Telecom call, phoneCall foreground service and, when allowed, the full screen. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <application>
         <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".RingService" android:exported="false" android:foregroundServiceType="phoneCall" />
+        <service android:name=".RingConnectionService" android:exported="true" android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+        <activity android:name=".RingActivity" android:exported="false" android:excludeFromRecents="true" android:launchMode="singleInstance"
+            android:taskAffinity="" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     </application>
 </manifest>

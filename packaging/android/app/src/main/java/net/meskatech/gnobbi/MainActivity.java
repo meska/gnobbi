@@ -235,7 +235,12 @@ public class MainActivity extends NativeActivity {
     }
 
     /** The extras come from any app (the activity is exported): the engine validates them (shape, known account, known room). */
-    private static void deliverTap(Intent intent) {
+    static void deliverTap(Intent intent) {
+        // First: it reads the extras removed below. Answered: the engine opens the room itself.
+        if (Calls.answer(intent)) {
+            intent.removeExtra(Notifier.EXTRA_ACCOUNT);
+            return;
+        }
         String account = intent.getStringExtra(Notifier.EXTRA_ACCOUNT);
         String room = intent.getStringExtra(Notifier.EXTRA_ROOM);
         if (account == null || room == null) return;

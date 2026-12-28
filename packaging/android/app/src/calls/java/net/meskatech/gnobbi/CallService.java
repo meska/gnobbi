@@ -28,6 +28,8 @@ public class CallService extends Service {
     private static final String STOP = "stop";
     private static final int ID = 0x4341;
 
+    static volatile boolean running;
+
     private static native void nativeInit(Context context);
 
     static void start(Context context, String title) {
@@ -76,6 +78,8 @@ public class CallService extends Service {
             Log.w("Gnobbi", "call service not in foreground", e);
         }
         if (audio == null) takeAudio();
+        running = true;
+        RingConnectionService.soundStarted();
         return START_NOT_STICKY;
     }
 
@@ -138,6 +142,8 @@ public class CallService extends Service {
             audio.setMode(AudioManager.MODE_NORMAL);
             audio.abandonAudioFocusRequest(focus);
         }
+        running = false;
+        RingConnectionService.soundEnded();
         super.onDestroy();
     }
 }

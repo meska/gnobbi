@@ -106,14 +106,43 @@ impl Drop for LiveGuard {
     }
 }
 
+fn live(account: &str) -> Option<(Client, tokio::runtime::Handle)> {
+    let tags = tags().borrow();
+    let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    live.iter().find(|(root, worker, ..)| tags.get(root).is_some_and(|t| account_of(t, *worker) == account)).map(|(_, _, c, h)| (c.clone(), h.clone()))
+}
+
+/// Refuses the call `event` rings for: with the running worker's client, else (as `read_cold`) with the lite one. Blocking.
+#[cfg(all(feature = "android-vault", target_os = "android"))]
+pub fn decline(data_dir: &std::path::Path, account: &str, room: &str, event: &str, budget: Duration) -> bool {
+    use matrix_sdk::ruma::{EventId, RoomId};
+    let (Ok(room), Ok(event)) = (RoomId::parse(room), EventId::parse(event)) else { return false };
+    if let Some((client, handle)) = live(account) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        handle.spawn(async move {
+            let declined = async {
+                match client.get_room(&room) {
+                    Some(room) => crate::call::ringing::decline(&room, &event).await,
+                    None => false,
+                }
+            };
+            let _ = tx.send(tokio::time::timeout(budget, declined).await.unwrap_or(false));
+        });
+        return rx.blocking_recv().unwrap_or(false);
+    }
+    let Some(store) = gnobbi_nse::store_path(account).map(|p| data_dir.join(p)) else { return false };
+    let Ok(secret) = crate::android_vault::read_secret(&store) else { return false };
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return false };
+    rt.block_on(async {
+        let send = gnobbi_nse::with_room(&store, &secret.0, "gnobbi-nse", &room, async |r| crate::call::ringing::decline(&r, &event).await);
+        matches!(tokio::time::timeout(budget, send).await, Ok(Ok(true)))
+    })
+}
+
 /// Reads the pushed event with the running worker's client; `None` when that account has no live worker (the caller then goes cold).
 /// Blocking, for the Android FCM service thread. A decryption key the sync has not brought yet is `Outcome::Encrypted`.
 pub fn read_live(account: &str, room: &str, event: &str, budget: Duration) -> Option<Result<Outcome, Fail>> {
-    let (client, handle) = {
-        let tags = tags().borrow();
-        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-        live.iter().find(|(root, worker, ..)| tags.get(root).is_some_and(|t| account_of(t, *worker) == account)).map(|(_, _, c, h)| (c.clone(), h.clone()))?
-    };
+    let (client, handle) = live(account)?;
     let (room, event) = (room.to_owned(), event.to_owned());
     let (tx, rx) = tokio::sync::oneshot::channel();
     // On the worker's own runtime: its connection pool and tasks belong there.

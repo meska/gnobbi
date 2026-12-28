@@ -143,6 +143,11 @@ impl Account {
         self.ask(cmd);
     }
 
+    /// Android: «Answer» was pressed on the ringing notification; `answer` then takes it.
+    pub fn ring_pushed(&mut self, room: String, event: String) {
+        self.model.ring_pushed(room, event, Instant::now());
+    }
+
     pub fn answer(&mut self) {
         let cmd = self.model.answer(Instant::now());
         self.ask(cmd);
@@ -249,6 +254,9 @@ async fn serve(
     }
 }
 
+#[cfg(target_os = "android")]
+pub use android::{ring_over, take_pushed_answer};
+
 /// Android: the foreground service that keeps the microphone while the app is away and routes the
 /// sound (`CallService.java`, only in `calls` packages). Dropping it stops it.
 #[cfg(target_os = "android")]
@@ -257,13 +265,58 @@ mod android {
 
     use jni::{
         Env,
-        errors::Error,
+        EnvUnowned,
+        errors::{Error, LogErrorAndDefault},
         jni_sig, jni_str,
-        objects::{JClass, JObject, JValue},
+        objects::{JClass, JObject, JString, JValue},
     };
 
-    /// Run one static method of `CallService`; `args` are the `Context` and, for `start`, the title.
-    fn call_service(title: Option<&str>) -> bool {
+    use crate::notifications::parse_remote;
+    use matrix_domain::{AccountId, RoomScope};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// «Answer» on the ringing notification, waiting for the window of its account.
+    static ANSWER: Mutex<Option<(String, String, String, Instant)>> = Mutex::new(None);
+    /// The system (Telecom: a car, a watch, another call) hung the call up.
+    pub(super) static HANG_UP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    /// The room and ring event to answer, when the pressed notification is of this account (`catalog`, `account`).
+    pub fn take_pushed_answer(catalog: Option<AccountId>, account: AccountId) -> Option<(RoomScope, String)> {
+        let mut answer = ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+        // A ring is over in 30 s: a longer wait (no account signed in) answers nothing.
+        answer.take_if(|a| a.3.elapsed().as_secs() >= 30);
+        let (tag, room, ..) = answer.as_ref()?;
+        let (of, scope) = parse_remote(tag, room)?;
+        let ours = of == catalog && scope == RoomScope { account_id: account, room_id: scope.room_id.clone() };
+        ours.then(|| answer.take()).flatten().map(|(_, _, event, _)| (scope, event))
+    }
+
+    /// The ring of `event` stopped (caller gone, answered or refused elsewhere): the system stops ringing too.
+    pub fn ring_over(event: &str) {
+        call_java("net.meskatech.gnobbi.Calls", "ringOver", Some(event));
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Calls_nativeOnAnswer<'l>(
+        mut env: EnvUnowned<'l>, _: JClass<'l>, account: JString<'l>, room: JString<'l>, event: JString<'l>,
+    ) {
+        env.with_env(|env| -> Result<(), Error> {
+            let (account, room, event) = (account.try_to_string(env)?, room.try_to_string(env)?, event.try_to_string(env)?);
+            *ANSWER.lock().unwrap_or_else(|e| e.into_inner()) = Some((account, room, event, Instant::now()));
+            matrix_engine::wake::now();
+            Ok(())
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_Calls_nativeOnHangUp<'l>(_: EnvUnowned<'l>, _: JClass<'l>) {
+        HANG_UP.notify_waiters();
+    }
+
+    /// Run one static method of a class of the app, with the `Context` and, when given, a string.
+    fn call_java(class: &str, method: &'static str, text: Option<&str>) -> bool {
         let Ok(ctx) = std::panic::catch_unwind(ndk_context::android_context) else {
             return false;
         };
@@ -280,7 +333,7 @@ mod android {
                     &[],
                 )?
                 .l()?;
-            let name = env.new_string("net.meskatech.gnobbi.CallService")?;
+            let name = env.new_string(class)?;
             let class = env
                 .call_method(
                     &loader,
@@ -290,20 +343,21 @@ mod android {
                 )?
                 .l()?;
             let class = env.cast_local::<JClass>(class)?;
-            match title {
-                Some(title) => {
-                    let title = env.new_string(title)?;
+            let method = jni::strings::JNIString::from(method);
+            match text {
+                Some(text) => {
+                    let text = env.new_string(text)?;
                     env.call_static_method(
                         &class,
-                        jni_str!("start"),
+                        &method,
                         jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
-                        &[JValue::from(&context), JValue::from(&title)],
+                        &[JValue::from(&context), JValue::from(&text)],
                     )?;
                 }
                 None => {
                     env.call_static_method(
                         &class,
-                        jni_str!("stop"),
+                        &method,
                         jni_sig!("(Landroid/content/Context;)V"),
                         &[JValue::from(&context)],
                     )?;
@@ -311,22 +365,24 @@ mod android {
             }
             Ok(())
         });
-        res.map_err(|error| tracing::warn!(?error, "call service"))
+        res.map_err(|error| tracing::warn!(?error, method, "call into Java"))
             .is_ok()
     }
+
+    const SERVICE: &str = "net.meskatech.gnobbi.CallService";
 
     pub struct Service;
 
     impl Service {
         /// Returns once WebRTC has its `Context`, so the media may start.
         pub fn start(title: &str) -> Option<Self> {
-            call_service(Some(title)).then_some(Self)
+            call_java(SERVICE, "start", Some(title)).then_some(Self)
         }
     }
 
     impl Drop for Service {
         fn drop(&mut self) {
-            call_service(None);
+            call_java(SERVICE, "stop", None);
         }
     }
 
@@ -342,6 +398,14 @@ mod android {
             tracing::warn!("call audio of Android not initialised");
         }
     }
+}
+
+/// Resolves when the system hangs the call up (Android only).
+async fn hung_up() {
+    #[cfg(target_os = "android")]
+    android::HANG_UP.notified().await;
+    #[cfg(not(target_os = "android"))]
+    std::future::pending::<()>().await;
 }
 
 async fn one_call(
@@ -391,6 +455,10 @@ async fn one_call(
                     session.leave().await;
                 }
             },
+            () = hung_up(), if open => {
+                open = false;
+                session.leave().await;
+            }
             () = &mut refused, if waiting => {
                 waiting = false;
                 updates.send(Update::Declined { id });

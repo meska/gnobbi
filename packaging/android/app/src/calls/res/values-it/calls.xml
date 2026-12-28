@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_calls">Chiamate in arrivo</string>
+    <string name="incoming_call">Chiamata in arrivo</string>
+    <string name="answer_call">Rispondi</string>
+    <string name="decline_call">Rifiuta</string>
+</resources>

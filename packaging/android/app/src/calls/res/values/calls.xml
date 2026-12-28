@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_calls">Incoming calls</string>
+    <string name="incoming_call">Incoming call</string>
+    <string name="answer_call">Answer</string>
+    <string name="decline_call">Decline</string>
+</resources>

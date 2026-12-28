@@ -269,7 +269,7 @@ fn parse_target(key: &str) -> Option<(Option<AccountId>, RoomScope)> {
 
 /// A tap on a remote push the extension did not rewrite: the payload carries `gnobbi_account` (`<catalog>:<worker>:<dir>`,
 /// see `matrix_engine::push`) and Sygnal's `room_id`.
-fn parse_remote(account: &str, room: &str) -> Option<(Option<AccountId>, RoomScope)> {
+pub(crate) fn parse_remote(account: &str, room: &str) -> Option<(Option<AccountId>, RoomScope)> {
     let mut parts = account.splitn(3, ':');
     let (catalog, worker) = (parts.next()?, parts.next()?);
     if !room.starts_with('!') || catalog.parse::<u64>().ok()? == 0 {

@@ -78,13 +78,15 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 }
 
 // Voice calls, off in every released package: -PgnobbiWebrtc=<packaging/fetch-libwebrtc.sh android-arm64-release>, with a
-// libgnobbi.so built with the `calls` feature. Adds libwebrtc's classes, CallService and its permissions; nothing without it.
+// libgnobbi.so built with the `calls` feature. Adds libwebrtc's classes, CallService, the ringing of incoming calls and their permissions;
+// nothing without it.
 (findProperty("gnobbiWebrtc") as String?)?.let { webrtc ->
     android.sourceSets["main"].java.srcDir("src/calls/java")
+    android.sourceSets["main"].res.srcDir("src/calls/res")
     android.sourceSets["test"].java.srcDir("src/calls/test")
     androidComponents.onVariants { it.sources.manifests.addStaticManifestFile("src/calls/AndroidManifest.xml") }
     dependencies.add("implementation", files("$webrtc/libwebrtc.jar"))
-}
+} ?: android.sourceSets["main"].java.srcDir("src/nocalls/java")
 
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
