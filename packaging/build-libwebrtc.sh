@@ -88,9 +88,22 @@ esac
 # The gate: no FFmpeg, OpenH264 or software H.264 codec defined in the library.
 library=$out/lib/$lib
 llvm_nm=$work/src/third_party/llvm-build/Release+Asserts/bin/llvm-nm
-[ $os = win ] && llvm_nm=$llvm_nm.exe
 [ $os = mac ] && llvm_nm=nm
-"$llvm_nm" --defined-only "$library" 2>/dev/null | awk 'NF>=3 {print $NF}' | sed 's/^__imp_//' | sort -u >symbols.txt || true
+if [ $os = win ]; then
+    # The Windows toolchain has no llvm-nm: read the symbol index of the archive itself.
+    "$py" - "$library" <<'PY' | tr -d '\r' >symbols.txt || true
+import sys
+with open(sys.argv[1], "rb") as f:
+    head = f.read(68)  # magic and the header of the first member, the index
+    assert head[:8] == b"!<arch>\n" and head[8:24].rstrip() == b"/"
+    index = f.read(int(head[56:66]))
+count = int.from_bytes(index[:4], "big")
+for name in sorted(set(index[4 + 4 * count :].split(b"\0")[:count])):
+    print(name.decode("latin-1").removeprefix("__imp_"))
+PY
+else
+    "$llvm_nm" --defined-only "$library" 2>/dev/null | awk 'NF>=3 {print $NF}' | sed 's/^__imp_//' | sort -u >symbols.txt || true
+fi
 # Without this an nm that reads nothing would pass the gate.
 if ! grep -q PeerConnectionFactory symbols.txt; then
     echo "error: cannot read the symbols of $library" >&2
