@@ -1,14 +1,14 @@
 //! A whole call against a disposable MatrixRTC server: sign in, sync like the app, send 440 Hz
 //! beeps and record what comes back, decrypted.
 //!
-//! CALL_CREDS=<creds.json> CALL_SECONDS=90 [CALL_MUTE_AT=60] [CALL_WAV=heard.wav] \
+//! CALL_CREDS=<creds.json> CALL_SECONDS=90 [CALL_MUTE_AT=60] [CALL_WAV=heard.wav] [CALL_VIDEO=1] \
 //!   cargo test -p matrix-desktop --features calls --test call_media_live -- --ignored --nocapture
 
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
 use std::time::{Duration, Instant};
 
-use matrix_desktop::call::{self, Audio, CallEvent, PCM_FRAME, PCM_RATE};
+use matrix_desktop::call::{self, Audio, CallEvent, PCM_FRAME, PCM_RATE, Screen};
 use matrix_engine::sdk::room::MessagesOptions;
 use matrix_engine::sdk::{Client, ruma::RoomId, sliding_sync::Version};
 use matrix_engine::sdk_ui::sync_service::SyncService;
@@ -130,7 +130,17 @@ async fn call_media_live() {
         by_identity
     });
 
-    let mut session = call::join(room.clone(), audio).await.expect("join");
+    // CALL_VIDEO=1 (Linux): send a made-up camera and count the pictures of the other side.
+    let screen = env("CALL_VIDEO").map(|_| {
+        let mut screen = Screen::new(|| {});
+        screen.camera = "videotestsrc is-live=true".into();
+        screen
+    });
+    let mut look = tokio::time::interval(Duration::from_millis(100));
+    let mut pictures = 0;
+    let mut session = call::join_with(room.clone(), audio, screen.clone())
+        .await
+        .expect("join");
     let started = Instant::now();
     let at = |s: u64| tokio::time::Instant::from_std(started + Duration::from_secs(s));
     let mut mute_at = number("CALL_MUTE_AT");
@@ -140,9 +150,16 @@ async fn call_media_live() {
             event = session.events.recv() => {
                 let event = event.expect("Ended before the channel closes");
                 println!("[{:>3}s] {event:?}", started.elapsed().as_secs());
+                if event == CallEvent::Connected && screen.is_some() {
+                    session.camera(true).await;
+                }
                 if let CallEvent::Ended(reason) = event {
                     break reason;
                 }
+            }
+            _ = look.tick(), if screen.is_some() => {
+                let new = screen.as_ref().and_then(|s| s.remote.take()).flatten();
+                pictures += u32::from(new.is_some());
             }
             () = tokio::time::sleep_until(at(mute_at.unwrap_or(0))), if mute_at.is_some() => {
                 mute_at = None;
@@ -157,6 +174,10 @@ async fn call_media_live() {
         }
     };
     assert_eq!(ended, None, "call failed");
+    if screen.is_some() {
+        println!("video pictures of the others: {pictures}");
+        assert!(pictures > 50, "no video of the other side");
+    }
 
     let mut kinds = BTreeMap::<String, u32>::new();
     let mut options = MessagesOptions::backward();

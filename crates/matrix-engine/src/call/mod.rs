@@ -40,6 +40,8 @@ const DELEGATED_LEAVE_AFTER: Duration = STICKY;
 const KEY_SWITCH: Duration = Duration::from_secs(5);
 /// Other SFUs listened to in one call: members choose the URLs.
 const MAX_REMOTE_SFUS: usize = 8;
+/// Of them, those one user may bring in, or one member would take every place.
+const SFUS_PER_SENDER: usize = 2;
 /// A token of another server travels over federation; the SDK alone would retry for much longer.
 const REMOTE_TOKEN: Duration = Duration::from_secs(15);
 /// Keys that arrived before their sender's membership.
@@ -157,7 +159,9 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         identity,
         sfu_url,
         join,
-        remotes: HashSet::new(),
+        remotes: HashMap::new(),
+        refused: HashSet::new(),
+        publishers: Vec::new(),
         ring,
         members: HashMap::new(),
         early: VecDeque::new(),
@@ -222,6 +226,13 @@ fn hold(early: &mut VecDeque<ReceivedKey>, key: ReceivedKey) {
     early.push_back(key);
 }
 
+/// Whether one more SFU, brought in by `sender`, is connected to.
+fn admits(admitted: &HashMap<Transport, String>, sender: &str, url: &str, own_url: &str) -> bool {
+    wire::may_connect(url, own_url)
+        && admitted.len() < MAX_REMOTE_SFUS
+        && admitted.values().filter(|s| *s == sender).count() < SFUS_PER_SENDER
+}
+
 struct Session {
     room: Room,
     user_id: OwnedUserId,
@@ -230,8 +241,12 @@ struct Session {
     identity: String,
     sfu_url: String,
     join: serde_json::Value,
-    /// The other SFUs already asked for.
-    remotes: HashSet<Transport>,
+    /// The other SFUs already asked for, with who brought each in.
+    remotes: HashMap<Transport, String>,
+    /// Those not connected to, so that it is said once.
+    refused: HashSet<Transport>,
+    /// What the media was last told of who publishes where.
+    publishers: Vec<(String, String)>,
     /// `None` in a clear room: no frame encryption.
     ring: Option<Ring>,
     /// The others, by (user id, member id).
@@ -515,20 +530,38 @@ impl Session {
     /// publisher decides the LiveKit room.
     fn listen_elsewhere(&mut self) {
         let own = self.user_id.server_name();
-        let wanted: Vec<Transport> = self
+        let elsewhere: Vec<(Transport, &Member)> = self
             .members
             .values()
-            .filter_map(|m| m.transport.clone())
-            .filter(|t| t.server_name != own || t.url != self.sfu_url)
-            .filter(|t| !self.remotes.contains(t))
+            .filter_map(|m| Some((m.transport.clone()?, m)))
+            .filter(|(t, _)| t.server_name != own || t.url != self.sfu_url)
             .collect();
-        for transport in wanted {
+        let mut publishers: Vec<(String, String)> = elsewhere
+            .iter()
+            .map(|(t, m)| (t.url.clone(), m.identity.clone()))
+            .collect();
+        publishers.sort();
+        // Before the tokens: the media must know whom to expect when it connects.
+        if publishers != self.publishers {
+            let command = CallCommand::Publishers(publishers.clone());
+            match self.commands.try_send(command) {
+                Ok(()) => self.publishers = publishers,
+                // Told again at the next tick.
+                Err(_) => tracing::warn!("call media is not reading its commands"),
+            }
+        }
+        for (transport, member) in elsewhere {
             // shortcut: asked once per call, a failure is not retried; the next call asks again.
-            if !self.remotes.insert(transport.clone()) {
+            if self.remotes.contains_key(&transport) {
                 continue;
             }
-            let allowed = self.remotes.len() <= MAX_REMOTE_SFUS
-                && wire::may_connect(&transport.url, &self.sfu_url);
+            let allowed = admits(&self.remotes, &member.user_id, &transport.url, &self.sfu_url);
+            if allowed {
+                self.remotes
+                    .insert(transport.clone(), member.user_id.clone());
+            } else if !self.refused.insert(transport.clone()) {
+                continue;
+            }
             let (client, commands) = (self.room.client(), self.commands.clone());
             let (room_id, member_id) = (self.room.room_id().to_owned(), self.member_id.clone());
             tokio::spawn(async move {
@@ -715,6 +748,33 @@ mod tests {
             judge(Some(&member), &key("@a:x", "OTHER", "m1"), true),
             Verdict::WrongDevice
         );
+    }
+
+    #[test]
+    fn made_up_sfus_do_not_take_the_places_of_the_real_ones() {
+        let transport = |url: &str| Transport {
+            server_name: matrix_sdk::ruma::ServerName::parse("x.org").unwrap(),
+            url: url.to_owned(),
+        };
+        let mut admitted = HashMap::new();
+        let mut ask = |sender: &str, url: String| {
+            let yes = admits(&admitted, sender, &url, "wss://own");
+            if yes {
+                admitted.insert(transport(&url), sender.to_owned());
+            }
+            yes
+        };
+        for n in 0..MAX_REMOTE_SFUS {
+            assert!(!ask("@eve:x", format!("https://{n}")));
+        }
+        assert!(ask("@good:x", "wss://good".into()));
+        assert!(ask("@eve:x", "wss://one".into()));
+        assert!(ask("@eve:x", "wss://two".into()));
+        assert!(!ask("@eve:x", "wss://three".into()), "third of one sender");
+        for n in 3..MAX_REMOTE_SFUS {
+            assert!(ask(&format!("@u{n}:x"), format!("wss://{n}")));
+        }
+        assert!(!ask("@late:x", "wss://late".into()), "eight in all");
     }
 
     #[test]

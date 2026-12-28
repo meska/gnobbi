@@ -6,14 +6,14 @@
 mod camera;
 mod video;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures_util::StreamExt;
 pub use matrix_domain::call::{CallCommand, CallError, CallEvent};
 use tokio::sync::mpsc;
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 
 use livekit::e2ee::key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
@@ -25,6 +25,7 @@ use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
+use livekit::id::{ParticipantIdentity, TrackSid};
 use livekit::{PlatformAudio, Room, RoomEvent, RoomOptions};
 #[cfg(target_os = "linux")]
 use livekit::{
@@ -171,8 +172,9 @@ impl Departures {
 struct Presence(HashMap<String, HashSet<usize>>);
 
 impl Presence {
-    fn join(&mut self, sfu: usize, identity: &str) {
-        self.0.entry(identity.to_owned()).or_default().insert(sfu);
+    /// Whether `identity` was not in that SFU yet.
+    fn join(&mut self, sfu: usize, identity: &str) -> bool {
+        self.0.entry(identity.to_owned()).or_default().insert(sfu)
     }
 
     /// Whether `identity` is now nowhere.
@@ -180,8 +182,8 @@ impl Presence {
         let Some(sfus) = self.0.get_mut(identity) else {
             return false;
         };
-        sfus.remove(&sfu);
-        let gone = sfus.is_empty();
+        // Only from where they were: an SFU cannot say goodbye for somebody it never had.
+        let gone = sfus.remove(&sfu) && sfus.is_empty();
         if gone {
             self.0.remove(identity);
         }
@@ -242,20 +244,105 @@ impl Silence {
     }
 }
 
+/// The URL of an SFU as written by any server: host in lower case, the port always there.
+fn sfu_address(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let port = match host.rsplit_once(':') {
+        Some((_, port)) if port.parse::<u16>().is_ok() => "",
+        _ if scheme == "ws" => ":80",
+        _ => ":443",
+    };
+    format!("{scheme}://{}{port}{path}", host.to_ascii_lowercase())
+}
+
+/// A LiveKit room on one SFU.
+type Place = (String, String);
+
 /// Which LiveKit room a token opens on the SFU at `url`. Two connections to one room with our one
-/// identity would throw each other out (two homeservers may share an SFU).
-fn livekit_room(url: &str, jwt: &str) -> Option<(String, String)> {
+/// identity would throw each other out (two homeservers may share an SFU). The token is not
+/// verified: whoever wrote it may name any room.
+fn livekit_room(url: &str, jwt: &str) -> Option<Place> {
     let payload = jwt.split('.').nth(1)?;
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(payload)
         .ok()?;
     let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
     let room = claims["video"]["room"].as_str()?;
-    Some((url.trim_end_matches('/').to_owned(), room.to_owned()))
+    Some((sfu_address(url), room.to_owned()))
+}
+
+/// The places connected or connecting, one connection each, with the tokens that came meanwhile:
+/// a failure hands the place to the next.
+#[derive(Default)]
+struct Places(HashMap<Place, VecDeque<(String, String)>>);
+
+impl Places {
+    /// The (URL, token) to connect with now, if the place is free.
+    fn take(&mut self, place: Place, token: (String, String)) -> Option<(String, String)> {
+        match self.0.entry(place) {
+            std::collections::hash_map::Entry::Vacant(free) => {
+                free.insert(VecDeque::new());
+                Some(token)
+            }
+            std::collections::hash_map::Entry::Occupied(mut taken) => {
+                taken.get_mut().push_back(token);
+                None
+            }
+        }
+    }
+
+    /// The connection to `place` failed: what to try next, else the place is free again.
+    fn failed(&mut self, place: &Place) -> Option<(String, String)> {
+        let next = self.0.get_mut(place).and_then(VecDeque::pop_front);
+        if next.is_none() {
+            self.0.remove(place);
+        }
+        next
+    }
+}
+
+/// Whether an identity seen on the SFU `index` is somebody: on ours anybody is, elsewhere only
+/// who publishes there (MSC4195). Everybody has everybody's key, so a stranger's SFU could speak
+/// as anyone.
+fn expected(
+    publishers: &HashSet<(String, String)>,
+    index: usize,
+    address: &str,
+    identity: &str,
+) -> bool {
+    index == 0 || publishers.contains(&(address.to_owned(), identity.to_owned()))
+}
+
+/// Whether the track that arrived has its decryptor. That of somebody not expected there is turned
+/// off: not even decrypted, a frame could ratchet the key of who it claims to be. Such a track stays
+/// disabled, so the raw frames are never played or shown.
+fn decryptor(room: &Room, track: (ParticipantIdentity, TrackSid), expected: bool) -> bool {
+    let cryptor = room.e2ee_manager().frame_cryptors().remove(&track);
+    if let Some(cryptor) = cryptor.as_ref().filter(|_| !expected) {
+        cryptor.set_enabled(false);
+    }
+    cryptor.is_some()
+}
+
+/// The video of one track, by SFU and sid, no longer shows.
+fn hide(
+    shown: &mut HashMap<(usize, TrackSid), (u64, AbortHandle)>,
+    track: &(usize, TrackSid),
+    screen: Option<&Screen>,
+) {
+    if let (Some((token, task)), Some(screen)) = (shown.remove(track), screen) {
+        task.abort();
+        screen.remote.end(token);
+    }
 }
 
 struct Sfu {
     room: Room,
+    address: String,
     departures: Departures,
 }
 
@@ -412,7 +499,11 @@ async fn run(
             }) => keys.set(identity, index, key),
             Some(CallCommand::Mute(mute)) => muted = mute,
             // Never before `Join`, and the camera only in a running call.
-            Some(CallCommand::Subscribe { .. } | CallCommand::Camera(_)) => {}
+            Some(
+                CallCommand::Subscribe { .. }
+                | CallCommand::Publishers(_)
+                | CallCommand::Camera(_),
+            ) => {}
             Some(CallCommand::Leave) | None => return Ok(()),
         }
     };
@@ -503,10 +594,21 @@ async fn run(
         });
     };
     forward(&mut tasks, 0, events_of_room);
-    let mut joined: HashSet<_> = livekit_room(&url, &jwt).into_iter().collect();
+    let mut places = Places::default();
+    if let Some(place) = livekit_room(&url, &jwt) {
+        places.take(place, (url.clone(), jwt.clone()));
+    }
+    let mut publishers = HashSet::new();
     let mut connecting = JoinSet::new();
+    let dial = |connecting: &mut JoinSet<_>, place: Place, (url, jwt): (String, String)| {
+        let connect = connect(url, jwt, encryption.clone());
+        connecting.spawn(async move {
+            (place, tokio::time::timeout(REMOTE_CONNECT, connect).await)
+        });
+    };
     let mut sfus = vec![Sfu {
         room,
+        address: sfu_address(&url),
         departures: Departures::default(),
     }];
     let mut presence = Presence::default();
@@ -566,24 +668,72 @@ async fn run(
                         silence.lost = true;
                         continue;
                     };
-                    if joined.insert(place) {
-                        let connect = connect(sfu_url, jwt, encryption.clone());
-                        connecting.spawn(tokio::time::timeout(REMOTE_CONNECT, connect));
+                    if let Some(token) = places.take(place.clone(), (sfu_url, jwt)) {
+                        dial(&mut connecting, place, token);
+                    }
+                }
+                Some(CallCommand::Publishers(who)) => {
+                    publishers = who
+                        .into_iter()
+                        .map(|(url, identity)| (sfu_address(&url), identity))
+                        .collect();
+                    // Their sync may come after the SFU told of them, and they may move.
+                    for (index, sfu) in sfus.iter().enumerate().skip(1) {
+                        for remote in sfu.room.remote_participants().into_values() {
+                            let identity = remote.identity().to_string();
+                            let publications = remote.track_publications().into_values();
+                            if !expected(&publishers, index, &sfu.address, &identity) {
+                                if presence.leave(index, &identity) {
+                                    silence.gone(&identity);
+                                    participant(identity.clone(), false);
+                                }
+                                // Off here too: an SFU may ignore the unsubscribe.
+                                for ((who, _), cryptor) in sfu.room.e2ee_manager().frame_cryptors() {
+                                    if who.as_str() == identity {
+                                        cryptor.set_enabled(false);
+                                    }
+                                }
+                                for publication in publications {
+                                    hide(&mut shown, &(index, publication.sid()), screen.as_ref());
+                                    if let Some(track) = publication.track() {
+                                        track.rtc_track().set_enabled(false);
+                                    }
+                                    if publication.is_subscribed() {
+                                        publication.set_subscribed(false);
+                                    }
+                                }
+                            } else if presence.join(index, &identity) {
+                                silence.present(&identity, Instant::now());
+                                participant(identity, true);
+                                for publication in publications {
+                                    if takes(&publication) {
+                                        publication.set_subscribed(true);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Some(CallCommand::Leave) | None => break Ok(()),
             },
             Some(connected) = connecting.join_next() => match connected {
-                Ok(Ok(Ok((room, from)))) => {
+                Ok((place, Ok(Ok((room, from))))) => {
                     forward(&mut tasks, sfus.len(), from);
-                    sfus.push(Sfu { room, departures: Departures::default() });
+                    sfus.push(Sfu { room, address: place.0, departures: Departures::default() });
                 }
-                failed => {
+                Ok((place, failed)) => {
                     let error = match failed {
-                        Ok(Ok(Err(error))) => error.to_string(),
+                        Ok(Err(error)) => error.to_string(),
                         _ => "no answer in time".to_owned(),
                     };
                     tracing::warn!(error, "SFU of a call member not reached");
+                    match places.failed(&place) {
+                        Some(token) => dial(&mut connecting, place, token),
+                        None => silence.lost = true,
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "SFU connection task failed");
                     silence.lost = true;
                 }
             },
@@ -597,10 +747,14 @@ async fn run(
             Some((index, event)) = room_events.recv() => {
                 let sfu = &mut sfus[index];
                 let room = &sfu.room;
+                let known = |identity: &str| expected(&publishers, index, &sfu.address, identity);
                 match event {
                     Some(RoomEvent::Connected { participants_with_tracks }) => {
                         for (remote, publications) in participants_with_tracks {
                             let identity = remote.identity().to_string();
+                            if !known(&identity) {
+                                continue;
+                            }
                             presence.join(index, &identity);
                             silence.present(&identity, Instant::now());
                             participant(identity, true);
@@ -611,7 +765,7 @@ async fn run(
                             }
                         }
                     }
-                    Some(RoomEvent::ParticipantConnected(remote)) => {
+                    Some(RoomEvent::ParticipantConnected(remote)) if known(remote.identity().as_str()) => {
                         let identity = remote.identity().to_string();
                         presence.join(index, &identity);
                         silence.present(&identity, Instant::now());
@@ -635,7 +789,7 @@ async fn run(
                             }
                         }
                         // We subscribe by hand, so nobody asks again on a new session.
-                        for remote in remotes.into_values() {
+                        for remote in remotes.into_values().filter(|r| known(r.identity().as_str())) {
                             for publication in remote.track_publications().into_values() {
                                 if takes(&publication) {
                                     publication.set_subscribed(true);
@@ -644,7 +798,7 @@ async fn run(
                         }
                         keys.use_own(room);
                     }
-                    Some(RoomEvent::TrackPublished { publication, .. }) => {
+                    Some(RoomEvent::TrackPublished { publication, participant: from }) if known(from.identity().as_str()) => {
                         if takes(&publication) {
                             publication.set_subscribed(true);
                         } else if encrypted && publication.encryption_type() != EncryptionType::Gcm {
@@ -652,12 +806,10 @@ async fn run(
                         }
                     }
                     Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(remote), publication, participant: from }) => {
-                        let decryptor = room
-                            .e2ee_manager()
-                            .frame_cryptors()
-                            .contains_key(&(from.identity(), publication.sid()));
-                        if !hears(publication.encryption_type(), decryptor, encrypted) {
-                            tracing::warn!(identity = %from.identity(), "call audio without encryption pushed by the SFU, dropped");
+                        let known = known(from.identity().as_str());
+                        let decryptor = decryptor(room, (from.identity(), publication.sid()), known);
+                        if !known || !hears(publication.encryption_type(), decryptor, encrypted) {
+                            tracing::warn!(identity = %from.identity(), "call audio not expected or not encrypted, dropped");
                             remote.rtc_track().set_enabled(false);
                             publication.set_subscribed(false);
                             continue;
@@ -679,14 +831,12 @@ async fn run(
                         }
                     }
                     Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Video(remote), publication, participant: from }) => {
-                        let decryptor = room
-                            .e2ee_manager()
-                            .frame_cryptors()
-                            .contains_key(&(from.identity(), publication.sid()));
+                        let known = known(from.identity().as_str());
+                        let decryptor = decryptor(room, (from.identity(), publication.sid()), known);
                         let Some(screen) = screen.as_ref().filter(|_| {
-                            takes(&publication) && hears(publication.encryption_type(), decryptor, encrypted)
+                            known && takes(&publication) && hears(publication.encryption_type(), decryptor, encrypted)
                         }) else {
-                            tracing::warn!(identity = %from.identity(), "call video not taken, dropped");
+                            tracing::warn!(identity = %from.identity(), "call video not expected or not encrypted, dropped");
                             remote.rtc_track().set_enabled(false);
                             publication.set_subscribed(false);
                             continue;
@@ -706,31 +856,30 @@ async fn run(
                                 }
                             }
                         });
-                        shown.insert(sid, (token, task));
+                        shown.insert((index, sid), (token, task));
                     }
                     Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Video(remote), publication, .. }) => {
                         remote.disable();
-                        if let (Some((token, task)), Some(screen)) = (shown.remove(&publication.sid()), &screen) {
-                            task.abort();
-                            screen.remote.end(token);
-                        }
+                        hide(&mut shown, &(index, publication.sid()), screen.as_ref());
                     }
                     // The other one turned the camera off: its last frame must not stay.
                     Some(RoomEvent::TrackMuted { publication, .. }) => {
-                        if let Some(screen) = screen.as_ref().filter(|_| shown.contains_key(&publication.sid())) {
+                        if let Some(screen) = screen.as_ref().filter(|_| shown.contains_key(&(index, publication.sid()))) {
                             screen.remote.blank();
                         }
                     }
                     // Its decryptor goes with it: whatever its receiver gets next is checked again.
                     Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(remote), participant: from, .. }) => {
                         remote.disable();
-                        silence.audio(&from.identity().to_string(), false, Instant::now());
+                        if known(from.identity().as_str()) {
+                            silence.audio(&from.identity().to_string(), false, Instant::now());
+                        }
                     }
                     Some(RoomEvent::LocalTrackRepublished { .. }) => keys.use_own(room),
                     Some(RoomEvent::E2eeStateChanged { participant, state }) => {
                         let identity = participant.identity().to_string();
                         tracing::info!(%identity, ?state, "call frame encryption");
-                        if state == EncryptionState::MissingKey {
+                        if state == EncryptionState::MissingKey && known(&identity) {
                             let _ = events.try_send(CallEvent::MissingKey { identity });
                         }
                     }
@@ -846,6 +995,10 @@ mod tests {
         presence.join(1, "them");
         presence.lost(1);
         assert!(presence.leave(0, "them"));
+        // A lost or unrelated SFU cannot report a departure.
+        presence.join(1, "them");
+        presence.lost(1);
+        assert!(!presence.leave(1, "them"));
     }
 
     #[test]
@@ -879,11 +1032,39 @@ mod tests {
             )
         };
         let ours = livekit_room("wss://sfu", &token("r"));
+        for same in ["wss://SFU", "wss://sfu:443/"] {
+            assert_eq!(ours, livekit_room(same, &token("r")), "{same}");
+        }
+        assert_ne!(ours, livekit_room("wss://sfu:444", &token("r")));
+        assert_eq!(sfu_address("wss://[::1]"), sfu_address("wss://[::1]:443"));
         assert!(ours.is_some());
         assert_eq!(ours, livekit_room("wss://sfu/", &token("r")));
         assert_ne!(ours, livekit_room("wss://other", &token("r")));
         assert_ne!(ours, livekit_room("wss://sfu", &token("q")));
         assert_eq!(livekit_room("wss://sfu", "not.a.token"), None);
+    }
+
+    #[test]
+    fn a_failed_token_hands_its_place_to_the_next() {
+        let mut places = Places::default();
+        let place = ("wss://sfu:443".to_owned(), "r".to_owned());
+        let token = |jwt: &str| ("wss://sfu".to_owned(), jwt.to_owned());
+        assert_eq!(places.take(place.clone(), token("fake")), Some(token("fake")));
+        assert_eq!(places.take(place.clone(), token("good")), None, "one at a time");
+        assert_eq!(places.failed(&place), Some(token("good")));
+        assert_eq!(places.take(place.clone(), token("other")), None, "still one");
+        assert_eq!(places.failed(&place), Some(token("other")));
+        assert_eq!(places.failed(&place), None);
+        assert_eq!(places.take(place, token("late")), Some(token("late")), "free again");
+    }
+
+    #[test]
+    fn elsewhere_only_who_publishes_there_is_somebody() {
+        let publishers = HashSet::from([("wss://eve:443".to_owned(), "eve".to_owned())]);
+        assert!(expected(&publishers, 0, "wss://own:443", "them"));
+        assert!(expected(&publishers, 1, "wss://eve:443", "eve"));
+        assert!(!expected(&publishers, 1, "wss://eve:443", "them"), "as someone else");
+        assert!(!expected(&publishers, 2, "wss://other:443", "eve"), "not their SFU");
     }
 
     #[test]

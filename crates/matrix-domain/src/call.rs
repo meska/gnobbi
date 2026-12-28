@@ -16,6 +16,9 @@ pub enum CallCommand {
         sfu_url: String,
         jwt: Option<String>,
     },
+    /// Who publishes where besides our own SFU, as (SFU URL, LiveKit identity), sent whole at
+    /// every change: elsewhere nobody else is listened to.
+    Publishers(Vec<(String, String)>),
     /// Frame key of one participant (our own included: it encrypts what we publish).
     SetKey {
         identity: String,
@@ -55,6 +58,7 @@ impl std::fmt::Debug for CallCommand {
                 sfu_url, encrypted, ..
             } => write!(f, "Join {{ sfu_url: {sfu_url:?}, encrypted: {encrypted} }}"),
             Self::Subscribe { sfu_url, .. } => write!(f, "Subscribe {{ sfu_url: {sfu_url:?} }}"),
+            Self::Publishers(who) => write!(f, "Publishers({who:?})"),
             Self::SetKey {
                 identity, index, ..
             } => write!(f, "SetKey {{ identity: {identity:?}, index: {index} }}"),

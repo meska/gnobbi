@@ -81,6 +81,7 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
     let (second, ink) = match b.phase {
         Phase::Calling => (i18n::t("Calling…").to_owned(), t.secondary),
         Phase::Connecting => (i18n::t("Connecting…").to_owned(), t.secondary),
+        Phase::Talking { unreachable: true, muted: true, .. } => (format!("{} · {}", i18n::t("Microphone off"), i18n::t("Someone can't be reached")), t.error),
         Phase::Talking { unreachable: true, .. } => (i18n::t("Someone can't be reached").to_owned(), t.error),
         Phase::Talking { .. } if b.camera == Some(Camera::Failed) => (i18n::t("Camera not available").to_owned(), t.error),
         Phase::Talking { secs, muted: false, .. } => (clock(secs), t.secondary),
@@ -420,7 +421,7 @@ mod tests {
             (Calling, i18n::t("Calling…").to_owned()),
             (Connecting, i18n::t("Connecting…").to_owned()),
             (Talking { secs: 312, muted: false, unreachable: false }, "05:12".to_owned()),
-            (Talking { secs: 312, muted: true, unreachable: true }, i18n::t("Someone can't be reached").to_owned()),
+            (Talking { secs: 312, muted: true, unreachable: true }, format!("{} · {}", i18n::t("Microphone off"), i18n::t("Someone can't be reached"))),
             (Talking { secs: 3912, muted: true, unreachable: false }, format!("{} · 1:05:12", i18n::t("Microphone off"))),
             (Failed(CallError::Keys), i18n::t("Call failed").to_owned()),
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
