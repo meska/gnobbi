@@ -198,7 +198,11 @@ async fn back_from_background(encrypted: bool, missed: usize) {
     view.run(&mut w, &scope, |v| v.shown().contains(&last)).await;
     assert_eq!(view.shown(), numbered(first..60 + missed), "after the return");
 
-    // Older history still loads.
+    // Older history still loads, unless the first message is already on screen (Tuwunel may answer with all of them).
+    if view.shown()[0] == "msg 000" {
+        w.worker.shutdown().unwrap();
+        return;
+    }
     let count = view.shown().len();
     view.pending = view.history.load_older();
     assert!(view.pending.is_some(), "older page asked");
