@@ -1,6 +1,10 @@
-//! The media of one MatrixRTC call: audio through a LiveKit SFU with per-participant frame
+//! The media of one MatrixRTC call: audio and camera through a LiveKit SFU with per-participant frame
 //! encryption. It only obeys [`CallCommand`]; who is in the call and which keys are good is
 //! decided by the signalling.
+
+#[cfg(target_os = "linux")]
+mod camera;
+mod video;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -20,8 +24,21 @@ use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
+use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::{PlatformAudio, Room, RoomEvent, RoomOptions};
+#[cfg(target_os = "linux")]
+use livekit::{
+    options::VideoCodec,
+    track::LocalVideoTrack,
+    webrtc::video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
+};
 
+pub use video::{Picture, Screen};
+
+/// A plain frame that slipped in before the decryptor was on the track is decoded by then.
+/// shortcut: a delay, not a gate as for audio; an SFU that holds frames back beyond it could show
+/// a few. A gate on the video receiver would close it.
+const VIDEO_SETTLE: Duration = Duration::from_millis(500);
 /// Sample rate of [`Audio::Pcm`], mono.
 pub const PCM_RATE: u32 = 48_000;
 /// Samples in one frame of [`Audio::Pcm`]: 10 ms.
@@ -68,11 +85,19 @@ pub unsafe fn init_android(vm: *mut std::ffi::c_void, context: *mut std::ffi::c_
 /// Start the media side. Feed it the signalling commands and drain the events until `Ended`;
 /// dropping the sender leaves too. Needs a tokio runtime.
 pub fn start(audio: Audio) -> (mpsc::Sender<CallCommand>, mpsc::Receiver<CallEvent>) {
+    start_with(audio, None)
+}
+
+/// [`start`] that also shows the video of the others on `screen`, and can send our camera.
+pub fn start_with(
+    audio: Audio,
+    screen: Option<Screen>,
+) -> (mpsc::Sender<CallCommand>, mpsc::Receiver<CallEvent>) {
     install_crypto_provider();
     let (commands, inbox) = mpsc::channel(256);
     let (events, out) = mpsc::channel(64);
     tokio::spawn(async move {
-        let end = run(audio, inbox, &events).await;
+        let end = run(audio, screen, inbox, &events).await;
         let _ = events.send(CallEvent::Ended(end.err())).await;
     });
     (commands, out)
@@ -88,19 +113,30 @@ fn keys() -> KeyProvider {
     })
 }
 
-/// What we ask the SFU for: only audio, and in an encrypted call only encrypted tracks. The SFU
-/// can push a track nobody asked for, so what arrives is judged again by [`hears`].
-fn wanted(kind: TrackKind, encryption: EncryptionType, call_encrypted: bool) -> bool {
-    kind == TrackKind::Audio && (!call_encrypted || encryption == EncryptionType::Gcm)
+/// What we ask the SFU for: audio, the camera when there is a `screen` for it, and in an encrypted
+/// call only encrypted tracks. The SFU can push a track nobody asked for, so what arrives is judged
+/// again.
+fn wanted(
+    kind: TrackKind,
+    source: TrackSource,
+    encryption: EncryptionType,
+    call_encrypted: bool,
+    screen: bool,
+) -> bool {
+    let kind = match kind {
+        TrackKind::Audio => true,
+        TrackKind::Video => screen && source == TrackSource::Camera,
+    };
+    kind && (!call_encrypted || encryption == EncryptionType::Gcm)
 }
 
-/// Whether an audio track that did arrive may be heard. In an encrypted call it must be declared
+/// Whether a track that did arrive may be heard or seen. In an encrypted call it must be declared
 /// encrypted and have its decryptor in place: livekit attaches none to a track declared plain, and
 /// without one the frames are played as they come.
 /// With `Audio::Devices` WebRTC plays a track by itself: ours arrive disabled (vendored livekit)
 /// and only one that passes here is enabled.
 fn hears(encryption: EncryptionType, decryptor: bool, call_encrypted: bool) -> bool {
-    wanted(TrackKind::Audio, encryption, call_encrypted) && (!call_encrypted || decryptor)
+    !call_encrypted || (encryption == EncryptionType::Gcm && decryptor)
 }
 
 /// A full reconnect makes livekit drop every participant and add them back, and the signalling
@@ -271,8 +307,89 @@ impl Keys {
     }
 }
 
+/// Our camera: published once, then muted and unmuted; the device runs only while on.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Sending {
+    published: Option<(livekit::track::LocalVideoTrack, NativeVideoSource)>,
+    device: Option<camera::Camera>,
+}
+
+#[cfg(target_os = "linux")]
+impl Sending {
+    /// `false`: it could not be turned on.
+    async fn set(
+        &mut self,
+        on: bool,
+        room: &Room,
+        screen: &Screen,
+        failed: &mpsc::Sender<()>,
+    ) -> bool {
+        if !on {
+            self.device = None;
+            if let Some((track, _)) = &self.published {
+                track.mute();
+            }
+            return true;
+        }
+        if self.published.is_none() {
+            let resolution = VideoResolution {
+                width: camera::WIDTH,
+                height: camera::HEIGHT,
+            };
+            let source = NativeVideoSource::new(resolution, false);
+            let track = LocalVideoTrack::create_video_track(
+                "camera",
+                RtcVideoSource::Native(source.clone()),
+            );
+            let options = TrackPublishOptions {
+                source: TrackSource::Camera,
+                video_codec: VideoCodec::VP8,
+                // One to one: one layer is what the other side shows.
+                simulcast: false,
+                ..Default::default()
+            };
+            let us = room.local_participant();
+            let publish = us.publish_track(LocalTrack::Video(track.clone()), options);
+            match publish.await {
+                Ok(publication) => tracing::info!(
+                    encryption = ?publication.encryption_type(),
+                    "call camera published"
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "call camera not published");
+                    return false;
+                }
+            }
+            self.published = Some((track, source));
+        }
+        let Some((track, source)) = &self.published else {
+            return false;
+        };
+        let device = camera::Camera::start(
+            &screen.camera,
+            source.clone(),
+            screen.own.clone(),
+            failed.clone(),
+        );
+        match device {
+            Ok(device) => {
+                self.device = Some(device);
+                track.unmute();
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "call camera not started");
+                track.mute();
+                false
+            }
+        }
+    }
+}
+
 async fn run(
     audio: Audio,
+    screen: Option<Screen>,
     mut commands: mpsc::Receiver<CallCommand>,
     events: &mpsc::Sender<CallEvent>,
 ) -> Result<(), CallError> {
@@ -294,8 +411,8 @@ async fn run(
                 key,
             }) => keys.set(identity, index, key),
             Some(CallCommand::Mute(mute)) => muted = mute,
-            // Never before `Join`.
-            Some(CallCommand::Subscribe { .. }) => {}
+            // Never before `Join`, and the camera only in a running call.
+            Some(CallCommand::Subscribe { .. } | CallCommand::Camera(_)) => {}
             Some(CallCommand::Leave) | None => return Ok(()),
         }
     };
@@ -395,6 +512,22 @@ async fn run(
     let mut presence = Presence::default();
     let mut silence = Silence::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    // Video tracks being shown, by their sid.
+    let mut shown = HashMap::new();
+    #[cfg(target_os = "linux")]
+    let mut sending = Sending::default();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    let (camera_failed, mut camera_failures) = mpsc::channel::<()>(1);
+    let has_screen = screen.is_some();
+    let takes = |publication: &livekit::publication::RemoteTrackPublication| {
+        wanted(
+            publication.kind(),
+            publication.source(),
+            publication.encryption_type(),
+            encrypted,
+            has_screen,
+        )
+    };
     let end = loop {
         if let Some(unreachable) = silence.changed(Instant::now()) {
             let _ = events.try_send(CallEvent::Unreachable(unreachable));
@@ -409,6 +542,22 @@ async fn run(
                 Some(CallCommand::Mute(true)) => track.mute(),
                 Some(CallCommand::Mute(false)) => track.unmute(),
                 Some(CallCommand::Join { .. }) => {}
+                Some(CallCommand::Camera(on)) => {
+                    #[cfg(target_os = "linux")]
+                    let done = match &screen {
+                        Some(screen) => {
+                            let done = sending.set(on, room, screen, &camera_failed).await;
+                            keys.use_own(room);
+                            done
+                        }
+                        None => false,
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let done = !on;
+                    if !done {
+                        let _ = events.try_send(CallEvent::CameraFailed);
+                    }
+                }
                 Some(CallCommand::Subscribe { sfu_url, jwt }) => {
                     let Some((jwt, place)) = jwt.and_then(|jwt| {
                         let place = livekit_room(&sfu_url, &jwt)?;
@@ -438,6 +587,11 @@ async fn run(
                     silence.lost = true;
                 }
             },
+            Some(()) = camera_failures.recv() => {
+                #[cfg(target_os = "linux")]
+                sending.set(false, room, screen.as_ref().expect("a camera has a screen"), &camera_failed).await;
+                let _ = events.try_send(CallEvent::CameraFailed);
+            }
             _ = tick.tick() => {}
             // `queue` is held here, so it never closes.
             Some((index, event)) = room_events.recv() => {
@@ -451,7 +605,7 @@ async fn run(
                             silence.present(&identity, Instant::now());
                             participant(identity, true);
                             for publication in publications {
-                                if wanted(publication.kind(), publication.encryption_type(), encrypted) {
+                                if takes(&publication) {
                                     publication.set_subscribed(true);
                                 }
                             }
@@ -483,7 +637,7 @@ async fn run(
                         // We subscribe by hand, so nobody asks again on a new session.
                         for remote in remotes.into_values() {
                             for publication in remote.track_publications().into_values() {
-                                if wanted(publication.kind(), publication.encryption_type(), encrypted) {
+                                if takes(&publication) {
                                     publication.set_subscribed(true);
                                 }
                             }
@@ -491,10 +645,10 @@ async fn run(
                         keys.use_own(room);
                     }
                     Some(RoomEvent::TrackPublished { publication, .. }) => {
-                        if wanted(publication.kind(), publication.encryption_type(), encrypted) {
+                        if takes(&publication) {
                             publication.set_subscribed(true);
-                        } else if publication.kind() == TrackKind::Audio {
-                            tracing::warn!("call audio without encryption, not subscribed");
+                        } else if encrypted && publication.encryption_type() != EncryptionType::Gcm {
+                            tracing::warn!("call track without encryption, not subscribed");
                         }
                     }
                     Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(remote), publication, participant: from }) => {
@@ -522,6 +676,49 @@ async fn run(
                                     let _ = output.try_send((identity.clone(), frame.data.into_owned()));
                                 }
                             });
+                        }
+                    }
+                    Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Video(remote), publication, participant: from }) => {
+                        let decryptor = room
+                            .e2ee_manager()
+                            .frame_cryptors()
+                            .contains_key(&(from.identity(), publication.sid()));
+                        let Some(screen) = screen.as_ref().filter(|_| {
+                            takes(&publication) && hears(publication.encryption_type(), decryptor, encrypted)
+                        }) else {
+                            tracing::warn!(identity = %from.identity(), "call video not taken, dropped");
+                            remote.rtc_track().set_enabled(false);
+                            publication.set_subscribed(false);
+                            continue;
+                        };
+                        remote.enable();
+                        tracing::info!(identity = %from.identity(), "call video subscribed");
+                        let slot = screen.remote.clone();
+                        let token = slot.begin();
+                        let sid = publication.sid();
+                        let task = tasks.spawn(async move {
+                            tokio::time::sleep(VIDEO_SETTLE).await;
+                            // Holds only the newest frame: a late one is dropped.
+                            let mut stream = NativeVideoStream::new(remote.rtc_track());
+                            while let Some(frame) = stream.next().await {
+                                if !publication.is_muted() {
+                                    slot.put(token, video::picture(frame.buffer.as_ref(), frame.rotation));
+                                }
+                            }
+                        });
+                        shown.insert(sid, (token, task));
+                    }
+                    Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Video(remote), publication, .. }) => {
+                        remote.disable();
+                        if let (Some((token, task)), Some(screen)) = (shown.remove(&publication.sid()), &screen) {
+                            task.abort();
+                            screen.remote.end(token);
+                        }
+                    }
+                    // The other one turned the camera off: its last frame must not stay.
+                    Some(RoomEvent::TrackMuted { publication, .. }) => {
+                        if let Some(screen) = screen.as_ref().filter(|_| shown.contains_key(&publication.sid())) {
+                            screen.remote.blank();
                         }
                     }
                     // Its decryptor goes with it: whatever its receiver gets next is checked again.
@@ -552,6 +749,14 @@ async fn run(
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    drop(sending);
+    if let Some(screen) = &screen {
+        for (token, task) in shown.into_values() {
+            task.abort();
+            screen.remote.end(token);
+        }
+    }
     for sfu in sfus {
         if let Err(error) = sfu.room.close().await {
             tracing::warn!(%error, "call not closed cleanly");
@@ -566,12 +771,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_encrypted_call_takes_only_encrypted_audio() {
-        assert!(wanted(TrackKind::Audio, EncryptionType::Gcm, true));
-        assert!(!wanted(TrackKind::Audio, EncryptionType::None, true));
-        assert!(!wanted(TrackKind::Audio, EncryptionType::Custom, true));
-        assert!(!wanted(TrackKind::Video, EncryptionType::Gcm, true));
-        assert!(wanted(TrackKind::Audio, EncryptionType::None, false));
+    fn an_encrypted_call_takes_only_encrypted_tracks() {
+        use TrackKind::{Audio, Video};
+        use TrackSource::{Camera, Microphone, Screenshare};
+        for (kind, source) in [(Audio, Microphone), (Video, Camera)] {
+            assert!(wanted(kind, source, EncryptionType::Gcm, true, true));
+            assert!(!wanted(kind, source, EncryptionType::None, true, true));
+            assert!(!wanted(kind, source, EncryptionType::Custom, true, true));
+            assert!(wanted(kind, source, EncryptionType::None, false, true));
+        }
+        // No screen, no video; only the camera is shown.
+        assert!(!wanted(Video, Camera, EncryptionType::Gcm, true, false));
+        assert!(!wanted(Video, Screenshare, EncryptionType::Gcm, true, true));
     }
 
     #[test]

@@ -276,6 +276,8 @@ pub struct Session {
     #[cfg(feature = "calls")]
     pub calls: matrix_desktop::call::Account,
     #[cfg(feature = "calls")]
+    pub call_video: crate::calls::Video,
+    #[cfg(feature = "calls")]
     ringing: Option<Ringing>,
     /// Android and iOS: the call that waits for the microphone prompt (`Some(None)` = answering the ring).
     #[cfg(all(feature = "calls", any(target_os = "android", target_os = "ios")))]
@@ -791,6 +793,8 @@ impl Session {
         Ok(Session {
             #[cfg(feature = "calls")]
             calls,
+            #[cfg(feature = "calls")]
+            call_video: Default::default(),
             #[cfg(all(feature = "calls", any(target_os = "android", target_os = "ios")))]
             call_pending: None,
             #[cfg(feature = "calls")]

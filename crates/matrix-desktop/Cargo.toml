@@ -166,7 +166,7 @@ crate-type = ["cdylib"]
 test = false
 
 [features]
-# Voice calls (MatrixRTC). Off by default; on in the iOS, Android, macOS and Windows x64 packages. Off on Linux (not yet
+# Voice and video calls (MatrixRTC). Off by default; on in the iOS, Android, macOS and Windows x64 packages. Off on Linux (not yet
 # enabled in release.yml) and Windows ARM64 (no libwebrtc). Build: packaging/fetch-libwebrtc.sh (mobile), build-libwebrtc.sh (desktop).
 calls = ["dep:matrix-call", "dep:webrtc-sys-build", "tokio/sync"]
 linux-video-helper = []

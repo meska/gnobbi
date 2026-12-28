@@ -1,7 +1,7 @@
-//! Voice calls: the signalling of matrix-engine wired to the media of matrix-call (`join`), and the
+//! Calls: the signalling of matrix-engine wired to the media of matrix-call (`join`), and the
 //! service that runs them for one account (`Account`), driven by the states of `call_state`.
 
-pub use matrix_call::{Audio, CallError, CallEvent, PCM_FRAME, PCM_RATE, install_crypto_provider};
+pub use matrix_call::{Audio, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Screen, install_crypto_provider};
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ use matrix_call::CallCommand;
 
 enum Control {
     Mute(bool),
+    Camera(bool),
     Leave,
 }
 
@@ -33,6 +34,10 @@ impl CallSession {
         let _ = self.control.send(Control::Mute(muted)).await;
     }
 
+    pub async fn camera(&self, on: bool) {
+        let _ = self.control.send(Control::Camera(on)).await;
+    }
+
     /// `Ended` follows on `events`.
     pub async fn leave(&self) {
         let _ = self.control.send(Control::Leave).await;
@@ -41,8 +46,13 @@ impl CallSession {
 
 /// Join the call of `room`. Needs a running sync and a tokio runtime.
 pub async fn join(room: Room, audio: Audio) -> Result<CallSession, CallError> {
+    join_with(room, audio, None).await
+}
+
+/// [`join`] with a `screen` for the video.
+pub async fn join_with(room: Room, audio: Audio, screen: Option<Screen>) -> Result<CallSession, CallError> {
     let (call, mut signalling) = matrix_engine::call::join(room).await?;
-    let (media, mut media_events) = matrix_call::start(audio);
+    let (media, mut media_events) = matrix_call::start_with(audio, screen);
     let (control, mut controls) = mpsc::channel(4);
     let (events, out) = mpsc::channel(64);
     tokio::spawn(async move {
@@ -58,6 +68,9 @@ pub async fn join(room: Room, audio: Audio) -> Result<CallSession, CallError> {
                 control = controls.recv(), if call.is_some() => match control {
                     Some(Control::Mute(muted)) => {
                         let _ = media.send(CallCommand::Mute(muted)).await;
+                    }
+                    Some(Control::Camera(on)) => {
+                        let _ = media.send(CallCommand::Camera(on)).await;
                     }
                     Some(Control::Leave) | None => {
                         if let Some(call) = call.take() {
@@ -113,6 +126,8 @@ pub fn ringtone(left: Duration) -> Vec<f32> {
 /// The calls of one account as the window holds them; the work runs beside its sync.
 pub struct Account {
     pub model: Model,
+    /// The video of the running call.
+    pub screen: Screen,
     commands: mpsc::UnboundedSender<Cmd>,
     updates: std_mpsc::Receiver<Update>,
 }
@@ -122,9 +137,16 @@ impl Account {
     pub fn new() -> (Self, ClientJob) {
         let (commands, inbox) = mpsc::unbounded_channel();
         let (outbox, updates) = std_mpsc::channel();
-        let job: ClientJob = Box::new(move |client| Box::pin(serve(client, inbox, outbox)));
+        let mut screen = Screen::new(matrix_engine::wake::now);
+        // A made-up camera for tests (`videotestsrc is-live=true`).
+        if let Ok(source) = crate::hooks::var("GNOBBI_CAMERA_SRC") {
+            screen.camera = source;
+        }
+        let video = screen.clone();
+        let job: ClientJob = Box::new(move |client| Box::pin(serve(client, video, inbox, outbox)));
         let account = Self {
             model: Model::default(),
+            screen,
             commands,
             updates,
         };
@@ -192,6 +214,7 @@ impl Outbox {
 
 async fn serve(
     client: Client,
+    screen: Screen,
     mut commands: mpsc::UnboundedReceiver<Cmd>,
     updates: std_mpsc::Sender<Update>,
 ) {
@@ -232,11 +255,11 @@ async fn serve(
                     Some(room) => {
                         let (control, controls) = mpsc::unbounded_channel();
                         calls.insert(id, control);
-                        tasks.spawn(one_call(room, ring, id, controls, updates.clone()));
+                        tasks.spawn(one_call(room, ring, id, screen.clone(), controls, updates.clone()));
                     }
                     None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
                 },
-                Some(command @ (Cmd::Mute { id, .. } | Cmd::Leave { id })) => {
+                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Leave { id })) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send(command);
                     }
@@ -412,6 +435,7 @@ async fn one_call(
     room: Room,
     ring: bool,
     id: u64,
+    screen: Screen,
     mut controls: mpsc::UnboundedReceiver<Cmd>,
     updates: Outbox,
 ) {
@@ -423,7 +447,7 @@ async fn one_call(
     // Declared before `session`, so it is given back after the media is gone.
     #[cfg(target_os = "ios")]
     let _audio = crate::voice_recorder::call_session();
-    let mut session = match join(room.clone(), Audio::Devices).await {
+    let mut session = match join_with(room.clone(), Audio::Devices, Some(screen)).await {
         Ok(session) => session,
         Err(error) => return report(CallEvent::Ended(Some(error))),
     };
@@ -453,6 +477,7 @@ async fn one_call(
             }
             command = controls.recv(), if open => match command {
                 Some(Cmd::Mute { muted, .. }) => session.mute(muted).await,
+                Some(Cmd::Camera { on, .. }) => session.camera(on).await,
                 Some(_) | None => {
                     open = false;
                     session.leave().await;

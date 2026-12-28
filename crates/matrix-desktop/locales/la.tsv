@@ -1004,6 +1004,9 @@ tab	Join	Intra
 	Microphone off	Microphonum exstinctum
 	Turn microphone off	Microphonum exstingue
 	Turn microphone on	Microphonum accende
+	Turn camera on	Cameram accende
+	Turn camera off	Cameram exstingue
+	Camera not available	Camera praesto non est
 	End call	Vocationem fini
 	Call failed	Vocatio defecit
 	Someone can't be reached	Aliquis attingi non potest

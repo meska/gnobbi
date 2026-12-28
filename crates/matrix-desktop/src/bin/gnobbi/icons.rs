@@ -104,6 +104,8 @@ icons! {
     Phone = 0xe3b8 "phone",
     PhoneDisconnect = 0xe3bc "phone-disconnect",
     MicrophoneSlash = 0xe328 "microphone-slash",
+    VideoCamera = 0xe4da "video-camera",
+    VideoCameraSlash = 0xe4dc "video-camera-slash",
 }
 
 static REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Phosphor-subset.ttf");

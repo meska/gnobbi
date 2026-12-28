@@ -2273,10 +2273,12 @@ impl App {
         let Some(phase) = s.calls.model.phase(std::time::Instant::now()) else { return };
         let room = s.calls.model.call.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
         let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
-        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase }, t) {
+        let camera = cfg!(target_os = "linux").then(|| s.calls.model.camera());
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase, camera }, t) {
             s.calls.press(press);
             ui.ctx().request_repaint();
         }
+        s.call_video.show(ui, &s.calls.screen, &name, t);
     }
 
     /// The card of a call that comes in, whatever is on screen; none while a call runs.

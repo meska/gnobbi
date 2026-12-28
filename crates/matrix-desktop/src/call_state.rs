@@ -24,10 +24,22 @@ pub enum Phase {
     Failed(CallError),
 }
 
+/// Our camera in the running call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Camera {
+    #[default]
+    Off,
+    On,
+    /// It could not be used; off.
+    Failed,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// The microphone state wanted.
     Mute(bool),
+    /// The camera state wanted.
+    Camera(bool),
     End,
     /// After a failure: call again, or put the bar away.
     Retry,
@@ -46,6 +58,10 @@ pub enum Cmd {
     Mute {
         id: u64,
         muted: bool,
+    },
+    Camera {
+        id: u64,
+        on: bool,
     },
     Leave {
         id: u64,
@@ -104,6 +120,7 @@ pub struct Active {
     met: bool,
     since: Option<Instant>,
     muted: bool,
+    camera: Camera,
     unreachable: bool,
     failed: Option<CallError>,
 }
@@ -121,6 +138,10 @@ impl Model {
     /// A call runs: no other can start or ring.
     pub fn busy(&self) -> bool {
         self.call.as_ref().is_some_and(|c| c.failed.is_none())
+    }
+
+    pub fn camera(&self) -> Camera {
+        self.call.as_ref().map_or_else(Camera::default, |c| c.camera)
     }
 
     pub fn phase(&self, now: Instant) -> Option<Phase> {
@@ -154,6 +175,7 @@ impl Model {
             met: false,
             since: None,
             muted: false,
+            camera: Camera::Off,
             unreachable: false,
             failed: None,
         });
@@ -201,6 +223,11 @@ impl Model {
                 let c = self.call.as_mut()?;
                 c.muted = muted;
                 Some(Cmd::Mute { id: c.id, muted })
+            }
+            Press::Camera(on) => {
+                let c = self.call.as_mut()?;
+                c.camera = if on { Camera::On } else { Camera::Off };
+                Some(Cmd::Camera { id: c.id, on })
             }
             Press::Retry => {
                 let room = self.call.take_if(|c| c.failed.is_some())?.room;
@@ -269,6 +296,7 @@ impl Model {
             }
             CallEvent::MissingKey { .. } => {}
             CallEvent::Unreachable(unreachable) => c.unreachable = unreachable,
+            CallEvent::CameraFailed => c.camera = Camera::Failed,
             CallEvent::Ended(None) => self.call = None,
             CallEvent::Ended(Some(error)) => c.failed = Some(error),
         }
@@ -339,6 +367,21 @@ mod tests {
             },
             now,
         );
+    }
+
+    #[test]
+    fn the_camera_is_off_until_pressed_and_after_a_failure() {
+        let (mut m, now) = model();
+        assert_eq!(m.press(Press::Camera(true), now), None, "no call, no camera");
+        m.start("!r".into(), now);
+        assert_eq!(m.camera(), Camera::Off);
+        assert_eq!(m.press(Press::Camera(true), now), Some(Cmd::Camera { id: 1, on: true }));
+        assert_eq!(m.camera(), Camera::On);
+        m.update(Update::Media { id: 1, event: CallEvent::CameraFailed }, now);
+        assert_eq!(m.camera(), Camera::Failed);
+        assert_eq!(m.press(Press::Camera(true), now), Some(Cmd::Camera { id: 1, on: true }));
+        assert_eq!(m.press(Press::Camera(false), now), Some(Cmd::Camera { id: 1, on: false }));
+        assert_eq!(m.camera(), Camera::Off);
     }
 
     #[test]

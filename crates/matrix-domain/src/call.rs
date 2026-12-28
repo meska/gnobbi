@@ -24,6 +24,8 @@ pub enum CallCommand {
     },
     /// Stop or resume sending our microphone.
     Mute(bool),
+    /// Turn our camera on or off.
+    Camera(bool),
     /// Disconnect. Always the last command.
     Leave,
 }
@@ -40,6 +42,8 @@ pub enum CallEvent {
     /// `true`: somebody in the call cannot be heard (their SFU is not reached, or no audio of
     /// theirs arrives). `false`: everybody is heard again.
     Unreachable(bool),
+    /// Our camera could not be used: it is off.
+    CameraFailed,
     /// Always the last event; `None` after a `Leave`.
     Ended(Option<CallError>),
 }
@@ -55,6 +59,7 @@ impl std::fmt::Debug for CallCommand {
                 identity, index, ..
             } => write!(f, "SetKey {{ identity: {identity:?}, index: {index} }}"),
             Self::Mute(muted) => write!(f, "Mute({muted})"),
+            Self::Camera(on) => write!(f, "Camera({on})"),
             Self::Leave => f.write_str("Leave"),
         }
     }

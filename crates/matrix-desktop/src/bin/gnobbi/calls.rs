@@ -1,11 +1,12 @@
-//! Voice call of a direct chat, only the look: the button of the chat header (`head_button`), the bar on top of the chat while
-//! a call rings out, connects or runs (`bar`) and the card of a call that comes in (`ring`). The caller owns every state and acts
-//! on what is returned; nothing here talks to Matrix or to the media.
+//! Call of a direct chat, only the look: the button of the chat header (`head_button`), the bar on top of the chat while
+//! a call rings out, connects or runs (`bar`), the video under it (`Video`) and the card of a call that comes in (`ring`). The
+//! caller owns every state and acts on what is returned; nothing here talks to Matrix or to the media.
 use crate::avatar::Avatar;
 use crate::icons::Icon;
 use crate::list::rgb;
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
-pub use matrix_desktop::call_state::{CallError, Phase, Press};
+use matrix_desktop::call::{Picture, Screen};
+pub use matrix_desktop::call_state::{CallError, Camera, Phase, Press};
 use matrix_desktop::{DesignTokens, i18n};
 
 const PAD: f32 = 12.;
@@ -22,6 +23,8 @@ pub struct Bar<'a> {
     /// Who is on the other side.
     pub name: &'a str,
     pub phase: Phase,
+    /// `None`: this platform cannot send video.
+    pub camera: Option<Camera>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +82,7 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
         Phase::Calling => (i18n::t("Calling…").to_owned(), t.secondary),
         Phase::Connecting => (i18n::t("Connecting…").to_owned(), t.secondary),
         Phase::Talking { unreachable: true, .. } => (i18n::t("Someone can't be reached").to_owned(), t.error),
+        Phase::Talking { .. } if b.camera == Some(Camera::Failed) => (i18n::t("Camera not available").to_owned(), t.error),
         Phase::Talking { secs, muted: false, .. } => (clock(secs), t.secondary),
         Phase::Talking { secs, muted: true, .. } => (format!("{} · {}", i18n::t("Microphone off"), clock(secs)), t.secondary),
         Phase::Failed(e) => (error_line(e).to_owned(), t.error),
@@ -89,7 +93,7 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
     let word = if ui.available_width() - lead - high - word - 2. * m.gap - PAD < TEXT_MIN { high } else { word };
     // What the buttons at the end take, each with the gap before it.
     let taken = match b.phase {
-        Phase::Talking { .. } => 2. * (high + m.gap),
+        Phase::Talking { .. } => (2. + f32::from(u8::from(b.camera.is_some()))) * (high + m.gap),
         Phase::Failed(_) => high + word + 2. * m.gap,
         Phase::Calling | Phase::Connecting => high + m.gap,
     };
@@ -116,6 +120,13 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
                 let (icon, label) = if muted { (Icon::MicrophoneSlash, i18n::t("Turn microphone on")) } else { (Icon::Microphone, i18n::t("Turn microphone off")) };
                 if crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-mic"), icon, muted, m.icon, label, None, true, 1.).clicked() {
                     press = Some(Press::Mute(!muted));
+                }
+                if let Some(camera) = b.camera {
+                    let on = camera == Camera::On;
+                    let (icon, label) = if on { (Icon::VideoCamera, i18n::t("Turn camera off")) } else { (Icon::VideoCameraSlash, i18n::t("Turn camera on")) };
+                    if crate::icons::button_at(ui, slot(high), egui::Id::new("call-bar-camera"), icon, on, m.icon, label, None, true, 1.).clicked() {
+                        press = Some(Press::Camera(!on));
+                    }
                 }
             }
             Phase::Failed(_) => {
@@ -148,6 +159,72 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
     press
+}
+
+/// The pictures of the running call, as textures.
+#[derive(Default)]
+pub struct Video {
+    remote: Option<egui::TextureHandle>,
+    own: Option<egui::TextureHandle>,
+}
+
+/// The largest rectangle of the shape of `size` in the middle of `outer`.
+fn fit(outer: Rect, size: egui::Vec2) -> Rect {
+    let scale = (outer.width() / size.x).min(outer.height() / size.y);
+    Rect::from_center_size(outer.center(), size * scale)
+}
+
+fn upload(ctx: &egui::Context, name: &str, texture: &mut Option<egui::TextureHandle>, news: Option<Option<Picture>>) {
+    let Some(news) = news else { return };
+    let Some(picture) = news else { return *texture = None };
+    let image = egui::ColorImage::from_rgba_unmultiplied([picture.width, picture.height], &picture.rgba);
+    match texture {
+        Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+        None => *texture = Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR)),
+    }
+}
+
+impl Video {
+    /// The newest pictures of `screen`, under the bar: the other side large, ours in a corner. Nothing without a picture.
+    pub fn show(&mut self, ui: &mut egui::Ui, screen: &Screen, name: &str, t: &DesignTokens) {
+        upload(ui.ctx(), "call-remote", &mut self.remote, screen.remote.take());
+        upload(ui.ctx(), "call-own", &mut self.own, screen.own.take());
+        self.draw(ui, name, t);
+    }
+
+    fn draw(&self, ui: &mut egui::Ui, name: &str, t: &DesignTokens) {
+        if self.remote.is_none() && self.own.is_none() {
+            return;
+        }
+        // The chat and its composer keep the larger part, also with a keyboard up.
+        let high = (ui.available_height() * 0.45).min(ui.available_width() * 0.75);
+        egui::Panel::top("call-video").exact_size(high).show_separator_line(false).frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
+            let area = ui.max_rect();
+            let mut paint = |texture: &egui::TextureHandle, at: Rect, mirrored: bool, label: &str, id: &str| {
+                let (left, right) = if mirrored { (1., 0.) } else { (0., 1.) };
+                ui.painter().image(texture.id(), at, Rect::from_min_max(pos2(left, 0.), pos2(right, 1.)), Color32::WHITE);
+                ui.interact(at, egui::Id::new(id), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, label));
+            };
+            if let Some(remote) = &self.remote {
+                paint(remote, fit(area, remote.size_vec2()), false, name, "call-video-remote");
+            }
+            // Ours is mirrored, as in a mirror.
+            if let Some(own) = &self.own {
+                let size = own.size_vec2();
+                let at = if self.remote.is_some() {
+                    let wide = (area.width() * 0.28).min(area.height() * 0.4 * size.x / size.y);
+                    let corner = vec2(wide, wide * size.y / size.x);
+                    crate::dir::flip(area, Rect::from_min_size(area.max - corner - egui::Vec2::splat(8.), corner))
+                } else {
+                    fit(area, size)
+                };
+                paint(own, at, true, i18n::t("Camera"), "call-video-own");
+                if self.remote.is_some() {
+                    ui.painter().rect_stroke(at, 0., egui::Stroke::new(1., rgb(t.border)), egui::StrokeKind::Outside);
+                }
+            }
+        });
+    }
 }
 
 /// Who calls.
@@ -248,7 +325,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
             });
         }));
         if let Some(phase) = phase {
-            bar(&mut ui, &Bar { name, phase }, t);
+            bar(&mut ui, &Bar { name, phase, camera: cfg!(target_os = "linux").then_some(Camera::Off) }, t);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10))).show(&mut ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.;
@@ -289,13 +366,13 @@ mod tests {
     }
 
     /// Taps along the middle of the bar from its start to its end and collects what it answered.
-    fn presses(width: f32, phase: Phase) -> Vec<Press> {
+    fn presses(width: f32, phase: Phase, camera: Option<Camera>) -> Vec<Press> {
         let ctx = context();
         let mut seen = Vec::new();
         for i in 0..(width as usize / 10) {
             for events in click(pos2(5. + 10. * i as f32, 28.)) {
                 frame(&ctx, vec2(width, 500.), events, |ui| {
-                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase }, &matrix_desktop::DARK)
+                    if let Some(p) = bar(ui, &Bar { name: "Anna", phase, camera }, &matrix_desktop::DARK)
                         && seen.last() != Some(&p)
                     {
                         seen.push(p);
@@ -319,7 +396,7 @@ mod tests {
                 (Failed(CallError::Media), vec![Press::Retry, Press::Dismiss]),
                 (Failed(CallError::NoTransport), vec![Press::Retry, Press::Dismiss]),
             ] {
-                assert_eq!(presses(width, phase), want, "touch {touch} width {width} {phase:?}");
+                assert_eq!(presses(width, phase, None), want, "touch {touch} width {width} {phase:?}");
             }
         }
         crate::mobile::FORCE_TOUCH.set(false);
@@ -349,7 +426,7 @@ mod tests {
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
         ] {
             let seen = texts(vec2(436., 500.), |ui| {
-                bar(ui, &Bar { name: "Anna", phase }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase, camera: None }, &matrix_desktop::DARK);
             });
             // Name, state, and the word of «Retry» after a failure: nothing explains anything.
             let words: Vec<_> = seen.iter().filter(|s| s.chars().count() > 1).collect();
@@ -368,11 +445,12 @@ mod tests {
             let mut rows = 0;
             for _ in 0..3 {
                 let full = frame(&ctx, screen, vec![], |ui| {
-                    bar(ui, &Bar { name, phase }, &matrix_desktop::DARK);
+                    bar(ui, &Bar { name, phase, camera: Some(Camera::Off) }, &matrix_desktop::DARK);
                     let bounds = Rect::from_min_size(egui::Pos2::ZERO, screen).shrink2(vec2(PAD - 0.5, 0.));
                     crate::icons::assert_no_overlap(ui.ctx(), ui.layer_id(), bounds);
                     let rects = crate::icons::interactive_rects(ui.ctx(), ui.layer_id());
-                    assert_eq!(rects.len(), if matches!(phase, Phase::Calling) { 1 } else { 2 }, "{phase:?}");
+                    let buttons = match phase { Phase::Calling => 1, Phase::Talking { .. } => 3, _ => 2 };
+                    assert_eq!(rects.len(), buttons, "{phase:?}");
                     assert!(rects.iter().all(|r| r.height() == crate::metrics::button() && r.width() >= crate::metrics::button()), "{phase:?}: {rects:?}");
                     assert!(rects.windows(2).all(|w| (w[0].left() - w[1].right()).abs() >= crate::metrics::get().gap), "{phase:?}: {rects:?}");
                 });
@@ -381,6 +459,55 @@ mod tests {
             assert_eq!(rows, 1, "{phase:?}");
         }
         crate::mobile::FORCE_TOUCH.set(false);
+    }
+
+    #[test]
+    fn the_camera_button_asks_for_the_other_state() {
+        let talking = Phase::Talking { secs: 5, muted: false, unreachable: false };
+        for (touch, width) in [(false, 1280.), (true, 436.), (true, 291.)] {
+            crate::mobile::FORCE_TOUCH.set(touch);
+            for (camera, on) in [(Camera::Off, true), (Camera::Failed, true), (Camera::On, false)] {
+                assert_eq!(presses(width, talking, Some(camera)), [Press::Camera(on), Press::Mute(true), Press::End], "{width} {camera:?}");
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        let failed = texts(vec2(436., 500.), |ui| {
+            bar(ui, &Bar { name: "Anna", phase: talking, camera: Some(Camera::Failed) }, &matrix_desktop::DARK);
+        });
+        assert!(failed.contains(&i18n::t("Camera not available").to_owned()), "{failed:?}");
+    }
+
+    #[test]
+    fn the_video_leaves_the_chat_its_room_and_ours_sits_in_a_corner() {
+        let ctx = context();
+        let picture = |width: usize, height: usize| Some(Some(Picture { width, height, rgba: vec![255; width * height * 4] }));
+        let mut video = Video::default();
+        for size in [vec2(1280., 800.), vec2(436., 860.), vec2(436., 420.)] {
+            upload(&ctx, "r", &mut video.remote, picture(64, 48));
+            upload(&ctx, "o", &mut video.own, picture(64, 48));
+            let mut left = 0.;
+            let [mut remote, mut own] = [Rect::NOTHING; 2];
+            for _ in 0..2 {
+                frame(&ctx, size, vec![], |ui| {
+                    video.draw(ui, "Anna", &matrix_desktop::DARK);
+                    left = ui.available_height();
+                    let at = |id: &str| ui.ctx().read_response(egui::Id::new(id)).map_or(Rect::NOTHING, |r| r.rect);
+                    (remote, own) = (at("call-video-remote"), at("call-video-own"));
+                });
+            }
+            assert!(left >= size.y * 0.54, "{size:?} {left}");
+            assert!(Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(remote), "{size:?} {remote:?}");
+            let panel = Rect::from_min_size(egui::Pos2::ZERO, vec2(size.x, size.y - left));
+            assert!(panel.contains_rect(own) && own.width() < remote.width() / 2., "{size:?} {panel:?} {remote:?} {own:?}");
+        }
+        upload(&ctx, "r", &mut video.remote, Some(None));
+        upload(&ctx, "o", &mut video.own, Some(None));
+        let mut left = 0.;
+        frame(&ctx, vec2(436., 860.), vec![], |ui| {
+            video.draw(ui, "Anna", &matrix_desktop::DARK);
+            left = ui.available_height();
+        });
+        assert!(left > 850., "no picture, no panel: {left}");
     }
 
     fn rung(width: f32, at: impl Fn(&Drawn) -> egui::Pos2) -> (Drawn, Option<Answer>) {
@@ -425,14 +552,14 @@ mod tests {
         let mut text = Rect::NOTHING;
         for _ in 0..2 {
             frame(&ctx, vec2(260., 500.), vec![], |ui| {
-                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media) }, &matrix_desktop::DARK);
+                bar(ui, &Bar { name: "Anna", phase: Phase::Failed(CallError::Media), camera: None }, &matrix_desktop::DARK);
                 text = ui.ctx().read_response(egui::Id::new("call-bar-text")).map_or(Rect::NOTHING, |r| r.rect);
                 assert_eq!(crate::icons::interactive_rects(ui.ctx(), ui.layer_id()).len(), 2);
             });
         }
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(text.width() >= 100., "{text:?}");
-        assert_eq!(presses(260., Phase::Failed(CallError::Media)), [Press::Retry, Press::Dismiss]);
+        assert_eq!(presses(260., Phase::Failed(CallError::Media), None), [Press::Retry, Press::Dismiss]);
     }
 
     #[test]
