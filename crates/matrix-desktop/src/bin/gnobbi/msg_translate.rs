@@ -189,38 +189,30 @@ pub enum Bar {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Press { Download, Cancel }
 
-/// One row: the label, its button on the same line.
+/// One row: the label and, at the far end, the X that cancels or closes; or the download button.
 pub fn show_bar(ui: &mut egui::Ui, bar: &Bar, t: &matrix_desktop::DesignTokens) -> Option<Press> {
     use crate::list::rgb;
     use matrix_desktop::i18n::t as tr;
     let mut pressed = None;
-    let h = crate::metrics::button();
-    ui.horizontal(|ui| {
-        ui.add_space(12.);
-        if let Bar::Missing(models) = bar {
+    if let Bar::Missing(models) = bar {
+        ui.horizontal(|ui| {
+            ui.add_space(12.);
             if crate::transcription::offer(ui, &crate::transcription::Download::Translation(models)) { pressed = Some(Press::Download); }
-            return;
-        }
-        let mut button = |ui: &mut egui::Ui, label: &str, press: Press| {
-            if crate::metrics::clickable(ui.add(egui::Button::new(label).min_size(egui::vec2(h, h)))).clicked() { pressed = Some(press); }
-        };
+        });
+        return pressed;
+    }
+    let close = matches!(bar, Bar::Failed | Bar::Nothing);
+    let cancelled = crate::composer::activity_bar(ui, tr(if close { "Close" } else { "Cancel" }), |ui| {
         let text = |ui: &mut egui::Ui, label: &str, color: u32| { ui.colored_label(rgb(color), label); };
         match bar {
             Bar::Missing(_) => {}
-            Bar::Download(percent) => {
-                text(ui, &tr("Download {n} %").replace("{n}", &percent.to_string()), t.secondary);
-                button(ui, tr("Cancel"), Press::Cancel);
-            }
-            Bar::Waiting => {
-                text(ui, tr("In progress"), t.secondary);
-                button(ui, tr("Cancel"), Press::Cancel);
-            }
-            Bar::Failed | Bar::Nothing => {
-                if *bar == Bar::Failed { text(ui, tr("Translation failed"), t.error); } else { text(ui, tr("Nothing to translate"), t.secondary); }
-                if crate::info::close_icon(ui, tr("Close")).clicked() { pressed = Some(Press::Cancel); }
-            }
+            Bar::Download(percent) => text(ui, &tr("Download {n} %").replace("{n}", &percent.to_string()), t.secondary),
+            Bar::Waiting => text(ui, tr("In progress"), t.secondary),
+            Bar::Failed => text(ui, tr("Translation failed"), t.error),
+            Bar::Nothing => text(ui, tr("Nothing to translate"), t.secondary),
         }
     });
+    if cancelled { pressed = Some(Press::Cancel); }
     pressed
 }
 

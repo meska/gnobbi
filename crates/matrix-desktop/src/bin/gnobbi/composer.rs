@@ -53,6 +53,26 @@ pub const THREAD: &str = "-thread";
 /// (its files, voice notes, stickers and polls go to the window's room). Location is not offered: it is sent to the open room only.
 pub const WINDOW: &str = "-window";
 
+/// From the field's last control (mic or send) to the far edge of the bar: what sits above the field ends on the same line.
+pub fn trailing_inset(ui: &egui::Ui) -> f32 {
+    if crate::mobile::touch() { PHONE_EDGE } else { ui.spacing().item_spacing.x + 4. }
+}
+
+/// A line of activity over the field (download, waiting, recording): `add` from the reading start, an X named `label` at the far end,
+/// in the column of the mic. True on the X.
+pub fn activity_bar(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) -> bool {
+    let inset = trailing_inset(ui);
+    ui.horizontal(|ui| {
+        ui.add_space(12.);
+        ui.with_layout(crate::dir::row_rev(egui::Align::Center), |ui| {
+            ui.add_space(inset);
+            let pressed = crate::info::close_icon(ui, label).clicked();
+            ui.with_layout(crate::dir::row(egui::Align::Center), add);
+            pressed
+        }).inner
+    }).inner
+}
+
 /// The bar over the field while replying or editing, Telegram-style: an accent edge, whose message, one line of it, an X. True on the X.
 pub fn quote_bar(ui: &mut egui::Ui, title: &str, preview: &str, t: &matrix_desktop::DesignTokens) -> bool {
     let mut cancel = false;
@@ -173,18 +193,17 @@ fn show_bar(ui: &mut egui::Ui, scope: &str, draft: &mut String, mode: Mode, mut 
         }
     }
     if let Some(secs) = recording {
-        ui.horizontal(|ui| {
-            ui.add_space(12.);
+        let cancelled = activity_bar(ui, i18n::t("Cancel"), |ui| {
             let red = ui.visuals().error_fg_color;
             ui.label(crate::icons::rich(Icon::Record, true, crate::metrics::get().icon).color(red));
             ui.colored_label(red, format!("{}:{:02}", secs / 60, secs % 60));
             if ui.button(i18n::t("Send note")).clicked() {
                 *voice = Some(VoiceAct::Send);
             }
-            if ui.button(i18n::t("Cancel")).clicked() {
-                *voice = Some(VoiceAct::Cancel);
-            }
         });
+        if cancelled {
+            *voice = Some(VoiceAct::Cancel);
+        }
         return None;
     }
     let mut send_click = false;
@@ -559,7 +578,7 @@ fn phone_panel_view(ui: &mut egui::Ui, row_bottom: f32, h: f32, draw: f32, id: O
     }
 }
 
-/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker | bar-panel-gif: the composer alone over the sign-in screen
+/// Debug builds, GNOBBI_EGUI_VIEW=bar | bar-text | bar-lines | bar-long | bar-panel | bar-panel-sticker | bar-panel-gif | bar-activity | bar-recording: the composer alone over the sign-in screen
 /// (empty, one row, three rows, more rows than it shows, panel open on Emoji or on Sticker with GNOBBI_DEBUG_STICKER_FIXTURE); for screenshots without an account.
 #[cfg(debug_assertions)]
 pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matrix_desktop::DesignTokens) {
@@ -598,7 +617,19 @@ pub fn demo(ctx: &egui::Context, back: egui::Color32, bar: egui::Frame, t: &matr
             let bar = if phone { bar.fill(bar.fill.linear_multiply(PHONE_GLASS)) } else { bar };
             panel(bar, phone).show(&mut ui, |ui| crate::dir::scope(ui, |ui| {
                 let (mut acts, mut poll, mut picked, mut pasted, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
-                show(ui, "", draft, Mode::Send, None, &mut acts, &mut poll, &mut picked, &mut pasted, None, &mut voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
+                // bar-activity: what can sit over the field while something runs.
+                if state == "-activity" {
+                    #[cfg(feature = "mt-local")]
+                    { let _ = crate::msg_translate::show_bar(ui, &crate::msg_translate::Bar::Download(72), t); }
+                    ui.push_id("upload", |ui| crate::media_cards::upload_card(ui, "Relazione trimestrale.pdf", 12 << 20, 30 << 20, t));
+                    #[cfg(feature = "stt-whisper")]
+                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| ui.allocate_ui_with_layout(egui::vec2(260., 0.), crate::dir::col(), |ui| {
+                        ui.set_width(260.);
+                        crate::transcription::bubble(ui, &crate::transcription::Row::Running(Some(40)), t);
+                    }));
+                }
+                let recording = (state == "-recording").then_some(65);
+                show(ui, "", draft, Mode::Send, None, &mut acts, &mut poll, &mut picked, &mut pasted, recording, &mut voice, &[], &mut Vec::new(), Some((stickers, avatars)), t);
             }));
         });
     });
@@ -1193,6 +1224,92 @@ mod tests {
             }
             assert!(count > 0, "popup had no visible emoji at zoom {zoom}");
         }
+    }
+
+    /// The X of an activity line over the field sits in the column of the composer's last control (mic), mirrored in RTL.
+    #[test]
+    fn the_cancel_of_every_bar_over_the_field_is_an_x_in_the_mic_column() {
+        use eframe::egui;
+        use matrix_desktop::i18n;
+        type Above = fn(&mut egui::Ui) -> bool;
+        let mut bars: Vec<(&str, &str, Above)> = vec![
+            ("recording", "Cancel", |ui| {
+                let (mut b, mut c, mut d, mut e, mut voice) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+                super::show(ui, "", &mut String::new(), super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, Some(65), &mut voice, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                voice == Some(super::VoiceAct::Cancel)
+            }),
+            ("upload", "Cancel", |ui| crate::media_cards::upload_card(ui, "documento_con_un_nome_molto_lungo_davvero.pdf", 1 << 20, 30 << 20, &matrix_desktop::LIGHT)),
+        ];
+        #[cfg(feature = "mt-local")]
+        {
+            use crate::msg_translate::{show_bar, Bar, Press};
+            bars.push(("translation download", "Cancel", |ui| show_bar(ui, &Bar::Download(72), &matrix_desktop::LIGHT) == Some(Press::Cancel)));
+            bars.push(("translation waiting", "Cancel", |ui| show_bar(ui, &Bar::Waiting, &matrix_desktop::LIGHT) == Some(Press::Cancel)));
+            bars.push(("translation failed", "Close", |ui| show_bar(ui, &Bar::Failed, &matrix_desktop::LIGHT) == Some(Press::Cancel)));
+        }
+        let mut wrong = Vec::new();
+        // 291 and 853 pt are 436 and 1280 at zoom 150.
+        for (width, touch) in [(436., true), (291., true), (1280., false), (853., false)] {
+            for lang in ["en", "ar"] {
+                i18n::apply(i18n::Preference::Fixed(lang), None);
+                crate::mobile::FORCE_TOUCH.set(touch);
+                for &(what, label, above) in &bars {
+                    let ctx = crate::icons::test_context();
+                    ctx.enable_accesskit();
+                    crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+                    let mut pressed = false;
+                    let mut draw = |events: Vec<egui::Event>| {
+                        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.))), events, ..Default::default() };
+                        let mut out = ctx.run_ui(input, |ui| {
+                            super::panel(egui::Frame::NONE, crate::mobile::phone(ui.ctx())).show(ui, |ui| crate::dir::scope(ui, |ui| {
+                                pressed |= above(ui);
+                                let (mut b, mut c, mut d, mut e, mut f) = (crate::attach::Acts::default(), false, Vec::new(), None, None);
+                                super::show(ui, "", &mut String::new(), super::Mode::Send, None, &mut b, &mut c, &mut d, &mut e, None, &mut f, &[], &mut Vec::new(), None, &matrix_desktop::LIGHT);
+                            }));
+                        });
+                        out.textures_delta.clear();
+                        out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter_map(|(_, n)| {
+                            let b = n.bounds()?;
+                            Some((n.label()?.to_owned(), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                        }).collect::<Vec<_>>()
+                    };
+                    let mut nodes = Vec::new();
+                    for _ in 0..4 { nodes = draw(Vec::new()); }
+                    let find = |name: &str| nodes.iter().find(|(l, _)| l == i18n::t(name)).map(|n| n.1);
+                    let at = format!("{what}, {width} pt, {lang}");
+                    let (Some(x), Some(mic)) = (find(label), find("Voice message")) else { wrong.push(format!("{at}: nodes {nodes:?}")); continue };
+                    let side = crate::metrics::button();
+                    if (x.center().x - mic.center().x).abs() > 0.5 { wrong.push(format!("{at}: X {x:?} mic {mic:?}")); }
+                    if (x.width() - side).abs() > 0.5 || (x.height() - side).abs() > 0.5 { wrong.push(format!("{at}: X {x:?}, want {side}")); }
+                    if (x.center().x < width / 2.) != (lang == "ar") { wrong.push(format!("{at}: not at the far end {x:?}")); }
+                    let button = |pressed| egui::Event::PointerButton { pos: x.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    for events in [vec![egui::Event::PointerMoved(x.center())], vec![button(true)], vec![button(false)]] { draw(events); }
+                    if !pressed { wrong.push(format!("{at}: the X does not cancel")); }
+                }
+            }
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        i18n::apply(i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Two bars with an X on screen at once (a reply and a download, two models downloading) each keep their own widget id.
+    #[test]
+    fn two_bars_with_an_x_do_not_share_a_widget_id() {
+        use eframe::egui::{self, epaint::Shape};
+        let ctx = crate::icons::test_context();
+        let mut clashes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                super::quote_bar(ui, "Anna", "ciao", &matrix_desktop::LIGHT);
+                super::activity_bar(ui, "Cancel", |ui| { ui.label("Download 72 %"); });
+                super::activity_bar(ui, "Cancel", |ui| { ui.label("In progress"); });
+            });
+            out.textures_delta.clear();
+            clashes.extend(out.shapes.iter().filter_map(|c| match &c.shape { Shape::Text(t) if t.galley.text().contains("widget ID") => Some(t.galley.text().to_owned()), _ => None }));
+        }
+        assert!(clashes.is_empty(), "{clashes:?}");
     }
 
     use crate::attach::SheetRow::{self, *};

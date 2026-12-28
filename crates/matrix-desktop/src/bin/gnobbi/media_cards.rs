@@ -599,13 +599,18 @@ pub fn file_card(ui: &mut egui::Ui, size: Option<u64>, name: &str, transfer: Opt
 /// The card of an attachment going out: glyph, name, bar and a cancel button. True when Cancel was pressed.
 pub fn upload_card(ui: &mut egui::Ui, name: &str, sent: u64, total: u64, t: &DesignTokens) -> bool {
     let mut cancel = false;
-    egui::Frame::NONE.fill(rgb(t.surface)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+    // The far margin puts the X in the column of the composer's mic.
+    let mut margin = egui::Margin::symmetric(10, 6);
+    *(if crate::dir::rtl() { &mut margin.left } else { &mut margin.right }) = crate::composer::trailing_inset(ui) as i8;
+    egui::Frame::NONE.fill(rgb(t.surface)).corner_radius(CornerRadius::same(8)).inner_margin(margin).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.;
             let (glyph, _) = ui.allocate_exact_size(vec2(28., 34.), egui::Sense::hover());
             file_glyph(ui, glyph, name);
-            ui.vertical(|ui| {
-                ui.set_width((ui.available_width() - crate::metrics::button() - 10.).max(60.));
+            // In the reading direction, as in `file_card`: a `ui.vertical` would push the X out of a right-to-left card.
+            let width = (ui.available_width() - crate::metrics::button() - 10.).max(60.);
+            ui.allocate_ui_with_layout(vec2(width, 0.), crate::dir::col(), |ui| {
+                ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 2.;
                 ui.add(egui::Label::new(crate::list::clean_single_line(name)).truncate());
                 let total = (total > 0).then_some(total);

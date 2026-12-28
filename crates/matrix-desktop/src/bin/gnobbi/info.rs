@@ -913,7 +913,9 @@ fn addresses(ui: &mut egui::Ui, view: &mut AliasView, t: &DesignTokens) {
 
 /// The small close button; `label` is its screen-reader name.
 pub fn close_icon(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    crate::icons::button(ui, crate::icons::Icon::X, false, label)
+    // Not `icons::button`: its id is the same in twin rows, and two bars with an X can be on screen at once.
+    let (rect, slot) = ui.allocate_exact_size(egui::Vec2::splat(crate::metrics::button()), egui::Sense::hover());
+    crate::icons::button_at(ui, rect, slot.id.with(label), crate::icons::Icon::X, false, crate::metrics::get().icon, label, None, true, 1.)
 }
 
 #[cfg(test)]

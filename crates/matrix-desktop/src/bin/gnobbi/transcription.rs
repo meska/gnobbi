@@ -260,6 +260,14 @@ fn status_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     }).inner
 }
 
+fn cancel_at_end(ui: &mut Ui) -> bool {
+    let side = crate::metrics::button();
+    if ui.available_size_before_wrap().x < side { ui.end_row(); }
+    // Half a point short, so rounding never sends the X to a line of its own.
+    ui.add_space((ui.available_size_before_wrap().x - side - 0.5).max(0.));
+    crate::info::close_icon(ui, i18n::t("Cancel")).clicked()
+}
+
 pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
     let secondary = |text: &str| RichText::new(text).color(rgb(t.secondary));
     match row {
@@ -291,7 +299,9 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
                 }
                 _ => unreachable!(),
             }
-            button(ui, i18n::t("Cancel")).then_some(Press::Cancel)
+            // Consent is a choice between two buttons; what is running is cancelled by the X at the end of the bubble.
+            let cancel = if matches!(row, Row::Consent | Row::ConsentPair(_)) { button(ui, i18n::t("Cancel")) } else { cancel_at_end(ui) };
+            cancel.then_some(Press::Cancel)
         }),
     }
     None
@@ -434,6 +444,8 @@ fn model_row(ui: &mut Ui, model: Model, installed: &str, part: Option<String>, w
                 // At the end of the row, but in reading order: the button, then its «i», as in the bubble.
                 let size = egui::vec2((need.ceil() + 1.).min(ui.available_width()), crate::metrics::button());
                 ui.allocate_ui_with_layout(size, crate::dir::row(egui::Align::Center), |ui| match label {
+                    // A download is cancelled by an X, the last control of the row.
+                    Some(_) if matches!(model, Model::Download(_)) => { info(ui, what); if crate::info::close_icon(ui, i18n::t("Cancel")).clicked() { pressed = Some(press); } }
                     Some(label) => { if button(ui, label) { pressed = Some(press); } info(ui, what); }
                     None => {
                         if delete.is_some_and(|d| button(ui, d)) { pressed = Some(Press::Delete); }
@@ -678,6 +690,43 @@ mod tests {
         assert!(texts(Row::Download(30)).iter().any(|l| l.contains("30")));
         assert!(texts(Row::Running(Some(70))).iter().any(|l| l.contains("70")));
         assert!(texts(Row::Failed(Error::TooLong)).iter().any(|l| l == "Too long"));
+    }
+
+    /// A note being transcribed: the cancel is an icon at the far end of the bubble, mirrored in RTL.
+    #[test]
+    fn the_cancel_of_a_running_note_is_an_x_at_the_end_of_the_bubble() {
+        let t = &matrix_desktop::LIGHT;
+        let mut wrong = Vec::new();
+        for lang in ["en", "ar"] {
+            matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed(lang), None);
+            for width in [200., 320.] {
+                for (n, state) in [Row::Download(30), Row::Queued, Row::Running(None), Row::Running(Some(70))].into_iter().enumerate() {
+                    let ctx = context();
+                    let mut draw = |ui: &mut Ui| crate::dir::scope(ui, |ui| { ui.set_width(width); bubble(ui, &state, t); });
+                    let mut nodes = Vec::new();
+                    for _ in 0..3 { nodes = frame(&ctx, vec![], &mut draw); }
+                    let side = crate::metrics::button();
+                    let Some(x) = nodes.iter().find(|(l, _)| l == i18n::t("Cancel")).map(|n| n.1) else { panic!("no cancel in {nodes:?}") };
+                    let edge = if lang == "ar" { x.left() - (480. - width) } else { width - x.right() };
+                    if edge.abs() > 1. || (x.width() - side).abs() > 0.5 { wrong.push(format!("{lang} {width} state {n}: {x:?} {edge}")); }
+                }
+            }
+            if support() != Availability::Unsupported {
+                // A settings row downloading a model, on either page: the cancel is the last control, after its «i».
+                for page in [speech_page as fn(&mut Ui, &mut Settings), translation_rows] {
+                    let (ctx, mut state) = (context(), Settings { model: Model::Download(10), translation: Some(rows(&[], Some("it"))), ..Default::default() });
+                    let mut draw = |ui: &mut Ui| crate::dir::scope(ui, |ui| page(ui, &mut state));
+                    let mut nodes = Vec::new();
+                    for _ in 0..3 { nodes = frame(&ctx, vec![], &mut draw); }
+                    let Some(x) = nodes.iter().find(|(l, _)| l == i18n::t("Cancel")).map(|n| n.1) else { panic!("no cancel in {nodes:?}") };
+                    let Some(info) = nodes.iter().find(|(l, r)| l == i18n::t("Info") && (r.center().y - x.center().y).abs() < 1.).map(|n| n.1) else { panic!("no «i» beside {x:?} in {nodes:?}") };
+                    let after = if lang == "ar" { x.right() <= info.left() } else { x.left() >= info.right() };
+                    if !after || (x.width() - crate::metrics::button()).abs() > 0.5 { wrong.push(format!("{lang} settings: {x:?} info {info:?}")); }
+                }
+            }
+        }
+        matrix_desktop::i18n::apply(matrix_desktop::i18n::Preference::Fixed("en"), None);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
