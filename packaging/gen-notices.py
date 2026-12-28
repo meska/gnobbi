@@ -67,10 +67,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 FOOTER = """
 ## Native code: libwebrtc (voice calls, `calls` cargo feature)
 
-- Linked only by builds with `--features calls`, which is off by default: no released Gnobbi package contains it.
+- Linked only by builds with `--features calls`: the released iOS and Android packages. The Linux, Windows and macOS packages do not contain it.
 - Prebuilt library of LiveKit, release `webrtc-a6e4448` of https://github.com/livekit/rust-sdks, pinned by SHA-256 (`packaging/fetch-libwebrtc.sh`, `crates/matrix-call/build.rs`).
-- Contains, per the `LICENSE.md` of the archive (full texts there): WebRTC, abseil-cpp, BoringSSL, dav1d, FFmpeg (LGPL-2.1-or-later), fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, NASM, ooura, OpenH264, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib.
-- Before a release enables calls, FFmpeg and H.264 must be removed from this library, or their obligations met.
+- The iOS and Android builds contain, per the `LICENSE.md` of their archives (full texts and copyright notices there): WebRTC, abseil-cpp, BoringSSL, dav1d, fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, ooura, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib and the platform support code listed in that file. No FFmpeg and no H.264 decoder (`rtc_use_h264 = false`).
+- The Linux, Windows and macOS builds of the same release also carry FFmpeg (LGPL-2.1-or-later) and OpenH264: before a desktop package enables calls they must be removed from that library, or their obligations met.
 
 ## Bundled font: Noto Color Emoji
 

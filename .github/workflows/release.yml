@@ -251,7 +251,10 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           cargo install cargo-ndk --locked --version 4.1.2
-          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault,stt-whisper,mt-local --crate-type cdylib
+          LK_CUSTOM_WEBRTC="$(packaging/fetch-libwebrtc.sh android-arm64-release)" # voice calls; also read by the APK step (libwebrtc.jar)
+          export LK_CUSTOM_WEBRTC
+          echo "LK_CUSTOM_WEBRTC=$LK_CUSTOM_WEBRTC" >> "$GITHUB_ENV"
+          cargo ndk -P 26 -t arm64-v8a -o artifacts/android/jniLibs rustc --locked --profile dist -p matrix-desktop --example gnobbi --features android-vault,stt-whisper,mt-local,calls --crate-type cdylib
       - name: APK
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
@@ -262,7 +265,7 @@ jobs:
           cd packaging/android
           # Maven Central/Google downloads fail now and then on the runner: retry the whole build, fail after the 3rd attempt.
           for delay in 20 60 0; do
-            ./gradlew --no-daemon -q assembleDirectRelease -PgnobbiVersionCode="$GNOBBI_BUILD" -PgnobbiVersionName="$VERSION" && exit 0
+            ./gradlew --no-daemon -q assembleDirectRelease -PgnobbiWebrtc="$LK_CUSTOM_WEBRTC" -PgnobbiVersionCode="$GNOBBI_BUILD" -PgnobbiVersionName="$VERSION" && exit 0
             [ "$delay" -gt 0 ] || break
             echo "::warning::Gradle failed, retrying in ${delay}s"; sleep "$delay"
           done

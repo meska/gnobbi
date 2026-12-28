@@ -33,6 +33,10 @@ Tipo di dato: **Audio → Registrazioni vocali o sonore** (Voice or sound record
 ## Note a margine (non vanno nel modulo)
 
 - Permesso Android: `ACCESS_FINE_LOCATION`, chiesto a runtime, una sola lettura per invio. Nessun SDK Google di localizzazione (LocationManager di sistema).
-- Permesso Android: `RECORD_AUDIO`, chiesto al primo tocco sul pulsante microfono (rifiuto gestito con messaggio chiaro; il resto dell'app funziona). Microfono usato solo durante la registrazione del vocale.
+- Permesso Android: `RECORD_AUDIO`, chiesto al primo tocco sul pulsante microfono (rifiuto gestito con messaggio chiaro; il resto dell'app funziona). Microfono usato durante la registrazione del vocale e durante una chiamata vocale.
+
+## Chiamate vocali
+
+L'audio di una chiamata parte solo se l'utente chiama o risponde e va ai partecipanti attraverso il server delle chiamate del loro homeserver; non è registrato né conservato dall'app. Stesso tipo di dato «Audio», scopo Funzionalità dell'app, facoltativo, elaborazione effimera. I pacchetti con le chiamate dichiarano anche `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_PHONE_CALL` e `USE_FULL_SCREEN_INTENT`, che in Play Console hanno ciascuno una propria dichiarazione.
 - Anteprima mappa: le tile arrivano da OpenStreetMap, che vede IP e area visualizzata. Non è un tipo di dato del modulo Play (non è raccolta da parte dell'app), ma è dichiarato nella privacy policy: https://gnobbi.meskatech.net/privacy/
 - Privacy policy aggiornata: branch `gnobbi-privacy-location` del repo meska/meskatech.com (commit 9187f74); la pubblicazione avviene con la consegna della funzione.
