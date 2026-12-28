@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::{env, path, process::Command};
@@ -131,7 +132,9 @@ fn main() {
     ]);
     builder.define("WEBRTC_APM_DEBUG_DUMP", "0");
 
-    println!("cargo:rustc-link-search=native={}", webrtc_lib.to_str().unwrap());
+    // Linux links the copy that hide_cxx_runtime() writes below.
+    let link_dir = if target_os == "linux" { out_dir().join("webrtc-lib") } else { webrtc_lib };
+    println!("cargo:rustc-link-search=native={}", link_dir.to_str().unwrap());
 
     for (key, value) in webrtc_sys_build::webrtc_defines() {
         let value = value.as_deref();
@@ -183,6 +186,7 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=m");
 
             configure_hermetic_libcxx(&mut builder, &webrtc_include);
+            builder.object(weak_cxx_runtime(&webrtc_include));
 
             // In order to avoid any ABI mismatches we use the sysroot's headers.
             add_gio_headers(&mut builder);
@@ -291,6 +295,9 @@ fn main() {
     // TODO(theomonnom) Only add this define when building tests
     builder.define("LIVEKIT_TEST", None);
     builder.warnings(false).compile("webrtcsys-cxx");
+    if target_os == "linux" {
+        hide_cxx_runtime(&lib, &link_dir);
+    }
 
     for entry in glob::glob("./src/**/*.cpp").unwrap() {
         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
@@ -306,6 +313,57 @@ fn main() {
 
     if target_os.as_str() == "android" {
         copy_libwebrtc_jar(&PathBuf::from(Path::new(&webrtc_dir)));
+    }
+}
+
+fn out_dir() -> PathBuf {
+    PathBuf::from(env::var_os("OUT_DIR").unwrap())
+}
+
+fn tool(var: &str, default: &str) -> Command {
+    println!("cargo:rerun-if-env-changed={var}");
+    Command::new(env::var_os(var).unwrap_or_else(|| default.into()))
+}
+
+/// Names of the global symbols that `file` defines.
+fn defined_symbols(args: &[&str], file: &Path) -> BTreeSet<String> {
+    let output = tool("NM", "nm").args(args).arg("--defined-only").arg(file).output();
+    let output = output.expect("cannot run nm");
+    assert!(output.status.success(), "nm failed on {}", file.display());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(2))
+        .map(|name| name.split('@').next().unwrap().to_owned())
+        .collect()
+}
+
+/// Gnobbi: the Linux libwebrtc.a carries Chromium's libc++ and libc++abi, which define many names of
+/// libstdc++ too (the exception runtime, `std::current_exception`, `operator new`...). Linked statically
+/// they win over libstdc++.so for the other C++ libraries of the app (CTranslate2, whisper.cpp), and an
+/// error inside CTranslate2 aborted the process. Give those names a prefix, in the library and in the
+/// bridges built against it: WebRTC keeps its own runtime, everything else keeps libstdc++'s.
+fn hide_cxx_runtime(lib: &Path, link_dir: &Path) {
+    let compiler = cc::Build::new().cpp(true).get_compiler();
+    let libstdcxx = compiler.to_command().arg("-print-file-name=libstdc++.so.6").output();
+    let libstdcxx = libstdcxx.expect("cannot run the C++ compiler");
+    let libstdcxx = PathBuf::from(String::from_utf8_lossy(&libstdcxx.stdout).trim());
+
+    let theirs = defined_symbols(&["-D"], &libstdcxx);
+    let ours = defined_symbols(&["-g"], lib);
+    let renames: String = ours
+        .intersection(&theirs)
+        .map(|name| format!("{name} gnobbi_rtc_{name}\n"))
+        .collect();
+    assert!(renames.contains("\n__cxa_throw "), "no C++ runtime found in {}", lib.display());
+    let map = out_dir().join("cxx-runtime.syms");
+    std::fs::write(&map, renames).unwrap();
+
+    std::fs::create_dir_all(link_dir).unwrap();
+    let bridges = out_dir().join("libwebrtcsys-cxx.a");
+    for (from, to) in [(lib, &link_dir.join("libwebrtc.a")), (&bridges, &bridges)] {
+        let mut objcopy = tool("OBJCOPY", "objcopy");
+        objcopy.arg(format!("--redefine-syms={}", map.display())).arg(from).arg(to);
+        assert!(objcopy.status().is_ok_and(|s| s.success()), "objcopy failed on {}", from.display());
     }
 }
 
@@ -450,11 +508,19 @@ fn configure_hermetic_libcxx(builder: &mut cc::Build, webrtc_include: &path::Pat
     // libc++/libc++abi are already archived into libwebrtc.a, so linking the
     // host libstdc++ on top would only add a second, incompatible stdlib.
     builder.cpp_link_stdlib(None);
+}
 
-    // The cxx crate builds its own runtime (cxx.cc) with the host default stdlib,
-    // so the rust::String <-> std::string conversions it exports are mangled for
-    // libstdc++ and cannot satisfy the std::__Cr call sites in the generated
-    // bridges. Compile a second copy with the flags above to provide those.
+/// The cxx crate builds its own runtime (cxx.cc) with the host default stdlib,
+/// so the rust::String <-> std::string conversions it exports are mangled for
+/// libstdc++ and cannot satisfy the std::__Cr call sites in the generated
+/// bridges: a second copy, built like the bridges, provides those.
+///
+/// Gnobbi: that copy is made weak. All its other names are the same as in the first
+/// one, which is linked too when another crate has C++ bridges on libstdc++ (ct2rs):
+/// without this the link fails on duplicate symbols, and with it the host copy wins.
+/// The extern "C" helpers for CxxString, CxxVector, UniquePtr... of std types are then
+/// libstdc++ ones: no Rust code of ours or of LiveKit may use them on WebRTC values.
+fn weak_cxx_runtime(webrtc_include: &path::Path) -> PathBuf {
     // DEP_CXXBRIDGE1_HEADER is `cargo:HEADER` from the cxx crate: <root>/include/cxx.h.
     let cxx_h = env::var("DEP_CXXBRIDGE1_HEADER")
         .expect("cxx crate did not export HEADER; cannot locate its cxx.cc");
@@ -462,7 +528,18 @@ fn configure_hermetic_libcxx(builder: &mut cc::Build, webrtc_include: &path::Pat
         .parent()
         .and_then(path::Path::parent)
         .expect("unexpected DEP_CXXBRIDGE1_HEADER layout");
-    builder.file(cxx_root.join("src/cxx.cc"));
+
+    let mut runtime = cc::Build::new();
+    runtime.cpp(true).flag("-std=c++20").warnings(false);
+    for (key, value) in webrtc_sys_build::webrtc_defines() {
+        runtime.define(key.as_str(), value.as_deref());
+    }
+    configure_hermetic_libcxx(&mut runtime, webrtc_include);
+    let object = runtime.file(cxx_root.join("src/cxx.cc")).compile_intermediates().remove(0);
+
+    let status = tool("OBJCOPY", "objcopy").arg("--weaken").arg(&object).status();
+    assert!(status.is_ok_and(|s| s.success()), "objcopy --weaken failed on {}", object.display());
+    object
 }
 
 /// The hermetic libc++ tracks LLVM trunk, so it freely uses builtins that only
