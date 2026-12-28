@@ -857,6 +857,21 @@ mod tests {
     }
 
     #[test]
+    fn spanish_offers_translate_and_asks_consent_for_the_catalogue_size() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-translate-es-{}", std::process::id()));
+        let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
+        for (job, from, to) in [(1, "es", "en"), (2, "en", "es")] {
+            let shown = Row::Result(Arc::new(Zeroizing::new("x".to_owned())), Some(from.into()));
+            assert!(crate::transcription::translation_menu(true, to, Some(&shown), None).is_some(), "{from}-{to}");
+            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("x".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { mb, .. }) = u { Some(mb) } else { None });
+            let model = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).expect("in the catalogue");
+            assert_eq!(got, Some(model.size / 1_000_000));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unsupported_shows_and_starts_nothing() {
         let (mut run, mut view, mut cache) = rig(true);
         run.press(&mut view, &mut cache, Availability::Unsupported, id("$a"), Press::Start);
