@@ -149,6 +149,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - crunchy 0.2.4 — MIT — https://github.com/eira-fransham/crunchy
 - crypto-common 0.1.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
 - crypto-common 0.2.2 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
+- ct2rs 0.12.0 — MIT — https://github.com/jkawamoto/ctranslate2-rs
+- ct2rs-sys 0.12.0 — MIT — https://github.com/jkawamoto/ctranslate2-rs
 - ctr 0.10.1 — MIT OR Apache-2.0 — https://github.com/RustCrypto/block-modes
 - ctutils 0.4.4 — Apache-2.0 OR MIT — https://github.com/RustCrypto/utils
 - cursor-icon 1.2.0 — MIT OR Apache-2.0 OR Zlib — https://github.com/rust-windowing/cursor-icon
@@ -686,6 +688,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - self_cell 1.3.0 — Apache-2.0 OR GPL-2.0-only — https://github.com/Voultapher/self_cell
 - semver 1.0.28 — MIT OR Apache-2.0 — https://github.com/dtolnay/semver
 - send_wrapper 0.6.0 — MIT/Apache-2.0 — https://github.com/thk1/send_wrapper
+- sentencepiece 0.14.0 — MIT OR Apache-2.0 — https://github.com/danieldk/sentencepiece.git
+- sentencepiece-sys 0.14.0 — Apache-2.0 — https://github.com/danieldk/sentencepiece.git
 - serde 1.0.229 — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
 - serde-tuple-vec-map 1.0.1 — MIT — https://github.com/daboross/serde-tuple-vec-map/
 - serde-wasm-bindgen 0.6.5 — MIT — https://github.com/RReverser/serde-wasm-bindgen
@@ -1074,6 +1078,14 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - SHA-256: `422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898`.
 - Conversion to ggml: `ggerganov/whisper.cpp`, MIT License (model card at that commit: `license: mit`).
 - Original weights: Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
+
+## Native code: CTranslate2 and SentencePiece (translation)
+
+The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.
+
+- CTranslate2: MIT License, Copyright (c) 2018- SYSTRAN. Full text: `CTranslate2/LICENSE` in the crate source.
+- Compiled with it: ruy and cpu_features (Google, Apache License 2.0), spdlog (MIT, Copyright (c) 2016 Gabi Melman), BS::thread_pool (MIT, Barak Shoshany), the SSE/AVX/NEON math headers (zlib, Julien Pommier and others).
+- SentencePiece: Apache License 2.0, Copyright Google Inc. With it: Abseil (Apache-2.0), darts-clone (BSD, Copyright (c) 2008-2011 Susumu Yata), esaxx (MIT, Copyright (c) 2010 Daisuke Okanohara), protobuf-lite (BSD-3-Clause, Copyright 2008 Google Inc.). Full texts in `source/third_party` of the crate source.
 
 ## Translation models: OPUS-MT (CTranslate2 int8)
 

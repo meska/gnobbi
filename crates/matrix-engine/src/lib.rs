@@ -321,6 +321,8 @@ pub mod discovery;
 mod generation;
 pub mod audio_file;
 pub mod transcribe;
+#[cfg(feature = "mt-local")]
+pub mod translate;
 #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
 pub mod transcribe_apple;
 pub mod history;

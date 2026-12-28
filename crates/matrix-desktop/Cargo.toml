@@ -167,8 +167,8 @@ test = false
 calls = ["dep:matrix-call", "tokio/sync"]
 linux-video-helper = []
 stt-whisper = ["matrix-engine/stt-whisper"]
-# Local translation of transcripts; off until the engine is in.
-mt-local = ["stt-whisper"]
+# Local translation of transcripts; off in every package until the delivery card turns it on.
+mt-local = ["stt-whisper", "matrix-engine/mt-local"]
 # The Swift wrapper asks for @rpath/libswift_Concurrency; the app binary needs the rpath (build.rs).
 stt-apple = ["matrix-engine/stt-apple"]
 # Keeps the GNOBBI_EGUI_*/GNOBBI_DEBUG_* automation hooks in release builds (debug builds always have them).

@@ -10,6 +10,8 @@ pub struct Key {
     pub media_hash: [u8; 32],
     pub engine: EngineId,
     pub lang: Lang,
+    /// `None`: the transcript itself; otherwise its translation into this language.
+    pub target: Option<Lang>,
 }
 
 pub struct TranscriptCache {
@@ -90,7 +92,7 @@ mod tests {
     use zeroize::Zeroizing;
 
     fn key(event: &str) -> Key {
-        Key { account: 1, room: "!room".into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Whisper("v1".into()), lang: Lang::Auto }
+        Key { account: 1, room: "!room".into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Whisper("v1".into()), lang: Lang::Auto, target: None }
     }
     fn value(text: &str) -> Transcript {
         Transcript { text: Zeroizing::new(text.into()), lang: None, engine: EngineId::Whisper("v1".into()) }
@@ -121,6 +123,7 @@ mod tests {
         changed = original.clone(); changed.media_hash[0] = 2; assert!(c.get(&changed).is_none());
         changed = original.clone(); changed.engine = EngineId::Whisper("v2".into()); assert!(c.get(&changed).is_none());
         changed = original.clone(); changed.lang = Lang::Tag("it".into()); assert!(c.get(&changed).is_none());
+        changed = original.clone(); changed.target = Some(Lang::Tag("en".into())); assert!(c.get(&changed).is_none());
         assert!(c.get(&original).is_some());
     }
 
@@ -128,7 +131,7 @@ mod tests {
     fn redaction_removes_all_variants_only_for_the_scoped_event() {
         let mut c = TranscriptCache::new(8, 100);
         let first = key("a");
-        let mut variant = first.clone(); variant.lang = Lang::Tag("en".into());
+        let mut variant = first.clone(); variant.target = Some(Lang::Tag("en".into()));
         let mut other = first.clone(); other.room = "!other".into();
         c.put(first.clone(), value("one"));
         c.put(variant.clone(), value("two"));

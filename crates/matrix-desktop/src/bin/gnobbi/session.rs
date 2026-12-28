@@ -8955,7 +8955,7 @@ mod restore_tests {
     #[cfg(feature = "stt-whisper")]
     fn cached(s: &mut Session, room: &str, event: &str) -> matrix_desktop::transcript_cache::Key {
         use matrix_engine::transcribe::{EngineId, Lang, Transcript};
-        let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto };
+        let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto, target: None };
         s.transcripts.put_if_current(s.transcripts.generation(), key.clone(), Transcript { text: zeroize::Zeroizing::new("synthetic".into()), lang: None, engine: EngineId::Apple });
         key
     }

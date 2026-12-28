@@ -128,6 +128,14 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - Conversion to ggml: `ggerganov/whisper.cpp`, MIT License (model card at that commit: `license: mit`).
 - Original weights: Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
 
+## Native code: CTranslate2 and SentencePiece (translation)
+
+The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.
+
+- CTranslate2: MIT License, Copyright (c) 2018- SYSTRAN. Full text: `CTranslate2/LICENSE` in the crate source.
+- Compiled with it: ruy and cpu_features (Google, Apache License 2.0), spdlog (MIT, Copyright (c) 2016 Gabi Melman), BS::thread_pool (MIT, Barak Shoshany), the SSE/AVX/NEON math headers (zlib, Julien Pommier and others).
+- SentencePiece: Apache License 2.0, Copyright Google Inc. With it: Abseil (Apache-2.0), darts-clone (BSD, Copyright (c) 2008-2011 Susumu Yata), esaxx (MIT, Copyright (c) 2010 Daisuke Okanohara), protobuf-lite (BSD-3-Clause, Copyright 2008 Google Inc.). Full texts in `source/third_party` of the crate source.
+
 ## Translation models: OPUS-MT (CTranslate2 int8)
 
 - Files `opus-mt-<pair>-ct2-int8.zip` for it-en, en-it, fr-en, en-fr, de-en, en-de, es-en, en-es. They are not in the app packages: the app downloads them only after the user opts in, from https://github.com/meska/gnobbi-models/releases/tag/v1 (size and SHA-256 of each archive are pinned in `crates/matrix-desktop/src/models.rs`). Each archive carries its licence text and attribution.

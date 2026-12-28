@@ -61,7 +61,7 @@ impl Default for Run {
 
 fn key(id: &ScopedTimelineId, hash: [u8; 32], engine: &EngineId, lang: &Lang) -> Option<Key> {
     let TimelineId::Server(event) = &id.id else { return None };
-    Some(Key { account: id.scope.account_id.as_u64(), room: id.scope.room_id.as_str().to_owned(), event: event.as_str().to_owned(), media_hash: hash, engine: engine.clone(), lang: lang.clone() })
+    Some(Key { account: id.scope.account_id.as_u64(), room: id.scope.room_id.as_str().to_owned(), event: event.as_str().to_owned(), media_hash: hash, engine: engine.clone(), lang: lang.clone(), target: None })
 }
 
 /// shortcut: hashed on the UI thread, about 0.1 s for the 10 minute limit; move to the fetch task if it shows in frame times.
