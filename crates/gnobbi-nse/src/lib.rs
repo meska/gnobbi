@@ -29,6 +29,8 @@ pub mod forwarded;
 
 /// Must differ from the app's holder name ("main", the SDK default): the cross-process lock is keyed by holder.
 pub(crate) const HOLDER: &str = "gnobbi-nse";
+/// Empty file in the data dir: «Message preview» is off. The app's settings live in its own container, which the extension cannot read.
+pub const NO_PREVIEW_FILE: &str = "push_no_preview";
 /// The system gives the extension about 30 s; the shell falls back to the generic text earlier on its own.
 const BUDGET: Duration = Duration::from_secs(20);
 /// Extra time for the sender's picture, after the text is ready: 20 + 5 stays under the system's 30 s.
@@ -546,6 +548,10 @@ pub unsafe extern "C" fn gnobbi_nse_fetch(
     }
     let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     let (dir, tag, pass, room, event) = (s(data_dir), s(tag), s(pass), s(room), s(event));
+    // Preview off (or unknown): nothing is read, the generic text stays.
+    if Path::new(&dir).join(NO_PREVIEW_FILE).try_exists().unwrap_or(true) {
+        return 1;
+    }
     match std::panic::catch_unwind(|| run_with_avatar(Path::new(&dir), &tag, &pass, &room, &event)) {
         Ok(Ok((o, picture))) => {
             unsafe {

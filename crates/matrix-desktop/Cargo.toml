@@ -131,6 +131,9 @@ tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"]
 zbus = { version = "=5.19.0", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
+# tests/push_preview.rs runs the iOS extension's real entry point against the settings the app saves.
+gnobbi-nse = { path = "../gnobbi-nse" }
+matrix-sdk-store-encryption = "=0.20.1"
 matrix-desktop = { path = ".", features = ["test-thread-language"] }
 tempfile = "3"
 tracing = "=0.1.45"

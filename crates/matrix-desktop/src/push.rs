@@ -227,6 +227,10 @@ fn init_settings(dirs: &AppDirs) -> Option<String> {
     ENABLED.store(crate::preferences::read_settings(dirs).get("notifications").and_then(|v| v.as_bool()).unwrap_or(false), Ordering::Relaxed);
     crate::i18n::on_change(|_| publish());
     publish();
+    // A preview switched off by a build that did not tell the extension: saving again mirrors it.
+    if !crate::Preferences::load(dirs).message_preview && crate::preferences::update_settings(dirs, |_| {}).is_err() {
+        matrix_domain::qeprintln!("Gnobbi: message preview not shared with the notification extension");
+    }
 
     let mut discovery = UP_DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
     if std::mem::replace(&mut discovery.initialized, true) {

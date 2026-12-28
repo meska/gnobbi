@@ -962,6 +962,16 @@ fn prepare_settings(
     }
     map.insert("settings_version".into(), json!(1));
     if let Some(change) = change { change(&mut map); }
+    // The iOS notification extension sees only the data dir. Off is mirrored before the save and on after it: a failure in between hides.
+    let preview_off = map.get("message_preview").and_then(Value::as_bool) == Some(false);
+    let marker = (!dirs.data.as_os_str().is_empty()).then(|| dirs.data.join(matrix_engine::push::NO_PREVIEW_FILE));
+    if preview_off && let Some(marker) = &marker {
+        #[cfg(unix)]
+        crate::create_private_dir(&dirs.data)?;
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(&dirs.data)?;
+        std::fs::write(marker, [])?;
+    }
     static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let (tmp, mut file) = loop {
         let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
@@ -988,6 +998,11 @@ fn prepare_settings(
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
+    } else if !preview_off && let Some(marker) = &marker {
+        match std::fs::remove_file(marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => (),
+        }
     }
     result
 }
