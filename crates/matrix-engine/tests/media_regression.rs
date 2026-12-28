@@ -4,6 +4,7 @@
 //! a truncated file is delivered byte for byte (the player's exit then reports it);
 //! an Ogg/Opus voice note keeps its `.ogg` suffix (MIME parameters) and decodes (~14 s).
 #![cfg(all(feature = "sdk", unix))]
+#![recursion_limit = "256"]
 use matrix_domain::{AccountId, EventId, RoomId, RoomScope};
 use matrix_engine::{
     ViewRequests,
