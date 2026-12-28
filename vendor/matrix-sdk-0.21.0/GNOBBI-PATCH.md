@@ -22,3 +22,10 @@
 - Dropped on 0.21.0: `EventCache::forget_room` keeping the forgotten room caches. Upstream now removes the cache state too (`event_cache/states/mod.rs`, `clear_and_remove`: `by_room.remove`), so creating the cache again no longer fails with `CacheStateAlreadyExists`; an observer kept from before the forget receives nothing more, and Gnobbi keeps none.
 - Added distribution files only: this document and `LICENSE` (copied from the upstream revision recorded in `.cargo_vcs_info.json`, 4ce4c515).
 - `../matrix-sdk-0.21.0.patch` reproduces this directory from the extracted official archive, excluding `GNOBBI-PATCH.md` and `LICENSE`.
+
+## Stores created by 0.20.1 (not a patch)
+
+`matrix-sdk-sqlite` 0.21.0 frees space with `incremental_vacuum`, which does nothing on a database created without auto-vacuum (every 0.20.1 one), and `convert_to_incremental_auto_vacuum` stays off: it swaps every file at open, key store included, while the NSE and the share extension use the same stores.
+
+- Media store: after a cleanup that leaves it over the target, `matrix-engine` (`media_cache.rs`) calls its `optimize()`, which compacts it once and turns auto-vacuum on.
+- State store and event cache: left as they are. What a removed room or a cleared timeline frees is reused by later writes, but the file does not shrink on disk.

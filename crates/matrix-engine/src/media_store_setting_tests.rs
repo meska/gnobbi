@@ -27,7 +27,9 @@ async fn stored(client: &matrix_sdk::Client, name: &str) -> bool {
 }
 
 async fn until(mut done: impl AsyncFnMut() -> bool) {
-    for _ in 0..500 {
+    // Generous: hundreds of MiB are sealed, written and deleted while the other tests load the machine.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(120) {
         if done().await { return; }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -143,6 +145,36 @@ fn a_smaller_size_cleans_at_once_and_clear_empties_all_but_what_waits_to_be_sent
         service.abort();
         let _ = service.await;
         assert_eq!(used(), None, "a stopped account counts no more");
+        drop(client);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+#[test]
+fn a_store_born_without_auto_vacuum_still_shrinks_when_emptied() {
+    run(async {
+        let dir = std::env::temp_dir().join(format!("gnobbi-media-no-vacuum-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        // What SDK 0.20 left: a database that already has tables keeps its auto-vacuum mode.
+        let database = dir.join("matrix-sdk-media.sqlite3");
+        rusqlite::Connection::open(&database).unwrap()
+            .execute_batch("PRAGMA journal_mode = wal; CREATE TABLE born_before (x);").unwrap();
+        let client = sqlite_client(&dir).await;
+        let auto_vacuum: u8 = rusqlite::Connection::open(&database).unwrap().query_row("PRAGMA auto_vacuum", (), |row| row.get(0)).unwrap();
+        assert_eq!(auto_vacuum, 0, "the fixture is an old store");
+        for i in 0..4 {
+            client.media_store().lock().await.unwrap()
+                .add_media_content(&request(&format!("f{i}")), vec![1; 5 * MIB], IgnoreMediaRetentionPolicy::No).await.unwrap();
+        }
+        assert!(size_of(&client).await.unwrap() > 20 * MIB as u64);
+        clean_under(&client, 0, 300 * MIB as u64).await;
+        assert!(size_of(&client).await.unwrap() < MIB as u64, "the space is given back");
+        assert!(std::fs::metadata(&database).unwrap().len() < MIB as u64);
+        assert!(!stored(&client, "f0").await);
+        client.media_store().lock().await.unwrap()
+            .add_media_content(&request("after"), vec![1; MIB], IgnoreMediaRetentionPolicy::No).await.unwrap();
+        assert!(stored(&client, "after").await, "the rewritten store works");
         drop(client);
         let _ = std::fs::remove_dir_all(dir);
     });

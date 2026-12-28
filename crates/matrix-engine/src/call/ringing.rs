@@ -212,3 +212,7 @@ pub async fn over(ring: &Incoming) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ringing_tests.rs"]
+mod tests;

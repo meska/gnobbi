@@ -4659,6 +4659,7 @@ dependencies = [
  "reqwest 0.13.5",
  "resvg",
  "rqrr",
+ "rusqlite",
  "secret-service",
  "security-framework",
  "serde",

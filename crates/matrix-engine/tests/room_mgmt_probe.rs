@@ -1,6 +1,6 @@
 //! Room-management probe against a disposable homeserver (read-only
 //! verification). Driven by the room_mgmt_probe script inside a private
-//! namespace. Exercises the official matrix-sdk 0.20.0 / matrix-sdk-ui APIs
+//! namespace. Exercises the official matrix-sdk 0.21.0 / matrix-sdk-ui APIs
 //! for: DM creation, room creation (public, with alias), invites (list,
 //! accept, decline), join by alias, public directory search, leave, forget,
 //! member list and user profile. Two synthetic accounts only; no secrets here

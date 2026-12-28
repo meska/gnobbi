@@ -506,8 +506,8 @@ pub async fn with_room<T>(dir: &Path, pass: &str, holder: &str, room: &RoomId, t
         })),
         false,
     );
-    // Held until the block ends (also on error): matrix-sdk 0.20 locks the store only inside preshare_room_key
-    // (room/mod.rs:2504), not around query_keys or encrypt_room_event_raw (room/futures.rs:418). Reentrant: the SDK's own take nests.
+    // Held until the block ends (also on error): matrix-sdk 0.21 locks the store only inside preshare_room_key
+    // (room/mod.rs:2520), not around query_keys or encrypt_room_event_raw (room/futures.rs:418). Reentrant: the SDK's own take nests.
     let _lock = client.encryption().spin_lock_store(Some(10_000)).await.map_err(|_| Fail::Store)?;
     ss.sync_once().await.map_err(|_| Fail::Net)?;
     Ok(then(client.get_room(room).ok_or(Fail::Net)?).await)
