@@ -456,7 +456,9 @@ pub(crate) async fn download_png(
         let preview = if mime == SVG_MIME {
             decode_svg(bytes.clone(), tag, limit, Some(&svg_started)).await?
         } else {
-            decode_inner(bytes.clone(), &mime, tag, limit, if original { Frames::Beside } else { Frames::Instead }).await?
+            // The bytes win over the declared MIME, which senders get wrong: a read from memory already goes by them.
+            let mime = sniff(&bytes).unwrap_or(&mime);
+            decode_inner(bytes.clone(), mime, tag, limit, if original { Frames::Beside } else { Frames::Instead }).await?
         };
         Ok(DownloadedPng {
             bytes,

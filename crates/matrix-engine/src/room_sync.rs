@@ -2535,8 +2535,18 @@ mod cached_image_animation_tests {
                 encoder.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(640, 360, image::Rgba([red, 0, 0, 255])))).unwrap();
             }
         }
+        let still = |format| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(3, 2).write_to(&mut out, format).unwrap();
+            out.into_inner()
+        };
+        let (still_webp, still_jpeg) = (still(image::ImageFormat::WebP), still(image::ImageFormat::Jpeg));
+        let avif = include_bytes!("../tests/fixtures/alpha.avif").as_slice();
         let cases = [(webp, "image/webp"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"), (apng, "image/png"),
-            (&gif, "image/gif"), (&gif, "image/gif"), (apng, "image/apng")];
+            (&gif, "image/gif"), (&gif, "image/gif"), (apng, "image/apng"),
+            // From here on: the viewer's read with nothing in memory yet (a step onto the picture), some with a MIME that lies.
+            (&still_webp, "image/webp"), (&still_webp, "image/jpeg"), (webp, "image/jpeg"), (&still_jpeg, "image/webp"), (&gif, "image/webp"), (apng, "image/webp"), (avif, "image/webp")];
+        let mut unread = Vec::new();
         for (index, (original, mime)) in cases.into_iter().enumerate() {
             let encrypt = |bytes: &[u8], uri| {
                 let mut input = std::io::Cursor::new(bytes);
@@ -2589,6 +2599,16 @@ mod cached_image_animation_tests {
             let tag = views.start(scope.clone()).unwrap();
             let id = EventId::new("$image");
             let mut cache = MediaCache::new(1024 * 1024);
+            if index >= 9 {
+                let large = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, true, true, &mut None).await;
+                // Animated WebP, GIF and APNG keep moving whatever the event calls them.
+                match large {
+                    Ok(got) => assert_eq!(got.preview.anim.map(|a| a.rgba.len()), matches!(index, 11 | 13 | 14).then_some(2), "case {index}"),
+                    Err(e) => unread.push((index, mime, e)),
+                }
+                server.abort();
+                continue;
+            }
             let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5 && index != 7, &mut None).await;
             // Animated types with a readable original go straight to it: a thumbnail is a still.
             if matches!(index, 0 | 6 | 8) {
@@ -2647,6 +2667,7 @@ mod cached_image_animation_tests {
             server.abort();
             crate::media::auto_clear(scope.account_id);
         }
+        assert!(unread.is_empty(), "not opened: {unread:?}");
     }
 
     /// The large view reads the original: it keeps the still at its own size (what «Copy» uses) and gets the bubble's frames.
