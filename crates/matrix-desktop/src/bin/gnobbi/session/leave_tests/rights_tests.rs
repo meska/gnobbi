@@ -136,3 +136,30 @@ fn the_space_menu_has_edit_only_with_a_right() {
         assert_eq!(shown.iter().any(|(l, _)| l == "Edit"), offered, "{rights:?}: {shown:?}");
     }
 }
+
+#[test]
+fn a_right_lost_with_the_form_open_hides_its_field_and_keeps_it_out_of_the_save() {
+    use matrix_engine::operations::{AccessInfo, VisibilityInfo};
+    const TOPIC: EditRights = EditRights { name: false, topic: true, avatar: false, access: false };
+    const SWITCH: &str = "Show in the public directory";
+    let mut s = session();
+    levels(&mut s, ALL);
+    s.open_edit_of(&bots());
+    let e = s.edit.as_mut().expect("form");
+    e.access = Some(AccessInfo { current: "invite".into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: true });
+    e.visibility = Some(Ok(VisibilityInfo { listed: true, can_change: true }));
+    (e.name, e.topic, e.join) = ("Altro".into(), "Nuovo".into(), "public".into());
+    let all = form(&mut s);
+    assert!(has(&all, "Altro") && has(&all, "Nuovo") && has(&all, "Public") && has(&all, SWITCH), "{all:?}");
+    levels(&mut s, TOPIC);
+    let topic = form(&mut s);
+    assert!(has(&topic, "Nuovo"), "{topic:?}");
+    for gone in ["Altro", "Bots", "Public", SWITCH] {
+        assert!(!has(&topic, gone), "{gone}: {topic:?}");
+    }
+    let e = s.edit.as_ref().expect("form");
+    assert_eq!((e.name.as_str(), e.topic.as_str(), e.join.as_str()), ("Bots", "Nuovo", "invite"), "what «Save» would send");
+    levels(&mut s, NAME);
+    form(&mut s);
+    assert_eq!(s.edit.as_ref().expect("form").topic, "Tema");
+}
