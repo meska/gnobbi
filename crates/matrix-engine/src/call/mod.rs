@@ -4,6 +4,7 @@
 //! guaranteed by a delayed event, frame keys travel by encrypted to-device. No `m.call.*`.
 
 mod ring;
+pub mod ringing;
 mod wire;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};

@@ -5,8 +5,8 @@ use crate::avatar::Avatar;
 use crate::icons::Icon;
 use crate::list::rgb;
 use eframe::egui::{self, Color32, Rect, RichText, Sense, pos2, vec2};
+pub use matrix_desktop::call_state::{CallError, Phase, Press};
 use matrix_desktop::{DesignTokens, i18n};
-use matrix_domain::call::CallError;
 
 const PAD: f32 = 12.;
 /// The leading icon of the bar.
@@ -18,30 +18,10 @@ const PICTURE: f32 = 40.;
 /// Under this width of text «Retry» is an icon.
 const TEXT_MIN: f32 = 120.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
-    /// We called, nobody answered yet.
-    Calling,
-    /// Answered (by us or by them), no sound yet.
-    Connecting,
-    Talking { secs: u64, muted: bool },
-    Failed(CallError),
-}
-
 pub struct Bar<'a> {
     /// Who is on the other side.
     pub name: &'a str,
     pub phase: Phase,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Press {
-    /// The microphone state wanted.
-    Mute(bool),
-    End,
-    /// After a failure: call again, or put the bar away.
-    Retry,
-    Dismiss,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

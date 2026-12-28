@@ -44,8 +44,7 @@ mod dir;
 mod explore;
 mod emoji_picker;
 mod calendar;
-// shortcut: only the demo draws it, add the session's state and the `calls` feature gate when the engine can ring.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
+#[cfg(feature = "calls")]
 mod calls;
 mod forward_picker;
 mod pinned;
@@ -628,6 +627,8 @@ impl App {
     /// included) and after painting it.
     fn keep_awake(&self) {
         screen_awake::set("viewer", self.session.as_ref().is_some_and(|s| s.viewer.is_some()));
+        #[cfg(feature = "calls")]
+        screen_awake::set("call", self.session.iter().chain(self.parked.iter().map(|p| &p.session)).any(|s| s.calls.model.busy()));
     }
 
     /// «Esci» on an account: confirm, revoke the device on the server, then delete the account from this device.
@@ -1310,7 +1311,7 @@ impl eframe::App for App {
         link_card::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         invite::demo(&ctx, &t);
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, feature = "calls"))]
         calls::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         devices::demo(&ctx, &t);
@@ -1389,6 +1390,8 @@ impl eframe::App for App {
             }));
             if done || modal.should_close() { self.failed_web = None; }
         }
+        #[cfg(feature = "calls")]
+        self.call_ring(&ctx, &t);
         secret_clip::forward_copies(&ctx);
         self.keep_awake();
         if matrix_desktop::hooks::menu_trace_on() && let Some(t) = UI_BEGAN.with(|b| b.get()) && t.elapsed() > Duration::from_millis(500) { matrix_desktop::menu_trace!("ui() itself took {:.3}s", t.elapsed().as_secs_f64()); }
@@ -1985,6 +1988,13 @@ impl App {
             list_dx = mobile::nav_offsets(1. - rail::pages_open(ui.ctx()).1, screen_width, dir::rtl()).0;
         }
         let show_list = self.list_open || both;
+        // A phone on its chat list has no header: the call bar takes the top before the list does.
+        #[cfg(feature = "calls")]
+        let on_list = single && self.list_open && !both;
+        #[cfg(feature = "calls")]
+        if on_list {
+            self.call_bar(ui, t);
+        }
         let (pick_account, list_only) = self.rail_and_list(ui, t, single, both, list_dx, show_list);
         if let Some((i, scope)) = self.merged_open.take() {
             self.open_merged_room(i, scope);
@@ -2021,7 +2031,13 @@ impl App {
         // The chat's header and the bars under it belong to the chat: a page on top of it (one column) is alone, with its own «back».
         if !covered {
             self.header(ui, t, state, single);
-            if let Some(s) = &mut self.session { pinned::show_bar(ui, s, t); }
+        }
+        #[cfg(feature = "calls")]
+        if !on_list {
+            self.call_bar(ui, t);
+        }
+        if !covered && let Some(s) = &mut self.session {
+            pinned::show_bar(ui, s, t);
         }
         self.info_panel(ui, t, single, side);
         self.member_panel(ui, t, single);
@@ -2192,6 +2208,41 @@ impl App {
         }
         let account = self.rail_account.as_ref().filter(|(root, _)| *root == self.root).map_or(0, |(_, id)| *id);
         (active_id, active_label, account)
+    }
+
+    /// The bar of the running call, of whichever account has it: it follows the user into every room.
+    #[cfg(feature = "calls")]
+    fn call_bar(&mut self, ui: &mut egui::Ui, t: &DesignTokens) {
+        let sessions = self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session));
+        let Some(s) = sessions.into_iter().find(|s| s.calls.model.call.is_some()) else { return };
+        let Some(phase) = s.calls.model.phase(std::time::Instant::now()) else { return };
+        let room = s.calls.model.call.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
+        let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
+        if let Some(press) = calls::bar(ui, &calls::Bar { name: &name, phase }, t) {
+            s.calls.press(press);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The card of a call that comes in, whatever is on screen; none while a call runs.
+    #[cfg(feature = "calls")]
+    fn call_ring(&mut self, ctx: &egui::Context, t: &DesignTokens) {
+        let mut sessions: Vec<_> = self.session.iter_mut().chain(self.parked.iter_mut().map(|p| &mut p.session)).collect();
+        if sessions.iter().any(|s| s.calls.model.busy()) {
+            return;
+        }
+        let Some(s) = sessions.iter_mut().find(|s| s.calls.model.ring.is_some()) else { return };
+        let room = s.calls.model.ring.as_ref().and_then(|c| s.sidebar.rooms().iter().find(|r| r.scope.room_id.as_str() == c.room));
+        let name = room.map_or_else(|| "Gnobbi".to_owned(), |r| r.name.clone());
+        let initials = room.map_or_else(|| matrix_desktop::initials(&name), |r| r.initials.clone());
+        let color = room.map_or(t.accent, |r| r.color);
+        let picture = room.map_or(avatar::Avatar::Missing, |r| avatar::lookup(&s.avatars, r.info.avatar.as_deref()));
+        match calls::ring(ctx, &calls::Ring { name: &name, picture: &picture, initials: &initials, color }, t).answer {
+            Some(calls::Answer::Accept) => s.calls.answer(),
+            Some(calls::Answer::Decline) => s.calls.decline(),
+            None => return,
+        }
+        ctx.request_repaint();
     }
 
     /// The header bar of the chat.
@@ -4253,17 +4304,29 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
     head(ui, &heading, t, |ui| {
         ui.add_space(if single { 4. } else { 12. });
         let (Some(s), Some(scope), true) = (s.as_deref_mut(), scope, buttons) else { return };
-        // Three buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
-        if menu && ui.available_width() - 3. * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN {
-            list::header_menu(ui, s, scope, window, true, (info, search), t);
-            return;
+        // «Call»: a direct chat of two on a server that can, and no call running. The bar lives in the main window only.
+        // shortcut: a call of another account does not hide it; one call across accounts when someone needs it.
+        #[cfg(feature = "calls")]
+        let call = menu && !window && s.calls.model.capable && !s.calls.model.busy()
+            && s.sidebar.rooms().iter().any(|r| r.scope == *scope && r.info.dm_user_id.is_some() && r.info.joined_members == 2);
+        #[cfg(not(feature = "calls"))]
+        let call = false;
+        // Buttons that would leave the title a few letters: «Search» and «Info» move into «⋮».
+        let buttons = if call { 4. } else { 3. };
+        let narrow = menu && ui.available_width() - buttons * (metrics::button() + ui.spacing().item_spacing.x) < TITLE_MIN;
+        list::header_menu(ui, s, scope, window, narrow, (&mut *info, &mut *search), t);
+        if !narrow {
+            if icons::button(ui, icons::Icon::Info, *info, i18n::t("Info")).clicked() {
+                (*info, *search) = (!*info, false);
+            }
+            if icons::button(ui, icons::Icon::MagnifyingGlass, *search, i18n::t("Search in room")).clicked() {
+                (*search, *info) = (!*search, false);
+            }
         }
-        list::header_menu(ui, s, scope, window, false, (&mut *info, &mut *search), t);
-        if icons::button(ui, icons::Icon::Info, *info, i18n::t("Info")).clicked() {
-            (*info, *search) = (!*info, false);
-        }
-        if icons::button(ui, icons::Icon::MagnifyingGlass, *search, i18n::t("Search in room")).clicked() {
-            (*search, *info) = (!*search, false);
+        #[cfg(feature = "calls")]
+        if call && calls::head_button(ui) {
+            s.calls.start(scope.room_id.as_str());
+            ui.ctx().request_repaint();
         }
     });
 }

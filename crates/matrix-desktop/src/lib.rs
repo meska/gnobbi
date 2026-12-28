@@ -1,8 +1,11 @@
 //! App layer shared by the egui frontend (bin `gnobbi`): state, preferences, projections; no UI toolkit.
+// The call service is a deep future over the SDK sync types.
+#![cfg_attr(feature = "calls", recursion_limit = "256")]
 
 pub mod audio_session;
 #[cfg(feature = "calls")]
 pub mod call;
+pub mod call_state;
 pub mod build_info;
 pub mod calendar;
 #[cfg(target_os = "linux")]

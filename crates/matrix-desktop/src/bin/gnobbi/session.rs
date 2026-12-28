@@ -260,10 +260,23 @@ struct SharedHeld { state: SharedState, live: bool, used: u64 }
 /// Lists held at most (every tab of every room counts); the least recently used goes first.
 const SHARED_CACHE_CAP: usize = 256;
 
+#[cfg(feature = "calls")]
+struct Ringing {
+    event: String,
+    scope: matrix_domain::RoomScope,
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    _sound: Option<matrix_desktop::audio_player::AudioOutput>,
+}
+
 pub struct Session {
     pub form: SignInForm,
     reconnecting: bool,
     ui: SignInUi,
+    /// The voice calls of this account, and the ring being played: notification and, on desktop, sound.
+    #[cfg(feature = "calls")]
+    pub calls: matrix_desktop::call::Account,
+    #[cfg(feature = "calls")]
+    ringing: Option<Ringing>,
     /// Kept alive for the whole session: dropping it stops the backend.
     _worker: RoomListWorker,
     rooms: Receiver<RoomListEvent>,
@@ -758,7 +771,17 @@ impl Session {
         let avatar_slot = worker.avatar_slot();
         let mut form = SignInForm::default();
         form.vault = with_vault;
+        #[cfg(feature = "calls")]
+        let calls = {
+            let (calls, job) = matrix_desktop::call::Account::new();
+            worker.run_with_client(job);
+            calls
+        };
         Ok(Session {
+            #[cfg(feature = "calls")]
+            calls,
+            #[cfg(feature = "calls")]
+            ringing: None,
             form,
             reconnecting: false,
             ui,
@@ -1046,8 +1069,76 @@ impl Session {
     }
 
     /// Drains what the backend sent since the last frame. True when something changed.
+    /// The OS notification of something in `scope`, if the account's settings let it through.
+    fn raise_alert(&mut self, scope: &matrix_domain::RoomScope, message: Option<matrix_domain::notifications::MessagePreview>) {
+        if let (Some(alert), Some(handle), Some(_)) = (self.notifications.alert(scope, message), &self.notify, self.account) {
+            let name = if self.account_name.is_empty() { "Gnobbi".to_owned() } else { crate::list::clean_single_line(&self.account_name) };
+            let user = self.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).unwrap_or_default();
+            let room_row = self.sidebar.rooms().iter().find(|r| r.scope == *scope);
+            let room = room_row.map(|r| r.name.clone());
+            let peers: Vec<&str> = self.peers.iter().map(String::as_str).collect();
+            let alert = alert.from_account(self.alert_account(), name.clone()).titled(&name, &user, room.as_deref(), &peers);
+            // The picture is fetched by the existing avatar source (cache first); the notification worker waits for it briefly.
+            let picture = alert.avatar_mxc(room_row.and_then(|r| r.info.avatar.as_deref())).and_then(|mxc| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.avatar_slot.try_lock().ok()?.as_ref()?.request(mxc.to_owned(), tx);
+                Some(rx)
+            });
+            handle.submit_with_avatar(alert, picture);
+        }
+    }
+
+    /// Calls: news from the service, and the sound and notification that follow the ring.
+    #[cfg(feature = "calls")]
+    fn drive_calls(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
+        let changed = self.calls.poll();
+        let now = std::time::Instant::now();
+        let ring = self.calls.model.ring.as_ref();
+        if ring.map(|r| &r.event) != self.ringing.as_ref().map(|r| &r.event) {
+            if let Some(old) = self.ringing.take() {
+                matrix_desktop::notifications::clear_rooms(self.catalog_id, vec![old.scope]);
+            }
+            if let (Some(ring), Some(account_id)) = (self.calls.model.ring.clone(), self.account) {
+                let scope = matrix_domain::RoomScope { account_id, room_id: matrix_domain::RoomId::new(&ring.room) };
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                let sound = {
+                    use matrix_desktop::audio_player::{AudioOutput, Player};
+                    let bell = matrix_desktop::call::ringtone(ring.left(now));
+                    AudioOutput::start(Player::new(bell, matrix_desktop::call::PCM_RATE))
+                        .inspect_err(|error| tracing::warn!(error, "call ring not played"))
+                        .ok()
+                };
+                tracing::info!("call ringing in");
+                let name = self.sidebar.rooms().iter().find(|r| r.scope == scope).map(|r| r.name.clone());
+                self.notifications.set_enabled(notifications);
+                self.notifications.set_message_preview(preview);
+                self.raise_alert(&scope, Some(matrix_domain::notifications::MessagePreview {
+                    content: matrix_domain::notifications::PreviewContent::Call,
+                    sender: name,
+                    direct: true,
+                    sender_avatar: None,
+                    event_id: None,
+                }));
+                self.ringing = Some(Ringing {
+                    event: ring.event,
+                    scope,
+                    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                    _sound: sound,
+                });
+            }
+        }
+        if let Some(at) = self.calls.model.deadline() {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
+        }
+        changed
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let mut changed = false;
+        #[cfg(feature = "calls")]
+        {
+            changed |= self.drive_calls(ctx, notifications, preview);
+        }
         if self.json_copy_generation != crate::touch_menu::copy_generation() {
             self.cancel_json_copy();
         }
@@ -1128,22 +1219,8 @@ impl Session {
                     self.notifications.set_message_preview(preview);
                     let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope)
                         || self.windows.iter().any(|(s, w)| *s == scope && w.reading.0);
-                    if !reading
-                        && let (Some(alert), Some(handle), Some(_)) = (self.notifications.alert(&scope, message), &self.notify, self.account)
-                    {
-                        let name = if self.account_name.is_empty() { "Gnobbi".to_owned() } else { crate::list::clean_single_line(&self.account_name) };
-                        let user = self.verification.as_ref().and_then(|v| v.profile()).map(|(id, _)| id.clone()).unwrap_or_default();
-                        let room_row = self.sidebar.rooms().iter().find(|r| r.scope == scope);
-                        let room = room_row.map(|r| r.name.clone());
-                        let peers: Vec<&str> = self.peers.iter().map(String::as_str).collect();
-                        let alert = alert.from_account(self.alert_account(), name.clone()).titled(&name, &user, room.as_deref(), &peers);
-                        // The picture is fetched by the existing avatar source (cache first); the notification worker waits for it briefly.
-                        let picture = alert.avatar_mxc(room_row.and_then(|r| r.info.avatar.as_deref())).and_then(|mxc| {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            self.avatar_slot.try_lock().ok()?.as_ref()?.request(mxc.to_owned(), tx);
-                            Some(rx)
-                        });
-                        handle.submit_with_avatar(alert, picture);
+                    if !reading {
+                        self.raise_alert(&scope, message);
                     }
                 }
                 // Alerts and timeline activity belong to later slices.

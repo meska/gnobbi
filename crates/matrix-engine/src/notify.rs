@@ -141,6 +141,7 @@ fn content_of(event: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::Any
     match kind.as_str() {
         "m.room.encrypted" => PreviewContent::Undecrypted,
         "m.sticker" => PreviewContent::Sticker,
+        "org.matrix.msc4075.rtc.notification" | "m.rtc.notification" => PreviewContent::Call,
         "m.poll.start" | "org.matrix.msc3381.poll.start" => PreviewContent::Poll,
         "m.room.message" => {
             let content = event.get_field::<serde_json::Value>("content").ok().flatten().unwrap_or_default();

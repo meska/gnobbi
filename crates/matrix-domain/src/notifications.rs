@@ -30,6 +30,8 @@ pub enum PreviewContent {
     Sticker,
     Location,
     Poll,
+    /// A call ringing.
+    Call,
     /// Not decrypted (missing keys): never shown.
     Undecrypted,
     Other,
@@ -76,6 +78,7 @@ pub fn notification_body(
             PreviewContent::Sticker => tr("Sticker"),
             PreviewContent::Location => tr("📍 Location"),
             PreviewContent::Poll => tr("Poll"),
+            PreviewContent::Call => tr("Incoming call"),
             PreviewContent::Undecrypted | PreviewContent::Other => return None,
         };
         if text.is_empty() {

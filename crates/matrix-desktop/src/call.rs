@@ -1,8 +1,18 @@
-//! A voice call of one room: the signalling of matrix-engine wired to the media of matrix-call.
+//! Voice calls: the signalling of matrix-engine wired to the media of matrix-call (`join`), and the
+//! service that runs them for one account (`Account`), driven by the states of `call_state`.
 
 pub use matrix_call::{Audio, CallError, CallEvent, PCM_FRAME, PCM_RATE, install_crypto_provider};
-use matrix_engine::sdk::Room;
+use std::collections::HashMap;
+use std::sync::mpsc as std_mpsc;
+use std::time::{Duration, Instant};
+
+use matrix_engine::call::ringing;
+use matrix_engine::room_sync::ClientJob;
+use matrix_engine::sdk::{Client, Room, ruma::RoomId};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+
+use crate::call_state::{Cmd, Model, Press, Update};
 
 use matrix_call::CallCommand;
 
@@ -84,4 +94,208 @@ pub async fn join(room: Room, audio: Audio) -> Result<CallSession, CallError> {
         control,
         events: out,
     })
+}
+
+/// What a desktop plays while a call rings in: a second of the two-tone bell, two of silence.
+pub fn ringtone(left: Duration) -> Vec<f32> {
+    let rate = PCM_RATE as usize;
+    (0..(left.as_secs_f32() * rate as f32) as usize)
+        .map(|i| {
+            if i % (3 * rate) >= rate {
+                return 0.0;
+            }
+            let t = i as f32 / rate as f32 * std::f32::consts::TAU;
+            0.15 * ((440.0 * t).sin() + (480.0 * t).sin())
+        })
+        .collect()
+}
+
+/// The calls of one account as the window holds them; the work runs beside its sync.
+pub struct Account {
+    pub model: Model,
+    commands: mpsc::UnboundedSender<Cmd>,
+    updates: std_mpsc::Receiver<Update>,
+}
+
+impl Account {
+    /// The job goes to the account's worker (`RoomListWorker::run_with_client`).
+    pub fn new() -> (Self, ClientJob) {
+        let (commands, inbox) = mpsc::unbounded_channel();
+        let (outbox, updates) = std_mpsc::channel();
+        let job: ClientJob = Box::new(move |client| Box::pin(serve(client, inbox, outbox)));
+        let account = Self {
+            model: Model::default(),
+            commands,
+            updates,
+        };
+        (account, job)
+    }
+
+    fn ask(&self, cmd: Option<Cmd>) {
+        if let Some(cmd) = cmd {
+            // A stopped account has no call to speak of.
+            let _ = self.commands.send(cmd);
+        }
+    }
+
+    pub fn start(&mut self, room: &str) {
+        let cmd = self.model.start(room.to_owned(), Instant::now());
+        self.ask(cmd);
+    }
+
+    pub fn answer(&mut self) {
+        let cmd = self.model.answer(Instant::now());
+        self.ask(cmd);
+    }
+
+    pub fn decline(&mut self) {
+        let cmd = self.model.decline();
+        self.ask(cmd);
+    }
+
+    pub fn press(&mut self, press: Press) {
+        let cmd = self.model.press(press, Instant::now());
+        self.ask(cmd);
+    }
+
+    /// Take what the service said; `true` if anything may have changed.
+    pub fn poll(&mut self) -> bool {
+        let now = Instant::now();
+        let mut changed = false;
+        while let Ok(update) = self.updates.try_recv() {
+            changed = true;
+            let cmd = self.model.update(update, now);
+            self.ask(cmd);
+        }
+        let before = (self.model.call.is_some(), self.model.ring.is_some());
+        let cmd = self.model.tick(now);
+        self.ask(cmd);
+        changed || before != (self.model.call.is_some(), self.model.ring.is_some())
+    }
+}
+
+#[derive(Clone)]
+struct Outbox(std_mpsc::Sender<Update>);
+
+impl Outbox {
+    fn send(&self, update: Update) {
+        if self.0.send(update).is_ok() {
+            matrix_engine::wake::now();
+        }
+    }
+}
+
+async fn serve(
+    client: Client,
+    mut commands: mpsc::UnboundedReceiver<Cmd>,
+    updates: std_mpsc::Sender<Update>,
+) {
+    let updates = Outbox(updates);
+    // Dropped with this job: aborts the watches and hangs the call up.
+    let mut tasks = JoinSet::new();
+    let (probe, out) = (client.clone(), updates.clone());
+    tasks.spawn(async move {
+        loop {
+            match ringing::can_call(&probe).await {
+                Ok(capable) => return out.send(Update::Capable(capable)),
+                Err(error) => tracing::warn!(%error, "call support of the server not known"),
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+    let mut rings = ringing::watch(&client);
+    let mut calls = HashMap::<u64, mpsc::UnboundedSender<Cmd>>::new();
+    let room_of = |id: &str| client.get_room(&RoomId::parse(id).ok()?);
+    loop {
+        tokio::select! {
+            Some(ring) = rings.recv() => {
+                let event = ring.event_id.to_string();
+                updates.send(Update::Ring {
+                    room: ring.room.room_id().to_string(),
+                    event: event.clone(),
+                    left: ring.left,
+                });
+                let out = updates.clone();
+                tasks.spawn(async move {
+                    ringing::over(&ring).await;
+                    out.send(Update::RingOver { event });
+                });
+            }
+            command = commands.recv() => match command {
+                None => break,
+                Some(Cmd::Join { id, room, ring }) => match room_of(&room) {
+                    Some(room) => {
+                        let (control, controls) = mpsc::unbounded_channel();
+                        calls.insert(id, control);
+                        tasks.spawn(one_call(room, ring, id, controls, updates.clone()));
+                    }
+                    None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
+                },
+                Some(command @ (Cmd::Mute { id, .. } | Cmd::Leave { id })) => {
+                    if let Some(call) = calls.get(&id) {
+                        let _ = call.send(command);
+                    }
+                }
+                Some(Cmd::Decline { room, event }) => {
+                    if let (Some(room), Ok(event)) = (room_of(&room), matrix_engine::sdk::ruma::EventId::parse(&event)) {
+                        tasks.spawn(async move {
+                            ringing::decline(&room, &event).await;
+                        });
+                    }
+                }
+            },
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+        }
+    }
+}
+
+async fn one_call(
+    room: Room,
+    ring: bool,
+    id: u64,
+    mut controls: mpsc::UnboundedReceiver<Cmd>,
+    updates: Outbox,
+) {
+    let report = |event| updates.send(Update::Media { id, event });
+    let mut session = match join(room.clone(), Audio::Devices).await {
+        Ok(session) => session,
+        Err(error) => return report(CallEvent::Ended(Some(error))),
+    };
+    let rang = if ring {
+        ringing::ring(&room).await
+    } else {
+        None
+    };
+    let mut waiting = rang.is_some();
+    let refused = async {
+        match rang {
+            Some(event) => ringing::declined(room.clone(), event).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(refused);
+    let mut open = true;
+    loop {
+        tokio::select! {
+            event = session.events.recv() => {
+                let Some(event) = event else { break };
+                let last = matches!(event, CallEvent::Ended(_));
+                report(event);
+                if last {
+                    break;
+                }
+            }
+            command = controls.recv(), if open => match command {
+                Some(Cmd::Mute { muted, .. }) => session.mute(muted).await,
+                Some(_) | None => {
+                    open = false;
+                    session.leave().await;
+                }
+            },
+            () = &mut refused, if waiting => {
+                waiting = false;
+                updates.send(Update::Declined { id });
+            }
+        }
+    }
 }

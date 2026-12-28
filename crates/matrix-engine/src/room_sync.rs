@@ -21,7 +21,15 @@ pub enum ShutdownError {
 
 /// Own outside the UI entity: request cancellation there, join after GPUI exits.
 /// Drop requests stop; only shutdown proves the worker/runtime have terminated.
+/// Work of an upper layer that needs the signed-in client (voice calls): it runs on the worker's
+/// runtime and is aborted when the account stops.
+pub type ClientJob = Box<
+    dyn FnOnce(matrix_sdk::Client) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send,
+>;
+
 pub struct RoomListWorker {
+    jobs: tokio::sync::mpsc::UnboundedSender<ClientJob>,
     media_route: Option<(
         crate::Sender<crate::media::MediaCommand>,
         crate::Receiver<crate::media::MediaEvent>,
@@ -86,6 +94,7 @@ impl RoomListWorker {
         Fut: std::future::Future<Output = Result<AccountSession, crate::auth::AuthError>> + 'static,
     {
         let (mut sender, receiver) = crate::bounded(std::num::NonZeroUsize::new(64).unwrap());
+        let (jobs, mut job_queue) = tokio::sync::mpsc::unbounded_channel::<ClientJob>();
         let (history_commands, mut requests) = crate::bounded::<crate::history::HistoryRequest>(
             std::num::NonZeroUsize::new(8).unwrap(),
         );
@@ -192,6 +201,15 @@ impl RoomListWorker {
                     let _ = client.set_presence(matrix_sdk::ruma::presence::PresenceState::Offline, None, false).await;
                     let account = sync.session.account_id();
                     let media_client = client.clone();
+                    let jobs_client = client.clone();
+                    let jobs_task = tokio::spawn(async move {
+                        // Dropping the set, with this task, aborts what it runs.
+                        let mut running = tokio::task::JoinSet::new();
+                        while let Some(job) = job_queue.recv().await {
+                            running.spawn(job(jobs_client.clone()));
+                        }
+                        while running.join_next().await.is_some() {}
+                    });
                     let push_task = tokio::spawn(crate::push::keep_registered(
                         client.clone(),
                         crate::auth::DEVICE_NAME,
@@ -1442,6 +1460,8 @@ impl RoomListWorker {
                     // what is still queued stays in the store and restarts with the account.
                     queue_client.send_queue().set_enabled(false).await;
                     push_task.abort();
+                    jobs_task.abort();
+                    let _ = jobs_task.await;
                     if worker_logout.load(std::sync::atomic::Ordering::Acquire) {
                         crate::push::remove(&queue_client).await;
                         let out =
@@ -1465,6 +1485,7 @@ impl RoomListWorker {
             })?;
         Ok((
             Self {
+                jobs,
                 media_route: Some((media_commands, media_events)),
                 verification_route: Some((verification_commands, verification_events)),
                 operation_route: Some((operation_commands, operation_events)),
@@ -1483,6 +1504,11 @@ impl RoomListWorker {
     }
 
     /// Filled once the session is up, empty again when the worker ends.
+    /// Run `job` with the client once signed in (at once if it already is).
+    pub fn run_with_client(&self, job: ClientJob) {
+        let _ = self.jobs.send(job);
+    }
+
     pub fn avatar_slot(&self) -> crate::avatar::AvatarSlot {
         self.avatars.clone()
     }
