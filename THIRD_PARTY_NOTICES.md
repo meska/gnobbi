@@ -896,10 +896,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - yeslogic-fontconfig-sys 6.0.1 — MIT — https://github.com/yeslogic/fontconfig-rs
 - yoke 0.8.3 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - yoke-derive 0.8.4 — Unicode-3.0 — https://github.com/unicode-org/icu4x
-- zbus 5.19.0 — MIT — https://github.com/z-galaxy/zbus/
+- zbus 5.19.1 — MIT — https://github.com/z-galaxy/zbus/
 - zbus-lockstep 0.5.2 — MIT — https://github.com/luukvanderduim/zbus-lockstep
 - zbus-lockstep-macros 0.5.2 — MIT — https://github.com/luukvanderduim/zbus-lockstep
-- zbus_macros 5.19.0 — MIT — https://github.com/z-galaxy/zbus/
+- zbus_macros 5.19.1 — MIT — https://github.com/z-galaxy/zbus/
 - zbus_names 4.3.4 — MIT — https://github.com/z-galaxy/zbus/
 - zbus_xml 5.2.1 — MIT — https://github.com/z-galaxy/zbus/
 - zcheapstr 1.1.0 — MIT — https://github.com/z-galaxy/zcheapstr/
