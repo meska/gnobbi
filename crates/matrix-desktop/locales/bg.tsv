@@ -927,6 +927,7 @@ emoji	Pin	Кабърче
 	Test	Проба
 	Testing…	Проверка…
 	Call server	Сървър за обаждания
+	Call test	Проба на обаждане
 	Test tone sent and received through LiveKit	Пробният тон е изпратен и получен през LiveKit
 	The homeserver did not answer	Homeserver сървърът не отговори
 	The homeserver has no sticky events (MSC4354)	Homeserver сървърът няма лепкави събития (MSC4354)

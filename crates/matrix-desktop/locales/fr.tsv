@@ -902,6 +902,7 @@ emoji	Pin	Punaise
 	Test	Tester
 	Testing…	Test en cours…
 	Call server	Serveur d’appels
+	Call test	Test d'appel
 	Test tone sent and received through LiveKit	Tonalité de test envoyée et reçue via LiveKit
 	The homeserver did not answer	Le homeserver n’a pas répondu
 	The homeserver has no sticky events (MSC4354)	Le homeserver n’a pas d’événements persistants (MSC4354)

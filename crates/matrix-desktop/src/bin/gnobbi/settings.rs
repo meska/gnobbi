@@ -103,6 +103,19 @@ pub fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &Des
     resp
 }
 
+/// The scrolling column of a page opened from the settings, with their margins.
+#[cfg(feature = "calls")]
+pub fn page_body(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 8, bottom: 20 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.;
+                add(ui);
+            });
+        });
+    });
+}
+
 /// The row label, placed after the control so that it wraps in the width the control leaves (long translations).
 pub fn wrapped_label(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(label).wrap())).inner
@@ -260,8 +273,10 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     let mut changed = false;
     let (mut devices, mut accounts, mut customize, mut feedback, mut about) = (false, false, false, false, false);
     let mut transcription = false;
+    #[cfg(feature = "calls")]
+    let (mut call_audio, mut call_test) = (false, false);
     // One column: the pages that return here («‹») slide over this one, which stays under them.
-    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.about || rail.password || rail.speech_page);
+    let under = crate::layout::compact(ctx) && (rail.accounts || rail.devices || rail.customize || rail.call_audio || rail.call_test_open || rail.about || rail.password || rail.speech_page);
     let closed = crate::rail::drawer(ctx, rail.panel, "settings-drawer", tr("Settings"), rail.settings || under, t, |ui, rect| {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -319,7 +334,8 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     #[cfg(feature = "calls")]
                     {
                         changed |= crate::calls::settings(ui, &mut p, t);
-                        crate::call_test::rows(ui, &mut rail.call_test, t);
+                        call_audio = nav_row(ui, tr("Audio"), crate::icons::Icon::SpeakerHigh, t).clicked();
+                        call_test = nav_row(ui, tr("Call test"), crate::icons::Icon::Phone, t).clicked();
                     }
                     // A phone has no tray: the section is there only when something is under it.
                     let tray = !Preferences::phone_os(os());
@@ -387,6 +403,12 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
     }
     if customize {
         rail.set_customize(true);
+    }
+    #[cfg(feature = "calls")]
+    if call_audio {
+        rail.set_call_audio(true);
+    } else if call_test {
+        rail.set_call_test(true);
     }
     if about {
         rail.set_about(true);
@@ -607,6 +629,59 @@ mod tests {
         });
         super::FORCE_OS.set(None);
         pages
+    }
+
+    /// «Calls» keeps what is received; the sound and the test are pages of their own, opened by their rows.
+    #[cfg(feature = "calls")]
+    #[test]
+    fn calls_open_audio_and_the_test_as_pages() {
+        use egui::{Event, Modifiers, PointerButton};
+        fn placed(s: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, out)),
+                egui::Shape::Text(t) => out.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                _ => {}
+            }
+        }
+        for width in [436., 1280.] {
+            for (row, page, kept) in [("Audio", "Audio quality", "Call server"), ("Call test", "Call server", "Audio quality")] {
+                let ctx = crate::icons::test_context();
+                let saved = matrix_desktop::Preferences::default();
+                let panel = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(crate::rail::WIDTH, 3000.)));
+                let mut rail = crate::rail::State { settings: true, panel, ..Default::default() };
+                let mut frame = |rail: &mut crate::rail::State, events| {
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 3000.))), events, ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        crate::metrics::apply(ui.ctx(), &saved, 1.);
+                        super::show(ui.ctx(), rail, &saved, false, None, &matrix_desktop::DARK);
+                        crate::call_audio::page(ui.ctx(), rail, &saved, None, &matrix_desktop::DARK);
+                        crate::call_test::page(ui.ctx(), rail, &matrix_desktop::DARK);
+                    });
+                    out.textures_delta.clear();
+                    let mut seen = vec![];
+                    out.shapes.iter().for_each(|c| placed(&c.shape, &mut seen));
+                    seen
+                };
+                let mut seen = vec![];
+                for _ in 0..40 { seen = frame(&mut rail, vec![]); }
+                let has = |seen: &[(String, egui::Pos2)], key: &'static str| seen.iter().any(|(s, _)| s == tr_(key));
+                for key in ["Calls", "Receive calls", "Calls from", "Audio", "Call test"] {
+                    assert!(has(&seen, key), "{width}: «{key}» missing from the settings");
+                }
+                for key in ["Microphone", "Speaker", "Audio quality", "Echo cancellation", "Call server"] {
+                    assert!(!has(&seen, key), "{width}: «{key}» belongs to a page");
+                }
+                let at = seen.iter().find(|(s, _)| s == tr_(row)).unwrap().1;
+                let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+                for events in [vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] { frame(&mut rail, events); }
+                assert_eq!((rail.call_audio, rail.call_test_open), (row == "Audio", row == "Call test"), "{width}: «{row}» opens its page");
+                assert!(!rail.settings, "{width}: one drawer at a time");
+                for _ in 0..40 { seen = frame(&mut rail, vec![]); }
+                assert!(has(&seen, page) && !has(&seen, kept), "{width} «{row}»: {seen:?}");
+                rail.set_settings(true); // «‹»
+                assert!(!rail.call_audio && !rail.call_test_open);
+            }
+        }
     }
 
     /// Desktop-only rows: none on a phone, each one still on the desktop systems that have it.

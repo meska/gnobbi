@@ -776,6 +776,7 @@ tab	Join	참여
 	Test	테스트
 	Testing…	테스트 중…
 	Call server	통화 서버
+	Call test	통화 테스트
 	Test tone sent and received through LiveKit	LiveKit을 통해 테스트 음을 보내고 받았습니다
 	The homeserver did not answer	홈서버가 응답하지 않았습니다
 	The homeserver has no sticky events (MSC4354)	홈서버에 스티키 이벤트가 없습니다 (MSC4354)

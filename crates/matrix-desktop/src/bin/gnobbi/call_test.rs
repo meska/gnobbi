@@ -1,4 +1,4 @@
-//! «Calls» in Settings, under the choices: the microphone recorded and played back here, and the
+//! «Call test», a page of the «Calls» settings: the microphone recorded and played back here, and the
 //! test of the server's calls (`matrix_desktop::call_test`). The server one only ever sends a tone.
 use crate::list::rgb;
 use eframe::egui::{self, RichText};
@@ -40,7 +40,7 @@ enum Meter {
 }
 
 impl State {
-    /// The drawer is gone: microphone and speaker are given back.
+    /// The page is left: microphone and speaker are given back.
     pub fn close(&mut self) {
         self.mic = Mic::Idle;
         self.server = None;
@@ -164,7 +164,24 @@ fn draw(ui: &mut egui::Ui, mic: Meter, server: Option<ServerTest>, busy: bool, t
     (mic_pressed, server_pressed)
 }
 
-pub fn rows(ui: &mut egui::Ui, state: &mut State, t: &DesignTokens) {
+pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, t: &DesignTokens) {
+    // Left by «‹», by the swipe or by another drawer: nothing keeps recording or playing behind.
+    if !rail.call_test_open {
+        rail.call_test.mic = Mic::Idle;
+    }
+    let mut back = false;
+    let state = &mut rail.call_test;
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "call-test-drawer", i18n::t("Call test"), rail.call_test_open, t, Some(&mut back), |ui, rect| {
+        crate::settings::page_body(ui, rect, |ui| rows(ui, state, t));
+    });
+    if back {
+        rail.set_settings(true);
+    } else if closed {
+        rail.call_test_open = false;
+    }
+}
+
+fn rows(ui: &mut egui::Ui, state: &mut State, t: &DesignTokens) {
     let mic = state.meter(ui.ctx());
     let (mic_pressed, server_pressed) = draw(ui, mic, state.server, state.busy, t);
     if mic_pressed {
@@ -198,7 +215,7 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
         let column = egui::Rect::from_min_size(safe.min, egui::vec2(width, safe.height()));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(column.shrink2(egui::vec2(20., 0.))));
         ui.spacing_mut().item_spacing.y = 6.;
-        crate::settings::section(&mut ui, i18n::t("Calls"), t);
+        ui.add_space(8.);
         draw(&mut ui, mic, server, false, t);
     });
 }
@@ -266,6 +283,23 @@ mod tests {
         assert_eq!(press(Meter::Idle, None, true, 1), (false, false));
         assert_eq!(press(Meter::Playing, None, true, 0), (true, false), "one can always stop");
         assert_eq!(press(Meter::Idle, Some(ServerTest::Running), false, 1), (false, false), "one test at a time");
+    }
+
+    #[test]
+    fn leaving_the_page_gives_the_microphone_back() {
+        let ctx = crate::icons::test_context();
+        let panel = Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(crate::rail::WIDTH, 600.)));
+        let mut rail = crate::rail::State { call_test: State { mic: Mic::Failed("x"), ..Default::default() }, call_test_open: true, panel, ..Default::default() };
+        let mut frame = |rail: &mut crate::rail::State| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(436., 600.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| page(ui.ctx(), rail, &matrix_desktop::DARK));
+            out.textures_delta.clear();
+        };
+        frame(&mut rail);
+        assert!(matches!(rail.call_test.mic, Mic::Failed(_)), "kept while the page is shown");
+        rail.set_settings(true); // «‹»
+        frame(&mut rail);
+        assert!(matches!(rail.call_test.mic, Mic::Idle));
     }
 
     #[test]

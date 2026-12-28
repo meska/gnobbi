@@ -58,7 +58,7 @@ pub fn settings(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> boo
             }
         });
     });
-    changed | crate::call_audio::show(ui, p, t)
+    changed
 }
 
 /// The one line of a failure.

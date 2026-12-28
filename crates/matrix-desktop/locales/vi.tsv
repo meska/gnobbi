@@ -928,6 +928,7 @@ emoji	Pin	Ghim
 	Test	Kiểm tra
 	Testing…	Đang kiểm tra…
 	Call server	Máy chủ cuộc gọi
+	Call test	Kiểm tra cuộc gọi
 	Test tone sent and received through LiveKit	Âm thử đã được gửi và nhận qua LiveKit
 	The homeserver did not answer	Máy chủ nhà không phản hồi
 	The homeserver has no sticky events (MSC4354)	Máy chủ nhà không có sự kiện dính (MSC4354)

@@ -902,6 +902,7 @@ emoji	Pin	Alfiler
 	Test	Probar
 	Testing…	Probando…
 	Call server	Servidor de llamadas
+	Call test	Prueba de llamada
 	Test tone sent and received through LiveKit	Tono de prueba enviado y recibido a través de LiveKit
 	The homeserver did not answer	El homeserver no respondió
 	The homeserver has no sticky events (MSC4354)	El homeserver no tiene eventos sticky (MSC4354)

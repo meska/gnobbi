@@ -1247,6 +1247,7 @@ emoji	Pin	Puntina
 	Test	Prova
 	Testing…	Prova in corso…
 	Call server	Server chiamate
+	Call test	Test chiamata
 	Test tone sent and received through LiveKit	Tono di prova inviato e ricevuto tramite LiveKit
 	The homeserver did not answer	L'homeserver non ha risposto
 	The homeserver has no sticky events (MSC4354)	L'homeserver non ha gli eventi sticky (MSC4354)

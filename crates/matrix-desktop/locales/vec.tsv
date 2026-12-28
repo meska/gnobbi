@@ -1085,6 +1085,7 @@ tab	Join	Vien drento
 	Test	Próa
 	Testing…	Drio proar…
 	Call server	Server de le ciamade
+	Call test	Próa ciamada
 	Test tone sent and received through LiveKit	Ton de próa mandà e ricevùo co LiveKit
 	The homeserver did not answer	L'homeserver no 'l ga rispòsto
 	The homeserver has no sticky events (MSC4354)	L'homeserver no 'l ga i eventi sticky (MSC4354)

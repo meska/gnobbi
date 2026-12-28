@@ -51,6 +51,9 @@ pub struct State {
     pub accounts: bool,
     /// «Personalizza»: look and size drawer, opened from the settings.
     pub customize: bool,
+    /// «Audio» and «Call test» of the calls: opened from the settings.
+    pub call_audio: bool,
+    pub call_test_open: bool,
     /// «Informazioni su Gnobbi»: opened from the settings.
     pub about: bool,
     /// «Cambia password»: opened from the settings.
@@ -77,7 +80,7 @@ pub struct State {
 impl State {
     /// Closes every drawer but the one being opened (`keep`: "edit", "settings", "devices", "accounts", "customize", "about" or "password").
     fn only(&mut self, keep: &str, on: bool) {
-        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page)] {
+        for (name, flag) in [("edit", &mut self.edit), ("settings", &mut self.settings), ("devices", &mut self.devices), ("accounts", &mut self.accounts), ("customize", &mut self.customize), ("call-audio", &mut self.call_audio), ("call-test", &mut self.call_test_open), ("about", &mut self.about), ("password", &mut self.password), ("email", &mut self.email), ("speech", &mut self.speech_page)] {
             if name == keep { *flag = on } else { *flag &= !on }
         }
     }
@@ -95,6 +98,12 @@ impl State {
 
     pub fn set_customize(&mut self, on: bool) { self.only("customize", on) }
 
+    #[cfg(feature = "calls")]
+    pub fn set_call_audio(&mut self, on: bool) { self.only("call-audio", on) }
+
+    #[cfg(feature = "calls")]
+    pub fn set_call_test(&mut self, on: bool) { self.only("call-test", on) }
+
     pub fn set_about(&mut self, on: bool) { self.only("about", on) }
 
     pub fn set_password(&mut self, on: bool) { self.only("password", on) }
@@ -105,7 +114,7 @@ impl State {
 
     pub fn close_drawers(&mut self) { self.only("", true) }
 
-    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.about || self.password || self.email || self.speech_page }
+    pub fn any_drawer(&self) -> bool { self.edit || self.settings || self.devices || self.accounts || self.customize || self.call_audio || self.call_test_open || self.about || self.password || self.email || self.speech_page }
 }
 
 /// One space of the rail tree.
@@ -1511,6 +1520,15 @@ mod tests {
         assert!(s.customize && !s.devices && !s.settings && !s.accounts && !s.edit);
         s.set_settings(true);
         assert!(s.settings && !s.customize);
+        #[cfg(feature = "calls")]
+        {
+            s.set_call_audio(true);
+            assert!(s.call_audio && !s.settings && s.any_drawer());
+            s.set_call_test(true);
+            assert!(s.call_test_open && !s.call_audio && s.any_drawer());
+            s.set_settings(true);
+            assert!(s.settings && !s.call_test_open);
+        }
         s.set_about(true);
         assert!(s.about && !s.settings && s.any_drawer());
         s.set_settings(true);

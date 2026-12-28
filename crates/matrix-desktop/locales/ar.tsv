@@ -842,6 +842,7 @@ emoji	Pin	دَبُّوس
 	Test	اختبار
 	Testing…	جارٍ الاختبار…
 	Call server	خادم المكالمات
+	Call test	اختبار المكالمة
 	Test tone sent and received through LiveKit	أُرسلت نغمة الاختبار واستُقبلت عبر LiveKit
 	The homeserver did not answer	لم يردّ الخادم
 	The homeserver has no sticky events (MSC4354)	الخادم لا يدعم الأحداث اللاصقة (MSC4354)

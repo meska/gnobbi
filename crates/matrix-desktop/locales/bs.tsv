@@ -776,6 +776,7 @@ tab	Join	Pridruži
 	Test	Testiraj
 	Testing…	Testiranje…
 	Call server	Server za pozive
+	Call test	Test poziva
 	Test tone sent and received through LiveKit	Testni ton je poslan i primljen preko LiveKita
 	The homeserver did not answer	Homeserver nije odgovorio
 	The homeserver has no sticky events (MSC4354)	Homeserver nema ljepljive događaje (MSC4354)

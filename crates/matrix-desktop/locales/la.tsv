@@ -1085,6 +1085,7 @@ tab	Join	Intra
 	Test	Proba
 	Testing…	Probatur…
 	Call server	Servitor vocationum
+	Call test	Proba vocationis
 	Test tone sent and received through LiveKit	Sonus probationis per LiveKit missus et receptus est
 	The homeserver did not answer	Servitor domesticus non respondit
 	The homeserver has no sticky events (MSC4354)	Servitori domestico desunt eventus haerentes (MSC4354)

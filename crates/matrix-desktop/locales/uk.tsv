@@ -927,6 +927,7 @@ emoji	Pin	Кнопка
 	Test	Перевірити
 	Testing…	Триває перевірка…
 	Call server	Сервер дзвінків
+	Call test	Перевірка виклику
 	Test tone sent and received through LiveKit	Тестовий сигнал надіслано й отримано через LiveKit
 	The homeserver did not answer	Homeserver не відповів
 	The homeserver has no sticky events (MSC4354)	На homeserver немає липких подій (MSC4354)

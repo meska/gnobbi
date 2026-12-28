@@ -842,6 +842,7 @@ emoji	Pin	Alfinete
 	Test	Testar
 	Testing…	Testando…
 	Call server	Servidor de chamadas
+	Call test	Teste de chamada
 	Test tone sent and received through LiveKit	Tom de teste enviado e recebido pelo LiveKit
 	The homeserver did not answer	O homeserver não respondeu
 	The homeserver has no sticky events (MSC4354)	O homeserver não tem eventos sticky (MSC4354)

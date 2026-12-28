@@ -776,6 +776,7 @@ tab	Join	הצטרפות
 	Test	בדיקה
 	Testing…	בודק…
 	Call server	שרת שיחות
+	Call test	בדיקת שיחה
 	Test tone sent and received through LiveKit	צליל הבדיקה נשלח והתקבל דרך LiveKit
 	The homeserver did not answer	שרת הבית לא ענה
 	The homeserver has no sticky events (MSC4354)	בשרת הבית אין אירועים דביקים (MSC4354)

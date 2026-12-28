@@ -1240,6 +1240,7 @@ emoji	Pin	Булавка
 	Test	Проверить
 	Testing…	Идёт проверка…
 	Call server	Сервер звонков
+	Call test	Проверка звонка
 	Test tone sent and received through LiveKit	Тестовый сигнал отправлен и получен через LiveKit
 	The homeserver did not answer	Homeserver не ответил
 	The homeserver has no sticky events (MSC4354)	На homeserver нет липких событий (MSC4354)

@@ -505,6 +505,7 @@ impl App {
         self.rail.accounts = false;
         self.rail.devices = false;
         self.rail.customize = false;
+        (self.rail.call_audio, self.rail.call_test_open) = (false, false);
         self.rail.about = false;
         self.rail.password = false;
         self.rail.email = false;
@@ -706,7 +707,7 @@ impl App {
         }
     }
 
-    /// The call test of Settings speaks for the shown account; closing the drawer ends it.
+    /// The call test of Settings speaks for the shown account; leaving its page ends it.
     #[cfg(feature = "calls")]
     fn sync_call_test(&mut self) {
         let test = &mut self.rail.call_test;
@@ -714,7 +715,7 @@ impl App {
         if std::mem::take(&mut test.asked) {
             s.calls.test();
         }
-        if !self.rail.settings {
+        if !self.rail.call_test_open {
             test.close();
             if s.calls.model.test != Some(matrix_desktop::call_state::ServerTest::Running) {
                 s.calls.model.test = None;
@@ -793,6 +794,7 @@ impl App {
                 self.rail.settings = false;
                 self.rail.devices = false;
                 self.rail.customize = false;
+                (self.rail.call_audio, self.rail.call_test_open) = (false, false);
                 self.rail.about = false;
                 self.rail.password = false;
                 self.rail.email = false;
@@ -1265,7 +1267,7 @@ impl eframe::App for App {
                     else if session.search_open { session.search_open = false; }
                 }
             }
-            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
+            if self.rail.settings || self.rail.accounts || self.rail.customize || self.rail.call_audio || self.rail.call_test_open || self.rail.about || self.rail.password || self.rail.email || self.rail.speech_page || self.pending_web.is_some() || session.new_open || session.explore.is_some() || session.quick_open || session.poll_open || session.poll_votes.is_some() || session.main_edit() || self.rail.devices || (session.viewer.is_some() && !session.viewer_in_window()) {
                 if let Some(thread) = &mut session.thread { thread.tail_visible = false; }
             }
             // Narrow layout with the chat list on top: the selected room is not on screen.
@@ -1956,6 +1958,10 @@ impl App {
                 }
                 "accounts" => self.rail.set_accounts(true),
                 "customize" => self.rail.set_customize(true),
+                #[cfg(feature = "calls")]
+                "call-audio" => self.rail.set_call_audio(true),
+                #[cfg(feature = "calls")]
+                "call-test" => self.rail.set_call_test(true),
                 _ => {}
             }
         }
@@ -3282,6 +3288,10 @@ impl App {
         self.sync_call_test();
         let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
+        #[cfg(feature = "calls")]
+        let new = new.or_else(|| call_audio::page(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t));
+        #[cfg(feature = "calls")]
+        call_test::page(ui.ctx(), &mut self.rail, t);
         // Drawn after the settings, which stay under them on a phone.
         #[cfg(feature = "stt-whisper")]
         let new = transcription::pages(ui.ctx(), &mut self.rail, &self.prefs, self.dirs.as_ref(), t).or(new);

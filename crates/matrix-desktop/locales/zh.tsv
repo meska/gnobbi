@@ -927,6 +927,7 @@ emoji	Pin	图钉
 	Test	测试
 	Testing…	正在测试…
 	Call server	通话服务器
+	Call test	通话测试
 	Test tone sent and received through LiveKit	测试音已通过 LiveKit 发送并接收
 	The homeserver did not answer	主服务器没有响应
 	The homeserver has no sticky events (MSC4354)	主服务器不支持粘性事件 (MSC4354)

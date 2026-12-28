@@ -1240,6 +1240,7 @@ emoji	Pin	Stecknadel
 	Test	Testen
 	Testing…	Test läuft…
 	Call server	Anrufserver
+	Call test	Anruftest
 	Test tone sent and received through LiveKit	Testton über LiveKit gesendet und empfangen
 	The homeserver did not answer	Der Homeserver hat nicht geantwortet
 	The homeserver has no sticky events (MSC4354)	Der Homeserver hat keine Sticky Events (MSC4354)

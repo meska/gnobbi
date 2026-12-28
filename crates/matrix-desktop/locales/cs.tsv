@@ -841,6 +841,7 @@ emoji	Pin	Špendlík
 	Test	Vyzkoušet
 	Testing…	Zkouší se…
 	Call server	Server pro hovory
+	Call test	Test hovoru
 	Test tone sent and received through LiveKit	Testovací tón byl odeslán a přijat přes LiveKit
 	The homeserver did not answer	Homeserver neodpověděl
 	The homeserver has no sticky events (MSC4354)	Homeserver nemá sticky události (MSC4354)

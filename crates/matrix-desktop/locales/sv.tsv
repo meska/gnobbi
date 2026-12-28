@@ -927,6 +927,7 @@ emoji	Pin	Häftstift
 	Test	Testa
 	Testing…	Testar…
 	Call server	Samtalsserver
+	Call test	Samtalstest
 	Test tone sent and received through LiveKit	Testtonen skickades och togs emot via LiveKit
 	The homeserver did not answer	Hemservern svarade inte
 	The homeserver has no sticky events (MSC4354)	Hemservern saknar klistriga händelser (MSC4354)

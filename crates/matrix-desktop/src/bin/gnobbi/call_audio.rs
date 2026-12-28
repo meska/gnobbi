@@ -1,15 +1,33 @@
-//! The «Audio» block of the «Calls» settings. Only what really does something is shown: a phone
+//! The «Audio» page of the «Calls» settings. Only what really does something is shown: a phone
 //! picks the devices and processes the sound itself (iOS does it in hardware, and Android is not
 //! verified), so there only the bitrate is chosen.
-use crate::settings::{choice, choice_cut, section, switch};
+use crate::settings::{choice, choice_cut, switch};
 use eframe::egui;
 use matrix_desktop::call::AudioSettings;
-use matrix_desktop::{DesignTokens, Preferences, i18n};
+use matrix_desktop::{AppDirs, DesignTokens, Preferences, i18n};
 use matrix_domain::call::CALL_KBPS;
 
+/// Draws the page; returns the new preferences when something changed (already saved).
+pub fn page(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferences, dirs: Option<&AppDirs>, t: &DesignTokens) -> Option<Preferences> {
+    let mut p = prefs.clone();
+    let (mut changed, mut back) = (false, false);
+    let closed = crate::rail::drawer_back(ctx, rail.panel, "call-audio-drawer", i18n::t("Audio"), rail.call_audio, t, Some(&mut back), |ui, rect| {
+        crate::settings::page_body(ui, rect, |ui| changed = show(ui, &mut p, t));
+    });
+    if back {
+        rail.set_settings(true);
+    } else if closed {
+        rail.call_audio = false;
+    }
+    if !changed {
+        return None;
+    }
+    crate::settings::persist(dirs, &p);
+    Some(p)
+}
+
 /// `true` when a choice changed.
-pub fn show(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
-    section(ui, i18n::t("Audio"), t);
+fn show(ui: &mut egui::Ui, p: &mut Preferences, t: &DesignTokens) -> bool {
     let phone = cfg!(any(target_os = "ios", target_os = "android"));
     let a = &mut p.call_audio;
     let mut changed = false;

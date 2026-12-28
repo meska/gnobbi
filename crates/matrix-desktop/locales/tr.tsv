@@ -776,6 +776,7 @@ tab	Join	Katıl
 	Test	Sına
 	Testing…	Sınanıyor…
 	Call server	Arama sunucusu
+	Call test	Arama testi
 	Test tone sent and received through LiveKit	Deneme sesi LiveKit üzerinden gönderildi ve alındı
 	The homeserver did not answer	Ana sunucu yanıt vermedi
 	The homeserver has no sticky events (MSC4354)	Ana sunucuda yapışkan olaylar yok (MSC4354)

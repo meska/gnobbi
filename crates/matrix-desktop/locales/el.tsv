@@ -927,6 +927,7 @@ emoji	Pin	Πινέζα
 	Test	Δοκιμή
 	Testing…	Γίνεται δοκιμή…
 	Call server	Διακομιστής κλήσεων
+	Call test	Δοκιμή κλήσης
 	Test tone sent and received through LiveKit	Ο δοκιμαστικός τόνος στάλθηκε και ελήφθη μέσω LiveKit
 	The homeserver did not answer	Ο homeserver δεν απάντησε
 	The homeserver has no sticky events (MSC4354)	Ο homeserver δεν έχει sticky συμβάντα (MSC4354)

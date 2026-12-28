@@ -841,6 +841,7 @@ emoji	Pin	ピン
 	Test	テスト
 	Testing…	テスト中…
 	Call server	通話サーバー
+	Call test	通話テスト
 	Test tone sent and received through LiveKit	テスト音をLiveKit経由で送受信しました
 	The homeserver did not answer	ホームサーバーが応答しません
 	The homeserver has no sticky events (MSC4354)	ホームサーバーはスティッキーイベントに対応していません (MSC4354)

@@ -1083,6 +1083,7 @@ tab	Join	yI'el
 	Test	yIwaH
 	Testing…	waHlu'taH…
 	Call server	QumwI' jan'a'
+	Call test	ghogh HablI' waH
 	Test tone sent and received through LiveKit	waH wab ngeHlu' 'ej Hevlu', LiveKit lo'
 	The homeserver did not answer	jangbe' homeserver
 	The homeserver has no sticky events (MSC4354)	sticky wanI' ghajbe' homeserver (MSC4354)
