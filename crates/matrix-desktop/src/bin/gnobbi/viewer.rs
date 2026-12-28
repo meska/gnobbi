@@ -125,8 +125,11 @@ pub enum Action {
     Origin,
 }
 
-/// The debug label: what the bytes are, on a dark box against the right edge of `screen`, from `top` down.
-fn format_label(painter: &egui::Painter, screen: egui::Rect, top: f32, format: &MediaFormat) {
+/// Around the text of the debug label.
+const TAG_PAD: egui::Vec2 = egui::vec2(8., 4.);
+
+/// The text of the debug label: what the bytes are, wrapped within `width`.
+fn format_text(painter: &egui::Painter, width: f32, format: &MediaFormat) -> std::sync::Arc<egui::Galley> {
     let mut lines = vec![format.mime.unwrap_or("application/octet-stream").to_owned()];
     let codecs: Vec<&str> = [&format.video, &format.audio].into_iter().flatten().map(String::as_str).collect();
     if !codecs.is_empty() { lines.push(codecs.join(" · ")); }
@@ -134,13 +137,8 @@ fn format_label(painter: &egui::Painter, screen: egui::Rect, top: f32, format: &
     let weight = (format.bytes > 0).then(|| matrix_engine::history::human_size(format.bytes));
     let facts: Vec<String> = [pixels, weight].into_iter().flatten().collect();
     if !facts.is_empty() { lines.push(facts.join(" · ")); }
-    let pad = egui::vec2(8., 4.);
     let font = egui::TextStyle::Small.resolve(&painter.ctx().global_style());
-    let galley = painter.layout(lines.join("\n"), font, egui::Color32::WHITE, screen.width() - 2. * (OVERLAY_INSET + pad.x));
-    let size = galley.size() + 2. * pad;
-    let rect = egui::Rect::from_min_size(egui::pos2(screen.right() - OVERLAY_INSET - size.x, top), size);
-    painter.rect_filled(rect, 8., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
-    painter.galley(rect.min + pad, galley, egui::Color32::WHITE);
+    painter.layout(lines.join("\n"), font, egui::Color32::WHITE, width - 2. * (OVERLAY_INSET + TAG_PAD.x))
 }
 
 fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
@@ -500,10 +498,12 @@ impl Viewer {
                 egui::Frame::NONE.show(ui, |ui| {
                 ui.set_min_size(canvas.size());
                 ui.set_max_size(canvas.size());
-                // Where the debug label starts: under the close button's corner, and under the top row where that reaches lower.
-                let mut label_top = screen.top() + OVERLAY_INSET + crate::metrics::button();
+                // With no bytes read there is no format to say.
+                let tag = self.debug.as_ref().and_then(Option::as_ref).map(|f| format_text(ui.painter(), screen.width(), f));
+                let tag_box = tag.as_ref().map(|g| (screen, g.size() + 2. * TAG_PAD));
+                let mut tag_at = None;
                 // On a tablet and on the desktop the bar takes its own strip above the picture.
-                if !full { self.top(ui, false, floating, (saves, sharing), transfer, &mut action); }
+                if !full { tag_at = self.top(ui, false, floating, (saves, sharing), transfer, tag_box, &mut action); }
                 let area = if full { canvas } else { ui.available_rect_before_wrap().intersect(screen) }; // the Area's own rect is not bounded by the window
                 // Where the media is fitted: the whole window upright; sideways between the notch sides so that nothing of it is hidden.
                 let media = if !full { area } else if window.width() > window.height() { egui::Rect::from_x_y_ranges(screen.x_range(), window.y_range()) } else { window };
@@ -555,17 +555,13 @@ impl Viewer {
                         ui.ctx().request_repaint();
                     }
                 }
-                // Taken before the fade: the debug label stays with the controls away.
-                let steady = ui.painter().clone();
-                if !full { label_top = label_top.max(area.top()); }
                 // Everything drawn from here on fades with the controls.
                 ui.multiply_opacity(alpha);
                 if full {
                     // After the picture, so that it is painted over it.
                     if shown_now {
                         let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen));
-                        self.top(&mut over, true, floating, (saves, sharing), transfer, &mut action);
-                        label_top = label_top.max(over.min_rect().bottom());
+                        tag_at = self.top(&mut over, true, floating, (saves, sharing), transfer, tag_box, &mut action);
                     }
                 }
                 if shown_now {
@@ -618,10 +614,11 @@ impl Viewer {
                     if close { action = Action::Close; }
                     if save { action = self.save_action(); }
                 }
+                // The debug label, painted only: it never takes a tap.
+                if let Some((text, at)) = tag.zip(tag_at) {
+                    ui.painter().rect_filled(at, 8., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
+                    ui.painter().galley(at.min + TAG_PAD, text, egui::Color32::WHITE);
                 }
-                // Painted only: it never takes a tap. With no bytes read there is no format to say.
-                if let Some(Some(format)) = &self.debug {
-                    format_label(&steady, screen, label_top + OVERLAY_INSET, format);
                 }
                 self.count_idle(ui, resp.layer_id, resp.id, used || moved || woke);
                 // Desktop: the pointer resting on the media leaves with the controls.
@@ -662,9 +659,11 @@ impl Viewer {
     }
 
     /// The top row, the transfer bar of a video being opened and the error of a failed picture; `over`: they float on the media.
-    fn top(&mut self, ui: &mut egui::Ui, over: bool, floating: bool, (saves, sharing): (bool, bool), transfer: Option<(u64, Option<u64>)>, action: &mut Action) {
-        if !self.fullscreen { ui.horizontal(|ui| {
-            if floating || over { ui.add_space(OVERLAY_INSET); }
+    /// `tag`: the screen and the size of the debug label; returns where it goes.
+    #[allow(clippy::too_many_arguments)]
+    fn top(&mut self, ui: &mut egui::Ui, over: bool, floating: bool, (saves, sharing): (bool, bool), transfer: Option<(u64, Option<u64>)>, tag: Option<(egui::Rect, egui::Vec2)>, action: &mut Action) -> Option<egui::Rect> {
+        let row = (!self.fullscreen).then(|| ui.horizontal(|ui| {
+            ui.add_space(OVERLAY_INSET);
             if !floating {
                 if bar_button(ui, crate::icons::Icon::X, i18n::t("Close"), over).clicked() { *action = Action::Close; }
                 if saves && sharing {
@@ -678,7 +677,16 @@ impl Viewer {
                 } else if saves && ui.add(egui::Button::new(i18n::t("Save as")).min_size(egui::Vec2::splat(crate::mobile::target(0.)))).clicked() { *action = self.save_action(); }
             }
             if !self.avatar && self.window.is_none() && bar_button(ui, crate::icons::Icon::ArrowSquareOut, i18n::t("Message"), over).clicked() { *action = Action::Origin; }
-        }); }
+        }).response.rect);
+        // The label goes on the buttons' row, top with top, where there is room; the desktop's close disc holds that corner.
+        let beside = tag.filter(|_| !floating).zip(row).and_then(|((screen, size), row)| {
+            let left = screen.right() - OVERLAY_INSET - size.x;
+            (left >= row.right() + OVERLAY_INSET).then(|| egui::Rect::from_min_size(egui::pos2(left, row.top()), size))
+        });
+        // What follows the row starts under the label too.
+        if let Some(at) = beside && ((self.opening && transfer.is_some()) || (self.failed && self.original.is_none())) {
+            ui.add_space((at.bottom() - ui.cursor().top()).max(0.));
+        }
         if self.opening && let Some((got, total)) = transfer {
             ui.add(egui::ProgressBar::new(crate::media_cards::fraction(got, total).unwrap_or(0.)).desired_height(6.).animate(total.is_none()));
         }
@@ -695,6 +703,12 @@ impl Viewer {
                 }
             }
         }
+        // No room on the row: under everything up there, and under the close disc's corner.
+        beside.or_else(|| tag.map(|(screen, size)| {
+            let corner = if floating { screen.top() + OVERLAY_INSET + crate::metrics::button() } else { screen.top() };
+            let top = ui.cursor().top().max(corner) + OVERLAY_INSET;
+            egui::Rect::from_min_size(egui::pos2(screen.right() - OVERLAY_INSET - size.x, top), size)
+        }))
     }
 
     /// Desktop only: a phone shows the share icon instead of «Save as», so there it is never asked.
