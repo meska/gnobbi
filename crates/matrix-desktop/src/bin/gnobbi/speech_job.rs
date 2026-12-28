@@ -116,6 +116,12 @@ fn spoken(detected: &Option<String>, asked: &Lang) -> Option<String> {
     detected.clone().or_else(|| match asked { Lang::Tag(code) => Some(code.clone()), Lang::Auto => None })
 }
 
+/// What settles «Auto» on a doubtful note: the language of the app, then those of the system.
+fn preferred_languages() -> Vec<String> {
+    let system = sys_locale::get_locales();
+    std::iter::once(matrix_desktop::i18n::current().to_owned()).chain(system).filter_map(|l| l.split(['-', '_']).next().map(str::to_lowercase)).collect()
+}
+
 /// `None`: the user cancelled, nothing to say.
 pub fn download_error(message: &str) -> Option<Error> {
     if message.to_ascii_lowercase().contains("cancel") { None }
@@ -475,7 +481,7 @@ impl Back {
                 let (dirs, path) = (self.dirs.clone(), model.clone());
                 // Size and hash at every job (the worker runs this on its own thread): the file may have changed since the first check.
                 let verify = Arc::new(move || if !path.is_file() { Err(SttError::NoModel) } else { models::open(&dirs, speech_model()).map(drop).map_err(|_| SttError::ModelInvalid) });
-                let sent = self.worker().is_some_and(|send| send(TranscribeCommand { id: job, pcm, lang, model, verify, cancel }));
+                let sent = self.worker().is_some_and(|send| send(TranscribeCommand { id: job, pcm, lang, prefer: preferred_languages(), model, verify, cancel }));
                 if !sent { self.pending.push(TranscribeEvent::Failed { id: job, error: SttError::Engine }); }
             }
             Order::Download(lang) => self.begin_download(lang),

@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Trascrizione su Linux, Windows e Mac meno recenti: con «Auto» un vocale breve non esce più in un'altra lingua quando il riconoscimento è incerto, e rumore o tasti senza parlato danno «Nessun parlato» invece di testo inventato.
 - Impostazioni: Trascrizione e Traduzione hanno ciascuna la sua pagina. In Traduzione c'è una riga per lingua (italiano, francese, tedesco, spagnolo, verso e dall'inglese), da scaricare o eliminare una alla volta; se c'è una sola direzione lo dice.
 - Videochiamate 1:1: nelle chiamate si vede la fotocamera dell'altro. La propria si accende e si spegne solo su Linux, dove le chiamate non sono ancora nei pacchetti.
 - Chiamate audio (beta) con Element Call anche su macOS e Windows a 64 bit, oltre che su iOS e Android. Non ancora su Linux e Windows ARM.

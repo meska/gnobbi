@@ -144,6 +144,13 @@ The speech-to-text feature (cargo feature `stt-whisper`) builds whisper.cpp and 
 - Conversion to ggml: `ggerganov/whisper.cpp`, MIT License (model card at that commit: `license: mit`).
 - Original weights: Whisper by OpenAI, MIT License, Copyright (c) 2022 OpenAI.
 
+## Voice activity model: Silero VAD v5.1.2 (ggml)
+
+- File `ggml-silero-v5.1.2.bin` (`crates/matrix-engine/vad/`), built into the `stt-whisper` builds: whisper only gets the parts of a voice note that contain speech.
+- Source: https://huggingface.co/ggml-org/whisper-vad (conversion to ggml, model card `license: mit`).
+- SHA-256: `29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf`.
+- Original model: Silero VAD (https://github.com/snakers4/silero-vad), MIT License, Copyright (c) 2020-present Silero Team.
+
 ## Native code: CTranslate2 and SentencePiece (translation)
 
 The translation feature (cargo feature `mt-local`) builds CTranslate2 from the sources bundled in the `ct2rs-sys` 0.12.0 crate and links SentencePiece through `sentencepiece-sys` 0.14.0 (built from the sources in the crate when the system has none). Intel MKL, CUDA, oneDNN and OpenBLAS are off.

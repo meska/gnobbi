@@ -49,6 +49,8 @@ pub struct TranscribeCommand {
     pub id: u64,
     pub pcm: Pcm16k,
     pub lang: Lang,
+    /// Languages this user is likely to speak, best first: they settle «Auto» when the audio alone does not.
+    pub prefer: Vec<String>,
     pub model: std::path::PathBuf,
     /// Runs on the job's thread right before the model file is opened: size and hash are checked at every
     /// opening, so a file altered after install never reaches the C++ parser.
@@ -84,7 +86,7 @@ pub fn start_whisper_worker() -> (tokio::sync::mpsc::Sender<TranscribeCommand>, 
                 }
                 if command.cancel.load(std::sync::atomic::Ordering::Acquire) { return Err(SttError::Cancelled); }
                 (command.verify)()?;
-                transcribe_whisper(command.pcm, &command.lang, &command.model, &command.cancel, |fraction| {
+                transcribe_whisper(command.pcm, &command.lang, &command.prefer, &command.model, &command.cancel, |fraction| {
                     let _ = progress.try_send(TranscribeEvent::Progress { id, fraction });
                 })
             }).await.unwrap_or(Err(SttError::Engine));
@@ -100,7 +102,7 @@ pub fn start_whisper_worker() -> (tokio::sync::mpsc::Sender<TranscribeCommand>, 
 
 // P10: on iOS the dependency is not even compiled, so the stub keeps the worker building.
 #[cfg(all(feature = "stt-whisper", target_os = "ios"))]
-fn transcribe_whisper(_: Pcm16k, _: &Lang, _: &std::path::Path, _: &std::sync::atomic::AtomicBool, _: impl FnMut(f32)) -> Result<Transcript, SttError> {
+fn transcribe_whisper(_: Pcm16k, _: &Lang, _: &[String], _: &std::path::Path, _: &std::sync::atomic::AtomicBool, _: impl FnMut(f32)) -> Result<Transcript, SttError> {
     Err(SttError::Unsupported)
 }
 
@@ -108,6 +110,7 @@ fn transcribe_whisper(_: Pcm16k, _: &Lang, _: &std::path::Path, _: &std::sync::a
 fn transcribe_whisper(
     pcm: Pcm16k,
     lang: &Lang,
+    prefer: &[String],
     model: &std::path::Path,
     cancel: &std::sync::atomic::AtomicBool,
     mut progress: impl FnMut(f32),
@@ -130,6 +133,10 @@ fn transcribe_whisper(
         .map_err(|_| SttError::ModelInvalid)?;
     if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
     if pcm.0.is_empty() || pcm.0.iter().all(|sample| *sample == 0.0) { return Err(SttError::NoSpeech); }
+    // Whisper invents text on noise: only what the voice detector hears as speech reaches it.
+    let threads = threads();
+    let pcm = speech_only(pcm, model, threads)?;
+    if cancel.load(Ordering::Acquire) { return Err(SttError::Cancelled); }
     let mut state = context.create_state().map_err(|_| SttError::Engine)?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_print_realtime(false);
@@ -137,9 +144,17 @@ fn transcribe_whisper(
     params.set_print_special(false);
     params.set_print_timestamps(false);
     params.set_debug_mode(false);
+    // «Auto» with a guess the audio does not support: settle it before the decoder starts.
+    let language = match language {
+        None if !prefer.is_empty() => {
+            state.pcm_to_mel(&pcm.0, threads as usize).map_err(|_| SttError::Engine)?;
+            let (_, probs) = state.lang_detect(0, threads as usize).map_err(|_| SttError::Engine)?;
+            settle_language(&probs, prefer)
+        }
+        chosen => chosen,
+    };
     params.set_language(language);
-    #[cfg(target_arch = "x86_64")]
-    params.set_n_threads(inference_threads(num_cpus::get_physical(), std::thread::available_parallelism().map_or(1, usize::from)));
+    params.set_n_threads(threads);
 
     unsafe extern "C" fn abort(data: *mut std::ffi::c_void) -> bool {
         // SAFETY: data points to the live AtomicBool until full() returns.
@@ -216,6 +231,74 @@ fn cpu_has(isa: &str) -> bool {
 #[cfg(all(feature = "stt-whisper", target_arch = "x86_64"))]
 fn inference_threads(physical: usize, available: usize) -> std::ffi::c_int {
     physical.min(available).clamp(1, 8) as std::ffi::c_int
+}
+
+/// Threads for every ggml call: `inference_threads` on x86_64, whisper's own default elsewhere.
+#[cfg(all(feature = "stt-whisper", not(target_os = "ios")))]
+fn threads() -> std::ffi::c_int {
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    #[cfg(target_arch = "x86_64")]
+    return inference_threads(num_cpus::get_physical(), available);
+    #[cfg(not(target_arch = "x86_64"))]
+    return available.min(4) as std::ffi::c_int;
+}
+
+/// Whisper's language when it is sure; otherwise the first preferred one (or English) that the audio
+/// does not clearly contradict. Measured on base-q5_1: right detections scored 0.85 or more, wrong ones
+/// (short Italian heard as German, Portuguese or Spanish) 0.69 or less.
+#[cfg(all(feature = "stt-whisper", not(target_os = "ios")))]
+fn settle_language(probs: &[f32], prefer: &[String]) -> Option<&'static str> {
+    let prob = |id: i32| usize::try_from(id).ok().and_then(|i| probs.get(i)).copied().unwrap_or(0.0);
+    let top = (0..probs.len() as i32).max_by(|a, b| prob(*a).total_cmp(&prob(*b)))?;
+    let id = if prob(top) >= 0.75 {
+        top
+    } else {
+        prefer.iter().map(String::as_str).chain(["en"])
+            // Latin is an interface language nobody speaks in a voice note.
+            .filter(|tag| !tag.contains('\0') && *tag != "la")
+            .filter_map(whisper_rs::get_lang_id)
+            .reduce(|best, next| if prob(next) > 3.0 * prob(best) { next } else { best })?
+    };
+    whisper_rs::get_lang_str(id)
+}
+
+/// Silero VAD v5.1.2 (MIT), small enough to ship inside the app; whisper.cpp only reads it from a file.
+#[cfg(all(feature = "stt-whisper", not(target_os = "ios")))]
+const VAD_MODEL: &[u8] = include_bytes!("../vad/ggml-silero-v5.1.2.bin");
+
+/// `pcm` without its long stretches of non-speech; `NoSpeech` if it has no speech at all.
+/// One second is kept around each stretch: tighter cuts lose words, and short notes stay whole.
+#[cfg(all(feature = "stt-whisper", not(target_os = "ios")))]
+fn speech_only(pcm: Pcm16k, model: &std::path::Path, threads: std::ffi::c_int) -> Result<Pcm16k, SttError> {
+    use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
+    let file = model.with_file_name("ggml-silero-v5.1.2.bin");
+    if std::fs::read(&file).ok().as_deref() != Some(VAD_MODEL) {
+        let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+        std::fs::write(&tmp, VAD_MODEL).and_then(|()| std::fs::rename(&tmp, &file)).map_err(|_| SttError::Engine)?;
+    }
+    let path = file.to_str().ok_or(SttError::Engine)?;
+    let mut params = WhisperVadContextParams::new();
+    params.set_n_threads(threads);
+    let mut vad = WhisperVadContext::new(path, params).map_err(|_| SttError::Engine)?;
+    let segments = vad.segments_from_samples(WhisperVadParams::new(), &pcm.0).map_err(|_| SttError::Engine)?;
+    // Timestamps are in hundredths of a second: 160 samples each.
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for segment in segments {
+        let start = (((segment.start - 100.0).max(0.0) * 160.0) as usize).min(pcm.0.len());
+        let end = (((segment.end + 100.0) * 160.0) as usize).min(pcm.0.len());
+        match ranges.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => ranges.push((start, end)),
+        }
+    }
+    if ranges.is_empty() { return Err(SttError::NoSpeech); }
+    // Whisper skips audio under one second: a lone «sì» is padded with silence.
+    const MIN: usize = 17_600;
+    let len: usize = ranges.iter().map(|(a, b)| b - a).sum();
+    let mut speech = Zeroizing::new(Vec::with_capacity(len.max(MIN)));
+    for (start, end) in ranges { speech.extend_from_slice(&pcm.0[start..end]); }
+    if speech.len() < MIN { speech.resize(MIN, 0.0); }
+    Ok(Pcm16k(speech))
 }
 
 /// Whisper writes non-speech as a bracketed tag (" [Musica]", "[BLANK_AUDIO]", "(music)", "♪"): not a transcript.
@@ -384,7 +467,7 @@ mod tests {
             assert!(output.status.success());
             let pcm = decode_bytes(output.stdout).expect("synthetic audio");
             let mut updates = Vec::new();
-            let result = transcribe_whisper(pcm, &Lang::Tag(voice.into()), &model, &cancel, |p| updates.push(p));
+            let result = transcribe_whisper(pcm, &Lang::Tag(voice.into()), &[], &model, &cancel, |p| updates.push(p));
             let transcript = result.expect("inference");
             assert!(transcript.text.to_lowercase().contains(expected));
             assert_eq!(transcript.lang.as_deref(), Some(voice));
@@ -394,13 +477,29 @@ mod tests {
         let output = Command::new("espeak-ng").args(["-v", "en", "--stdout", "Hello world, this is a voice message."]).output().unwrap();
         assert!(output.status.success());
         let pcm = decode_bytes(output.stdout).expect("synthetic audio");
-        let cancelled = transcribe_whisper(pcm, &Lang::Tag("en".into()), &model, &cancel, |_| {
+        let cancelled = transcribe_whisper(pcm, &Lang::Tag("en".into()), &[], &model, &cancel, |_| {
             cancel.store(true, std::sync::atomic::Ordering::Release);
         });
         assert!(matches!(cancelled, Err(SttError::Cancelled)));
         cancel.store(false, std::sync::atomic::Ordering::Release);
+        // «Auto» on the real model. Whisper alone hears the two-word Italian note as Russian.
+        for (voice, words) in [
+            ("it", "Ciao, a dopo."),
+            ("it", "Buongiorno a tutti, oggi vi racconto come è andata la riunione di ieri con il cliente. Abbiamo parlato dei tempi di consegna e del preventivo."),
+            ("en", "Hello, I will be late this evening, please start the meeting without me and send me the notes."),
+            ("de", "Guten Morgen, ich komme heute etwas später ins Büro, bitte fangt ohne mich mit der Besprechung an."),
+        ] {
+            let output = Command::new("espeak-ng").args(["-v", voice, "--stdout", words]).output().unwrap();
+            assert!(output.status.success());
+            let pcm = decode_bytes(output.stdout).expect("synthetic audio");
+            let heard = transcribe_whisper(pcm, &Lang::Auto, &["it".to_owned()], &model, &cancel, |_| {}).expect("inference");
+            assert_eq!(heard.lang.as_deref(), Some(voice), "{words}");
+        }
+        // No preferred language: nothing but the voice detector stands between this noise and invented text.
+        let noise = transcribe_whisper(Pcm16k(Zeroizing::new(desk_noise())), &Lang::Auto, &[], &model, &cancel, |_| {});
+        assert!(matches!(noise, Err(SttError::NoSpeech)));
         let silence = Pcm16k(Zeroizing::new(vec![0.0; 160_000]));
-        assert!(matches!(transcribe_whisper(silence, &Lang::Tag("it".into()), &model, &cancel, |_| {}), Err(SttError::NoSpeech)));
+        assert!(matches!(transcribe_whisper(silence, &Lang::Tag("it".into()), &[], &model, &cancel, |_| {}), Err(SttError::NoSpeech)));
     }
 
     /// TV-13 [TEST] CA-02 (WER), L5-L8: real model, fixtures from `STT_TEST_FIXTURES` (it-10s.ogg/.txt, en-10s.ogg/.txt), ffmpeg for the odd formats.
@@ -430,7 +529,7 @@ mod tests {
         let dir = PathBuf::from(std::env::var_os("STT_TEST_FIXTURES").expect("STT_TEST_FIXTURES"));
         let wer_max: f32 = std::env::var("STT_WER_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(0.60);
         let cancel = AtomicBool::new(false);
-        let run = |pcm: Pcm16k, lang: &str| transcribe_whisper(pcm, &Lang::Tag(lang.into()), &model, &cancel, |_| {});
+        let run = |pcm: Pcm16k, lang: &str| transcribe_whisper(pcm, &Lang::Tag(lang.into()), &[], &model, &cancel, |_| {});
         let ffmpeg = |args: &[&str], source: &std::path::Path| -> Vec<u8> {
             let out = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(source).args(args).arg("-").output().unwrap();
             assert!(out.status.success(), "ffmpeg {args:?}");
@@ -491,6 +590,7 @@ mod tests {
                 id,
                 pcm: Pcm16k(Zeroizing::new(Vec::new())),
                 lang: Lang::Auto,
+                prefer: Vec::new(),
                 model: "missing-model".into(),
                 verify: Arc::new(|| Ok(())),
                 cancel: Arc::new(AtomicBool::new(false)),
@@ -509,6 +609,7 @@ mod tests {
                 id,
                 pcm: Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
                 lang: Lang::Tag("it".into()),
+                prefer: Vec::new(),
                 model: "missing-model".into(),
                 verify: Arc::new(|| Ok(())),
                 cancel: Arc::new(AtomicBool::new(id == 0)),
@@ -531,6 +632,7 @@ mod tests {
                 id,
                 pcm: Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
                 lang: Lang::Tag("it".into()),
+                prefer: Vec::new(),
                 // Missing path: had whisper been reached the answer would be NoModel, not ModelInvalid.
                 model: "missing-model".into(),
                 verify: Arc::new(move || { checks.fetch_add(1, Ordering::SeqCst); Err(SttError::ModelInvalid) }),
@@ -558,6 +660,7 @@ mod tests {
         assert!(matches!(transcribe_whisper(
             Pcm16k(Zeroizing::new(vec![0.0; LIMITE_DURATA as usize * 16_000 + 1])),
             &Lang::Auto,
+            &[],
             std::path::Path::new("missing-model"),
             &cancelled,
             |_| {},
@@ -615,6 +718,7 @@ mod tests {
             assert!(matches!(transcribe_whisper(
                 Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
                 &Lang::Tag(language.into()),
+                &[],
                 std::path::Path::new("missing-model"),
                 &cancelled,
                 |_| {},
@@ -629,6 +733,7 @@ mod tests {
         assert!(matches!(transcribe_whisper(
             Pcm16k(Zeroizing::new(vec![0.0; 16_000])),
             &Lang::Tag("it".into()),
+            &[],
             std::path::Path::new("missing-model"),
             &cancelled,
             |_| {},
@@ -703,4 +808,64 @@ mod tests {
     fn unsupported_input_returns_decode() {
         assert!(matches!(decode_bytes(vec![1, 2, 3]), Err(SttError::Decode)));
     }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn auto_keeps_a_sure_language_and_settles_a_doubtful_one() {
+        let probs = |pairs: &[(&str, f32)]| {
+            let mut probs = vec![0.0; whisper_rs::get_lang_max_id() as usize + 1];
+            for (tag, p) in pairs { probs[whisper_rs::get_lang_id(tag).unwrap() as usize] = *p; }
+            probs
+        };
+        let italian = ["it".to_owned()];
+        // Probabilities measured on short Italian clips that «Auto» got wrong.
+        for doubtful in [
+            &[("de", 0.354), ("it", 0.083), ("en", 0.040)][..],
+            &[("pt", 0.345), ("el", 0.180), ("en", 0.040), ("it", 0.036)],
+            &[("es", 0.686), ("it", 0.196), ("en", 0.032)],
+        ] {
+            assert_eq!(settle_language(&probs(doubtful), &italian), Some("it"), "{doubtful:?}");
+        }
+        // A language heard for sure stays, preferred or not.
+        for tag in ["en", "de", "ru"] { assert_eq!(settle_language(&probs(&[(tag, 0.95), ("it", 0.01)]), &italian), Some(tag)); }
+        // Doubtful but clearly more English than Italian.
+        assert_eq!(settle_language(&probs(&[("en", 0.60), ("it", 0.02)]), &italian), Some("en"));
+        // A Latin interface does not turn a doubtful note into Latin.
+        assert_eq!(settle_language(&probs(&[("pt", 0.4), ("la", 0.3), ("en", 0.1)]), &["la".to_owned()]), Some("en"));
+        // The app's language, then the system's; a tag whisper does not know is skipped.
+        let both = ["xx".to_owned(), "de".to_owned(), "it".to_owned()];
+        assert_eq!(settle_language(&probs(&[("pt", 0.4), ("it", 0.1), ("de", 0.05)]), &both), Some("de"));
+        assert_eq!(settle_language(&probs(&[("pt", 0.4), ("it", 0.2), ("de", 0.05)]), &both), Some("it"));
+    }
+
+    /// A phone left on a desk, no speech: low rumble, hiss and irregular key clicks. Thirty seconds of it in
+    /// «Auto» without the voice detector came out of whisper as «Autocool Artestyle Artestyle…».
+    #[cfg(feature = "stt-whisper")]
+    fn desk_noise() -> Vec<f32> {
+        let mut seed = 1_u32;
+        let mut random = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; (seed as f32 / u32::MAX as f32) * 2.0 - 1.0 };
+        let mut low = 0.0_f32;
+        let mut samples: Vec<f32> = (0..60 * 16_000).map(|_| { low = 0.97 * low + 0.03 * random(); 0.005 * (low * 4.0 + 0.3 * random()) }).collect();
+        let mut t = 0.0_f32;
+        while t < 59.0 {
+            t += if random() > -0.78 { 0.19 + 0.11 * random() } else { 3.5 + 2.5 * random() };
+            let loudness = 0.275 + 0.225 * random();
+            let at = (t * 16_000.0) as usize;
+            for k in 0..240 { if at + k < samples.len() { samples[at + k] += loudness * random() * (-(k as f32) / 40.0).exp(); } }
+        }
+        samples.truncate(30 * 16_000);
+        samples
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn a_note_with_only_noise_and_typing_has_no_speech() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-vad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let heard = speech_only(Pcm16k(Zeroizing::new(desk_noise())), &dir.join("model.bin"), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(heard, Err(SttError::NoSpeech)));
+    }
+
 }
+
