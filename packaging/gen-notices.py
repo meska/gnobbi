@@ -46,6 +46,11 @@ ANNOTATIONS = {
         "modifications (the SFU's sif trailer is not applied; remote audio starts disabled; accepting a track opens its playout); "
         "provenance, modified files and license in vendor/livekit-0.15.0/GNOBBI-PATCH.md and "
         "vendor/livekit-0.15.0.patch.",
+    ("libwebrtc", "0.5.2"):
+        "https://github.com/livekit/rust-sdks — vendored with local "
+        "modifications (accepting remote audio is checked and applied in one step); "
+        "provenance, modified files and license in vendor/libwebrtc-0.5.2/GNOBBI-PATCH.md and "
+        "vendor/libwebrtc-0.5.2.patch.",
     ("webrtc-sys", "0.4.2"):
         "https://github.com/livekit/rust-sdks — vendored with local "
         "modifications (remote audio is played only after the application accepts it); "

@@ -64,6 +64,9 @@ class RtpTransceiver {
 
   RtpTransceiverDirection current_direction() const;
 
+  // Gnobbi: livekit_ffi::allow_remote_audio() for the receiver's SSRC, if it receives.
+  size_t allow_remote_audio() const;
+
   RtpTransceiverDirection fired_direction() const;
 
   void stop_standard() const;

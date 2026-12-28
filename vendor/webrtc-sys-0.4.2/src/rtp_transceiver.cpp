@@ -18,6 +18,7 @@
 
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
+#include "livekit/audio_mixer.h"
 
 namespace livekit_ffi {
 
@@ -92,6 +93,23 @@ RtpTransceiverDirection RtpTransceiver::current_direction() const {
   return static_cast<RtpTransceiverDirection>(
       transceiver_->current_direction().value_or(
           webrtc::RtpTransceiverDirection::kInactive));
+}
+
+size_t RtpTransceiver::allow_remote_audio() const {
+  // Gnobbi: one task on the signaling thread, so no description of the SFU can be applied
+  // between reading the SSRC and opening the stream.
+  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> size_t {
+    // Until the answer is applied our stream may not be in the mixer yet, and the only stream
+    // with its SSRC could be one the SFU made up on another section.
+    const auto direction = transceiver_->current_direction();
+    if (direction != webrtc::RtpTransceiverDirection::kRecvOnly &&
+        direction != webrtc::RtpTransceiverDirection::kSendRecv)
+      return 0;
+    for (const auto& encoding :
+         transceiver_->receiver()->GetParameters().encodings)
+      if (encoding.ssrc) return livekit_ffi::allow_remote_audio(*encoding.ssrc);
+    return 0;
+  });
 }
 
 RtpTransceiverDirection RtpTransceiver::fired_direction() const {

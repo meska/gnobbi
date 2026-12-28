@@ -390,7 +390,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - libm 0.2.16 — MIT — https://github.com/rust-lang/compiler-builtins
 - libredox 0.1.25 — MIT — https://gitlab.redox-os.org/redox-os/libredox.git
 - libsqlite3-sys 0.39.1 — MIT — https://github.com/rusqlite/rusqlite
-- libwebrtc 0.5.2 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- libwebrtc 0.5.2 — Apache-2.0 — https://github.com/livekit/rust-sdks — vendored with local modifications (accepting remote audio is checked and applied in one step); provenance, modified files and license in vendor/libwebrtc-0.5.2/GNOBBI-PATCH.md and vendor/libwebrtc-0.5.2.patch.
 - linebender_resource_handle 0.1.1 — Apache-2.0 OR MIT — https://github.com/linebender/raw_resource_handle
 - link-cplusplus 1.0.12 — MIT OR Apache-2.0 — https://github.com/dtolnay/link-cplusplus
 - linux-raw-sys 0.12.1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/sunfishcode/linux-raw-sys
@@ -905,6 +905,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - windows-result 0.4.1 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
 - windows-strings 0.101.0 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
 - windows-strings 0.5.1 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
+- windows-sys 0.101.0 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
 - windows-sys 0.45.0 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
 - windows-sys 0.52.0 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
 - windows-sys 0.59.0 — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
@@ -1026,8 +1027,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - Phosphor Icons, version 2.1 (the version string inside both font files is «Version 2.1»). Copyright (c) 2023 Phosphor Icons (licence file of the `core` repository); the font files name the licence of the `homepage` repository, which carries Copyright (c) 2020 Phosphor Icons. The MIT texts differ only in the year.
 - Source: https://github.com/phosphor-icons/core (icon set). The repository has no tag for version 2.1, so the source is not pinned to a tag.
-- SHA-256 `d56fc73ee61b19d8ccf88c7adfea5448f3ca621a84f7365b694159f15aa4db36`: `crates/matrix-desktop/assets/fonts/Phosphor-subset.ttf` (Regular weight).
-- SHA-256 `0871861c05c1d9edd77daf27f65886fbba5bf80d8367b9d29108f18718af314e`: `crates/matrix-desktop/assets/fonts/Phosphor-Fill-subset.ttf` (Fill weight, for active and selected states).
+- SHA-256 `e35b3990f6877e1a0639f47deebb509d3e0c4a3be40ea221aaccafc4b1c592e7`: `crates/matrix-desktop/assets/fonts/Phosphor-subset.ttf` (Regular weight).
+- SHA-256 `c9cbf927fc276227790a78d0c55006e675a56379f99e00099ff2c1cf62ab4b87`: `crates/matrix-desktop/assets/fonts/Phosphor-Fill-subset.ttf` (Fill weight, for active and selected states).
 - Both files are subsets of the upstream fonts: they contain only the glyphs the app uses, listed in `crates/matrix-desktop/src/bin/gnobbi/icons.rs`.
 - The fonts are embedded in the binary at build time. Licence text (MIT):
 

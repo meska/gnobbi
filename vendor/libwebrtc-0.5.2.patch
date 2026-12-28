@@ -1,0 +1,17 @@
+--- a/src/rtp_transceiver.rs	2006-07-24 03:21:28
++++ b/src/rtp_transceiver.rs	2026-12-28 12:43:55
+@@ -52,6 +52,14 @@
+         self.handle.current_direction()
+     }
+
++    /// Gnobbi: opens the playout gate of our patched `webrtc-sys` for the stream of the
++    /// receiver, if the transceiver receives. Returns how many streams have its SSRC, 0 while
++    /// there is nothing to open; only exactly 1 is opened.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn allow_remote_audio(&self) -> usize {
++        self.handle.sys_handle.allow_remote_audio()
++    }
++
+     pub fn direction(&self) -> RtpTransceiverDirection {
+         self.handle.direction()
+     }

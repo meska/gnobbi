@@ -1,18 +1,5 @@
---- a/Cargo.toml	2006-07-24 03:21:28
-+++ b/Cargo.toml	2026-12-28 11:42:23
-@@ -165,6 +165,10 @@
-
- [dependencies.libloading]
- version = "0.8.6"
-+
-+# Gnobbi: `RemoteAudioTrack::enable` opens the playout gate of our patched copy.
-+[dependencies.webrtc-sys]
-+version = "=0.4.2"
-
- [dependencies.libwebrtc]
- version = "0.5.2"
 --- a/src/room/mod.rs	2006-07-24 03:21:28
-+++ b/src/room/mod.rs	2026-12-28 11:42:23
++++ b/src/room/mod.rs	2026-12-28 12:42:42
 @@ -747,9 +747,8 @@
          .await?;
          let rtc_engine = Arc::new(rtc_engine);
@@ -26,7 +13,7 @@
          let pi = join_response.participant.unwrap();
          let pi_kind = pi.kind().into();
 --- a/src/room/participant/remote_participant.rs	2006-07-24 03:21:28
-+++ b/src/room/participant/remote_participant.rs	2026-12-28 11:42:23
++++ b/src/room/participant/remote_participant.rs	2026-12-28 12:42:42
 @@ -226,7 +226,7 @@
              });
 
@@ -37,8 +24,8 @@
              remote_publication.set_track(Some(track)); // This will fire TrackSubscribed on the
                                                         // publication
 --- a/src/room/track/remote_audio_track.rs	2006-07-24 03:21:28
-+++ b/src/room/track/remote_audio_track.rs	2026-12-28 11:42:23
-@@ -71,10 +71,53 @@
++++ b/src/room/track/remote_audio_track.rs	2026-12-28 12:43:55
+@@ -71,8 +71,39 @@
          self.inner.rtc_track.enabled()
      }
 
@@ -60,26 +47,14 @@
 +            }
 +            log::warn!("remote audio {} never reached the mixer, it stays silent", track.sid());
 +        });
-     }
-
++    }
++
 +    /// Whether there is nothing left to wait for.
 +    fn open_playout(&self) -> bool {
 +        let Some(transceiver) = self.transceiver() else {
 +            return false;
 +        };
-+        // Until the answer is applied our stream may not be in the mixer yet, and the only stream
-+        // with its SSRC could be one the SFU made up on another section.
-+        if !matches!(
-+            transceiver.current_direction(),
-+            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv)
-+        ) {
-+            return false;
-+        }
-+        let encodings = transceiver.receiver().parameters().encodings;
-+        let Some(encoding) = encodings.into_iter().find(|encoding| encoding.has_ssrc) else {
-+            return false;
-+        };
-+        let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(encoding.ssrc);
++        let streams = transceiver.allow_remote_audio();
 +        if streams > 1 {
 +            log::warn!(
 +                "remote audio {} shares its ssrc with another stream, both stay silent",
@@ -87,13 +62,11 @@
 +            );
 +        }
 +        streams != 0
-+    }
-+
-     pub fn disable(&self) {
-         self.inner.rtc_track.set_enabled(false);
      }
+
+     pub fn disable(&self) {
 --- a/src/rtc_engine/rtc_events.rs	2006-07-24 03:21:28
-+++ b/src/rtc_engine/rtc_events.rs	2026-12-28 11:42:23
++++ b/src/rtc_engine/rtc_events.rs	2026-12-28 12:42:42
 @@ -111,6 +111,11 @@
 
  fn on_track(target: proto::SignalTarget, emitter: RtcEmitter) -> rtc::peer_connection::OnTrack {

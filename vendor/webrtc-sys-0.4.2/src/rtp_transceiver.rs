@@ -55,6 +55,7 @@ pub mod ffi {
         fn direction(self: &RtpTransceiver) -> RtpTransceiverDirection;
         fn set_direction(self: &RtpTransceiver, direction: RtpTransceiverDirection) -> Result<()>;
         fn current_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
+        fn allow_remote_audio(self: &RtpTransceiver) -> usize;
         fn fired_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
         fn stop_standard(self: &RtpTransceiver) -> Result<()>;
         fn set_codec_preferences(

@@ -35,8 +35,6 @@ pub mod ffi {
 
         fn create_audio_mixer() -> UniquePtr<AudioMixer>;
 
-        fn allow_remote_audio(ssrc: u32) -> usize;
-
         type NativeAudioFrame;
 
         unsafe fn update_frame(

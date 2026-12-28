@@ -96,19 +96,7 @@ impl RemoteAudioTrack {
         let Some(transceiver) = self.transceiver() else {
             return false;
         };
-        // Until the answer is applied our stream may not be in the mixer yet, and the only stream
-        // with its SSRC could be one the SFU made up on another section.
-        if !matches!(
-            transceiver.current_direction(),
-            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv)
-        ) {
-            return false;
-        }
-        let encodings = transceiver.receiver().parameters().encodings;
-        let Some(encoding) = encodings.into_iter().find(|encoding| encoding.has_ssrc) else {
-            return false;
-        };
-        let streams = webrtc_sys::audio_mixer::ffi::allow_remote_audio(encoding.ssrc);
+        let streams = transceiver.allow_remote_audio();
         if streams > 1 {
             log::warn!(
                 "remote audio {} shares its ssrc with another stream, both stay silent",

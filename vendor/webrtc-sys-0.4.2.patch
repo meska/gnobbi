@@ -1,11 +1,11 @@
 --- a/include/livekit/audio_mixer.h	2006-07-24 03:21:28
-+++ b/include/livekit/audio_mixer.h	2026-12-28 11:42:24
++++ b/include/livekit/audio_mixer.h	2026-12-28 12:43:55
 @@ -34,6 +34,12 @@
 
  namespace livekit_ffi {
 
 +// Gnobbi: the mixer of the playout path. A remote stream is silent there until
-+// allow_remote_audio() is given its SSRC.
++// allow_remote_audio() is given its SSRC (by RtpTransceiver::allow_remote_audio()).
 +webrtc::scoped_refptr<webrtc::AudioMixer> create_gated_mixer();
 +// Opens the stream with this SSRC if exactly one exists. Returns how many have it.
 +size_t allow_remote_audio(uint32_t ssrc);
@@ -13,9 +13,21 @@
  class NativeAudioFrame {
   public:
    NativeAudioFrame(webrtc::AudioFrame* frame) : frame_(frame) {}
+--- a/include/livekit/rtp_transceiver.h	2006-07-24 03:21:28
++++ b/include/livekit/rtp_transceiver.h	2026-12-28 12:43:55
+@@ -64,6 +64,9 @@
+
+   RtpTransceiverDirection current_direction() const;
+
++  // Gnobbi: livekit_ffi::allow_remote_audio() for the receiver's SSRC, if it receives.
++  size_t allow_remote_audio() const;
++
+   RtpTransceiverDirection fired_direction() const;
+
+   void stop_standard() const;
 --- a/src/audio_mixer.cpp	2006-07-24 03:21:28
-+++ b/src/audio_mixer.cpp	2026-12-28 11:42:24
-@@ -16,16 +16,148 @@
++++ b/src/audio_mixer.cpp	2026-12-28 12:42:42
+@@ -16,15 +16,147 @@
 
  #include "livekit/audio_mixer.h"
 
@@ -35,7 +47,7 @@
 
  namespace livekit_ffi {
 +namespace {
-
++
 +// Gnobbi: WebRTC plays a remote stream as soon as it exists, so also what arrived before the
 +// application put a decryptor on it. Here every stream starts closed.
 +constexpr int64_t kClosed = INT64_MAX;
@@ -160,23 +172,11 @@
 +  if (count == 1) match->open();
 +  return count;
 +}
-+
+
  AudioMixer::AudioMixer() {
    audio_mixer_ = webrtc::AudioMixerImpl::Create();
- }
---- a/src/audio_mixer.rs	2006-07-24 03:21:28
-+++ b/src/audio_mixer.rs	2026-12-28 11:42:24
-@@ -35,6 +35,8 @@
-
-         fn create_audio_mixer() -> UniquePtr<AudioMixer>;
-
-+        fn allow_remote_audio(ssrc: u32) -> usize;
-+
-         type NativeAudioFrame;
-
-         unsafe fn update_frame(
 --- a/src/peer_connection_factory.cpp	2006-07-24 03:21:28
-+++ b/src/peer_connection_factory.cpp	2026-12-28 11:42:24
++++ b/src/peer_connection_factory.cpp	2026-12-28 12:42:42
 @@ -36,6 +36,7 @@
  #include "api/audio/audio_device.h"
  #include "api/audio_options.h"
@@ -194,8 +194,16 @@
    auto video_encoder_factory =
        std::make_unique<livekit_ffi::VideoEncoderFactory>();
 --- a/src/rtp_transceiver.cpp	2006-07-24 03:21:28
-+++ b/src/rtp_transceiver.cpp	2026-12-28 11:42:24
-@@ -88,8 +88,10 @@
++++ b/src/rtp_transceiver.cpp	2026-12-28 12:43:55
+@@ -18,6 +18,7 @@
+
+ #include "api/peer_connection_interface.h"
+ #include "api/scoped_refptr.h"
++#include "livekit/audio_mixer.h"
+
+ namespace livekit_ffi {
+
+@@ -88,8 +89,27 @@
  }
 
  RtpTransceiverDirection RtpTransceiver::current_direction() const {
@@ -204,6 +212,33 @@
 -      transceiver_->current_direction().value());
 +      transceiver_->current_direction().value_or(
 +          webrtc::RtpTransceiverDirection::kInactive));
++}
++
++size_t RtpTransceiver::allow_remote_audio() const {
++  // Gnobbi: one task on the signaling thread, so no description of the SFU can be applied
++  // between reading the SSRC and opening the stream.
++  return rtc_runtime_->signaling_thread()->BlockingCall([this]() -> size_t {
++    // Until the answer is applied our stream may not be in the mixer yet, and the only stream
++    // with its SSRC could be one the SFU made up on another section.
++    const auto direction = transceiver_->current_direction();
++    if (direction != webrtc::RtpTransceiverDirection::kRecvOnly &&
++        direction != webrtc::RtpTransceiverDirection::kSendRecv)
++      return 0;
++    for (const auto& encoding :
++         transceiver_->receiver()->GetParameters().encodings)
++      if (encoding.ssrc) return livekit_ffi::allow_remote_audio(*encoding.ssrc);
++    return 0;
++  });
  }
 
  RtpTransceiverDirection RtpTransceiver::fired_direction() const {
+--- a/src/rtp_transceiver.rs	2006-07-24 03:21:28
++++ b/src/rtp_transceiver.rs	2026-12-28 12:43:55
+@@ -55,6 +55,7 @@
+         fn direction(self: &RtpTransceiver) -> RtpTransceiverDirection;
+         fn set_direction(self: &RtpTransceiver, direction: RtpTransceiverDirection) -> Result<()>;
+         fn current_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
++        fn allow_remote_audio(self: &RtpTransceiver) -> usize;
+         fn fired_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
+         fn stop_standard(self: &RtpTransceiver) -> Result<()>;
+         fn set_codec_preferences(
