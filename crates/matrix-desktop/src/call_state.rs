@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 pub use matrix_domain::call::{CallError, CallEvent};
+use matrix_domain::notifications::PreviewContent;
+pub use matrix_engine::push::CallFilter;
 
 /// A call nobody else has entered by then ends: the ring lasts 30 s.
 const UNANSWERED: Duration = Duration::from_secs(40);
@@ -85,6 +87,7 @@ pub enum Update {
         room: String,
         event: String,
         left: Duration,
+        contact: bool,
     },
     RingOver {
         event: String,
@@ -136,6 +139,8 @@ pub struct Model {
     pub capable: bool,
     pub call: Option<Active>,
     pub ring: Option<Incoming>,
+    /// «Receive calls» and «Calls from», as the settings have them now.
+    pub filter: CallFilter,
     ids: u64,
 }
 
@@ -195,6 +200,11 @@ impl Model {
         (self.capable && !self.busy()).then(|| self.begin(room, false, now))
     }
 
+    /// A call notification of the sync that must not alert.
+    pub fn silences(&self, content: &PreviewContent) -> bool {
+        matches!(content, PreviewContent::Call { contact } if !self.filter.allows(*contact))
+    }
+
     /// A ring the push service already rang for: the sync may not have brought it (nor the server's capability) yet.
     pub fn ring_pushed(&mut self, room: String, event: String, now: Instant) {
         if !self.busy() {
@@ -252,9 +262,9 @@ impl Model {
     pub fn update(&mut self, update: Update, now: Instant) -> Option<Cmd> {
         match update {
             Update::Capable(capable) => self.capable = capable,
-            Update::Ring { room, event, left } => {
+            Update::Ring { room, event, left, contact } => {
                 // Busy, or we are calling each other: the running call stays.
-                if self.capable && !self.busy() {
+                if self.capable && !self.busy() && self.filter.allows(contact) {
                     self.ring = Some(Incoming {
                         room,
                         event,
@@ -366,6 +376,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_filter_decides_who_rings_and_who_alerts() {
+        let update = |contact| Update::Ring { room: "!r".into(), event: "$e".into(), left: Duration::from_secs(30), contact };
+        for (receive, contacts_only, contact, rings) in [
+            (true, false, false, true),
+            (true, true, true, true),
+            (true, true, false, false),
+            (false, false, true, false),
+        ] {
+            let (mut m, t) = model();
+            m.filter = CallFilter { receive, contacts_only };
+            m.update(update(contact), t);
+            assert_eq!(m.ring.is_some(), rings, "{receive} {contacts_only} {contact}");
+            assert_eq!(m.silences(&PreviewContent::Call { contact }), !rings, "{receive} {contacts_only} {contact}");
+            assert!(!m.silences(&PreviewContent::Image));
+        }
+    }
+
     fn ring(m: &mut Model, now: Instant) {
         let left = Duration::from_secs(30);
         m.update(
@@ -373,6 +401,7 @@ mod tests {
                 room: "!r".into(),
                 event: "$e".into(),
                 left,
+                contact: false,
             },
             now,
         );

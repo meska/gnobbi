@@ -1169,7 +1169,7 @@ impl Session {
                 self.notifications.set_enabled(notifications);
                 self.notifications.set_message_preview(preview);
                 self.raise_alert(&scope, Some(matrix_domain::notifications::MessagePreview {
-                    content: matrix_domain::notifications::PreviewContent::Call,
+                    content: matrix_domain::notifications::PreviewContent::Call { contact: true }, // the filter let it ring
                     sender: name,
                     direct: true,
                     sender_avatar: None,
@@ -1289,6 +1289,8 @@ impl Session {
                     self.notifications.set_message_preview(preview);
                     let reading = matrix_desktop::notifications::reading(self.reading.0, self.sidebar.selected().map(|r| &r.scope), &scope)
                         || self.windows.iter().any(|(s, w)| *s == scope && w.reading.0);
+                    #[cfg(feature = "calls")]
+                    let reading = reading || message.as_ref().is_some_and(|m| self.calls.model.silences(&m.content));
                     if !reading {
                         self.raise_alert(&scope, message);
                     }

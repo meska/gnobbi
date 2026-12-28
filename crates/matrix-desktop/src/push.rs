@@ -1,7 +1,7 @@
 //! Remote push (iOS APNs, Android FCM): the device token feeds the Matrix pushers of every account (`matrix_engine::push`),
 //! as long as the app's Notifications switch is on. iOS phase 2 (Notification Service Extension: decrypted content, room opening on tap) is not here.
 use crate::AppDirs;
-use matrix_engine::push::{Fail, Outcome, PushPlatform, PushSettings, set};
+use matrix_engine::push::{CallFilter, Fail, Outcome, PushPlatform, PushSettings, set};
 use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
 
 /// APNs gives raw bytes; the pushkey is lowercase hex. Sygnal must run with `convert_device_token_to_hex: false`
@@ -267,16 +267,17 @@ impl Alert {
 }
 
 /// Pure: the alert for a push. `read` (fetch + decrypt) only runs when the content may be shown; a failure never invents content.
-pub fn alert(notifications: bool, preview: bool, calls: bool, lang: &str, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
+pub fn alert(notifications: bool, preview: bool, calls: Option<CallFilter>, lang: &str, read: impl FnOnce() -> Result<Outcome, Fail>) -> Alert {
     if !notifications {
         return Alert::Suppress;
     }
     // With calls the event is read also with the preview off: a ring has to ring, without saying who.
-    if !preview && !calls {
+    if !preview && calls.is_none() {
         return Alert::Generic;
     }
     match read() {
-        Ok(Outcome::Ring { sender, left_ms, .. }) if calls => Alert::Ring { caller: if preview { sender } else { String::new() }, left_ms },
+        Ok(Outcome::Ring { contact, .. }) if calls.is_some_and(|f| !f.allows(contact)) => Alert::Suppress,
+        Ok(Outcome::Ring { sender, left_ms: left_ms @ 1.., .. }) if calls.is_some() => Alert::Ring { caller: if preview { sender } else { String::new() }, left_ms },
         Ok(Outcome::Suppress) => Alert::Suppress,
         _ if !preview => Alert::Generic,
         Ok(Outcome::Message { sender, body, .. }) => Alert::Text { title: sender, body: matrix_engine::push::trim_body(&body) },
@@ -302,7 +303,7 @@ mod android {
     fn alert_for(files_dir: &str, account: &str, room: &str, event: &str) -> super::Alert {
         let Some(dirs) = dirs(files_dir) else { return super::Alert::Generic };
         let prefs = crate::Preferences::load(&dirs);
-        super::alert(prefs.notifications, prefs.message_preview, cfg!(feature = "calls"), crate::i18n::resolve(prefs.language), || {
+        super::alert(prefs.notifications, prefs.message_preview, cfg!(feature = "calls").then(|| prefs.call_filter()), crate::i18n::resolve(prefs.language), || {
             matrix_engine::push::read_live(account, room, event, BUDGET)
                 .unwrap_or_else(|| matrix_engine::push::read_cold(&dirs.data, account, room, event, BUDGET))
         })
@@ -609,25 +610,25 @@ mod tests {
 
     #[test]
     fn alert_shows_the_text_only_with_the_switch_and_the_preview_on() {
-        assert_eq!(alert(true, true, false, "en", msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
-        assert_eq!(alert(true, false, false, "en", || panic!("must not fetch with the preview off")), Alert::Generic);
-        assert_eq!(alert(false, true, false, "en", || panic!("must not fetch with notifications off")), Alert::Suppress);
+        assert_eq!(alert(true, true, None, "en", msg), Alert::Text { title: "Ann".into(), body: "hi\nthere".into() });
+        assert_eq!(alert(true, false, None, "en", || panic!("must not fetch with the preview off")), Alert::Generic);
+        assert_eq!(alert(false, true, None, "en", || panic!("must not fetch with notifications off")), Alert::Suppress);
     }
 
     #[test]
     fn alert_falls_back_to_generic_and_never_invents_content() {
         for failed in [Err(Fail::Net), Err(Fail::Store), Err(Fail::BadInput), Ok(Outcome::Encrypted)] {
-            assert_eq!(alert(true, true, false, "en", || failed), Alert::Generic);
+            assert_eq!(alert(true, true, None, "en", || failed), Alert::Generic);
         }
-        assert_eq!(alert(true, true, false, "en", || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
-        assert_eq!(alert(true, true, false, "en", || Ok(Outcome::Suppress)), Alert::Suppress);
+        assert_eq!(alert(true, true, None, "en", || Ok(Outcome::Other { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, thread_root: None })), Alert::Sender("Ann".into()));
+        assert_eq!(alert(true, true, None, "en", || Ok(Outcome::Suppress)), Alert::Suppress);
     }
 
     #[test]
     fn alert_verification_text_is_safe_with_odd_names() {
         for lang in ["it", "en", "ar", "ja", "xx"] {
             for name in ["{name}", "Ann {name}", "a\nb", "😀", "x".repeat(2000).as_str()] {
-                let got = alert(true, true, false, lang, || Ok(Outcome::Verification { sender: name.into(), sender_id: "@a:t".into(), room: None }));
+                let got = alert(true, true, None, lang, || Ok(Outcome::Verification { sender: name.into(), sender_id: "@a:t".into(), room: None }));
                 let Alert::Text { title, body } = got else { panic!("{lang} {name:?}") };
                 assert_eq!(title, name);
                 assert!(body.contains(name) && !body.contains("{name}") || name.contains("{name}"), "{lang} {body:?}");
@@ -638,25 +639,41 @@ mod tests {
     #[test]
     fn alert_names_who_asks_to_verify() {
         let ask = |sender: &str| Ok(Outcome::Verification { sender: sender.into(), sender_id: "@a:t".into(), room: None });
-        assert_eq!(alert(true, true, false, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
+        assert_eq!(alert(true, true, None, "en", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Verification request from Ann".into() });
         // a cold Android process never applied the language: the text follows the lang passed in
-        assert_eq!(alert(true, true, false, "it", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Richiesta di verifica da Ann".into() });
-        assert_eq!(alert(true, true, false, "it", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Richiesta di verifica da @a:t".into() });
+        assert_eq!(alert(true, true, None, "it", || ask("Ann")), Alert::Text { title: "Ann".into(), body: "Richiesta di verifica da Ann".into() });
+        assert_eq!(alert(true, true, None, "it", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Richiesta di verifica da @a:t".into() });
         // no display name: the engine already put the MXID in `sender`
-        assert_eq!(alert(true, true, false, "en", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
-        assert_eq!(alert(true, false, false, "en", || panic!("preview off")), Alert::Generic);
+        assert_eq!(alert(true, true, None, "en", || ask("@a:t")), Alert::Text { title: "@a:t".into(), body: "Verification request from @a:t".into() });
+        assert_eq!(alert(true, false, None, "en", || panic!("preview off")), Alert::Generic);
     }
 
     #[test]
     fn a_ring_rings_only_in_calls_builds_and_hides_the_caller_without_preview() {
-        let ring = || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000 });
+        let ring = || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms: 20_000, contact: true });
         let rings = |caller: &str| Alert::Ring { caller: caller.into(), left_ms: 20_000 };
-        assert_eq!(alert(true, true, true, "en", ring), rings("Ann"));
-        assert_eq!(alert(true, false, true, "en", ring), rings(""));
-        assert_eq!(alert(false, true, true, "en", || panic!("notifications off")), Alert::Suppress);
-        assert_eq!(alert(true, false, true, "en", msg), Alert::Generic, "no content with the preview off");
-        assert_eq!(alert(true, true, false, "en", ring), Alert::Sender("Ann".into()), "a build without calls");
+        assert_eq!(alert(true, true, Some(CallFilter::default()), "en", ring), rings("Ann"));
+        assert_eq!(alert(true, false, Some(CallFilter::default()), "en", ring), rings(""));
+        assert_eq!(alert(false, true, Some(CallFilter::default()), "en", || panic!("notifications off")), Alert::Suppress);
+        assert_eq!(alert(true, false, Some(CallFilter::default()), "en", msg), Alert::Generic, "no content with the preview off");
+        assert_eq!(alert(true, true, None, "en", ring), Alert::Sender("Ann".into()), "a build without calls");
         assert_eq!(rings("A\nB").wire(), "R20000\nA B");
+    }
+
+    #[test]
+    fn the_call_filter_holds_for_a_push() {
+        let call = |contact, left_ms| move || Ok(Outcome::Ring { sender: "Ann".into(), sender_id: "@a:t".into(), room: None, left_ms, contact });
+        let off = CallFilter { receive: false, contacts_only: false };
+        let contacts = CallFilter { receive: true, contacts_only: true };
+        for preview in [true, false] {
+            for left_ms in [20_000, 0] {
+                assert_eq!(alert(true, preview, Some(off), "en", call(true, left_ms)), Alert::Suppress, "receive off");
+                assert_eq!(alert(true, preview, Some(contacts), "en", call(false, left_ms)), Alert::Suppress, "not a contact");
+            }
+            assert!(matches!(alert(true, preview, Some(contacts), "en", call(true, 20_000)), Alert::Ring { .. }), "a contact");
+        }
+        // Over: no ring, the plain notification as before.
+        assert_eq!(alert(true, true, Some(contacts), "en", call(true, 0)), Alert::Sender("Ann".into()));
     }
 
     #[test]

@@ -420,6 +420,10 @@ impl Preferences {
         }
     }
 
+    pub fn call_filter(&self) -> matrix_engine::push::CallFilter {
+        matrix_engine::push::CallFilter { receive: self.receive_calls, contacts_only: self.calls_contacts_only }
+    }
+
     /// The theme to paint now: the saved one (or the OS appearance), Night when «notte automatica» applies.
     pub fn effective_theme(&self, system_dark: bool, hour: u32) -> Theme {
         let night = match self.auto_night {
@@ -451,6 +455,10 @@ pub struct Preferences {
     pub origin_labels: bool,
     /// «Conferme di lettura»: on by default, also when the saved value is missing or not a boolean.
     pub read_receipts: bool,
+    /// «Receive calls»: on by default. Off: nothing rings and no call notification.
+    pub receive_calls: bool,
+    /// «Calls from»: only the contacts (a direct chat with them) instead of everyone.
+    pub calls_contacts_only: bool,
     pub auto_night: AutoNight,
     pub wallpaper: Wallpaper,
     pub font: FontChoice,
@@ -536,6 +544,8 @@ impl Default for Preferences {
             layout_boxes: false,
             origin_labels: false,
             read_receipts: true,
+            receive_calls: true,
+            calls_contacts_only: false,
             auto_night: AutoNight::Off,
             wallpaper: Wallpaper::default(),
             font: FontChoice::Sans,
@@ -679,6 +689,8 @@ impl Preferences {
                 .get("read_receipts")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            receive_calls: map.get("receive_calls").and_then(Value::as_bool).unwrap_or(true),
+            calls_contacts_only: map.get("calls_contacts_only").and_then(Value::as_bool).unwrap_or(false),
             auto_night: map
                 .get("auto_night")
                 .and_then(Value::as_str)
@@ -833,7 +845,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "calls_contacts_only": self.calls_contacts_only, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
         if let Value::Object(own) = body {
             map.extend(own);
         }

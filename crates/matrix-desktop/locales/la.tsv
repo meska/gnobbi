@@ -1036,3 +1036,8 @@ tab	Join	Intra
 	Size: {n} MB	Magnitudo: {n} MB
 	License: {name}	Licentia: {name}
 	Only {from} → {to}	Tantum {from} → {to}
+	Calls	Vocationes
+	Receive calls	Vocationes accipere
+	Calls from	Vocationes ab
+	Everyone	Omnibus
+	Contacts only	Solis notis

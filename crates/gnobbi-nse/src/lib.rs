@@ -73,17 +73,39 @@ pub enum Outcome {
         sender_id: String,
         room: Option<String>,
     },
-    /// A call ringing for us (MSC4075 `ring`, at most `RING_MAX_MEMBERS` in the room, not expired): `left_ms` is how long it still rings.
+    /// A call notification of somebody else (MSC4075). `left_ms`: how long it still rings for us (a `ring`, at most
+    /// `RING_MAX_MEMBERS` in the room, not expired), 0 when it does not. `contact`: we have a direct chat with the sender ([`CallFilter`]).
     Ring {
         sender: String,
         sender_id: String,
         room: Option<String>,
         left_ms: u64,
+        contact: bool,
     },
     /// Encrypted and the key is not (yet) available.
     Encrypted,
     /// Edit or redaction: the user must not be alerted a second time.
     Suppress,
+}
+
+/// Who may ring this device: the open app, the Android push and (with CallKit) iOS follow this one rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallFilter {
+    pub receive: bool,
+    /// Only the users we have a direct chat with.
+    pub contacts_only: bool,
+}
+
+impl Default for CallFilter {
+    fn default() -> Self {
+        CallFilter { receive: true, contacts_only: false }
+    }
+}
+
+impl CallFilter {
+    pub fn allows(self, contact: bool) -> bool {
+        self.receive && (contact || !self.contacts_only)
+    }
 }
 
 /// Why nothing could be read; the shell shows the generic text for all of them (account gone, offline, token refused...).
@@ -203,9 +225,13 @@ fn classify(event: &Value, sender_name: Option<String>, room: Option<String>) ->
     }
 }
 
+fn is_call_notification(event: &Value) -> bool {
+    matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification"))
+}
+
 /// How long the event still rings for `me`; `None` when it is not a ring addressed to us or its time is over.
 fn ring_left(event: &Value, me: &str, now_ms: u64) -> Option<u64> {
-    if !matches!(event["type"].as_str(), Some("org.matrix.msc4075.rtc.notification" | "m.rtc.notification")) || event["sender"] == me {
+    if !is_call_notification(event) || event["sender"] == me {
         return None;
     }
     let content: RtcNotificationEventContent = serde_json::from_value(event["content"].clone()).ok()?;
@@ -225,6 +251,21 @@ async fn small_room(client: &Client, room: &RoomId) -> bool {
         None => client.send(joined_members::v3::Request::new(room.to_owned())).await.ok().map(|r| r.joined.len() as u64),
     };
     members.is_some_and(|n| n <= RING_MAX_MEMBERS)
+}
+
+/// `m.direct`: from the store, else asked to the server (a lite client has no state store).
+async fn direct_chats(client: &Client) -> Option<DirectEventContent> {
+    let account = client.account();
+    let raw = match account.account_data::<DirectEventContent>().await.ok().flatten() {
+        Some(raw) => raw,
+        None => account.fetch_account_data_static::<DirectEventContent>().await.ok()??,
+    };
+    raw.deserialize().ok()
+}
+
+/// A contact: somebody we have a direct chat with (`m.direct`).
+pub async fn is_contact(client: &Client, user: &str) -> bool {
+    direct_chats(client).await.is_some_and(|d| d.iter().any(|(id, rooms)| id.as_str() == user && !rooms.is_empty()))
 }
 
 /// Body for display: trimmed, and every run of line breaks (blank lines, spaces between them) collapsed into one `\n`.
@@ -474,11 +515,17 @@ pub async fn read_event(client: &Client, room_id: &str, event_id: &str, sync_key
     );
     let outcome = for_me(classify(&event, who, room), &event, client.user_id().map(|u| u.as_str()));
     let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
-    if let Some(left_ms) = client.user_id().and_then(|me| ring_left(&event, me.as_str(), now))
+    if let Some(me) = client.user_id()
+        && is_call_notification(&event)
+        && event["sender"] != me.as_str()
         && let Outcome::Other { sender, sender_id, room, .. } = &outcome
-        && small_room(client, rid).await
     {
-        return Ok(Outcome::Ring { sender: sender.clone(), sender_id: sender_id.clone(), room: room.clone(), left_ms });
+        let left_ms = match ring_left(&event, me.as_str(), now) {
+            Some(left) if small_room(client, rid).await => left,
+            _ => 0,
+        };
+        let contact = is_contact(client, sender_id).await;
+        return Ok(Outcome::Ring { sender: sender.clone(), sender_id: sender_id.clone(), room: room.clone(), left_ms, contact });
     }
     Ok(outcome)
 }

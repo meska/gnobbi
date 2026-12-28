@@ -31,7 +31,8 @@ pub enum PreviewContent {
     Location,
     Poll,
     /// A call ringing.
-    Call,
+    /// `contact`: we have a direct chat with the caller.
+    Call { contact: bool },
     /// Not decrypted (missing keys): never shown.
     Undecrypted,
     Other,
@@ -78,7 +79,7 @@ pub fn notification_body(
             PreviewContent::Sticker => tr("Sticker"),
             PreviewContent::Location => tr("📍 Location"),
             PreviewContent::Poll => tr("Poll"),
-            PreviewContent::Call => tr("Incoming call"),
+            PreviewContent::Call { .. } => tr("Incoming call"),
             PreviewContent::Undecrypted | PreviewContent::Other => return None,
         };
         if text.is_empty() {

@@ -737,3 +737,8 @@ tab	Join	참여
 	Translation	번역
 	Transcription	음성 텍스트 변환
 	Only {from} → {to}	{from} → {to}만
+	Calls	통화
+	Receive calls	전화 받기
+	Calls from	전화 허용 대상
+	Everyone	모두
+	Contacts only	연락처만

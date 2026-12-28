@@ -251,6 +251,7 @@ async fn serve(
                     room: ring.room.room_id().to_string(),
                     event: event.clone(),
                     left: ring.left,
+                    contact: ring.contact,
                 });
                 let out = updates.clone();
                 tasks.spawn(async move {

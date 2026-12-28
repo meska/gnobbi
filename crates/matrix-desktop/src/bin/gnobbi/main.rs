@@ -1015,6 +1015,10 @@ impl eframe::App for App {
         }
         session.presence_event = presence;
         session.watching = watching;
+        #[cfg(feature = "calls")]
+        {
+            session.calls.model.filter = self.prefs.call_filter();
+        }
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         #[cfg(feature = "stt-whisper")]
         session.speech_settings(&mut self.rail.transcription, self.rail.settings || self.rail.speech_page || self.rail.translation_page, ctx);
@@ -1030,6 +1034,10 @@ impl eframe::App for App {
             p.session.presence_event = presence;
             p.session.watching = watching;
             p.session.cancel_json_copy();
+            #[cfg(feature = "calls")]
+            {
+                p.session.calls.model.filter = self.prefs.call_filter();
+            }
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification
                 && let Some((id, name)) = v.profile()
