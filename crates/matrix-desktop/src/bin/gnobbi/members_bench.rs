@@ -53,6 +53,22 @@ fn frame(members: &[Member], admin: Option<&crate::members::Admin>, page: bool) 
 
 #[test]
 #[ignore = "measurement, run by hand in release"]
+fn list_and_mention_cost_by_member_count() {
+    let scope = matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:example.org") };
+    for n in [1000, 8000, 40000] {
+        let members = synthetic(n, true);
+        let t = Instant::now();
+        let list = crate::members::MemberList::new(scope.clone(), members.clone(), "@me:example.org", &Default::default(), (0, 0, 0));
+        let new = t.elapsed();
+        // What one frame with the «@» list open pays: `keys` and `show` each ask once.
+        let t = Instant::now();
+        let found = matrix_desktop::mention_matches(list.rows(), "").len() + matrix_desktop::mention_matches(list.rows(), "").len();
+        println!("N={n:5} list_new={new:.2?} mention_frame={:.2?} ({found})", t.elapsed());
+    }
+}
+
+#[test]
+#[ignore = "measurement, run by hand in release"]
 fn frame_time_by_member_count() {
     let mut admin = crate::members::Admin::new(matrix_domain::RoomScope { account_id: matrix_domain::AccountId::new(1), room_id: matrix_domain::RoomId::new("!r:example.org") });
     admin.perms = MemberPermissions { can_invite: true, can_kick: true, can_ban: true };

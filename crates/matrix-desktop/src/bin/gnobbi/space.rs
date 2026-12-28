@@ -394,7 +394,10 @@ pub fn window(ctx: &egui::Context, session: &mut crate::session::Session, t: &De
     }
     // A row click opens nothing here: the profile card belongs to the room panel.
     if let Some(act) = member.filter(|a| !matches!(a, crate::members::Act::Profile(_))) {
-        session.member_act(act);
+        match act {
+            crate::members::Act::Retry => session.retry_space_members(),
+            act => session.member_act(act),
+        }
     }
     for room in add {
         session.room_action(room, crate::session::RoomAction::AddTo(space.clone()));

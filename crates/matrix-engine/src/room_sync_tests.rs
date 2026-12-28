@@ -800,6 +800,89 @@ fn a_profile_answers_while_members_is_still_pending() {
     });
 }
 
+/// A logged-in client on the fake server whose one room is listed, with the operation route of its worker.
+async fn members_room(fake: &fake_homeserver::Fake, account: u64, store: Option<&std::path::Path>) -> (RoomListWorker, crate::Sender<crate::operations::OperationCommand>, crate::Receiver<crate::operations::OperationResult>, RoomScope) {
+    fake.join_room("!r:fake.test");
+    let mut builder = matrix_sdk::Client::builder().homeserver_url(&fake.url).sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::None);
+    if let Some(dir) = store {
+        builder = builder.sqlite_store(dir, Some("test"));
+    }
+    let client = builder.build().await.unwrap();
+    client.matrix_auth().login_username("a", "x").send().await.unwrap();
+    client.set_sliding_sync_version(matrix_sdk::sliding_sync::Version::Unstable);
+    let account = matrix_domain::AccountId::new(account);
+    let session = AccountSession { account_id: account, client: Some(client), store: None };
+    let (mut worker, mut rooms) = RoomListWorker::spawn(move || async move { Ok(session) }).unwrap();
+    let (commands, results) = worker.take_operation_route().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !matches!(rooms.recv().await.unwrap(), RoomListEvent::Diff(crate::RoomListDiff::Upsert(_))) {}
+    })
+    .await
+    .expect("room listed");
+    tokio::spawn(async move { while rooms.recv().await.is_some() {} });
+    (worker, commands, results, RoomScope { account_id: account, room_id: RoomId::new("!r:fake.test") })
+}
+
+/// (milliseconds, members) of every `Members` answer, up to the full list or the error that ends the read.
+async fn member_answers(joined: usize, status: u16, delay: Duration, account: u64) -> Vec<(u128, Result<usize, crate::operations::OperationError>)> {
+    use crate::operations::{OperationCommand, OperationResult};
+    let fake = fake_homeserver::Fake::start().await;
+    fake.serve_members(status, joined, delay);
+    let dir = std::env::temp_dir().join(format!("gnobbi-members-{}-{account}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut worker, mut commands, mut results, scope) = members_room(&fake, account, Some(&dir)).await;
+    let start = std::time::Instant::now();
+    assert!(commands.send(OperationCommand::Members { scope }).await.is_ok());
+    let mut answers = Vec::new();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let OperationResult::Members { members, .. } = results.recv().await.unwrap() {
+                let n = members.map(|m| m.len());
+                eprintln!("MEASURE joined={joined} delay={delay:?} status={status}: {:?} after {:?}", n, start.elapsed());
+                let end = n.as_ref().map_or(true, |n| *n == joined);
+                answers.push((start.elapsed().as_millis(), n));
+                if end {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the members read never ended");
+    worker.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    answers
+}
+
+#[test]
+fn a_slow_members_read_shows_the_local_members_first_and_still_completes() {
+    runtime().block_on(async {
+        // Longer than the 10 s the read used to be cut at.
+        let answers = member_answers(50, 200, Duration::from_secs(12), 58).await;
+        assert_eq!(answers.iter().map(|a| a.1.clone()).collect::<Vec<_>>(), [Ok(2), Ok(50)], "{answers:?}");
+        assert!(answers[0].0 < 3000, "local members waited for the server: {answers:?}");
+    });
+}
+
+#[test]
+fn a_failed_members_read_keeps_the_local_members() {
+    runtime().block_on(async {
+        let answers = member_answers(50, 403, Duration::ZERO, 59).await;
+        assert_eq!(answers.first().map(|a| a.1.clone()), Some(Ok(2)), "{answers:?}");
+        assert!(answers.len() == 2 && answers[1].1.is_err(), "{answers:?}");
+    });
+}
+
+#[test]
+#[ignore = "measurement, run by hand in release"]
+fn members_read_of_a_huge_room() {
+    runtime().block_on(async {
+        for (n, delay, account) in [(1000, 0, 60), (8000, 0, 61), (8000, 12, 62), (40000, 0, 63)] {
+            member_answers(n, 200, Duration::from_secs(delay), account).await;
+        }
+    });
+}
+
 #[test]
 fn a_jump_stops_at_the_row_cap_or_the_time_cap() {
     assert!(jump_continues(Duration::ZERO, JUMP_MAX_ROWS - 1));

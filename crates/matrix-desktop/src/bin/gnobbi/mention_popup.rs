@@ -30,13 +30,25 @@ fn open(ui: &egui::Ui, id: egui::Id, draft: &str, members: &[Member]) -> Option<
     if ui.data(|d| d.get_temp::<usize>(id.with("off"))) == Some(at) || ui.data(|d| d.get_temp::<bool>(egui::Id::new(crate::composer::MENTION_HIDDEN))).unwrap_or(false) {
         return None;
     }
-    let matches: Vec<Member> = matrix_desktop::mention_matches(members, query).into_iter().cloned().collect();
+    let matches = matches_of(ui, id, members, query);
     if matches.is_empty() {
         return None;
     }
     let key = format!("{at}:{query}");
     let sel = ui.data(|d| d.get_temp::<(String, usize)>(id.with("sel"))).filter(|(k, _)| *k == key).map_or(0, |(_, s)| s.min(matches.len() - 1));
     Some(Open { at, cursor, matches, sel, key })
+}
+
+/// `mention_matches`, asked again only for another query or list: it reads every member, too much for each frame of a big room.
+fn matches_of(ui: &egui::Ui, id: egui::Id, members: &[Member], query: &str) -> Vec<Member> {
+    type Cached = ((usize, usize, String), Vec<Member>);
+    let key = (members.as_ptr() as usize, members.len(), query.to_owned());
+    if let Some((_, hit)) = ui.data(|d| d.get_temp::<Cached>(id.with("matches"))).filter(|(k, _)| *k == key) {
+        return hit;
+    }
+    let matches: Vec<Member> = matrix_desktop::mention_matches(members, query).into_iter().cloned().collect();
+    ui.data_mut(|d| d.insert_temp::<Cached>(id.with("matches"), (key, matches.clone())));
+    matches
 }
 
 fn insert(ui: &egui::Ui, id: egui::Id, draft: &mut String, mentions: &mut Vec<matrix_engine::sending::Mention>, o: &Open, m: &Member) {

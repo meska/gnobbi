@@ -901,6 +901,8 @@ pub enum OperationResult {
         members: Result<Vec<Member>, OperationError>,
         /// The server's upload limit in bytes (media config); `None` when it could not be read.
         upload_limit: Option<u64>,
+        /// `Some(joined count)`: only the members the store already had; the full list follows.
+        partial: Option<u64>,
     },
     RoomMarked {
         scope: RoomScope,
@@ -2085,29 +2087,26 @@ pub async fn space_choices(
     Ok(SpaceChoices { addable, containing })
 }
 
+/// Deadline of a full members read. The SDK's own `/members` request waits up to 60 s; a shorter cut here
+/// dropped it half way, so a big room never got its list, not even with «Retry».
 #[cfg(feature = "sdk")]
-pub async fn members(
-    client: &matrix_sdk::Client,
-    account: matrix_domain::AccountId,
-    scope: &RoomScope,
-) -> Result<Vec<Member>, OperationError> {
+const MEMBERS_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+#[cfg(feature = "sdk")]
+fn members_room(client: &matrix_sdk::Client, account: matrix_domain::AccountId, scope: &RoomScope) -> Result<matrix_sdk::Room, OperationError> {
     if scope.account_id != account {
         return Err(OperationError::WrongScope);
     }
     let id = matrix_sdk::ruma::RoomId::parse(scope.room_id.as_str())
         .map_err(|_| OperationError::WrongScope)?;
-    let room = client
+    client
         .get_room(&id)
         .filter(|r| r.state() == matrix_sdk::RoomState::Joined)
-        .ok_or(OperationError::Unavailable)?;
-    // Lazy loading leaves the list partial until the full membership is fetched.
-    let joined = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        room.members(matrix_sdk::RoomMemberships::JOIN),
-    )
-    .await
-    .map_err(|_| OperationError::Transport)?
-    .map_err(|_| OperationError::Transport)?;
+        .ok_or(OperationError::Unavailable)
+}
+
+#[cfg(feature = "sdk")]
+fn listed_members(joined: Vec<matrix_sdk::room::RoomMember>) -> Vec<Member> {
     let mut list: Vec<Member> = joined
         .into_iter()
         .map(|m| Member {
@@ -2122,7 +2121,38 @@ pub async fn members(
     list.sort_by(|a, b| {
         matrix_domain::role::cmp_by_role_then_name((a.role, &a.name), (b.role, &b.name))
     });
-    Ok(list)
+    list
+}
+
+/// The members already in the store, with the room's joined count, to show while `/members` is still to come.
+/// `None` when the store is complete (then `members` is immediate).
+#[cfg(feature = "sdk")]
+pub async fn local_members(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    scope: &RoomScope,
+) -> Option<(Vec<Member>, u64)> {
+    let room = members_room(client, account, scope).ok()?;
+    if room.are_members_synced() {
+        return None;
+    }
+    let local = room.members_no_sync(matrix_sdk::RoomMemberships::JOIN).await.ok()?;
+    Some((listed_members(local), room.joined_members_count()))
+}
+
+#[cfg(feature = "sdk")]
+pub async fn members(
+    client: &matrix_sdk::Client,
+    account: matrix_domain::AccountId,
+    scope: &RoomScope,
+) -> Result<Vec<Member>, OperationError> {
+    let room = members_room(client, account, scope)?;
+    // Lazy loading leaves the list partial until the full membership is fetched.
+    let joined = tokio::time::timeout(MEMBERS_WAIT, room.members(matrix_sdk::RoomMemberships::JOIN))
+        .await
+        .map_err(|_| OperationError::Transport)?
+        .map_err(|_| OperationError::Transport)?;
+    Ok(listed_members(joined))
 }
 
 /// Role and "creator" flag (infinite PL, v12) of a power level.

@@ -19,6 +19,16 @@ pub enum ShutdownError {
     DrainDeadline,
 }
 
+/// The whole member list from `/members`, with the server's upload limit.
+async fn full_members(client: matrix_sdk::Client, account: matrix_domain::AccountId, scope: RoomScope) -> crate::operations::OperationResult {
+    let (members, upload_limit) = tokio::join!(
+        crate::operations::members(&client, account, &scope),
+        tokio::time::timeout(std::time::Duration::from_secs(10), client.load_or_fetch_max_upload_size()),
+    );
+    let upload_limit = upload_limit.ok().and_then(Result::ok).map(u64::from);
+    crate::operations::OperationResult::Members { scope, members, upload_limit, partial: None }
+}
+
 /// Own outside the UI entity: request cancellation there, join after GPUI exits.
 /// Drop requests stop; only shutdown proves the worker/runtime have terminated.
 /// Work of an upper layer that needs the signed-in client (voice calls): it runs on the worker's
@@ -701,6 +711,10 @@ impl RoomListWorker {
                                     if let OperationResult::Join { target, .. } = &done {
                                         joining.remove(target);
                                     }
+                                    // Started only now, so the local answer can never arrive after the full one.
+                                    if let OperationResult::Members { scope, partial: Some(_), .. } = &done {
+                                        joins.spawn(full_members(operation_client.clone(), account, scope.clone()));
+                                    }
                                     let _ = until_stopped(&operation_stop, operation_results.send(done)).await;
                                     continue;
                                 }
@@ -828,16 +842,11 @@ impl RoomListWorker {
                                 OperationCommand::Members { scope } => {
                                     let client = operation_client.clone();
                                     joins.spawn(async move {
-                                        let members = crate::operations::members(&client, account, &scope).await;
-                                        let upload_limit = tokio::time::timeout(
-                                            std::time::Duration::from_secs(10),
-                                            client.load_or_fetch_max_upload_size(),
-                                        )
-                                        .await
-                                        .ok()
-                                        .and_then(Result::ok)
-                                        .map(u64::from);
-                                        OperationResult::Members { scope, members, upload_limit }
+                                        // What the store holds goes out at once; `/members` follows (see `join_next`).
+                                        match crate::operations::local_members(&client, account, &scope).await {
+                                            Some((local, total)) => OperationResult::Members { scope, members: Ok(local), upload_limit: None, partial: Some(total) },
+                                            None => full_members(client, account, scope).await,
+                                        }
                                     });
                                     continue;
                                 }
