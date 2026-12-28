@@ -129,7 +129,9 @@ with open(f"{out}/gnobbi-libwebrtc.txt", "w", newline="\n") as f:
     f.write(f"revision {revision}\nsha256 {library}\ndepot_tools {depot_tools}\nclang {clang.strip()}\nhost {host.strip()}\n")
 name = f"webrtc-{out}.zip"
 with zipfile.ZipFile(name, "w") as z:
-    for path in sorted(os.path.join(d, n).replace(os.sep, "/") for d, _, names in os.walk(out) for n in names):
+    files = (os.path.join(d, n).replace(os.sep, "/") for d, _, names in os.walk(out) for n in names)
+    # isfile: the Linux sysroot headers carry dangling symlinks.
+    for path in sorted(filter(os.path.isfile, files)):
         entry = zipfile.ZipInfo(path)  # dated 1980-01-01
         entry.compress_type = zipfile.ZIP_DEFLATED
         entry.external_attr = 0o644 << 16
