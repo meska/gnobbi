@@ -10,6 +10,12 @@ pub enum CallCommand {
         jwt: String,
         encrypted: bool,
     },
+    /// Also listen on the SFU another member publishes on. `jwt` is `None` when there is no way
+    /// there: a URL we do not trust, or no token for it.
+    Subscribe {
+        sfu_url: String,
+        jwt: Option<String>,
+    },
     /// Frame key of one participant (our own included: it encrypts what we publish).
     SetKey {
         identity: String,
@@ -31,6 +37,9 @@ pub enum CallEvent {
     Participant { identity: String, joined: bool },
     /// Frames of this participant cannot be decrypted for lack of their key.
     MissingKey { identity: String },
+    /// `true`: somebody in the call cannot be heard (their SFU is not reached, or no audio of
+    /// theirs arrives). `false`: everybody is heard again.
+    Unreachable(bool),
     /// Always the last event; `None` after a `Leave`.
     Ended(Option<CallError>),
 }
@@ -41,6 +50,7 @@ impl std::fmt::Debug for CallCommand {
             Self::Join {
                 sfu_url, encrypted, ..
             } => write!(f, "Join {{ sfu_url: {sfu_url:?}, encrypted: {encrypted} }}"),
+            Self::Subscribe { sfu_url, .. } => write!(f, "Subscribe {{ sfu_url: {sfu_url:?} }}"),
             Self::SetKey {
                 identity, index, ..
             } => write!(f, "SetKey {{ identity: {identity:?}, index: {index} }}"),

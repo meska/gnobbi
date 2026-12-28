@@ -2,6 +2,7 @@
 //! Field names follow matrix-js-sdk 45.4.0, the one in Element Call 0.30.2.
 
 use matrix_sdk::ruma::serde::{Base64, base64::Standard};
+use matrix_sdk::ruma::{OwnedServerName, ServerName, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,15 @@ struct MemberContent {
     member: MemberInfo,
     msc4354_sticky_key: Option<String>,
     sticky_key: Option<String>,
+    #[serde(default)]
+    transports: Value,
+}
+
+/// Where another member publishes (MSC4195): their SFU and the server that hands out its tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Transport {
+    pub server_name: OwnedServerName,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +48,30 @@ pub(super) struct Member {
     pub member_id: String,
     /// LiveKit participant identity.
     pub identity: String,
+    pub transport: Option<Transport>,
+}
+
+/// The first LiveKit transport of a membership; a remote publisher names its server, else it is
+/// the sender's.
+fn published(transports: &Value, sender: &str) -> Option<Transport> {
+    let published = transports["published"]
+        .as_array()?
+        .iter()
+        .find(|t| matches!(t["type"].as_str(), Some("m.livekit" | "livekit")))?;
+    let server_name = match published["server_name"].as_str() {
+        Some(name) => ServerName::parse(name).ok()?,
+        None => UserId::parse(sender).ok()?.server_name().to_owned(),
+    };
+    Some(Transport {
+        server_name,
+        url: published["url"].as_str()?.to_owned(),
+    })
+}
+
+/// A URL written by another member is not to be trusted: TLS only, unless our own SFU is in the
+/// clear too (a test setup).
+pub(super) fn may_connect(url: &str, own_url: &str) -> bool {
+    url.starts_with("wss://") || (url.starts_with("ws://") && own_url.starts_with("ws://"))
 }
 
 /// A membership event that is not a join ends it.
@@ -81,6 +115,7 @@ pub(super) fn parse_member(
         device_id.unwrap_or_default()
     };
     Some(Member {
+        transport: published(&content.transports, sender),
         identity: livekit_identity(sender, &id),
         user_id: sender.to_owned(),
         device_id,
@@ -240,6 +275,40 @@ mod tests {
             parse_member(ALICE, leave_content("m1"), Some("DEV"), true),
             None
         );
+    }
+
+    #[test]
+    fn a_member_says_where_it_publishes() {
+        let parse = |content| parse_member(ALICE, content, Some("DEV"), true).expect("valid");
+        let mut join = join_content(ALICE, "DEV", "m1", "wss://sfu");
+        let transport = parse(join.clone()).transport.expect("published");
+        assert_eq!(
+            (transport.server_name.as_str(), transport.url.as_str()),
+            ("example.com", "wss://sfu")
+        );
+        join["transports"]["published"][0]["server_name"] = "other.org:8448".into();
+        let transport = parse(join.clone()).transport.expect("published");
+        assert_eq!(transport.server_name.as_str(), "other.org:8448");
+        join["transports"]["published"][0]["server_name"] = "not a server".into();
+        assert_eq!(parse(join.clone()).transport, None);
+        // Still a member without a transport: it is only not listened to elsewhere.
+        join["transports"] = Value::Null;
+        assert_eq!(parse(join).transport, None);
+    }
+
+    #[test]
+    fn only_tls_reaches_a_strangers_sfu() {
+        assert!(may_connect("wss://sfu.example.com", "wss://own"));
+        for url in [
+            "ws://10.0.0.1",
+            "https://sfu",
+            "file:///etc",
+            "WSS://sfu",
+            "",
+        ] {
+            assert!(!may_connect(url, "wss://own"), "{url}");
+        }
+        assert!(may_connect("ws://localhost:7890", "ws://localhost:7880"));
     }
 
     #[test]

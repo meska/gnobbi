@@ -18,6 +18,8 @@ pub enum Phase {
     Talking {
         secs: u64,
         muted: bool,
+        /// Somebody in the call cannot be heard: their SFU is not reached.
+        unreachable: bool,
     },
     Failed(CallError),
 }
@@ -102,6 +104,7 @@ pub struct Active {
     met: bool,
     since: Option<Instant>,
     muted: bool,
+    unreachable: bool,
     failed: Option<CallError>,
 }
 
@@ -124,10 +127,12 @@ impl Model {
         let c = self.call.as_ref()?;
         Some(if let Some(error) = c.failed {
             Phase::Failed(error)
-        } else if let Some(since) = c.since {
+        } else if c.since.is_some() || c.unreachable {
+            // Never a silent wait: once somebody cannot be heard the bar says it.
             Phase::Talking {
-                secs: now.saturating_duration_since(since).as_secs(),
+                secs: now.saturating_duration_since(c.since.unwrap_or(c.started)).as_secs(),
                 muted: c.muted,
+                unreachable: c.unreachable,
             }
         } else if c.answering || c.met {
             Phase::Connecting
@@ -149,6 +154,7 @@ impl Model {
             met: false,
             since: None,
             muted: false,
+            unreachable: false,
             failed: None,
         });
         Cmd::Join {
@@ -262,6 +268,7 @@ impl Model {
                 }
             }
             CallEvent::MissingKey { .. } => {}
+            CallEvent::Unreachable(unreachable) => c.unreachable = unreachable,
             CallEvent::Ended(None) => self.call = None,
             CallEvent::Ended(Some(error)) => c.failed = Some(error),
         }
@@ -280,7 +287,7 @@ impl Model {
         let lonely = self
             .call
             .as_ref()
-            .is_some_and(|c| c.failed.is_none() && !c.met && now >= c.started + UNANSWERED);
+            .is_some_and(|c| c.failed.is_none() && !c.met && !c.unreachable && now >= c.started + UNANSWERED);
         if lonely { self.end() } else { None }
     }
 
@@ -289,7 +296,7 @@ impl Model {
         let call = self
             .call
             .as_ref()
-            .filter(|c| c.failed.is_none() && !c.met)
+            .filter(|c| c.failed.is_none() && !c.met && !c.unreachable)
             .map(|c| c.started + UNANSWERED);
         self.ring
             .as_ref()
@@ -358,7 +365,8 @@ mod tests {
             m.phase(joined + Duration::from_secs(7)),
             Some(Phase::Talking {
                 secs: 7,
-                muted: false
+                muted: false,
+            unreachable: false
             })
         );
         assert_eq!(
@@ -369,7 +377,8 @@ mod tests {
             m.phase(joined),
             Some(Phase::Talking {
                 secs: 0,
-                muted: true
+                muted: true,
+            unreachable: false
             })
         );
     }
@@ -421,6 +430,19 @@ mod tests {
         media(&mut m, 2, CallEvent::Ended(Some(CallError::Media)), t);
         assert_eq!(m.press(Press::Dismiss, t), None);
         assert_eq!(m.phase(t), None);
+    }
+
+    #[test]
+    fn somebody_out_of_reach_is_said_and_never_hung_up_on_silently() {
+        let (mut m, t) = model();
+        m.start("!r".into(), t);
+        media(&mut m, 1, CallEvent::Connected, t);
+        media(&mut m, 1, CallEvent::Unreachable(true), t);
+        let later = t + UNANSWERED;
+        assert_eq!(m.tick(later), None, "the line stays until the user hangs up");
+        assert!(matches!(m.phase(later), Some(Phase::Talking { unreachable: true, .. })));
+        media(&mut m, 1, CallEvent::Unreachable(false), later);
+        assert_eq!(m.phase(later), Some(Phase::Calling), "the warning goes away");
     }
 
     #[test]

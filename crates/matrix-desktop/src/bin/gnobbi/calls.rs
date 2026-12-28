@@ -78,8 +78,9 @@ pub fn bar(ui: &mut egui::Ui, b: &Bar, t: &DesignTokens) -> Option<Press> {
     let (second, ink) = match b.phase {
         Phase::Calling => (i18n::t("Calling…").to_owned(), t.secondary),
         Phase::Connecting => (i18n::t("Connecting…").to_owned(), t.secondary),
-        Phase::Talking { secs, muted: false } => (clock(secs), t.secondary),
-        Phase::Talking { secs, muted: true } => (format!("{} · {}", i18n::t("Microphone off"), clock(secs)), t.secondary),
+        Phase::Talking { unreachable: true, .. } => (i18n::t("Someone can't be reached").to_owned(), t.error),
+        Phase::Talking { secs, muted: false, .. } => (clock(secs), t.secondary),
+        Phase::Talking { secs, muted: true, .. } => (format!("{} · {}", i18n::t("Microphone off"), clock(secs)), t.secondary),
         Phase::Failed(e) => (error_line(e).to_owned(), t.error),
     };
     let word = egui::WidgetText::from(i18n::t("Retry")).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button).size().x + 2. * ui.spacing().button_padding.x + 8.;
@@ -212,11 +213,12 @@ pub fn demo(ctx: &egui::Context, t: &DesignTokens) {
     let view = matrix_desktop::hooks::var("GNOBBI_EGUI_VIEW").unwrap_or_default();
     let Some(state) = view.strip_prefix("call") else { return };
     let phase = match state {
-        "" => Some(Phase::Talking { secs: 312, muted: false }),
+        "" => Some(Phase::Talking { secs: 312, muted: false, unreachable: false }),
         "-out" => Some(Phase::Calling),
         "-connecting" => Some(Phase::Connecting),
-        "-muted" => Some(Phase::Talking { secs: 3912, muted: true }),
-        "-long" => Some(Phase::Talking { secs: 3912, muted: true }),
+        "-muted" => Some(Phase::Talking { secs: 3912, muted: true, unreachable: false }),
+        "-unreachable" => Some(Phase::Talking { secs: 12, muted: false, unreachable: true }),
+        "-long" => Some(Phase::Talking { secs: 3912, muted: true, unreachable: false }),
         "-failed" => Some(Phase::Failed(CallError::Media)),
         "-unsupported" => Some(Phase::Failed(CallError::ServerUnsupported)),
         "-in" | "-in-long" => None,
@@ -312,8 +314,8 @@ mod tests {
             for (phase, want) in [
                 (Calling, vec![Press::End]),
                 (Connecting, vec![Press::End]),
-                (Talking { secs: 5, muted: false }, vec![Press::Mute(true), Press::End]),
-                (Talking { secs: 5, muted: true }, vec![Press::Mute(false), Press::End]),
+                (Talking { secs: 5, muted: false, unreachable: false }, vec![Press::Mute(true), Press::End]),
+                (Talking { secs: 5, muted: true, unreachable: false }, vec![Press::Mute(false), Press::End]),
                 (Failed(CallError::Media), vec![Press::Retry, Press::Dismiss]),
                 (Failed(CallError::NoTransport), vec![Press::Retry, Press::Dismiss]),
             ] {
@@ -340,8 +342,9 @@ mod tests {
         for (phase, line) in [
             (Calling, i18n::t("Calling…").to_owned()),
             (Connecting, i18n::t("Connecting…").to_owned()),
-            (Talking { secs: 312, muted: false }, "05:12".to_owned()),
-            (Talking { secs: 3912, muted: true }, format!("{} · 1:05:12", i18n::t("Microphone off"))),
+            (Talking { secs: 312, muted: false, unreachable: false }, "05:12".to_owned()),
+            (Talking { secs: 312, muted: true, unreachable: true }, i18n::t("Someone can't be reached").to_owned()),
+            (Talking { secs: 3912, muted: true, unreachable: false }, format!("{} · 1:05:12", i18n::t("Microphone off"))),
             (Failed(CallError::Keys), i18n::t("Call failed").to_owned()),
             (Failed(CallError::ServerUnsupported), i18n::t("Calls are not available on this server").to_owned()),
         ] {
@@ -361,7 +364,7 @@ mod tests {
         let ctx = context();
         let screen = vec2(291., 500.);
         let name = "Maria Antonietta Degli Esposti Venturini";
-        for phase in [Phase::Talking { secs: 3912, muted: true }, Phase::Failed(CallError::ServerUnsupported), Phase::Calling] {
+        for phase in [Phase::Talking { secs: 3912, muted: true, unreachable: false }, Phase::Failed(CallError::ServerUnsupported), Phase::Calling] {
             let mut rows = 0;
             for _ in 0..3 {
                 let full = frame(&ctx, screen, vec![], |ui| {

@@ -7,7 +7,7 @@ mod ring;
 pub mod ringing;
 mod wire;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -26,7 +26,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, interval, sleep_until};
 
 use ring::{Ring, Target};
-use wire::{Member, ReceivedKey};
+use wire::{Member, ReceivedKey, Transport};
 
 /// The longest the server keeps an event sticky.
 const STICKY: Duration = Duration::from_secs(3600);
@@ -38,6 +38,10 @@ const TICK: Duration = Duration::from_secs(4);
 const DELEGATED_LEAVE_AFTER: Duration = STICKY;
 /// Time for a new key to arrive before we encrypt with it (MSC4143).
 const KEY_SWITCH: Duration = Duration::from_secs(5);
+/// Other SFUs listened to in one call: members choose the URLs.
+const MAX_REMOTE_SFUS: usize = 8;
+/// A token of another server travels over federation; the SDK alone would retry for much longer.
+const REMOTE_TOKEN: Duration = Duration::from_secs(15);
 /// Keys that arrived before their sender's membership.
 const EARLY_KEYS: usize = 64;
 /// No sender may take more of them, or made-up member ids would push the others' keys out.
@@ -153,6 +157,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         identity,
         sfu_url,
         join,
+        remotes: HashSet::new(),
         ring,
         members: HashMap::new(),
         early: VecDeque::new(),
@@ -225,6 +230,8 @@ struct Session {
     identity: String,
     sfu_url: String,
     join: serde_json::Value,
+    /// The other SFUs already asked for.
+    remotes: HashSet<Transport>,
     /// `None` in a clear room: no frame encryption.
     ring: Option<Ring>,
     /// The others, by (user id, member id).
@@ -476,6 +483,7 @@ impl Session {
             }
             self.announce_again().await;
         }
+        self.listen_elsewhere();
         for key in std::mem::take(&mut self.early) {
             self.receive(key).await;
         }
@@ -499,6 +507,59 @@ impl Session {
         {
             let old = std::mem::replace(&mut self.delay_id, fresh);
             self.update_delayed(&old, UpdateAction::Cancel).await.ok();
+        }
+    }
+
+    /// Members publish on the SFU of their own server: ask a token for each, the way MSC4195
+    /// says, and let the media subscribe there. Also when the URL is our own: the server of the
+    /// publisher decides the LiveKit room.
+    fn listen_elsewhere(&mut self) {
+        let own = self.user_id.server_name();
+        let wanted: Vec<Transport> = self
+            .members
+            .values()
+            .filter_map(|m| m.transport.clone())
+            .filter(|t| t.server_name != own || t.url != self.sfu_url)
+            .filter(|t| !self.remotes.contains(t))
+            .collect();
+        for transport in wanted {
+            // shortcut: asked once per call, a failure is not retried; the next call asks again.
+            if !self.remotes.insert(transport.clone()) {
+                continue;
+            }
+            let allowed = self.remotes.len() <= MAX_REMOTE_SFUS
+                && wire::may_connect(&transport.url, &self.sfu_url);
+            let (client, commands) = (self.room.client(), self.commands.clone());
+            let (room_id, member_id) = (self.room.room_id().to_owned(), self.member_id.clone());
+            tokio::spawn(async move {
+                let Transport { server_name, url } = transport;
+                let jwt = if allowed {
+                    let token = client.rtc_livekit_get_token(
+                        url.clone(),
+                        room_id,
+                        wire::SLOT_ID.to_owned(),
+                        member_id,
+                        Some(server_name.clone()),
+                    );
+                    match tokio::time::timeout(REMOTE_TOKEN, token).await {
+                        Ok(Ok(response)) => Some(response.jwt),
+                        Ok(Err(error)) => {
+                            tracing::warn!(%server_name, %error, "no call token for another SFU");
+                            None
+                        }
+                        Err(_) => {
+                            tracing::warn!(%server_name, "call token for another SFU timed out");
+                            None
+                        }
+                    }
+                } else {
+                    tracing::warn!(%server_name, "SFU of a call member not connected to");
+                    None
+                };
+                let _ = commands
+                    .send(CallCommand::Subscribe { sfu_url: url, jwt })
+                    .await;
+            });
         }
     }
 
@@ -640,6 +701,7 @@ mod tests {
             device_id: "DEV".into(),
             member_id: "m1".into(),
             identity: "id".into(),
+            transport: None,
         };
         let good = key("@a:x", "DEV", "m1");
         assert_eq!(

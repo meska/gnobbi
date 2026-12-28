@@ -10,6 +10,9 @@ build = "build.rs"
 # Linked by matrix-desktop behind `calls`, which no released package turns on.
 [dependencies]
 matrix-domain = { path = "../matrix-domain" }
+# Only to read which LiveKit room a token opens.
+base64 = { version = "=0.22.1", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 livekit = { version = "=0.15.0", default-features = false, features = ["native", "rustls-tls-native-roots"] }
 # livekit brings `ring` next to the app's aws-lc: without a chosen provider rustls panics.
 rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
