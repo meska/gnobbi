@@ -17,6 +17,9 @@ const WEEK: f32 = 32.;
 const GAP: f32 = 8.;
 /// Between a picture and its number: white on it keeps 4.5:1 whatever the picture.
 const VEIL: Color32 = Color32::from_black_alpha(140);
+/// What takes no press (outside the range, an arrow at its end) is the text colour at this much, in every theme: `secondary` is
+/// too close to `text` on the dark ones, and the `disabled` token is a fill.
+const OFF: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
@@ -140,7 +143,7 @@ fn head(ui: &mut egui::Ui, s: &mut Calendar, compact: bool, t: &DesignTokens) ->
             action = Some(Action::Close);
         }
         ui.with_layout(crate::dir::row_rev(Align::Center), |ui| {
-            let step = i32::from(arrow(ui, "calendar-next", Icon::CaretDown, i18n::t("Next"), after)) - i32::from(arrow(ui, "calendar-previous", Icon::CaretUp, i18n::t("Previous"), before));
+            let step = i32::from(arrow(ui, "calendar-next", Icon::CaretDown, i18n::t("Next"), after, t)) - i32::from(arrow(ui, "calendar-previous", Icon::CaretUp, i18n::t("Previous"), before, t));
             if let Some(year) = &mut s.year {
                 *year += step;
             } else if step != 0 {
@@ -157,9 +160,9 @@ fn head(ui: &mut egui::Ui, s: &mut Calendar, compact: bool, t: &DesignTokens) ->
 }
 
 /// An arrow of the head; quiet and out of the Tab order at the end of the range.
-fn arrow(ui: &mut egui::Ui, id: &'static str, icon: Icon, label: &str, on: bool) -> bool {
+fn arrow(ui: &mut egui::Ui, id: &'static str, icon: Icon, label: &str, on: bool, t: &DesignTokens) -> bool {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(crate::metrics::button()), Sense::hover());
-    crate::icons::button_at(ui, rect, egui::Id::unique(id), icon, false, crate::metrics::get().icon, label, None, on, if on { 1. } else { 0.35 }).clicked()
+    crate::icons::button_at(ui, rect, egui::Id::unique(id), icon, false, crate::metrics::get().icon, label, Some(rgb(t.text)), on, if on { 1. } else { OFF }).clicked()
 }
 
 /// Month and year (the year alone over the chooser) behind a small triangle that turns when the chooser is open; the ring takes the
@@ -235,7 +238,7 @@ fn day(ui: &mut egui::Ui, rect: Rect, d: &Day, month: &str, t: &DesignTokens) ->
     let down = resp.is_pointer_button_down_on();
     let hot = d.on && resp.hovered() && crate::mobile::hover(ui.ctx());
     let p = ui.painter();
-    let mut ink = rgb(if d.on { t.text } else { t.secondary });
+    let mut ink = rgb(t.text).gamma_multiply(if d.on { 1. } else { OFF });
     let picture = d.thumb.filter(|a| !matches!(a, Avatar::Missing));
     if let Some(thumb) = picture {
         crate::avatar::paint(ui, c, 2. * r, rgb(t.input), thumb, "", 0., ink);
@@ -279,7 +282,7 @@ fn months(ui: &mut egui::Ui, grid: Rect, s: &Calendar, year: i32, t: &DesignToke
         let (on, chosen) = (range.contains(&(year, i + 1)), s.month == (year, i + 1));
         let resp = ui.interact(rect, egui::Id::unique(("calendar-month", i + 1)), if on { Sense::click() } else { Sense::hover() });
         let resp = if on { crate::metrics::clickable(resp) } else { resp };
-        let mut ink = rgb(if on { t.text } else { t.secondary });
+        let mut ink = rgb(t.text).gamma_multiply(if on { 1. } else { OFF });
         if chosen {
             ui.painter().rect_filled(rect, m.radius, rgb(t.accent));
             ink = rgb(t.on_accent);
@@ -461,6 +464,77 @@ mod tests {
         assert_eq!(run(&ctx, &mut s, screen, tap(rect(&ctx, "calendar-previous").center())), Some(Action::Month(2026, 5)));
         s.month = (2025, 3);
         assert_eq!(run(&ctx, &mut s, screen, tap(rect(&ctx, "calendar-previous").center())), None);
+    }
+
+    /// WCAG contrast of two opaque colours.
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let lum = |c: Color32| [(c.r(), 0.2126), (c.g(), 0.7152), (c.b(), 0.0722)].into_iter().map(|(v, w)| {
+            let v = f64::from(v) / 255.;
+            w * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        }).sum::<f64>();
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// The colour of the one text or icon painted inside the widget `id`, as it looks over `under`.
+    fn ink(ctx: &egui::Context, s: &mut Calendar, t: &DesignTokens, id: impl std::hash::Hash + std::fmt::Debug, under: Color32) -> Color32 {
+        fn find(shape: &egui::Shape, area: Rect, out: &mut Vec<Color32>) {
+            match shape {
+                egui::Shape::Vec(all) => all.iter().for_each(|s| find(s, area, out)),
+                egui::Shape::Text(text) if area.contains(text.visual_bounding_rect().center()) => {
+                    let own = text.galley.job.sections[0].format.color;
+                    out.push(text.override_text_color.unwrap_or(if own == Color32::PLACEHOLDER { text.fallback_color } else { own }));
+                }
+                _ => {}
+            }
+        }
+        let mut shapes = Vec::new();
+        // Enough frames for the page to finish fading in.
+        for _ in 0..30 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(436., 860.))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| { show(ui.ctx(), s, t); });
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        let area = rect(ctx, id);
+        let mut inks = Vec::new();
+        shapes.iter().for_each(|c| find(&c.shape, area, &mut inks));
+        assert_eq!(inks.len(), 1, "{area:?}: {inks:?}");
+        let c = inks[0];
+        let over = |fg: u8, bg: u8| fg.saturating_add((u16::from(bg) * u16::from(255 - c.a()) / 255) as u8);
+        Color32::from_rgb(over(c.r(), under.r()), over(c.g(), under.g()), over(c.b(), under.b()))
+    }
+
+    #[test]
+    fn what_is_outside_the_range_is_grey_and_takes_no_press_in_every_theme() {
+        let mut failures = vec![];
+        for theme in matrix_desktop::Theme::ALL {
+            let t = theme.tokens();
+            let ctx = context();
+            ctx.set_visuals(crate::visuals(&t, theme.is_dark()));
+            let under = rgb(t.surface);
+            // (what, id on, id off) of the month chooser and then of the days.
+            let mut pairs = vec![];
+            let mut s = fixture(&ctx, "months");
+            pairs.push(("month", ink(&ctx, &mut s, &t, ("calendar-month", 6u32), under), ink(&ctx, &mut s, &t, ("calendar-month", 11u32), under)));
+            assert!(!ctx.read_response(egui::Id::unique(("calendar-month", 11u32))).unwrap().sense.senses_click());
+            // 2026 is the last year: the arrow to the next one is off, the one to 2025 is on.
+            pairs.push(("arrow", ink(&ctx, &mut s, &t, "calendar-previous", under), ink(&ctx, &mut s, &t, "calendar-next", under)));
+            assert!(!ctx.read_response(egui::Id::unique("calendar-next")).unwrap().sense.senses_click());
+            let mut s = fixture(&ctx, "plain");
+            let on = ink(&ctx, &mut s, &t, ("calendar-day", 14u32), under);
+            for day in [2u32, 28] {
+                pairs.push(("day", on, ink(&ctx, &mut s, &t, ("calendar-day", day), under)));
+                assert!(!ctx.read_response(egui::Id::unique(("calendar-day", day))).unwrap().sense.senses_click());
+            }
+            for (what, on, off) in pairs {
+                let (apart, seen) = (contrast(on, off), contrast(off, under));
+                if apart < 3. || seen < 1.5 {
+                    failures.push(format!("{theme:?} {what}: {apart:.2} from the active ones (>= 3), {seen:.2} from the page (>= 1.5)"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "not grey enough:\n{}", failures.join("\n"));
     }
 
     #[test]
