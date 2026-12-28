@@ -13,7 +13,7 @@ WebRTC starts to play a remote stream before the application can put a decryptor
 
 libwebrtc without FFmpeg and H.264, built by `packaging/build-libwebrtc.sh` (what `calls` links on desktop, checked by `crates/matrix-call/build.rs`):
 
-- `libwebrtc/build_linux.sh`, `build_macos.sh`, `build_windows.cmd`: `rtc_use_h264=false`, no `ffmpeg_branding`. On Windows a failed `gn` or `ninja` now stops the script.
+- `libwebrtc/build_linux.sh`, `build_macos.sh`, `build_windows.cmd`: `rtc_use_h264=false`, no `ffmpeg_branding`. On Windows a failed `gn` or `ninja` now stops the script. `LW_JOBS` limits the `ninja` jobs there.
 - `libwebrtc/.gclient`: the revision is pinned instead of the moving `m150_release` branch.
 - `libwebrtc/build_linux.sh`, `build_macos.sh`: object files are archived in sorted order, so two builds give the same library.
 

@@ -59,7 +59,8 @@ cp "$vendor/.gclient" .gclient
 printf '\ntarget_os = ["%s"]\n' $os >>.gclient
 # A marker, not the src directory: an interrupted sync leaves a partial src behind.
 if [ ! -e .synced ]; then
-    "$gclient" sync -D --no-history
+    # LW_JOBS caps downloads and compilers on a shared or slow host.
+    "$gclient" sync -D --no-history ${LW_JOBS:+--jobs=$LW_JOBS}
     touch .synced
 fi
 # ninja comes with the checkout, so no host needs to install it.

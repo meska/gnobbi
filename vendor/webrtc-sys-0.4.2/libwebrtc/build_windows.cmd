@@ -84,7 +84,9 @@ call gn.bat gen %OUTPUT_DIR% --root="src" ^
 if errorlevel 1 exit /b 1
 
 rem build
-ninja.exe -C %OUTPUT_DIR% :default
+set "jobs="
+if defined LW_JOBS set "jobs=-j %LW_JOBS%"
+ninja.exe -C %OUTPUT_DIR% !jobs! :default
 if errorlevel 1 exit /b 1
 
 rem copy static library for release build
