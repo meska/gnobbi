@@ -1327,7 +1327,7 @@ impl Session {
 
     /// A sticker picked in a secondary window: it goes to that window's room.
     pub fn send_sticker_to(&mut self, scope: matrix_domain::RoomScope, sticker: matrix_engine::stickers::Sticker) {
-        if self.draft_scope.as_ref() == Some(&scope) { self.heights.go_bottom = true; }
+        if self.draft_scope.as_ref() == Some(&scope) { self.leave_date_view(); self.heights.go_bottom = true; }
         self.queue_sticker(scope, sticker, None);
     }
 
@@ -1369,6 +1369,7 @@ impl Session {
     /// The preview's «Send»: the position goes to the open room.
     pub fn send_location(&mut self, fix: matrix_domain::Fix, moved: bool) {
         if let Some(scope) = self.draft_scope.clone() {
+            self.leave_date_view();
             self.location_pending = true;
             self.room_error = None;
             self.op_queue.push(OperationCommand::SendLocation { scope, fix, moved });
@@ -3795,6 +3796,7 @@ impl Session {
     }
 
     pub fn send_poll(&mut self, scope: matrix_domain::RoomScope, draft: matrix_domain::PollDraft) {
+        if self.draft_scope.as_ref() == Some(&scope) { self.leave_date_view(); }
         let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true);
         let request = matrix_engine::sending::SendRequest {

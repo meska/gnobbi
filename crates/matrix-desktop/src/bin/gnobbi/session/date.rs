@@ -377,6 +377,24 @@ mod tests {
         assert!(requests.try_recv().is_ok_and(|r| r.open));
     }
 
+    #[test]
+    fn what_is_sent_from_a_days_view_brings_the_live_chat_back() {
+        type Send = fn(&mut Session);
+        let sends: [Send; 3] = [
+            |s| s.send_sticker_to(scope(), matrix_engine::stickers::Sticker { shortcode: "s".into(), body: "s".into(), url: "mxc://t/s".into(), mimetype: None, width: None, height: None, size: None }),
+            |s| s.send_poll(scope(), matrix_domain::PollDraft { question: "q".into(), answers: vec!["a".into(), "b".into()], multiple: false, disclosed: true }),
+            |s| s.send_location(matrix_domain::Fix { lat: 0., lon: 0., accuracy: None }, false),
+        ];
+        for (i, send) in sends.into_iter().enumerate() {
+            let (mut s, ..) = open();
+            s.date.opening = Some(scope());
+            s.handle_result(view(&s, &["$first"], "$first", false));
+            assert!(s.date_view());
+            send(&mut s);
+            assert!(!s.date_view(), "send {i}");
+        }
+    }
+
     /// Draws the chat on a phone for some frames, asking for row `jump` on the first one.
     fn draw(ctx: &egui::Context, history: &DemoHistory, heights: &mut crate::timeline::Heights, jump: Option<usize>) -> Vec<usize> {
         for frame in 0..60 {
