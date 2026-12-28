@@ -21,6 +21,26 @@ const PINNED: &[(&str, &str, &str)] = &[
         "lib/webrtc.lib",
         "e689652042882eabab203d3763a2d83095813f9cf62d7cbf0ee0999a431caf86",
     ),
+    (
+        "aarch64-apple-darwin",
+        "lib/libwebrtc.a",
+        "f2c2886fa42a87874bfccfcc805527821be8d57cc4865e4a8e9156860b7269f9",
+    ),
+    (
+        "x86_64-apple-darwin",
+        "lib/libwebrtc.a",
+        "151e255629ae6c8571feda23a4c00cbe8d900fc955acbb2b0c5b89b0e3bfff4c",
+    ),
+    (
+        "aarch64-apple-ios",
+        "lib/libwebrtc.a",
+        "289bec39d475230e6ef078208b02fd11953e2e2f85199cbcc71a9e4e92807837",
+    ),
+    (
+        "aarch64-apple-ios-sim",
+        "lib/libwebrtc.a",
+        "8c61802288b404f24cf81cefa9486b68842be251ce682302d6d4787883cd8072",
+    ),
 ];
 
 fn main() {

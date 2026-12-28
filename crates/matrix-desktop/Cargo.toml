@@ -166,8 +166,8 @@ crate-type = ["cdylib"]
 test = false
 
 [features]
-# Voice calls (MatrixRTC). Off by default and in every released package: the prebuilt libwebrtc
-# carries FFmpeg and H.264. Build: see packaging/fetch-libwebrtc.sh.
+# Voice calls (MatrixRTC). Off by default and in every released package: the prebuilt libwebrtc of
+# Linux, Windows and macOS carries FFmpeg and H.264 (the Android and iOS ones do not). Build: see packaging/fetch-libwebrtc.sh.
 calls = ["dep:matrix-call", "dep:webrtc-sys-build", "tokio/sync"]
 linux-video-helper = []
 stt-whisper = ["matrix-engine/stt-whisper"]

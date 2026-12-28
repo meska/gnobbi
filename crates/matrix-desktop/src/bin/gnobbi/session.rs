@@ -277,8 +277,8 @@ pub struct Session {
     pub calls: matrix_desktop::call::Account,
     #[cfg(feature = "calls")]
     ringing: Option<Ringing>,
-    /// Android: the call that waits for the microphone prompt (`Some(None)` = answering the ring).
-    #[cfg(all(feature = "calls", target_os = "android"))]
+    /// Android and iOS: the call that waits for the microphone prompt (`Some(None)` = answering the ring).
+    #[cfg(all(feature = "calls", any(target_os = "android", target_os = "ios")))]
     call_pending: Option<Option<String>>,
     /// Kept alive for the whole session: dropping it stops the backend.
     _worker: RoomListWorker,
@@ -791,7 +791,7 @@ impl Session {
         Ok(Session {
             #[cfg(feature = "calls")]
             calls,
-            #[cfg(all(feature = "calls", target_os = "android"))]
+            #[cfg(all(feature = "calls", any(target_os = "android", target_os = "ios")))]
             call_pending: None,
             #[cfg(feature = "calls")]
             ringing: None,
@@ -1108,12 +1108,20 @@ impl Session {
     }
 
     /// Calls: news from the service, and the sound and notification that follow the ring.
-    /// Start the call of `room` (`None`: answer the one ringing). On Android the microphone is asked for first.
+    /// Start the call of `room` (`None`: answer the one ringing). On a phone the microphone is asked for first.
     #[cfg(feature = "calls")]
     pub fn call(&mut self, room: Option<&str>) {
         #[cfg(target_os = "android")]
         if !crate::pick::mic_allowed() {
             return self.call_pending = Some(room.map(str::to_owned)); // the prompt is up; poll() answers
+        }
+        #[cfg(target_os = "ios")]
+        match matrix_desktop::voice_recorder::mic_permission(|| {}) {
+            Ok(()) => {}
+            Err(matrix_desktop::voice_recorder::PERMISSION_PENDING) => {
+                return self.call_pending = Some(room.map(str::to_owned)); // the prompt is up; poll() answers
+            }
+            Err(error) => return self.notice = Some(error.to_owned()),
         }
         match room {
             Some(room) => self.calls.start(room),
@@ -1182,8 +1190,9 @@ impl Session {
         {
             changed |= self.drive_calls(ctx, notifications, preview);
         }
-        #[cfg(all(feature = "calls", target_os = "android"))]
+        #[cfg(all(feature = "calls", any(target_os = "android", target_os = "ios")))]
         if self.call_pending.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
             if matrix_desktop::voice_recorder::permission_granted() {
                 if let Some(room) = self.call_pending.take() {
                     self.call(room.as_deref());

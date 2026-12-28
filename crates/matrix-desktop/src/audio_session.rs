@@ -19,13 +19,14 @@ type Change = Option<(AudioSession, Activation)>;
 struct Holders {
     voices: u32,
     recordings: u32,
+    calls: u32,
     video_sound: bool,
 }
 
 impl Holders {
-    /// `None` while a note is being recorded: the recorder's PlayAndRecord stays.
+    /// `None` while a note is being recorded or a call is on: their PlayAndRecord stays.
     fn category(&self) -> Option<AudioSession> {
-        if self.recordings > 0 {
+        if self.recordings > 0 || self.calls > 0 {
             None
         } else if self.voices > 0 || self.video_sound {
             Some(AudioSession::Playback)
@@ -43,6 +44,7 @@ impl Holders {
         match kind {
             Kind::Voice => &mut self.voices,
             Kind::Recording => &mut self.recordings,
+            Kind::Call => &mut self.calls,
         }
     }
 
@@ -58,7 +60,7 @@ impl Holders {
     }
 }
 
-static HOLDERS: Mutex<Holders> = Mutex::new(Holders { voices: 0, recordings: 0, video_sound: false });
+static HOLDERS: Mutex<Holders> = Mutex::new(Holders { voices: 0, recordings: 0, calls: 0, video_sound: false });
 
 fn change(f: impl FnOnce(&mut Holders) -> Change) {
     // Applied under the lock, so two changes reach the system in the order they were decided.
@@ -82,9 +84,10 @@ pub fn set_video(session: AudioSession) {
 enum Kind {
     Voice,
     Recording,
+    Call,
 }
 
-/// Holds the session for a playing voice note or a recording; dropping it gives the session back.
+/// Holds the session for a playing voice note, a recording or a call; dropping it gives the session back.
 /// Drop it after the audio stream: a session with a running stream refuses to deactivate.
 #[derive(Debug)]
 pub struct Hold(Kind);
@@ -97,6 +100,11 @@ impl Hold {
     /// Take it before the recorder sets PlayAndRecord.
     pub fn recording() -> Self {
         Self::new(Kind::Recording)
+    }
+
+    /// Take it before the call sets PlayAndRecord.
+    pub fn call() -> Self {
+        Self::new(Kind::Call)
     }
 
     fn new(kind: Kind) -> Self {
@@ -158,6 +166,19 @@ mod tests {
         assert_eq!(h.video(false), None);
         assert_eq!(h.release(Voice), None);
         assert_eq!(h.release(Recording), Some((Ambient, Release)));
+    }
+
+    #[test]
+    fn nothing_takes_the_session_from_a_call() {
+        let mut h = Holders::default();
+        h.take(Call);
+        assert_eq!(h.take(Recording), None);
+        assert_eq!(h.release(Recording), None, "a note recorded in a call does not end its session");
+        h.take(Voice);
+        assert_eq!(h.release(Voice), None);
+        assert_eq!(h.video(true), None);
+        h.video(false);
+        assert_eq!(h.release(Call), Some((Ambient, Release)));
     }
 
     #[test]

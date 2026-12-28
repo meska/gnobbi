@@ -98,9 +98,15 @@ async fn call_media_live() {
 
     let (input, frames) = mpsc::channel(10);
     let (heard_in, mut heard) = mpsc::channel(1000);
-    let audio = Audio::Pcm {
-        input: frames,
-        output: heard_in,
+    // CALL_DEVICES=1: the machine's microphone and speakers, as in the app; nothing is recorded here.
+    let audio = if env("CALL_DEVICES").is_some() {
+        drop((frames, heard_in)); // so the recorder below ends
+        Audio::Devices
+    } else {
+        Audio::Pcm {
+            input: frames,
+            output: heard_in,
+        }
     };
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(10));

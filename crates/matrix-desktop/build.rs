@@ -84,6 +84,10 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         webrtc_sys_build::configure_jni_symbols().expect("calls: JNI symbols of libwebrtc");
     }
+    // libwebrtc's Objective-C categories: webrtc-sys asks for -ObjC, but link args of a dependency do not reach the app.
+    if std::env::var_os("CARGO_FEATURE_CALLS").is_some() && std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
+        println!("cargo:rustc-link-arg=-ObjC");
+    }
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=gnobbi.rc");

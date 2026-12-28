@@ -420,6 +420,9 @@ async fn one_call(
     let Some(_service) = android::Service::start(crate::i18n::t("Call")) else {
         return report(CallEvent::Ended(Some(CallError::Media)));
     };
+    // Declared before `session`, so it is given back after the media is gone.
+    #[cfg(target_os = "ios")]
+    let _audio = crate::voice_recorder::call_session();
     let mut session = match join(room.clone(), Audio::Devices).await {
         Ok(session) => session,
         Err(error) => return report(CallEvent::Ended(Some(error))),

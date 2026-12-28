@@ -68,21 +68,16 @@ mod jni_entry {
     }
 }
 
-/// iOS: the first call raises the system permission prompt (`PERMISSION_PENDING`, retried after «Consenti»); then the
-/// session must be PlayAndRecord and active or the input unit stays silent.
+/// iOS: the first use raises the system permission prompt (`PERMISSION_PENDING`, retried after «Consenti»).
 #[cfg(target_os = "ios")]
 #[allow(deprecated)] // the AVAudioApplication replacement is iOS 17+ only and this one still works
-fn prepare_session(repaint: impl Fn() + Send + 'static) -> Result<(), &'static str> {
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayAndRecord, AVAudioSessionRecordPermission as P};
+pub fn mic_permission(repaint: impl Fn() + Send + 'static) -> Result<(), &'static str> {
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionRecordPermission as P};
     // SAFETY: plain AVAudioSession calls; the block outlives the call (UIKit copies it).
     unsafe {
         let session = AVAudioSession::sharedInstance();
         match session.recordPermission() {
-            P::Granted => {
-                let category = AVAudioSessionCategoryPlayAndRecord.ok_or(no_mic())?;
-                session.setCategory_error(category).map_err(|_| no_mic())?;
-                session.setActive_error(true).map_err(|_| no_mic())
-            }
+            P::Granted => Ok(()),
             P::Undetermined => {
                 session.requestRecordPermission(&block2::RcBlock::new(move |ok: objc2::runtime::Bool| {
                     (if ok.as_bool() { &GRANTED } else { &DENIED }).store(true, std::sync::atomic::Ordering::Relaxed);
@@ -94,6 +89,30 @@ fn prepare_session(repaint: impl Fn() + Send + 'static) -> Result<(), &'static s
             _ => Err(no_mic()),
         }
     }
+}
+
+/// The session must be PlayAndRecord and active or the input unit stays silent.
+#[cfg(target_os = "ios")]
+fn record_session() -> Result<(), &'static str> {
+    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayAndRecord};
+    // SAFETY: plain AVAudioSession calls on the shared session.
+    unsafe {
+        let session = AVAudioSession::sharedInstance();
+        let category = AVAudioSessionCategoryPlayAndRecord.ok_or(no_mic())?;
+        session.setCategory_error(category).map_err(|_| no_mic())?;
+        session.setActive_error(true).map_err(|_| no_mic())
+    }
+}
+
+/// The session of a call, until dropped: voice notes and videos leave it alone. WebRTC's VPIO unit adds the
+/// voice-chat mode itself.
+#[cfg(target_os = "ios")]
+pub fn call_session() -> Hold {
+    let hold = Hold::call();
+    if let Err(error) = record_session() {
+        log::warn!("gnobbi call audio session: {error}");
+    }
+    hold
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -111,7 +130,10 @@ impl Recorder {
         // A failed start drops it, which gives the session back.
         let hold = Hold::recording();
         #[cfg(target_os = "ios")]
-        prepare_session(_repaint)?;
+        {
+            mic_permission(_repaint)?;
+            record_session()?;
+        }
         let device = cpal::default_host().default_input_device().ok_or(no_mic())?;
         let config = device.default_input_config().map_err(|_| no_mic())?;
         let channels = usize::from(config.channels()).max(1);
