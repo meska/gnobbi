@@ -1,6 +1,6 @@
 # Assembla lo zip tester di Gnobbi per Windows (x64) dal binario release gia' costruito.
 # La build la fa il chiamante (CI o sviluppatore):
-#   cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper,mt-local
+#   cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper,mt-local,calls (LK_CUSTOM_WEBRTC, vedi ..\build-libwebrtc.sh)
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\make-tester-package.ps1
 #      (opzioni -Exe <percorso> -Commit <sha> per usi fuori dalla CI)
 # Produce: dist\gnobbi-windows-x64-<sha7>-<YYYYMMDD>.zip + .sha256 accanto, hash su stdout.
@@ -34,6 +34,8 @@ try {
     Copy-Item $Exe (Join-Path $stage 'gnobbi.exe')
     Copy-Item packaging\windows\ISTRUZIONI_PER_TESTER.txt $stage
     Copy-Item packaging\windows\gnobbi.ico $stage
+    # libwebrtc's own notices, for a build with calls (x64 only).
+    if ($Arch -eq 'x64' -and $env:LK_CUSTOM_WEBRTC) { Copy-Item (Join-Path $env:LK_CUSTOM_WEBRTC 'LICENSE.md') (Join-Path $stage 'LICENSE-libwebrtc.md') }
     # vcruntime140.dll non è garantita su Windows pulito: app-local accanto all'exe.
     # _1 serve ai toolset recenti; c'è solo dove il redist è installato, quindi if present.
     # Su ARM64 System32 può avere DLL x86-64 (solo per l'emulazione): non vanno nel pacchetto

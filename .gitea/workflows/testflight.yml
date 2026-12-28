@@ -21,8 +21,18 @@ jobs:
           git checkout -q "origin/$ref" 2>/dev/null || git checkout -q "$ref"
           sha=$(git rev-parse HEAD); echo "SHA=$sha" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$HOME/ci-runners/gitea/cargo-target" >> "$GITHUB_ENV"
+      # Voice calls: our own libwebrtc (no FFmpeg, no H.264), built once on this runner and kept (about an hour the first time).
+      - name: libwebrtc
+        run: |
+          keep="$HOME/.cache/gnobbi/libwebrtc/webrtc-a6e4448-noh264"
+          if [ ! -f "$keep/mac-arm64-release/gnobbi-libwebrtc.txt" ]; then
+            work="$HOME/.cache/gnobbi/libwebrtc/build"
+            packaging/build-libwebrtc.sh mac-arm64 "$work"
+            mkdir -p "$keep"; rm -rf "$keep/mac-arm64-release"; mv "$work/mac-arm64-release" "$keep/"; rm -rf "$work"
+          fi
+          echo "LK_CUSTOM_WEBRTC=$keep/mac-arm64-release" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --locked -j4 -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local --profile dist
+        run: cargo build --locked -j4 -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls --profile dist
       - name: Package for TestFlight
         run: packaging/macos/build-testflight.sh "$HOME/ci-runners/gitea/out/$SHA"
       - name: Upload to TestFlight (internal group, stop at VALID)

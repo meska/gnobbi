@@ -60,6 +60,7 @@ jobs:
       cargo_version: ${{ steps.v.outputs.cargo_version }}
       build: ${{ steps.v.outputs.build }}
       date: ${{ steps.v.outputs.date }}
+      webrtc_key: ${{ steps.v.outputs.webrtc_key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -81,6 +82,42 @@ jobs:
             ver="$ver-nightly.${date//-/}.$build"
           fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "webrtc_key=${{ hashFiles('packaging/build-libwebrtc.sh', 'vendor/webrtc-sys-0.4.2/libwebrtc/**') }}" >> "$GITHUB_OUTPUT"
+
+  # libwebrtc for the voice calls of the macOS and Windows x64 packages, built from source without FFmpeg and H.264
+  # (LiveKit's desktop prebuilt carries both and is never linked). Kept in the Actions cache: hours to build from zero.
+  # Not built here: Linux (calls and mt-local do not link together) and the ARM64 Linux and Windows packages (no build yet).
+  libwebrtc:
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false # a finished library is cached even if another target fails
+      matrix:
+        include:
+          - runner: macos-latest
+            target: mac-arm64
+          - runner: macos-latest
+            target: mac-x64
+          - runner: windows-2022 # Visual Studio 2022, what the script needs
+            target: win-x64
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: libwebrtc/${{ matrix.target }}-release
+          key: libwebrtc-${{ matrix.target }}-${{ needs.version.outputs.webrtc_key }}
+      - name: Build libwebrtc
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          work="$HOME/lw"
+          [ "$RUNNER_OS" != Windows ] || work=/c/lw # short path: the checkout is deep
+          df -h . "$HOME"
+          packaging/build-libwebrtc.sh "${{ matrix.target }}" "$work"
+          mkdir -p libwebrtc
+          mv "$work/${{ matrix.target }}-release" libwebrtc/
+          df -h . "$HOME"
 
   linux:
     needs: version
@@ -130,7 +167,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: version
+    needs: [version, libwebrtc]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -139,6 +176,7 @@ jobs:
             arch: x86_64
             package_arch: x64
             machine: '8664'
+            calls: ',calls'
           - runner: windows-11-arm
             arch: aarch64
             package_arch: aarch64
@@ -154,6 +192,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }} # see the linux job
+      - name: libwebrtc (voice calls)
+        if: matrix.calls
+        uses: actions/cache/restore@v5
+        with:
+          path: libwebrtc/win-x64-release
+          key: libwebrtc-win-x64-${{ needs.version.outputs.webrtc_key }}
+          fail-on-cache-miss: true
+      - name: Use libwebrtc
+        if: matrix.calls
+        shell: bash
+        run: echo "LK_CUSTOM_WEBRTC=$GITHUB_WORKSPACE\libwebrtc\win-x64-release" >> "$GITHUB_ENV"
       # ggml (whisper.cpp) refuses MSVC cl on ARM64: clang-cl via Ninja, in the ARM64 MSVC environment; /EHsc because cmake-rs drops it.
       - name: clang-cl for ggml (ARM64)
         if: matrix.arch == 'aarch64'
@@ -163,7 +212,7 @@ jobs:
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" arm64 && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV } }
           "CMAKE_GENERATOR=Ninja", "CMAKE_C_COMPILER=clang-cl", "CMAKE_CXX_COMPILER=clang-cl", "CMAKE_CXX_FLAGS=/EHsc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Build
-        run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper,mt-local # native on each runner: target\release is the same path on x64 and ARM64
+        run: cargo build --locked --release -p matrix-desktop --features windows-vault,stt-whisper,mt-local${{ matrix.calls }} # native on each runner: target\release is the same path on x64 and ARM64
       - name: Check exe architecture
         shell: pwsh
         run: |
@@ -199,7 +248,7 @@ jobs:
           if-no-files-found: ignore
 
   macos:
-    needs: version
+    needs: [version, libwebrtc]
     runs-on: macos-latest # arm64
     env:
       GNOBBI_BUILD: ${{ needs.version.outputs.build }}
@@ -210,11 +259,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: ggml-${{ hashFiles('.cargo/config.toml') }} # see the linux job
+      - uses: actions/cache/restore@v5
+        with:
+          path: libwebrtc/mac-arm64-release
+          key: libwebrtc-mac-arm64-${{ needs.version.outputs.webrtc_key }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v5
+        with:
+          path: libwebrtc/mac-x64-release
+          key: libwebrtc-mac-x64-${{ needs.version.outputs.webrtc_key }}
+          fail-on-cache-miss: true
       - name: Build
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local
-          cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local
+          LK_CUSTOM_WEBRTC="$PWD/libwebrtc/mac-arm64-release" cargo build --locked --release --target aarch64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls
+          LK_CUSTOM_WEBRTC="$PWD/libwebrtc/mac-x64-release" cargo build --locked --release --target x86_64-apple-darwin -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls
           mkdir -p target/release
           lipo -create target/aarch64-apple-darwin/release/gnobbi target/x86_64-apple-darwin/release/gnobbi -output target/release/gnobbi
           case "$(lipo -archs target/release/gnobbi)" in
@@ -225,7 +284,7 @@ jobs:
         # Ad-hoc signed here: no Apple credentials on GitHub. Developer ID signing and notarization happen on the
         # maintainer's Mac, which then publishes the draft Release.
         run: |
-          packaging/macos/make-dmg.sh "${{ needs.version.outputs.cargo_version }}" dist
+          LK_CUSTOM_WEBRTC="$PWD/libwebrtc/mac-arm64-release" packaging/macos/make-dmg.sh "${{ needs.version.outputs.cargo_version }}" dist
           mv "dist/Gnobbi-${{ needs.version.outputs.cargo_version }}-macos-arm64.dmg" "dist/Gnobbi-${{ needs.version.outputs.version }}-macos-universal.dmg"
       - uses: actions/upload-artifact@v7
         with:

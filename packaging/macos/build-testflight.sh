@@ -1,6 +1,7 @@
 #!/bin/sh
 # Mac App Store / TestFlight package of Gnobbi from the dist binary
-# (cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local --profile dist).
+# (cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls --profile dist,
+# with LK_CUSTOM_WEBRTC set, see ../build-libwebrtc.sh).
 # Needs, in the login keychain of the user running it (a GUI-session user, e.g. the CI LaunchAgent):
 #   "Apple Distribution", "3rd Party Mac Developer Installer" identities and a Mac App Store provisioning
 #   profile named "Gnobbi Mac App Store" in ~/Library/MobileDevice/Provisioning Profiles.
@@ -13,7 +14,7 @@ TEAM=T4RJLVSR79; BID=net.meskatech.gnobbi; APPID="$TEAM.$BID"
 VERSION=${GNOBBI_VERSION:-0.3.1}
 BUILD=${GNOBBI_BUILD:-$(git -C "$root" rev-list --count HEAD)}
 bin="${CARGO_TARGET_DIR:-$root/target}/dist/gnobbi"
-[ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local --profile dist" >&2; exit 1; }
+[ -x "$bin" ] || { echo "build first: cargo build --locked -p matrix-desktop --features mac-vault,stt-whisper,stt-apple,mt-local,calls --profile dist" >&2; exit 1; }
 lipo -archs "$bin" | grep -q arm64 || { echo "binary is not arm64" >&2; exit 1; }
 PROFILE=$(grep -l -a "Gnobbi Mac App Store" "$HOME/Library/MobileDevice/Provisioning Profiles/"*.provisionprofile 2>/dev/null | head -1 || true)
 [ -n "$PROFILE" ] || { echo "provisioning profile 'Gnobbi Mac App Store' missing" >&2; exit 2; }
@@ -24,6 +25,8 @@ cp "$bin" "$APP/Contents/MacOS/Gnobbi"
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
 cp "$root/packaging/macos/Gnobbi.icns" "$APP/Contents/Resources/Gnobbi.icns"
 cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$APP/Contents/Resources/"
+# libwebrtc's own notices, for a build with calls
+[ -z "${LK_CUSTOM_WEBRTC:-}" ] || cp "$LK_CUSTOM_WEBRTC/LICENSE.md" "$APP/Contents/Resources/LICENSE-libwebrtc.md"
 cat > "$OUT/app.entitlements" <<E2
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -32,6 +35,8 @@ cat > "$OUT/app.entitlements" <<E2
 <key>com.apple.security.files.user-selected.read-write</key><true/>
 <key>com.apple.security.files.downloads.read-write</key><true/>
 <key>com.apple.security.network.client</key><true/>
+<!-- calls: WebRTC receives media on its own UDP ports -->
+<key>com.apple.security.network.server</key><true/>
 <key>com.apple.security.device.audio-input</key><true/>
 <key>com.apple.application-identifier</key><string>$APPID</string>
 <key>com.apple.developer.team-identifier</key><string>$TEAM</string>

@@ -2,6 +2,7 @@
 
 ## Non ancora rilasciato
 
+- Chiamate audio (beta) con Element Call anche su macOS e Windows a 64 bit, oltre che su iOS e Android. Non ancora su Linux e Windows ARM.
 - Trascrizione dei messaggi vocali molto più veloce su PC e Mac Intel. Serve un processore con AVX2: sugli altri la trascrizione non è proposta.
 - Sincronizzazione che restava «in attesa della rete» con un server Synapse recente, dopo l'aggiornamento da una versione vecchia dell'app: riparata da sola.
 - Sincronizzazione rifiutata dal server (errore 400): i tentativi si diradano fino a uno ogni 30 secondi, invece di ripetersi di continuo.

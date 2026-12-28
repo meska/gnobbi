@@ -27,6 +27,8 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'Assets') -Force | Out-Null
 
     Copy-Item $Exe (Join-Path $stage 'gnobbi.exe')
+    # libwebrtc's own notices, for a build with calls.
+    if ($env:LK_CUSTOM_WEBRTC) { Copy-Item (Join-Path $env:LK_CUSTOM_WEBRTC 'LICENSE.md') (Join-Path $stage 'LICENSE-libwebrtc.md') }
     # vcruntime app-local, come nello zip tester.
     foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll') {
         $src = "C:\Windows\System32\$dll"
