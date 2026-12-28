@@ -68,7 +68,10 @@ class PeerConnectionFactory {
   // Create an audio track that uses the ADM for capture (microphone)
   // This creates a track that captures from the selected recording device
   std::shared_ptr<AudioTrack> create_device_audio_track(
-      rust::String label) const;
+      rust::String label,
+      bool echo_cancellation,
+      bool noise_suppression,
+      bool auto_gain_control) const;
 
   RtpCapabilities rtp_sender_capabilities(MediaType type) const;
 

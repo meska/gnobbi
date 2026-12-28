@@ -49,6 +49,35 @@ pub enum CallCommand {
     Leave,
 }
 
+/// The bitrates of the voice (Opus) a call can be set to, in kbit/s.
+pub const CALL_KBPS: [u32; 4] = [12, 24, 48, 96];
+
+/// What the user chose for the sound of the calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioSettings {
+    /// Device names as the system lists them; `None`: the system's own choice.
+    pub microphone: Option<String>,
+    pub speaker: Option<String>,
+    pub echo_cancellation: bool,
+    pub noise_suppression: bool,
+    pub auto_gain: bool,
+    /// One of [`CALL_KBPS`].
+    pub kbps: u32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            microphone: None,
+            speaker: None,
+            echo_cancellation: true,
+            noise_suppression: true,
+            auto_gain: true,
+            kbps: 48,
+        }
+    }
+}
+
 /// From media to whoever runs the call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallEvent {

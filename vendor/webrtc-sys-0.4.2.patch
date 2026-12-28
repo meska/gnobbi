@@ -469,8 +469,8 @@
 
  AudioMixer::AudioMixer() {
    audio_mixer_ = webrtc::AudioMixerImpl::Create();
---- a/src/peer_connection_factory.cpp	2006-07-24 03:21:28
-+++ b/src/peer_connection_factory.cpp	2026-12-28 12:42:42
+--- a/src/peer_connection_factory.cpp
++++ b/src/peer_connection_factory.cpp
 @@ -36,6 +36,7 @@
  #include "api/audio/audio_device.h"
  #include "api/audio_options.h"
@@ -487,6 +487,26 @@
 
    auto video_encoder_factory =
        std::make_unique<livekit_ffi::VideoEncoderFactory>();
+@@ -260,12 +262,15 @@
+ }
+
+ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
+-    rust::String label) const {
++    rust::String label,
++    bool echo_cancellation,
++    bool noise_suppression,
++    bool auto_gain_control) const {
+   // Create an audio source that uses the ADM for capture
+   webrtc::AudioOptions audio_options;
+-  audio_options.echo_cancellation = true;
+-  audio_options.auto_gain_control = true;
+-  audio_options.noise_suppression = true;
++  audio_options.echo_cancellation = echo_cancellation;
++  audio_options.auto_gain_control = auto_gain_control;
++  audio_options.noise_suppression = noise_suppression;
+
+   webrtc::scoped_refptr<webrtc::AudioSourceInterface> audio_source =
+       peer_factory_->CreateAudioSource(audio_options);
 --- a/src/rtp_transceiver.cpp	2006-07-24 03:21:28
 +++ b/src/rtp_transceiver.cpp	2026-12-28 12:43:55
 @@ -18,6 +18,7 @@
@@ -805,3 +825,29 @@
 +rem copy header
 +xcopy src\*.h "%ARTIFACTS_DIR%\include" /C /S /I /F /H
 +xcopy src\*.inc "%ARTIFACTS_DIR%\include" /C /S /I /F /H
+--- a/include/livekit/peer_connection_factory.h
++++ b/include/livekit/peer_connection_factory.h
+@@ -68,7 +68,10 @@
+   // Create an audio track that uses the ADM for capture (microphone)
+   // This creates a track that captures from the selected recording device
+   std::shared_ptr<AudioTrack> create_device_audio_track(
+-      rust::String label) const;
++      rust::String label,
++      bool echo_cancellation,
++      bool noise_suppression,
++      bool auto_gain_control) const;
+
+   RtpCapabilities rtp_sender_capabilities(MediaType type) const;
+
+--- a/src/peer_connection_factory.rs
++++ b/src/peer_connection_factory.rs
+@@ -120,6 +120,9 @@
+         fn create_device_audio_track(
+             self: &PeerConnectionFactory,
+             label: String,
++            echo_cancellation: bool,
++            noise_suppression: bool,
++            auto_gain_control: bool,
+         ) -> SharedPtr<AudioTrack>;
+
+         fn rtp_sender_capabilities(

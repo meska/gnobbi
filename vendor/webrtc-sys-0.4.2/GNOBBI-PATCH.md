@@ -24,4 +24,8 @@ In `build.rs`:
 - Linux: the copy of `cxx.cc` built on WebRTC's libc++ is weakened (`objcopy --weaken`, `OBJCOPY` to override). Another crate with C++ bridges on libstdc++ (`ct2rs`, local translation) links the `cxx` crate's own copy, and the two share every name that does not mention `std`: without this the link fails on duplicate symbols. The names that take a `std` type differ (`std::__Cr` against `std::__cxx11`), so each side keeps its own. The `extern "C"` helpers behind `CxxString`, `CxxVector` and smart pointers of `std` types are then the libstdc++ ones: neither `webrtc-sys`, `libwebrtc` nor `livekit` uses them from Rust, check again on every upgrade.
 - Linux: WebRTC's C++ runtime is private. `libc++` and `libc++abi` inside `libwebrtc.a` define many names of `libstdc++` too (exception runtime, `std::current_exception`, `operator new`...): statically linked they took over in CTranslate2 and whisper.cpp, and an error raised inside CTranslate2 aborted the app. `build.rs` prefixes with `gnobbi_rtc_` every name that the library and the host `libstdc++.so` both define (`objcopy --redefine-syms`), in a copy of the library and in the bridges (`NM`, `OBJCOPY` to override).
 
+The audio processing of the microphone track was fixed: echo cancellation, noise suppression and automatic gain were always on.
+
+- `src/peer_connection_factory.cpp`, `src/peer_connection_factory.rs`, `include/livekit/peer_connection_factory.h`: `create_device_audio_track` takes the three switches for the track's source (through our patched `libwebrtc` and `livekit`).
+
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.

@@ -48,6 +48,8 @@ mod calendar;
 mod calls;
 #[cfg(feature = "calls")]
 mod group_calls;
+#[cfg(feature = "calls")]
+mod call_audio;
 mod forward_picker;
 mod pinned;
 mod page;
@@ -1031,6 +1033,7 @@ impl eframe::App for App {
         #[cfg(feature = "calls")]
         {
             session.calls.model.filter = self.prefs.call_filter();
+            session.calls.audio = self.prefs.call_audio.clone();
         }
         session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
         #[cfg(feature = "stt-whisper")]
@@ -1050,6 +1053,7 @@ impl eframe::App for App {
             #[cfg(feature = "calls")]
             {
                 p.session.calls.model.filter = self.prefs.call_filter();
+                p.session.calls.audio = self.prefs.call_audio.clone();
             }
             p.session.poll(ctx, self.prefs.notifications, self.prefs.message_preview);
             if let Some(v) = &p.session.verification

@@ -102,7 +102,16 @@ async fn call_media_live() {
     // CALL_DEVICES=1: the machine's microphone and speakers, as in the app; nothing is recorded here.
     let audio = if env("CALL_DEVICES").is_some() {
         drop((frames, heard_in)); // so the recorder below ends
-        Audio::Devices
+        // CALL_MIC, CALL_SPEAKER, CALL_EC=0, CALL_NS=0, CALL_AGC=0, CALL_KBPS: the settings of the app.
+        let on = |name: &str| env(name).as_deref() != Some("0");
+        Audio::Devices(call::AudioSettings {
+            microphone: env("CALL_MIC"),
+            speaker: env("CALL_SPEAKER"),
+            echo_cancellation: on("CALL_EC"),
+            noise_suppression: on("CALL_NS"),
+            auto_gain: on("CALL_AGC"),
+            kbps: number("CALL_KBPS").map_or(48, |k| k as u32),
+        })
     } else {
         Audio::Pcm {
             input: frames,

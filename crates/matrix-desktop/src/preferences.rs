@@ -463,6 +463,8 @@ pub struct Preferences {
     pub receive_calls: bool,
     /// «Calls from»: only the contacts (a direct chat with them) instead of everyone.
     pub calls_contacts_only: bool,
+    /// Devices, processing and bitrate of the calls.
+    pub call_audio: matrix_domain::call::AudioSettings,
     pub auto_night: AutoNight,
     pub wallpaper: Wallpaper,
     pub font: FontChoice,
@@ -558,6 +560,7 @@ impl Default for Preferences {
             read_receipts: true,
             receive_calls: true,
             calls_contacts_only: false,
+            call_audio: Default::default(),
             auto_night: AutoNight::Off,
             wallpaper: Wallpaper::default(),
             font: FontChoice::Sans,
@@ -707,6 +710,7 @@ impl Preferences {
                 .unwrap_or(true),
             receive_calls: map.get("receive_calls").and_then(Value::as_bool).unwrap_or(true),
             calls_contacts_only: map.get("calls_contacts_only").and_then(Value::as_bool).unwrap_or(false),
+            call_audio: call_audio(map),
             auto_night: map
                 .get("auto_night")
                 .and_then(Value::as_str)
@@ -868,7 +872,7 @@ impl Preferences {
     }
 
     fn encode(&self, map: &mut serde_json::Map<String, Value>) {
-        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "calls_contacts_only": self.calls_contacts_only, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
+        let body = json!({ "theme": self.theme.map_or("system", Theme::name), "accent": self.accent.map_or("system", Accent::name), "debug": self.debug, "frame_times": self.frame_times, "layout_boxes": self.layout_boxes, "origin_labels": self.origin_labels, "read_receipts": self.read_receipts, "receive_calls": self.receive_calls, "calls_contacts_only": self.calls_contacts_only, "call_microphone": self.call_audio.microphone, "call_speaker": self.call_audio.speaker, "call_echo_cancellation": self.call_audio.echo_cancellation, "call_noise_suppression": self.call_audio.noise_suppression, "call_auto_gain": self.call_audio.auto_gain, "call_kbps": self.call_audio.kbps, "auto_night": self.auto_night.name(), "wallpaper": self.wallpaper.name(), "font": self.font.name(), "icon": self.icon.name(), "hide_deleted": self.hide_redacted, "show_status": self.show_status, "close_to_tray": self.close_to_tray, "notifications": self.notifications, "desktop_entry_dont_ask": self.desktop_entry_dont_ask, "update_check_enabled": self.update_check_enabled, "last_check": self.last_check, "max_build_seen": self.max_build_seen, "bad_builds": self.bad_builds, "update_base": self.update_base, "list_width": self.list_width, "message_preview": self.message_preview, "link_previews": self.link_previews, "video_viewer_muted": self.video_viewer_muted, "auto_maps": self.auto_maps, "system_video": self.system_video, "video_autoplay": self.video_autoplay, "unified_list": self.unified_list, "unified_all": self.unified_all, "thread_width": self.thread_width, "emoji_dock": self.emoji_dock, "emoji_sticker_tab": self.emoji_sticker_tab, "language": self.language.code(), "text_size": self.text_size.name(), "density": self.density.name(), "auto_download": self.auto_download.to_json(), "media_cache_mb": self.media_cache_mb, "translate_rooms": self.translate_rooms, "translate_to": self.translate_to, "translate_out": self.translate_out });
         if let Value::Object(own) = body {
             map.extend(own);
         }
@@ -913,6 +917,21 @@ pub(crate) fn write_later(job: Box<dyn FnOnce() + Send>) {
 /// One log line: stable code + ErrorKind only, never paths, JSON or ids.
 fn diag(code: &str, error: &std::io::Error) -> String {
     format!("Gnobbi: {code} {:?}", error.kind())
+}
+
+/// The saved sound of the calls; anything missing or not understood is the default.
+fn call_audio(map: &serde_json::Map<String, Value>) -> matrix_domain::call::AudioSettings {
+    let text = |k| map.get(k).and_then(Value::as_str).map(str::to_owned);
+    let on = |k| map.get(k).and_then(Value::as_bool).unwrap_or(true);
+    let kbps = map.get("call_kbps").and_then(Value::as_u64).and_then(|v| matrix_domain::call::CALL_KBPS.into_iter().find(|&k| u64::from(k) == v));
+    matrix_domain::call::AudioSettings {
+        microphone: text("call_microphone"),
+        speaker: text("call_speaker"),
+        echo_cancellation: on("call_echo_cancellation"),
+        noise_suppression: on("call_noise_suppression"),
+        auto_gain: on("call_auto_gain"),
+        kbps: kbps.unwrap_or(matrix_domain::call::AudioSettings::default().kbps),
+    }
 }
 
 fn validate_update_settings(map: &serde_json::Map<String, Value>) -> std::io::Result<()> {

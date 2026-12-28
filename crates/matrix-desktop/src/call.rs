@@ -2,7 +2,10 @@
 //! service that runs them for one account (`Account`), driven by the states of `call_state`.
 
 pub use matrix_call::share::available as share_available;
-pub use matrix_call::{Audio, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Screen, install_crypto_provider};
+pub use matrix_call::{
+    Audio, AudioSettings, CallError, CallEvent, PCM_FRAME, PCM_RATE, Picture, Screen, devices,
+    install_crypto_provider,
+};
 use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -151,7 +154,9 @@ pub struct Account {
     pub model: Model,
     /// The video of the running call.
     pub screen: Screen,
-    commands: mpsc::UnboundedSender<Cmd>,
+    /// The sound settings in force: a call takes them when it starts.
+    pub audio: AudioSettings,
+    commands: mpsc::UnboundedSender<(Cmd, AudioSettings)>,
     updates: std_mpsc::Receiver<Update>,
 }
 
@@ -170,6 +175,7 @@ impl Account {
         let account = Self {
             model: Model::default(),
             screen,
+            audio: AudioSettings::default(),
             commands,
             updates,
         };
@@ -179,7 +185,7 @@ impl Account {
     fn ask(&self, cmd: Option<Cmd>) {
         if let Some(cmd) = cmd {
             // A stopped account has no call to speak of.
-            let _ = self.commands.send(cmd);
+            let _ = self.commands.send((cmd, self.audio.clone()));
         }
     }
 
@@ -250,7 +256,7 @@ impl Outbox {
 async fn serve(
     client: Client,
     screen: Screen,
-    mut commands: mpsc::UnboundedReceiver<Cmd>,
+    mut commands: mpsc::UnboundedReceiver<(Cmd, AudioSettings)>,
     updates: std_mpsc::Sender<Update>,
 ) {
     let updates = Outbox(updates);
@@ -303,20 +309,20 @@ async fn serve(
             }
             command = commands.recv() => match command {
                 None => break,
-                Some(Cmd::Join { id, room, ring }) => match room_of(&room) {
+                Some((Cmd::Join { id, room, ring }, audio)) => match room_of(&room) {
                     Some(room) => {
                         let (control, controls) = mpsc::unbounded_channel();
                         calls.insert(id, control);
-                        tasks.spawn(one_call(room, ring, id, screen.clone(), controls, updates.clone()));
+                        tasks.spawn(one_call(room, ring, audio, id, screen.clone(), controls, updates.clone()));
                     }
                     None => updates.send(Update::Media { id, event: CallEvent::Ended(Some(CallError::Keys)) }),
                 },
-                Some(command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Leave { id })) => {
+                Some((command @ (Cmd::Mute { id, .. } | Cmd::Camera { id, .. } | Cmd::Flip { id } | Cmd::Share { id, .. } | Cmd::Leave { id }), _)) => {
                     if let Some(call) = calls.get(&id) {
                         let _ = call.send(command);
                     }
                 }
-                Some(Cmd::Watch { rooms }) => {
+                Some((Cmd::Watch { rooms }, _)) => {
                     watches.retain(|room, task| {
                         let keep = rooms.contains(room);
                         if !keep {
@@ -330,7 +336,7 @@ async fn serve(
                         }
                     }
                 }
-                Some(Cmd::Decline { room, event }) => {
+                Some((Cmd::Decline { room, event }, _)) => {
                     if let (Some(room), Ok(event)) = (room_of(&room), matrix_engine::sdk::ruma::EventId::parse(&event)) {
                         tasks.spawn(async move {
                             ringing::decline(&room, &event).await;
@@ -529,6 +535,7 @@ async fn hung_up() {
 async fn one_call(
     room: Room,
     ring: bool,
+    audio: AudioSettings,
     id: u64,
     screen: Screen,
     mut controls: mpsc::UnboundedReceiver<Cmd>,
@@ -545,7 +552,7 @@ async fn one_call(
     // Declared before `session`, so it is given back after the media is gone.
     #[cfg(target_os = "ios")]
     let _audio = crate::voice_recorder::call_session();
-    let mut session = match join_with(room.clone(), Audio::Devices, Some(screen)).await {
+    let mut session = match join_with(room.clone(), Audio::Devices(audio), Some(screen)).await {
         Ok(session) => session,
         Err(error) => return report(CallEvent::Ended(Some(error))),
     };
@@ -607,6 +614,7 @@ mod tests {
         let mut account = Account {
             model: Model::default(),
             screen: Screen::new(|| {}),
+            audio: AudioSettings::default(),
             commands,
             updates,
         };
@@ -625,10 +633,30 @@ mod tests {
                 account.model.update(media(CallEvent::Share(matrix_call::ShareState::Active)), now);
             }
             assert_eq!(account.model.share(), if on { Share::On } else { Share::Picking });
-            assert_eq!(sent.try_recv(), Ok(Cmd::Share { id: 1, on: true }));
+            assert_eq!(sent.try_recv().map(|(cmd, _)| cmd), Ok(Cmd::Share { id: 1, on: true }));
             account.stop_share();
-            assert_eq!(sent.try_recv(), Ok(Cmd::Share { id: 1, on: false }));
+            assert_eq!(sent.try_recv().map(|(cmd, _)| cmd), Ok(Cmd::Share { id: 1, on: false }));
             assert_eq!(account.model.share(), Share::Off);
         }
+    }
+
+    #[test]
+    fn a_call_starts_with_the_sound_settings_in_force() {
+        let (commands, mut sent) = mpsc::unbounded_channel();
+        let (_, updates) = std_mpsc::channel();
+        let mut account = Account {
+            model: Model::default(),
+            screen: Screen::new(matrix_engine::wake::now),
+            audio: AudioSettings::default(),
+            commands,
+            updates,
+        };
+        account.audio.echo_cancellation = false;
+        account.audio.kbps = 12;
+        account.ring_pushed("!r:x".into(), "$e".into());
+        account.answer();
+        let (cmd, audio) = sent.try_recv().unwrap();
+        assert!(matches!(cmd, Cmd::Join { .. }), "{cmd:?}");
+        assert_eq!(audio, account.audio);
     }
 }

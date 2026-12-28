@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use futures_util::StreamExt;
-pub use matrix_domain::call::{CallCommand, CallError, CallEvent, ShareState};
+pub use matrix_domain::call::{AudioSettings, CallCommand, CallError, CallEvent, ShareState};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 
 use livekit::e2ee::key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::TrackPublishOptions;
+use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::track::{LocalAudioTrack, LocalTrack, RemoteTrack, TrackKind, TrackSource};
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -27,7 +27,7 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::id::{ParticipantIdentity, TrackSid};
-use livekit::{PlatformAudio, Room, RoomEvent, RoomOptions};
+use livekit::{AudioProcessingOptions, PlatformAudio, Room, RoomEvent, RoomOptions};
 use livekit::{
     options::VideoCodec,
     track::LocalVideoTrack,
@@ -54,13 +54,85 @@ const NO_AUDIO: Duration = Duration::from_secs(15);
 
 /// Where the sound comes from and goes to.
 pub enum Audio {
-    /// Microphone and speakers of the system, with WebRTC's echo and noise processing.
-    Devices,
+    /// Microphone and speakers of the system, with WebRTC's processing as set.
+    Devices(AudioSettings),
     /// No device: 10 ms frames in, decrypted frames out with the identity of who sent them.
     Pcm {
         input: mpsc::Receiver<Vec<i16>>,
         output: mpsc::Sender<(String, Vec<i16>)>,
     },
+}
+
+/// The names of the microphones and of the outputs to choose from. A phone routes the sound
+/// itself and lists nothing.
+pub fn devices() -> (Vec<String>, Vec<String>) {
+    let Ok(platform) = PlatformAudio::new() else {
+        return Default::default();
+    };
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return Default::default();
+    }
+    (
+        listed(platform.recording_devices().map(|d| d.name)),
+        listed(platform.playout_devices().map(|d| d.name)),
+    )
+}
+
+/// Without the entry that only stands for the system's default.
+fn listed(names: impl Iterator<Item = String>) -> Vec<String> {
+    names
+        .filter(|name| !name.is_empty() && !name.to_lowercase().starts_with("default"))
+        .collect()
+}
+
+/// Where `saved` is in the system's list. Unset, or unplugged: the first, which is the default.
+fn pick(names: impl Iterator<Item = String>, saved: Option<&str>) -> usize {
+    saved
+        .and_then(|saved| names.into_iter().position(|name| name == saved))
+        .unwrap_or(0)
+}
+
+/// Desktop only: a phone routes the sound itself.
+fn choose_devices(platform: &PlatformAudio, settings: &AudioSettings) {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return;
+    }
+    // shortcut: on Windows the first device is not the default one, so an unset choice is left
+    // alone there; going back to «Default» takes effect at the next start of the app.
+    let keep = |saved: &Option<String>| cfg!(windows) && saved.is_none();
+    if !keep(&settings.microphone) {
+        let names = platform.recording_devices().map(|d| d.name);
+        let at = pick(names, settings.microphone.as_deref());
+        if let Err(error) = platform.switch_recording_device_by_index(at) {
+            tracing::warn!(%error, "call microphone not chosen");
+        }
+    }
+    if !keep(&settings.speaker) {
+        let names = platform.playout_devices().map(|d| d.name);
+        let at = pick(names, settings.speaker.as_deref());
+        if let Err(error) = platform.switch_playout_device_by_index(at) {
+            tracing::warn!(%error, "call output not chosen");
+        }
+    }
+}
+
+fn processing(settings: &AudioSettings) -> AudioProcessingOptions {
+    AudioProcessingOptions {
+        echo_cancellation: settings.echo_cancellation,
+        noise_suppression: settings.noise_suppression,
+        auto_gain_control: settings.auto_gain,
+        ..Default::default()
+    }
+}
+
+fn publishing(kbps: Option<u32>) -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::Microphone,
+        audio_encoding: kbps.map(|kbps| AudioEncoding {
+            max_bitrate: u64::from(kbps) * 1000,
+        }),
+        ..Default::default()
+    }
 }
 
 /// To call at the start of every process that links this crate: livekit adds a second rustls
@@ -674,12 +746,19 @@ async fn run(
     let mut output = None;
     // Held for the whole call: dropping it turns the devices off.
     let mut devices = None;
+    let mut kbps = None;
     let source = match audio {
-        Audio::Devices => {
+        Audio::Devices(settings) => {
             let platform = PlatformAudio::new().map_err(|error| {
                 tracing::warn!(%error, "call audio devices not available");
                 CallError::Audio
             })?;
+            choose_devices(&platform, &settings);
+            // Before the track is made: it takes the processing with it.
+            if let Err(error) = platform.configure_audio_processing(processing(&settings)) {
+                tracing::warn!(%error, "call audio processing not set");
+            }
+            kbps = Some(settings.kbps);
             let source = platform.rtc_source();
             devices = Some(platform);
             source
@@ -722,13 +801,7 @@ async fn run(
     }
     let published = room
         .local_participant()
-        .publish_track(
-            LocalTrack::Audio(track.clone()),
-            TrackPublishOptions {
-                source: TrackSource::Microphone,
-                ..Default::default()
-            },
-        )
+        .publish_track(LocalTrack::Audio(track.clone()), publishing(kbps))
         .await;
     if let Err(error) = published {
         tracing::warn!(%error, "call microphone not published");
@@ -1340,6 +1413,30 @@ mod tests {
         assert!(expected(&publishers, 1, "wss://eve:443", "eve"));
         assert!(!expected(&publishers, 1, "wss://eve:443", "them"), "as someone else");
         assert!(!expected(&publishers, 2, "wss://other:443", "eve"), "not their SFU");
+    }
+
+    #[test]
+    fn the_saved_device_is_picked_by_name_and_the_default_when_it_is_gone() {
+        let names = || ["default: Built-in", "Built-in", "Headset"].map(String::from);
+        assert_eq!(pick(names().into_iter(), Some("Headset")), 2);
+        assert_eq!(pick(names().into_iter(), Some("Unplugged")), 0);
+        assert_eq!(pick(names().into_iter(), None), 0);
+        assert_eq!(listed(names().into_iter()), ["Built-in", "Headset"]);
+    }
+
+    #[test]
+    fn the_settings_reach_the_processing_and_the_publication() {
+        let settings = AudioSettings {
+            echo_cancellation: false,
+            auto_gain: false,
+            kbps: 24,
+            ..Default::default()
+        };
+        let p = processing(&settings);
+        assert!(!p.echo_cancellation && p.noise_suppression && !p.auto_gain_control);
+        let bitrate = |o: TrackPublishOptions| o.audio_encoding.map(|e| e.max_bitrate);
+        assert_eq!(bitrate(publishing(Some(settings.kbps))), Some(24_000));
+        assert_eq!(bitrate(publishing(None)), None);
     }
 
     #[test]

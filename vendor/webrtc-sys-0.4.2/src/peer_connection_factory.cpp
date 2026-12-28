@@ -262,12 +262,15 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_audio_track(
 }
 
 std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
-    rust::String label) const {
+    rust::String label,
+    bool echo_cancellation,
+    bool noise_suppression,
+    bool auto_gain_control) const {
   // Create an audio source that uses the ADM for capture
   webrtc::AudioOptions audio_options;
-  audio_options.echo_cancellation = true;
-  audio_options.auto_gain_control = true;
-  audio_options.noise_suppression = true;
+  audio_options.echo_cancellation = echo_cancellation;
+  audio_options.auto_gain_control = auto_gain_control;
+  audio_options.noise_suppression = noise_suppression;
 
   webrtc::scoped_refptr<webrtc::AudioSourceInterface> audio_source =
       peer_factory_->CreateAudioSource(audio_options);

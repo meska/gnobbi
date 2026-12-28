@@ -79,3 +79,47 @@
          let _ = emitter.send(RtcEvent::Track {
              streams: event.streams,
              track: event.track,
+--- a/src/platform_audio/mod.rs
++++ b/src/platform_audio/mod.rs
+@@ -292,6 +292,19 @@
+ use parking_lot::Mutex;
+
+ use crate::rtc_engine::lk_runtime::LkRuntime;
++
++/// The processing asked for the next device track: libwebrtc takes it from the track's source
++/// (the software modules), not from the ADM.
++static DEVICE_PROCESSING: Mutex<Option<AudioProcessingOptions>> = parking_lot::const_mutex(None);
++
++pub(crate) fn device_source_options() -> libwebrtc::audio_source::AudioSourceOptions {
++    let options = DEVICE_PROCESSING.lock().unwrap_or_default();
++    libwebrtc::audio_source::AudioSourceOptions {
++        echo_cancellation: options.echo_cancellation,
++        noise_suppression: options.noise_suppression,
++        auto_gain_control: options.auto_gain_control,
++    }
++}
+
+ // =============================================================================
+ // PlatformAudio - Reference-counted platform audio device management
+@@ -1293,6 +1306,7 @@
+     /// ```
+     pub fn configure_audio_processing(&self, options: AudioProcessingOptions) -> AudioResult<()> {
+         let runtime = &self.handle.runtime;
++        *DEVICE_PROCESSING.lock() = Some(options);
+
+         // Configure hardware vs software processing preference
+         // When prefer_hardware_processing is false, we disable hardware effects
+--- a/src/room/track/local_audio_track.rs
++++ b/src/room/track/local_audio_track.rs
+@@ -84,7 +84,10 @@
+                 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+                 runtime
+                     .pc_factory()
+-                    .create_device_audio_track(&libwebrtc::native::create_random_uuid())
++                    .create_device_audio_track(
++                        &libwebrtc::native::create_random_uuid(),
++                        crate::platform_audio::device_source_options(),
++                    )
+             }
+             #[allow(unreachable_patterns)]
+             _ => panic!("unsupported audio source"),

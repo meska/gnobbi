@@ -227,7 +227,11 @@ pub mod native {
 
         /// Create an audio track that uses the Platform ADM for capture.
         /// The track will capture audio from the selected recording device.
-        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;
+        fn create_device_audio_track(
+            &self,
+            label: &str,
+            options: crate::audio_source::AudioSourceOptions,
+        ) -> RtcAudioTrack;
 
         // Device enumeration
         fn playout_devices(&self) -> i16;
@@ -297,8 +301,12 @@ pub mod native {
             self.handle.create_audio_track(label, source)
         }
 
-        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack {
-            self.handle.create_device_audio_track(label)
+        fn create_device_audio_track(
+            &self,
+            label: &str,
+            options: crate::audio_source::AudioSourceOptions,
+        ) -> RtcAudioTrack {
+            self.handle.create_device_audio_track(label, options)
         }
 
         fn playout_devices(&self) -> i16 {

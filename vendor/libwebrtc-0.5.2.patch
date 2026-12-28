@@ -15,3 +15,57 @@
      pub fn direction(&self) -> RtpTransceiverDirection {
          self.handle.direction()
      }
+--- a/src/native/peer_connection_factory.rs
++++ b/src/native/peer_connection_factory.rs
+@@ -149,10 +149,19 @@
+     ///
+     /// This requires that `enable_platform_adm()` was called first.
+     /// The track will capture audio from the selected recording device.
+-    pub fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack {
++    pub fn create_device_audio_track(
++        &self,
++        label: &str,
++        options: crate::audio_source::AudioSourceOptions,
++    ) -> RtcAudioTrack {
+         RtcAudioTrack {
+             handle: imp_at::RtcAudioTrack {
+-                sys_handle: self.sys_handle.create_device_audio_track(label.to_string()),
++                sys_handle: self.sys_handle.create_device_audio_track(
++                    label.to_string(),
++                    options.echo_cancellation,
++                    options.noise_suppression,
++                    options.auto_gain_control,
++                ),
+             },
+         }
+     }
+--- a/src/peer_connection_factory.rs
++++ b/src/peer_connection_factory.rs
+@@ -227,7 +227,11 @@
+
+         /// Create an audio track that uses the Platform ADM for capture.
+         /// The track will capture audio from the selected recording device.
+-        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;
++        fn create_device_audio_track(
++            &self,
++            label: &str,
++            options: crate::audio_source::AudioSourceOptions,
++        ) -> RtcAudioTrack;
+
+         // Device enumeration
+         fn playout_devices(&self) -> i16;
+@@ -297,8 +301,12 @@
+             self.handle.create_audio_track(label, source)
+         }
+
+-        fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack {
+-            self.handle.create_device_audio_track(label)
++        fn create_device_audio_track(
++            &self,
++            label: &str,
++            options: crate::audio_source::AudioSourceOptions,
++        ) -> RtcAudioTrack {
++            self.handle.create_device_audio_track(label, options)
+         }
+
+         fn playout_devices(&self) -> i16 {

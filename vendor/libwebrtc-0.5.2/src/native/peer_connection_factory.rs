@@ -149,10 +149,19 @@ impl PeerConnectionFactory {
     ///
     /// This requires that `enable_platform_adm()` was called first.
     /// The track will capture audio from the selected recording device.
-    pub fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack {
+    pub fn create_device_audio_track(
+        &self,
+        label: &str,
+        options: crate::audio_source::AudioSourceOptions,
+    ) -> RtcAudioTrack {
         RtcAudioTrack {
             handle: imp_at::RtcAudioTrack {
-                sys_handle: self.sys_handle.create_device_audio_track(label.to_string()),
+                sys_handle: self.sys_handle.create_device_audio_track(
+                    label.to_string(),
+                    options.echo_cancellation,
+                    options.noise_suppression,
+                    options.auto_gain_control,
+                ),
             },
         }
     }

@@ -293,6 +293,19 @@ use parking_lot::Mutex;
 
 use crate::rtc_engine::lk_runtime::LkRuntime;
 
+/// The processing asked for the next device track: libwebrtc takes it from the track's source
+/// (the software modules), not from the ADM.
+static DEVICE_PROCESSING: Mutex<Option<AudioProcessingOptions>> = parking_lot::const_mutex(None);
+
+pub(crate) fn device_source_options() -> libwebrtc::audio_source::AudioSourceOptions {
+    let options = DEVICE_PROCESSING.lock().unwrap_or_default();
+    libwebrtc::audio_source::AudioSourceOptions {
+        echo_cancellation: options.echo_cancellation,
+        noise_suppression: options.noise_suppression,
+        auto_gain_control: options.auto_gain_control,
+    }
+}
+
 // =============================================================================
 // PlatformAudio - Reference-counted platform audio device management
 // =============================================================================
@@ -1293,6 +1306,7 @@ impl PlatformAudio {
     /// ```
     pub fn configure_audio_processing(&self, options: AudioProcessingOptions) -> AudioResult<()> {
         let runtime = &self.handle.runtime;
+        *DEVICE_PROCESSING.lock() = Some(options);
 
         // Configure hardware vs software processing preference
         // When prefer_hardware_processing is false, we disable hardware effects

@@ -84,7 +84,10 @@ impl LocalAudioTrack {
                 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
                 runtime
                     .pc_factory()
-                    .create_device_audio_track(&libwebrtc::native::create_random_uuid())
+                    .create_device_audio_track(
+                        &libwebrtc::native::create_random_uuid(),
+                        crate::platform_audio::device_source_options(),
+                    )
             }
             #[allow(unreachable_patterns)]
             _ => panic!("unsupported audio source"),

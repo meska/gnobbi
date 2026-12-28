@@ -120,6 +120,9 @@ pub mod ffi {
         fn create_device_audio_track(
             self: &PeerConnectionFactory,
             label: String,
+            echo_cancellation: bool,
+            noise_suppression: bool,
+            auto_gain_control: bool,
         ) -> SharedPtr<AudioTrack>;
 
         fn rtp_sender_capabilities(

@@ -115,6 +115,16 @@ pub fn choice(ui: &mut egui::Ui, label: &str, selected: &str, add: impl FnOnce(&
 
 /// [`choice`] for a label that appears more than once on the page: `scope` tells the lists apart.
 pub(super) fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
+    choice_row(ui, scope, label, selected, false, add);
+}
+
+/// [`choice`] whose value is as long as the system likes (a device name): the closed list keeps its
+/// width and cuts it with «…».
+pub(super) fn choice_cut(ui: &mut egui::Ui, label: &str, selected: &str, add: impl FnOnce(&mut egui::Ui)) {
+    choice_row(ui, label, label, selected, true, add);
+}
+
+fn choice_row(ui: &mut egui::Ui, scope: &str, label: &str, selected: &str, cut: bool, add: impl FnOnce(&mut egui::Ui)) {
     // One row when the label fits beside the list, else the list goes under it; a label never breaks inside a word.
     let natural = egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
     let width = ui.available_width();
@@ -123,7 +133,12 @@ pub(super) fn choice_in(ui: &mut egui::Ui, scope: &str, label: &str, selected: &
         // Not `wrapped_label`: its row layout takes all the height it is offered, a gap under every choice.
         row.elastic(natural.min(width), |ui| name = Some(ui.add(egui::Label::new(label).wrap()).id));
         row.fixed(|ui| {
-            let list = egui::ComboBox::from_id_salt(scope).selected_text(selected).width(CHOICE_WIDTH.min(width)).show_ui(ui, |ui| crate::dir::scope(ui, add));
+            let mut list = egui::ComboBox::from_id_salt(scope).selected_text(selected).width(CHOICE_WIDTH.min(width));
+            if cut {
+                ui.set_max_width(CHOICE_WIDTH.min(width));
+                list = list.truncate();
+            }
+            let list = list.show_ui(ui, |ui| crate::dir::scope(ui, add));
             let combo = crate::metrics::clickable(list.response);
             if let Some(name) = name {
                 combo.labelled_by(name);
@@ -398,6 +413,7 @@ pub fn persist(dirs: Option<&AppDirs>, p: &Preferences) {
             saved.read_receipts = new.read_receipts;
             saved.receive_calls = new.receive_calls;
             saved.calls_contacts_only = new.calls_contacts_only;
+            saved.call_audio = new.call_audio;
             saved.hide_redacted = new.hide_redacted;
             saved.show_status = new.show_status;
             saved.message_preview = new.message_preview;
@@ -660,6 +676,29 @@ mod tests {
         matrix_desktop::flush_writes();
         let saved = matrix_desktop::Preferences::load(&dirs);
         assert_eq!((saved.receive_calls, saved.calls_contacts_only), (false, true));
+    }
+
+    #[test]
+    fn persist_saves_the_sound_of_the_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = matrix_desktop::AppDirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+        let fresh = matrix_desktop::Preferences::load(&dirs).call_audio;
+        assert_eq!(fresh, Default::default());
+        assert!(fresh.echo_cancellation && fresh.noise_suppression && fresh.auto_gain && fresh.kbps == 48);
+        let mut chosen = matrix_desktop::Preferences::default();
+        chosen.call_audio.microphone = Some("USB mic".into());
+        chosen.call_audio.speaker = Some("Headset".into());
+        (chosen.call_audio.echo_cancellation, chosen.call_audio.noise_suppression, chosen.call_audio.auto_gain, chosen.call_audio.kbps) = (false, false, false, 12);
+        super::persist(Some(&dirs), &chosen);
+        matrix_desktop::flush_writes();
+        assert_eq!(matrix_desktop::Preferences::load(&dirs).call_audio, chosen.call_audio);
+        // Back to the system's devices; a bitrate nobody offers is the default one.
+        chosen.call_audio.microphone = None;
+        chosen.call_audio.kbps = 7;
+        super::persist(Some(&dirs), &chosen);
+        matrix_desktop::flush_writes();
+        let saved = matrix_desktop::Preferences::load(&dirs).call_audio;
+        assert_eq!((saved.microphone, saved.kbps), (None, 48));
     }
 
     /// «Cache dei media»: label and values only, «Clear» on the row of the space taken, at phone zoom too.
