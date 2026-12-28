@@ -75,9 +75,8 @@ fn wanted(kind: TrackKind, encryption: EncryptionType, call_encrypted: bool) -> 
 /// Whether an audio track that did arrive may be heard. In an encrypted call it must be declared
 /// encrypted and have its decryptor in place: livekit attaches none to a track declared plain, and
 /// without one the frames are played as they come.
-// shortcut: with `Audio::Devices` WebRTC plays a remote track by itself, so this acts after the
-// receiver exists (a few ms before the decryptor or this refusal) and never sees a track livekit
-// matches to no publication. Close that before a release turns `calls` on.
+/// With `Audio::Devices` WebRTC plays a track by itself: ours arrive disabled (vendored livekit)
+/// and only one that passes here is enabled.
 fn hears(encryption: EncryptionType, decryptor: bool, call_encrypted: bool) -> bool {
     wanted(TrackKind::Audio, encryption, call_encrypted) && (!call_encrypted || decryptor)
 }
@@ -264,6 +263,7 @@ async fn run(
                         publication.set_subscribed(false);
                         continue;
                     }
+                    remote.enable();
                     tracing::info!(identity = %from.identity(), "call audio subscribed");
                     // With devices WebRTC plays it by itself.
                     if let Some(output) = output.clone() {
@@ -277,6 +277,10 @@ async fn run(
                             }
                         });
                     }
+                }
+                // Its decryptor goes with it: whatever its receiver gets next is checked again.
+                Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(remote), .. }) => {
+                    remote.disable();
                 }
                 Some(RoomEvent::LocalTrackRepublished { .. }) => keys.use_own(&room),
                 Some(RoomEvent::E2eeStateChanged { participant, state }) => {
@@ -322,6 +326,18 @@ mod tests {
         assert!(!hears(EncryptionType::Custom, true, true));
         assert!(!hears(EncryptionType::Gcm, false, true));
         assert!(hears(EncryptionType::None, false, false));
+    }
+
+    /// What keeps the SFU from being heard (no frame skips decryption, no track plays before we
+    /// allow it) is our patch of livekit: a build that takes the published crate loses it silently.
+    #[test]
+    fn livekit_is_our_patched_copy() {
+        let lock = include_str!("../../../Cargo.lock");
+        let livekit = lock
+            .split("[[package]]")
+            .find(|package| package.contains("name = \"livekit\"\n"))
+            .unwrap();
+        assert!(!livekit.contains("source ="), "{livekit}");
     }
 
     #[test]

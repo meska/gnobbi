@@ -395,7 +395,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - linux-raw-sys 0.4.15 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/sunfishcode/linux-raw-sys
 - litemap 0.8.3 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - litrs 1.0.1 — MIT OR Apache-2.0 — https://github.com/LukasKalbertodt/litrs
-- livekit 0.15.0 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit 0.15.0 — Apache-2.0 — https://github.com/livekit/rust-sdks — vendored with local modifications (the SFU's sif trailer is not applied; remote audio starts disabled); provenance, modified files and license in vendor/livekit-0.15.0/GNOBBI-PATCH.md and vendor/livekit-0.15.0.patch.
 - livekit-common 0.2.4 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - livekit-data-stream 0.3.4 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - livekit-datatrack 0.5.0 — Apache-2.0 — https://github.com/livekit/rust-sdks
