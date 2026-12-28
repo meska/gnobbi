@@ -47,6 +47,20 @@ pub fn system() -> &'static Patterns {
     P.get_or_init(|| native().unwrap_or_else(Patterns::fallback))
 }
 
+/// First column of a month grid: the first day of the week of the app language (CLDR, the language's main region).
+pub fn week_start() -> chrono::Weekday {
+    week_start_of(crate::i18n::current())
+}
+
+fn week_start_of(code: &str) -> chrono::Weekday {
+    use chrono::Weekday::{Mon, Sat, Sun};
+    match code {
+        "ar" => Sat,
+        "en" | "he" | "ja" | "ko" | "pt-BR" => Sun,
+        _ => Mon,
+    }
+}
+
 /// System date and time preferences, with weekdays in the active app language.
 pub fn active() -> &'static Patterns {
     static P: [OnceLock<Patterns>; crate::i18n::LANGUAGES.len()] = [const { OnceLock::new() }; crate::i18n::LANGUAGES.len()];
@@ -517,6 +531,12 @@ fn native() -> Option<Patterns> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_week_starts_as_the_language_does() {
+        use chrono::Weekday::{Mon, Sat, Sun};
+        assert_eq!(["it", "de", "en", "he", "ar", "pt-BR"].map(week_start_of), [Mon, Mon, Sun, Sun, Sat, Sun]);
+    }
     use chrono::{FixedOffset, Utc};
 
     #[test]

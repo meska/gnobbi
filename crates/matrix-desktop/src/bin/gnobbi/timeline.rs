@@ -1282,7 +1282,7 @@ pub struct Heights {
     /// A glue to the end is still travelling (a batch of rows taller than the slack arrived): keep following until the end is reached or the reader takes over.
     gluing: bool,
     /// The list's id at the last frame: the only one whose page keys count as the reader taking over.
-    area: Option<egui::Id>,
+    pub area: Option<egui::Id>,
     /// A freshly opened room stays unpainted until its rows are measured and the bottom anchor holds: no guessed-height frames on screen.
     ready: bool,
     passes: u8,
@@ -1294,6 +1294,10 @@ pub struct Heights {
     pub restore_wait: (u8, Option<std::time::Instant>),
     /// The round button was pressed (or a sticker was sent): scroll until the bottom is reached.
     pub go_bottom: bool,
+    /// The rows are not the live end of the room (set by the caller before drawing): the list never follows its end, and the
+    /// round button is always there; pressing it sets `to_live`.
+    pub detached: bool,
+    pub to_live: bool,
     /// Rows at the last frame: more rows at the bottom means a new message.
     len: usize,
     /// Scroll offset at the end of the last frame: where the list is held while a message menu is open.
@@ -2286,7 +2290,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     // `at_bottom` has 200 px of slack but egui only follows the end from the exact end: re-glue by hand when new rows arrive.
     // A message menu is open: the list holds still (no fling left over from the finger, no following the end) until it closes.
     let locked = acts.lift.is_some();
-    let follow = follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
+    let follow = !heights.detached && follows_bottom(heights.at_bottom, events.len() > heights.len, prepended, hide || restoring || pinned.is_some());
     heights.len = events.len();
     let reglue = !locked && heights.menu_changed;
     if locked {
@@ -2314,7 +2318,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
     // The day of the first row under the floating date, and where the lines between days were painted.
     let mut top_ms = None;
     let day_lines = std::cell::RefCell::new(Vec::new());
-    let out = area.stick_to_bottom(!restoring && pinned.is_none()).show_viewport(ui, |ui, view| {
+    let out = area.stick_to_bottom(!restoring && pinned.is_none() && !heights.detached).show_viewport(ui, |ui, view| {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         if hide {
             ui.set_invisible();
@@ -2511,7 +2515,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
                 ui.add_space(comp.max(0.));
                 ui.scroll_with_delta(Vec2::new(0., -comp));
             }
-        } else if pinned.is_none() && (go_bottom || follow || reglue || heights.gluing || (changed && heights.at_bottom && !hide && !restoring)) {
+        } else if pinned.is_none() && !heights.detached && (go_bottom || follow || reglue || heights.gluing || (changed && heights.at_bottom && !hide && !restoring)) {
             ui.scroll_to_cursor(Some(Align::BOTTOM));
             glued = true;
         }
@@ -2564,7 +2568,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             _ => None,
         });
     }
-    if heights.at_bottom {
+    if heights.at_bottom && !heights.detached {
         heights.go_bottom = false;
     } else if heights.ready && !events.is_empty() {
         // Scrolled back: the day being read stays written at the top, unless its own line is in view.
@@ -2590,7 +2594,7 @@ pub fn show(ui: &mut egui::Ui, unread: u64, events: &[DemoEvent], history: &matr
             super::list::badge(ui, c - Vec2::new(0., 26.), unread, t);
         }
         if resp.clicked() {
-            heights.go_bottom = true;
+            if heights.detached { heights.to_live = true; } else { heights.go_bottom = true; }
             heights.pin = None;
             ui.ctx().request_repaint();
         }

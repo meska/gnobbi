@@ -544,6 +544,8 @@ pub struct Session {
     search_sent: String,
     pub search: matrix_engine::operations::MessageSearchState,
     pub search_jump: Option<(EventId, bool)>,
+    /// «Go to date»: the calendar and the day's chat.
+    pub date: date::GoDate,
     /// Pinned events of the open room as the SDK reports them, whether the user may change them, and the list window.
     pub pins: matrix_domain::pinned::PinnedList,
     pub pins_may: bool,
@@ -901,6 +903,7 @@ impl Session {
             moderation_failed: false,
             moderating: false,
             search_open: false,
+            date: Default::default(),
             search_term: String::new(),
             search_sent: String::new(),
             search: matrix_engine::operations::MessageSearchState::Idle,
@@ -1101,6 +1104,10 @@ impl Session {
                         th.activity(&scope, self.draft_scope.as_ref());
                     }
                     self.room_activity(&scope);
+                    // The reader is at the live end of a day's chat and something new came.
+                    if self.draft_scope.as_ref() == Some(&scope) && self.heights.at_bottom && self.date_view_at_end() {
+                        self.leave_date_view();
+                    }
                     if self.draft_scope.as_ref() == Some(&scope) {
                         self.thread_ask.activity();
                     }
@@ -1202,6 +1209,7 @@ impl Session {
         changed |= self.drive_media(ctx);
         if let Some(wait) = self.viewer_retry_wait() { ctx.request_repaint_after(wait); }
         changed |= self.drive_stickers(ctx);
+        changed |= self.drive_date(ctx);
         changed |= self.drive_avatars(ctx);
         self.refresh_poll_votes();
         if self.thread_ask.again.is_some() || self.windows.iter_mut().any(|(_, w)| w.threads.again.is_some()) {
@@ -1870,6 +1878,8 @@ impl Session {
 
     /// Writes the shown room's reading position (room change, quit); a room not laid out yet keeps its old entry.
     pub fn remember_scroll(&mut self) {
+        // A day's view is not the place to come back to.
+        if self.date_view() { return; }
         let Some(room) = self.messages.as_ref().and_then(|m| m.events().first()).map(|e| e.id.scope.room_id.as_str().to_owned()) else { return };
         if let Some(pos) = self.heights.position()
             && self.scroll.set(&room, pos)
@@ -1882,6 +1892,12 @@ impl Session {
     fn drive_history(&mut self) -> bool {
         let mut changed = false;
         let scope = self.sidebar.selected().map(|r| r.scope.clone());
+        // A jump to a message the day's chat does not hold is the live chat's to make.
+        if scope == self.draft_scope && self.date_view() && let Some((id, _)) = &self.search_jump
+            && !self.messages.as_ref().is_some_and(|m| m.row(id).is_some())
+        {
+            self.leave_date_view();
+        }
         if let Some(request) = self.history.select(scope.clone()) {
             self.remember_scroll();
             self.read_dirty = true;
@@ -1912,6 +1928,7 @@ impl Session {
             self.upload_limit = None;
             crate::pick::UPLOAD_LIMIT.store(50 << 20, std::sync::atomic::Ordering::Relaxed);
             self.search_sent.clear();
+            self.date = Default::default();
             self.search_jump = self.jump_after_open.take().filter(|(room, _)| Some(room) == scope.as_ref()).map(|(_, jump)| jump);
             self.search = matrix_engine::operations::MessageSearchState::Idle;
             self.heights = Default::default();
@@ -1990,6 +2007,8 @@ impl Session {
                 changed = true;
                 continue;
             }
+            // The live chat is not on screen: its pages are read again on the way back.
+            if self.date_view() { continue; }
             let live = self.history.is_live(&result.tag);
             let events = if live { self.history.apply_live(result) } else { self.history.apply(result) };
             if let (Some(events), Some(messages)) = (events, &mut self.messages) {
@@ -2015,7 +2034,7 @@ impl Session {
                 self.heights.restore = None;
             }
         }
-        if self.pending.is_none() {
+        if self.pending.is_none() && !self.date_view() {
             self.pending = self.history.refresh();
         }
         let jumping = self.search_jump.as_ref().map(|(id, _)| id.clone());
@@ -2050,7 +2069,7 @@ impl Session {
         if self.search_jump.is_none() && self.jump_after_open.is_none() && self.link_check.is_none() {
             (self.link_jump, self.link_started) = (None, None);
         }
-        if self.pending.is_none() && self.messages.is_some() {
+        if self.pending.is_none() && self.messages.is_some() && !self.date_view() {
             // The counters restart only when a page OLDER than the open picture brought pictures (it moved the picture up the list).
             let seen = self.viewer.as_ref().and_then(|v| self.viewer_items().iter().position(|i| i.id == v.id)).unwrap_or(0);
             if seen > std::mem::replace(&mut self.viewer_seen, seen) {
@@ -2107,6 +2126,7 @@ impl Session {
     /// Where the open room's history request stands, for the loading feedback.
     pub fn fetch(&self) -> crate::loading::Fetch {
         use matrix_desktop::HistoryStatus::*;
+        if let Some(fetch) = self.date_view_fetch() { return fetch; }
         match self.history.status() {
             Loading => crate::loading::Fetch::Busy,
             // The first-unread search tries again by itself: still loading, not a failure to retry by hand.
@@ -2451,6 +2471,7 @@ impl Session {
     /// Queues the members read and the message, user and room searches that follow the UI state.
     fn queue_lookups(&mut self) {
         self.watch_knocks();
+        self.queue_date_range();
         self.queue_window_info();
         if !self.info_open && let Some(scope) = self.shared.as_ref().filter(|s| !s.in_window).map(|s| s.scope.clone()) {
             self.close_shared(scope);
@@ -3253,6 +3274,10 @@ impl Session {
             return changed;
         }
         let mut changed = false;
+        let result = match self.date_result(result) {
+            Ok(changed) => return changed,
+            Err(other) => other,
+        };
         if let OperationResult::Thread { tag, root, result } = result {
             if let Some(th) = &mut self.thread
                 && th.root == root
@@ -5114,6 +5139,7 @@ impl Session {
 
     /// Enter in the composer: a plain message, or the reply/edit of the chosen one.
     pub fn submit_draft(&mut self, body: String) {
+        self.leave_date_view();
         match self.target.take() {
             Some((_, mode)) => {
                 let op = if mode == crate::composer::Mode::Edit { Operation::Edit { body } } else { Operation::Reply { body } };
@@ -5134,6 +5160,7 @@ impl Session {
 
     /// Sends the text (and files) to `scope`: the open room, or the one of a secondary window.
     pub fn send_to(&mut self, scope: matrix_domain::RoomScope, body: String, attachment: Option<crate::attach::Pending>, mentions: Vec<matrix_engine::sending::Mention>) {
+        if self.draft_scope.as_ref() == Some(&scope) { self.leave_date_view(); }
         let Some((tx, _)) = &mut self.send else { return };
         tx.hold(true); // before the first push: the updater must never see the gap between queueing and try_send
         // One request per file, in order; the caption and its mentions ride on the last one (the album's caption).
@@ -5639,6 +5666,7 @@ fn accept_user_answer(gate: &mut bool, state: &matrix_engine::operations::Search
 }
 
 mod unread;
+mod date;
 #[cfg(test)]
 mod thread_tests;
 #[cfg(test)]
@@ -5999,7 +6027,7 @@ mod leave_tests {
     use matrix_engine::operations::OperationError;
     use matrix_engine::{RoomInfo, RoomListDiff, RoomSummary};
 
-    fn scope(id: &str) -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) } }
+    pub(super) fn scope(id: &str) -> RoomScope { RoomScope { account_id: AccountId::new(1), room_id: RoomId::new(id) } }
 
     // REGRESSION (secondary windows): a dropped animation is asked for with the scope of the room that shows it.
     #[test]
@@ -6738,7 +6766,7 @@ mod leave_tests {
     }
 
     /// A real session (its worker idles on the sign-in) with two rooms, «Bots» and «Other».
-    fn session() -> Session {
+    pub(super) fn session() -> Session {
         let (s, dir) = session_in_dir();
         // The worker idles on the sign-in and the tests never read the files: no folder left in tmp per test.
         let _ = std::fs::remove_dir_all(&dir);

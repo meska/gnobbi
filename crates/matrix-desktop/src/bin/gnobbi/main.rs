@@ -1152,6 +1152,7 @@ impl eframe::App for App {
                     else if session.quick_open { session.quick_open = false; }
                     else if let Some(a) = session.admin.as_mut().filter(|a| !a.busy && (a.dialog.is_some() || a.inviting)) { (a.dialog, a.inviting, a.failed) = (None, false, false); }
                     else if session.space_view.is_some() { session.space_view = None; }
+                    else if session.date.calendar.is_some() { session.date.calendar = None; }
                     else if session.menu.is_some() { session.close_menu(); }
                     else if session.thread.is_some() { session.thread = None; }
                     else if session.main_profile() { session.profile = None; }
@@ -1168,7 +1169,7 @@ impl eframe::App for App {
             // Narrow layout with the chat list on top: the selected room is not on screen.
             let room_hidden = self.list_open && layout::compact(&ctx);
             session.live_frame(&ctx, ctx.input(|i| i.focused));
-            session.reading = (ctx.input(|i| i.focused) && !room_hidden, session.heights.at_bottom, self.prefs.read_receipts);
+            session.reading = (ctx.input(|i| i.focused) && !room_hidden, session.heights.at_bottom && !session.date_view(), self.prefs.read_receipts);
             session.auto = (self.prefs.auto_download, network::current());
             place::set_auto(self.prefs.auto_maps);
             // The room is not on screen: nothing is fetched for it.
@@ -2387,11 +2388,13 @@ impl App {
         {
             let state = s.search.clone();
             let mut selected = None;
-            let (mut more, mut back) = (false, false);
+            let (mut more, mut back, mut pick_date) = (false, false, false);
+            let calendar = s.calendar_ready();
             let below = composer_height(ui.ctx());
-            layout::side_panel(ui, "search", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), None, t))); });
+            layout::side_panel(ui, "search", (!single).then_some(300.), below, |ui, width, _| { dir::panel_end("search").exact_size(width).resizable(false).show_separator_line(false).frame(bar(t)).show(ui, |ui| dir::scope(ui, |ui| selected = info::search(ui, &mut s.search_term, &state, &mut more, single.then_some(&mut back), calendar.then_some(&mut pick_date), t))); });
             self.list_open |= back;
             if more { s.more_messages(); }
+            if pick_date { s.open_calendar(); }
             if let Some(hit) = selected {
                 s.notice = None;
                 s.open_room_search_hit(&hit, single);
@@ -2722,10 +2725,11 @@ impl App {
                 let readers = room.map(|r| messages.readers_by_row(&r.info.public_read_receipts)).unwrap_or_default();
                 s.heights.fetch = s.fetch();
                 s.heights.request = s.page_request();
+                s.heights.detached = s.date_view();
                 // Scroll state per room: one shared id carried the old room's offset into the new one (jump on switch).
                 // The room this one replaces: the «Previous room» row at the start of the history opens it (joining when needed).
                 let previous = room.and_then(|r| r.info.predecessor.clone()).filter(|id| timeline::previous_room_shows(s.history_status(), Some(id)));
-                acts.previous = previous.as_deref().map(|id| {
+                acts.previous = previous.as_deref().filter(|_| !s.date_view()).map(|id| {
                     let join = s.joins.get(id);
                     let failed = join.is_some_and(|j| j.error().is_some());
                     timeline::PreviousRoom { busy: join.is_some_and(|j| j.is_running()), failed, line: join.and_then(|j| j.line()).filter(|_| join.is_some_and(|j| j.is_running()) || failed) }
@@ -2740,7 +2744,7 @@ impl App {
                     if open_thread { s.open_thread(root); } else { s.flash.set_target(root, s.jump_term.take()); }
                 }
                 // The older page's own line sits above the first row, out of sight: a jump shows its wait over the chat.
-                if s.search_jump.is_some() {
+                if s.search_jump.is_some() || s.date.opening.is_some() {
                     let band = egui::Rect::from_min_size(timeline_view.left_top() + egui::vec2(0., 8.), egui::vec2(timeline_view.width(), 32.));
                     loading::status_line(ui, band, loading::Line::Busy { slow: false }, true, 1., loading::motion(ui), t);
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
@@ -2770,6 +2774,9 @@ impl App {
                 // Not in memory: the same loop as a search hit loads older pages until it shows up.
                 if let Some(id) = acts.reply_jump.take() { s.search_jump = Some((id, false)); s.jump_term = None; }
                 (s.first_visible, s.near_top) = (first, near_top);
+                // A day's chat pages only while the reader is moving in it: never on its own.
+                if scroll || scroll_keys::used(ui.ctx(), s.heights.area) { s.date_scrolled(near_top, s.heights.at_bottom); }
+                if std::mem::take(&mut s.heights.to_live) { s.leave_date_view(); }
                 if std::mem::take(&mut s.heights.retry) { s.retry_history(); }
                 if acts.press.is_some() && menu.is_none() { matrix_desktop::menu_trace!("long press lost: no popup requested (lift active={}) at {:?} list view {:?} ", s.lift.is_some(), acts.press, acts.view); }
                 if let Some((id, pos)) = menu {
@@ -2835,6 +2842,9 @@ impl App {
             message_menu(ui.ctx(), s, t);
             touch_menu::show(ui.ctx(), s, t);
             pinned::show_list(ui.ctx(), s, t);
+            if let Some(cal) = &mut s.date.calendar && let Some(action) = calendar::show(ui.ctx(), cal, t) {
+                s.calendar_action(action, layout::compact(ui.ctx()));
+            }
         }
         if let Some(s) = &mut self.session
             && s.new_open
