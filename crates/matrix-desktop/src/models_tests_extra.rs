@@ -184,6 +184,30 @@ fn the_catalogue_pins_every_language_pair_to_one_release() {
     }
 }
 
+/// Real packs as in `real_packs_translate_italian`: each French direction on a fixed synthetic sentence.
+#[cfg(feature = "mt-local")]
+#[test]
+#[ignore = "needs the translation packs on a local server"]
+fn real_packs_translate_french() {
+    use matrix_engine::{transcribe::{EngineId, Lang, SttError, Transcript}, translate::translate};
+    let base = std::env::var("GNOBBI_MT_BASE").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dirs = dirs(root.path());
+    let client = reqwest::Client::new();
+    for (from, to, text, words) in [
+        ("fr", "en", "Bonjour, comment allez-vous aujourd'hui ? Le temps à Rome est très beau.", ["how are you", "today", "weather", "rome"]),
+        ("en", "fr", "Good morning, how are you today? The weather in Rome is very nice.", ["bonjour", "aujourd", "temps", "rome"]),
+    ] {
+        let model = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap();
+        let url = format!("{base}/{}", model.url.rsplit('/').next().unwrap());
+        models::install(&client, &url, model, &models::path(&dirs, model).unwrap(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let text = zeroize::Zeroizing::new(text.to_owned());
+        let open = |_: &str| models::open_dir(&dirs, model).map_err(|_| SttError::ModelInvalid);
+        let out = translate(Transcript { text, lang: None, engine: EngineId::Apple }, &Lang::Tag(from.into()), &Lang::Tag(to.into()), &open, &AtomicBool::new(false)).unwrap().to_lowercase();
+        assert!(words.iter().all(|w| out.contains(w)), "{from}>{to}: {out}");
+    }
+}
+
 #[test]
 fn cleanup_removes_what_a_killed_translation_download_left() {
     let tmp = tempfile::tempdir().unwrap();
