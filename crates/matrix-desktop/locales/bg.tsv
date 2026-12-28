@@ -900,3 +900,9 @@ emoji	Pin	Кабърче
 	Status phrase	Фраза за състоянието
 	Audio unavailable	Звукът не е достъпен
 	Call server unreachable	Сървърът за разговори е недостъпен
+	Model	Модел
+	From file	От файл
+	Load from file	Зареждане от файл
+	Invalid model	Невалиден модел
+	Model too large	Моделът е твърде голям
+	Not enough memory	Недостатъчно памет

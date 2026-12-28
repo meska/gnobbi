@@ -834,3 +834,9 @@ tab	Join	შესვლა
 	Status phrase	სტატუსის ტექსტი
 	Audio unavailable	ხმა მიუწვდომელია
 	Call server unreachable	ზარების სერვერი მიუწვდომელია
+	Model	მოდელი
+	From file	ფაილიდან
+	Load from file	ფაილიდან ჩატვირთვა
+	Invalid model	არასწორი მოდელი
+	Model too large	მოდელი ძალიან დიდია
+	Not enough memory	მეხსიერება არ არის საკმარისი

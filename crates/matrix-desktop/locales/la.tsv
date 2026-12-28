@@ -982,6 +982,12 @@ room_access	Public	Publicum
 	Translate	Verte
 	Hide translation	Cela versionem
 	Translation failed	Translatio defecit
+	Model	Exemplar
+	From file	E tabella
+	Load from file	E tabella onerare
+	Invalid model	Exemplar invalidum
+	Model too large	Exemplar nimis magnum
+	Not enough memory	Memoria non sufficit
 	Download {n} %	Depone {n} %
 	In progress	In itinere
 	In progress {n} %	In itinere {n} %

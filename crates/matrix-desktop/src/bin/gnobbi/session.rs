@@ -1787,6 +1787,12 @@ impl Session {
     #[cfg(feature = "stt-whisper")]
     pub fn speech_act(&mut self, id: matrix_domain::ScopedTimelineId, press: crate::transcription::Press, ctx: &egui::Context) {
         self.speech_back.set_ctx(ctx);
+        // An account off screen never runs `speech_settings`: a note asked there takes the saved choice.
+        if matches!(press, crate::transcription::Press::Start) {
+            let id = self.speech_back.saved();
+            self.speech_run.use_model(&mut self.speech, &id);
+            self.speech_back.select(&id);
+        }
         self.speech_back.check_model();
         self.speech_run.press(&mut self.speech, &mut self.transcripts, matrix_engine::transcribe::availability(&self.speech_run.lang()), id, press);
         ctx.request_repaint();
@@ -1796,16 +1802,29 @@ impl Session {
     #[cfg(feature = "stt-whisper")]
     pub fn speech_settings(&mut self, state: &mut crate::transcription::Settings, visible: bool, ctx: &egui::Context) {
         self.speech_back.set_ctx(ctx);
-        if visible { self.speech_back.check_model(); }
         self.speech_run.set_language(state.language);
+        if let Some(id) = self.speech_run.take_switch() { state.selected = Some(id); }
+        let id = state.selected.get_or_insert_with(|| self.speech_back.saved());
+        self.speech_run.use_model(&mut self.speech, id);
+        self.speech_back.select(id);
+        if visible { self.speech_back.check_model(); }
         state.model = self.speech_run.model();
+        state.importing = self.speech_run.importing();
+        state.import_error = self.speech_run.import_error();
+        if visible { state.custom = self.speech_back.custom(); }
+        let pick = i18n::t("Load from file");
+        if let Some(path) = crate::pick::done(pick) { self.speech_run.import(path); }
         state.translation = (cfg!(feature = "mt-local") && visible).then(|| self.translation.rows(ctx));
         if let Some((lang, press)) = state.translation_action.take() {
             self.translation.press(lang, press, ctx);
             ctx.request_repaint();
         }
         if let Some(press) = state.action.take() {
-            self.speech_run.settings(&mut self.speech, press);
+            if matches!(press, crate::transcription::Press::Import) {
+                crate::pick::start_up_to(ctx, pick, matrix_desktop::speech_models::LIMIT);
+            } else {
+                self.speech_run.settings(&mut self.speech, press);
+            }
             ctx.request_repaint();
         }
     }
@@ -1827,6 +1846,7 @@ impl Session {
                 Update::Checked(installed) => self.speech_run.set_checked(&mut self.speech, &mut self.transcripts, avail, installed),
                 Update::Progress(percent) => self.speech_run.on_download_progress(&mut self.speech, percent),
                 Update::Downloaded(outcome) => self.speech_run.on_download(&mut self.speech, &mut self.transcripts, avail, outcome),
+                Update::Imported(outcome) => self.speech_run.on_imported(outcome),
                 Update::Event(event) => self.speech_run.on_event(&mut self.speech, &mut self.transcripts, event),
                 #[cfg(feature = "mt-local")]
                 Update::Translation(update) if update.job() & crate::msg_translate::JOBS != 0 => self.translate.on_update(update),
@@ -9656,6 +9676,27 @@ mod restore_tests {
         let key = matrix_desktop::transcript_cache::Key { account: 1, room: room.into(), event: event.into(), media_hash: [1; 32], engine: EngineId::Apple, lang: Lang::Auto, target: None };
         s.transcripts.put_if_current(s.transcripts.generation(), key.clone(), Transcript { text: zeroize::Zeroizing::new("synthetic".into()), lang: None, engine: EngineId::Apple });
         key
+    }
+
+    #[cfg(feature = "stt-whisper")]
+    #[test]
+    fn an_account_off_screen_asks_with_the_saved_model() {
+        use crate::transcription::{Press, Row};
+        let d = dir("transcript-model");
+        let mut s = session(&d);
+        // Chosen elsewhere, after this session started: it never ran `speech_settings`.
+        let dirs = AppDirs { config: d.join("c"), data: d.join("d"), cache: d.join("k") };
+        matrix_desktop::speech_models::select(&dirs, "ggml-small-q5_1").unwrap();
+        let (ctx, id) = (egui::Context::default(), matrix_domain::ScopedTimelineId { scope: scope(A), id: matrix_domain::TimelineId::Server(EventId::new("$one")) });
+        s.speech_act(id.clone(), Press::Start, &ctx);
+        let start = std::time::Instant::now();
+        while matches!(s.speech.rows.get(&id), Some(Row::Queued)) && start.elapsed() < std::time::Duration::from_secs(10) {
+            s.drive_speech(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(s.speech.rows.get(&id), Some(Row::Consent(m)) if m.id == "ggml-small-q5_1"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(feature = "stt-whisper")]

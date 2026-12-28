@@ -980,6 +980,12 @@ room_access	Public	HochvaD
 	Translate	yImugh
 	Hide translation	mugh yIso'
 	Translation failed	mugh Qapbe'
+	Model	mIw
+	From file	teywI'vo'
+	Load from file	teywI'vo' yIlI'
+	Invalid model	mIw lughbe'
+	Model too large	tInqu' mIw
+	Not enough memory	qawHaq yapbe'
 	Download {n} %	yIlI' {n} %
 	In progress	taH
 	In progress {n} %	taH {n} %

@@ -749,3 +749,9 @@ tab	Join	Pridruži
 	Status phrase	Statusna poruka
 	Audio unavailable	Zvuk nije dostupan
 	Call server unreachable	Server za pozive nije dostupan
+	Model	Model
+	From file	Iz datoteke
+	Load from file	Učitaj iz datoteke
+	Invalid model	Neispravan model
+	Model too large	Model je prevelik
+	Not enough memory	Nema dovoljno memorije

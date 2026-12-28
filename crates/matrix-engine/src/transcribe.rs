@@ -38,7 +38,7 @@ pub struct Transcript {
     pub engine: EngineId,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SttError { Unsupported, Cpu, NoModel, ModelInvalid, TooLong, Decode, NoSpeech, Cancelled, Engine }
+pub enum SttError { Unsupported, Cpu, NoModel, ModelInvalid, Memory, TooLong, Decode, NoSpeech, Cancelled, Engine }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend { Whisper, Apple, Unsupported }
 
@@ -199,7 +199,8 @@ fn transcribe_whisper(
     Ok(Transcript {
         text,
         lang: whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_owned),
-        engine: EngineId::Whisper("base-q5_1".into()),
+        // The file is named after the model (catalogued id, or the hash of an own file).
+        engine: EngineId::Whisper(model.file_stem().and_then(|s| s.to_str()).unwrap_or_default().into()),
     })
 }
 
@@ -333,7 +334,7 @@ pub fn backend() -> Backend {
 /// Part of the transcript cache key: a different engine or model revision is a miss.
 #[cfg(feature = "stt-whisper")]
 pub fn engine_id() -> EngineId {
-    if backend() == Backend::Apple { EngineId::Apple } else { EngineId::Whisper("base-q5_1".into()) }
+    if backend() == Backend::Apple { EngineId::Apple } else { EngineId::Whisper("ggml-base-q5_1".into()) }
 }
 
 #[cfg(feature = "stt-whisper")]

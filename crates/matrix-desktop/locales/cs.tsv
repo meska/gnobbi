@@ -814,3 +814,9 @@ emoji	Pin	Špendlík
 	Status phrase	Stavová zpráva
 	Audio unavailable	Zvuk není dostupný
 	Call server unreachable	Server pro hovory je nedostupný
+	Model	Model
+	From file	Ze souboru
+	Load from file	Načíst ze souboru
+	Invalid model	Neplatný model
+	Model too large	Model je příliš velký
+	Not enough memory	Nedostatek paměti

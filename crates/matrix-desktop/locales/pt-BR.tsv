@@ -815,3 +815,9 @@ emoji	Pin	Alfinete
 	Status phrase	Frase de status
 	Audio unavailable	Áudio indisponível
 	Call server unreachable	Servidor de chamadas inacessível
+	Model	Modelo
+	From file	De arquivo
+	Load from file	Carregar do arquivo
+	Invalid model	Modelo inválido
+	Model too large	Modelo grande demais
+	Not enough memory	Memória insuficiente

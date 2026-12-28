@@ -749,3 +749,9 @@ tab	Join	참여
 	Status phrase	상태 메시지
 	Audio unavailable	오디오를 사용할 수 없음
 	Call server unreachable	통화 서버에 연결할 수 없음
+	Model	모델
+	From file	파일에서
+	Load from file	파일에서 불러오기
+	Invalid model	잘못된 모델
+	Model too large	모델이 너무 큼
+	Not enough memory	메모리 부족

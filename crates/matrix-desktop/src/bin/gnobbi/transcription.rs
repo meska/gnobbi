@@ -1,7 +1,7 @@
 //! Voice note controls. An absent row leaves the waveform untouched.
-use crate::{list::rgb, speech_job::{lang_models, speech_model}, touch_menu::Action};
+use crate::{list::rgb, speech_job::lang_models, touch_menu::Action};
 use eframe::egui::{self, RichText, Ui};
-use matrix_desktop::{DesignTokens, i18n, models::Model as Catalogued};
+use matrix_desktop::{DesignTokens, i18n, models::Model as Catalogued, speech_models};
 use matrix_domain::ScopedTimelineId;
 use matrix_engine::transcribe::{self, Availability, Backend, Lang};
 use std::{collections::HashMap, sync::Arc};
@@ -19,6 +19,8 @@ pub fn support() -> Availability {
 #[derive(Clone, Copy)]
 pub enum Press {
     Start, Download, Cancel, Hide, Delete,
+    /// Choose an own model file.
+    Import,
     /// Into this interface language.
     Translate(&'static str), FetchTranslation, CancelTranslation, HideTranslation,
 }
@@ -36,7 +38,7 @@ impl Press {
 }
 
 #[derive(Clone, Copy)]
-pub enum Error { TooLong, Cpu, Language, Network, Storage, Invalid, Failed, Translation }
+pub enum Error { TooLong, Cpu, Language, Network, Storage, Invalid, Failed, Translation, InvalidModel, ModelTooLarge, Memory }
 
 impl Error {
     fn label(self) -> &'static str {
@@ -49,13 +51,17 @@ impl Error {
             Self::Invalid => i18n::t("Invalid download"),
             Self::Failed => i18n::t("Transcription failed"),
             Self::Translation => i18n::t("Translation failed"),
+            Self::InvalidModel => i18n::t("Invalid model"),
+            Self::ModelTooLarge => i18n::t("Model too large"),
+            Self::Memory => i18n::t("Not enough memory"),
         }
     }
 }
 
 #[derive(Clone)]
 pub enum Row {
-    Consent, Download(u8), Queued, Running(Option<u8>),
+    /// Consent for the speech model.
+    Consent(&'static Catalogued), Download(u8), Queued, Running(Option<u8>),
     /// Consent for the models a language pair still needs.
     ConsentPair(Vec<&'static Catalogued>),
     /// The text and the language it was spoken in, when known.
@@ -80,7 +86,7 @@ pub fn menu(availability: Availability, row: Option<&Row>) -> Option<Action> {
     if availability == Availability::Unsupported { return None; }
     match row {
         Some(Row::Result(..)) => Some(Action::HideTranscript),
-        Some(Row::Consent | Row::ConsentPair(_) | Row::Download(_) | Row::Queued | Row::Running(_)) => None,
+        Some(Row::Consent(_) | Row::ConsentPair(_) | Row::Download(_) | Row::Queued | Row::Running(_)) => None,
         _ => Some(Action::Transcribe),
     }
 }
@@ -115,7 +121,9 @@ fn button(ui: &mut Ui, label: &str) -> bool {
 /// What a download button offers: its label, and the box behind «Info». The box is the one place where the app explains
 /// something (asked by the owner); every sentence in it must stay true of the code.
 pub enum Download<'a> {
-    Speech,
+    Speech(&'static Catalogued),
+    /// The user's own file, by its size: never downloaded, and the app knows neither its source nor its licence.
+    Own(u64),
     /// The system's own model (Apple 26): the app knows neither its size nor its licence, and the system updates it.
     SystemSpeech,
     /// The pairs spoken of: those to fetch, or those on disk.
@@ -139,11 +147,12 @@ pub fn take_source_link(ctx: &egui::Context) -> Option<matrix_desktop::SafeWebUr
 }
 
 impl<'a> Download<'a> {
-    pub fn speech() -> Self { if transcribe::backend() == Backend::Apple { Self::SystemSpeech } else { Self::Speech } }
+    pub fn speech(model: &'static Catalogued) -> Self { if transcribe::backend() == Backend::Apple { Self::SystemSpeech } else { Self::Speech(model) } }
 
     pub fn label(&self) -> String {
         match self {
-            Self::Speech => i18n::t("Download speech model ({n} MB)").replace("{n}", &mb(speech_model().size).to_string()),
+            Self::Speech(model) => i18n::t("Download speech model ({n} MB)").replace("{n}", &mb(model.size).to_string()),
+            Self::Own(_) => String::new(),
             Self::SystemSpeech => i18n::t("Download speech model").to_owned(),
             Self::Translation(models) => {
                 let label = if models.len() == 1 { i18n::t("Download translation model ({n} MB)") } else { i18n::t("Download translation models ({n} MB)") };
@@ -158,7 +167,8 @@ impl<'a> Download<'a> {
         let once = || i18n::t("Downloaded only once: it stays on this device.").to_owned();
         let heard = || i18n::t("Transcription happens on this device: the audio does not leave it.").to_owned();
         match self {
-            Self::Speech => vec![i18n::t("Speech recognition model.").to_owned(), once(), heard(), size(mb(speech_model().size)), license(speech_model().license)],
+            Self::Speech(model) => vec![i18n::t("Speech recognition model.").to_owned(), once(), heard(), size(mb(model.size)), license(model.license)],
+            Self::Own(bytes) => vec![heard(), size(mb(*bytes))],
             Self::SystemSpeech => vec![i18n::t("Apple speech recognition model, downloaded by the system.").to_owned(), heard()],
             Self::Translation(models) => {
                 let pairs: Vec<(&str, &str)> = models.iter().filter_map(|m| m.id.strip_prefix("opus-mt-")?.split_once('-')).collect();
@@ -186,8 +196,8 @@ impl<'a> Download<'a> {
     /// The catalogued files the box names as sources. None for the system's model: the app does not know them.
     fn sources(&self) -> Vec<&'static Catalogued> {
         match self {
-            Self::Speech => vec![speech_model()],
-            Self::SystemSpeech => vec![],
+            Self::Speech(model) => vec![model],
+            Self::SystemSpeech | Self::Own(_) => vec![],
             Self::Translation(models) => models.to_vec(),
         }
     }
@@ -281,7 +291,7 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
         }),
         _ => return status_row(ui, |ui| {
             match row {
-                Row::Consent => if offer(ui, &Download::speech()) { return Some(Press::Download); },
+                Row::Consent(model) => if offer(ui, &Download::speech(model)) { return Some(Press::Download); },
                 Row::ConsentPair(models) => if offer(ui, &Download::Translation(models)) { return Some(Press::Download); },
                 Row::Download(n) | Row::Running(Some(n)) => {
                     let label = progress(*n, matches!(row, Row::Download(_)));
@@ -300,7 +310,7 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
                 _ => unreachable!(),
             }
             // Consent is a choice between two buttons; what is running is cancelled by the X at the end of the bubble.
-            let cancel = if matches!(row, Row::Consent | Row::ConsentPair(_)) { button(ui, i18n::t("Cancel")) } else { cancel_at_end(ui) };
+            let cancel = if matches!(row, Row::Consent(_) | Row::ConsentPair(_)) { button(ui, i18n::t("Cancel")) } else { cancel_at_end(ui) };
             cancel.then_some(Press::Cancel)
         }),
     }
@@ -327,6 +337,12 @@ pub enum Model { #[default] Absent, Download(u8), Installed }
 pub struct Settings {
     pub language: Option<&'static str>,
     pub model: Model,
+    /// The chosen speech model (`speech_models` id); `None` until read from this device.
+    pub selected: Option<String>,
+    /// The own model file on this device: id and bytes.
+    pub custom: Option<(String, u64)>,
+    pub importing: bool,
+    pub import_error: Option<Error>,
     pub action: Option<Press>,
     /// One row per language beside English; `None` hides them (feature `mt-local` off).
     pub translation: Option<Vec<LangRow>>,
@@ -342,7 +358,7 @@ pub struct LangRow {
     pub have: Vec<&'static Catalogued>,
 }
 
-pub fn speech_page(ui: &mut Ui, state: &mut Settings) {
+pub fn speech_page(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
     let backend = support();
     if backend == Availability::Unsupported { return; }
     let auto = i18n::t("Auto");
@@ -351,11 +367,7 @@ pub fn speech_page(ui: &mut Ui, state: &mut Settings) {
         ui.selectable_value(&mut state.language, None, auto);
         for &code in LANGS { ui.selectable_value(&mut state.language, Some(code), language_name(code)); }
     });
-    if matches!(backend, Availability::NeedsModel { .. })
-        && let Some(press) = model_row(ui, state.model, &installed_label(mb(speech_model().size)), None, &Download::speech())
-    {
-        state.action = Some(press);
-    }
+    if matches!(backend, Availability::NeedsModel { .. }) { speech_row(ui, state, t); }
 }
 
 /// A named row per language. Italian → French goes through English: it needs the Italian and the French row.
@@ -424,7 +436,7 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
             // With one part only the page title names it.
             let translation = cfg!(feature = "mt-local");
             if translation { crate::settings::section(ui, i18n::t("Transcription"), t); }
-            speech_page(ui, &mut rail.transcription);
+            speech_page(ui, &mut rail.transcription, t);
             if !translation { return; }
             crate::settings::section(ui, i18n::t("Translation"), t);
             translation_rows(ui, &mut rail.transcription);
@@ -453,6 +465,33 @@ pub fn pages(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &matrix_
 }
 
 fn installed_label(mb: u64) -> String { i18n::t("Installed · {n} MB").replace("{n}", &mb.to_string()) }
+
+/// Which model, whether it is on this device, and the own file.
+fn speech_row(ui: &mut Ui, state: &mut Settings, t: &DesignTokens) {
+    let selected = state.selected.clone().unwrap_or_else(|| speech_models::DEFAULT.into());
+    let name = |name: &str, bytes: u64| format!("{name} · {} MB", mb(bytes));
+    let mut options: Vec<(String, String)> = speech_models::catalogue().iter().map(|&(id, n)| (id.to_owned(), name(n, speech_models::model(id).size))).collect();
+    if let Some((id, bytes)) = &state.custom { options.push((id.clone(), name(i18n::t("From file"), *bytes))); }
+    let current = options.iter().find(|(id, _)| *id == selected).map_or("", |(_, label)| label);
+    // A download or a copy in progress concerns the model chosen when it started.
+    let idle = !state.importing && !matches!(state.model, Model::Download(_));
+    let mut chosen = selected.clone();
+    ui.add_enabled_ui(idle, |ui| crate::settings::choice_in(ui, "transcription-model", i18n::t("Model"), current, |ui| {
+        for (id, label) in &options { ui.selectable_value(&mut chosen, id.clone(), label); }
+    }));
+    if chosen != selected { state.selected = Some(chosen); }
+    let (bytes, what) = match &state.custom {
+        Some((id, bytes)) if *id == selected => (*bytes, Download::Own(*bytes)),
+        _ => (speech_models::model(&selected).size, Download::Speech(speech_models::model(&selected))),
+    };
+    if let Some(press) = model_row(ui, state.model, &installed_label(mb(bytes)), None, &what) { state.action = Some(press); }
+    if state.importing {
+        ui.label(i18n::t("In progress"));
+        return;
+    }
+    if ui.add_enabled_ui(idle, |ui| button(ui, i18n::t("Load from file"))).inner { state.action = Some(Press::Import); }
+    if let Some(error) = state.import_error { ui.colored_label(rgb(t.error), error.label()); }
+}
 
 /// `part` is the status of a model only partly on disk: it can be completed or removed.
 fn model_row(ui: &mut Ui, model: Model, installed: &str, part: Option<String>, what: &Download) -> Option<Press> {
@@ -500,6 +539,7 @@ fn model_row(ui: &mut Ui, model: Model, installed: &str, part: Option<String>, w
 mod tests {
     use super::*;
     use crate::{speech_job::translation_models, touch_menu::Action};
+    use crate::speech_job::speech_model;
     use matrix_desktop::models::MODELS;
 
     fn row(text: &str) -> Row { Row::Result(Arc::new(Zeroizing::new(text.into())), Some("it".into())) }
@@ -554,7 +594,7 @@ mod tests {
             assert_eq!(menu(supported, Some(&Row::Empty)), Some(Action::Transcribe));
             assert_eq!(menu(supported, Some(&Row::Failed(Error::Failed))), Some(Action::Transcribe));
             assert_eq!(menu(supported, Some(&row("x"))), Some(Action::HideTranscript));
-            for busy in [Row::Consent, Row::Download(1), Row::Queued, Row::Running(None)] { assert!(menu(supported, Some(&busy)).is_none()); }
+            for busy in [Row::Consent(speech_model()), Row::Download(1), Row::Queued, Row::Running(None)] { assert!(menu(supported, Some(&busy)).is_none()); }
         }
     }
 
@@ -569,7 +609,7 @@ mod tests {
         assert_eq!(offer(true, "ru", &spoken(Some("it"))), None, "interface language not served");
         assert_eq!(offer(true, "en", &spoken(Some("pt"))), None, "spoken language not served");
         assert_eq!(offer(true, "en", &spoken(None)), None, "spoken language unknown");
-        for hidden in [Row::Consent, Row::Running(None), Row::Empty] { assert_eq!(offer(true, "en", &hidden), None); }
+        for hidden in [Row::Consent(speech_model()), Row::Running(None), Row::Empty] { assert_eq!(offer(true, "en", &hidden), None); }
         assert_eq!(translation_menu(true, "en", None, None), None);
         let shown = spoken(Some("it"));
         let under = |t: Row| translation_menu(true, "en", Some(&shown), Some(&t));
@@ -626,7 +666,7 @@ mod tests {
 
     #[test]
     fn status_and_buttons_never_overlap_and_share_a_centre_line() {
-        let states = [Row::Consent, Row::ConsentPair(pair(&["it-en", "en-fr"])), Row::Download(100), Row::Queued, Row::Running(None), Row::Running(Some(100)),
+        let states = [Row::Consent(speech_model()), Row::ConsentPair(pair(&["it-en", "en-fr"])), Row::Download(100), Row::Queued, Row::Running(None), Row::Running(Some(100)),
             Row::Failed(Error::Storage), Row::Failed(Error::Translation)];
         // 436 and 1280 windows' bubbles, the phone at zoom 150, and a column too narrow for one line.
         let mut bad = std::collections::BTreeSet::new();
@@ -665,7 +705,7 @@ mod tests {
     fn the_download_button_names_the_model_and_the_box_opens_only_on_info() {
         let t = &matrix_desktop::LIGHT;
         if support() == Availability::Unsupported { return; }
-        let (before, after) = info(&mut |ui| { bubble(ui, &Row::Consent, t); });
+        let (before, after) = info(&mut |ui| { bubble(ui, &Row::Consent(speech_model()), t); });
         assert!(before.iter().any(|l| l == "Download speech model (60 MB)"), "{before:?}");
         let box_lines = ["Speech recognition model.", "Downloaded only once: it stays on this device.",
             "Transcription happens on this device: the audio does not leave it.", "Size: 60 MB", "License: MIT"];
@@ -701,8 +741,8 @@ mod tests {
     fn every_state_is_drawn_and_its_buttons_report_the_press() {
         let t = &matrix_desktop::LIGHT;
         let pressed = |name: &str, state: Row| tap(name, &mut |ui| bubble(ui, &state, t).map(|p| std::mem::discriminant(&p)));
-        assert_eq!(pressed("Download", Row::Consent), Some(std::mem::discriminant(&Press::Download)));
-        assert_eq!(pressed("Cancel", Row::Consent), Some(std::mem::discriminant(&Press::Cancel)));
+        assert_eq!(pressed("Download", Row::Consent(speech_model())), Some(std::mem::discriminant(&Press::Download)));
+        assert_eq!(pressed("Cancel", Row::Consent(speech_model())), Some(std::mem::discriminant(&Press::Cancel)));
         assert_eq!(pressed("Cancel", Row::Download(30)), Some(std::mem::discriminant(&Press::Cancel)));
         assert_eq!(pressed("Cancel", Row::Queued), Some(std::mem::discriminant(&Press::Cancel)));
         assert_eq!(pressed("Cancel", Row::Running(None)), Some(std::mem::discriminant(&Press::Cancel)));
@@ -739,7 +779,7 @@ mod tests {
             }
             if support() != Availability::Unsupported {
                 // A settings row downloading a model, on either page: the cancel is the last control, after its «i».
-                for page in [speech_page as fn(&mut Ui, &mut Settings), translation_rows] {
+                for page in [(|ui, state| speech_page(ui, state, &matrix_desktop::LIGHT)) as fn(&mut Ui, &mut Settings), translation_rows] {
                     let (ctx, mut state) = (context(), Settings { model: Model::Download(10), translation: Some(rows(&[], Some("it"))), ..Default::default() });
                     let mut draw = |ui: &mut Ui| crate::dir::scope(ui, |ui| page(ui, &mut state));
                     let mut nodes = Vec::new();
@@ -759,9 +799,30 @@ mod tests {
     fn the_settings_model_row_follows_the_state() {
         for (model, name, want) in [(Model::Absent, "Download", Press::Download), (Model::Download(10), "Cancel", Press::Cancel), (Model::Installed, "Delete", Press::Delete)] {
             let mut state = Settings { model, ..Default::default() };
-            let got = tap(name, &mut |ui| { speech_page(ui, &mut state); state.action.take().map(|p| std::mem::discriminant(&p)) });
+            let got = tap(name, &mut |ui| { speech_page(ui, &mut state, &matrix_desktop::LIGHT); state.action.take().map(|p| std::mem::discriminant(&p)) });
             if support() == Availability::Unsupported { assert!(got.is_none()); } else { assert_eq!(got, Some(std::mem::discriminant(&want)), "{name}"); }
         }
+    }
+
+    #[test]
+    fn the_settings_offer_the_models_with_their_size_and_an_own_file() {
+        if support() == Availability::Unsupported { return; }
+        let t = &matrix_desktop::LIGHT;
+        let shown = |state: &mut Settings| -> Vec<String> {
+            let ctx = context();
+            (0..3).map(|_| frame(&ctx, vec![], &mut |ui| speech_page(ui, state, t))).last().unwrap().into_iter().map(|n| n.0).collect()
+        };
+        if !matches!(support(), Availability::NeedsModel { .. }) { return; }
+        let nodes = shown(&mut Settings::default());
+        assert!(nodes.iter().any(|l| l == "Base · 60 MB"), "{nodes:?}");
+        let mut state = Settings { model: Model::Installed, selected: Some("own".into()), custom: Some(("own".into(), 512_000_000)), import_error: Some(Error::InvalidModel), ..Default::default() };
+        let nodes = shown(&mut state);
+        for want in ["From file · 512 MB", "Installed · 512 MB", "Invalid model", "Load from file"] {
+            assert!(nodes.iter().any(|l| l == want), "{want}: {nodes:?}");
+        }
+        let mut state = Settings::default();
+        let got = tap("Load from file", &mut |ui| { speech_page(ui, &mut state, t); state.action.take().map(|p| std::mem::discriminant(&p)) });
+        assert_eq!(got, Some(std::mem::discriminant(&Press::Import)));
     }
 
     /// Rows as read from a disk holding `have`; `fetching` is the language being downloaded.
@@ -800,7 +861,7 @@ mod tests {
     const ALL: [&str; 8] = ["it-en", "en-it", "fr-en", "en-fr", "de-en", "en-de", "es-en", "en-es"];
 
     fn both(ui: &mut Ui, state: &mut Settings) {
-        speech_page(ui, state);
+        speech_page(ui, state, &matrix_desktop::LIGHT);
         translation_rows(ui, state);
     }
 

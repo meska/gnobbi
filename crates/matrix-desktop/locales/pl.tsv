@@ -814,3 +814,9 @@ emoji	Pin	Pinezka
 	Status phrase	Opis statusu
 	Audio unavailable	Dźwięk niedostępny
 	Call server unreachable	Serwer połączeń nieosiągalny
+	Model	Model
+	From file	Z pliku
+	Load from file	Wczytaj z pliku
+	Invalid model	Nieprawidłowy model
+	Model too large	Model jest za duży
+	Not enough memory	Za mało pamięci

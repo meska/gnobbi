@@ -2,7 +2,7 @@
 //! `Back` carries out the ones that are not the engine's media lane: the worker thread, the model download,
 //! the model removal. Nothing but the model is ever written to disk; text and audio live in `Zeroizing` memory.
 use crate::transcription::{Error, LANGS, LangRow, Model, Press, Row, View};
-use matrix_desktop::{AppDirs, models, transcript_cache::{Generation, Key, TranscriptCache}};
+use matrix_desktop::{AppDirs, models, speech_models, transcript_cache::{Generation, Key, TranscriptCache}};
 use matrix_domain::{EventId, ScopedTimelineId, TimelineId};
 #[cfg(feature = "mt-local")]
 use matrix_engine::translate::{TranslateCommand, TranslateEvent};
@@ -19,7 +19,8 @@ pub enum Order {
     Transcribe { job: u64, pcm: Pcm16k, lang: Lang, cancel: Arc<AtomicBool> },
     Download(Lang),
     CancelDownload,
-    DeleteModel,
+    DeleteModel(String),
+    Import(std::path::PathBuf),
     Translate { job: u64, texts: Vec<Zeroizing<String>>, from: Lang, to: Lang, cancel: Arc<AtomicBool> },
     FetchModels { job: u64, models: Vec<&'static models::Model>, cancel: Arc<AtomicBool> },
 }
@@ -69,6 +70,12 @@ pub struct Run {
     lang: Lang,
     engine: EngineId,
     model: Model,
+    /// The chosen whisper model (`speech_models` id).
+    selected: String,
+    /// A model the run itself wants chosen (an import, a removal, a failed check): the settings take it.
+    switch: Option<String>,
+    importing: bool,
+    import_error: Option<Error>,
     /// The model file has been checked (size and hash); until then a request waits instead of asking for a download.
     checked: bool,
     unchecked: Vec<ScopedTimelineId>,
@@ -78,7 +85,7 @@ pub struct Run {
     waiting: Vec<ScopedTimelineId>,
     /// Hash of each note's audio, so «hide» then «show» is a cache hit with no fetch.
     hashes: HashMap<ScopedTimelineId, [u8; 32]>,
-    delete_after: bool,
+    delete_after: Option<String>,
     /// The download was asked from the settings: a row cancelling does not stop it.
     settings_download: bool,
     next_job: u64,
@@ -87,7 +94,7 @@ pub struct Run {
 
 impl Default for Run {
     fn default() -> Self {
-        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: false, settings_download: false, next_job: 0, translating: HashMap::new() }
+        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, selected: speech_models::DEFAULT.into(), switch: None, importing: false, import_error: None, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: None, settings_download: false, next_job: 0, translating: HashMap::new() }
     }
 }
 
@@ -133,6 +140,39 @@ pub fn download_error(message: &str) -> Option<Error> {
 impl Run {
     pub fn model(&self) -> Model { self.model }
     pub fn lang(&self) -> Lang { self.lang.clone() }
+    pub fn importing(&self) -> bool { self.importing }
+    pub fn import_error(&self) -> Option<Error> { self.import_error }
+    pub fn take_switch(&mut self) -> Option<String> { self.switch.take() }
+
+    /// Another model: what is shown or in flight belongs to the previous one and goes; its cache entries stay, keyed by it.
+    pub fn use_model(&mut self, view: &mut View, id: &str) {
+        if self.selected == id { return; }
+        // Error lines stay: a rejected own file brings the default back at once, and its line must still be read.
+        let failed: Vec<_> = rows(view).iter().filter(|(_, r)| matches!(r, Row::Failed(_))).map(|(k, r)| (k.clone(), r.clone())).collect();
+        self.reset(view);
+        rows(view).extend(failed);
+        self.selected = id.to_owned();
+        if self.engine != EngineId::Apple { self.engine = EngineId::Whisper(id.to_owned()); }
+        (self.checked, self.settings_download, self.model, self.import_error) = (false, false, Model::Absent, None);
+    }
+
+    pub fn import(&mut self, path: std::path::PathBuf) {
+        if std::mem::replace(&mut self.importing, true) { return; }
+        self.import_error = None;
+        self.orders.push(Order::Import(path));
+    }
+
+    pub fn on_imported(&mut self, outcome: Result<String, speech_models::Refused>) {
+        self.importing = false;
+        match outcome {
+            Ok(id) => self.switch = Some(id),
+            Err(e) => self.import_error = Some(match e {
+                speech_models::Refused::Invalid => Error::InvalidModel,
+                speech_models::Refused::TooLarge => Error::ModelTooLarge,
+                speech_models::Refused::Storage => Error::Storage,
+            }),
+        }
+    }
 
     pub fn set_language(&mut self, code: Option<&'static str>) {
         self.lang = code.map_or(Lang::Auto, |c| Lang::Tag(c.to_owned()));
@@ -141,6 +181,8 @@ impl Run {
     /// The answer of the check of the model file; requests that waited for it go on.
     pub fn set_checked(&mut self, view: &mut View, cache: &mut TranscriptCache, avail: Availability, installed: bool) {
         self.checked = true;
+        // An own file that is gone or altered cannot be fetched again: back to the default.
+        if !installed && speech_models::is_custom(&self.selected) { self.switch = Some(speech_models::DEFAULT.into()); }
         if !matches!(self.model, Model::Download(_)) { self.model = if installed { Model::Installed } else { Model::Absent }; }
         for id in std::mem::take(&mut self.unchecked) { rows(view).remove(&id); self.start(view, cache, avail, id); }
     }
@@ -164,7 +206,7 @@ impl Run {
                 translations(view).insert(id, Row::Download(0));
             }
             Press::CancelTranslation | Press::HideTranslation => self.drop_translation(view, &id),
-            Press::Delete => {}
+            Press::Delete | Press::Import => {}
         }
     }
 
@@ -180,7 +222,7 @@ impl Run {
 
     fn start(&mut self, view: &mut View, cache: &mut TranscriptCache, avail: Availability, id: ScopedTimelineId) {
         if avail == Availability::Unsupported || key(&id, [0; 32], &self.engine, &self.lang).is_none() { return; }
-        if matches!(rows(view).get(&id), Some(Row::Consent | Row::Download(_) | Row::Queued | Row::Running(_) | Row::Result(..))) { return; }
+        if matches!(rows(view).get(&id), Some(Row::Consent(_) | Row::Download(_) | Row::Queued | Row::Running(_) | Row::Result(..))) { return; }
         if let Some(hash) = self.hashes.get(&id).copied()
             && let Some(key) = key(&id, hash, &self.engine, &self.lang)
             && let Some(hit) = cache.get(&key)
@@ -190,11 +232,15 @@ impl Run {
         }
         if !self.checked { rows(view).insert(id.clone(), Row::Queued); self.unchecked.push(id); return; }
         let consent = match avail { Availability::NeedsModel { .. } => self.model != Model::Installed, Availability::NeedsSystemAsset => true, _ => false };
-        if consent { rows(view).insert(id, Row::Consent); return; }
+        if consent { rows(view).insert(id, self.consent()); return; }
         if self.queue.len() >= QUEUE { rows(view).insert(id, Row::Failed(Error::Failed)); return; }
         rows(view).insert(id.clone(), Row::Queued);
         self.queue.push_back(id);
         self.advance(view, cache);
+    }
+
+    fn consent(&self) -> Row {
+        Row::Consent(speech_models::model(&self.selected))
     }
 
     fn advance(&mut self, view: &mut View, cache: &TranscriptCache) {
@@ -215,7 +261,7 @@ impl Run {
     /// Ends the active job once its answer (or its cancellation) is in.
     fn finish(&mut self, view: &mut View, cache: &TranscriptCache) {
         self.active = None;
-        if std::mem::take(&mut self.delete_after) { self.orders.push(Order::DeleteModel); self.model = Model::Absent; }
+        if let Some(id) = self.delete_after.take() { self.forget_model(id); }
         self.advance(view, cache);
     }
 
@@ -278,7 +324,14 @@ impl Run {
         if let Some(a) = &self.active { rows(view).remove(&a.id); }
         let running = matches!(self.active.as_ref().map(|a| &a.stage), Some(Stage::Running));
         self.cancel_active();
-        if running { self.delete_after = true; } else { self.orders.push(Order::DeleteModel); self.model = Model::Absent; }
+        let id = self.selected.clone();
+        if speech_models::is_custom(&id) { self.switch = Some(speech_models::DEFAULT.into()); }
+        if running { self.delete_after = Some(id); } else { self.forget_model(id); }
+    }
+
+    fn forget_model(&mut self, id: String) {
+        if id == self.selected { self.model = Model::Absent; }
+        self.orders.push(Order::DeleteModel(id));
     }
 
     /// The audio of the note being fetched; dropped (and zeroized) when nobody waits for it any more.
@@ -331,11 +384,16 @@ impl Run {
                 SttError::TooLong => Some(Row::Failed(Error::TooLong)),
                 SttError::Unsupported => Some(Row::Failed(Error::Language)),
                 SttError::Cpu => Some(Row::Failed(Error::Cpu)),
-                SttError::NoModel => Some(Row::Consent),
+                SttError::NoModel => Some(self.consent()),
+                SttError::ModelInvalid if speech_models::is_custom(&self.selected) => Some(Row::Failed(Error::InvalidModel)),
                 SttError::ModelInvalid => Some(Row::Failed(Error::Invalid)),
+                SttError::Memory => Some(Row::Failed(Error::Memory)),
                 SttError::Decode | SttError::Engine => Some(Row::Failed(Error::Failed)),
             };
-            if matches!(error, SttError::NoModel | SttError::ModelInvalid) { self.model = Model::Absent; }
+            if matches!(error, SttError::NoModel | SttError::ModelInvalid) {
+                self.model = Model::Absent;
+                if speech_models::is_custom(&self.selected) { self.switch = Some(speech_models::DEFAULT.into()); }
+            }
             match row { Some(r) => rows(view).insert(a.id.clone(), r), None => rows(view).remove(&a.id) };
         }
         self.finish(view, cache);
@@ -437,6 +495,10 @@ fn translations(view: &mut View) -> &mut HashMap<ScopedTimelineId, Row> { Arc::m
 /// The parts of the work that are not the engine's media lane.
 pub struct Back {
     dirs: AppDirs,
+    selected: String,
+    /// Reads the free memory (tests give their own).
+    memory: fn() -> Option<u64>,
+    import: Option<mpsc::Receiver<Result<String, speech_models::Refused>>>,
     ctx: Option<eframe::egui::Context>,
     worker: Option<(Box<dyn Fn(TranscribeCommand) -> bool>, mpsc::Receiver<TranscribeEvent>)>,
     pending: Vec<TranscribeEvent>,
@@ -452,24 +514,39 @@ pub struct Back {
 #[cfg(feature = "mt-local")]
 type Translator = (Box<dyn Fn(TranslateCommand) -> bool>, mpsc::Receiver<TranslateEvent>);
 
-pub enum Update { Checked(bool), Progress(u8), Downloaded(Result<(), String>), Event(TranscribeEvent), Translation(TranslationUpdate) }
+pub enum Update { Checked(bool), Progress(u8), Downloaded(Result<(), String>), Imported(Result<String, speech_models::Refused>), Event(TranscribeEvent), Translation(TranslationUpdate) }
 
 impl Back {
     pub fn new(dirs: AppDirs) -> Self {
-        Self { dirs, ctx: None, worker: None, pending: Vec::new(), download: None, check: None, checking: false, #[cfg(feature = "mt-local")] translator: None, translation_pending: Vec::new(), fetches: Vec::new() }
+        Self { dirs, selected: speech_models::DEFAULT.into(), memory: speech_models::available_memory, import: None, ctx: None, worker: None, pending: Vec::new(), download: None, check: None, checking: false, #[cfg(feature = "mt-local")] translator: None, translation_pending: Vec::new(), fetches: Vec::new() }
     }
 
     pub fn set_ctx(&mut self, ctx: &eframe::egui::Context) {
         if self.ctx.is_none() { self.ctx = Some(ctx.clone()); }
     }
 
-    /// Hashes the installed model once, off the UI thread.
+    /// The choice remembered on this device.
+    pub fn saved(&self) -> String { speech_models::selected(&self.dirs) }
+
+    pub fn custom(&self) -> Option<(String, u64)> { speech_models::custom(&self.dirs) }
+
+    /// Takes the choice and remembers it on this device; what concerned the previous model is dropped.
+    pub fn select(&mut self, id: &str) {
+        if self.selected == id { return; }
+        if let Some((cancel, ..)) = self.download.take() { cancel.store(true, Ordering::Release); }
+        (self.check, self.checking) = (None, false);
+        self.selected = id.to_owned();
+        if let Err(e) = speech_models::select(&self.dirs, id) { matrix_domain::qeprintln!("speech model choice: {e}"); }
+    }
+
+    /// Hashes the chosen model once, off the UI thread.
     pub fn check_model(&mut self) {
         if std::mem::replace(&mut self.checking, true) { return; }
         let (dirs, ctx, (tx, rx)) = (self.dirs.clone(), self.ctx.clone(), mpsc::channel());
         self.check = Some(rx);
+        let id = self.selected.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(models::open(&dirs, speech_model()).is_ok());
+            let _ = tx.send(speech_models::verify(&dirs, &id));
             if let Some(ctx) = ctx { ctx.request_repaint(); }
         });
     }
@@ -477,17 +554,34 @@ impl Back {
     pub fn exec(&mut self, order: Order) {
         match order {
             Order::Transcribe { job, pcm, lang, cancel } => {
-                let model = models::path(&self.dirs, speech_model()).unwrap_or_default();
-                let (dirs, path) = (self.dirs.clone(), model.clone());
+                let model = speech_models::path(&self.dirs, &self.selected).unwrap_or_default();
+                let (dirs, path, id) = (self.dirs.clone(), model.clone(), self.selected.clone());
                 // Size and hash at every job (the worker runs this on its own thread): the file may have changed since the first check.
-                let verify = Arc::new(move || if !path.is_file() { Err(SttError::NoModel) } else { models::open(&dirs, speech_model()).map(drop).map_err(|_| SttError::ModelInvalid) });
+                let memory = self.memory;
+                let verify = Arc::new(move || {
+                    if !path.is_file() { Err(SttError::NoModel) }
+                    else if !speech_models::verify(&dirs, &id) { Err(SttError::ModelInvalid) }
+                    else if !speech_models::fits(&dirs, &id, memory()) { Err(SttError::Memory) }
+                    else { Ok(()) }
+                });
                 let sent = self.worker().is_some_and(|send| send(TranscribeCommand { id: job, pcm, lang, prefer: preferred_languages(), model, verify, cancel }));
                 if !sent { self.pending.push(TranscribeEvent::Failed { id: job, error: SttError::Engine }); }
             }
             Order::Download(lang) => self.begin_download(lang),
             Order::CancelDownload => if let Some((cancel, ..)) = &self.download { cancel.store(true, Ordering::Release); },
-            Order::DeleteModel => {
-                if let Ok(path) = models::path(&self.dirs, speech_model()) { let _ = std::fs::remove_file(path); }
+            Order::DeleteModel(id) => {
+                if let Some(path) = speech_models::path(&self.dirs, &id) { let _ = std::fs::remove_file(path); }
+            }
+            Order::Import(source) => {
+                let (dirs, ctx, (tx, rx)) = (self.dirs.clone(), self.ctx.clone(), mpsc::channel());
+                self.import = Some(rx);
+                std::thread::spawn(move || {
+                    let outcome = speech_models::import(&dirs, &source, speech_models::LIMIT);
+                    // On a phone the picked file is the app's own copy: no second one stays.
+                    if cfg!(any(target_os = "android", target_os = "ios")) { let _ = std::fs::remove_file(source); }
+                    let _ = tx.send(outcome);
+                    if let Some(ctx) = ctx { ctx.request_repaint(); }
+                });
             }
             Order::Translate { job, texts, from, to, cancel } => self.translate(job, texts, from, to, cancel),
             Order::FetchModels { job, models, cancel } => self.fetch_pair(job, models, cancel),
@@ -592,9 +686,9 @@ impl Back {
         if self.download.is_some() { return; }
         let (cancel, percent, (tx, rx)) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU8::new(0)), mpsc::channel());
         self.download = Some((cancel.clone(), percent.clone(), rx));
-        let (dirs, ctx) = (self.dirs.clone(), self.ctx.clone());
+        let (dirs, ctx, id) = (self.dirs.clone(), self.ctx.clone(), self.selected.clone());
         std::thread::spawn(move || {
-            let outcome = download(&dirs, &lang, &cancel, &percent);
+            let outcome = download(&dirs, &id, &lang, &cancel, &percent);
             let _ = tx.send(outcome);
             if let Some(ctx) = ctx { ctx.request_repaint(); }
         });
@@ -603,6 +697,7 @@ impl Back {
     pub fn poll(&mut self) -> Vec<Update> {
         let mut out: Vec<Update> = self.pending.drain(..).map(Update::Event).collect();
         if let Some(Ok(installed)) = self.check.as_ref().map(|r| r.try_recv()) { self.check = None; out.push(Update::Checked(installed)); }
+        if let Some(Ok(outcome)) = self.import.as_ref().map(|r| r.try_recv()) { self.import = None; out.push(Update::Imported(outcome)); }
         if let Some((_, receiver)) = &self.worker { out.extend(receiver.try_iter().map(Update::Event)); }
         if let Some((_, percent, rx)) = &self.download {
             match rx.try_recv() {
@@ -656,13 +751,13 @@ pub fn missing_models(dirs: &AppDirs, pairs: &[(&str, &str)]) -> Vec<&'static mo
     out
 }
 
-fn download(dirs: &AppDirs, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8) -> Result<(), String> {
+fn download(dirs: &AppDirs, id: &str, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8) -> Result<(), String> {
     #[cfg(all(feature = "stt-apple", target_vendor = "apple"))]
     if transcribe::backend() == transcribe::Backend::Apple {
         return matrix_engine::transcribe_apple::install_asset(lang, cancel, |f| percent.store((f * 100.) as u8, Ordering::Relaxed)).map_err(|e| format!("{e:?}"));
     }
     let _ = lang;
-    let model = speech_model();
+    let model = speech_models::catalogued(id).ok_or("invalid model")?;
     models::download(dirs, model, cancel, &mut |bytes| percent.store((bytes.saturating_mul(100) / model.size).min(100) as u8, Ordering::Relaxed))
 }
 
@@ -743,6 +838,123 @@ mod tests {
     use matrix_domain::{AccountId, RoomId, RoomScope};
 
     const NEEDS: Availability = Availability::NeedsModel { id: "base-q5_1", bytes: 1 };
+
+    #[test]
+    fn a_transcript_is_cached_per_model_and_per_own_file() {
+        let (mut run, mut view, mut cache) = rig(true);
+        let note = id("$a");
+        let custom = |c: &str| format!("custom-{}", c.repeat(64));
+        let (one, two) = (custom("1"), custom("2"));
+        let models = [speech_models::DEFAULT, "ggml-small-q5_1", one.as_str(), two.as_str()];
+        for (n, model) in models.iter().enumerate() {
+            run.use_model(&mut view, model);
+            run.set_checked(&mut view, &mut cache, NEEDS, true);
+            assert!(view.rows.is_empty(), "nothing of the previous model stays on screen");
+            let job = running(&mut run, &mut view, &mut cache, &note);
+            run.on_event(&mut view, &mut cache, done(job, &n.to_string()));
+        }
+        for (n, model) in models.iter().enumerate() {
+            run.use_model(&mut view, model);
+            run.set_checked(&mut view, &mut cache, NEEDS, true);
+            run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Start);
+            take(&mut run);
+            run.on_audio(&mut view, &mut cache, &event(&note), Ok(pcm()));
+            assert!(take(&mut run).is_empty(), "cache hit");
+            assert!(matches!(view.rows.get(&note), Some(Row::Result(t, _)) if t.as_str() == n.to_string()), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_model_stops_the_running_job_and_asks_with_the_new_size() {
+        let (mut run, mut view, mut cache) = rig(true);
+        let note = id("$a");
+        let job = running(&mut run, &mut view, &mut cache, &note);
+        run.use_model(&mut view, "ggml-small-q5_1");
+        run.on_event(&mut view, &mut cache, done(job, "old"));
+        assert!(view.rows.is_empty());
+        run.set_checked(&mut view, &mut cache, NEEDS, false);
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Start);
+        assert!(matches!(view.rows.get(&note), Some(Row::Consent(m)) if m.id == "ggml-small-q5_1"));
+        assert!(run.take_switch().is_none(), "a catalogued model can be downloaded again");
+    }
+
+    #[test]
+    fn removing_or_losing_the_own_file_returns_to_the_default() {
+        let own = format!("custom-{}", "1".repeat(64));
+        for removed in [true, false] {
+            let (mut run, mut view, mut cache) = rig(true);
+            run.use_model(&mut view, &own);
+            run.set_checked(&mut view, &mut cache, NEEDS, removed);
+            if removed {
+                run.settings(&mut view, Press::Delete);
+                assert!(matches!(take(&mut run).pop(), Some(Order::DeleteModel(i)) if i == own));
+            }
+            assert_eq!(run.take_switch().as_deref(), Some(speech_models::DEFAULT), "removed {removed}");
+        }
+    }
+
+    #[test]
+    fn an_import_chooses_the_file_or_says_one_line() {
+        let (mut run, ..) = rig(true);
+        run.import("a".into());
+        run.import("b".into());
+        assert!(run.importing() && matches!(take(&mut run)[..], [Order::Import(_)]));
+        run.on_imported(Err(speech_models::Refused::TooLarge));
+        assert!(!run.importing() && matches!(run.import_error(), Some(Error::ModelTooLarge)) && run.take_switch().is_none());
+        run.import("c".into());
+        assert!(run.import_error().is_none());
+        run.on_imported(Ok("x".into()));
+        assert_eq!(run.take_switch().as_deref(), Some("x"));
+    }
+
+    /// An installed own file holding `x`: it passes the hash check, and whisper then rejects it.
+    fn own_x(back: &mut Back) {
+        use sha2::{Digest, Sha256};
+        let own = format!("custom-{}", Sha256::digest(b"x").iter().map(|b| format!("{b:02x}")).collect::<String>());
+        std::fs::write(speech_models::path(&back.dirs, &own).unwrap(), b"x").unwrap();
+        back.select(&own);
+    }
+
+    #[test]
+    fn a_model_that_does_not_fit_in_memory_never_reaches_whisper() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (free, want) in [(Some(0), SttError::Memory), (Some(u64::MAX), SttError::ModelInvalid)] {
+            let mut back = Back::new(AppDirs { config: tmp.path().join("c"), data: tmp.path().join("d"), cache: tmp.path().join("k") });
+            back.memory = if free == Some(0) { || Some(0) } else { || Some(u64::MAX) };
+            own_x(&mut back);
+            back.exec(Order::Transcribe { job: 1, pcm: pcm(), lang: Lang::Auto, cancel: Arc::new(AtomicBool::new(false)) });
+            let start = std::time::Instant::now();
+            let mut got = None;
+            while got.is_none() && start.elapsed() < std::time::Duration::from_secs(10) {
+                got = back.poll().into_iter().find_map(|u| if let Update::Event(TranscribeEvent::Failed { error, .. }) = u { Some(error) } else { None });
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(got, Some(want));
+        }
+    }
+
+    #[test]
+    fn a_failed_own_model_or_full_memory_says_why_and_the_line_stays() {
+        let own = format!("custom-{}", "1".repeat(64));
+        for (model, error, invalid) in [
+            (own.as_str(), SttError::ModelInvalid, true), (speech_models::DEFAULT, SttError::ModelInvalid, false), (own.as_str(), SttError::Memory, false),
+        ] {
+            let (mut run, mut view, mut cache) = rig(true);
+            run.use_model(&mut view, model);
+            run.set_checked(&mut view, &mut cache, NEEDS, true);
+            let note = id("$a");
+            let job = running(&mut run, &mut view, &mut cache, &note);
+            run.on_event(&mut view, &mut cache, TranscribeEvent::Failed { id: job, error });
+            // What `speech_settings` does right after: the run asks for the default in place of a rejected own file.
+            if let Some(next) = run.take_switch() { run.use_model(&mut view, &next); }
+            let row = view.rows.get(&note);
+            match error {
+                SttError::Memory => assert!(matches!(row, Some(Row::Failed(Error::Memory))) && run.model() == Model::Installed && run.selected == own),
+                _ if invalid => assert!(matches!(row, Some(Row::Failed(Error::InvalidModel)))),
+                _ => assert!(matches!(row, Some(Row::Failed(Error::Invalid)))),
+            }
+        }
+    }
 
     fn id(event: &str) -> ScopedTimelineId {
         ScopedTimelineId { scope: RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!room") }, id: TimelineId::Server(EventId::new(event)) }
@@ -936,7 +1148,7 @@ mod tests {
         let (mut run, mut view, mut cache) = rig(false);
         let a = id("$a");
         run.press(&mut view, &mut cache, NEEDS, a.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&a), Some(Row::Consent)));
+        assert!(matches!(view.rows.get(&a), Some(Row::Consent(_))));
         assert!(run.orders.is_empty(), "no download before the tap");
         run.press(&mut view, &mut cache, NEEDS, a.clone(), Press::Download);
         assert!(matches!(take(&mut run)[..], [Order::Download(_)]));
@@ -970,7 +1182,7 @@ mod tests {
         assert!(matches!(view.rows.get(&a), Some(Row::Failed(Error::Invalid))) && run.model() == Model::Absent);
         assert!(run.orders.is_empty());
         run.press(&mut view, &mut cache, NEEDS, a.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&a), Some(Row::Consent)), "retry asks for consent again");
+        assert!(matches!(view.rows.get(&a), Some(Row::Consent(_))), "retry asks for consent again");
     }
 
     #[test]
@@ -978,7 +1190,7 @@ mod tests {
         let (mut run, mut view, mut cache) = rig(true);
         let a = id("$a");
         run.press(&mut view, &mut cache, Availability::NeedsSystemAsset, a.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&a), Some(Row::Consent)));
+        assert!(matches!(view.rows.get(&a), Some(Row::Consent(_))));
         run.press(&mut view, &mut cache, Availability::NeedsSystemAsset, a.clone(), Press::Download);
         run.on_download(&mut view, &mut cache, Availability::Ready, Ok(()));
         assert_eq!(fetched(&take(&mut run)), [a]);
@@ -1022,7 +1234,7 @@ mod tests {
             (SttError::ModelInvalid, |r| matches!(r, Row::Failed(Error::Invalid))),
             (SttError::Decode, |r| matches!(r, Row::Failed(Error::Failed))),
             (SttError::Engine, |r| matches!(r, Row::Failed(Error::Failed))),
-            (SttError::NoModel, |r| matches!(r, Row::Consent)),
+            (SttError::NoModel, |r| matches!(r, Row::Consent(_))),
         ] {
             let (mut run, mut view, mut cache) = rig(true);
             let a = id("$a");
@@ -1143,17 +1355,17 @@ mod tests {
         assert!(run.orders.is_empty(), "the file stays while the worker may read it");
         assert!(view.rows.get(&a).is_none() && view.rows.get(&b).is_none());
         run.on_event(&mut view, &mut cache, TranscribeEvent::Failed { id: job, error: SttError::Cancelled });
-        assert!(matches!(take(&mut run)[..], [Order::DeleteModel]) && run.model() == Model::Absent);
+        assert!(matches!(take(&mut run)[..], [Order::DeleteModel(_)]) && run.model() == Model::Absent);
         let c = id("$c");
         run.press(&mut view, &mut cache, NEEDS, c.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&c), Some(Row::Consent)), "after the delete it asks again");
+        assert!(matches!(view.rows.get(&c), Some(Row::Consent(_))), "after the delete it asks again");
     }
 
     #[test]
     fn deleting_an_idle_model_is_immediate_and_download_runs_from_the_settings() {
         let (mut run, mut view, _cache) = rig(true);
         run.settings(&mut view, Press::Delete);
-        assert!(matches!(take(&mut run)[..], [Order::DeleteModel]) && run.model() == Model::Absent);
+        assert!(matches!(take(&mut run)[..], [Order::DeleteModel(_)]) && run.model() == Model::Absent);
         run.settings(&mut view, Press::Download);
         assert!(matches!(take(&mut run)[..], [Order::Download(_)]) && run.model() == Model::Download(0));
         run.settings(&mut view, Press::Cancel);
@@ -1218,7 +1430,7 @@ mod tests {
         let neighbour = file.with_file_name("keep.txt");
         std::fs::write(&file, b"x").unwrap();
         std::fs::write(&neighbour, b"y").unwrap();
-        Back::new(dirs).exec(Order::DeleteModel);
+        Back::new(dirs).exec(Order::DeleteModel(speech_models::DEFAULT.into()));
         let (gone, kept) = (!file.exists(), neighbour.exists());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(gone && kept);

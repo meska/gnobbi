@@ -900,3 +900,9 @@ emoji	Pin	Häftstift
 	Status phrase	Statusmeddelande
 	Audio unavailable	Ljudet är inte tillgängligt
 	Call server unreachable	Samtalsservern kan inte nås
+	Model	Modell
+	From file	Från fil
+	Load from file	Läs in från fil
+	Invalid model	Ogiltig modell
+	Model too large	Modellen är för stor
+	Not enough memory	Inte tillräckligt med minne

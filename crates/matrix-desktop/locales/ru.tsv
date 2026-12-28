@@ -1068,6 +1068,12 @@ room_access	Invite only	Только по приглашению
 	Translate	Перевести
 	Hide translation	Скрыть перевод
 	Translation failed	Перевод не удался
+	Model	Модель
+	From file	Из файла
+	Load from file	Загрузить из файла
+	Invalid model	Недопустимая модель
+	Model too large	Модель слишком большая
+	Not enough memory	Недостаточно памяти
 	Download {n} %	Загрузка {n} %
 	In progress	Выполняется
 	In progress {n} %	Выполняется {n} %

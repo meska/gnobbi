@@ -19,6 +19,20 @@ pub const MODELS: &[Model] = &[Model {
     size: 59_707_625,
     sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
 }, Model {
+    kind: Kind::Speech,
+    id: "ggml-small-q5_1",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+    size: 190_085_487,
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    license: "MIT",
+}, Model {
+    kind: Kind::Speech,
+    id: "ggml-large-v3-turbo-q5_0",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+    size: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    license: "MIT",
+}, Model {
     id: "opus-mt-it-en",
     license: "Apache-2.0",
     url: "https://github.com/meska/gnobbi-models/releases/download/v1/opus-mt-it-en-ct2-int8.zip",
@@ -191,6 +205,7 @@ fn remove_part(dest: &Path) -> std::io::Result<()> {
 
 /// Remove orphan partials of catalogued models (those no live download holds), at startup.
 pub fn cleanup(dirs: &crate::AppDirs) -> std::io::Result<()> {
+    crate::speech_models::cleanup(dirs);
     let translations = dirs.models()?.with_file_name("translation").is_dir();
     for model in MODELS {
         // `path` creates the folder: who never translated gets no files at startup.

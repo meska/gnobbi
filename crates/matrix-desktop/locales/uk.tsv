@@ -900,3 +900,9 @@ emoji	Pin	Кнопка
 	Status phrase	Текст статусу
 	Audio unavailable	Звук недоступний
 	Call server unreachable	Сервер викликів недоступний
+	Model	Модель
+	From file	З файлу
+	Load from file	Завантажити з файлу
+	Invalid model	Недійсна модель
+	Model too large	Модель завелика
+	Not enough memory	Недостатньо пам’яті

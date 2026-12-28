@@ -900,3 +900,9 @@ emoji	Pin	Πινέζα
 	Status phrase	Μήνυμα κατάστασης
 	Audio unavailable	Ο ήχος δεν είναι διαθέσιμος
 	Call server unreachable	Ο διακομιστής κλήσεων δεν είναι προσβάσιμος
+	Model	Μοντέλο
+	From file	Από αρχείο
+	Load from file	Φόρτωση από αρχείο
+	Invalid model	Μη έγκυρο μοντέλο
+	Model too large	Το μοντέλο είναι πολύ μεγάλο
+	Not enough memory	Ανεπαρκής μνήμη

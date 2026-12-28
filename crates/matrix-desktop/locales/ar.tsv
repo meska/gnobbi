@@ -815,3 +815,9 @@ emoji	Pin	دَبُّوس
 	Status phrase	عبارة الحالة
 	Audio unavailable	الصوت غير متاح
 	Call server unreachable	تعذّر الوصول إلى خادم المكالمات
+	Model	النموذج
+	From file	من ملف
+	Load from file	تحميل من ملف
+	Invalid model	نموذج غير صالح
+	Model too large	النموذج كبير جدًا
+	Not enough memory	الذاكرة غير كافية

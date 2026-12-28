@@ -132,9 +132,14 @@ static ASKED: Mutex<Option<(String, eframe::egui::Context, bool)>> = Mutex::new(
 /// `mode`: 0 any file, 1 photo or video, 2 picture. The answer comes from `Native.onPicked` (`nativeOnPicked`), a file per picked item.
 #[cfg(target_os = "android")]
 fn ask_android(ctx: &eframe::egui::Context, title: &str, mode: u8, many: bool) {
+    ask_android_up_to(ctx, title, mode, many, UPLOAD_LIMIT.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+#[cfg(target_os = "android")]
+fn ask_android_up_to(ctx: &eframe::egui::Context, title: &str, mode: u8, many: bool, limit: u64) {
     use jni::{jni_sig, jni_str, objects::JObject};
     *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((title.to_owned(), ctx.clone(), many));
-    let limit = UPLOAD_LIMIT.load(std::sync::atomic::Ordering::Relaxed) as i64;
+    let limit = limit as i64;
     let (Ok(vm_ctx), Some(app)) = (std::panic::catch_unwind(ndk_context::android_context), crate::ANDROID_APP.get()) else { return android_done(Vec::new()) };
     // SAFETY: as in mobile::set_bar_icons.
     let vm = unsafe { jni::JavaVM::from_raw(vm_ctx.vm().cast()) };
@@ -185,6 +190,15 @@ mod jni_entry {
         })
         .resolve::<LogErrorAndDefault>()
     }
+}
+
+/// One file that is not an upload: Android copies it up to `limit` instead of the server's limit.
+pub fn start_up_to(ctx: &eframe::egui::Context, title: &str, #[allow(unused)] limit: u64) {
+    if cfg!(test) { return; }
+    #[cfg(target_os = "android")]
+    ask_android_up_to(ctx, title, 0, false, limit);
+    #[cfg(not(target_os = "android"))]
+    start(ctx, title, false);
 }
 
 /// The file chosen for the dialog titled `title`, once; None while open, closed or taken.

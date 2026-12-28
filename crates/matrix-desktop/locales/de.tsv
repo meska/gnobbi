@@ -1070,6 +1070,12 @@ message	Unpin	Lösen
 	Translate	Übersetzen
 	Hide translation	Übersetzung ausblenden
 	Translation failed	Übersetzung fehlgeschlagen
+	Model	Modell
+	From file	Aus Datei
+	Load from file	Aus Datei laden
+	Invalid model	Ungültiges Modell
+	Model too large	Modell zu groß
+	Not enough memory	Nicht genügend Arbeitsspeicher
 	Download {n} %	Download {n} %
 	In progress	In Arbeit
 	In progress {n} %	In Arbeit {n} %

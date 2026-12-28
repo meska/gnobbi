@@ -59,6 +59,8 @@ pub mod room_chain;
 pub mod share_intake;
 pub mod search_list;
 pub mod soft_keyboard;
+#[cfg(feature = "stt-whisper")]
+pub mod speech_models;
 // «Nuova versione» of the store builds (logic builds everywhere; the checker thread runs on Apple only).
 pub mod store_update;
 pub mod thread_badges;

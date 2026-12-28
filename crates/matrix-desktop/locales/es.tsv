@@ -871,3 +871,9 @@ emoji	Pin	Alfiler
 	Status phrase	Frase de estado
 	Audio unavailable	Audio no disponible
 	Call server unreachable	No se puede contactar con el servidor de llamadas
+	Model	Modelo
+	From file	De archivo
+	Load from file	Cargar desde archivo
+	Invalid model	Modelo no válido
+	Model too large	Modelo demasiado grande
+	Not enough memory	Memoria insuficiente

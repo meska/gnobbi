@@ -815,3 +815,9 @@ emoji	Pin	Rajszeg
 	Status phrase	Állapotüzenet
 	Audio unavailable	A hang nem érhető el
 	Call server unreachable	A hívásszerver nem érhető el
+	Model	Modell
+	From file	Fájlból
+	Load from file	Betöltés fájlból
+	Invalid model	Érvénytelen modell
+	Model too large	A modell túl nagy
+	Not enough memory	Nincs elég memória

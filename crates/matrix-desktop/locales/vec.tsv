@@ -982,6 +982,12 @@ room_access	Public	Pùblica
 	Translate	Tradusi
 	Hide translation	Scondi traduzion
 	Translation failed	Traduzion falìa
+	Model	Modeło
+	From file	Da file
+	Load from file	Carga da file
+	Invalid model	Modeło miga vałido
+	Model too large	Modeło masa grando
+	Not enough memory	Memoria no bastante
 	Download {n} %	Descarga {n} %
 	In progress	In corsa
 	In progress {n} %	In corsa {n} %

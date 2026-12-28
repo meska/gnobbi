@@ -900,3 +900,9 @@ emoji	Pin	图钉
 	Status phrase	状态消息
 	Audio unavailable	音频不可用
 	Call server unreachable	无法连接通话服务器
+	Model	模型
+	From file	来自文件
+	Load from file	从文件载入
+	Invalid model	模型无效
+	Model too large	模型过大
+	Not enough memory	内存不足

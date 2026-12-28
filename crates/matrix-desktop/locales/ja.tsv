@@ -814,3 +814,9 @@ emoji	Pin	ピン
 	Status phrase	ステータスメッセージ
 	Audio unavailable	音声を使用できません
 	Call server unreachable	通話サーバーに接続できません
+	Model	モデル
+	From file	ファイル
+	Load from file	ファイルから読み込む
+	Invalid model	無効なモデル
+	Model too large	モデルが大きすぎます
+	Not enough memory	メモリが不足しています

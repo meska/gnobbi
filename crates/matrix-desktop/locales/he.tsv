@@ -749,3 +749,9 @@ tab	Join	הצטרפות
 	Status phrase	הודעת סטטוס
 	Audio unavailable	השמע אינו זמין
 	Call server unreachable	אין גישה לשרת השיחות
+	Model	מודל
+	From file	מקובץ
+	Load from file	טעינה מקובץ
+	Invalid model	מודל לא תקין
+	Model too large	המודל גדול מדי
+	Not enough memory	אין מספיק זיכרון
