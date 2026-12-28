@@ -173,7 +173,7 @@ pub struct RoomEdit {
     pub busy: bool,
     /// The room or space being edited.
     pub scope: matrix_domain::RoomScope,
-    original: (String, String),
+    pub(crate) original: (String, String),
     /// Access rule as the server has it, and the one picked in the form.
     pub access: Option<matrix_engine::operations::AccessInfo>,
     pub join: String,
@@ -1092,7 +1092,7 @@ impl Session {
                 }
                 RoomListEvent::Diff(diff) => {
                     self.sync_state.synced();
-                    self.sidebar.apply_diff(diff);
+                    self.apply_room_diff(diff);
                 }
                 // A new event in a room (an upload that finished, a reply from someone else): read the open room again.
                 RoomListEvent::TimelineActivity(scope) => {
@@ -3758,9 +3758,54 @@ impl Session {
         self.edit.as_ref().is_some_and(|e| !e.in_window)
     }
 
+    /// A room summary from the sync. When the power levels changed what the user may do, the answers read under the old
+    /// ones are asked again, so no panel keeps a command the user lost (or lacks one just gained).
+    fn apply_room_diff(&mut self, diff: matrix_engine::RoomListDiff) {
+        let changed = match &diff {
+            matrix_engine::RoomListDiff::Upsert(new) => self.sidebar.rooms().iter().find(|r| r.scope == new.scope)
+                .filter(|old| (old.info.edit_rights, old.info.moderation, old.info.child_rights) != (new.info.edit_rights, new.info.moderation, new.info.child_rights))
+                .map(|_| (new.scope.clone(), new.info.moderation.pin)),
+            _ => None,
+        };
+        self.sidebar.apply_diff(diff);
+        if let Some((scope, pin)) = changed {
+            self.rights_changed(scope, pin);
+        }
+    }
+
+    fn rights_changed(&mut self, scope: matrix_domain::RoomScope, pin: bool) {
+        if self.draft_scope.as_ref() == Some(&scope) {
+            self.pins_may = pin;
+        }
+        let windows_admin = self.windows.iter().any(|(s, w)| *s == scope && w.info.admin.is_some());
+        if windows_admin || self.admin.as_ref().is_some_and(|a| a.scope == scope) {
+            self.op_queue.push(OperationCommand::MemberPermissions { scope: scope.clone() });
+        }
+        if self.aliases_requested.as_ref() == Some(&scope) {
+            self.op_queue.push(OperationCommand::Aliases { scope: scope.clone(), action: matrix_engine::alias::AliasAction::Load });
+        }
+        if let Some(p) = self.window_info(&scope) {
+            p.aliases_requested = false;
+        }
+        if let Some((user_id, _)) = &self.profile && self.profile_scope().as_ref() == Some(&scope) {
+            self.op_queue.push(OperationCommand::MemberRights { scope: scope.clone(), user_id: user_id.clone() });
+        }
+        if let Some(e) = self.edit.as_mut().filter(|e| e.scope == scope && !e.busy) {
+            (e.access, e.visibility) = (None, None);
+            self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
+            self.op_queue.push(OperationCommand::Visibility { scope: scope.clone(), set: None });
+        }
+        if self.space_facts.as_ref().is_some_and(|(s, _)| *s == scope) {
+            self.space_facts_for(scope.clone());
+        }
+        if self.space_view.as_ref().is_some_and(|v| v.scope == scope) {
+            self.op_queue.push(OperationCommand::SpaceChildren { scope });
+        }
+    }
+
     /// «Modifica» of a room or of a space.
     pub fn open_edit_of(&mut self, scope: &matrix_domain::RoomScope) {
-        let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope) else { return };
+        let Some(room) = self.sidebar.rooms().iter().find(|r| &r.scope == scope && r.info.edit_rights.any()) else { return };
         let (name, topic) = (room.name.clone(), room.info.topic.clone().unwrap_or_default());
         self.edit = Some(RoomEdit { name: name.clone(), topic: topic.clone(), avatar: None, failed: false, busy: false, scope: scope.clone(), original: (name, topic), access: None, join: String::new(), visibility: None, pending: 0, listing: false, in_window: false });
         self.op_queue.push(OperationCommand::Access { scope: scope.clone(), set: None });
@@ -7339,6 +7384,7 @@ mod leave_tests {
 
     mod window_shared_tests;
     mod window_dialog_tests;
+    mod rights_tests;
     mod window_timeline_tests;
 
     fn image_row(id: &str) -> matrix_desktop::DemoEvent {
@@ -8407,7 +8453,7 @@ mod leave_tests {
         e.access = Some(AccessInfo { current: current.into(), offered: vec!["public".into(), "knock".into(), "invite".into()], can_change: access_can_change });
         e.visibility = if current == "test-missing-endpoint" { Some(Err(matrix_engine::operations::OperationError::NotFound)) } else { listing.map(|can_change| Ok(VisibilityInfo { listed: true, can_change })) };
         s.edit = Some(e);
-        let rights = matrix_engine::EditRights { name: true, topic: true, avatar: false };
+        let rights = matrix_engine::EditRights { name: true, topic: true, avatar: false, access: true };
         let mut seen = vec![];
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))), ..Default::default() };
@@ -8469,19 +8515,17 @@ mod leave_tests {
     }
 
     #[test]
-    fn without_rights_neither_the_access_row_nor_the_switch_can_be_used() {
+    fn without_rights_neither_the_access_row_nor_the_switch_is_drawn() {
         let seen = edit_form(false, Some(false), "public", "Edit space");
-        // The switch stays visible but disabled; the row must not be usable (today it is hidden, not shown disabled).
-        assert_eq!(state(&seen, SWITCH), Some(false), "{seen:?}");
-        for rule in ["Public", "On request", "Invite only"] {
-            assert_eq!(state(&seen, rule), Some(false), "{rule}: {seen:?}");
+        for label in [SWITCH, "Public", "On request", "Invite only"] {
+            assert_eq!(state(&seen, label), None, "{label}: {seen:?}");
         }
     }
 
     #[test]
-    fn with_rights_but_a_rule_that_is_not_public_the_switch_is_disabled_and_the_row_works() {
+    fn with_rights_but_a_rule_that_is_not_public_there_is_the_row_and_no_switch() {
         let seen = edit_form(true, Some(false), "knock", "Edit space");
-        assert_eq!(state(&seen, SWITCH), Some(false), "{seen:?}");
+        assert_eq!(state(&seen, SWITCH), None, "{seen:?}");
         assert_eq!(state(&seen, "Public"), Some(true), "{seen:?}");
     }
 

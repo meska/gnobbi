@@ -3291,17 +3291,35 @@ mod tests {
         let pl = RoomPowerLevels::new(c.into(), &rules, []);
         let rights = |u| crate::EditRights::from_levels(&pl, &UserId::parse(u).unwrap());
         // plain user: only what the room opened to level 0
-        assert_eq!(rights("@u:x"), crate::EditRights { name: false, topic: true, avatar: false });
+        assert_eq!(rights("@u:x"), crate::EditRights { name: false, topic: true, avatar: false, access: false });
         // moderator (50, default for name): name and topic, not the avatar set to 100
-        assert_eq!(rights("@mod:x"), crate::EditRights { name: true, topic: true, avatar: false });
+        assert_eq!(rights("@mod:x"), crate::EditRights { name: true, topic: true, avatar: false, access: true });
         assert!(!crate::EditRights::default().any());
     }
+    #[test]
+    fn one_right_is_enough_and_moderation_follows_the_levels() {
+        use matrix_sdk::ruma::{Int, UserId, events::{TimelineEventType, room::power_levels::*}, room_version_rules::AuthorizationRules};
+        let rules = AuthorizationRules::V10;
+        let mut c = RoomPowerLevelsEventContent::new(&rules);
+        c.events.insert(TimelineEventType::RoomJoinRules, Int::from(0));
+        c.events.insert(TimelineEventType::RoomPinnedEvents, Int::from(0));
+        let pl = RoomPowerLevels::new(c.into(), &rules, []);
+        let me = UserId::parse("@u:x").unwrap();
+        let edit = crate::EditRights::from_levels(&pl, &me);
+        assert_eq!(edit, crate::EditRights { access: true, ..Default::default() });
+        assert!(edit.any());
+        let moderation = crate::ModerationRights::from_levels(&pl, &me);
+        assert_eq!(moderation, crate::ModerationRights { invite: true, pin: true, ..Default::default() });
+        let admin = levels(&[("@u:x", 100)]);
+        assert_eq!(crate::ModerationRights::from_levels(&admin, &me), crate::ModerationRights { invite: true, kick: true, ban: true, pin: true, addresses: true, roles: true });
+    }
+
     #[test]
     fn edit_rights_by_role_with_default_levels() {
         let id = |s| matrix_sdk::ruma::UserId::parse(s).unwrap();
         let pl = levels(&[("@admin:x", 100), ("@mod:x", 50)]);
         let rights = |u| crate::EditRights::from_levels(&pl, &id(u));
-        let all = crate::EditRights { name: true, topic: true, avatar: true };
+        let all = crate::EditRights { name: true, topic: true, avatar: true, access: true };
         assert_eq!(rights("@admin:x"), all);
         // default room: name/topic/avatar need 50, so the moderator qualifies
         assert_eq!(rights("@mod:x"), all);
@@ -3329,7 +3347,7 @@ mod tests {
         c.events.insert(TimelineEventType::RoomTopic, Int::from(100));
         let pl = RoomPowerLevels::new(c.into(), &rules, []);
         let r = crate::EditRights::from_levels(&pl, &UserId::parse("@mod:x").unwrap());
-        assert_eq!(r, crate::EditRights { name: false, topic: false, avatar: true });
+        assert_eq!(r, crate::EditRights { name: false, topic: false, avatar: true, access: true });
         assert!(r.any(), "one field is enough to keep the entry");
     }
 

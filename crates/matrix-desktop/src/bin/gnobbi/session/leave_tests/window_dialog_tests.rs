@@ -19,7 +19,10 @@ fn open(s: &mut Session, ctx: &egui::Context, shown: &Shown, what: &str) -> Show
 
 #[test]
 fn edit_in_a_window_opens_the_dialog_there_for_the_window_room() {
-    let (mut s, ctx, shown) = window_info();
+    let (mut s, ctx, _) = window_info();
+    let edit_rights = matrix_engine::EditRights { name: true, ..Default::default() };
+    s.sidebar.apply_diff(RoomListDiff::Upsert(Box::new(RoomSummary { scope: bots(), name: "Bots".into(), unread: 0, info: RoomInfo { joined_members: 2, preview: Some("x".into()), edit_rights, ..Default::default() } })));
+    let shown = window_frame(&ctx, &mut s, vec![]);
     let shown = open(&mut s, &ctx, &shown, &crate::icons::Icon::PencilSimple.ch().to_string());
     assert_eq!(s.edit.as_ref().map(|e| e.scope.clone()), Some(bots()), "BUG: «Edit» clicked in the window does nothing");
     let cancel = entry(&shown, i18n::t("Cancel"));

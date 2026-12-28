@@ -74,8 +74,8 @@ pub fn menu(ui: &mut egui::Ui, session: &mut crate::session::Session, t: &Design
             session.open_space(scope.clone(), true);
             ui.close();
         }
-        // Also without rights: the panel then shows the access options read-only.
-        if ui.button(i18n::t("Edit")).clicked() {
+        let editable = session.sidebar.rooms().iter().any(|r| r.scope == scope && r.info.edit_rights.any());
+        if editable && ui.button(i18n::t("Edit")).clicked() {
             session.open_edit_of(&scope);
             ui.close();
         }

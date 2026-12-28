@@ -43,9 +43,11 @@ pub fn show(ui: &mut egui::Ui, room: &SidebarRoom, members: Option<&crate::membe
             ui.with_layout(crate::dir::col(), |ui| {
                 ui.set_max_width(ui.available_width() - f32::from(crate::metrics::PAGE_MARGIN));
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - (crate::metrics::button() + ui.spacing().item_spacing.x)).max(0.);
+                    // Offered only with a right on something the form changes; without, the name takes the whole line.
+                    let edit = room.info.edit_rights.any();
+                    let width = (ui.available_width() - if edit { crate::metrics::button() + ui.spacing().item_spacing.x } else { 0. }).max(0.);
                     ui.add_sized([width, crate::metrics::button()], egui::Label::new(RichText::new(&room.name).heading()).truncate());
-                    if crate::icons::button(ui, crate::icons::Icon::PencilSimple, false, i18n::t("Edit")).on_hover_text(i18n::t("Edit")).clicked() {
+                    if edit && crate::icons::button(ui, crate::icons::Icon::PencilSimple, false, i18n::t("Edit")).on_hover_text(i18n::t("Edit")).clicked() {
                         out.edit = true;
                     }
                 });

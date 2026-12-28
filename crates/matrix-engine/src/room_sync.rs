@@ -2000,9 +2000,15 @@ impl RoomSync {
                 _ => (Vec::new(), None),
             };
             // Unknown levels (not synced yet) or no own user id: no rights.
-            let (edit_rights, child_rights, read_only, knock_admin, upgradable_from) = match (room.power_levels().await, client.user_id()) {
+            let (edit_rights, moderation, child_rights, read_only, knock_admin, upgradable_from) = match (room.power_levels().await, client.user_id()) {
                 (Ok(levels), Some(me)) if room.state() == RoomState::Joined => (
-                    crate::EditRights::from_levels(&levels, me),
+                    {
+                        let mut rights = crate::EditRights::from_levels(&levels, me);
+                        // A rule the picker cannot show (`restricted`) must not be overwritten: nothing to edit there.
+                        rights.access &= room.join_rule().is_some_and(|rule| crate::access::offered(room.version().as_ref()).iter().any(|o| o == rule.as_str()));
+                        rights
+                    },
+                    crate::ModerationRights::from_levels(&levels, me),
                     room.is_space() && levels.user_can_send_state(me, matrix_sdk::ruma::events::StateEventType::SpaceChild),
                     !levels.user_can_send_message(me, matrix_sdk::ruma::events::MessageLikeEventType::RoomMessage),
                     crate::knock_requests::may_review(
@@ -2015,7 +2021,7 @@ impl RoomSync {
                         .then(|| room.clone_info().room_version().map(|v| v.to_string()))
                         .flatten(),
                 ),
-                _ => (crate::EditRights::default(), false, false, false, None),
+                _ => (crate::EditRights::default(), crate::ModerationRights::default(), false, false, false, None),
             };
             current.insert(
                 id.clone(),
@@ -2028,6 +2034,7 @@ impl RoomSync {
                     unread,
                     info: crate::RoomInfo {
                         edit_rights,
+                        moderation,
                         upgradable_from,
                         child_rights,
                         knock_admin,

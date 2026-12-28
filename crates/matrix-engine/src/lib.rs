@@ -123,11 +123,14 @@ pub struct EditRights {
     pub name: bool,
     pub topic: bool,
     pub avatar: bool,
+    /// Who can join and the public listing; false too for a join rule the picker cannot show.
+    pub access: bool,
 }
 
 impl EditRights {
+    /// Something on the edit page is editable.
     pub fn any(self) -> bool {
-        self.name || self.topic || self.avatar
+        self.name || self.topic || self.avatar || self.access
     }
 
     /// Rights from the room's power levels; the permission test is ruma's.
@@ -138,7 +141,37 @@ impl EditRights {
     ) -> Self {
         use matrix_sdk::ruma::events::StateEventType as T;
         let can = |t| levels.user_can_send_state(user, t);
-        Self { name: can(T::RoomName), topic: can(T::RoomTopic), avatar: can(T::RoomAvatar) }
+        Self { name: can(T::RoomName), topic: can(T::RoomTopic), avatar: can(T::RoomAvatar), access: can(T::RoomJoinRules) }
+    }
+}
+
+/// What the user may do besides editing; default = nothing, as for `EditRights`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ModerationRights {
+    pub invite: bool,
+    pub kick: bool,
+    pub ban: bool,
+    pub pin: bool,
+    pub addresses: bool,
+    pub roles: bool,
+}
+
+impl ModerationRights {
+    #[cfg(feature = "sdk")]
+    pub fn from_levels(
+        levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
+        user: &matrix_sdk::ruma::UserId,
+    ) -> Self {
+        use matrix_sdk::ruma::events::StateEventType as T;
+        let can = |t| levels.user_can_send_state(user, t);
+        Self {
+            invite: levels.user_can_invite(user),
+            kick: levels.user_can_kick(user),
+            ban: levels.user_can_ban(user),
+            pin: can(T::RoomPinnedEvents),
+            addresses: can(T::RoomCanonicalAlias),
+            roles: can(T::RoomPowerLevels),
+        }
     }
 }
 
@@ -168,6 +201,8 @@ pub struct Inviter {
 pub struct RoomInfo {
     /// What the user may edit; see `EditRights`.
     pub edit_rights: EditRights,
+    /// Invite, remove, pin and the like; see `ModerationRights`.
+    pub moderation: ModerationRights,
     /// The room's version when the user may upgrade it (`can_upgrade`, not already replaced); None otherwise.
     pub upgradable_from: Option<String>,
     /// A space whose children the user may change (`m.space.child` power level); false when unknown.
