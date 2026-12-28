@@ -766,7 +766,23 @@ impl SlidingSync {
         let (request, request_config, position_guard) = self.generate_sync_request().await?;
 
         // Send the request.
-        let summaries = self.send_sync_request(request, request_config, position_guard).await?;
+        #[allow(unused_mut)]
+        let mut result = self.send_sync_request(request, request_config, position_guard).await;
+
+        // A classic `/sync` token in the crypto store is refused forever: drop it and ask again.
+        // Here and not in `sync`, so that single passes (notification extension) heal too.
+        #[cfg(feature = "e2e-encryption")]
+        if let Err(error) = &result
+            && is_synapse_incompatible_token_error(error)
+            && let Some(olm_machine) = &*self.inner.client.olm_machine().await
+            && olm_machine.store().delete_next_batch_token().await.is_ok()
+        {
+            warn!("Outdated to_device token loaded from cache. Retrying without token.");
+            let (request, request_config, position_guard) = self.generate_sync_request().await?;
+            result = self.send_sync_request(request, request_config, position_guard).await;
+        }
+
+        let summaries = result?;
 
         // Notify a new sync was received.
         self.inner.client.inner.sync_beat.notify(usize::MAX);
@@ -823,19 +839,6 @@ impl SlidingSync {
                                 if error.client_api_error_kind() == Some(&ErrorKind::UnknownPos) {
                                     // The Sliding Sync session has expired. Let's reset `pos`.
                                     self.expire_session().await;
-                                }
-
-                                #[cfg(feature = "e2e-encryption")]
-                                if is_synapse_incompatible_token_error(&error)
-                                    && let Some(olm_machine) = &*self.inner.client.olm_machine().await {
-                                    // Just delete the token since that error should only happen
-                                    // once when upgrading to Sliding Sync.
-
-
-                                    if let Ok(()) = olm_machine.store().delete_next_batch_token().await {
-                                        warn!("Outdated to_device token loaded from cache. Retrying without token.");
-                                        continue;
-                                    }
                                 }
 
                                 yield Err(error);
@@ -925,9 +928,9 @@ fn is_synapse_incompatible_token_error(error: &crate::Error) -> bool {
         return false;
     };
 
-    message.starts_with("1 validation error for SlidingSyncBody")
-        && message.contains("'extensions.to_device.since' is invalid")
-        && message.contains("(should look like an int)")
+    // Not anchored at the start: newer Synapse releases drop pydantic's
+    // "1 validation error for SlidingSyncBody" preamble.
+    message.contains("'extensions.to_device.since' is invalid (should look like an int)")
 }
 
 /// Add a subscription for each room of `room_ids` that isn't subscribed yet,

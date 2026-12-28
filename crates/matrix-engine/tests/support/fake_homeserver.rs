@@ -34,6 +34,9 @@ struct State {
     mute: bool,
     pos: u64,
     rate_limited_join: bool,
+    /// Classic `/v3/sync` hands out a `s…` token; sliding sync refuses it as `to_device.since`
+    /// with this message.
+    bad_to_device: Option<&'static str>,
     /// Sliding sync lists this joined room.
     room: Option<&'static str>,
     /// `/members` answers after the delay with this status and this many joined users; None: never answered.
@@ -60,6 +63,7 @@ impl Fake {
                 mute: false,
                 pos: 0,
                 rate_limited_join: false,
+                bad_to_device: None,
                 room: None,
                 members: None,
                 log: Vec::new(),
@@ -78,6 +82,10 @@ impl Fake {
 
     pub fn rate_limit_join(&self) {
         self.state.lock().unwrap().rate_limited_join = true;
+    }
+
+    pub fn refuse_classic_token(&self, message: &'static str) {
+        self.state.lock().unwrap().bad_to_device = Some(message);
     }
 
     /// One joined room in every sliding answer; its `/members` is never answered.
@@ -121,14 +129,20 @@ impl Fake {
     }
 
     async fn serve(self, mut socket: TcpStream) {
-        let Some((method, path)) = read_request(&mut socket).await else {
+        let Some((method, path, request)) = read_request(&mut socket).await else {
             return;
         };
         if self.state.lock().unwrap().outage {
             self.note(format!("{method} {} -> dropped (outage)", kind(&path)));
             return;
         }
+        let bad_to_device = self.state.lock().unwrap().bad_to_device;
         let reply = match kind(&path) {
+            "sliding" if bad_to_device.is_some() && path.contains("/v3/sync") => Some((200, r#"{"next_batch":"s72_1"}"#.to_owned())),
+            "sliding" if bad_to_device.is_some() && request.contains(r#""since":"s72_1""#) => Some((
+                400,
+                serde_json::json!({"errcode": "M_INVALID_PARAM", "error": bad_to_device}).to_string(),
+            )),
             "login" => Some((
                 200,
                 r#"{"user_id":"@a:fake.test","access_token":"t","device_id":"D"}"#.to_owned(),
@@ -297,8 +311,8 @@ fn param(path: &str, key: &str) -> Option<u64> {
         .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
 }
 
-/// Reads head and body (body ignored); None when the peer closed first.
-async fn read_request(socket: &mut TcpStream) -> Option<(String, String)> {
+/// Reads method, path and body; None when the peer closed first.
+async fn read_request(socket: &mut TcpStream) -> Option<(String, String, String)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -330,5 +344,6 @@ async fn read_request(socket: &mut TcpStream) -> Option<(String, String)> {
         buf.extend_from_slice(&chunk[..n]);
     }
     let mut line = head.lines().next()?.split(' ');
-    Some((line.next()?.to_owned(), line.next()?.to_owned()))
+    let body = String::from_utf8_lossy(&buf[head_end..]).into_owned();
+    Some((line.next()?.to_owned(), line.next()?.to_owned(), body))
 }

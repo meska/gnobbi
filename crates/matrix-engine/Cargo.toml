@@ -157,6 +157,10 @@ name = "thread_qa"
 required-features = ["sdk"]
 
 [[test]]
+name = "sync_token_repair"
+required-features = ["sdk"]
+
+[[test]]
 name = "sync_flapping"
 required-features = ["sdk"]
 
