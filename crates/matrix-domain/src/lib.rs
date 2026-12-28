@@ -1,5 +1,6 @@
 //! UI-, transport- and SDK-independent domain contracts.
 
+pub mod call;
 pub mod design;
 mod geo;
 pub mod notifications;

@@ -105,6 +105,8 @@ pub mod password_reset;
 pub mod email_push;
 #[cfg(feature = "sdk")]
 mod warm;
+#[cfg(feature = "sdk")]
+pub mod call;
 
 /// A server-backed room-list projection; never log remote names or identities.
 #[derive(Clone, PartialEq, Eq)]
