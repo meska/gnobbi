@@ -67,6 +67,9 @@ pub mod message_search;
 pub mod search_index;
 #[cfg(feature = "sdk")]
 pub mod shared_media;
+/// «Go to date»: the calendar's data and the chat opened on a day.
+#[cfg(feature = "sdk")]
+pub mod date_jump;
 #[cfg(feature = "sdk")]
 pub mod notify;
 #[cfg(feature = "sdk")]

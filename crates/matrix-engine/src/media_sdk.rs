@@ -536,7 +536,7 @@ pub fn avif_picture(data: &[u8], max_pixels: u64) -> Option<image::RgbaImage> {
 }
 
 /// `mime_of` without the test probe (the cache check must not count as a sniff).
-fn sniff(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(bytes: &[u8]) -> Option<&'static str> {
     // `image` only knows the magic with a few fixed `ftyp` sizes.
     if bytes.get(4..12) == Some(b"ftypavif") {
         return Some("image/avif");

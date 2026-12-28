@@ -2,6 +2,7 @@
 
 pub mod audio_session;
 pub mod build_info;
+pub mod calendar;
 #[cfg(target_os = "linux")]
 pub mod linux_video_protocol;
 #[cfg(target_os = "linux")]

@@ -327,6 +327,25 @@ pub enum OperationCommand {
         tab: Option<SharedTab>,
         resume: Option<SharedState>,
     },
+    /// «Go to date»: the time of the room's first event, answered with `OperationResult::DateRange` (also says whether the server can).
+    DateRange {
+        scope: RoomScope,
+    },
+    /// Cached pictures for the days `bounds[i]..bounds[i + 1]`; answered with `OperationResult::DayThumbs`. No network.
+    DayThumbs {
+        scope: RoomScope,
+        bounds: Vec<u64>,
+    },
+    /// The chat at the first message from `since_ms` on; answered with `OperationResult::DateView`.
+    OpenDate {
+        scope: RoomScope,
+        since_ms: u64,
+    },
+    /// Older or newer messages of the view `OpenDate` opened; the answer holds the whole view again.
+    DatePage {
+        scope: RoomScope,
+        newer: bool,
+    },
     /// One more pass over the room's older history for the open tab.
     MoreSharedMedia,
     /// Next page of the open message search.
@@ -588,6 +607,19 @@ pub enum TagEdit {
     Delete { tag: String },
 }
 pub enum OperationResult {
+    DateRange {
+        scope: RoomScope,
+        result: Result<u64, crate::date_jump::DateError>,
+    },
+    DayThumbs {
+        scope: RoomScope,
+        bounds: Vec<u64>,
+        thumbs: Vec<crate::date_jump::DayThumb>,
+    },
+    DateView {
+        scope: RoomScope,
+        result: Result<crate::date_jump::DateView, crate::date_jump::DateError>,
+    },
     StickerPacks {
         scope: RoomScope,
         result: Result<Vec<crate::stickers::StickerPack>, OperationError>,

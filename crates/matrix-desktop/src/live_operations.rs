@@ -377,6 +377,9 @@ impl LiveOperations {
             | OperationResult::PinSet { .. }
             | OperationResult::Members { .. }
             | OperationResult::SharedMedia { .. }
+            | OperationResult::DateRange { .. }
+            | OperationResult::DayThumbs { .. }
+            | OperationResult::DateView { .. }
             | OperationResult::SharedMediaLive { .. }
             | OperationResult::MessageSearch { .. }
             | OperationResult::AllMessageSearch { .. }

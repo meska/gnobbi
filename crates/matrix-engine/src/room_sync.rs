@@ -470,6 +470,8 @@ impl RoomListWorker {
                         // Shared media of the open room: one instance, replaced when the room or the tab changes.
                         let mut shared: Option<(RoomScope, crate::operations::SharedTab, crate::shared_media::SharedMedia)> = None;
                         let mut shared_rx: Option<tokio::sync::watch::Receiver<crate::operations::SharedState>> = None;
+                        // The chat opened on a day of the calendar, kept for its further pages.
+                        let date_view = crate::date_jump::Slot::default();
                         // Rooms whose shared-media lists the session holds: the sync's news for them is passed on (items, redactions, gaps).
                         let mut shared_watched = std::collections::HashSet::<matrix_sdk::ruma::OwnedRoomId>::new();
                         let mut room_updates = operation_client.subscribe_to_all_room_updates();
@@ -744,6 +746,13 @@ impl RoomListWorker {
                                     {
                                         crate::knock_requests::mark_seen(&room, &user_ids).await;
                                     }
+                                    continue;
+                                }
+                                command @ (OperationCommand::DateRange { .. }
+                                | OperationCommand::DayThumbs { .. }
+                                | OperationCommand::OpenDate { .. }
+                                | OperationCommand::DatePage { .. }) => {
+                                    joins.spawn(crate::date_jump::run(operation_client.clone(), operation_timelines.clone(), date_view.clone(), account, command));
                                     continue;
                                 }
                                 OperationCommand::MoreSharedMedia => {
@@ -2753,7 +2762,7 @@ pub(crate) struct Timelines(
 type TimelineKey = (matrix_sdk::ruma::OwnedRoomId, Option<matrix_sdk::ruma::OwnedEventId>);
 
 impl Timelines {
-    fn new(store: Option<&crate::persistence::AccountStore>) -> Self {
+    pub(crate) fn new(store: Option<&crate::persistence::AccountStore>) -> Self {
         Self(Default::default(), crate::sending::VideoContext::for_store(store), Default::default())
     }
     pub(crate) async fn get(
