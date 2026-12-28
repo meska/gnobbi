@@ -844,6 +844,19 @@ mod tests {
     }
 
     #[test]
+    fn the_german_consent_shows_the_catalogue_size() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-translate-german-{}", std::process::id()));
+        let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
+        for (job, from, to) in [(1, "de", "en"), (2, "en", "de")] {
+            back.exec(Order::Translate { job, transcript: Transcript { text: Zeroizing::new("hallo".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag(from.into()), to: Lang::Tag(to.into()), cancel: Arc::new(AtomicBool::new(false)) });
+            let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: j, mb }) = u { (j == job).then_some(mb) } else { None });
+            let size = models::MODELS.iter().find(|m| m.id == format!("opus-mt-{from}-{to}")).unwrap().size;
+            assert_eq!(got, Some(size / 1_000_000), "{from}>{to}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn download_waits_for_consent_then_starts_the_job_by_itself() {
         let (mut run, mut view, mut cache) = rig(false);
         let a = id("$a");
