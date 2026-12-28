@@ -785,3 +785,18 @@ emoji	Pin	دَبُّوس
 	Autoplay	تشغيل تلقائي
 	Transcribe	نسخ صوتي إلى نص
 	Hide transcription	إخفاء النص المنسوخ
+	Download speech model ({n} MB)	تنزيل نموذج الصوت ({n} م.ب)
+	Download speech model	تنزيل نموذج الصوت
+	Download translation model ({n} MB)	تنزيل نموذج الترجمة ({n} م.ب)
+	Download translation models ({n} MB)	تنزيل نماذج الترجمة ({n} م.ب)
+	Speech recognition model.	نموذج للتعرف على الكلام.
+	Apple speech recognition model, downloaded by the system.	نموذج Apple للتعرّف على الكلام، ينزّله النظام.
+	Translation model.	نموذج ترجمة.
+	Translation models.	نماذج ترجمة.
+	Downloaded only once: it stays on this device.	يُنزَّل مرة واحدة فقط ويبقى على هذا الجهاز.
+	Downloaded only once: they stay on this device.	تُنزَّل مرة واحدة فقط: وتبقى على هذا الجهاز.
+	Transcription happens on this device: the audio does not leave it.	يتم تحويل الصوت إلى نص على هذا الجهاز: الصوت لا يغادره.
+	Translation happens on this device: the text is not sent out to be translated.	تتم الترجمة على هذا الجهاز: لا يُرسل النص إلى الخارج لترجمته.
+	Size: {n} MB	الحجم: {n} م.ب
+	License: {name}	الترخيص: {name}
+	Installed · {n} MB	مثبَّت · {n} م.ب

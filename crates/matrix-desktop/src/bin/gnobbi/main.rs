@@ -1418,6 +1418,10 @@ impl eframe::App for App {
                 self.pending_web = None;
             }
         }
+        // The source of a model, from the (i) box: our own catalogue, so no question first.
+        if let Some(url) = transcription::take_source_link(&ctx) {
+            self.opening_web = Some((url.clone(), matrix_desktop::open_url(&url)));
+        }
         if let Some((url, rx)) = &self.opening_web {
             match rx.try_recv() {
                 Ok(true) => self.opening_web = None,

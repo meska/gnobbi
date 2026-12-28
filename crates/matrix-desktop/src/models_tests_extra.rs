@@ -2,7 +2,7 @@ use crate::{models::{self, Model}, AppDirs};
 use std::{io::Read, sync::atomic::AtomicBool};
 
 const HASH: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-static SMALL: Model = Model { id: "test-model", url: "https://huggingface.co/example", size: 5, sha256: HASH, kind: models::Kind::Speech };
+static SMALL: Model = Model { license: "MIT", id: "test-model", url: "https://huggingface.co/example", size: 5, sha256: HASH, kind: models::Kind::Speech };
 fn dirs(root: &std::path::Path) -> AppDirs { AppDirs { config: root.join("c"), data: root.join("d"), cache: root.join("k") } }
 
 #[test]
@@ -125,7 +125,7 @@ fn install(body: Vec<u8>, tree: &str, dest: &std::path::Path) -> Result<(), Stri
         let _ = s.write_all(&body);
     });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let model = Model { id: "test-pair", url: "", size, sha256: sha.leak(), kind: models::Kind::Translation { tree_sha256: tree.to_owned().leak() } };
+    let model = Model { license: "MIT", id: "test-pair", url: "", size, sha256: sha.leak(), kind: models::Kind::Translation { tree_sha256: tree.to_owned().leak() } };
     models::install(&client, &url, &model, dest, &AtomicBool::new(false), &mut |_| {})
 }
 
@@ -139,7 +139,7 @@ fn left_in(dir: &std::path::Path) -> Vec<String> {
 fn a_translation_archive_unpacks_only_its_own_files_and_is_rechecked_on_open() {
     let tmp = tempfile::tempdir().unwrap();
     let dirs = dirs(tmp.path());
-    let model = Model { id: "test-pair", url: "", size: 0, sha256: "", kind: models::Kind::Translation { tree_sha256: tree_of_names().leak() } };
+    let model = Model { license: "MIT", id: "test-pair", url: "", size: 0, sha256: "", kind: models::Kind::Translation { tree_sha256: tree_of_names().leak() } };
     let dest = models::path(&dirs, &model).unwrap();
     let parent = dest.parent().unwrap();
     assert!(parent.ends_with("models/translation"));

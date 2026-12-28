@@ -158,8 +158,8 @@ fn transcription_labels_are_translated_in_italian() {
     let italian = LANGUAGES.iter().find(|l| l.code == "it").unwrap();
     let (catalog, errors) = parse(italian.source, italian.plural_forms);
     assert!(errors.is_empty(), "{errors:?}");
-    for key in ["Italian", "English", "French", "German", "Spanish", "Transcription", "Language", "Auto", "Download · 60 MB",
-        "Not installed", "Installed · 60 MB", "Download {n} %", "In progress {n} %",
+    for key in ["Italian", "English", "French", "German", "Spanish", "Transcription", "Language", "Auto", "Download speech model ({n} MB)",
+        "Not installed", "Installed · {n} MB", "Download {n} %", "In progress {n} %",
         "In progress", "No speech", "Too long", "CPU not supported (no AVX2)", "Unsupported language", "Network unavailable",
         "Not enough space", "Invalid download", "Transcription failed", "Retry", "Cancel", "Delete",
         "Transcribe", "Hide transcription"] {

@@ -870,3 +870,18 @@ emoji	Pin	Кабърче
 	Autoplay	Автоматично пускане
 	Transcribe	Транскрибиране
 	Hide transcription	Скриване на транскрипцията
+	Download speech model ({n} MB)	Изтегляне на гласов модел ({n} MB)
+	Download speech model	Изтегляне на гласов модел
+	Download translation model ({n} MB)	Изтегляне на модел за превод ({n} MB)
+	Download translation models ({n} MB)	Изтегляне на модели за превод ({n} MB)
+	Speech recognition model.	Модел за разпознаване на реч.
+	Apple speech recognition model, downloaded by the system.	Модел на Apple за разпознаване на реч, изтеглен от системата.
+	Translation model.	Модел за превод.
+	Translation models.	Модели за превод.
+	Downloaded only once: it stays on this device.	Изтегля се само веднъж и остава на това устройство.
+	Downloaded only once: they stay on this device.	Изтеглят се само веднъж: остават на това устройство.
+	Transcription happens on this device: the audio does not leave it.	Транскрипцията се извършва на това устройство: звукът не го напуска.
+	Translation happens on this device: the text is not sent out to be translated.	Преводът се извършва на това устройство: текстът не се изпраща навън за превод.
+	Size: {n} MB	Размер: {n} MB
+	License: {name}	Лиценз: {name}
+	Installed · {n} MB	Инсталиран · {n} MB

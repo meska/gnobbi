@@ -970,7 +970,6 @@ room_access	Public	HochvaD
 	Translate	yImugh
 	Hide translation	mugh yIso'
 	Translation failed	mugh Qapbe'
-	Download · 60 MB	yIlI' · 60 MB
 	Download {n} %	yIlI' {n} %
 	In progress	taH
 	In progress {n} %	taH {n} %
@@ -984,9 +983,7 @@ room_access	Public	HochvaD
 	CPU not supported (no AVX2)	CPU Qapbe' (AVX2 tu'lu'be')
 	Transcription	ghItlh
 	Not installed	pollu'be'
-	Installed · 60 MB	pollu' · 60 MB
 	Translation	mugh
-	Download · {n} MB	yIlI' · {n} MB
 	Installed · {n} MB	pollu' · {n} MB
 	Auto	Hol ngu'
 	Copy image	mIllogh velqa' chenmoH
@@ -1013,3 +1010,17 @@ tab	Join	yI'el
 	Show original	mughpu'be'bogh yI'ang
 	Show translation	mughghach yI'ang
 	Nothing to translate	mughmeH pagh
+	Download speech model ({n} MB)	ghogh mIw yIlI' ({n} MB)
+	Download speech model	ghogh mIw yIlI'
+	Download translation model ({n} MB)	mughwI' mIw yIlI' ({n} MB)
+	Download translation models ({n} MB)	mughwI' mIwmey yIlI' ({n} MB)
+	Speech recognition model.	ghogh yajmeH mIw.
+	Apple speech recognition model, downloaded by the system.	Apple QIch ngu'meH mIw, De'wI' ghom Sup.
+	Translation model.	mughmeH mIw.
+	Translation models.	mughmeH mIwmey.
+	Downloaded only once: it stays on this device.	wa'logh neH lI'lu', 'ej janvam DachtaH.
+	Downloaded only once: they stay on this device.	wa'logh neH Suplu': jan'e'Daq ratlh bIH.
+	Transcription happens on this device: the audio does not leave it.	janvamDaq ghItlh chenmoHlu': janvo' mejbe' ghogh.
+	Translation happens on this device: the text is not sent out to be translated.	janvamDaq mughlu': mughmeH ghItlh ngeHbe'lu'.
+	Size: {n} MB	'a': {n} MB
+	License: {name}	chaw': {name}

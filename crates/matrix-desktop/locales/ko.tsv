@@ -719,3 +719,18 @@ tab	Join	참여
 	Autoplay	자동 재생
 	Transcribe	받아쓰기
 	Hide transcription	받아쓰기 숨기기
+	Download speech model ({n} MB)	음성 모델 다운로드({n} MB)
+	Download speech model	음성 모델 다운로드
+	Download translation model ({n} MB)	번역 모델 다운로드({n} MB)
+	Download translation models ({n} MB)	번역 모델 다운로드({n} MB)
+	Speech recognition model.	음성 인식 모델입니다.
+	Apple speech recognition model, downloaded by the system.	Apple 음성 인식 모델이며 시스템이 다운로드합니다.
+	Translation model.	번역 모델입니다.
+	Translation models.	번역 모델입니다.
+	Downloaded only once: it stays on this device.	처음 한 번만 다운로드하며 이 기기에 남습니다.
+	Downloaded only once: they stay on this device.	한 번만 다운로드하며 이 기기에 남습니다.
+	Transcription happens on this device: the audio does not leave it.	받아쓰기는 이 기기에서 이루어지며 오디오는 기기 밖으로 나가지 않습니다.
+	Translation happens on this device: the text is not sent out to be translated.	번역은 이 기기에서 이루어지며 번역을 위해 텍스트를 외부로 보내지 않습니다.
+	Size: {n} MB	크기: {n} MB
+	License: {name}	라이선스: {name}
+	Installed · {n} MB	설치됨 · {n} MB

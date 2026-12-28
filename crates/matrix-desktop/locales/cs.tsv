@@ -784,3 +784,18 @@ emoji	Pin	Špendlík
 	Autoplay	Automatické přehrávání
 	Transcribe	Přepsat
 	Hide transcription	Skrýt přepis
+	Download speech model ({n} MB)	Stáhnout hlasový model ({n} MB)
+	Download speech model	Stáhnout hlasový model
+	Download translation model ({n} MB)	Stáhnout překladový model ({n} MB)
+	Download translation models ({n} MB)	Stáhnout překladové modely ({n} MB)
+	Speech recognition model.	Model rozpoznávání řeči.
+	Apple speech recognition model, downloaded by the system.	Model Apple pro rozpoznávání řeči, stahuje ho systém.
+	Translation model.	Překladový model.
+	Translation models.	Překladové modely.
+	Downloaded only once: it stays on this device.	Stahuje se jen jednou a zůstává v tomto zařízení.
+	Downloaded only once: they stay on this device.	Stahují se jen jednou: zůstávají v tomto zařízení.
+	Transcription happens on this device: the audio does not leave it.	Přepis probíhá v tomto zařízení: zvuk ho neopouští.
+	Translation happens on this device: the text is not sent out to be translated.	Překlad probíhá v tomto zařízení: text se nikam neodesílá k překladu.
+	Size: {n} MB	Velikost: {n} MB
+	License: {name}	Licence: {name}
+	Installed · {n} MB	Nainstalováno · {n} MB

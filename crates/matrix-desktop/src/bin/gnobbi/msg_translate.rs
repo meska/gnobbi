@@ -178,7 +178,8 @@ struct Fetch { job: u64, percent: u8, cancel: Arc<AtomicBool> }
 /// The bar above the composer: the one place for the models and for the draft.
 #[derive(PartialEq, Eq, Debug)]
 pub enum Bar {
-    Missing(u64),
+    /// The models the parked messages still need.
+    Missing(Vec<&'static matrix_desktop::models::Model>),
     Download(u8),
     Waiting,
     Failed,
@@ -196,15 +197,16 @@ pub fn show_bar(ui: &mut egui::Ui, bar: &Bar, t: &matrix_desktop::DesignTokens) 
     let h = crate::metrics::button();
     ui.horizontal(|ui| {
         ui.add_space(12.);
+        if let Bar::Missing(models) = bar {
+            if crate::transcription::offer(ui, &crate::transcription::Download::Translation(models)) { pressed = Some(Press::Download); }
+            return;
+        }
         let mut button = |ui: &mut egui::Ui, label: &str, press: Press| {
             if crate::metrics::clickable(ui.add(egui::Button::new(label).min_size(egui::vec2(h, h)))).clicked() { pressed = Some(press); }
         };
         let text = |ui: &mut egui::Ui, label: &str, color: u32| { ui.colored_label(rgb(color), label); };
         match bar {
-            Bar::Missing(mb) => {
-                text(ui, tr("Translation"), t.secondary);
-                button(ui, &tr("Download · {n} MB").replace("{n}", &mb.to_string()), Press::Download);
-            }
+            Bar::Missing(_) => {}
             Bar::Download(percent) => {
                 text(ui, &tr("Download {n} %").replace("{n}", &percent.to_string()), t.secondary);
                 button(ui, tr("Cancel"), Press::Cancel);
@@ -418,8 +420,8 @@ impl Run {
     pub fn bar(&mut self, dirs: &AppDirs, room: &RoomScope) -> Option<Bar> {
         if self.parked.iter().any(|w| w.scope == *room) {
             if let Some(f) = &self.fetch { return Some(Bar::Download(f.percent)); }
-            let bytes: u64 = self.missing(dirs, room).iter().map(|m| m.size).sum();
-            if bytes > 0 { return Some(Bar::Missing(bytes / 1_000_000)); }
+            let models = self.missing(dirs, room);
+            if !models.is_empty() { return Some(Bar::Missing(models)); }
             self.resume();
         }
         match &self.writing.as_ref().filter(|w| w.scope == *room)?.status {
@@ -570,8 +572,9 @@ mod tests {
         let e = event(1, FOREIGN);
         see(&mut run, &e);
         let (job, ..) = ordered(&mut run).unwrap();
-        run.on_update(TranslationUpdate::Missing { job, mb: 69 });
-        assert_eq!(run.bar(&dirs, &e.id.scope), Some(Bar::Missing(69)));
+        let pack: Vec<_> = matrix_desktop::models::MODELS.iter().filter(|m| m.id == "opus-mt-en-it").collect();
+        run.on_update(TranslationUpdate::Missing { job, models: pack.clone() });
+        assert_eq!(run.bar(&dirs, &e.id.scope), Some(Bar::Missing(pack)));
         assert!(run.orders.is_empty(), "nothing is downloaded by itself");
         see(&mut run, &e);
         assert!(run.orders.is_empty());

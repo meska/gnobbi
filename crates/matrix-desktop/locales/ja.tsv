@@ -784,3 +784,18 @@ emoji	Pin	ピン
 	Autoplay	自動再生
 	Transcribe	文字起こし
 	Hide transcription	文字起こしを非表示
+	Download speech model ({n} MB)	音声モデルをダウンロード（{n} MB）
+	Download speech model	音声モデルをダウンロード
+	Download translation model ({n} MB)	翻訳モデルをダウンロード（{n} MB）
+	Download translation models ({n} MB)	翻訳モデルをダウンロード（{n} MB）
+	Speech recognition model.	音声認識モデルです。
+	Apple speech recognition model, downloaded by the system.	Apple の音声認識モデル。システムがダウンロードします。
+	Translation model.	翻訳モデルです。
+	Translation models.	翻訳モデルです。
+	Downloaded only once: it stays on this device.	ダウンロードは初回のみで、この端末に保存されます。
+	Downloaded only once: they stay on this device.	ダウンロードは一度だけです。モデルはこのデバイスに残ります。
+	Transcription happens on this device: the audio does not leave it.	文字起こしはこの端末で行われ、音声は端末の外に出ません。
+	Translation happens on this device: the text is not sent out to be translated.	翻訳はこの端末で行われ、翻訳のためにテキストが外部に送られることはありません。
+	Size: {n} MB	サイズ：{n} MB
+	License: {name}	ライセンス：{name}
+	Installed · {n} MB	インストール済み · {n} MB

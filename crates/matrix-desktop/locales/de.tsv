@@ -1060,7 +1060,6 @@ message	Unpin	Lösen
 	Translate	Übersetzen
 	Hide translation	Übersetzung ausblenden
 	Translation failed	Übersetzung fehlgeschlagen
-	Download · 60 MB	Herunterladen · 60 MB
 	Download {n} %	Download {n} %
 	In progress	In Arbeit
 	In progress {n} %	In Arbeit {n} %
@@ -1074,9 +1073,7 @@ message	Unpin	Lösen
 	CPU not supported (no AVX2)	CPU nicht unterstützt (kein AVX2)
 	Transcription	Transkription
 	Not installed	Nicht installiert
-	Installed · 60 MB	Installiert · 60 MB
 	Translation	Übersetzung
-	Download · {n} MB	Herunterladen · {n} MB
 	Installed · {n} MB	Installiert · {n} MB
 	Auto	Auto
 	Copy image	Bild kopieren
@@ -1170,3 +1167,17 @@ emoji	Pin	Stecknadel
 	Show original	Original anzeigen
 	Show translation	Übersetzung anzeigen
 	Nothing to translate	Nichts zu übersetzen
+	Download speech model ({n} MB)	Sprachmodell herunterladen ({n} MB)
+	Download speech model	Sprachmodell herunterladen
+	Download translation model ({n} MB)	Übersetzungsmodell herunterladen ({n} MB)
+	Download translation models ({n} MB)	Übersetzungsmodelle herunterladen ({n} MB)
+	Speech recognition model.	Spracherkennungsmodell.
+	Apple speech recognition model, downloaded by the system.	Spracherkennungsmodell von Apple, vom System heruntergeladen.
+	Translation model.	Übersetzungsmodell.
+	Translation models.	Übersetzungsmodelle.
+	Downloaded only once: it stays on this device.	Wird nur einmal heruntergeladen und bleibt auf diesem Gerät.
+	Downloaded only once: they stay on this device.	Wird nur einmal heruntergeladen: Die Modelle bleiben auf diesem Gerät.
+	Transcription happens on this device: the audio does not leave it.	Die Transkription läuft auf diesem Gerät: Der Ton verlässt es nicht.
+	Translation happens on this device: the text is not sent out to be translated.	Die Übersetzung läuft auf diesem Gerät: Der Text wird zum Übersetzen nirgendwohin gesendet.
+	Size: {n} MB	Größe: {n} MB
+	License: {name}	Lizenz: {name}
