@@ -242,3 +242,53 @@
          fn fired_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
          fn stop_standard(self: &RtpTransceiver) -> Result<()>;
          fn set_codec_preferences(
+--- a/libwebrtc/.gclient
++++ b/libwebrtc/.gclient
+@@ -1,7 +1,7 @@
+ solutions = [
+   {
+     "name": 'src',
+-    "url": 'https://github.com/webrtc-sdk/webrtc.git@m150_release',
++    "url": 'https://github.com/webrtc-sdk/webrtc.git@a6e44487fb2a1bf9d6e741fe25cb21d21d478215',
+     "custom_deps": {},
+     "deps_file": "DEPS",
+     "managed": False,
+--- a/libwebrtc/build_linux.sh
++++ b/libwebrtc/build_linux.sh
+@@ -136,8 +136,7 @@
+   enable_libaom=true \
+   is_component_build=false \
+   enable_stripping=true \
+-  ffmpeg_branding=\"Chrome\" \
+-  rtc_use_h264=true \
++  rtc_use_h264=false \
+   rtc_use_h265=true \
+   rtc_use_pipewire=true \
+   symbol_level=0 \
+--- a/libwebrtc/build_macos.sh
++++ b/libwebrtc/build_macos.sh
+@@ -113,7 +113,7 @@
+   rtc_enable_symbol_export=true \
+   rtc_enable_objc_symbol_export=false \
+   rtc_include_dav1d_in_internal_decoder_factory = true \
+-  rtc_use_h264=true \
++  rtc_use_h264=false \
+   rtc_use_h265=true \
+   use_custom_libcxx=false \
+   use_clang_modules=false \
+--- a/libwebrtc/build_windows.cmd
++++ b/libwebrtc/build_windows.cmd
+@@ -80,10 +80,12 @@
+ 
+ rem generate ninja for release
+ call gn.bat gen %OUTPUT_DIR% --root="src" ^
+-  --args="is_debug=!debug! is_clang=true target_cpu=\"!arch!\" use_custom_libcxx=false rtc_libvpx_build_vp9=true enable_libaom=true rtc_include_tests=false rtc_build_examples=false rtc_build_tools=false is_component_build=false rtc_enable_protobuf=false rtc_use_h264=true ffmpeg_branding=\"Chrome\" symbol_level=0 enable_iterator_debugging=false"
++  --args="is_debug=!debug! is_clang=true target_cpu=\"!arch!\" use_custom_libcxx=false rtc_libvpx_build_vp9=true enable_libaom=true rtc_include_tests=false rtc_build_examples=false rtc_build_tools=false is_component_build=false rtc_enable_protobuf=false rtc_use_h264=false symbol_level=0 enable_iterator_debugging=false"
++if errorlevel 1 exit /b 1
+ 
+ rem build
+ ninja.exe -C %OUTPUT_DIR% :default
++if errorlevel 1 exit /b 1
+ 
+ rem copy static library for release build
+ copy "%OUTPUT_DIR%\obj\webrtc.lib" "%ARTIFACTS_DIR%\lib"

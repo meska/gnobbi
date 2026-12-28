@@ -2,7 +2,7 @@
 
 Upstream: https://github.com/livekit/rust-sdks (crate `webrtc-sys`, Apache-2.0).
 Archive SHA-256: `1b84005da1a0089470a5f3ff18b99ac1166f8feee5bd5d6e802059697befba09`.
-The full diff is `vendor/webrtc-sys-0.4.2.patch`. libwebrtc itself is not rebuilt.
+The full diff is `vendor/webrtc-sys-0.4.2.patch`.
 
 WebRTC starts to play a remote stream before the application can put a decryptor on it, so an SFU could be heard for a moment in an encrypted call.
 
@@ -10,5 +10,10 @@ WebRTC starts to play a remote stream before the application can put a decryptor
 - `src/peer_connection_factory.cpp`: that mixer is the factory's `audio_mixer`.
 - `src/rtp_transceiver.cpp`, `src/rtp_transceiver.rs`, `include/livekit/rtp_transceiver.h`: `RtpTransceiver::allow_remote_audio()`, called by `RemoteAudioTrack::enable()` of our patched `livekit` through our patched `libwebrtc`. In one task on the signaling thread it checks that the transceiver receives, reads the receiver's SSRC and opens the stream, so no description of the SFU is applied in between.
 - `src/rtp_transceiver.cpp`: `current_direction()` gives `Inactive` instead of aborting the process when no answer has been applied yet.
+
+libwebrtc without FFmpeg and H.264, built by `packaging/build-libwebrtc.sh` (not yet what `calls` links):
+
+- `libwebrtc/build_linux.sh`, `build_macos.sh`, `build_windows.cmd`: `rtc_use_h264=false`, no `ffmpeg_branding`. On Windows a failed `gn` or `ninja` now stops the script.
+- `libwebrtc/.gclient`: the revision is pinned instead of the moving `m150_release` branch.
 
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.
