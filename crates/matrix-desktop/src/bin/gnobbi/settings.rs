@@ -176,13 +176,14 @@ fn update_row(ui: &mut egui::Ui, dirs: Option<&AppDirs>) {
 /// «Download automatico»: a limit per kind. A phone has two groups, mobile data and Wi-Fi; the desktop one, which is the Wi-Fi one.
 fn auto_download(ui: &mut egui::Ui, auto: &mut matrix_desktop::auto_download::AutoDownload) -> bool {
     use matrix_desktop::auto_download::{Kind, Limit, Network};
-    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    let phone = matrix_desktop::Preferences::phone_os(os());
     let mut changed = false;
     for net in Network::ALL {
         if !phone && net == Network::Mobile {
             continue;
         }
         if phone {
+            ui.add_space(crate::metrics::get().gap);
             ui.label(egui::RichText::new(tr(if net == Network::Mobile { "Mobile network" } else { "Wi-Fi" })).strong());
         }
         for kind in Kind::ALL {
@@ -460,6 +461,54 @@ mod tests {
         i18n::apply(i18n::Preference::Fixed("en"), None);
         crate::mobile::FORCE_TOUCH.set(false);
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Draws `add` on a 436 pt touch screen; returns every painted text with its rect and the rects of the lists.
+    fn phone_page(mut add: impl FnMut(&mut egui::Ui)) -> (Vec<(String, egui::Rect)>, Vec<egui::Rect>) {
+        crate::mobile::FORCE_TOUCH.set(true);
+        let ctx = crate::icons::test_context();
+        ctx.enable_accesskit();
+        crate::metrics::apply(&ctx, &matrix_desktop::Preferences::default(), 1.);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 900.))), ..Default::default() };
+        let mut out = None;
+        for _ in 0..4 {
+            let mut o = ctx.run_ui(input.clone(), &mut add);
+            o.textures_delta.clear();
+            out = Some(o);
+        }
+        crate::mobile::FORCE_TOUCH.set(false);
+        let out = out.unwrap();
+        let texts = out.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
+            _ => None,
+        });
+        let texts = texts.collect();
+        let lists = out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes).filter(|(_, n)| n.role() == egui::accesskit::Role::ComboBox);
+        let lists = lists.filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))).collect();
+        (texts, lists)
+    }
+
+    #[test]
+    fn a_choice_label_is_centred_on_its_list() {
+        let (texts, lists) = phone_page(|ui| super::choice(ui, "Theme", "System", |_| {}));
+        let label = texts.iter().find(|(s, _)| s == "Theme").unwrap().1;
+        assert!((label.center().y - lists[0].center().y).abs() <= 1., "label {label:?}, list {:?}", lists[0]);
+    }
+
+    #[test]
+    fn a_phone_download_group_stands_apart_from_what_is_above() {
+        super::FORCE_OS.set(Some("android"));
+        let mut auto = Default::default();
+        let (texts, lists) = phone_page(|ui| {
+            super::section(ui, "Automatic download", &matrix_desktop::DARK);
+            super::auto_download(ui, &mut auto);
+        });
+        super::FORCE_OS.set(None);
+        let of = |name: &str| texts.iter().find(|(s, _)| s == name).unwrap_or_else(|| panic!("{name}: {texts:?}")).1;
+        let (title, mobile, wifi) = (of("Automatic download"), of("Mobile network"), of("Wi-Fi"));
+        assert!(mobile.top() - title.bottom() >= 8., "title {title:?}, group {mobile:?}");
+        let above = lists.iter().map(|l| l.bottom()).filter(|y| *y <= wifi.top()).fold(0., f32::max);
+        assert!(wifi.top() - above >= 8., "list bottom {above}, group {wifi:?}");
     }
 
     use eframe::egui;

@@ -200,7 +200,7 @@ pub fn adaptive_row(ui: &mut egui::Ui, id: impl egui::AsIdSalt, gap: f32, add: i
         flex_wrap: taffy::FlexWrap::Wrap,
         flex_direction: if crate::dir::rtl() { taffy::FlexDirection::RowReverse } else { taffy::FlexDirection::Row },
         gap: taffy::style_helpers::length(gap),
-        align_items: taffy::AlignItems::START,
+        align_items: taffy::AlignItems::CENTER, // a label sits level with the taller control beside it
         size: taffy::Size { width: taffy::style_helpers::percent(1.), height: taffy::style_helpers::auto() },
         ..Default::default()
     };
