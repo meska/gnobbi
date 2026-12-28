@@ -226,6 +226,11 @@ impl Account {
         }
     }
 
+    pub fn test(&mut self) {
+        let cmd = self.model.start_test();
+        self.ask(cmd);
+    }
+
     /// Take what the service said; `true` if anything may have changed.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
@@ -309,6 +314,9 @@ async fn serve(
             }
             command = commands.recv() => match command {
                 None => break,
+                Some((Cmd::Test, _)) => {
+                    tasks.spawn(test_call(client.clone(), updates.clone()));
+                }
                 Some((Cmd::Join { id, room, ring }, audio)) => match room_of(&room) {
                     Some(room) => {
                         let (control, controls) = mpsc::unbounded_channel();
@@ -530,6 +538,15 @@ async fn hung_up() {
     android::HANG_UP.notified().await;
     #[cfg(not(target_os = "android"))]
     std::future::pending::<()>().await;
+}
+
+async fn test_call(client: Client, updates: Outbox) {
+    // As a call: WebRTC needs the Context the call service gives it.
+    #[cfg(target_os = "android")]
+    let Some(_service) = android::Service::start(crate::i18n::t("Call")) else {
+        return updates.send(Update::Tested(Err(crate::call_state::TestFailure::Sfu)));
+    };
+    updates.send(Update::Tested(crate::call_test::run(client).await));
 }
 
 async fn one_call(

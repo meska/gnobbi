@@ -773,3 +773,15 @@ tab	Join	Katıl
 	Noise suppression	Gürültü bastırma
 	Automatic gain	Otomatik kazanç
 	Audio quality	Ses kalitesi
+	Test	Sına
+	Testing…	Sınanıyor…
+	Call server	Arama sunucusu
+	Test tone sent and received through LiveKit	Deneme sesi LiveKit üzerinden gönderildi ve alındı
+	The homeserver did not answer	Ana sunucu yanıt vermedi
+	The homeserver has no sticky events (MSC4354)	Ana sunucuda yapışkan olaylar yok (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Ana sunucuda gecikmeli olaylar yok (MSC4140)
+	The homeserver offers no LiveKit transport	Ana sunucu LiveKit aktarımı sunmuyor
+	No chat to test with	Sınamak için sohbet yok
+	No LiveKit token received	LiveKit belirteci alınamadı
+	LiveKit not reached	LiveKit'e ulaşılamadı
+	LiveKit connected, but no sound came back	LiveKit bağlandı, ancak ses geri gelmedi

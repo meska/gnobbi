@@ -6,6 +6,10 @@ use cpal::{
 use crate::audio_session::Hold;
 use std::sync::{Arc, Mutex};
 
+fn peak(samples: &[i16]) -> f32 {
+    f32::from(samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0).min(i16::MAX as u16)) / f32::from(i16::MAX)
+}
+
 pub struct Recorder {
     _stream: cpal::Stream,
     samples: Arc<Mutex<Vec<i16>>>,
@@ -187,6 +191,12 @@ impl Recorder {
         self.started.elapsed().as_secs()
     }
 
+    /// How loud the last tenth of a second was, 0..=1: what a level meter shows.
+    pub fn level(&self) -> f32 {
+        let samples = self.samples.lock().unwrap_or_else(|e| e.into_inner());
+        peak(&samples[samples.len().saturating_sub(self.rate as usize / 10)..])
+    }
+
     /// Stops the stream and returns what was captured.
     pub fn finish(self) -> (Vec<i16>, u32) {
         let Self {
@@ -198,5 +208,16 @@ impl Recorder {
         drop(_stream);
         let samples = std::mem::take(&mut *samples.lock().unwrap_or_else(|e| e.into_inner()));
         (samples, rate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_level_is_the_loudest_sample() {
+        assert_eq!(super::peak(&[]), 0.0);
+        assert_eq!(super::peak(&[0, 0]), 0.0);
+        assert_eq!(super::peak(&[10, i16::MIN, 3]), 1.0);
+        assert!((super::peak(&[-16384, 100]) - 0.5).abs() < 0.001);
     }
 }

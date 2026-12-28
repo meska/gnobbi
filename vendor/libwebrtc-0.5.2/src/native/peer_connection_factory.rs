@@ -217,6 +217,10 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().set_playout_device(index)
     }
 
+    pub fn set_audio_gains(&self, capture: f32, playout: f32) {
+        self.sys_handle.set_audio_gains(capture, playout)
+    }
+
     /// Set the recording device by index
     pub fn set_recording_device(&self, index: u16) -> bool {
         self.sys_handle.audio_device().set_recording_device(index)

@@ -125,6 +125,8 @@ pub mod ffi {
             auto_gain_control: bool,
         ) -> SharedPtr<AudioTrack>;
 
+        fn set_audio_gains(self: &PeerConnectionFactory, capture: f32, playout: f32);
+
         fn rtp_sender_capabilities(
             self: &PeerConnectionFactory,
             kind: MediaType,

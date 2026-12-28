@@ -1237,3 +1237,15 @@ emoji	Pin	Булавка
 	Noise suppression	Шумоподавление
 	Automatic gain	Автоматическое усиление
 	Audio quality	Качество звука
+	Test	Проверить
+	Testing…	Идёт проверка…
+	Call server	Сервер звонков
+	Test tone sent and received through LiveKit	Тестовый сигнал отправлен и получен через LiveKit
+	The homeserver did not answer	Homeserver не ответил
+	The homeserver has no sticky events (MSC4354)	На homeserver нет липких событий (MSC4354)
+	The homeserver has no delayed events (MSC4140)	На homeserver нет отложенных событий (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver не предлагает транспорт LiveKit
+	No chat to test with	Нет чата для проверки
+	No LiveKit token received	Токен LiveKit не получен
+	LiveKit not reached	LiveKit недоступен
+	LiveKit connected, but no sound came back	LiveKit подключён, но звук не вернулся

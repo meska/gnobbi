@@ -924,3 +924,15 @@ emoji	Pin	Πινέζα
 	Noise suppression	Καταστολή θορύβου
 	Automatic gain	Αυτόματη απολαβή
 	Audio quality	Ποιότητα ήχου
+	Test	Δοκιμή
+	Testing…	Γίνεται δοκιμή…
+	Call server	Διακομιστής κλήσεων
+	Test tone sent and received through LiveKit	Ο δοκιμαστικός τόνος στάλθηκε και ελήφθη μέσω LiveKit
+	The homeserver did not answer	Ο homeserver δεν απάντησε
+	The homeserver has no sticky events (MSC4354)	Ο homeserver δεν έχει sticky συμβάντα (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Ο homeserver δεν έχει καθυστερημένα συμβάντα (MSC4140)
+	The homeserver offers no LiveKit transport	Ο homeserver δεν προσφέρει μεταφορά LiveKit
+	No chat to test with	Δεν υπάρχει συνομιλία για δοκιμή
+	No LiveKit token received	Δεν ελήφθη διακριτικό LiveKit
+	LiveKit not reached	Δεν ήταν δυνατή η σύνδεση στο LiveKit
+	LiveKit connected, but no sound came back	Συνδέθηκε στο LiveKit, αλλά δεν επέστρεψε ήχος

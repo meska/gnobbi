@@ -1244,3 +1244,15 @@ emoji	Pin	Puntina
 	Noise suppression	Riduzione rumore
 	Automatic gain	Guadagno automatico
 	Audio quality	Qualità audio
+	Test	Prova
+	Testing…	Prova in corso…
+	Call server	Server chiamate
+	Test tone sent and received through LiveKit	Tono di prova inviato e ricevuto tramite LiveKit
+	The homeserver did not answer	L'homeserver non ha risposto
+	The homeserver has no sticky events (MSC4354)	L'homeserver non ha gli eventi sticky (MSC4354)
+	The homeserver has no delayed events (MSC4140)	L'homeserver non ha gli eventi ritardati (MSC4140)
+	The homeserver offers no LiveKit transport	L'homeserver non offre un transport LiveKit
+	No chat to test with	Nessuna chat con cui provare
+	No LiveKit token received	Nessun token LiveKit ricevuto
+	LiveKit not reached	LiveKit non raggiunto
+	LiveKit connected, but no sound came back	LiveKit collegato, ma nessun suono è tornato

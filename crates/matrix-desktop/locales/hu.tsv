@@ -839,3 +839,15 @@ emoji	Pin	Rajszeg
 	Noise suppression	Zajcsökkentés
 	Automatic gain	Automatikus erősítés
 	Audio quality	Hangminőség
+	Test	Teszt
+	Testing…	Tesztelés…
+	Call server	Hívásszerver
+	Test tone sent and received through LiveKit	A próbahang elküldve és fogadva a LiveKiten át
+	The homeserver did not answer	A homeserver nem válaszolt
+	The homeserver has no sticky events (MSC4354)	A homeserveren nincsenek ragadós események (MSC4354)
+	The homeserver has no delayed events (MSC4140)	A homeserveren nincsenek késleltetett események (MSC4140)
+	The homeserver offers no LiveKit transport	A homeserver nem kínál LiveKit átvitelt
+	No chat to test with	Nincs csevegés a teszteléshez
+	No LiveKit token received	Nem érkezett LiveKit token
+	LiveKit not reached	A LiveKit nem érhető el
+	LiveKit connected, but no sound came back	LiveKit csatlakoztatva, de nem jött vissza hang

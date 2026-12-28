@@ -838,3 +838,15 @@ emoji	Pin	ピン
 	Noise suppression	ノイズ抑制
 	Automatic gain	自動ゲイン調整
 	Audio quality	音質
+	Test	テスト
+	Testing…	テスト中…
+	Call server	通話サーバー
+	Test tone sent and received through LiveKit	テスト音をLiveKit経由で送受信しました
+	The homeserver did not answer	ホームサーバーが応答しません
+	The homeserver has no sticky events (MSC4354)	ホームサーバーはスティッキーイベントに対応していません (MSC4354)
+	The homeserver has no delayed events (MSC4140)	ホームサーバーは遅延イベントに対応していません (MSC4140)
+	The homeserver offers no LiveKit transport	ホームサーバーにLiveKitトランスポートがありません
+	No chat to test with	テストに使えるチャットがありません
+	No LiveKit token received	LiveKitトークンを受信できませんでした
+	LiveKit not reached	LiveKitに接続できません
+	LiveKit connected, but no sound came back	LiveKitに接続しましたが、音が戻りません

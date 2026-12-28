@@ -12,4 +12,8 @@ The processing of the microphone could not be chosen: `configure_audio_processin
 
 - `src/platform_audio/mod.rs`, `src/room/track/local_audio_track.rs`: `configure_audio_processing` keeps the options and the next device track takes them.
 
+The volumes of a call could not be set.
+
+- `src/platform_audio/mod.rs`, `src/rtc_engine/lk_runtime.rs`: `PlatformAudio::set_gains`.
+
 The application must call `enable()` on a track it accepts. Remove this directory and the `[patch]` entry once upstream offers both.

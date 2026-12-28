@@ -50,6 +50,8 @@ mod calls;
 mod group_calls;
 #[cfg(feature = "calls")]
 mod call_audio;
+#[cfg(feature = "calls")]
+mod call_test;
 mod forward_picker;
 mod pinned;
 mod page;
@@ -702,6 +704,25 @@ impl App {
         } else {
             (input || back).then_some(Event::Active)
         }
+    }
+
+    /// The call test of Settings speaks for the shown account; closing the drawer ends it.
+    #[cfg(feature = "calls")]
+    fn sync_call_test(&mut self) {
+        let test = &mut self.rail.call_test;
+        let Some(s) = &mut self.session else { return test.close() };
+        if std::mem::take(&mut test.asked) {
+            s.calls.test();
+        }
+        if !self.rail.settings {
+            test.close();
+            if s.calls.model.test != Some(matrix_desktop::call_state::ServerTest::Running) {
+                s.calls.model.test = None;
+            }
+            return;
+        }
+        test.server = s.calls.model.test;
+        test.busy = s.calls.model.busy() || s.recorder.is_some();
     }
 
     fn sign_out_step(&mut self, ctx: &egui::Context) {
@@ -1396,6 +1417,8 @@ impl eframe::App for App {
         calls::demo(&ctx, &t);
         #[cfg(all(debug_assertions, feature = "calls"))]
         group_calls::demo(&ctx, &t);
+        #[cfg(all(debug_assertions, feature = "calls"))]
+        call_test::demo(&ctx, &t);
         #[cfg(debug_assertions)]
         viewer::download_demo::demo(&ctx);
         #[cfg(debug_assertions)]
@@ -3255,6 +3278,8 @@ impl App {
             }
         }
         self.sign_out_step(ui.ctx());
+        #[cfg(feature = "calls")]
+        self.sync_call_test();
         let new = settings::show(ui.ctx(), &mut self.rail, &self.prefs, !self.parked.is_empty(), self.dirs.as_ref(), t)
             .or_else(|| customize::show(ui.ctx(), &mut self.rail, &self.prefs, self.system_scale, self.dirs.as_ref(), t));
         // Drawn after the settings, which stay under them on a phone.

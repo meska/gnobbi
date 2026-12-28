@@ -924,3 +924,15 @@ emoji	Pin	Кабърче
 	Noise suppression	Потискане на шума
 	Automatic gain	Автоматично усилване
 	Audio quality	Качество на звука
+	Test	Проба
+	Testing…	Проверка…
+	Call server	Сървър за обаждания
+	Test tone sent and received through LiveKit	Пробният тон е изпратен и получен през LiveKit
+	The homeserver did not answer	Homeserver сървърът не отговори
+	The homeserver has no sticky events (MSC4354)	Homeserver сървърът няма лепкави събития (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Homeserver сървърът няма отложени събития (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver сървърът не предлага LiveKit транспорт
+	No chat to test with	Няма чат за проба
+	No LiveKit token received	Не е получен LiveKit токен
+	LiveKit not reached	LiveKit е недостъпен
+	LiveKit connected, but no sound came back	Свързано с LiveKit, но звукът не се върна

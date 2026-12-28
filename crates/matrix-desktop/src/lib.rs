@@ -6,6 +6,8 @@ pub mod audio_session;
 #[cfg(feature = "calls")]
 pub mod call;
 pub mod call_state;
+#[cfg(feature = "calls")]
+pub mod call_test;
 pub mod build_info;
 pub mod calendar;
 #[cfg(target_os = "linux")]

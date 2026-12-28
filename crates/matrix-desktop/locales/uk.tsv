@@ -924,3 +924,15 @@ emoji	Pin	Кнопка
 	Noise suppression	Шумозаглушення
 	Automatic gain	Автоматичне підсилення
 	Audio quality	Якість звуку
+	Test	Перевірити
+	Testing…	Триває перевірка…
+	Call server	Сервер дзвінків
+	Test tone sent and received through LiveKit	Тестовий сигнал надіслано й отримано через LiveKit
+	The homeserver did not answer	Homeserver не відповів
+	The homeserver has no sticky events (MSC4354)	На homeserver немає липких подій (MSC4354)
+	The homeserver has no delayed events (MSC4140)	На homeserver немає відкладених подій (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver не пропонує транспорт LiveKit
+	No chat to test with	Немає чату для перевірки
+	No LiveKit token received	Токен LiveKit не отримано
+	LiveKit not reached	LiveKit недоступний
+	LiveKit connected, but no sound came back	LiveKit під’єднано, але звук не повернувся

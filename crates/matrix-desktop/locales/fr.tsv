@@ -899,3 +899,15 @@ emoji	Pin	Punaise
 	Noise suppression	Réduction du bruit
 	Automatic gain	Gain automatique
 	Audio quality	Qualité audio
+	Test	Tester
+	Testing…	Test en cours…
+	Call server	Serveur d’appels
+	Test tone sent and received through LiveKit	Tonalité de test envoyée et reçue via LiveKit
+	The homeserver did not answer	Le homeserver n’a pas répondu
+	The homeserver has no sticky events (MSC4354)	Le homeserver n’a pas d’événements persistants (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Le homeserver n’a pas d’événements différés (MSC4140)
+	The homeserver offers no LiveKit transport	Le homeserver ne propose pas de transport LiveKit
+	No chat to test with	Aucune discussion pour tester
+	No LiveKit token received	Aucun jeton LiveKit reçu
+	LiveKit not reached	LiveKit injoignable
+	LiveKit connected, but no sound came back	LiveKit connecté, mais aucun son n’est revenu

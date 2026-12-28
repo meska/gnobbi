@@ -104,7 +104,7 @@ pub fn nav_row(ui: &mut egui::Ui, label: &str, icon: crate::icons::Icon, t: &Des
 }
 
 /// The row label, placed after the control so that it wraps in the width the control leaves (long translations).
-fn wrapped_label(ui: &mut egui::Ui, label: &str) -> egui::Response {
+pub fn wrapped_label(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.with_layout(crate::dir::row(egui::Align::Center), |ui| ui.add(egui::Label::new(label).wrap())).inner
 }
 
@@ -319,6 +319,7 @@ pub fn show(ctx: &egui::Context, rail: &mut crate::rail::State, prefs: &Preferen
                     #[cfg(feature = "calls")]
                     {
                         changed |= crate::calls::settings(ui, &mut p, t);
+                        crate::call_test::rows(ui, &mut rail.call_test, t);
                     }
                     // A phone has no tray: the section is there only when something is under it.
                     let tray = !Preferences::phone_os(os());

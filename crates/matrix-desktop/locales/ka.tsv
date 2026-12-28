@@ -858,3 +858,15 @@ tab	Join	შესვლა
 	Noise suppression	ხმაურის ჩახშობა
 	Automatic gain	ავტომატური გაძლიერება
 	Audio quality	აუდიოს ხარისხი
+	Test	შემოწმება
+	Testing…	მოწმდება…
+	Call server	ზარების სერვერი
+	Test tone sent and received through LiveKit	საცდელი ტონი LiveKit-ით გაიგზავნა და მიღებულია
+	The homeserver did not answer	homeserver-მა არ უპასუხა
+	The homeserver has no sticky events (MSC4354)	homeserver-ს არ აქვს sticky მოვლენები (MSC4354)
+	The homeserver has no delayed events (MSC4140)	homeserver-ს არ აქვს დაყოვნებული მოვლენები (MSC4140)
+	The homeserver offers no LiveKit transport	homeserver არ გთავაზობთ LiveKit ტრანსპორტს
+	No chat to test with	შესამოწმებელი ჩატი არ არის
+	No LiveKit token received	LiveKit ტოკენი არ მიღებულა
+	LiveKit not reached	LiveKit მიუწვდომელია
+	LiveKit connected, but no sound came back	LiveKit დაკავშირდა, მაგრამ ხმა არ დაბრუნდა

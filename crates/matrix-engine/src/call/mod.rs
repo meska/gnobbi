@@ -5,8 +5,11 @@
 
 mod ring;
 pub mod ringing;
+mod test;
 mod wire;
 pub(crate) use wire::never_connected;
+
+pub use test::{TestAccess, test_access};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -187,6 +190,12 @@ pub(crate) async fn running(room: &Room, mine: bool) -> bool {
     memberships(room, encrypted(room).await).await.values().any(|m| mine || m.user_id != own.as_str())
 }
 
+fn unique_id() -> Option<String> {
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).ok()?;
+    Some(id.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// Join the call of `room`. The commands must be drained: the first is `Join`, the last `Leave`.
 /// Needs a running sync.
 pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), CallError> {
@@ -219,9 +228,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
     if !may_join(&room.power_levels_or_default().await, &user_id, encrypted) {
         return Err(CallError::NotAllowed);
     }
-    let mut id = [0; 16];
-    getrandom::fill(&mut id).map_err(|_| CallError::Keys)?;
-    let member_id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    let member_id = unique_id().ok_or(CallError::Keys)?;
     let jwt = client
         .rtc_livekit_get_token(
             sfu_url.clone(),

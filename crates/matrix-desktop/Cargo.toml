@@ -157,6 +157,10 @@ required-features = ["linux-video-helper"]
 name = "call_media_live"
 required-features = ["calls"]
 
+[[test]]
+name = "call_server_test_live"
+required-features = ["calls"]
+
 # Android loads a shared library, and only a library or an example can be a cdylib: the same app root built as an example
 # (`cargo ndk rustc -p matrix-desktop --example gnobbi --crate-type cdylib`, see packaging/android). Cargo warns that the file is shared.
 [[example]]

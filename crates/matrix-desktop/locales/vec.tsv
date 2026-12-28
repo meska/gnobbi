@@ -1082,3 +1082,15 @@ tab	Join	Vien drento
 	Noise suppression	Ridusion del rumor
 	Automatic gain	Guadagno automatico
 	Audio quality	Qualità audio
+	Test	Próa
+	Testing…	Drio proar…
+	Call server	Server de le ciamade
+	Test tone sent and received through LiveKit	Ton de próa mandà e ricevùo co LiveKit
+	The homeserver did not answer	L'homeserver no 'l ga rispòsto
+	The homeserver has no sticky events (MSC4354)	L'homeserver no 'l ga i eventi sticky (MSC4354)
+	The homeserver has no delayed events (MSC4140)	L'homeserver no 'l ga i eventi ritardài (MSC4140)
+	The homeserver offers no LiveKit transport	L'homeserver no 'l ofre un transport LiveKit
+	No chat to test with	Nisuna ciacołada co cui proar
+	No LiveKit token received	Nisun token LiveKit rivà
+	LiveKit not reached	LiveKit no 'l se raiunze
+	LiveKit connected, but no sound came back	LiveKit tacà, ma no xe tornà nisun son

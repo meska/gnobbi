@@ -1080,3 +1080,15 @@ tab	Join	yI'el
 	Noise suppression	wab Sun
 	Automatic gain	nISwI' ghur'eghmoH
 	Audio quality	QoQ Dun
+	Test	yIwaH
+	Testing…	waHlu'taH…
+	Call server	QumwI' jan'a'
+	Test tone sent and received through LiveKit	waH wab ngeHlu' 'ej Hevlu', LiveKit lo'
+	The homeserver did not answer	jangbe' homeserver
+	The homeserver has no sticky events (MSC4354)	sticky wanI' ghajbe' homeserver (MSC4354)
+	The homeserver has no delayed events (MSC4140)	mIm wanI' ghajbe' homeserver (MSC4140)
+	The homeserver offers no LiveKit transport	LiveKit lupwI' nobbe' homeserver
+	No chat to test with	waHmeH ja'chuq tu'lu'be'
+	No LiveKit token received	LiveKit token Hevlu'be'
+	LiveKit not reached	LiveKit paw'be'lu'
+	LiveKit connected, but no sound came back	LiveKit rarlu', 'ach chegh wab pagh

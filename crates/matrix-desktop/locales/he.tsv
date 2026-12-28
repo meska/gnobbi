@@ -773,3 +773,15 @@ tab	Join	הצטרפות
 	Noise suppression	הפחתת רעשים
 	Automatic gain	הגברה אוטומטית
 	Audio quality	איכות השמע
+	Test	בדיקה
+	Testing…	בודק…
+	Call server	שרת שיחות
+	Test tone sent and received through LiveKit	צליל הבדיקה נשלח והתקבל דרך LiveKit
+	The homeserver did not answer	שרת הבית לא ענה
+	The homeserver has no sticky events (MSC4354)	בשרת הבית אין אירועים דביקים (MSC4354)
+	The homeserver has no delayed events (MSC4140)	בשרת הבית אין אירועים מושהים (MSC4140)
+	The homeserver offers no LiveKit transport	שרת הבית לא מציע תעבורת LiveKit
+	No chat to test with	אין צ׳אט לבדיקה איתו
+	No LiveKit token received	לא התקבל אסימון LiveKit
+	LiveKit not reached	אין גישה ל-LiveKit
+	LiveKit connected, but no sound came back	התחברנו ל-LiveKit, אבל שום צליל לא חזר

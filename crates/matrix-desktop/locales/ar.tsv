@@ -839,3 +839,15 @@ emoji	Pin	دَبُّوس
 	Noise suppression	كتم الضوضاء
 	Automatic gain	التحكم التلقائي في مستوى الصوت
 	Audio quality	جودة الصوت
+	Test	اختبار
+	Testing…	جارٍ الاختبار…
+	Call server	خادم المكالمات
+	Test tone sent and received through LiveKit	أُرسلت نغمة الاختبار واستُقبلت عبر LiveKit
+	The homeserver did not answer	لم يردّ الخادم
+	The homeserver has no sticky events (MSC4354)	الخادم لا يدعم الأحداث اللاصقة (MSC4354)
+	The homeserver has no delayed events (MSC4140)	الخادم لا يدعم الأحداث المؤجلة (MSC4140)
+	The homeserver offers no LiveKit transport	الخادم لا يوفر ناقل LiveKit
+	No chat to test with	لا توجد محادثة للاختبار بها
+	No LiveKit token received	لم يُستلم رمز LiveKit
+	LiveKit not reached	تعذّر الوصول إلى LiveKit
+	LiveKit connected, but no sound came back	تم الاتصال بـ LiveKit، لكن لم يعد أي صوت

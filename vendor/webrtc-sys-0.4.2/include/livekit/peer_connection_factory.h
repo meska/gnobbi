@@ -20,6 +20,7 @@
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
 #include "api/task_queue/task_queue_factory.h"
+#include "api/audio/audio_processing.h"
 #include "livekit/adm_proxy.h"
 #include "livekit/audio_device_controller.h"
 #include "media_stream.h"
@@ -73,6 +74,9 @@ class PeerConnectionFactory {
       bool noise_suppression,
       bool auto_gain_control) const;
 
+  // Gnobbi: factors on what the microphone sends and on what is played, 1.0 leaves it alone.
+  void set_audio_gains(float capture, float playout) const;
+
   RtpCapabilities rtp_sender_capabilities(MediaType type) const;
 
   RtpCapabilities rtp_receiver_capabilities(MediaType type) const;
@@ -93,6 +97,8 @@ class PeerConnectionFactory {
   // be running at that point.
   std::shared_ptr<RtcRuntime> rtc_runtime_;
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
+  // Gnobbi: the factory's processing module, for the capture gain.
+  webrtc::scoped_refptr<webrtc::AudioProcessing> audio_processing_;
   std::shared_ptr<AudioDeviceController> audio_device_;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;
   // Not owned: the media engine inside peer_factory_ owns it, so it lives as

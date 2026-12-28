@@ -899,3 +899,15 @@ emoji	Pin	Alfiler
 	Noise suppression	Supresión de ruido
 	Automatic gain	Ganancia automática
 	Audio quality	Calidad del audio
+	Test	Probar
+	Testing…	Probando…
+	Call server	Servidor de llamadas
+	Test tone sent and received through LiveKit	Tono de prueba enviado y recibido a través de LiveKit
+	The homeserver did not answer	El homeserver no respondió
+	The homeserver has no sticky events (MSC4354)	El homeserver no tiene eventos sticky (MSC4354)
+	The homeserver has no delayed events (MSC4140)	El homeserver no tiene eventos diferidos (MSC4140)
+	The homeserver offers no LiveKit transport	El homeserver no ofrece transporte LiveKit
+	No chat to test with	No hay ningún chat con el que probar
+	No LiveKit token received	No se recibió el token de LiveKit
+	LiveKit not reached	No se pudo conectar con LiveKit
+	LiveKit connected, but no sound came back	LiveKit conectado, pero no volvió ningún sonido

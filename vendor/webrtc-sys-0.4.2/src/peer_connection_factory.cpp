@@ -66,6 +66,24 @@ class ZeroPlayoutDelayFieldTrials final : public webrtc::FieldTrialsView {
   }
 };
 
+// Gnobbi: keeps the processing module the factory builds, to set its capture gain later.
+class KeptAudioProcessingBuilder final
+    : public webrtc::AudioProcessingBuilderInterface {
+ public:
+  explicit KeptAudioProcessingBuilder(
+      webrtc::scoped_refptr<webrtc::AudioProcessing>* kept)
+      : kept_(kept) {}
+
+  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
+      const webrtc::Environment& env) override {
+    *kept_ = webrtc::BuiltinAudioProcessingBuilder().Build(env);
+    return *kept_;
+  }
+
+ private:
+  webrtc::scoped_refptr<webrtc::AudioProcessing>* const kept_;
+};
+
 // Enables SPED (DTLS-in-STUN) via the WebRTC-IceHandshakeDtls field trial.
 // SNAP (SCTP-INIT-in-SDP) is intentionally NOT set here: it maps to the
 // immutable enable_sctp_snap RTCConfiguration field, so it must be carried on
@@ -210,7 +228,8 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  dependencies.audio_processing_builder =
+      std::make_unique<KeptAudioProcessingBuilder>(&audio_processing_);
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
@@ -229,6 +248,16 @@ PeerConnectionFactory::~PeerConnectionFactory() {
   audio_device_ = nullptr;
   rtc_runtime_->worker_thread()->BlockingCall(
       [this] { adm_proxy_ = nullptr; });
+}
+
+void PeerConnectionFactory::set_audio_gains(float capture, float playout) const {
+  set_playout_gain(playout);
+  if (!audio_processing_) return;
+  // Applied after echo, noise and automatic gain, which would otherwise undo it.
+  auto config = audio_processing_->GetConfig();
+  config.capture_level_adjustment.enabled = capture != 1.0f;
+  config.capture_level_adjustment.post_gain_factor = capture;
+  audio_processing_->ApplyConfig(config);
 }
 
 std::shared_ptr<PeerConnection> PeerConnectionFactory::create_peer_connection(

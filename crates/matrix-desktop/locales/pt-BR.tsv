@@ -839,3 +839,15 @@ emoji	Pin	Alfinete
 	Noise suppression	Supressão de ruído
 	Automatic gain	Ganho automático
 	Audio quality	Qualidade do áudio
+	Test	Testar
+	Testing…	Testando…
+	Call server	Servidor de chamadas
+	Test tone sent and received through LiveKit	Tom de teste enviado e recebido pelo LiveKit
+	The homeserver did not answer	O homeserver não respondeu
+	The homeserver has no sticky events (MSC4354)	O homeserver não tem eventos sticky (MSC4354)
+	The homeserver has no delayed events (MSC4140)	O homeserver não tem eventos adiados (MSC4140)
+	The homeserver offers no LiveKit transport	O homeserver não oferece transporte LiveKit
+	No chat to test with	Nenhuma conversa para testar
+	No LiveKit token received	Nenhum token do LiveKit recebido
+	LiveKit not reached	LiveKit inacessível
+	LiveKit connected, but no sound came back	LiveKit conectado, mas nenhum som voltou

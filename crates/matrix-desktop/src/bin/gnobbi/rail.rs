@@ -37,6 +37,8 @@ pub struct Move {
 pub struct State {
     #[cfg(feature = "stt-whisper")]
     pub transcription: crate::transcription::Settings,
+    #[cfg(feature = "calls")]
+    pub call_test: crate::call_test::State,
     pub layouts: RailLayouts,
     /// The list shows only the shown account (picked in the account menu); «Non lette» and «Tutte le chat» clear it and list every account. With «Show rooms of all accounts» on it no longer narrows the list.
     pub one_account: bool,

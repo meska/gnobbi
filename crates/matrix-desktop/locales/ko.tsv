@@ -773,3 +773,15 @@ tab	Join	참여
 	Noise suppression	소음 억제
 	Automatic gain	자동 게인 조절
 	Audio quality	오디오 품질
+	Test	테스트
+	Testing…	테스트 중…
+	Call server	통화 서버
+	Test tone sent and received through LiveKit	LiveKit을 통해 테스트 음을 보내고 받았습니다
+	The homeserver did not answer	홈서버가 응답하지 않았습니다
+	The homeserver has no sticky events (MSC4354)	홈서버에 스티키 이벤트가 없습니다 (MSC4354)
+	The homeserver has no delayed events (MSC4140)	홈서버에 지연 이벤트가 없습니다 (MSC4140)
+	The homeserver offers no LiveKit transport	홈서버가 LiveKit 전송을 제공하지 않습니다
+	No chat to test with	테스트할 대화가 없습니다
+	No LiveKit token received	LiveKit 토큰을 받지 못했습니다
+	LiveKit not reached	LiveKit에 연결할 수 없습니다
+	LiveKit connected, but no sound came back	LiveKit에 연결했지만 소리가 돌아오지 않았습니다

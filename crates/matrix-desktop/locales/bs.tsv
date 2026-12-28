@@ -773,3 +773,15 @@ tab	Join	Pridruži
 	Noise suppression	Potiskivanje šuma
 	Automatic gain	Automatsko pojačanje
 	Audio quality	Kvalitet zvuka
+	Test	Testiraj
+	Testing…	Testiranje…
+	Call server	Server za pozive
+	Test tone sent and received through LiveKit	Testni ton je poslan i primljen preko LiveKita
+	The homeserver did not answer	Homeserver nije odgovorio
+	The homeserver has no sticky events (MSC4354)	Homeserver nema ljepljive događaje (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Homeserver nema odgođene događaje (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver ne nudi LiveKit transport
+	No chat to test with	Nema razgovora za testiranje
+	No LiveKit token received	LiveKit token nije primljen
+	LiveKit not reached	LiveKit nije dostupan
+	LiveKit connected, but no sound came back	LiveKit povezan, ali zvuk se nije vratio

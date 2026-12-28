@@ -924,3 +924,15 @@ emoji	Pin	图钉
 	Noise suppression	噪声抑制
 	Automatic gain	自动增益
 	Audio quality	音质
+	Test	测试
+	Testing…	正在测试…
+	Call server	通话服务器
+	Test tone sent and received through LiveKit	测试音已通过 LiveKit 发送并接收
+	The homeserver did not answer	主服务器没有响应
+	The homeserver has no sticky events (MSC4354)	主服务器不支持粘性事件 (MSC4354)
+	The homeserver has no delayed events (MSC4140)	主服务器不支持延迟事件 (MSC4140)
+	The homeserver offers no LiveKit transport	主服务器未提供 LiveKit 传输
+	No chat to test with	没有可用于测试的聊天
+	No LiveKit token received	未收到 LiveKit 令牌
+	LiveKit not reached	无法连接 LiveKit
+	LiveKit connected, but no sound came back	已连接 LiveKit，但没有声音返回

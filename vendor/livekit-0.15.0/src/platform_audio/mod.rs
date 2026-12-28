@@ -1304,6 +1304,11 @@ impl PlatformAudio {
     ///     ..Default::default()
     /// })?;
     /// ```
+    /// Factors on what the microphone sends and on what is played, 1.0 leaves it alone.
+    pub fn set_gains(&self, capture: f32, playout: f32) {
+        self.handle.runtime.set_audio_gains(capture, playout)
+    }
+
     pub fn configure_audio_processing(&self, options: AudioProcessingOptions) -> AudioResult<()> {
         let runtime = &self.handle.runtime;
         *DEVICE_PROCESSING.lock() = Some(options);

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use matrix_sdk::notification_settings::RoomNotificationMode;
+use matrix_domain::call::TestFailure;
 use matrix_sdk::ruma::api::FeatureFlag;
 use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use matrix_sdk::ruma::events::rtc::notification::NotificationType;
@@ -35,35 +36,47 @@ const POLL: Duration = Duration::from_secs(1);
 /// What keeps the server from carrying a call, which needs a LiveKit transport, sticky events and
 /// delayed events. `Ok(None)`: it can. `Err`: not known (the server did not answer), ask again.
 pub async fn call_blocker(client: &Client) -> Result<Option<&'static str>, matrix_sdk::HttpError> {
+    Ok(transport(client).await?.err().map(|missing| match missing {
+        TestFailure::Sticky => "the server lacks sticky events (msc4354)",
+        TestFailure::Delayed => "the server lacks delayed events (msc4140)",
+        _ => "the server offers no LiveKit transport",
+    }))
+}
+
+/// The URL of the server's LiveKit transport, or the first thing missing to carry a call.
+pub(super) async fn transport(client: &Client) -> Result<Result<String, TestFailure>, matrix_sdk::HttpError> {
     let cached = client.unstable_features().await?;
-    let blocker = blocker_with(client, &cached).await?;
-    if blocker.is_none() {
-        return Ok(None);
+    let found = transport_with(client, &cached).await?;
+    if found.is_ok() {
+        return Ok(found);
     }
     // The SDK's cache (a day, served even when older) may predate a server upgrade: ask the server.
     let fresh = client.fetch_server_versions(None).await?.as_supported_versions().features;
     if fresh == cached {
-        return Ok(blocker);
+        return Ok(found);
     }
     // Everything else of the SDK reads the cache too.
     if let Err(error) = client.reset_supported_versions().await {
         tracing::warn!(%error, "stale server versions not removed");
     }
-    blocker_with(client, &fresh).await
+    transport_with(client, &fresh).await
 }
 
-async fn blocker_with(client: &Client, features: &BTreeSet<FeatureFlag>) -> Result<Option<&'static str>, matrix_sdk::HttpError> {
+async fn transport_with(client: &Client, features: &BTreeSet<FeatureFlag>) -> Result<Result<String, TestFailure>, matrix_sdk::HttpError> {
     let has = |name| features.contains(&FeatureFlag::from(name));
     if !has("org.matrix.msc4354") {
-        return Ok(Some("the server lacks sticky events (msc4354)"));
+        return Ok(Err(TestFailure::Sticky));
     }
     if !has("org.matrix.msc4140") {
-        return Ok(Some("the server lacks delayed events (msc4140)"));
+        return Ok(Err(TestFailure::Delayed));
     }
     // `None`: the server has no transport discovery.
     let transports = client.fetch_rtc_transports().await?;
-    let livekit = transports.into_iter().flatten().any(|t| matches!(t, RtcTransport::LiveKit(_)));
-    Ok((!livekit).then_some("the server offers no LiveKit transport"))
+    let livekit = transports.into_iter().flatten().find_map(|t| match t {
+        RtcTransport::LiveKit(info) => Some(info.url),
+        _ => None,
+    });
+    Ok(livekit.ok_or(TestFailure::Transport))
 }
 
 /// The MSC4075 notification: a ring naming the others in a small room, else a silent one.

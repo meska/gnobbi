@@ -28,4 +28,9 @@ The audio processing of the microphone track was fixed: echo cancellation, noise
 
 - `src/peer_connection_factory.cpp`, `src/peer_connection_factory.rs`, `include/livekit/peer_connection_factory.h`: `create_device_audio_track` takes the three switches for the track's source (through our patched `libwebrtc` and `livekit`).
 
+The volumes of a call could not be set.
+
+- `src/peer_connection_factory.cpp`, `src/peer_connection_factory.rs`, `include/livekit/peer_connection_factory.h`: the factory keeps the processing module it builds; `set_audio_gains` sets its capture post gain.
+- `src/audio_mixer.cpp`, `include/livekit/audio_mixer.h`: `set_playout_gain` scales what the gated mixer plays.
+
 Remove this directory and the `[patch]` entry once upstream offers a way to hold remote playout until the application accepts the track.

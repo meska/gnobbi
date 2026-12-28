@@ -838,3 +838,15 @@ emoji	Pin	Pinezka
 	Noise suppression	Redukcja szumów
 	Automatic gain	Automatyczne wzmocnienie
 	Audio quality	Jakość dźwięku
+	Test	Sprawdź
+	Testing…	Trwa test…
+	Call server	Serwer połączeń
+	Test tone sent and received through LiveKit	Ton testowy wysłano i odebrano przez LiveKit
+	The homeserver did not answer	Homeserver nie odpowiedział
+	The homeserver has no sticky events (MSC4354)	Homeserver nie ma zdarzeń przyklejonych (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Homeserver nie ma zdarzeń opóźnionych (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver nie oferuje transportu LiveKit
+	No chat to test with	Brak czatu do testu
+	No LiveKit token received	Nie otrzymano tokenu LiveKit
+	LiveKit not reached	LiveKit nieosiągalny
+	LiveKit connected, but no sound came back	Połączono z LiveKit, ale dźwięk nie wrócił

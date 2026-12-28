@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-pub use matrix_domain::call::{CallError, CallEvent, Participant, ShareState};
+pub use matrix_domain::call::{CallError, CallEvent, Participant, ShareState, TestFailure};
 use matrix_domain::notifications::PreviewContent;
 pub use matrix_engine::push::CallFilter;
 
@@ -103,6 +103,8 @@ pub enum Cmd {
     Watch {
         rooms: Vec<String>,
     },
+    /// The call test of Settings.
+    Test,
 }
 
 /// What the service reports.
@@ -139,6 +141,14 @@ pub enum Update {
         allowed: bool,
         people: Vec<Participant>,
     },
+    Tested(Result<(), TestFailure>),
+}
+
+/// The call test of Settings, as far as it got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerTest {
+    Running,
+    Done(Result<(), TestFailure>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,6 +227,7 @@ pub struct Model {
     /// The watched rooms that told something.
     pub rooms: HashMap<String, RoomCall>,
     watched: Vec<String>,
+    pub test: Option<ServerTest>,
     ids: u64,
 }
 
@@ -380,8 +391,18 @@ impl Model {
         }
     }
 
+    /// Refused while one runs, or during a call.
+    pub fn start_test(&mut self) -> Option<Cmd> {
+        if self.busy() || self.test == Some(ServerTest::Running) {
+            return None;
+        }
+        self.test = Some(ServerTest::Running);
+        Some(Cmd::Test)
+    }
+
     pub fn update(&mut self, update: Update, now: Instant) -> Option<Cmd> {
         match update {
+            Update::Tested(result) => self.test = Some(ServerTest::Done(result)),
             Update::Capable(capable) => self.capable = capable,
             Update::Ring { room, event, left, contact, caller, group } => {
                 // Busy, or we are calling each other: the running call stays.
@@ -903,5 +924,19 @@ mod tests {
             "they are already here"
         );
         assert_eq!(m.tick(t + UNANSWERED * 2), None);
+    }
+
+    #[test]
+    fn one_server_test_at_a_time_and_none_during_a_call() {
+        let (mut m, t) = model();
+        assert_eq!(m.start_test(), Some(Cmd::Test));
+        assert_eq!(m.start_test(), None, "already running");
+        assert_eq!(m.update(Update::Tested(Err(TestFailure::Sfu)), t), None);
+        assert_eq!(m.test, Some(ServerTest::Done(Err(TestFailure::Sfu))));
+        assert_eq!(m.start_test(), Some(Cmd::Test), "again after a failure");
+        m.update(Update::Tested(Ok(())), t);
+        assert_eq!(m.test, Some(ServerTest::Done(Ok(()))));
+        m.start("!r".into(), t);
+        assert_eq!(m.start_test(), None, "a call runs");
     }
 }

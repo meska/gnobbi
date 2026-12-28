@@ -149,6 +149,26 @@ pub enum CallError {
     NotAllowed,
 }
 
+/// Why the call test of Settings did not pass. Each variant is something the test saw fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestFailure {
+    /// The homeserver did not answer.
+    Unreachable,
+    /// No MSC4354.
+    Sticky,
+    /// No MSC4140.
+    Delayed,
+    /// No LiveKit transport advertised.
+    Transport,
+    /// A token is only given for a joined room, and there is none.
+    NoRoom,
+    Token,
+    /// The media server was not reached, or refused the track.
+    Sfu,
+    /// Connected, but the sent sound never came back.
+    Silence,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

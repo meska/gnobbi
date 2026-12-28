@@ -146,6 +146,11 @@ impl LkRuntime {
         self.pc_factory.set_playout_device(index)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_audio_gains(&self, capture: f32, playout: f32) {
+        self.pc_factory.set_audio_gains(capture, playout)
+    }
+
     /// Set the recording device by index
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_recording_device(&self, index: u16) -> bool {

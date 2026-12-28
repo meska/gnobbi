@@ -233,6 +233,9 @@ pub mod native {
             options: crate::audio_source::AudioSourceOptions,
         ) -> RtcAudioTrack;
 
+        /// Factors on what the microphone sends and on what is played.
+        fn set_audio_gains(&self, capture: f32, playout: f32);
+
         // Device enumeration
         fn playout_devices(&self) -> i16;
         fn recording_devices(&self) -> i16;
@@ -307,6 +310,10 @@ pub mod native {
             options: crate::audio_source::AudioSourceOptions,
         ) -> RtcAudioTrack {
             self.handle.create_device_audio_track(label, options)
+        }
+
+        fn set_audio_gains(&self, capture: f32, playout: f32) {
+            self.handle.set_audio_gains(capture, playout)
         }
 
         fn playout_devices(&self) -> i16 {

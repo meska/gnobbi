@@ -16,6 +16,7 @@
 
 #include "livekit/audio_mixer.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <iostream>
@@ -41,6 +42,9 @@ int64_t now_us() {
   // The clock of RtpPacketInfo::receive_time().
   return webrtc::Clock::GetRealTimeClock()->CurrentTime().us();
 }
+
+// Gnobbi: factor on the mix that goes to the output (and to the echo canceller).
+std::atomic<float> playout_gain{1.0f};
 
 class GatedSource;
 // The live streams, to find one by SSRC. Never taken on the audio thread. Never freed: a
@@ -128,6 +132,12 @@ class GatedMixer : public webrtc::AudioMixer {
   }
   void Mix(size_t number_of_channels, webrtc::AudioFrame* frame) override {
     mixer_->Mix(number_of_channels, frame);
+    const float gain = playout_gain;
+    if (gain == 1.0f || frame->muted()) return;
+    int16_t* data = frame->mutable_data();
+    const size_t n = frame->samples_per_channel() * frame->num_channels();
+    for (size_t i = 0; i < n; ++i)
+      data[i] = static_cast<int16_t>(std::clamp(data[i] * gain, -32768.0f, 32767.0f));
   }
 
  private:
@@ -138,6 +148,10 @@ class GatedMixer : public webrtc::AudioMixer {
 };
 
 }  // namespace
+
+void set_playout_gain(float gain) {
+  playout_gain = gain;
+}
 
 webrtc::scoped_refptr<webrtc::AudioMixer> create_gated_mixer() {
   return webrtc::make_ref_counted<GatedMixer>();

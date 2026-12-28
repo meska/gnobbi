@@ -37,6 +37,8 @@ namespace livekit_ffi {
 // Gnobbi: the mixer of the playout path. A remote stream is silent there until
 // allow_remote_audio() is given its SSRC (by RtpTransceiver::allow_remote_audio()).
 webrtc::scoped_refptr<webrtc::AudioMixer> create_gated_mixer();
+// Gnobbi: factor on what the gated mixer plays, 1.0 leaves it alone.
+void set_playout_gain(float gain);
 // Opens the stream with this SSRC if exactly one exists. Returns how many have it.
 size_t allow_remote_audio(uint32_t ssrc);
 

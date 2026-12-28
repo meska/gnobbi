@@ -1237,3 +1237,15 @@ emoji	Pin	Stecknadel
 	Noise suppression	Rauschunterdrückung
 	Automatic gain	Automatische Verstärkung
 	Audio quality	Audioqualität
+	Test	Testen
+	Testing…	Test läuft…
+	Call server	Anrufserver
+	Test tone sent and received through LiveKit	Testton über LiveKit gesendet und empfangen
+	The homeserver did not answer	Der Homeserver hat nicht geantwortet
+	The homeserver has no sticky events (MSC4354)	Der Homeserver hat keine Sticky Events (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Der Homeserver hat keine verzögerten Events (MSC4140)
+	The homeserver offers no LiveKit transport	Der Homeserver bietet keinen LiveKit-Transport
+	No chat to test with	Kein Chat zum Testen
+	No LiveKit token received	Kein LiveKit-Token erhalten
+	LiveKit not reached	LiveKit nicht erreicht
+	LiveKit connected, but no sound came back	Mit LiveKit verbunden, aber kein Ton kam zurück

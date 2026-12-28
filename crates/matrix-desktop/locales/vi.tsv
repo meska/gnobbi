@@ -925,3 +925,15 @@ emoji	Pin	Ghim
 	Noise suppression	Giảm tiếng ồn
 	Automatic gain	Tự động điều chỉnh âm lượng
 	Audio quality	Chất lượng âm thanh
+	Test	Kiểm tra
+	Testing…	Đang kiểm tra…
+	Call server	Máy chủ cuộc gọi
+	Test tone sent and received through LiveKit	Âm thử đã được gửi và nhận qua LiveKit
+	The homeserver did not answer	Máy chủ nhà không phản hồi
+	The homeserver has no sticky events (MSC4354)	Máy chủ nhà không có sự kiện dính (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Máy chủ nhà không có sự kiện trì hoãn (MSC4140)
+	The homeserver offers no LiveKit transport	Máy chủ nhà không cung cấp kênh LiveKit
+	No chat to test with	Không có cuộc trò chuyện nào để kiểm tra
+	No LiveKit token received	Không nhận được mã LiveKit
+	LiveKit not reached	Không kết nối được LiveKit
+	LiveKit connected, but no sound came back	Đã kết nối LiveKit nhưng không có âm thanh trở lại

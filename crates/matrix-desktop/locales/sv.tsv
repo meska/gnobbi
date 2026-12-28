@@ -924,3 +924,15 @@ emoji	Pin	Häftstift
 	Noise suppression	Brusreducering
 	Automatic gain	Automatisk förstärkning
 	Audio quality	Ljudkvalitet
+	Test	Testa
+	Testing…	Testar…
+	Call server	Samtalsserver
+	Test tone sent and received through LiveKit	Testtonen skickades och togs emot via LiveKit
+	The homeserver did not answer	Hemservern svarade inte
+	The homeserver has no sticky events (MSC4354)	Hemservern saknar klistriga händelser (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Hemservern saknar fördröjda händelser (MSC4140)
+	The homeserver offers no LiveKit transport	Hemservern erbjuder ingen LiveKit-transport
+	No chat to test with	Ingen chatt att testa med
+	No LiveKit token received	Ingen LiveKit-token mottagen
+	LiveKit not reached	LiveKit kunde inte nås
+	LiveKit connected, but no sound came back	LiveKit anslutet, men inget ljud kom tillbaka

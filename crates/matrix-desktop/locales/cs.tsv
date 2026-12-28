@@ -838,3 +838,15 @@ emoji	Pin	Špendlík
 	Noise suppression	Potlačení šumu
 	Automatic gain	Automatické zesílení
 	Audio quality	Kvalita zvuku
+	Test	Vyzkoušet
+	Testing…	Zkouší se…
+	Call server	Server pro hovory
+	Test tone sent and received through LiveKit	Testovací tón byl odeslán a přijat přes LiveKit
+	The homeserver did not answer	Homeserver neodpověděl
+	The homeserver has no sticky events (MSC4354)	Homeserver nemá sticky události (MSC4354)
+	The homeserver has no delayed events (MSC4140)	Homeserver nemá odložené události (MSC4140)
+	The homeserver offers no LiveKit transport	Homeserver nenabízí transport LiveKit
+	No chat to test with	Žádný chat pro vyzkoušení
+	No LiveKit token received	Nepřišel žádný token LiveKit
+	LiveKit not reached	LiveKit není dostupný
+	LiveKit connected, but no sound came back	LiveKit připojen, ale zvuk se nevrátil
