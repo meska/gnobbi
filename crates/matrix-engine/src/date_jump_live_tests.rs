@@ -186,6 +186,52 @@ fn disposable_date_jump_thumbnails_come_from_the_device_only() {
     });
 }
 
+/// A day many pages back, asked once, in the app's conditions: the event cache on and the live end of the room already read.
+#[test]
+#[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]
+fn disposable_date_jump_far_back_lands_at_the_first_ask() {
+    runtime().block_on(async {
+        for (account, encrypted) in [(660, false), (670, true)] {
+            let state = if encrypted { serde_json::json!([{"type":"m.room.encryption","state_key":"","content":{"algorithm":"m.megolm.v1.aes-sha2"}}]) } else { serde_json::json!([]) };
+            let f = DateFixture::new(account, state).await;
+            let events = f.client.event_cache().expect("event cache");
+            f.client.encryption().wait_for_e2ee_initialization_tasks().await;
+            f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+            let room = f.client.get_room(&matrix_sdk::ruma::RoomId::parse(&f.room).unwrap()).unwrap();
+            use matrix_sdk::ruma::events::{relation::Thread, room::message::{Relation, RoomMessageEventContent as Msg}};
+            let mut sent: Vec<matrix_sdk::ruma::OwnedEventId> = Vec::new();
+            for i in 0..400 {
+                sent.push(room.send(Msg::text_plain(format!("m{i:03}"))).await.unwrap().response.event_id);
+                // Right after the day's first message: a busy thread, none of it a row of the chat.
+                if i == 10 {
+                    for n in 0..30 {
+                        let mut reply = Msg::text_plain(format!("reply {n}"));
+                        reply.relates_to = Some(Relation::Thread(Thread::plain(sent[0].clone(), sent[0].clone())));
+                        room.send(reply).await.unwrap();
+                    }
+                }
+                if i % 50 == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
+            f.client.sync_once(matrix_sdk::config::SyncSettings::default()).await.unwrap();
+            let (cache, _keep) = events.room(room.room_id()).await.unwrap();
+            cache.pagination().run_backwards_once(20).await.unwrap();
+            let event = room.event(&sent[10], None).await.unwrap();
+            let since: serde_json::Value = serde_json::from_str(event.raw().json().get()).unwrap();
+            let view = f.open(since["origin_server_ts"].as_u64().unwrap()).await.expect("open");
+            assert_eq!(view.target.as_str(), sent[10].as_str());
+            let after = |view: &crate::date_jump::DateView| view.events.len() - 1 - view.events.iter().position(|e| e.event_id == view.target).expect("the target is a row");
+            println!("FAR encrypted={encrypted} rows={} after_target={} last={:?}", view.events.len(), after(&view), date_bodies(&view).last());
+            // One answer holds what follows the day's first message: a screen is not left filled by the days before.
+            assert!(after(&view) >= 20, "rows after the day's first message: {}", after(&view));
+            let more = f.page(true).await;
+            println!("FAR encrypted={encrypted} paged: after_target={} last={:?}", after(&more), date_bodies(&more).last());
+            assert!(after(&more) >= after(&view) + 40, "a page shows in its own answer: {} -> {}", after(&view), after(&more));
+        }
+    });
+}
+
 /// A member who joined later than the day asked, in a room whose history they cannot read: the first message they can.
 #[test]
 #[ignore = "requires disposable homeserver; needs the external test harness (not in this repo)"]

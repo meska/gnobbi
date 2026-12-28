@@ -160,22 +160,31 @@ async fn first_message(room: &Room, since_ms: u64) -> Result<OwnedEventId, DateE
     Err(DateError::NoMessage)
 }
 
-async fn open(room: &Room, scope: RoomScope, since_ms: u64) -> Result<Open, DateError> {
+/// A timeline on `target`, holding all its event cache does. The SDK applies a page to a live timeline in a task of its own,
+/// so right after `paginate_*` it may still miss it: build a new one to read it (no request; drop the old one after).
+async fn focused(room: &Room, target: &EventId) -> Result<Arc<Timeline>, DateError> {
     use matrix_sdk_ui::timeline::RoomExt;
-    let target = first_message(room, since_ms).await?;
+    let target = OwnedEventId::try_from(target.as_str()).map_err(|_| DateError::Unavailable)?;
     let timeline = room
         .timeline_builder()
         .with_focus(TimelineFocus::Event {
-            target: target.clone(),
+            target,
             num_context_events: PAGE,
             thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
         })
         .build()
         .await
         .map_err(|_| DateError::Unavailable)?;
+    Ok(Arc::new(timeline))
+}
+
+async fn open(room: &Room, scope: RoomScope, since_ms: u64) -> Result<Open, DateError> {
+    let target = EventId::new(first_message(room, since_ms).await?.as_str());
+    let first = focused(room, &target).await?;
     // A first page forwards: the day is read downwards, and it tells whether the live end is already here.
-    let at_end = timeline.paginate_forwards(PAGE).await.map_err(|_| DateError::Unavailable)?;
-    Ok(Open { scope, timeline: Arc::new(timeline), target: EventId::new(target.as_str()), at_start: false, at_end })
+    let at_end = first.paginate_forwards(PAGE).await.map_err(|_| DateError::Unavailable)?;
+    let timeline = focused(room, &target).await?;
+    Ok(Open { scope, timeline, target, at_start: false, at_end })
 }
 
 async fn view(timelines: &Timelines, room: &Room, open: &Open) -> DateView {
@@ -297,7 +306,11 @@ pub(crate) async fn run(client: Client, timelines: Timelines, slot: Slot, accoun
             let result = match (room_of(&client, account, &scope), held.as_mut().filter(|o| o.scope == scope)) {
                 (Some(room), Some(open)) => {
                     let paged = tokio::time::timeout(DEADLINE, async {
-                        if newer { open.timeline.paginate_forwards(PAGE).await } else { open.timeline.paginate_backwards(PAGE).await }
+                        let reached = if newer { open.timeline.paginate_forwards(PAGE).await } else { open.timeline.paginate_backwards(PAGE).await };
+                        let reached = reached.map_err(|_| DateError::Unavailable)?;
+                        // The new one subscribes before the old one goes: the cache keeps its pages.
+                        open.timeline = focused(&room, &open.target).await?;
+                        Ok::<_, DateError>(reached)
                     })
                     .await;
                     match paged {

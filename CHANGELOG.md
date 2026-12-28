@@ -3,6 +3,7 @@
 ## Non ancora rilasciato
 
 - «Vai alla data»: mesi, giorni e frecce fuori dal periodo della stanza sono chiaramente grigi in tutti i temi e non si possono toccare.
+- Vai alla data: basta un tocco. Il giorno scelto si apre già con i messaggi che seguono il primo, anche quando dopo ci sono risposte in thread, reazioni o modifiche (prima restava in fondo, sotto i giorni precedenti).
 - Messaggi vocali: lo stato della trascrizione (e della traduzione) e i pulsanti «Annulla», «Scarica» e «Riprova» stanno su una riga allineata; il pulsante che non ci sta va a capo intero.
 - Foto e GIF inviate con il tipo sbagliato (per esempio un WebP dichiarato JPEG) si aprono anche scorrendo nel visualizzatore, senza «Impossibile aprire il contenuto»; quelle animate si muovono.
 - Messaggi vocali: sotto la trascrizione c'è «Traduci», nella lingua di Gnobbi (italiano, inglese, francese, tedesco o spagnolo). La traduzione avviene sul dispositivo, dopo aver scaricato il modello con il tuo consenso; su iPhone serve iOS 26.
