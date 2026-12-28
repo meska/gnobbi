@@ -1057,6 +1057,9 @@ message	Unpin	Lösen
 	Spanish	Spanisch
 	Transcribe	Transkribieren
 	Hide transcription	Transkription ausblenden
+	Translate	Übersetzen
+	Hide translation	Übersetzung ausblenden
+	Translation failed	Übersetzung fehlgeschlagen
 	Download · 60 MB	Herunterladen · 60 MB
 	Download {n} %	Download {n} %
 	In progress	In Arbeit

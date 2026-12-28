@@ -1664,12 +1664,13 @@ impl Session {
         }
         for update in self.speech_back.poll() {
             let avail = matrix_engine::transcribe::availability(&self.speech_run.lang());
-            changed |= !matches!(update, Update::Progress(_));
+            changed |= !matches!(update, Update::Progress(_) | Update::Translation(crate::speech_job::TranslationUpdate::Progress { .. }));
             match update {
                 Update::Checked(installed) => self.speech_run.set_checked(&mut self.speech, &mut self.transcripts, avail, installed),
                 Update::Progress(percent) => self.speech_run.on_download_progress(&mut self.speech, percent),
                 Update::Downloaded(outcome) => self.speech_run.on_download(&mut self.speech, &mut self.transcripts, avail, outcome),
                 Update::Event(event) => self.speech_run.on_event(&mut self.speech, &mut self.transcripts, event),
+                Update::Translation(update) => self.speech_run.on_translation(&mut self.speech, &mut self.transcripts, update),
             }
         }
         for order in std::mem::take(&mut self.speech_run.orders) {

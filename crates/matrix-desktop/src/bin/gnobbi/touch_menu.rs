@@ -124,6 +124,10 @@ pub enum Action {
     Transcribe,
     #[cfg(feature = "stt-whisper")]
     HideTranscript,
+    #[cfg(feature = "stt-whisper")]
+    Translate,
+    #[cfg(feature = "stt-whisper")]
+    HideTranslation,
     EndPoll,
     /// Takes back the first tap on «Close poll».
     Cancel,
@@ -150,6 +154,8 @@ impl Action {
             Action::Save => Icon::DownloadSimple,
             #[cfg(feature = "stt-whisper")]
             Action::Transcribe | Action::HideTranscript => Icon::ChatCircleDots,
+            #[cfg(feature = "stt-whisper")]
+            Action::Translate | Action::HideTranslation => Icon::Globe,
             Action::EndPoll => Icon::ChartBarHorizontal,
             Action::Cancel => Icon::X,
             Action::Report => Icon::WarningCircle,
@@ -177,6 +183,10 @@ impl Action {
             (Action::Transcribe, _) => i18n::t("Transcribe"),
             #[cfg(feature = "stt-whisper")]
             (Action::HideTranscript, _) => i18n::t("Hide transcription"),
+            #[cfg(feature = "stt-whisper")]
+            (Action::Translate, _) => i18n::t("Translate"),
+            #[cfg(feature = "stt-whisper")]
+            (Action::HideTranslation, _) => i18n::t("Hide translation"),
             (Action::EndPoll, false) => i18n::t("Close poll"),
             (Action::EndPoll, true) => i18n::t("Confirm closing"),
             (Action::Cancel, _) => i18n::t("Cancel"),
@@ -252,10 +262,15 @@ pub fn entries(s: &Session) -> Option<(MessagePermissions, Vec<(Action, bool)>)>
         with_copy_image(&mut list, text);
     }
     #[cfg(feature = "stt-whisper")]
-    if let Some(e) = e.filter(|e| crate::transcription::eligible(e))
-        && let Some(action) = crate::transcription::menu(crate::transcription::support(), s.speech.rows.get(&e.id))
-    {
-        list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), action);
+    if let Some(e) = e.filter(|e| crate::transcription::eligible(e)) {
+        let transcript = s.speech.rows.get(&e.id);
+        let offered = [
+            crate::transcription::menu(crate::transcription::support(), transcript),
+            crate::transcription::translation_menu(cfg!(feature = "mt-local"), i18n::current(), transcript, s.speech.translations.get(&e.id)),
+        ];
+        for action in offered.into_iter().flatten() {
+            list.insert(list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len()), action);
+        }
     }
     if let Some((_, name)) = file(e) {
         let at = list.iter().position(|a| *a == Action::Delete).unwrap_or(list.len());
@@ -466,7 +481,7 @@ pub fn read_rows(ui: &mut egui::Ui, h: f32, readers: &[Reader], avatars: &crate:
 pub fn apply(ctx: &egui::Context, s: &mut Session, action: Action) {
     match action {
         #[cfg(feature = "stt-whisper")]
-        Action::Transcribe | Action::HideTranscript => {
+        Action::Transcribe | Action::HideTranscript | Action::Translate | Action::HideTranslation => {
             s.speech.action = s.ops.selection().cloned().map(|id| (id, crate::transcription::press(action)));
             s.close_menu();
         }

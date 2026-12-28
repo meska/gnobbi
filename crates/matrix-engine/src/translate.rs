@@ -1,6 +1,6 @@
 //! Local translation of a transcript (OPUS-MT on CTranslate2), in memory only: nothing here formats, logs or writes text.
 //! shortcut: the token buffers inside ct2rs/CTranslate2 are freed without being zeroized; needs an upstream change.
-use crate::transcribe::{LANGUAGES, Lang, SttError, Transcript};
+use crate::transcribe::{Lang, SttError, Transcript};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use zeroize::Zeroizing;
 
@@ -12,18 +12,9 @@ const BATCH: usize = 8;
 /// Folder of the verified model of a pair («it-en»).
 pub type OpenPair = dyn Fn(&str) -> Result<PathBuf, SttError> + Send + Sync;
 
-/// The pairs to run in order: direct when one side is English, through English otherwise.
 fn route(from: &Lang, to: &Lang) -> Result<Vec<String>, SttError> {
-    let served = |l: &Lang| match l {
-        Lang::Tag(t) => LANGUAGES.iter().find(|(code, _)| code == t).map(|(code, _)| *code),
-        Lang::Auto => None,
-    };
-    let (Some(from), Some(to)) = (served(from), served(to)) else { return Err(SttError::Unsupported) };
-    Ok(match (from, to) {
-        _ if from == to => Vec::new(),
-        ("en", _) | (_, "en") => vec![format!("{from}-{to}")],
-        _ => vec![format!("{from}-en"), format!("en-{to}")],
-    })
+    let (Lang::Tag(from), Lang::Tag(to)) = (from, to) else { return Err(SttError::Unsupported) };
+    crate::transcribe::translation_route(from, to).ok_or(SttError::Unsupported)
 }
 
 /// Slices of `text` (no copies): one per sentence, long ones every `MAX_WORDS` words.

@@ -9,6 +9,18 @@ pub enum Lang { Auto, Tag(String) }
 /// The five languages of the first version: whisper code and Apple locale, in one place.
 pub const LANGUAGES: [(&str, &str); 5] = [("it", "it-IT"), ("en", "en-US"), ("fr", "fr-FR"), ("de", "de-DE"), ("es", "es-ES")];
 
+/// The translation pairs to run in order («it-en»): direct when one side is English, through English otherwise.
+/// `None` if a language is not served.
+pub fn translation_route(from: &str, to: &str) -> Option<Vec<String>> {
+    let served = |code: &str| LANGUAGES.iter().any(|(c, _)| *c == code);
+    if !served(from) || !served(to) { return None; }
+    Some(match (from, to) {
+        _ if from == to => Vec::new(),
+        ("en", _) | (_, "en") => vec![format!("{from}-{to}")],
+        _ => vec![format!("{from}-en"), format!("en-{to}")],
+    })
+}
+
 impl Lang {
     /// Apple locale for a served language; `None` for anything else (`Auto` is the system locale, decided by Swift).
     pub fn apple_locale(&self) -> Option<&'static str> {

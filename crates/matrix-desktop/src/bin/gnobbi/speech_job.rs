@@ -4,6 +4,8 @@
 use crate::transcription::{Error, Model, Press, Row, View};
 use matrix_desktop::{AppDirs, models, transcript_cache::{Generation, Key, TranscriptCache}};
 use matrix_domain::{EventId, ScopedTimelineId, TimelineId};
+#[cfg(feature = "mt-local")]
+use matrix_engine::translate::{TranslateCommand, TranslateEvent};
 use matrix_engine::transcribe::{self, Availability, EngineId, Lang, Pcm16k, SttError, TranscribeCommand, TranscribeEvent, Transcript};
 use std::{collections::{HashMap, VecDeque}, sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering}, mpsc}};
 use zeroize::Zeroizing;
@@ -18,6 +20,28 @@ pub enum Order {
     Download(Lang),
     CancelDownload,
     DeleteModel,
+    Translate { job: u64, transcript: Transcript, from: Lang, to: Lang, cancel: Arc<AtomicBool> },
+    FetchPair { job: u64, from: String, to: &'static str, cancel: Arc<AtomicBool> },
+}
+
+/// The translation job of one note.
+struct Translating {
+    job: u64,
+    cancel: Arc<AtomicBool>,
+    generation: Generation,
+    /// Where the result is cached.
+    key: Key,
+    from: String,
+    to: &'static str,
+}
+
+pub enum TranslationUpdate {
+    /// Models of the pair not on disk: their size in MB.
+    Missing { job: u64, mb: u64 },
+    Progress { job: u64, percent: u8 },
+    Fetched { job: u64, outcome: Result<(), String> },
+    Done { job: u64, text: Zeroizing<String> },
+    Failed { job: u64, error: SttError },
 }
 
 enum Stage { Fetching, Running }
@@ -51,11 +75,12 @@ pub struct Run {
     /// The download was asked from the settings: a row cancelling does not stop it.
     settings_download: bool,
     next_job: u64,
+    translating: HashMap<ScopedTimelineId, Translating>,
 }
 
 impl Default for Run {
     fn default() -> Self {
-        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: false, settings_download: false, next_job: 0 }
+        Self { orders: Vec::new(), lang: Lang::Auto, engine: transcribe::engine_id(), model: Model::Absent, checked: false, unchecked: Vec::new(), queue: VecDeque::new(), active: None, waiting: Vec::new(), hashes: HashMap::new(), delete_after: false, settings_download: false, next_job: 0, translating: HashMap::new() }
     }
 }
 
@@ -76,7 +101,13 @@ fn digest(pcm: &Pcm16k) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn result(text: &Zeroizing<String>) -> Row { Row::Result(Arc::new(Zeroizing::new(text.to_string()))) }
+fn result(text: &Zeroizing<String>, spoken: Option<String>) -> Row { Row::Result(Arc::new(Zeroizing::new(text.to_string())), spoken) }
+
+/// The language of a transcript: what the engine detected, else the one the user chose.
+/// The Apple engine detects none: with «Auto» there is nothing to translate from.
+fn spoken(detected: &Option<String>, asked: &Lang) -> Option<String> {
+    detected.clone().or_else(|| match asked { Lang::Tag(code) => Some(code.clone()), Lang::Auto => None })
+}
 
 /// `None`: the user cancelled, nothing to say.
 pub fn download_error(message: &str) -> Option<Error> {
@@ -111,7 +142,15 @@ impl Run {
                 rows(view).insert(id, Row::Download(pct));
             }
             Press::Cancel => self.cancel(view, id),
-            Press::Hide => { rows(view).remove(&id); }
+            Press::Hide => { rows(view).remove(&id); self.drop_translation(view, &id); }
+            Press::Translate(to) => self.translate(view, cache, id, to),
+            Press::FetchTranslation => {
+                let Some(t) = self.translating.get(&id) else { return };
+                if !matches!(translations(view).get(&id), Some(Row::ConsentPair(_))) { return; }
+                self.orders.push(Order::FetchPair { job: t.job, from: t.from.clone(), to: t.to, cancel: t.cancel.clone() });
+                translations(view).insert(id, Row::Download(0));
+            }
+            Press::CancelTranslation | Press::HideTranslation => self.drop_translation(view, &id),
             Press::Delete => {}
         }
     }
@@ -128,12 +167,12 @@ impl Run {
 
     fn start(&mut self, view: &mut View, cache: &mut TranscriptCache, avail: Availability, id: ScopedTimelineId) {
         if avail == Availability::Unsupported || key(&id, [0; 32], &self.engine, &self.lang).is_none() { return; }
-        if matches!(rows(view).get(&id), Some(Row::Consent | Row::Download(_) | Row::Queued | Row::Running(_) | Row::Result(_))) { return; }
+        if matches!(rows(view).get(&id), Some(Row::Consent | Row::Download(_) | Row::Queued | Row::Running(_) | Row::Result(..))) { return; }
         if let Some(hash) = self.hashes.get(&id).copied()
             && let Some(key) = key(&id, hash, &self.engine, &self.lang)
             && let Some(hit) = cache.get(&key)
         {
-            rows(view).insert(id, result(&hit.text));
+            rows(view).insert(id, result(&hit.text, spoken(&hit.lang, &self.lang)));
             return;
         }
         if !self.checked { rows(view).insert(id.clone(), Row::Queued); self.unchecked.push(id); return; }
@@ -239,7 +278,7 @@ impl Run {
         let id = a.id.clone();
         self.hashes.insert(id.clone(), hash);
         if let Some(key) = key(&id, hash, &self.engine, &a.lang) && let Some(hit) = cache.get(&key) {
-            rows(view).insert(id, result(&hit.text));
+            rows(view).insert(id, result(&hit.text, spoken(&hit.lang, &a.lang)));
             return self.finish(view, cache);
         }
         a.stage = Stage::Running;
@@ -260,7 +299,7 @@ impl Run {
                 if !a.cancel.load(Ordering::Acquire) && let Some(hash) = a.hash && let Some(key) = key(&a.id, hash, &self.engine, &a.lang) {
                     let copy = Transcript { text: Zeroizing::new(transcript.text.to_string()), lang: transcript.lang.clone(), engine: transcript.engine.clone() };
                     // A stale result is neither stored nor shown.
-                    if cache.put_if_current(a.generation, key, copy) { rows(view).insert(a.id, result(&transcript.text)); } else { rows(view).remove(&a.id); }
+                    if cache.put_if_current(a.generation, key, copy) { rows(view).insert(a.id, result(&transcript.text, spoken(&transcript.lang, &a.lang))); } else { rows(view).remove(&a.id); }
                 }
                 self.finish(view, cache);
             }
@@ -288,12 +327,76 @@ impl Run {
         self.finish(view, cache);
     }
 
+    fn translate(&mut self, view: &mut View, cache: &mut TranscriptCache, id: ScopedTimelineId, to: &'static str) {
+        if matches!(translations(view).get(&id), Some(Row::ConsentPair(_) | Row::Download(_) | Row::Running(_) | Row::Result(..))) { return; }
+        let Some(Row::Result(_, Some(from))) = rows(view).get(&id) else { return };
+        let from = from.clone();
+        let Some(hash) = self.hashes.get(&id).copied() else { return };
+        let Some(mut key) = key(&id, hash, &self.engine, &Lang::Tag(from.clone())) else { return };
+        key.target = Some(Lang::Tag(to.to_owned()));
+        if let Some(hit) = cache.get(&key) {
+            translations(view).insert(id, result(&hit.text, None));
+            return;
+        }
+        self.next_job += 1;
+        let t = Translating { job: self.next_job, cancel: Arc::new(AtomicBool::new(false)), generation: cache.generation(), key, from, to };
+        self.translating.insert(id.clone(), t);
+        self.submit(view, cache, id);
+    }
+
+    /// Hands the shown transcript to the translation worker (again, after the models of its pair arrived).
+    fn submit(&mut self, view: &mut View, cache: &TranscriptCache, id: ScopedTimelineId) {
+        let Some(Row::Result(text, _)) = rows(view).get(&id) else { return self.drop_translation(view, &id) };
+        let transcript = Transcript { text: Zeroizing::new(text.to_string()), lang: None, engine: self.engine.clone() };
+        let Some(t) = self.translating.get_mut(&id) else { return };
+        t.generation = cache.generation();
+        self.orders.push(Order::Translate { job: t.job, transcript, from: Lang::Tag(t.from.clone()), to: Lang::Tag(t.to.to_owned()), cancel: t.cancel.clone() });
+        translations(view).insert(id, Row::Running(None));
+    }
+
+    fn drop_translation(&mut self, view: &mut View, id: &ScopedTimelineId) {
+        if let Some(t) = self.translating.remove(id) { t.cancel.store(true, Ordering::Release); }
+        translations(view).remove(id);
+    }
+
+    /// An answer for a job nobody waits for any more (cancelled, hidden, redacted) is dropped.
+    pub fn on_translation(&mut self, view: &mut View, cache: &mut TranscriptCache, update: TranslationUpdate) {
+        use TranslationUpdate as U;
+        let (U::Missing { job, .. } | U::Progress { job, .. } | U::Fetched { job, .. } | U::Done { job, .. } | U::Failed { job, .. }) = &update;
+        let Some(id) = self.translating.iter().find(|(_, t)| t.job == *job).map(|(id, _)| id.clone()) else { return };
+        let end = |error: Option<Error>| error.map(Row::Failed);
+        let row = match update {
+            U::Missing { mb, .. } => { translations(view).insert(id, Row::ConsentPair(mb)); return; }
+            U::Progress { percent, .. } => { translations(view).insert(id, Row::Download(percent)); return; }
+            U::Fetched { outcome: Ok(()), .. } => return self.submit(view, cache, id),
+            U::Fetched { outcome: Err(message), .. } => end(download_error(&message)),
+            U::Done { text, .. } => {
+                let Some(t) = self.translating.remove(&id) else { return };
+                let row = result(&text, None);
+                let value = Transcript { text, lang: Some(t.to.to_owned()), engine: t.key.engine.clone() };
+                // A stale result is neither stored nor shown.
+                if cache.put_if_current(t.generation, t.key, value) { translations(view).insert(id, row); } else { translations(view).remove(&id); }
+                return;
+            }
+            U::Failed { error, .. } => end(match error {
+                SttError::Cancelled => None,
+                SttError::ModelInvalid => Some(Error::Invalid),
+                SttError::Unsupported => Some(Error::Language),
+                _ => Some(Error::Translation),
+            }),
+        };
+        self.translating.remove(&id);
+        match row { Some(r) => translations(view).insert(id, r), None => translations(view).remove(&id) };
+    }
+
     /// A redaction, a gap or a removal reached the cache: what it covered leaves the view and no late answer comes back.
     pub fn forget(&mut self, view: &mut View, account: u64, room: Option<&str>, events: &[String]) {
         let hit = |id: &ScopedTimelineId| id.scope.account_id.as_u64() == account
             && room.is_none_or(|r| id.scope.room_id.as_str() == r)
             && (events.is_empty() || matches!(&id.id, TimelineId::Server(e) if events.iter().any(|x| x == e.as_str())));
         rows(view).retain(|id, _| !hit(id));
+        translations(view).retain(|id, _| !hit(id));
+        self.translating.retain(|id, t| { if hit(id) { t.cancel.store(true, Ordering::Release); } !hit(id) });
         self.queue.retain(|id| !hit(id));
         self.unchecked.retain(|id| !hit(id));
         self.waiting.retain(|id| !hit(id));
@@ -304,6 +407,8 @@ impl Run {
     /// Logout, account change, session replaced: nothing of the account stays in view or in flight.
     pub fn reset(&mut self, view: &mut View) {
         rows(view).clear();
+        translations(view).clear();
+        for (_, t) in self.translating.drain() { t.cancel.store(true, Ordering::Release); }
         (self.queue, self.unchecked, self.waiting) = Default::default();
         self.hashes.clear();
         self.cancel_active();
@@ -312,6 +417,7 @@ impl Run {
 }
 
 fn rows(view: &mut View) -> &mut HashMap<ScopedTimelineId, Row> { Arc::make_mut(&mut view.rows) }
+fn translations(view: &mut View) -> &mut HashMap<ScopedTimelineId, Row> { Arc::make_mut(&mut view.translations) }
 
 /// The parts of the work that are not the engine's media lane.
 pub struct Back {
@@ -322,13 +428,20 @@ pub struct Back {
     download: Option<(Arc<AtomicBool>, Arc<AtomicU8>, mpsc::Receiver<Result<(), String>>)>,
     check: Option<mpsc::Receiver<bool>>,
     checking: bool,
+    #[cfg(feature = "mt-local")]
+    translator: Option<Translator>,
+    translation_pending: Vec<TranslationUpdate>,
+    fetches: Vec<(u64, Arc<AtomicU8>, mpsc::Receiver<Result<(), String>>)>,
 }
 
-pub enum Update { Checked(bool), Progress(u8), Downloaded(Result<(), String>), Event(TranscribeEvent) }
+#[cfg(feature = "mt-local")]
+type Translator = (Box<dyn Fn(TranslateCommand) -> bool>, mpsc::Receiver<TranslateEvent>);
+
+pub enum Update { Checked(bool), Progress(u8), Downloaded(Result<(), String>), Event(TranscribeEvent), Translation(TranslationUpdate) }
 
 impl Back {
     pub fn new(dirs: AppDirs) -> Self {
-        Self { dirs, ctx: None, worker: None, pending: Vec::new(), download: None, check: None, checking: false }
+        Self { dirs, ctx: None, worker: None, pending: Vec::new(), download: None, check: None, checking: false, #[cfg(feature = "mt-local")] translator: None, translation_pending: Vec::new(), fetches: Vec::new() }
     }
 
     pub fn set_ctx(&mut self, ctx: &eframe::egui::Context) {
@@ -361,6 +474,8 @@ impl Back {
             Order::DeleteModel => {
                 if let Ok(path) = models::path(&self.dirs, &models::MODELS[0]) { let _ = std::fs::remove_file(path); }
             }
+            Order::Translate { job, transcript, from, to, cancel } => self.translate(job, transcript, from, to, cancel),
+            Order::FetchPair { job, from, to, cancel } => self.fetch_pair(job, pair_models(&from, to), cancel),
             Order::Fetch(_) | Order::CancelFetch => {}
         }
     }
@@ -386,6 +501,76 @@ impl Back {
             self.worker = Some((Box::new(move |c| commands.try_send(c).is_ok()), receiver));
         }
         self.worker.as_ref().map(|(send, _)| &**send)
+    }
+
+    fn translate(&mut self, job: u64, transcript: Transcript, from: Lang, to: Lang, cancel: Arc<AtomicBool>) {
+        let (Lang::Tag(a), Lang::Tag(b)) = (&from, &to) else { return };
+        // Sizes only, no hashing here: the worker verifies each model before loading it.
+        let missing: u64 = pair_models(a, b).into_iter().filter(|m| !models::path(&self.dirs, m).is_ok_and(|p| p.is_dir())).map(|m| m.size).sum();
+        if missing > 0 {
+            self.translation_pending.push(TranslationUpdate::Missing { job, mb: missing / 1_000_000 });
+            return;
+        }
+        #[cfg(feature = "mt-local")]
+        {
+            let dirs = self.dirs.clone();
+            let open = Arc::new(move |pair: &str| {
+                let model = pair_model(pair).ok_or(SttError::Unsupported)?;
+                // A damaged model is removed, so that «Retry» asks to download it again.
+                models::open_dir(&dirs, model).map_err(|_| { let _ = models::delete(&dirs, model); SttError::ModelInvalid })
+            });
+            let command = TranslateCommand { id: job, transcript, from, to, open, cancel };
+            if self.translator().is_some_and(|send| send(command)) { return; }
+        }
+        #[cfg(not(feature = "mt-local"))]
+        drop((transcript, cancel));
+        self.translation_pending.push(TranslationUpdate::Failed { job, error: SttError::Engine });
+    }
+
+    #[cfg(feature = "mt-local")]
+    fn translator(&mut self) -> Option<&dyn Fn(TranslateCommand) -> bool> {
+        if self.translator.is_none() {
+            let (commands, from_thread) = mpsc::channel();
+            let (events, receiver) = mpsc::channel();
+            let ctx = self.ctx.clone();
+            std::thread::Builder::new().name("translate".into()).spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+                rt.block_on(async move {
+                    let (command, mut done) = matrix_engine::translate::start_translation_worker();
+                    if commands.send(command).is_err() { return; }
+                    while let Some(event) = done.recv().await {
+                        if events.send(event).is_err() { break; }
+                        if let Some(ctx) = &ctx { ctx.request_repaint(); }
+                    }
+                });
+            }).ok()?;
+            let commands = from_thread.recv().ok()?;
+            self.translator = Some((Box::new(move |c| commands.try_send(c).is_ok()), receiver));
+        }
+        self.translator.as_ref().map(|(send, _)| &**send)
+    }
+
+    fn fetch_pair(&mut self, job: u64, pair: Vec<&'static models::Model>, cancel: Arc<AtomicBool>) {
+        let (percent, (tx, rx)) = (Arc::new(AtomicU8::new(0)), mpsc::channel());
+        self.fetches.push((job, percent.clone(), rx));
+        let (dirs, ctx) = (self.dirs.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let (total, mut before) = (pair.iter().map(|m| m.size).sum::<u64>().max(1), 0);
+            let outcome = pair.into_iter().try_for_each(|model| {
+                loop {
+                    let done = models::download(&dirs, model, &cancel, &mut |bytes| percent.store(((before + bytes).saturating_mul(100) / total).min(100) as u8, Ordering::Relaxed));
+                    // Another note or the settings row holds this model: wait for it instead of failing.
+                    if done.as_ref().is_err_and(|e| e == "download in progress") && !cancel.load(Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        continue;
+                    }
+                    before += model.size;
+                    break done;
+                }
+            });
+            let _ = tx.send(outcome);
+            if let Some(ctx) = ctx { ctx.request_repaint(); }
+        });
     }
 
     fn begin_download(&mut self, lang: Lang) {
@@ -414,8 +599,36 @@ impl Back {
                 Err(mpsc::TryRecvError::Disconnected) => { self.download = None; out.push(Update::Downloaded(Err("download thread".into()))); }
             }
         }
+        out.extend(self.translation_pending.drain(..).map(Update::Translation));
+        #[cfg(feature = "mt-local")]
+        if let Some((_, receiver)) = &self.translator {
+            out.extend(receiver.try_iter().map(|event| Update::Translation(match event {
+                TranslateEvent::Done { id, text } => TranslationUpdate::Done { job: id, text },
+                TranslateEvent::Failed { id, error } => TranslationUpdate::Failed { job: id, error },
+            })));
+        }
+        let ctx = &self.ctx;
+        self.fetches.retain(|(job, percent, rx)| {
+            let (update, waiting) = match rx.try_recv() {
+                Ok(outcome) => (TranslationUpdate::Fetched { job: *job, outcome }, false),
+                Err(mpsc::TryRecvError::Empty) => (TranslationUpdate::Progress { job: *job, percent: percent.load(Ordering::Relaxed) }, true),
+                Err(mpsc::TryRecvError::Disconnected) => (TranslationUpdate::Fetched { job: *job, outcome: Err("download thread".into()) }, false),
+            };
+            if waiting && let Some(ctx) = ctx { ctx.request_repaint_after(std::time::Duration::from_millis(200)); }
+            out.push(Update::Translation(update));
+            waiting
+        });
         out
     }
+}
+
+fn pair_model(pair: &str) -> Option<&'static models::Model> {
+    models::MODELS.iter().find(|m| m.id.strip_prefix("opus-mt-") == Some(pair))
+}
+
+/// The models a translation needs: one, or two through English.
+fn pair_models(from: &str, to: &str) -> Vec<&'static models::Model> {
+    matrix_engine::transcribe::translation_route(from, to).unwrap_or_default().iter().filter_map(|pair| pair_model(pair)).collect()
 }
 
 fn download(dirs: &AppDirs, lang: &Lang, cancel: &AtomicBool, percent: &AtomicU8) -> Result<(), String> {
@@ -542,6 +755,75 @@ mod tests {
     }
 
     #[test]
+    fn a_translation_asks_for_its_models_is_cached_and_leaves_with_the_note() {
+        let (mut run, mut view, mut cache) = rig(true);
+        let note = id("$a");
+        let job = running(&mut run, &mut view, &mut cache, &note);
+        let heard = Transcript { text: Zeroizing::new("ciao".into()), lang: Some("it".into()), engine: EngineId::Apple };
+        run.on_event(&mut view, &mut cache, TranscribeEvent::Done { id: job, transcript: heard });
+        let ordered = |run: &mut Run| std::mem::take(&mut run.orders).into_iter().find_map(|o| match o {
+            Order::Translate { job, transcript, from, to, cancel } => Some((job, transcript.text.to_string(), from, to, cancel)),
+            _ => None,
+        });
+        let shown = |view: &View| view.translations.get(&note).cloned();
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("fr"));
+        let (job, text, from, to, _) = ordered(&mut run).expect("a job for the translator");
+        assert!(text == "ciao" && from == Lang::Tag("it".into()) && to == Lang::Tag("fr".into()));
+        assert!(matches!(shown(&view), Some(Row::Running(None))));
+
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Missing { job, mb: 132 });
+        assert!(matches!(shown(&view), Some(Row::ConsentPair(132))));
+        assert!(run.orders.is_empty(), "nothing is downloaded before the consent");
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::FetchTranslation);
+        assert!(matches!(run.orders.pop(), Some(Order::FetchPair { to: "fr", .. })));
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Progress { job, percent: 40 });
+        assert!(matches!(shown(&view), Some(Row::Download(40))));
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Fetched { job, outcome: Ok(()) });
+        assert_eq!(ordered(&mut run).map(|o| o.0), Some(job));
+
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Failed { job, error: SttError::Engine });
+        assert!(matches!(shown(&view), Some(Row::Failed(Error::Translation))));
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("fr"));
+        let (job, ..) = ordered(&mut run).expect("retry");
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, text: Zeroizing::new("salut".into()) });
+        assert!(matches!(shown(&view), Some(Row::Result(t, _)) if t.as_str() == "salut"));
+        assert!(matches!(view.rows.get(&note), Some(Row::Result(t, _)) if t.as_str() == "ciao"), "the transcript stays");
+
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::HideTranslation);
+        assert!(shown(&view).is_none());
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("fr"));
+        assert!(ordered(&mut run).is_none(), "cache hit");
+        assert!(matches!(shown(&view), Some(Row::Result(t, _)) if t.as_str() == "salut"));
+
+        // Another target is another entry; hiding the transcript cancels it and drops the late answer.
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::HideTranslation);
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("de"));
+        let (job, _, _, _, cancel) = ordered(&mut run).expect("a new job");
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Hide);
+        assert!(cancel.load(Ordering::Acquire));
+        run.on_translation(&mut view, &mut cache, TranslationUpdate::Done { job, text: Zeroizing::new("hallo".into()) });
+        assert!(shown(&view).is_none() && view.rows.get(&note).is_none());
+
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Start);
+        assert!(matches!(view.rows.get(&note), Some(Row::Result(_, Some(l))) if l == "it"), "the cached transcript keeps its language");
+        run.press(&mut view, &mut cache, NEEDS, note.clone(), Press::Translate("es"));
+        let (.., cancel) = ordered(&mut run).expect("a job");
+        run.forget(&mut view, 1, None, &[]);
+        assert!(cancel.load(Ordering::Acquire) && view.translations.is_empty());
+    }
+
+    #[test]
+    fn a_pair_that_is_not_on_disk_reports_its_size_without_a_worker() {
+        let dir = std::env::temp_dir().join(format!("gnobbi-translate-missing-{}", std::process::id()));
+        let mut back = Back::new(AppDirs { config: dir.join("c"), data: dir.join("d"), cache: dir.join("k") });
+        back.exec(Order::Translate { job: 3, transcript: Transcript { text: Zeroizing::new("ciao".into()), lang: None, engine: EngineId::Apple }, from: Lang::Tag("it".into()), to: Lang::Tag("fr".into()), cancel: Arc::new(AtomicBool::new(false)) });
+        let got = back.poll().into_iter().find_map(|u| if let Update::Translation(TranslationUpdate::Missing { job: 3, mb }) = u { Some(mb) } else { None });
+        assert_eq!(got, Some(pair_models("it", "fr").iter().map(|m| m.size).sum::<u64>() / 1_000_000));
+        assert_eq!(pair_models("it", "fr").len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unsupported_shows_and_starts_nothing() {
         let (mut run, mut view, mut cache) = rig(true);
         run.press(&mut view, &mut cache, Availability::Unsupported, id("$a"), Press::Start);
@@ -609,11 +891,11 @@ mod tests {
         run.on_event(&mut view, &mut cache, TranscribeEvent::Progress { id: job, fraction: 0.5 });
         assert!(matches!(view.rows.get(&a), Some(Row::Running(Some(50)))));
         run.on_event(&mut view, &mut cache, done(job, "ciao mondo"));
-        assert!(matches!(view.rows.get(&a), Some(Row::Result(t)) if t.as_str() == "ciao mondo"));
+        assert!(matches!(view.rows.get(&a), Some(Row::Result(t, _)) if t.as_str() == "ciao mondo"));
         run.press(&mut view, &mut cache, NEEDS, a.clone(), Press::Hide);
         assert!(view.rows.get(&a).is_none());
         run.press(&mut view, &mut cache, NEEDS, a.clone(), Press::Start);
-        assert!(matches!(view.rows.get(&a), Some(Row::Result(t)) if t.as_str() == "ciao mondo"));
+        assert!(matches!(view.rows.get(&a), Some(Row::Result(t, _)) if t.as_str() == "ciao mondo"));
         assert!(run.orders.is_empty(), "a cache hit needs no fetch and no job");
     }
 
@@ -718,7 +1000,7 @@ mod tests {
         run.forget(&mut view, 1, Some("!room"), &["$a".to_owned()]);
         run.on_event(&mut view, &mut cache, done(job, "secret"));
         assert!(view.rows.get(&a).is_none(), "a late answer for a redacted note is not shown");
-        assert!(matches!(view.rows.get(&other), Some(Row::Result(_))), "other notes stay");
+        assert!(matches!(view.rows.get(&other), Some(Row::Result(..))), "other notes stay");
         assert!(cache.get(&key(&a, digest(&pcm()), &run.engine, &Lang::Auto).unwrap()).is_none());
     }
 

@@ -17,10 +17,26 @@ pub fn support() -> Availability {
 }
 
 #[derive(Clone, Copy)]
-pub enum Press { Start, Download, Cancel, Hide, Delete }
+pub enum Press {
+    Start, Download, Cancel, Hide, Delete,
+    /// Into this interface language.
+    Translate(&'static str), FetchTranslation, CancelTranslation, HideTranslation,
+}
+
+impl Press {
+    /// A button of the translation block, drawn with the same states as the transcription one.
+    pub fn for_translation(self, to: &'static str) -> Self {
+        match self {
+            Self::Start => Self::Translate(to),
+            Self::Download => Self::FetchTranslation,
+            Self::Cancel => Self::CancelTranslation,
+            other => other,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
-pub enum Error { TooLong, Language, Network, Storage, Invalid, Failed }
+pub enum Error { TooLong, Language, Network, Storage, Invalid, Failed, Translation }
 
 impl Error {
     fn label(self) -> &'static str {
@@ -31,6 +47,7 @@ impl Error {
             Self::Storage => i18n::t("Not enough space"),
             Self::Invalid => i18n::t("Invalid download"),
             Self::Failed => i18n::t("Transcription failed"),
+            Self::Translation => i18n::t("Translation failed"),
         }
     }
 }
@@ -38,33 +55,55 @@ impl Error {
 #[derive(Clone)]
 pub enum Row {
     Consent, Download(u8), Queued, Running(Option<u8>),
-    Result(Arc<Zeroizing<String>>), Empty, Failed(Error),
+    /// Consent for the models of a language pair, with their size in MB.
+    ConsentPair(u64),
+    /// The text and the language it was spoken in, when known.
+    Result(Arc<Zeroizing<String>>, Option<String>), Empty, Failed(Error),
 }
 
 #[derive(Default)]
 pub struct View {
     pub rows: Arc<HashMap<ScopedTimelineId, Row>>,
+    /// The translation under a transcript, by the same note.
+    pub translations: Arc<HashMap<ScopedTimelineId, Row>>,
     pub action: Option<(ScopedTimelineId, Press)>,
 }
 
 impl View {
     pub fn frame(&self) -> Self {
-        Self { rows: self.rows.clone(), action: None }
+        Self { rows: self.rows.clone(), translations: self.translations.clone(), action: None }
     }
 }
 
 pub fn menu(availability: Availability, row: Option<&Row>) -> Option<Action> {
     if availability == Availability::Unsupported { return None; }
     match row {
-        Some(Row::Result(_)) => Some(Action::HideTranscript),
-        Some(Row::Consent | Row::Download(_) | Row::Queued | Row::Running(_)) => None,
+        Some(Row::Result(..)) => Some(Action::HideTranscript),
+        Some(Row::Consent | Row::ConsentPair(_) | Row::Download(_) | Row::Queued | Row::Running(_)) => None,
         _ => Some(Action::Transcribe),
     }
 }
 
-/// What choosing the entry `menu` offered asks for.
+/// «Translate» / «Hide translation», only under a shown transcript in another of the five languages.
+/// `local` is the `mt-local` build; iOS below 26 never has a transcript to translate.
+pub fn translation_menu(local: bool, to: &str, transcript: Option<&Row>, translation: Option<&Row>) -> Option<Action> {
+    let Some(Row::Result(_, Some(from))) = transcript else { return None };
+    if !local { return None; }
+    match translation {
+        Some(Row::Result(..)) => Some(Action::HideTranslation),
+        Some(Row::ConsentPair(_) | Row::Download(_) | Row::Queued | Row::Running(_)) => None,
+        _ => matrix_engine::transcribe::translation_route(from, to).is_some_and(|pairs| !pairs.is_empty()).then_some(Action::Translate),
+    }
+}
+
+/// What choosing the entry `menu` or `translation_menu` offered asks for.
 pub fn press(action: Action) -> Press {
-    if action == Action::HideTranscript { Press::Hide } else { Press::Start }
+    match action {
+        Action::HideTranscript => Press::Hide,
+        Action::HideTranslation => Press::HideTranslation,
+        Action::Translate => Press::Translate(i18n::current()),
+        _ => Press::Start,
+    }
 }
 
 fn button(ui: &mut Ui, label: &str) -> bool {
@@ -82,7 +121,7 @@ fn progress(percent: u8, downloading: bool) -> String {
 pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
     let secondary = |text: &str| RichText::new(text).color(rgb(t.secondary));
     match row {
-        Row::Result(text) => {
+        Row::Result(text, _) => {
             ui.add(egui::Label::new(secondary(text.as_str())).wrap().selectable(true));
         }
         Row::Empty => { ui.label(secondary(i18n::t("No speech"))); }
@@ -93,6 +132,7 @@ pub fn bubble(ui: &mut Ui, row: &Row, t: &DesignTokens) -> Option<Press> {
         _ => return ui.horizontal_wrapped(|ui| {
             match row {
                 Row::Consent => if button(ui, download()) { return Some(Press::Download); },
+                Row::ConsentPair(mb) => if button(ui, &i18n::t("Download · {n} MB").replace("{n}", &mb.to_string())) { return Some(Press::Download); },
                 Row::Download(n) | Row::Running(Some(n)) => {
                     let label = progress(*n, matches!(row, Row::Download(_)));
                     ui.vertical(|ui| {
@@ -185,7 +225,7 @@ mod tests {
     use super::*;
     use crate::touch_menu::Action;
 
-    fn row(text: &str) -> Row { Row::Result(Arc::new(Zeroizing::new(text.into()))) }
+    fn row(text: &str) -> Row { Row::Result(Arc::new(Zeroizing::new(text.into())), Some("it".into())) }
 
     /// One frame of `draw` with the pointer events given; the labelled nodes (the screen reader's view) come back with their bounds.
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>, draw: &mut dyn FnMut(&mut Ui)) -> Vec<(String, egui::Rect)> {
@@ -233,6 +273,34 @@ mod tests {
             assert_eq!(menu(supported, Some(&Row::Failed(Error::Failed))), Some(Action::Transcribe));
             assert_eq!(menu(supported, Some(&row("x"))), Some(Action::HideTranscript));
             for busy in [Row::Consent, Row::Download(1), Row::Queued, Row::Running(None)] { assert!(menu(supported, Some(&busy)).is_none()); }
+        }
+    }
+
+    #[test]
+    fn translate_is_offered_only_for_another_served_language_under_a_shown_transcript() {
+        let spoken = |from: Option<&str>| Row::Result(Arc::new(Zeroizing::new("x".into())), from.map(str::to_owned));
+        let offer = |local, to, t: &Row| translation_menu(local, to, Some(t), None);
+        for from in LANGS {
+            for to in LANGS { assert_eq!(offer(true, to, &spoken(Some(from))), (from != to).then_some(Action::Translate), "{from}>{to}"); }
+        }
+        assert_eq!(offer(false, "en", &spoken(Some("it"))), None, "no mt-local");
+        assert_eq!(offer(true, "ru", &spoken(Some("it"))), None, "interface language not served");
+        assert_eq!(offer(true, "en", &spoken(Some("pt"))), None, "spoken language not served");
+        assert_eq!(offer(true, "en", &spoken(None)), None, "spoken language unknown");
+        for hidden in [Row::Consent, Row::Running(None), Row::Empty] { assert_eq!(offer(true, "en", &hidden), None); }
+        assert_eq!(translation_menu(true, "en", None, None), None);
+        let shown = spoken(Some("it"));
+        let under = |t: Row| translation_menu(true, "en", Some(&shown), Some(&t));
+        assert_eq!(under(spoken(None)), Some(Action::HideTranslation));
+        assert_eq!(under(Row::Failed(Error::Translation)), Some(Action::Translate));
+        for busy in [Row::ConsentPair(1), Row::Download(1), Row::Running(None)] { assert_eq!(under(busy), None); }
+    }
+
+    #[test]
+    fn the_pair_consent_shows_its_size_and_reports_the_press() {
+        let t = &matrix_desktop::LIGHT;
+        for (name, want) in [("Download · 132 MB", Press::Download), ("Cancel", Press::Cancel)] {
+            assert_eq!(tap(name, &mut |ui| bubble(ui, &Row::ConsentPair(132), t).map(|p| std::mem::discriminant(&p))), Some(std::mem::discriminant(&want)));
         }
     }
 

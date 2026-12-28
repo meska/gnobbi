@@ -855,7 +855,7 @@ mod tests {
                 #[cfg(feature = "stt-whisper")]
                 if supported {
                     use crate::transcription::{Press, Row};
-                    let text = Row::Result(std::sync::Arc::new(zeroize::Zeroizing::new("ciao".into())));
+                    let text = Row::Result(std::sync::Arc::new(zeroize::Zeroizing::new("ciao".into())), None);
                     for (state, label, want) in [(None, "Transcribe", Some(Press::Start)), (Some(text), "Hide transcription", Some(Press::Hide)), (Some(Row::Queued), "Transcribe", None)] {
                         let mut acts = super::Acts::default();
                         if let Some(state) = state { std::sync::Arc::make_mut(&mut acts.speech.rows).insert(e.id.clone(), state); }
@@ -1860,6 +1860,13 @@ fn row(ui: &mut egui::Ui, e: &DemoEvent, pictures: &Pictures, avatars: &Avatars,
                             acts.speech.action = Some((e.id.clone(), action));
                         }
                     });
+                    if let Some(state) = acts.speech.translations.get(&e.id) {
+                        ui.push_id(("translation", &e.id), |ui| {
+                            if let Some(press) = crate::transcription::bubble(ui, state, t) {
+                                acts.speech.action = Some((e.id.clone(), press.for_translation(i18n::current())));
+                            }
+                        });
+                    }
                 }
                 if let (Some(fix), matrix_domain::TimelineId::Server(id)) = (&e.location, &e.id.id)
                     && !e.redacted
