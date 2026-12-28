@@ -2238,7 +2238,7 @@ impl App {
         let color = room.map_or(t.accent, |r| r.color);
         let picture = room.map_or(avatar::Avatar::Missing, |r| avatar::lookup(&s.avatars, r.info.avatar.as_deref()));
         match calls::ring(ctx, &calls::Ring { name: &name, picture: &picture, initials: &initials, color }, t).answer {
-            Some(calls::Answer::Accept) => s.calls.answer(),
+            Some(calls::Answer::Accept) => s.call(None),
             Some(calls::Answer::Decline) => s.calls.decline(),
             None => return,
         }
@@ -4325,7 +4325,7 @@ fn room_head(ui: &mut egui::Ui, t: &DesignTokens, mut s: Option<&mut session::Se
         }
         #[cfg(feature = "calls")]
         if call && calls::head_button(ui) {
-            s.calls.start(scope.room_id.as_str());
+            s.call(Some(scope.room_id.as_str()));
             ui.ctx().request_repaint();
         }
     });

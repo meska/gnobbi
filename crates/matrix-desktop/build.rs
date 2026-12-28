@@ -79,6 +79,11 @@ fn main() {
     if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
         println!("cargo:rerun-if-changed={head}");
     }
+    // libwebrtc's Java classes call into the library: without this the linker drops those symbols.
+    #[cfg(feature = "calls")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        webrtc_sys_build::configure_jni_symbols().expect("calls: JNI symbols of libwebrtc");
+    }
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=gnobbi.rc");

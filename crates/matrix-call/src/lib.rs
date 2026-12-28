@@ -43,6 +43,21 @@ pub fn install_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
+/// Android: WebRTC needs the JVM and a `Context` before the first call. Call it from a thread that
+/// Java entered (inside a native method): WebRTC takes its class loader from the calling thread.
+///
+/// # Safety
+/// `vm` is the process's `JavaVM*` and `context` a live `jobject` of an `android.content.Context`.
+#[cfg(target_os = "android")]
+pub unsafe fn init_android(vm: *mut std::ffi::c_void, context: *mut std::ffi::c_void) -> bool {
+    // SAFETY: the caller's contract; `JObject` does not delete the reference on drop.
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm.cast()) }) else {
+        return false;
+    };
+    let context = unsafe { jni::objects::JObject::from_raw(context.cast()) };
+    livekit::webrtc::android::initialize_android_context(&vm, &context)
+}
+
 /// Start the media side. Feed it the signalling commands and drain the events until `Ended`;
 /// dropping the sender leaves too. Needs a tokio runtime.
 pub fn start(audio: Audio) -> (mpsc::Sender<CallCommand>, mpsc::Receiver<CallEvent>) {

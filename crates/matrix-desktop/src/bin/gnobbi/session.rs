@@ -277,6 +277,9 @@ pub struct Session {
     pub calls: matrix_desktop::call::Account,
     #[cfg(feature = "calls")]
     ringing: Option<Ringing>,
+    /// Android: the call that waits for the microphone prompt (`Some(None)` = answering the ring).
+    #[cfg(all(feature = "calls", target_os = "android"))]
+    call_pending: Option<Option<String>>,
     /// Kept alive for the whole session: dropping it stops the backend.
     _worker: RoomListWorker,
     rooms: Receiver<RoomListEvent>,
@@ -782,6 +785,8 @@ impl Session {
         Ok(Session {
             #[cfg(feature = "calls")]
             calls,
+            #[cfg(all(feature = "calls", target_os = "android"))]
+            call_pending: None,
             #[cfg(feature = "calls")]
             ringing: None,
             form,
@@ -1093,6 +1098,19 @@ impl Session {
     }
 
     /// Calls: news from the service, and the sound and notification that follow the ring.
+    /// Start the call of `room` (`None`: answer the one ringing). On Android the microphone is asked for first.
+    #[cfg(feature = "calls")]
+    pub fn call(&mut self, room: Option<&str>) {
+        #[cfg(target_os = "android")]
+        if !crate::pick::mic_allowed() {
+            return self.call_pending = Some(room.map(str::to_owned)); // the prompt is up; poll() answers
+        }
+        match room {
+            Some(room) => self.calls.start(room),
+            None => self.calls.answer(),
+        }
+    }
+
     #[cfg(feature = "calls")]
     fn drive_calls(&mut self, ctx: &egui::Context, notifications: bool, preview: bool) -> bool {
         let changed = self.calls.poll();
@@ -1142,6 +1160,19 @@ impl Session {
         #[cfg(feature = "calls")]
         {
             changed |= self.drive_calls(ctx, notifications, preview);
+        }
+        #[cfg(all(feature = "calls", target_os = "android"))]
+        if self.call_pending.is_some() {
+            if matrix_desktop::voice_recorder::permission_granted() {
+                if let Some(room) = self.call_pending.take() {
+                    self.call(room.as_deref());
+                    changed = true;
+                }
+            } else if let Some(error) = matrix_desktop::voice_recorder::permission_denied() {
+                self.call_pending = None;
+                self.notice = Some(error.to_owned());
+                changed = true;
+            }
         }
         if self.json_copy_generation != crate::touch_menu::copy_generation() {
             self.cancel_json_copy();

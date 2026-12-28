@@ -4543,6 +4543,7 @@ name = "matrix-call"
 version = "0.4.0"
 dependencies = [
  "futures-util",
+ "jni 0.21.1",
  "livekit",
  "matrix-domain",
  "rustls",
@@ -4611,6 +4612,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "webpki-root-certs",
+ "webrtc-sys-build",
  "windows 0.101.0",
  "zbus",
  "zeroize",

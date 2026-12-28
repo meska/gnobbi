@@ -17,6 +17,10 @@ futures-util = { version = "=0.3.34", default-features = false }
 tokio = { version = "=1.55.0", default-features = false, features = ["rt", "sync", "macros"] }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 
+# The `jni` of livekit's own Android entry points (the app's JNI code is on a newer one).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "=0.21.1", default-features = false }
+
 [build-dependencies]
 sha2 = { version = "=0.10.9", default-features = false, features = ["std"] }
 

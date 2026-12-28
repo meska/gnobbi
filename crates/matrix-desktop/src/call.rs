@@ -249,6 +249,101 @@ async fn serve(
     }
 }
 
+/// Android: the foreground service that keeps the microphone while the app is away and routes the
+/// sound (`CallService.java`, only in `calls` packages). Dropping it stops it.
+#[cfg(target_os = "android")]
+mod android {
+    use std::ffi::c_void;
+
+    use jni::{
+        Env,
+        errors::Error,
+        jni_sig, jni_str,
+        objects::{JClass, JObject, JValue},
+    };
+
+    /// Run one static method of `CallService`; `args` are the `Context` and, for `start`, the title.
+    fn call_service(title: Option<&str>) -> bool {
+        let Ok(ctx) = std::panic::catch_unwind(ndk_context::android_context) else {
+            return false;
+        };
+        // SAFETY: the VM pointer comes from android-activity; from_raw is idempotent.
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let res = vm.attach_current_thread(|env: &mut Env| -> Result<(), Error> {
+            // SAFETY: the context is a global ref owned by android-activity; JObject has no Drop.
+            let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
+            let loader = env
+                .call_method(
+                    &context,
+                    jni_str!("getClassLoader"),
+                    jni_sig!("()Ljava/lang/ClassLoader;"),
+                    &[],
+                )?
+                .l()?;
+            let name = env.new_string("net.meskatech.gnobbi.CallService")?;
+            let class = env
+                .call_method(
+                    &loader,
+                    jni_str!("loadClass"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+                    &[JValue::from(&name)],
+                )?
+                .l()?;
+            let class = env.cast_local::<JClass>(class)?;
+            match title {
+                Some(title) => {
+                    let title = env.new_string(title)?;
+                    env.call_static_method(
+                        &class,
+                        jni_str!("start"),
+                        jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
+                        &[JValue::from(&context), JValue::from(&title)],
+                    )?;
+                }
+                None => {
+                    env.call_static_method(
+                        &class,
+                        jni_str!("stop"),
+                        jni_sig!("(Landroid/content/Context;)V"),
+                        &[JValue::from(&context)],
+                    )?;
+                }
+            }
+            Ok(())
+        });
+        res.map_err(|error| tracing::warn!(?error, "call service"))
+            .is_ok()
+    }
+
+    pub struct Service;
+
+    impl Service {
+        /// Returns once WebRTC has its `Context`, so the media may start.
+        pub fn start(title: &str) -> Option<Self> {
+            call_service(Some(title)).then_some(Self)
+        }
+    }
+
+    impl Drop for Service {
+        fn drop(&mut self) {
+            call_service(None);
+        }
+    }
+
+    /// `CallService.nativeInit`: a thread Java entered, as WebRTC needs.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_net_meskatech_gnobbi_CallService_nativeInit(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        context: *mut c_void,
+    ) {
+        // SAFETY: Java passes a live Context; the VM is the one android-activity runs in.
+        if !unsafe { matrix_call::init_android(ndk_context::android_context().vm(), context) } {
+            tracing::warn!("call audio of Android not initialised");
+        }
+    }
+}
+
 async fn one_call(
     room: Room,
     ring: bool,
@@ -257,6 +352,10 @@ async fn one_call(
     updates: Outbox,
 ) {
     let report = |event| updates.send(Update::Media { id, event });
+    #[cfg(target_os = "android")]
+    let Some(_service) = android::Service::start(crate::i18n::t("Call")) else {
+        return report(CallEvent::Ended(Some(CallError::Media)));
+    };
     let mut session = match join(room.clone(), Audio::Devices).await {
         Ok(session) => session,
         Err(error) => return report(CallEvent::Ended(Some(error))),

@@ -77,6 +77,15 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     doFirst { check(nativeLibs.resolve("arm64-v8a/libgnobbi.so").isFile) { "missing $nativeLibs/arm64-v8a/libgnobbi.so: build it with cargo-ndk first (see packaging/android/build-apk.sh)" } }
 }
 
+// Voice calls, off in every released package: -PgnobbiWebrtc=<packaging/fetch-libwebrtc.sh android-arm64-release>, with a
+// libgnobbi.so built with the `calls` feature. Adds libwebrtc's classes, CallService and its permissions; nothing without it.
+(findProperty("gnobbiWebrtc") as String?)?.let { webrtc ->
+    android.sourceSets["main"].java.srcDir("src/calls/java")
+    android.sourceSets["test"].java.srcDir("src/calls/test")
+    androidComponents.onVariants { it.sources.manifests.addStaticManifestFile("src/calls/AndroidManifest.xml") }
+    dependencies.add("implementation", files("$webrtc/libwebrtc.jar"))
+}
+
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")

@@ -4,25 +4,43 @@
 use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf};
 
-/// (target, SHA-256 of `lib/libwebrtc.a` of LiveKit's `webrtc-a6e4448` release).
-const PINNED: &[(&str, &str)] = &[(
-    "x86_64-unknown-linux-gnu",
-    "538c526a1e160456d1be12c6c89e7750e8cee7e34cea52de48405958f1632b72",
-)];
+/// (target, library, its SHA-256) of LiveKit's `webrtc-a6e4448` release.
+const PINNED: &[(&str, &str, &str)] = &[
+    (
+        "x86_64-unknown-linux-gnu",
+        "lib/libwebrtc.a",
+        "538c526a1e160456d1be12c6c89e7750e8cee7e34cea52de48405958f1632b72",
+    ),
+    (
+        "aarch64-linux-android",
+        "lib/libwebrtc.a",
+        "fadc61504d3ea48309b3dcade9806231b676dad9344cc6551f6e8c2b401f3a84",
+    ),
+    (
+        "x86_64-pc-windows-msvc",
+        "lib/webrtc.lib",
+        "e689652042882eabab203d3763a2d83095813f9cf62d7cbf0ee0999a431caf86",
+    ),
+];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LK_CUSTOM_WEBRTC");
     let target = env::var("TARGET").unwrap();
-    let Some((_, pinned)) = PINNED.iter().find(|(t, _)| *t == target) else {
+    let Some((_, name, pinned)) = PINNED.iter().find(|(t, ..)| *t == target) else {
         panic!("calls: no pinned libwebrtc for {target}");
     };
+    let features = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    assert!(
+        !target.ends_with("windows-msvc") || features.split(',').any(|f| f == "crt-static"),
+        "calls: libwebrtc needs the static C runtime, build with -C target-feature=+crt-static"
+    );
     let dir = env::var_os("LK_CUSTOM_WEBRTC")
         .expect("calls: set LK_CUSTOM_WEBRTC to the output of packaging/fetch-libwebrtc.sh");
-    let lib = PathBuf::from(dir).join("lib/libwebrtc.a");
+    let lib = PathBuf::from(dir).join(name);
     println!("cargo:rerun-if-changed={}", lib.display());
     let mut hash = Sha256::new();
-    let mut file = fs::File::open(&lib).expect("calls: libwebrtc.a not found");
-    io::copy(&mut file, &mut hash).expect("calls: libwebrtc.a not readable");
+    let mut file = fs::File::open(&lib).expect("calls: libwebrtc not found");
+    io::copy(&mut file, &mut hash).expect("calls: libwebrtc not readable");
     let found: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         &found,
