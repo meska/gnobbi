@@ -1,19 +1,18 @@
 # Gnobbi roadmap
 
 ## Now
-- **Android**: the same egui interface as desktop and iOS. Remaining: attachments and sharing, app icon, and end-to-end push notifications through a push gateway.
+- **Android**: the same egui interface as desktop and iOS. Remaining: app icon and end-to-end push notifications through a push gateway.
 - **iOS**: continuous internal TestFlight builds. External testing waits for a stable build.
 - **Repository cleanup** ahead of wider public use.
+- **Voice and video calls** using MatrixRTC, compatible with Element Call. In development, off by default.
 
 ## Next
-- **First desktop release** (Linux, Windows, macOS), once the app is judged ready and the dependency licence audit passes.
 - **Accessibility**: screen reader support for dialogs, drawers and account rows, tested with real screen readers.
 - **Group settings**: banned members and unban, roles, room name and avatar, member details.
 - **GIF / video / WebP library**, stored next to sticker packs, with muted looping video.
 - **Matrix links**: an option to open `matrix:` links with Gnobbi.
 
 ## Later
-- **Voice and video calls** using MatrixRTC, compatible with Element Call. A feasibility spike comes first.
 - **Stickers**: space packs, a settings entry.
 
 ## Not planned
@@ -21,6 +20,20 @@
 - Non-standard protocols or formats, and Element's integration manager or identity server.
 
 ## Recently shipped
+- Go to date: open a room on a chosen day from a calendar in room search.
+- Media, files and links: opens from the chat menu; separate Photos and Videos tabs grouped by month; older history loads by itself; the panel keeps its place after switching apps.
+- Videos: Autoplay switch in the Videos tab; WebM (VP9/AV1 with Opus) plays on macOS and iOS where the system has a decoder; recordings show in the right orientation.
+- Viewer: on phones media fills the screen and controls fade after a few idle seconds.
+- Animated GIF, WebP and APNG play in the viewer and the send preview; APNG stickers move in chat.
+- AVIF pictures show in chat and full screen; SVG pictures show in chat on desktop.
+- Media cache: choose the maximum size, see the space used, clear it.
+- Stickers and GIFs appear at once when sent, with Retry on failure.
+- Copy a picture from the message menu (desktop, iOS); paste from the system clipboard on Android.
+- Desktop: PageUp, PageDown, Home and End scroll the view in use.
+- Room and space info offer only what your permissions allow.
+- Rate limits from a homeserver are respected and parallel downloads are capped.
+- iOS push notifications carry no message content when message preview is off.
+- Desktop builds for Linux, Windows and macOS published on GitHub Releases.
 - Media viewer: an item that cannot be opened shows a tile with Retry while swiping keeps working; failed originals are retried automatically; an icon in the bar goes to the message, and closing the viewer scrolls the media panel to the picture; older history keeps loading at the end of the list.
 - Android: images from the keyboard (GIF, WebP, PNG) can be sent from the composer.
 - iOS: the video Fullscreen icon opens the native player and the viewer resumes where it closed; sign-in fields take typing again on iOS 27.
@@ -89,4 +102,4 @@
 - Android: Save as and key export write to a chosen document; the copied recovery key is cleared from the clipboard.
 - Invitation screen shows the sender's picture; the recovery screen appears only when the server has something to recover.
 
-Last updated: 2026-12-24
+Last updated: 2026-12-28
