@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Build libwebrtc without FFmpeg and H.264 from the pinned revision, then refuse to hand it out if either is in it.
+# The same script on our hosts and on a GitHub runner; on Windows run it from Git Bash.
+#
+#   packaging/build-libwebrtc.sh <linux-x64|win-x64|mac-arm64|mac-x64> <work directory>
+#
+# The work directory keeps the checkout (about 15 GB or more; keep the path short on Windows) and receives
+# <target>-release/ (use it as LK_CUSTOM_WEBRTC) and webrtc-<target>-release.zip. Delete it when done.
+# Needs git and python3; Linux also cpio and pkg-config; macOS Xcode; Windows Visual Studio 2022 and
+# Windows SDK 10.0.26100 with the debugging tools.
+set -euo pipefail
+
+depot_tools_rev=f16280dcfa3b87960a46ddd57f019f0f6a66c683
+
+target=${1:-}
+work=${2:-}
+case $target in
+    linux-x64) os=linux arch=x64 lib=libwebrtc.a ;;
+    win-x64) os=win arch=x64 lib=webrtc.lib ;;
+    mac-arm64) os=mac arch=arm64 lib=libwebrtc.a ;;
+    mac-x64) os=mac arch=x64 lib=libwebrtc.a ;;
+    *) work= ;;
+esac
+if [ -z "$work" ]; then
+    echo "usage: $0 <linux-x64|win-x64|mac-arm64|mac-x64> <work directory>" >&2
+    exit 2
+fi
+vendor=$(cd "$(dirname "$0")/../vendor/webrtc-sys-0.4.2/libwebrtc" && pwd)
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+cd "$work"
+
+py=python3
+"$py" -c '' 2>/dev/null || py=python
+
+# depot_tools stays at the pinned commit; git settings apply to this process tree only.
+export DEPOT_TOOLS_UPDATE=0 DEPOT_TOOLS_METRICS=0 DEPOT_TOOLS_WIN_TOOLCHAIN=0 ZERO_AR_DATE=1
+export GIT_CONFIG_COUNT=3 \
+    GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \
+    GIT_CONFIG_KEY_1=core.longpaths GIT_CONFIG_VALUE_1=true \
+    GIT_CONFIG_KEY_2=core.filemode GIT_CONFIG_VALUE_2=false
+
+if [ ! -d depot_tools/.git ]; then
+    git init -q depot_tools
+    git -C depot_tools fetch -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$depot_tools_rev"
+    git -C depot_tools checkout -q FETCH_HEAD
+fi
+export PATH="$work/depot_tools:$PATH"
+if [ $os = win ]; then
+    (cd depot_tools && cmd //c 'bootstrap\win_tools.bat')
+    gclient=gclient.bat
+else
+    # shellcheck disable=SC1091
+    (cd depot_tools && . ./ensure_bootstrap)
+    gclient=gclient
+fi
+
+cp "$vendor/.gclient" .gclient
+printf '\ntarget_os = ["%s"]\n' $os >>.gclient
+# A marker, not the src directory: an interrupted sync leaves a partial src behind.
+if [ ! -e .synced ]; then
+    "$gclient" sync -D --no-history
+    touch .synced
+fi
+# ninja comes with the checkout, so no host needs to install it.
+export PATH="$PATH:$work/src/third_party/ninja"
+
+out=$work/$os-$arch-release
+rm -rf "$out"
+case $os in
+    linux) bash "$vendor/build_linux.sh" --arch $arch --profile release ;;
+    mac) bash "$vendor/build_macos.sh" --arch $arch --profile release ;;
+    win) cmd //c "$(cygpath -w "$vendor/build_windows.cmd")" --arch $arch --profile release ;;
+esac
+
+# The gate: no FFmpeg, OpenH264 or software H.264 codec defined in the library.
+library=$out/lib/$lib
+llvm_nm=$work/src/third_party/llvm-build/Release+Asserts/bin/llvm-nm
+[ $os = win ] && llvm_nm=$llvm_nm.exe
+[ $os = mac ] && llvm_nm=nm
+"$llvm_nm" --defined-only "$library" 2>/dev/null | awk 'NF>=3 {print $NF}' | sed 's/^__imp_//' | sort -u >symbols.txt || true
+# Without this an nm that reads nothing would pass the gate.
+if ! grep -q PeerConnectionFactory symbols.txt; then
+    echo "error: cannot read the symbols of $library" >&2
+    exit 1
+fi
+banned='^_?(LK_)?(av|avcodec|avformat|avio|avpriv|avutil|swr|sws|ff|ffio|ffurl)_|^_?Wels(Create|Destroy)|WelsEnc|WelsDec|WelsCommon|WelsVP|H264(Decoder|Encoder)Impl'
+if grep -E "$banned" symbols.txt >banned.txt; then
+    echo "error: $(wc -l <banned.txt) FFmpeg/H.264 symbols in $library, for example:" >&2
+    head -5 banned.txt >&2
+    exit 1
+fi
+if grep -qE '^ *rtc_use_h264 *= *true|ffmpeg_branding' "$out/args.gn"; then
+    echo "error: $out/args.gn still asks for H.264" >&2
+    exit 1
+fi
+[ -f "$out/LICENSE.md" ] || { echo "error: $out/LICENSE.md is missing" >&2; exit 1; }
+echo "gate passed: $(wc -l <symbols.txt | tr -d ' ') symbols, none from FFmpeg or H.264 codecs"
+
+zip=$work/webrtc-$os-$arch-release.zip
+rm -f "$zip"
+"$py" -m zipfile -c "$(basename "$zip")" "$os-$arch-release"
+"$py" - "$(basename "$zip")" "$os-$arch-release/lib/$lib" <<'PY'
+import hashlib, sys
+for path in sys.argv[1:]:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    print(h.hexdigest(), path)
+PY
+echo "LK_CUSTOM_WEBRTC=$out"

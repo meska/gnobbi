@@ -136,8 +136,7 @@ args="is_debug=$debug  \
   enable_libaom=true \
   is_component_build=false \
   enable_stripping=true \
-  ffmpeg_branding=\"Chrome\" \
-  rtc_use_h264=true \
+  rtc_use_h264=false \
   rtc_use_h265=true \
   rtc_use_pipewire=true \
   symbol_level=0 \
