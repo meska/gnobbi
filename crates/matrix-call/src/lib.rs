@@ -2,7 +2,7 @@
 //! encryption. It only obeys [`CallCommand`]; who is in the call and which keys are good is
 //! decided by the signalling.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use futures_util::StreamExt;
 pub use matrix_domain::call::{CallCommand, CallError, CallEvent};
@@ -94,6 +94,33 @@ fn wanted(kind: TrackKind, encryption: EncryptionType, call_encrypted: bool) -> 
 /// and only one that passes here is enabled.
 fn hears(encryption: EncryptionType, decryptor: bool, call_encrypted: bool) -> bool {
     wanted(TrackKind::Audio, encryption, call_encrypted) && (!call_encrypted || decryptor)
+}
+
+/// A full reconnect makes livekit drop every participant and add them back, and the signalling
+/// ends a 1:1 call on a departure: while reconnecting they are held until we know who is gone.
+#[derive(Default)]
+struct Departures {
+    reconnecting: bool,
+    held: HashSet<String>,
+}
+
+impl Departures {
+    /// Whether the departure of `identity` is to be reported now.
+    fn left(&mut self, identity: &str) -> bool {
+        if self.reconnecting {
+            self.held.insert(identity.to_owned());
+        }
+        !self.reconnecting
+    }
+
+    /// Connected again: the held departures of those who did not come back.
+    fn reconnected(&mut self, present: &HashSet<String>) -> Vec<String> {
+        self.reconnecting = false;
+        self.held
+            .drain()
+            .filter(|identity| !present.contains(identity))
+            .collect()
+    }
 }
 
 struct Keys {
@@ -231,6 +258,7 @@ async fn run(
         // Never wait here: a reader that stopped must not stop the media.
         let _ = events.try_send(CallEvent::Participant { identity, joined });
     };
+    let mut departures = Departures::default();
     let end = loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -258,7 +286,27 @@ async fn run(
                     participant(remote.identity().to_string(), true);
                 }
                 Some(RoomEvent::ParticipantDisconnected(remote)) => {
-                    participant(remote.identity().to_string(), false);
+                    let identity = remote.identity().to_string();
+                    if departures.left(&identity) {
+                        participant(identity, false);
+                    }
+                }
+                Some(RoomEvent::Reconnecting) => departures.reconnecting = true,
+                Some(RoomEvent::Reconnected) => {
+                    let remotes = room.remote_participants();
+                    let present = remotes.keys().map(|identity| identity.to_string()).collect();
+                    for identity in departures.reconnected(&present) {
+                        participant(identity, false);
+                    }
+                    // We subscribe by hand, so nobody asks again on a new session.
+                    for remote in remotes.into_values() {
+                        for publication in remote.track_publications().into_values() {
+                            if wanted(publication.kind(), publication.encryption_type(), encrypted) {
+                                publication.set_subscribed(true);
+                            }
+                        }
+                    }
+                    keys.use_own(&room);
                 }
                 Some(RoomEvent::TrackPublished { publication, .. }) => {
                     if wanted(publication.kind(), publication.encryption_type(), encrypted) {
@@ -347,12 +395,39 @@ mod tests {
     /// allow it) is our patch of livekit: a build that takes the published crate loses it silently.
     #[test]
     fn livekit_is_our_patched_copy() {
+        assert_vendored("livekit");
+    }
+
+    /// Without our copy of webrtc-sys nothing gates the speakers. `livekit` would not build
+    /// against the published one, but only while our patch of it calls the gate.
+    #[test]
+    fn webrtc_sys_is_our_patched_copy() {
+        assert_vendored("webrtc-sys");
+    }
+
+    fn assert_vendored(name: &str) {
         let lock = include_str!("../../../Cargo.lock");
-        let livekit = lock
+        let entry = format!("name = \"{name}\"\n");
+        let package = lock
             .split("[[package]]")
-            .find(|package| package.contains("name = \"livekit\"\n"))
+            .find(|package| package.contains(&entry))
             .unwrap();
-        assert!(!livekit.contains("source ="), "{livekit}");
+        assert!(!package.contains("source ="), "{package}");
+    }
+
+    #[test]
+    fn a_departure_during_a_reconnect_waits_for_who_comes_back() {
+        let mut departures = Departures::default();
+        assert!(departures.left("them"));
+        departures.reconnecting = true;
+        assert!(!departures.left("them"));
+        assert!(!departures.left("other"));
+        let present = HashSet::from(["them".to_string()]);
+        assert_eq!(departures.reconnected(&present), ["other"]);
+        // Connected again, a departure is a departure, and nothing is reported twice.
+        assert!(departures.left("them"));
+        departures.reconnecting = true;
+        assert!(departures.reconnected(&present).is_empty());
     }
 
     #[test]

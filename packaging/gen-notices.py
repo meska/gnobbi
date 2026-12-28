@@ -43,9 +43,14 @@ ANNOTATIONS = {
         "LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.",
     ("livekit", "0.15.0"):
         "https://github.com/livekit/rust-sdks — vendored with local "
-        "modifications (the SFU's sif trailer is not applied; remote audio starts disabled); "
+        "modifications (the SFU's sif trailer is not applied; remote audio starts disabled; accepting a track opens its playout); "
         "provenance, modified files and license in vendor/livekit-0.15.0/GNOBBI-PATCH.md and "
         "vendor/livekit-0.15.0.patch.",
+    ("webrtc-sys", "0.4.2"):
+        "https://github.com/livekit/rust-sdks — vendored with local "
+        "modifications (remote audio is played only after the application accepts it); "
+        "provenance, modified files and license in vendor/webrtc-sys-0.4.2/GNOBBI-PATCH.md and "
+        "vendor/webrtc-sys-0.4.2.patch.",
     ("rav1d", "1.1.0"):
         "https://github.com/memorysafety/rav1d — vendored with a local patch "
         "(panics unwind to the caller instead of aborting; upstream commit "

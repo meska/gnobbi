@@ -1,3 +1,5 @@
 # Minisign signs exact bytes: no CRLF conversion on Windows checkouts.
 crates/matrix-desktop/tests/fixtures/** -text
 crates/matrix-desktop/update-keys.pub -text
+# Vendored as published: keep the archive's bytes.
+vendor/webrtc-sys-0.4.2/libwebrtc/prefixed-jni/gradlew.bat -text

@@ -166,6 +166,10 @@ version = "1.4"
 [dependencies.libloading]
 version = "0.8.6"
 
+# Gnobbi: `RemoteAudioTrack::enable` opens the playout gate of our patched copy.
+[dependencies.webrtc-sys]
+version = "=0.4.2"
+
 [dependencies.libwebrtc]
 version = "0.5.2"
 
