@@ -1,8 +1,9 @@
 //! Cancellable media projection: one read at a time, images of the open room loaded on arrival.
 use matrix_domain::{EventId, RoomScope};
+use matrix_engine::media_format::describe;
 use matrix_engine::{
     ViewRequests,
-    media::{MediaCommand, MediaError, MediaEvent, OpenedAudio, Preview, VideoFile},
+    media::{MediaCommand, MediaError, MediaEvent, MediaFormat, OpenedAudio, Preview, VideoFile},
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -85,8 +86,20 @@ pub struct LiveMedia {
     fetch_failed: bool,
     /// The download of a file (save or open) now running: `(file, bytes received, size the sender declared)`.
     transfer: Option<(EventId, u64, Option<u64>)>,
+    /// The debug mode, set by the session: only then video bytes are read for their format.
+    pub debug: bool,
+    formats: HashMap<EventId, MediaFormat>,
 }
 impl LiveMedia {
+    /// What the bytes of `event` are, when debug mode was on as they came.
+    pub fn format(&self, event: &EventId) -> Option<&MediaFormat> {
+        self.formats.get(event)
+    }
+    fn keep_format(&mut self, event: EventId, format: MediaFormat) {
+        // A few short strings each: dropped all together if a session ever walks through this many.
+        if self.formats.len() >= 512 { self.formats.clear(); }
+        self.formats.insert(event, format);
+    }
     pub fn clear(&mut self) {
         self.views.cancel();
         self.event = None;
@@ -547,7 +560,15 @@ impl LiveMedia {
                 }
                 self.large = None;
                 self.transfer = None;
+                if self.debug && let Ok(file) = &result && let Ok(opened) = std::fs::File::open(file.path()) {
+                    self.keep_format(event.clone(), describe(std::io::BufReader::new(opened)));
+                }
                 self.video_done = Some((event, result));
+                return true;
+            }
+            MediaEvent::Format { event, format } => {
+                if !self.debug { return false; }
+                self.keep_format(event, format);
                 return true;
             }
             MediaEvent::Saved { tag, event, result } => {
@@ -598,6 +619,9 @@ impl LiveMedia {
                 }
                 self.bytes = None;
                 self.bytes_transfer = None;
+                if self.debug && let Ok(bytes) = &result {
+                    self.keep_format(event.clone(), describe(std::io::Cursor::new(bytes)));
+                }
                 self.bytes_done = Some((event, result));
                 return true;
             }
@@ -892,6 +916,23 @@ mod tests {
             Some((e, Err(MediaError::Failed))) if e == event
         ));
         assert!(media.take_original().is_none());
+    }
+
+    #[test]
+    fn the_format_of_an_original_and_of_video_bytes_is_kept_only_in_debug_mode() {
+        for debug in [false, true] {
+            let (mut media, picture) = (LiveMedia { debug, ..Default::default() }, EventId::new("$p"));
+            let jpeg = MediaFormat { mime: Some("image/jpeg"), ..Default::default() };
+            media.apply(MediaEvent::Format { event: picture.clone(), format: jpeg.clone() });
+            assert_eq!(media.format(&picture), debug.then_some(&jpeg));
+            let video = EventId::new("$v");
+            let scope = RoomScope { account_id: AccountId::new(1), room_id: RoomId::new("!r:fixture.invalid") };
+            assert!(media.request_video_bytes(scope, video.clone()));
+            let Some(MediaCommand::VideoBytes { tag, .. }) = media.bytes_command.take() else { panic!("asks the engine for the bytes") };
+            let bytes: std::sync::Arc<[u8]> = include_bytes!("../../matrix-engine/tests/fixtures/quad.mp4").as_slice().into();
+            assert!(media.apply(MediaEvent::VideoBytes { tag, event: video.clone(), result: Ok(bytes) }));
+            assert_eq!(media.format(&video).and_then(|f| f.video.as_deref()), debug.then_some("H.264"));
+        }
     }
 
     fn save_request(media: &mut LiveMedia) -> (matrix_engine::RequestTag, EventId) {

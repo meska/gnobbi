@@ -1791,6 +1791,7 @@ impl Session {
         if let Some((tx, rx)) = &mut self.media_route {
             self.media.flush(tx);
             while let Ok(event) = rx.try_recv() {
+                self.media.debug = self.developer;
                 if self.media.apply(event) {
                     changed = true;
                     if let (Some(p), Some(id)) = (self.media.take_preview(), self.media.event().cloned()) {
@@ -4259,6 +4260,7 @@ impl Session {
         }
         if !self.video.supported() {
             if self.video.missing() && let Some(viewer) = &mut self.viewer { (viewer.opening, viewer.failed) = (false, true); }
+            self.read_video_for_label(id);
             return;
         }
         // A passing failure (a read ahead may have met it) is tried again on arrival, the user's or autoplay's: it skips only if that fails too.
@@ -4274,6 +4276,14 @@ impl Session {
         } else {
             self.video_wanted = Some(id.clone());
             if let Some(viewer) = &mut self.viewer { viewer.opening = true; }
+        }
+    }
+
+    /// Debug mode: where the app cannot play the video its bytes are read anyway, only for the format label.
+    fn read_video_for_label(&mut self, id: &EventId) {
+        if self.developer && self.media.format(id).is_none() && let Some(scope) = self.media_scope(id) {
+            self.media.debug = true;
+            self.media.request_video_bytes(scope, id.clone());
         }
     }
 
@@ -4424,12 +4434,17 @@ impl Session {
                 let waiting = self.video_wanted.take();
                 let failed = self.video.missing();
                 if let Some(viewer) = self.viewer.as_mut().filter(|v| waiting.as_ref() == Some(&v.id)) { (viewer.opening, viewer.failed) = (false, failed); }
+                if let Some(id) = waiting { self.read_video_for_label(&id); }
             } else if let Some(id) = self.video_wanted.clone() && self.video.has(id.as_str()) {
                 self.video_wanted = None;
                 self.viewer_video_play(&id);
             }
         }
-        if !self.video.supported() { return; }
+        if !self.video.supported() {
+            // Read for the debug label only (`read_video_for_label`): nothing plays them.
+            let _ = self.media.take_video_bytes();
+            return;
+        }
         if let Some((id, result)) = self.media.take_video_bytes() {
             let waiting = self.video_wanted.as_ref() == Some(&id) && self.viewer.as_ref().is_some_and(|viewer| viewer.id == id);
             match result {
@@ -4614,6 +4629,7 @@ impl Session {
         let autoplay = self.autoplay_offered().then_some(self.autoplay);
         let Some(viewer) = &mut self.viewer else { return };
         viewer.set_autoplay(autoplay);
+        viewer.set_debug((self.developer && viewer.is_event()).then(|| self.media.format(&viewer.id).cloned()));
         viewer.set_video(self.video.fullscreen().filter(|(key, _)| *key == viewer.id.as_str()).map(|(_, view)| (self.video.fullscreen_texture().cloned(), view)));
         let action = viewer.show(ctx, self.pictures.get(&viewer.id), &items, transfer);
         // A read asked during this frame leaves at the next flush: with no input nothing would draw that frame (a retry waited 12 s).
@@ -6154,6 +6170,57 @@ mod leave_tests {
         s.request_json(scope("!r:x"), EventId::new("$a"));
         assert!(s.handle_result(OperationResult::EventJson { target: EventId::new("$a"), request: 1, json: Some("{}".into()) }));
         assert_eq!(s.json_copy.as_deref(), Some("{}"));
+    }
+
+    /// The debug label needs the video's bytes even where the app has no player for them.
+    #[test]
+    fn debug_mode_reads_a_video_the_app_cannot_play() {
+        for developer in [false, true] {
+            let mut s = session();
+            s.developer = developer;
+            s.draft_scope = Some(scope("a"));
+            s.video = crate::video_ui::VideoUi::with(false, |_| Box::new(|_| panic!("no in-app player is opened")));
+            s.open_viewer(EventId::new("$video"), true, "clip.mp4".into());
+            let (mut tx, mut rx) = matrix_engine::bounded(std::num::NonZeroUsize::new(4).unwrap());
+            s.media.flush(&mut tx);
+            assert_eq!(matches!(rx.try_recv(), Ok(matrix_engine::media::MediaCommand::VideoBytes { .. })), developer);
+            // A second video opened while that read is still running takes its place.
+            s.open_viewer(EventId::new("$second"), true, "two.mp4".into());
+            assert_eq!(s.media.video_bytes_pending().map(EventId::as_str), developer.then_some("$second"));
+        }
+    }
+
+    /// The format is known either way: only debug mode puts it on a viewer that failed.
+    #[test]
+    fn the_session_shows_the_format_label_only_in_debug_mode() {
+        fn texts(shape: &egui::Shape, into: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, into)),
+                egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        for developer in [false, true] {
+            let ctx = crate::icons::test_context();
+            let mut s = session();
+            s.developer = developer;
+            s.draft_scope = Some(scope("a"));
+            let id = EventId::new("$picture");
+            s.open_viewer(id.clone(), false, "p.jpg".into());
+            s.media.debug = true;
+            s.media.apply(matrix_engine::media::MediaEvent::Format { event: id, format: matrix_engine::media::MediaFormat { mime: Some("image/jpeg"), ..Default::default() } });
+            s.viewer.as_mut().unwrap().failed = true;
+            let mut shown = Vec::new();
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(436., 800.))), ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| s.show_viewer(ui.ctx()));
+                out.textures_delta.clear();
+                shown.clear();
+                out.shapes.iter().for_each(|c| texts(&c.shape, &mut shown));
+            }
+            assert!(shown.iter().any(|t| t.contains("Cannot open")), "{shown:?}");
+            assert_eq!(shown.iter().any(|t| t == "image/jpeg"), developer, "{shown:?}");
+        }
     }
 
     #[test]

@@ -104,6 +104,11 @@ pub enum MediaEvent {
         event: EventId,
         result: Result<crate::transcribe::Pcm16k, crate::transcribe::SttError>,
     },
+    /// What the bytes of a large-view original are, sent before its `Downloaded`, also when it does not decode.
+    Format {
+        event: EventId,
+        format: MediaFormat,
+    },
     /// Bytes received so far by a save or a video open; `total` is the size the sender declared.
     Progress {
         tag: crate::RequestTag,
@@ -111,6 +116,17 @@ pub enum MediaEvent {
         received: u64,
         total: Option<u64>,
     },
+}
+
+/// What the bytes of a picture or video say about themselves (the viewer's debug label): never from a name or a declared type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaFormat {
+    pub mime: Option<&'static str>,
+    pub video: Option<String>,
+    pub audio: Option<String>,
+    /// Coded pixels, before any rotation.
+    pub size: Option<(u32, u32)>,
+    pub bytes: u64,
 }
 
 /// Decoded mono audio for the in-app player, plus the waveform of those same samples:

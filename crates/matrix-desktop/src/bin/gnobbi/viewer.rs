@@ -1,7 +1,7 @@
 use eframe::egui;
 use matrix_desktop::i18n;
 use matrix_domain::EventId;
-use matrix_engine::media::{MediaError, Preview};
+use matrix_engine::media::{MediaError, MediaFormat, Preview};
 use matrix_desktop::video_player::PlayerState;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -125,6 +125,24 @@ pub enum Action {
     Origin,
 }
 
+/// The debug label: what the bytes are, on a dark box against the right edge of `screen`, from `top` down.
+fn format_label(painter: &egui::Painter, screen: egui::Rect, top: f32, format: &MediaFormat) {
+    let mut lines = vec![format.mime.unwrap_or("application/octet-stream").to_owned()];
+    let codecs: Vec<&str> = [&format.video, &format.audio].into_iter().flatten().map(String::as_str).collect();
+    if !codecs.is_empty() { lines.push(codecs.join(" · ")); }
+    let pixels = format.size.map(|(w, h)| format!("{w}×{h}"));
+    let weight = (format.bytes > 0).then(|| matrix_engine::history::human_size(format.bytes));
+    let facts: Vec<String> = [pixels, weight].into_iter().flatten().collect();
+    if !facts.is_empty() { lines.push(facts.join(" · ")); }
+    let pad = egui::vec2(8., 4.);
+    let font = egui::TextStyle::Small.resolve(&painter.ctx().global_style());
+    let galley = painter.layout(lines.join("\n"), font, egui::Color32::WHITE, screen.width() - 2. * (OVERLAY_INSET + pad.x));
+    let size = galley.size() + 2. * pad;
+    let rect = egui::Rect::from_min_size(egui::pos2(screen.right() - OVERLAY_INSET - size.x, top), size);
+    painter.rect_filled(rect, 8., egui::Color32::from_black_alpha(OVERLAY_HOT_ALPHA));
+    painter.galley(rect.min + pad, galley, egui::Color32::WHITE);
+}
+
 fn fit(image: egui::Vec2, available: egui::Vec2) -> egui::Vec2 {
     image * (available.x / image.x).min(available.y / image.y)
 }
@@ -227,6 +245,8 @@ pub struct Viewer {
     drag: egui::Vec2,
     /// The press has had two fingers or a zoomed photo: it pans or zooms, it never steps or closes.
     pinched: bool,
+    /// Debug mode: `Some` shows the format label, with what the bytes said once they are here; `None` = debug off.
+    debug: Option<Option<MediaFormat>>,
     /// The controls are put away: idle for `IDLE`, or a tap on a phone (kept while stepping).
     bare: bool,
     /// The controls' animation; `None` until the first frame, which is where they fade in from.
@@ -240,7 +260,7 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(id: EventId, video: bool, name: String) -> Self {
-        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
+        Self { id, video, window: None, avatar: false, name, original: None, anim: None, failed: false, tries: 0, retry_at: None, opening: false, player: None, playing: None, debug: None, controls: Vec::new(), autoplay: None, fullscreen: false, #[cfg(test)] apple_controls: cfg!(any(target_os = "ios", target_os = "macos")), #[cfg(target_os = "macos")] fullscreen_restore: None, share: false, zoom: 1., pan: egui::Vec2::ZERO, drag: egui::Vec2::ZERO, pinched: false, bare: false, fade: None, active_at: None, held: false, stopped: false }
     }
 
     /// A profile picture, shown at once from the texture the card already has.
@@ -325,6 +345,11 @@ impl Viewer {
             { self.fullscreen_restore = None; }
         }
         self.playing = playing;
+    }
+
+    /// Set by the session before `show`.
+    pub fn set_debug(&mut self, debug: Option<Option<MediaFormat>>) {
+        self.debug = debug;
     }
 
     pub fn set_autoplay(&mut self, autoplay: Option<bool>) {
@@ -475,6 +500,8 @@ impl Viewer {
                 egui::Frame::NONE.show(ui, |ui| {
                 ui.set_min_size(canvas.size());
                 ui.set_max_size(canvas.size());
+                // Where the debug label starts: under the close button's corner, and under the top row where that reaches lower.
+                let mut label_top = screen.top() + OVERLAY_INSET + crate::metrics::button();
                 // On a tablet and on the desktop the bar takes its own strip above the picture.
                 if !full { self.top(ui, false, floating, (saves, sharing), transfer, &mut action); }
                 let area = if full { canvas } else { ui.available_rect_before_wrap().intersect(screen) }; // the Area's own rect is not bounded by the window
@@ -528,6 +555,9 @@ impl Viewer {
                         ui.ctx().request_repaint();
                     }
                 }
+                // Taken before the fade: the debug label stays with the controls away.
+                let steady = ui.painter().clone();
+                if !full { label_top = label_top.max(area.top()); }
                 // Everything drawn from here on fades with the controls.
                 ui.multiply_opacity(alpha);
                 if full {
@@ -535,6 +565,7 @@ impl Viewer {
                     if shown_now {
                         let mut over = ui.new_child(egui::UiBuilder::new().max_rect(screen));
                         self.top(&mut over, true, floating, (saves, sharing), transfer, &mut action);
+                        label_top = label_top.max(over.min_rect().bottom());
                     }
                 }
                 if shown_now {
@@ -587,6 +618,10 @@ impl Viewer {
                     if close { action = Action::Close; }
                     if save { action = self.save_action(); }
                 }
+                }
+                // Painted only: it never takes a tap. With no bytes read there is no format to say.
+                if let Some(Some(format)) = &self.debug {
+                    format_label(&steady, screen, label_top + OVERLAY_INSET, format);
                 }
                 self.count_idle(ui, resp.layer_id, resp.id, used || moved || woke);
                 // Desktop: the pointer resting on the media leaves with the controls.
@@ -1340,6 +1375,9 @@ mod play_tests;
 #[cfg(test)]
 #[path = "viewer_layout_tests.rs"]
 mod layout_tests;
+#[cfg(test)]
+#[path = "viewer_format_tests.rs"]
+mod format_tests;
 #[cfg(test)]
 #[path = "viewer_state_tests.rs"]
 mod state_tests;

@@ -26,6 +26,8 @@ matrix-sdk-crypto = { version = "=0.20.1", optional = true, default-features = f
 # The room's latest event as the store keeps it: its raw content (the typed one has lost the forward mark).
 matrix-sdk-base = { version = "=0.20.1", optional = true, default-features = false, features = ["unstable-msc4354"] }
 opus-pure = "=0.2.6"
+# Tracks of a WebM/Matroska video (src/media_format.rs) and, on Apple, its repacking (src/video_webm.rs).
+matroska-demuxer = "=0.8.3"
 mime_guess = { version = "=2.0.5", optional = true, default-features = false }
 resvg = { version = "=0.51.0", optional = true, default-features = false }
 image = { version = "=0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif"] }
@@ -79,7 +81,6 @@ objc2-core-media = { version = "=0.3.2", default-features = false, features = ["
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVPixelBuffer", "CVImageBuffer", "CVBuffer", "CVReturn"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGImage", "CGContext", "CGBitmapContext", "CGColorSpace"] }
 # WebM for AVFoundation (src/video_webm.rs): unpack the tracks, pack them as MP4 in memory.
-matroska-demuxer = "=0.8.3"
 mp4-atom = "=0.18.0"
 
 # Android: reqwest's platform verifier needs JNI and Java classes the NativeActivity app does not have, so TLS uses the embedded Mozilla roots.
@@ -109,7 +110,6 @@ required-features = ["sdk"]
 
 [dev-dependencies]
 # src/video_webm.rs is tested on every platform.
-matroska-demuxer = "=0.8.3"
 mp4-atom = "=0.18.0"
 # The version matrix-sdk-ui uses: src/stable_waker.rs is tested on the real cell.
 async_cell = "=0.2.3"

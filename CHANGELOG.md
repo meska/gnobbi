@@ -1,6 +1,7 @@
 # Changelog
 
 ## Non ancora rilasciato
+- Modalità debug: nel visualizzatore di foto e video, in alto a destra, compaiono il formato letto dai byte (MIME o contenitore), i codec del video, le dimensioni in pixel e il peso, anche quando il contenuto non si apre.
 - Info stanza e spazio: «Modifica» compare solo se hai il permesso di cambiare qualcosa, la pagina mostra solo quei campi, e i comandi seguono subito i cambi di permessi.
 - Sticker e GIF tolti dal loro pack, o di un pack eliminato o disattivato, non compaiono più in Recenti e Preferiti.
 - Sticker e GIF di altri: nel foglio che si apre toccandoli non c'è più la stellina; resta solo «Aggiungi ai miei sticker» o «Aggiungi alle mie GIF», come tastino sopra l'immagine.

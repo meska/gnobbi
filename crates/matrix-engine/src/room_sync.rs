@@ -267,6 +267,7 @@ impl RoomListWorker {
                                     {
                                         continue;
                                     }
+                                    let mut seen = None;
                                     let read = async {
                                         if let Some(downloaded) = cached_image(&mut cache, &tag, &event, original).await? {
                                             Ok(downloaded)
@@ -278,6 +279,7 @@ impl RoomListWorker {
                                                 &event,
                                                 original,
                                                 original_allowed,
+                                                &mut seen,
                                             )
                                             .await?;
                                             cache_download(&mut cache, &tag, &event, original, &downloaded);
@@ -289,6 +291,9 @@ impl RoomListWorker {
                                         continue;
                                     };
                                     matrix_domain::vtrace!("engine loop done Download id={} original={} ok={}", event.as_str(), original, result.is_ok());
+                                    if original && let Some(format) = original_format(seen, &result, &tag, &event) {
+                                        let _ = media_results.send(MediaEvent::Format { event: event.clone(), format }).await;
+                                    }
                                     MediaEvent::Downloaded { tag, event, result }
                                 }
                                 MediaCommand::OpenVideo { tag, event } => {
@@ -2418,6 +2423,15 @@ fn spawn_video_bytes(
     });
 }
 
+/// The format of a large-view original: from the bytes just fetched, else from the picture or the bytes already in memory.
+fn original_format(seen: Option<crate::media::MediaFormat>, result: &Result<crate::media::DownloadedPng, crate::media::MediaError>, tag: &crate::RequestTag, event: &matrix_domain::EventId) -> Option<crate::media::MediaFormat> {
+    let of = |bytes: &[u8]| crate::media_format::describe(std::io::Cursor::new(bytes));
+    seen.or_else(|| match result {
+        Ok(downloaded) => Some(of(&downloaded.bytes)),
+        Err(_) => crate::media::auto_get(tag.scope(), event).map(|bytes| of(&bytes)),
+    })
+}
+
 fn cache_download(cache: &mut crate::media::MediaCache, tag: &crate::RequestTag, event: &matrix_domain::EventId, original: bool, downloaded: &crate::media::DownloadedPng) {
     if !original && downloaded.variant == crate::media::MediaVariant::Original {
         crate::media::auto_put(tag.scope(), event, downloaded.bytes.clone());
@@ -2549,7 +2563,7 @@ mod cached_image_animation_tests {
             let tag = views.start(scope.clone()).unwrap();
             let id = EventId::new("$image");
             let mut cache = MediaCache::new(1024 * 1024);
-            let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5 && index != 7).await;
+            let result = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, false, index != 4 && index != 5 && index != 7, &mut None).await;
             // Animated types with a readable original go straight to it: a thumbnail is a still.
             if matches!(index, 0 | 6 | 8) {
                 let got = result.unwrap();
@@ -2557,7 +2571,7 @@ mod cached_image_animation_tests {
                 let anim = got.preview.anim.expect("animates");
                 assert_eq!((anim.rgba.len(), anim.width.max(anim.height) <= 512), (2, true), "case {index}");
                 // The viewer's read of the same event: frames too.
-                let large = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, true, true).await.unwrap();
+                let large = crate::media_sdk::download_png(&client, scope.account_id, &tag, &id, true, true, &mut None).await.unwrap();
                 assert_eq!(large.preview.anim.expect("animates in the viewer").rgba.len(), 2, "case {index}");
                 server.abort();
                 continue;

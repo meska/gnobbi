@@ -154,6 +154,7 @@ impl AccountSession {
             event,
             original,
             true,
+            &mut None,
         )
         .await
     }
@@ -318,6 +319,8 @@ pub(crate) async fn download_png(
     event: &EventId,
     original: bool,
     original_allowed: bool,
+    // What the original's bytes are, filled as soon as they are here: kept when they then fail to decode.
+    seen: &mut Option<crate::media::MediaFormat>,
 ) -> Result<DownloadedPng, MediaError> {
     if tag.scope().account_id != account {
         return Err(MediaError::InvalidScope);
@@ -442,6 +445,9 @@ pub(crate) async fn download_png(
             .map_err(fetch_error);
         matrix_domain::vtrace!("engine bytes loaded id={} ok={} after_ms={}", event_id, bytes.is_ok(), began.elapsed().as_millis());
         let bytes = bytes?;
+        if original {
+            *seen = Some(crate::media_format::describe(std::io::Cursor::new(&bytes)));
+        }
         let limit = if original {
             (LARGE_VIEW_SIDE, LARGE_VIEW_SIDE)
         } else {

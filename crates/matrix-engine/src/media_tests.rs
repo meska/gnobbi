@@ -1216,7 +1216,7 @@ fn image_bubble_uses_thumbnail_and_keeps_original_a_separate_resource() {
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let mut views = crate::ViewRequests::new();
             let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
-            let got = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), false, true).await
+            let got = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), false, true, &mut None).await
                 .unwrap_or_else(|e| panic!("{case}: {e:?}"));
             assert_eq!(got.variant, variant, "{case}");
             assert_eq!((got.preview.width, got.preview.height), (w, h), "{case}");
@@ -1226,7 +1226,7 @@ fn image_bubble_uses_thumbnail_and_keeps_original_a_separate_resource() {
                 assert_eq!((count("/thumbnail/"), count("/download/")), (thumb_requests, downloads), "{case}: {requests:?}");
             }
             // The large view asks for the original (File format, decrypted by the SDK) and gets more pixels than the bubble.
-            let large = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), true, true).await
+            let large = crate::media_sdk::download_png(&client, AccountId::new(26), &tag, &matrix_domain::EventId::new("$image"), true, true, &mut None).await
                 .unwrap_or_else(|e| panic!("{case} original: {e:?}"));
             server.abort();
             assert_eq!(large.variant, Original, "{case}");
@@ -1309,7 +1309,7 @@ fn a_picture_gone_from_the_server_is_not_found_and_a_server_fault_is_a_plain_fai
             crate::room_sync::RoomSync::sliding_catch_up(&client).await.unwrap();
             let mut views = crate::ViewRequests::new();
             let tag = views.start(matrix_domain::RoomScope { account_id: AccountId::new(27), room_id: matrix_domain::RoomId::new("!image:fixture.invalid") }).unwrap();
-            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false, allowed).await;
+            let got = crate::media_sdk::download_png(&client, AccountId::new(27), &tag, &matrix_domain::EventId::new("$image"), false, allowed, &mut None).await;
             server.abort();
             assert_eq!(got.err(), Some(expected), "{case}");
         }
@@ -1631,7 +1631,7 @@ fn disposable_group_gif_from_another_member_keeps_its_frames() {
                 let mut requests = crate::ViewRequests::new();
                 let tag = requests.start(scope).unwrap();
                 let allowed = size <= crate::media::MAX_MEDIA_BYTES;
-                let got = crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed).await;
+                let got = crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed, &mut None).await;
                 let (frames, text) = match &got {
                     Ok(d) => {
                         let frames = d.preview.anim.as_ref().map_or(1, |x| x.rgba.len());
@@ -1676,7 +1676,7 @@ fn disposable_sticker_apng_sent_as_image_png_keeps_its_frames() {
             let scope = matrix_domain::RoomScope { account_id: AccountId::new(26), room_id: matrix_domain::RoomId::new(room_id.as_str()) };
             let mut requests = crate::ViewRequests::new();
             let tag = requests.start(scope).unwrap();
-            match crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed).await {
+            match crate::media_sdk::download_png(&a, AccountId::new(26), &tag, &matrix_domain::EventId::new(sent.as_str()), false, allowed, &mut None).await {
                 Ok(got) => {
                     let frames = got.preview.anim.as_ref().map_or(1, |x| x.rgba.len());
                     if (got.variant, frames) != want { bad.push(format!("{name}: {:?} frames={frames}", got.variant)); }

@@ -345,6 +345,8 @@ pub mod media_cache;
 #[cfg(feature = "sdk")]
 pub mod matrix_link;
 #[cfg(feature = "sdk")]
+pub mod media_format;
+#[cfg(feature = "sdk")]
 pub mod media_sdk;
 pub mod operations;
 pub mod stickers;
