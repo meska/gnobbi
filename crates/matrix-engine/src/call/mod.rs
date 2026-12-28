@@ -82,6 +82,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
         .await
         .map_err(|_| CallError::NoTransport)?
         .into_iter()
+        .flatten()
         .find_map(|t| match t {
             RtcTransport::LiveKit(info) => Some(info.url),
             _ => None,

@@ -15,13 +15,13 @@ import sys
 
 ANNOTATIONS = {
     # matrix-sdk is vendored and patched; see GNOBBI-PATCH.md in the vendor dir.
-    ("matrix-sdk", "0.20.1"):
+    ("matrix-sdk", "0.21.0"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
-        "modifications (optional receive-time response body limit and progress; Room::leave returns Forbidden; offline thread pagination across gaps; "
+        "modifications (optional receive-time response body limit; Room::leave returns Forbidden; offline thread pagination across gaps; "
         "thread summary refreshed after back-pagination; decrypt_room_event_raw; thread auto-subscribe on highlight only; "
         "link preview without retries; login keeps the client's request config; configurable request retries for room joins); provenance, "
-        "modified files and license in vendor/matrix-sdk-0.20.1/GNOBBI-PATCH.md, "
-        "LICENSE and vendor/matrix-sdk-0.20.1.patch.",
+        "modified files and license in vendor/matrix-sdk-0.21.0/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-0.21.0.patch.",
     ("whisper-rs-sys", "0.15.0"):
         "https://codeberg.org/tazz4843/whisper-rs — bundles whisper.cpp and ggml "
         "(MIT), see \"Native code\" below.",
@@ -31,16 +31,16 @@ ANNOTATIONS = {
     ("sentencepiece-sys", "0.14.0"):
         "https://github.com/danieldk/sentencepiece — bundles SentencePiece "
         "(Apache-2.0), see \"Native code\" below.",
-    ("matrix-sdk-search", "0.20.1"):
+    ("matrix-sdk-search", "0.21.0"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
         "modifications (word-start and accent-insensitive plain-text search, newest first); provenance, "
-        "modified file and license in vendor/matrix-sdk-search-0.20.1/GNOBBI-PATCH.md, "
-        "LICENSE and vendor/matrix-sdk-search-0.20.1.patch.",
-    ("matrix-sdk-ui", "0.20.1"):
+        "modified file and license in vendor/matrix-sdk-search-0.21.0/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-search-0.21.0.patch.",
+    ("matrix-sdk-ui", "0.21.0"):
         "https://github.com/matrix-org/matrix-rust-sdk — vendored with local "
         "modifications (timeline edits: invalid replacements are ignored and a bundled edit keeps its event's order); "
-        "provenance, modified file and license in vendor/matrix-sdk-ui-0.20.1/GNOBBI-PATCH.md, "
-        "LICENSE and vendor/matrix-sdk-ui-0.20.1.patch.",
+        "provenance, modified file and license in vendor/matrix-sdk-ui-0.21.0/GNOBBI-PATCH.md, "
+        "LICENSE and vendor/matrix-sdk-ui-0.21.0.patch.",
     ("livekit", "0.15.0"):
         "https://github.com/livekit/rust-sdks — vendored with local "
         "modifications (the SFU's sif trailer is not applied; remote audio starts disabled; accepting a track opens its playout); "

@@ -1,0 +1,1395 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-28 09:40:34
++++ b/Cargo.toml	2026-12-28 09:40:34
+@@ -551,6 +551,7 @@
+     "fs",
+     "rt",
+     "macros",
++    "time",
+ ]
+ default-features = false
+
+diff -ruN a/src/authentication/matrix/login_builder.rs b/src/authentication/matrix/login_builder.rs
+--- a/src/authentication/matrix/login_builder.rs	2026-12-28 09:40:34
++++ b/src/authentication/matrix/login_builder.rs	2026-12-28 09:40:34
+@@ -31,7 +31,7 @@
+ use super::MatrixAuth;
+ #[cfg(feature = "sso-login")]
+ use crate::utils::local_server::LocalServerBuilder;
+-use crate::{Result, config::RequestConfig};
++use crate::Result;
+
+ /// The login method.
+ ///
+@@ -186,8 +186,8 @@
+             refresh_token: self.request_refresh_token,
+         });
+
+-        let response =
+-            client.send(request).with_request_config(RequestConfig::short_retry()).await?;
++        // Gnobbi: the client's own request config applies (upstream forced short_retry, which waits out a 429 Retry-After).
++        let response = client.send(request).await?;
+         self.auth
+             .receive_login_response(
+                 &response,
+diff -ruN a/src/client/mod.rs b/src/client/mod.rs
+--- a/src/client/mod.rs	2026-12-28 09:40:34
++++ b/src/client/mod.rs	2026-12-28 09:40:34
+@@ -797,6 +797,15 @@
+         self.inner.http_client.request_config
+     }
+
++    /// Gnobbi: whether requests to this client's homeserver are waiting (or easing back) after a `429`.
++    #[cfg(not(target_family = "wasm"))]
++    pub fn is_throttled(&self) -> bool {
++        let url = self.homeserver();
++        let host = url.host_str().unwrap_or_default();
++        let authority = url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
++        crate::http_client::throttle::server(&authority).is_holding()
++    }
++
+     /// Check whether the client has been activated.
+     ///
+     /// A client is considered active when:
+@@ -2140,6 +2149,17 @@
+         alias: &RoomOrAliasId,
+         server_names: &[OwnedServerName],
+     ) -> Result<Room> {
++        self.join_room_by_id_or_alias_with_config(alias, server_names, self.request_config()).await
++    }
++
++    /// Join with a caller-provided request configuration, preserving the SDK's membership updates.
++    #[instrument(skip(self))]
++    pub async fn join_room_by_id_or_alias_with_config(
++        &self,
++        alias: &RoomOrAliasId,
++        server_names: &[OwnedServerName],
++        config: RequestConfig,
++    ) -> Result<Room> {
+         let room_id = match <&RoomId>::try_from(alias) {
+             Ok(room_id) => room_id,
+             Err(room_alias) => &self.resolve_room_alias(room_alias).await?.room_id,
+@@ -2148,7 +2168,7 @@
+         let request = assign!(join_room_by_id_or_alias::v3::Request::new(alias.to_owned()), {
+             via: server_names.to_owned(),
+         });
+-        let response = self.send(request).await?;
++        let response = self.send(request).with_request_config(config).await?;
+         self.finish_join_room(&response.room_id, pre_join_info).await
+     }
+
+diff -ruN a/src/config/request.rs b/src/config/request.rs
+--- a/src/config/request.rs	2026-12-28 09:40:34
++++ b/src/config/request.rs	2026-12-28 09:40:34
+@@ -44,6 +44,8 @@
+ pub struct RequestConfig {
+     pub(crate) timeout: Option<Duration>,
+     pub(crate) read_timeout: Option<Duration>,
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) max_response_size: Option<usize>,
+     pub(crate) retry_limit: Option<usize>,
+     pub(crate) max_retry_time: Option<Duration>,
+     pub(crate) max_concurrent_requests: Option<NonZeroUsize>,
+@@ -57,6 +59,8 @@
+         let Self {
+             timeout,
+             read_timeout,
++            #[cfg(not(target_family = "wasm"))]
++            max_response_size,
+             retry_limit,
+             max_retry_time: retry_timeout,
+             force_auth,
+@@ -71,6 +75,9 @@
+             .maybe_field("max_retry_time", retry_timeout)
+             .maybe_field("max_concurrent_requests", max_concurrent_requests);
+
++        #[cfg(not(target_family = "wasm"))]
++        res.maybe_field("max_response_size", max_response_size);
++
+         if *force_auth {
+             res.field("force_auth", &true);
+         }
+@@ -88,6 +95,8 @@
+         Self {
+             timeout: Some(DEFAULT_REQUEST_TIMEOUT),
+             read_timeout: None,
++            #[cfg(not(target_family = "wasm"))]
++            max_response_size: None,
+             retry_limit: Default::default(),
+             max_retry_time: Default::default(),
+             max_concurrent_requests: Default::default(),
+@@ -98,6 +107,17 @@
+ }
+
+ impl RequestConfig {
++    /// Limit the received response body in bytes, before parsing or decryption.
++    ///
++    /// `None` (the default) leaves the response size unlimited. This bounds body
++    /// accumulation, not socket buffers or total process memory.
++    #[cfg(not(target_family = "wasm"))]
++    #[must_use]
++    pub fn max_response_size(mut self, limit: Option<usize>) -> Self {
++        self.max_response_size = limit;
++        self
++    }
++
+     /// Create a new default `RequestConfig`.
+     #[must_use]
+     pub fn new() -> Self {
+diff -ruN a/src/encryption/mod.rs b/src/encryption/mod.rs
+--- a/src/encryption/mod.rs	2026-12-28 09:40:34
++++ b/src/encryption/mod.rs	2026-12-28 09:40:34
+@@ -645,6 +645,21 @@
+         self.base_client().olm_machine().await
+     }
+
++    /// Gnobbi: decrypts one room event with the stored Olm machine; no `Room` (so no state store) needed.
++    /// `None` when there is no machine or the session key is not in the crypto store.
++    pub async fn decrypt_room_event_raw(
++        &self,
++        event: &ruma::serde::Raw<ruma::events::AnyTimelineEvent>,
++        room_id: &ruma::RoomId,
++    ) -> Option<ruma::serde::Raw<ruma::events::AnyTimelineEvent>> {
++        let machine = self.olm_machine().await;
++        let encrypted = event.cast_ref_unchecked::<matrix_sdk_base::crypto::types::events::room::encrypted::EncryptedEvent>();
++        match machine.as_ref()?.try_decrypt_room_event(encrypted, room_id, self.decryption_settings()).await.ok()? {
++            matrix_sdk_base::crypto::RoomEventDecryptionResult::Decrypted(d) => Some(d.event),
++            matrix_sdk_base::crypto::RoomEventDecryptionResult::UnableToDecrypt(_) => None,
++        }
++    }
++
+     pub(crate) async fn mark_request_as_sent(
+         &self,
+         request_id: &TransactionId,
+@@ -1238,6 +1253,19 @@
+         }
+
+         Ok(())
++    }
++
++    /// Gnobbi: the cross-signing and backup secrets of this device, to put back with
++    /// [`Self::import_secrets_bundle`] when an identity reset is abandoned. Errors as the crypto store's
++    /// `export_secrets_bundle` (no private cross-signing keys on this device, store failure).
++    pub async fn export_secrets_bundle(
++        &self,
++    ) -> Result<SecretsBundle, matrix_sdk_base::crypto::store::SecretsBundleExportError> {
++        let olm_machine = self.client.olm_machine().await;
++        let olm_machine = olm_machine
++            .as_ref()
++            .ok_or(matrix_sdk_base::crypto::store::SecretsBundleExportError::MissingCrossSigningKeys)?;
++        olm_machine.store().export_secrets_bundle().await
+     }
+
+     pub(crate) async fn import_secrets_bundle_impl(
+diff -ruN a/src/error.rs b/src/error.rs
+--- a/src/error.rs	2026-12-28 09:40:34
++++ b/src/error.rs	2026-12-28 09:40:34
+@@ -68,6 +68,13 @@
+ /// converting the raw HTTP response into a Matrix response.
+ #[derive(Error, Debug)]
+ pub enum HttpError {
++    /// The response body exceeded the configured receive-time limit.
++    #[error("the response body exceeded the configured limit of {limit} bytes")]
++    ResponseTooLarge {
++        /// Maximum allowed response body size in bytes.
++        limit: usize,
++    },
++
+     /// Error at the HTTP layer.
+     #[error(transparent)]
+     Reqwest(#[from] ReqwestError),
+diff -ruN a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
+--- a/src/event_cache/caches/room/mod.rs	2026-12-28 09:40:34
++++ b/src/event_cache/caches/room/mod.rs	2026-12-28 09:40:34
+@@ -25,8 +25,11 @@
+     sync::Timeline,
+ };
+ use ruma::{
+-    EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
+-    events::{AnyRoomAccountDataEvent, relation::RelationType},
++    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId,
++    events::{
++        AnyRoomAccountDataEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
++        TimelineEventType, relation::RelationType,
++    },
+     serde::Raw,
+ };
+ use tokio::sync::{Notify, mpsc};
+@@ -53,6 +56,11 @@
+ };
+ use crate::room::WeakRoom;
+
++// Keep provenance outside the timeline JSON, including across restores of older caches.
++fn beacon_pair_key(room: &RoomId, stop: &EventId) -> Vec<u8> {
++    serde_json::to_vec(&("gnobbi.beacon_pair", room, stop)).expect("IDs are serializable")
++}
++
+ /// The outcome of [`RoomEventCache::rfind_map_event_until_gap_by`].
+ #[derive(Debug)]
+ pub(crate) enum RFindMapOutcome<O> {
+@@ -198,6 +206,68 @@
+             .await?
+             .rfind_map_event_until_gap_by(max_stored_chunks, predicate)
+             .await
++    }
++
++    /// The start a live-location stop replaced, if the server provided the state link.
++    pub(crate) fn beacon_start_for_stop(
++        raw: &Raw<AnySyncTimelineEvent>,
++    ) -> Option<(OwnedEventId, OwnedUserId, MilliSecondsSinceUnixEpoch)> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(stop))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        if stop.content.live || stop.sender != stop.state_key {
++            return None;
++        }
++        if let Some(previous) = &stop.unsigned.prev_content
++            && (previous.live == Some(false) || previous.ts.is_some_and(|ts| ts != stop.content.ts))
++        {
++            return None;
++        }
++        Some((stop.unsigned.replaces_state?, stop.sender, stop.content.ts))
++    }
++
++    pub(crate) fn live_beacon_identity(
++        raw: &Raw<AnySyncTimelineEvent>,
++    ) -> Option<(OwnedUserId, MilliSecondsSinceUnixEpoch)> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Original(start))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        (start.content.live && start.sender == start.state_key)
++            .then_some((start.sender, start.content.ts))
++    }
++
++    pub(crate) fn redacted_beacon_owner(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedUserId> {
++        if raw.get_field::<TimelineEventType>("type").ok()? != Some(TimelineEventType::BeaconInfo) {
++            return None;
++        }
++        let AnySyncTimelineEvent::State(AnySyncStateEvent::BeaconInfo(SyncStateEvent::Redacted(beacon))) =
++            raw.deserialize().ok()?
++        else {
++            return None;
++        };
++        (beacon.sender == beacon.state_key).then_some(beacon.sender)
++    }
++
++    pub(crate) async fn observed_beacon_pair(&self, stop: &EventId, start: &EventId) -> bool {
++        let Some(room) = self.weak_room().get() else { return false };
++        let key = beacon_pair_key(self.room_id(), stop);
++        match room.client().state_store().get_custom_value(&key).await {
++            Ok(value) => value.as_deref() == Some(start.as_str().as_bytes()),
++            Err(error) => {
++                warn!(%error, "Could not read the observed beacon pair");
++                false
++            }
++        }
+     }
+
+     /// Try to find an event by ID in this room.
+diff -ruN a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
+--- a/src/event_cache/caches/room/state.rs	2026-12-28 09:40:34
++++ b/src/event_cache/caches/room/state.rs	2026-12-28 09:40:34
+@@ -59,7 +59,8 @@
+         },
+         subscriber::SubscribersHandle,
+     },
+-    RFindMapOutcome, RoomEventCacheUpdateSender, sort_positions_descending,
++    RFindMapOutcome, RoomEventCache, RoomEventCacheUpdateSender, beacon_pair_key,
++    sort_positions_descending,
+ };
+ #[cfg(feature = "e2e-encryption")]
+ use crate::event_cache::redecryptor;
+@@ -693,6 +694,7 @@
+         let room: Option<crate::Room> = self.state.weak_room.get();
+
+         for event in events {
++            self.remember_beacon_pair(event).await;
+             // Handle redaction.
+             self.maybe_apply_new_redaction(event).await?;
+
+@@ -787,6 +789,25 @@
+         Ok(())
+     }
+
++    async fn remember_beacon_pair(&self, event: &Event) {
++        if let Some(stop) = event.event_id()
++            && let Some((start_id, owner, ts)) = RoomEventCache::beacon_start_for_stop(event.raw())
++            && let Ok(start) = self.find_event(&start_id).await
++            // The start can be behind a gap. The original stop supplies the standard state link.
++            && start.is_none_or(|(_, start)| {
++                RoomEventCache::live_beacon_identity(start.raw()) == Some((owner, ts))
++            })
++            && let Some(room) = self.state.weak_room.get()
++        {
++            let key = beacon_pair_key(&self.state.room_id, stop);
++            let value = start_id.as_str().as_bytes().to_vec();
++            if let Err(error) = room.client().state_store().set_custom_value(&key, value).await {
++                // A metadata write failure must not stop redaction.
++                tracing::warn!(%error, "Could not save the observed beacon pair");
++            }
++        }
++    }
++
+     /// If the given event is a redaction, try to retrieve the to-be-redacted
+     /// event in the chunk, and replace it by the redacted form.
+     #[instrument(skip_all)]
+@@ -818,6 +839,8 @@
+             event.raw().cast_ref_unchecked::<SyncRoomRedactionEvent>(),
+             &self.room_version_rules.redaction,
+         ) {
++            // The stop may already have been in the cache before pair tracking.
++            self.remember_beacon_pair(&target_event).await;
+             // It's safe to cast `redacted_event` here:
+             //
+             // - either the event was an `AnyTimelineEvent` cast to
+diff -ruN a/src/event_cache/caches/thread/mod.rs b/src/event_cache/caches/thread/mod.rs
+--- a/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
++++ b/src/event_cache/caches/thread/mod.rs	2026-12-28 09:40:34
+@@ -84,6 +84,10 @@
+
+     /// Update sender for this thread.
+     update_sender: ThreadEventCacheUpdateSender,
++
++    /// Gnobbi: when set, a back-pagination from the store reads the saved chunks
++    /// across the gaps instead of stopping at the first one (see `set_read_through_gaps`).
++    read_through_gaps: std::sync::atomic::AtomicBool,
+ }
+
+ impl fmt::Debug for ThreadEventCache {
+@@ -146,6 +150,7 @@
+                 pagination_batch_token_notifier: Notify::new(),
+                 auto_shrink_sender,
+                 update_sender,
++                read_through_gaps: std::sync::atomic::AtomicBool::new(false),
+             }),
+         };
+
+@@ -231,6 +236,13 @@
+         trace!("added a thread event cache subscriber; new count: {}", subscribers_handle.count());
+
+         Ok((events, subscriber))
++    }
++
++    /// Gnobbi: while `on`, back-pagination reads the saved chunks across the gaps (no network),
++    /// so a thread whose live events each left a gap shows what the store holds when the
++    /// server cannot be reached. The holes stay marked as gaps in memory.
++    pub fn set_read_through_gaps(&self, on: bool) {
++        self.inner.read_through_gaps.store(on, std::sync::atomic::Ordering::Relaxed);
+     }
+
+     /// Return a [`ThreadPagination`] useful for running back-pagination queries
+diff -ruN a/src/event_cache/caches/thread/pagination.rs b/src/event_cache/caches/thread/pagination.rs
+--- a/src/event_cache/caches/thread/pagination.rs	2026-12-28 09:40:34
++++ b/src/event_cache/caches/thread/pagination.rs	2026-12-28 09:40:34
+@@ -101,9 +101,14 @@
+     async fn load_more_events_backwards(&self) -> Result<LoadMoreEventsBackwardsOutcome> {
+         let mut state = self.cache.state.write().await?;
+
++        // Gnobbi: with `read_through_gaps` (offline), saved chunks are read across the gaps.
++        let read_through = self.cache.read_through_gaps.load(std::sync::atomic::Ordering::Relaxed);
++
+         // If any in-memory chunk is a gap, don't load more events, and let the
+         // caller resolve the gap.
+-        if let Some(prev_token) = state.thread_linked_chunk().rgap().map(|gap| gap.token) {
++        if !read_through
++            && let Some(prev_token) = state.thread_linked_chunk().rgap().map(|gap| gap.token)
++        {
+             trace!(%prev_token, "thread chunk has at least a gap");
+
+             return Ok(LoadMoreEventsBackwardsOutcome::Gap {
+@@ -112,141 +117,125 @@
+             });
+         }
+
+-        let prev_first_chunk = state.thread_linked_chunk().first_chunk();
++        // Events of the chunks read so far in this call, oldest first (only used with `read_through`).
++        let mut collected: Vec<Event> = Vec::new();
++        let mut timeline_event_diffs = Vec::new();
++        let reached_start;
+
+-        // If we are here, it means all gaps have been resolved (see the `if`
+-        // block above). So the first chunk is not a gap, we can load its
+-        // previous chunk.
+-        let linked_chunk_id = LinkedChunkId::Thread(&state.room_id, &state.thread_id);
+-        let new_first_chunk = match state
+-            .store
+-            .load_previous_chunk(linked_chunk_id, prev_first_chunk.identifier())
+-            .await
+-        {
+-            Ok(Some(new_first_chunk)) => {
+-                // All good, let's continue with this chunk.
+-                new_first_chunk
+-            }
++        loop {
++            let prev_first_chunk = state.thread_linked_chunk().first_chunk();
+
+-            Ok(None) => {
+-                // No previous chunk in the store.
+-                //
+-                // If the first in-memory event is the thread root, it's all
+-                // good, we have effectively reached the start of the thread.
+-                if let Some((_pos, first_event)) = state.thread_linked_chunk().events().next()
+-                    && self.cache.thread_id
+-                        == first_event.event_id().expect("Stored events all have an ID")
+-                {
+-                    trace!("thread chunk is fully loaded and non-empty: reached_start=true");
++            let linked_chunk_id = LinkedChunkId::Thread(&state.room_id, &state.thread_id);
++            let new_first_chunk = match state
++                .store
++                .load_previous_chunk(linked_chunk_id, prev_first_chunk.identifier())
++                .await
++            {
++                Ok(Some(new_first_chunk)) => new_first_chunk,
+
+-                    return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
++                Ok(None) if !collected.is_empty() => {
++                    // Read through (Gnobbi): the oldest saved chunk is done.
++                    reached_start = false;
++                    break;
+                 }
+
+-                // Otherwise, start back-pagination from the end of the thread.
+-                return Ok(LoadMoreEventsBackwardsOutcome::Gap {
+-                    prev_token: None,
+-                    waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
+-                });
+-            }
++                Ok(None) => {
++                    if let Some((_pos, first_event)) = state.thread_linked_chunk().events().next()
++                        && self.cache.thread_id
++                            == first_event.event_id().expect("Stored events all have an ID")
++                    {
++                        trace!("thread chunk is fully loaded and non-empty: reached_start=true");
+
+-            Err(err) => {
+-                error!("error when loading the previous chunk of a linked chunk: {err}");
++                        return Ok(LoadMoreEventsBackwardsOutcome::StartOfTimeline);
++                    }
+
+-                // Clear storage for this room.
++                    return Ok(LoadMoreEventsBackwardsOutcome::Gap {
++                        prev_token: None,
++                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
++                    });
++                }
++
++                Err(err) => {
++                    error!("error when loading the previous chunk of a linked chunk: {err}");
++
++                    state
++                        .store
++                        .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
++                        .await?;
++
++                    return Err(err.into());
++                }
++            };
++
++            let chunk_content = new_first_chunk.content.clone();
++            let chunk_reached_start = new_first_chunk.previous.is_none();
++
++            if let Err(err) =
++                state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
++            {
++                error!("error when inserting the previous chunk into its linked chunk: {err}");
++
+                 state
+                     .store
+-                    .handle_linked_chunk_updates(linked_chunk_id, vec![Update::Clear])
++                    .handle_linked_chunk_updates(
++                        LinkedChunkId::Thread(&state.room_id, &state.thread_id),
++                        vec![Update::Clear],
++                    )
+                     .await?;
+
+-                // Return the error.
+                 return Err(err.into());
+             }
+-        };
+
+-        let chunk_content = new_first_chunk.content.clone();
++            // ⚠️ Let's not propagate the updates to the store! We already have
++            // these data in the store! Let's drain them.
++            let _ = state.thread_linked_chunk_mut().store_updates().take();
+
+-        // We've reached the start on disk, if and only if, there was no chunk
+-        // prior to the one we just loaded.
+-        //
+-        // This value is correct, if and only if, it is used for a chunk content
+-        // of kind `Items`.
+-        let reached_start = new_first_chunk.previous.is_none();
++            // However, we want to get updates as `VectorDiff`s.
++            timeline_event_diffs.extend(state.thread_linked_chunk_mut().updates_as_vector_diffs());
+
+-        if let Err(err) = state.thread_linked_chunk_mut().insert_new_chunk_as_first(new_first_chunk)
+-        {
+-            error!("error when inserting the previous chunk into its linked chunk: {err}");
++            match chunk_content {
++                ChunkContent::Gap(_) if read_through => {
++                    // Gnobbi: offline, the gap cannot be resolved: read the chunk before it.
++                    trace!("reloaded chunk from disk (gap), reading through");
++                }
+
+-            // Clear storage for this thread.
+-            state
+-                .store
+-                .handle_linked_chunk_updates(
+-                    LinkedChunkId::Thread(&state.room_id, &state.thread_id),
+-                    vec![Update::Clear],
+-                )
+-                .await?;
++                ChunkContent::Gap(gap) => {
++                    trace!("reloaded chunk from disk (gap)");
+
+-            // Return the error.
+-            return Err(err.into());
+-        }
++                    return Ok(LoadMoreEventsBackwardsOutcome::Gap {
++                        prev_token: Some(gap.token),
++                        waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
++                    });
++                }
+
+-        // ⚠️ Let's not propagate the updates to the store! We already have
+-        // these data in the store! Let's drain them.
+-        let _ = state.thread_linked_chunk_mut().store_updates().take();
++                ChunkContent::Items(mut events) => {
++                    trace!(?chunk_reached_start, "reloaded chunk from disk ({} items)", events.len());
+
+-        // However, we want to get updates as `VectorDiff`s.
+-        let timeline_event_diffs = state.thread_linked_chunk_mut().updates_as_vector_diffs();
++                    events.append(&mut collected);
++                    collected = events;
+
+-        Ok(match chunk_content {
+-            ChunkContent::Gap(gap) => {
+-                trace!("reloaded chunk from disk (gap)");
+-
+-                LoadMoreEventsBackwardsOutcome::Gap {
+-                    prev_token: Some(gap.token),
+-                    waited_for_initial_prev_token: state.waited_for_initial_prev_token(),
++                    if !read_through || chunk_reached_start {
++                        reached_start = chunk_reached_start;
++                        break;
++                    }
+                 }
+             }
++        }
+
+-            ChunkContent::Items(events) => {
+-                trace!(?reached_start, "reloaded chunk from disk ({} items)", events.len());
++        // Post-processing and diffs as upstream 0.20 does for one chunk, once for all chunks read.
++        state.post_process_upserted_events(empty(), None).await?;
+
+-                // Run the post-processing: no event, no receipt event, but a
+-                // new event might be acknowledged by a pending receipt, in that
+-                // case, we want to recompute the read receipts!
+-                state
+-                    .post_process_upserted_events(
+-                        // We don't want to post-process these events: they
+-                        // are coming from the cache, they have been
+-                        // post-processed already!
+-                        empty(),
+-                        // A back-pagination can't include new read receipt
+-                        // events, as those are ephemeral events not included in
+-                        // /relations responses, so we can safely set the
+-                        // receipt event to None here.
+-                        //
+-                        // Note: read receipts may be updated anyhow in the
+-                        // post-processing step, as the back-pagination may have
+-                        // revealed the event pointed to by the latest read
+-                        // receipt.
+-                        None,
+-                    )
+-                    .await?;
++        if !timeline_event_diffs.is_empty() {
++            state.update_sender.send(
++                ThreadEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
++                    diffs: timeline_event_diffs,
++                    origin: EventsOrigin::Cache,
++                }),
++                Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
++            );
++        }
+
+-                // Send the diffs while the state lock is still held: the
+-                // indices they carry are only valid if no other change to the
+-                // linked chunk is sent before them.
+-                if !timeline_event_diffs.is_empty() {
+-                    state.update_sender.send(
+-                        ThreadEventCacheUpdate::UpdateTimelineEvents(TimelineVectorDiffs {
+-                            diffs: timeline_event_diffs,
+-                            origin: EventsOrigin::Cache,
+-                        }),
+-                        Some(RoomEventCacheGenericUpdate { room_id: self.cache.room_id.clone() }),
+-                    );
+-                }
+-
+-                LoadMoreEventsBackwardsOutcome::Events { events, reached_start }
+-            }
+-        })
++        Ok(LoadMoreEventsBackwardsOutcome::Events { events: collected, reached_start })
+     }
+
+     async fn mark_has_waited_for_initial_prev_token(&self) -> Result<()> {
+@@ -425,6 +414,22 @@
+                 }),
+                 Some(RoomEventCacheGenericUpdate { room_id: state.room_id.clone() }),
+             );
++        }
++
++        // Gnobbi: upstream refreshes the thread summary only on sync, so a thread
++        // filled by back-pagination kept the count of its first sync batch (1 of
++        // 50). Recompute it and tell the thread and the room (root item) caches.
++        // A failed refresh must not undo a pagination already stored and notified.
++        let summary = state.update_thread_summary().await.ok();
++        if let Some(summary) = &summary {
++            state.update_sender.send(ThreadEventCacheUpdate::UpdateSummary(summary.clone()), None);
++        }
++        drop(state);
++        if let Some(summary) = summary
++            && let Some(event_cache) = room.client().event_cache()
++            && let Ok((room_cache, _drop_handles)) = event_cache.room(room.room_id()).await
++        {
++            let _ = room_cache.update_thread_summary(&self.cache.thread_id, summary);
+         }
+
+         Ok(Some(BackPaginationOutcome { reached_start, events, from_network: true }))
+diff -ruN a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
+--- a/src/event_cache/tasks.rs	2026-12-28 09:40:34
++++ b/src/event_cache/tasks.rs	2026-12-28 09:40:34
+@@ -414,7 +414,11 @@
+     // user, iterating from the end of the new events towards the oldest, so we
+     // can find the most recent event to subscribe to.
+     for ev in new_events.rev() {
+-        if push_context.for_event(ev.raw()).await.into_iter().any(|action| action.should_notify()) {
++        // Gnobbi: only a highlight (mention or keyword) subscribes; a plain reply must not undo a manual unsubscribe.
++        let actions = push_context.for_event(ev.raw()).await;
++        if actions.iter().any(|action| action.should_notify())
++            && actions.iter().any(|action| action.is_highlight())
++        {
+             let Some(event_id) = ev.event_id() else {
+                 // Shouldn't happen.
+                 continue;
+diff -ruN a/src/http_client/mod.rs b/src/http_client/mod.rs
+--- a/src/http_client/mod.rs	2026-12-28 09:40:34
++++ b/src/http_client/mod.rs	2026-12-28 09:40:34
+@@ -43,6 +43,8 @@
+
+ #[cfg(not(target_family = "wasm"))]
+ mod native;
++#[cfg(not(target_family = "wasm"))]
++pub(crate) mod throttle;
+ #[cfg(target_family = "wasm")]
+ mod wasm;
+
+diff -ruN a/src/http_client/native.rs b/src/http_client/native.rs
+--- a/src/http_client/native.rs	2026-12-28 09:40:34
++++ b/src/http_client/native.rs	2026-12-28 09:40:34
+@@ -29,9 +29,11 @@
+ use ruma::api::{IncomingResponse, IncomingResponseExt as _, error::FromHttpResponseError};
+ use tracing::{debug, info, warn};
+
++use eyeball::SharedObservable;
++
+ use super::{
+     DEFAULT_REQUEST_TIMEOUT, HttpClient, PROGRESS_GRANULARITY_BYTES, RequestObserver,
+-    response_to_http_response,
++    TransmissionProgress, response_to_http_response, throttle,
+ };
+ use crate::{
+     HttpResult,
+@@ -79,7 +81,7 @@
+         async fn send_request_inner(
+             http_client: &reqwest::Client,
+             request: &http::Request<Bytes>,
+-            timeout: Option<Duration>,
++            config: RequestConfig,
+             retry_count: &AtomicU64,
+             observer: RequestObserver,
+         ) -> HttpResult<http::Response<Bytes>> {
+@@ -87,7 +89,7 @@
+             debug!(num_attempt, "Sending request");
+             let before = ruma::time::Instant::now();
+
+-            let response = execute_request(http_client, request, timeout, observer).await?;
++            let response = execute_request(http_client, request, config, observer).await?;
+
+             let request_duration = ruma::time::Instant::now().saturating_duration_since(before);
+
+@@ -154,7 +156,7 @@
+                 let response = send_request_inner(
+                     &self.inner,
+                     &request,
+-                    config.timeout,
++                    config,
+                     &retry_count,
+                     observer,
+                 )
+@@ -300,16 +302,69 @@
+ pub(super) async fn execute_request(
+     client: &reqwest::Client,
+     request: &http::Request<Bytes>,
+-    timeout: Option<Duration>,
++    config: RequestConfig,
+     observer: RequestObserver,
+ ) -> Result<http::Response<Bytes>, HttpError> {
++    // Gnobbi: per-homeserver cap and 429 pause, see `throttle`.
++    let server = throttle::server(request.uri().authority().map_or("", |a| a.as_str()));
++    let (lane, resendable) = throttle::lane(request.method(), request.uri().path());
++    let _permit = server.permit(lane).await;
++    // With its retries on, the SDK sends a refused request again itself (after this same pause): ours would multiply them.
++    let mut resends = if resendable && config.retry_limit == Some(0) { 2 } else { 0 };
++
++    loop {
++        server.wait(lane).await;
++        let sent = tokio::time::Instant::now();
++        let response = start_request(client, request, config, observer.send.clone()).await?;
++
++        if response.status() != http::StatusCode::TOO_MANY_REQUESTS
++            || !throttle::pauses_the_server(request.uri().path())
++        {
++            if response.status().is_success() {
++                server.accepted(sent);
++            }
++            return match config.max_response_size {
++                Some(limit) => {
++                    bounded_response_to_http_response(response, limit, observer.recv).await
++                }
++                None => Ok(response_to_http_response(response, observer.recv).await?),
++            };
++        }
++
++        // Status and headers are enough to pause, even if the body is unreadable.
++        let mut head = http::Response::new(&[][..]);
++        *head.status_mut() = response.status();
++        *head.headers_mut() = response.headers().clone();
++        let response =
++            bounded_response_to_http_response(response, throttle::REFUSAL_MAX_BYTES, None)
++                .await
++                .inspect_err(|_| server.refused(head))?;
++        let (parts, body) = response.into_parts();
++        server.refused(http::Response::from_parts(parts.clone(), &body[..]));
++
++        if let Some(limit) = config.max_response_size.filter(|limit| body.len() > *limit) {
++            return Err(HttpError::ResponseTooLarge { limit });
++        }
++        if resends == 0 {
++            return Ok(http::Response::from_parts(parts, body));
++        }
++        resends -= 1;
++    }
++}
++
++async fn start_request(
++    client: &reqwest::Client,
++    request: &http::Request<Bytes>,
++    config: RequestConfig,
++    send_progress: Option<SharedObservable<TransmissionProgress>>,
++) -> Result<reqwest::Response, HttpError> {
+     use std::convert::Infallible;
+
+     use futures_util::stream;
+
+     let request = request.clone();
+     let request = {
+-        let mut request = if let Some(send_progress) = observer.send {
++        let mut request = if let Some(send_progress) = send_progress {
+             let content_length = request.body().len();
+             send_progress.update(|p| p.total += content_length);
+
+@@ -338,12 +393,44 @@
+             reqwest::Request::try_from(request)?
+         };
+
+-        *request.timeout_mut() = timeout;
++        *request.timeout_mut() = config.timeout;
+         request
+     };
+
+-    let response = client.execute(request).await?;
+-    Ok(response_to_http_response(response, observer.recv).await?)
++    Ok(client.execute(request).await?)
++}
++
++async fn bounded_response_to_http_response(
++    mut response: reqwest::Response,
++    limit: usize,
++    progress: Option<SharedObservable<TransmissionProgress>>,
++) -> HttpResult<http::Response<Bytes>> {
++    if response.content_length().is_some_and(|n| n > limit as u64) {
++        return Err(HttpError::ResponseTooLarge { limit });
++    }
++    let total = response.content_length().unwrap_or(0) as usize;
++
++    let mut http_builder = http::Response::builder().status(response.status());
++    let headers = http_builder.headers_mut().expect("Can't get the response builder headers");
++    for (k, v) in response.headers_mut().drain() {
++        if let Some(key) = k {
++            headers.insert(key, v);
++        }
++    }
++
++    let mut body = Vec::new();
++    while let Some(chunk) = response.chunk().await? {
++        if chunk.len() > limit - body.len() {
++            return Err(HttpError::ResponseTooLarge { limit });
++        }
++        body.extend_from_slice(&chunk);
++        if let Some(progress) = &progress {
++            // Set, not added: a retried request starts again from zero.
++            progress.set(TransmissionProgress { current: body.len(), total });
++        }
++    }
++
++    Ok(http_builder.body(Bytes::from(body)).expect("Can't construct a response using the given body"))
+ }
+
+ struct BytesChunks {
+diff -ruN a/src/http_client/throttle.rs b/src/http_client/throttle.rs
+--- a/src/http_client/throttle.rs	1970-01-01 01:00:00
++++ b/src/http_client/throttle.rs	2026-12-28 09:40:34
+@@ -0,0 +1,178 @@
++//! Gnobbi: courtesy towards each homeserver, shared by every client of the process that talks to it: bounded parallel
++//! reads, a common pause after a `429`, and requests let through one at a time when the pause ends.
++
++use std::{
++    collections::HashMap,
++    sync::{Arc, LazyLock, Mutex, MutexGuard},
++    time::Duration,
++};
++
++use ruma::api::{
++    EndpointError as _,
++    error::{Error as ApiError, ErrorKind, RetryAfter},
++};
++use tokio::{
++    sync::{Semaphore, SemaphorePermit},
++    time::{Instant, sleep, sleep_until},
++};
++use tracing::warn;
++
++/// Like a browser per host. Sync and writes have no cap, so a queue of downloads never holds them up.
++const MEDIA_PARALLEL: usize = 6;
++const READ_PARALLEL: usize = 8;
++/// After a pause, for this long, each lane lets one request through every [`SPACING`].
++const RECOVERY: Duration = Duration::from_secs(10);
++const SPACING: Duration = Duration::from_millis(200);
++/// Without an indication from the server: 2, 4, 8, ... seconds, up to this.
++const MAX_BACKOFF: Duration = Duration::from_secs(60);
++/// A server cannot silence an account for longer than this in one answer.
++const MAX_PAUSE: Duration = Duration::from_secs(3600);
++
++#[derive(Clone, Copy)]
++pub(super) enum Lane {
++    Other,
++    Read,
++    Media,
++}
++
++/// Also tells whether the request can be sent again after a `429` without surprising the caller: reads and syncs.
++pub(super) fn lane(method: &http::Method, path: &str) -> (Lane, bool) {
++    if path.ends_with("/sync") {
++        (Lane::Other, true)
++    } else if method != http::Method::GET {
++        (Lane::Other, false)
++    } else if path.contains("/media/") {
++        (Lane::Media, true)
++    } else {
++        (Lane::Read, true)
++    }
++}
++
++/// Synapse limits these per action and per user (a second presence update within 10 s is refused): the caller handles
++/// the refusal, and it says nothing about the rest of the traffic.
++pub(super) fn pauses_the_server(path: &str) -> bool {
++    !(path.contains("/presence/") || path.ends_with("/login"))
++}
++
++#[derive(Default)]
++struct Pause {
++    until: Option<Instant>,
++    strikes: u32,
++}
++
++pub(crate) struct Server {
++    pause: Mutex<Pause>,
++    turns: [tokio::sync::Mutex<()>; 3],
++    media: Semaphore,
++    reads: Semaphore,
++}
++
++static SERVERS: LazyLock<Mutex<HashMap<String, Arc<Server>>>> = LazyLock::new(Default::default);
++
++fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
++    mutex.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++/// The state shared by all requests to one `host[:port]`.
++pub(crate) fn server(authority: &str) -> Arc<Server> {
++    lock(&SERVERS)
++        .entry(authority.to_ascii_lowercase())
++        .or_insert_with(|| {
++            Arc::new(Server {
++                pause: Default::default(),
++                turns: Default::default(),
++                media: Semaphore::new(MEDIA_PARALLEL),
++                reads: Semaphore::new(READ_PARALLEL),
++            })
++        })
++        .clone()
++}
++
++impl Server {
++    pub(super) async fn permit(&self, lane: Lane) -> Option<SemaphorePermit<'_>> {
++        match lane {
++            Lane::Other => None,
++            // Never closed, so never an error.
++            Lane::Read => self.reads.acquire().await.ok(),
++            Lane::Media => self.media.acquire().await.ok(),
++        }
++    }
++
++    /// Paused, or just out of a pause.
++    pub(crate) fn is_holding(&self) -> bool {
++        lock(&self.pause)
++            .until
++            .is_some_and(|until| Instant::now() < until + RECOVERY)
++    }
++
++    /// Returns when a request may leave. Waiters queue per lane (fair, and cancelling one frees its turn).
++    pub(super) async fn wait(&self, lane: Lane) {
++        if !self.is_holding() {
++            return;
++        }
++        let _turn = self.turns[lane as usize].lock().await;
++        loop {
++            let until = lock(&self.pause).until;
++            if let Some(until) = until {
++                sleep_until(until).await;
++            }
++            sleep(SPACING).await;
++            // Another 429 may have arrived meanwhile.
++            if lock(&self.pause)
++                .until
++                .is_none_or(|until| until <= Instant::now())
++            {
++                return;
++            }
++        }
++    }
++
++    /// A `429` arrived: everything to this server waits.
++    pub(super) fn refused(&self, response: http::Response<&[u8]>) {
++        let header = response
++            .headers()
++            .get(http::header::RETRY_AFTER)
++            .and_then(|value| RetryAfter::try_from(value).ok());
++        let error = ApiError::from_http_response(response);
++        let asked = match error.error_kind() {
++            Some(ErrorKind::LimitExceeded(limit)) => limit.retry_after,
++            _ => None,
++        };
++        let asked = asked.or(header).map(|after| match after {
++            RetryAfter::Delay(delay) => delay,
++            RetryAfter::DateTime(at) => at
++                .duration_since(std::time::SystemTime::now())
++                .unwrap_or_default(),
++        });
++
++        let now = Instant::now();
++        let mut pause = lock(&self.pause);
++        // Requests already in flight when the pause began are the same episode, not a reason to back off more.
++        let new_episode = pause.until.is_none_or(|until| until <= now);
++        if new_episode {
++            pause.strikes += 1;
++        }
++        let wait = asked
++            .unwrap_or_else(|| Duration::from_secs(1 << pause.strikes.min(6)).min(MAX_BACKOFF))
++            .min(MAX_PAUSE);
++        pause.until = pause.until.max(Some(now + wait));
++        if new_episode {
++            // No URL, server name or token: this goes to the error log.
++            warn!(
++                "429 from a homeserver: its requests wait {} ms",
++                wait.as_millis()
++            );
++        }
++    }
++
++    /// A request sent after the last pause got through: the next backoff starts from the bottom.
++    pub(super) fn accepted(&self, sent: Instant) {
++        let mut pause = lock(&self.pause);
++        if pause.until.is_some_and(|until| sent >= until) {
++            pause.strikes = 0;
++        }
++    }
++}
++
++/// Most a `429` body is read, whatever the request's own limit.
++pub(super) const REFUSAL_MAX_BYTES: usize = 64 * 1024;
+diff -ruN a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest_event/builder.rs
+--- a/src/latest_events/latest_event/builder.rs	2026-12-28 09:40:34
++++ b/src/latest_events/latest_event/builder.rs	2026-12-28 09:40:34
+@@ -13,7 +13,7 @@
+ // limitations under the License.
+
+ use std::{
+-    collections::HashMap,
++    collections::{HashMap, HashSet},
+     iter::once,
+     ops::{ControlFlow, Deref},
+ };
+@@ -24,7 +24,7 @@
+     store::SerializableEventContent,
+ };
+ use ruma::{
+-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, TransactionId, UserId,
++    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, TransactionId, UserId,
+     events::{
+         AnyMessageLikeEventContent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
+         relation::Replacement,
+@@ -46,6 +46,8 @@
+     send_queue::RoomSendQueueUpdate,
+ };
+
++
++
+ /// The maximum number of stored chunks [`Builder::new_remote`] reads, past the
+ /// in-memory ones, to find a candidate.
+ pub(super) const MAX_STORED_CHUNKS_TO_SCAN: usize = 10;
+@@ -65,6 +67,53 @@
+         power_levels: Option<&RoomPowerLevels>,
+         max_stored_chunks: usize,
+     ) -> (Option<LatestEventValue>, NeedMoreEvents) {
++        let current_id = current_event.event_id();
++        let mut excluded = HashSet::new();
++        'rescan: loop {
++            let mut redacted_beacons = Vec::new();
++            let (candidate, need_more) = Self::scan_remote(
++                room_event_cache,
++                current_id.as_ref(),
++                own_user_id,
++                power_levels,
++                max_stored_chunks,
++                &excluded,
++                &mut redacted_beacons,
++            )
++            .await;
++            if let Some(LatestEventValue::Remote(ref event)) = candidate
++                && let Some(id) = event.event_id()
++            {
++                if let Some((start_id, owner, _)) = RoomEventCache::beacon_start_for_stop(event.raw())
++                    && let Ok(Some(start)) = room_event_cache.find_event(&start_id).await
++                    && RoomEventCache::redacted_beacon_owner(start.raw()) == Some(owner)
++                {
++                    excluded.insert(id.to_owned());
++                    continue;
++                }
++                if let Some((owner, _)) = RoomEventCache::live_beacon_identity(event.raw()) {
++                    for (stop, sender) in redacted_beacons {
++                        if sender == owner && room_event_cache.observed_beacon_pair(&stop, id).await
++                        {
++                            excluded.insert(id.to_owned());
++                            continue 'rescan;
++                        }
++                    }
++                }
++            }
++            return (candidate, need_more);
++        }
++    }
++
++    async fn scan_remote(
++        room_event_cache: &RoomEventCache,
++        current_id: Option<&OwnedEventId>,
++        own_user_id: &UserId,
++        power_levels: Option<&RoomPowerLevels>,
++        max_stored_chunks: usize,
++        excluded: &HashSet<OwnedEventId>,
++        redacted_beacons: &mut Vec<(OwnedEventId, OwnedUserId)>,
++    ) -> (Option<LatestEventValue>, NeedMoreEvents) {
+         // If we are computing a value from the Event Cache, it's because we
+         // have received an update from the Event Cache. This update falls in
+         // two categories: either an event has been added or updated, or the
+@@ -85,18 +134,27 @@
+                 // At least one event lives in-memory: we consider the room is not empty.
+                 room_has_been_emptied = false;
+
+-                match filter_timeline_event(
+-                    event,
+-                    current_event.event_id().as_ref(),
+-                    own_user_id,
+-                    power_levels,
+-                ) {
++                let event_id = event.event_id();
++                if let Some(id) = event_id
++                    && let Some(owner) = RoomEventCache::redacted_beacon_owner(event.raw())
++                {
++                    redacted_beacons.push((id.to_owned(), owner));
++                }
++                if event_id.is_some_and(|id| excluded.contains(id)) {
++                    current_value_must_be_erased |= event_id == current_id.map(Deref::deref);
++                    return None;
++                }
++                if event_id.is_some() && event_id == current_id.map(Deref::deref) {
++                    current_value_must_be_erased |= event.raw().deserialize().is_ok_and(|event| event.is_redacted());
++                }
++
++                match filter_timeline_event(event, current_id, own_user_id, power_levels) {
+                     // Let's continue, event is not suitable.
+                     ControlFlow::Continue(FilterContinue {
+                         current_value_must_be_erased: erased,
+                         edited_event_id,
+                     }) => {
+-                        current_value_must_be_erased = erased;
++                        current_value_must_be_erased |= erased;
+
+                         if let Some(edited_event_id) = edited_event_id {
+                             // This is an edit. Store it if we haven't seen an
+@@ -875,8 +933,53 @@
+         owned_event_id, owned_user_id, user_id,
+     };
+
+-    use super::{ControlFlow, FilterContinue, filter_timeline_event};
++    use super::{ControlFlow, FilterContinue, RoomEventCache, filter_timeline_event};
+
++    #[test]
++    fn beacon_pair_requires_a_live_start_with_matching_identity() {
++        let owner = user_id!("@alice:example.org");
++        let other = user_id!("@bob:example.org");
++        for (sender, state_key, live, expected) in [
++            (owner, owner, true, Some(owner)),
++            (other, other, true, Some(other)),
++            (owner, other, true, None),
++            (other, owner, true, None),
++            (owner, owner, false, None),
++        ] {
++            let event = ruma::serde::Raw::new(&serde_json::json!({
++                "type": "org.matrix.msc3672.beacon_info",
++                "sender": sender,
++                "state_key": state_key,
++                "event_id": "$start",
++                "origin_server_ts": 42,
++                "content": {
++                    "live": live,
++                    "timeout": 900_000,
++                    "org.matrix.msc3488.ts": 42,
++                    "org.matrix.msc3488.asset": {"type": "m.self"}
++                }
++            }))
++            .unwrap()
++            .cast_unchecked();
++            assert_eq!(
++                RoomEventCache::live_beacon_identity(&event).map(|(owner, _)| owner).as_deref(),
++                expected
++            );
++        }
++    }
++
++    #[test]
++    fn beacon_pair_does_not_treat_messages_as_starts() {
++        let owner = user_id!("@alice:example.org");
++        let factory = EventFactory::new().sender(owner);
++        let text = factory.text_msg("keep me").into_event();
++        let redacted_text = factory
++            .redacted(owner, ruma::events::room::message::RedactedRoomMessageEventContent::new())
++            .into_event();
++        assert_eq!(RoomEventCache::live_beacon_identity(text.raw()), None);
++        assert_eq!(RoomEventCache::redacted_beacon_owner(redacted_text.raw()), None);
++    }
++
+     macro_rules! assert_latest_event_content {
+         ( event | $event_factory:ident | $event_builder:block
+           is a candidate ) => {
+@@ -1892,6 +1995,73 @@
+             // backwards).
+             Builder::new_remote(&room_event_cache, LatestEventValue::None, user_id, None, MAX_STORED_CHUNKS_TO_SCAN).await.0 => with body = "world"
+         );
++    }
++
++    #[async_test]
++    async fn test_remote_keeps_other_beacon_without_a_local_pair() {
++        let room_id = room_id!("!r0");
++        let user_id = user_id!("@alice:example.org");
++        let other_start = event_id!("$other-start");
++        let factory = EventFactory::new().sender(user_id).room(room_id);
++        let redacted_stop = Raw::new(&json!({
++            "type": "org.matrix.msc3672.beacon_info",
++            "sender": user_id,
++            "state_key": user_id,
++            "event_id": "$redacted-stop",
++            "origin_server_ts": 42,
++            "content": {},
++            "unsigned": {"redacted_because": {}, "org.gnobbi.redacted_beacon_start": other_start},
++        }))
++        .unwrap()
++        .cast_unchecked();
++        let event_cache_store = MemoryStore::new();
++        event_cache_store
++            .handle_linked_chunk_updates(
++                LinkedChunkId::Room(room_id),
++                vec![
++                    Update::NewItemsChunk {
++                        previous: None,
++                        new: ChunkIdentifier::new(0),
++                        next: None,
++                    },
++                    Update::PushItems {
++                        at: Position::new(ChunkIdentifier::new(0), 0),
++                        items: vec![
++                            factory.text_msg("fallback").into(),
++                            factory
++                                .beacon_info(None, std::time::Duration::from_secs(60), true, None)
++                                .state_key(user_id)
++                                .event_id(other_start)
++                                .into(),
++                            RemoteLatestEventValue::from_plaintext(redacted_stop),
++                        ],
++                    },
++                ],
++            )
++            .await
++            .unwrap();
++        let client = MockClientBuilder::new(None)
++            .on_builder(move |builder| {
++                builder.store_config(
++                    StoreConfig::new(CrossProcessLockConfig::MultiProcess {
++                        holder_name: "foo".to_owned(),
++                    })
++                    .event_cache_store(event_cache_store),
++                )
++            })
++            .build()
++            .await;
++        client.base_client().get_or_create_room(room_id, RoomState::Joined);
++        let (cache, _) = client.event_cache().unwrap().room(room_id).await.unwrap();
++        let (selected, _) = Builder::new_remote(
++            &cache,
++            LatestEventValue::None,
++            user_id,
++            None,
++            MAX_STORED_CHUNKS_TO_SCAN,
++        )
++        .await;
++        assert_eq!(selected.and_then(|event| event.event_id()).as_deref(), Some(other_start));
+     }
+
+     #[async_test]
+diff -ruN a/src/media.rs b/src/media.rs
+--- a/src/media.rs	2026-12-28 09:40:34
++++ b/src/media.rs	2026-12-28 09:40:34
+@@ -51,6 +51,11 @@
+     client::futures::SendMediaUploadRequest, config::RequestConfig,
+ };
+
++/// A preview the server cannot build (404 page -> 502) must fail fast, not be retried with backoff.
++fn preview_request_config() -> RequestConfig {
++    RequestConfig::new().retry_limit(1).timeout(Duration::from_secs(15))
++}
++
+ /// A conservative upload speed of 1Mbps
+ const DEFAULT_UPLOAD_SPEED: u64 = 125_000;
+ /// 5 min minimal upload request timeout, used to clamp the request timeout.
+@@ -632,7 +637,7 @@
+                 authenticated_media::get_media_preview::v1::Request::new(url.to_owned());
+             request.ts = ts;
+
+-            Ok(self.client.send(request).await?.data)
++            Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
+         } else {
+             // The whole block is `allow(deprecated)`: both the endpoint and its
+             // `ts` field are deprecated since Matrix 1.11, and we only reach
+@@ -643,7 +648,7 @@
+                 let mut request = media::get_media_preview::v3::Request::new(url.to_owned());
+                 request.ts = ts;
+
+-                Ok(self.client.send(request).await?.data)
++                Ok(self.client.send(request).with_request_config(preview_request_config()).await?.data)
+             }
+         }
+     }
+diff -ruN a/src/message_search.rs b/src/message_search.rs
+--- a/src/message_search.rs	2026-12-28 09:40:34
++++ b/src/message_search.rs	2026-12-28 09:40:34
+@@ -144,6 +144,13 @@
+     }
+ }
+
++impl Room {
++    /// Gnobbi: how many messages this room's search index holds (local, no network).
++    pub async fn indexed_message_count(&self) -> Option<u64> {
++        self.client.search_index().lock().await.message_count(self.room_id())
++    }
++}
++
+ /// An error that can occur while searching messages, using the high-level
+ /// search helpers provided by this module.
+ #[derive(thiserror::Error, Debug)]
+diff -ruN a/src/room/mod.rs b/src/room/mod.rs
+--- a/src/room/mod.rs	2026-12-28 09:40:34
++++ b/src/room/mod.rs	2026-12-28 09:40:34
+@@ -433,27 +433,11 @@
+         let request = leave_room::v3::Request::new(self.inner.room_id().to_owned());
+         let response = self.client.send(request).await;
+
+-        // The server can return with an error that is acceptable to ignore.
+-        // Let's find which one.
++        // Gnobbi: a refused leave (Forbidden) is returned to the caller. Upstream treats it as
++        // «left» and calls `room_left()`, turning a room the server still has us in into Left locally.
+         if let Err(error) = response {
+-            #[allow(clippy::collapsible_match)]
+-            let ignore_error = if let Some(error) = error.client_api_error_kind() {
+-                match error {
+-                    // The user is trying to leave a room but doesn't have
+-                    // permissions to do so. Let's consider the user has left
+-                    // the room.
+-                    ErrorKind::Forbidden => true,
+-                    _ => false,
+-                }
+-            } else {
+-                false
+-            };
+-
+-            error!(?error, ignore_error, should_forget, "Failed to leave the room");
+-
+-            if !ignore_error {
+-                return (Err(error.into()), self);
+-            }
++            error!(?error, should_forget, "Failed to leave the room");
++            return (Err(error.into()), self);
+         }
+
+         if let Err(e) = self.client.base_client().room_left(self.room_id()).await {
+diff -ruN a/src/search_index/mod.rs b/src/search_index/mod.rs
+--- a/src/search_index/mod.rs	2026-12-28 09:40:34
++++ b/src/search_index/mod.rs	2026-12-28 09:40:34
+@@ -305,6 +305,18 @@
+         index.bulk_execute(operations)
+     }
+
++    /// Gnobbi: how many messages the room's index holds; `None` when nothing was ever indexed or the index cannot be read.
++    pub fn message_count(&mut self, room_id: &RoomId) -> Option<u64> {
++        if !self.has_index(room_id) {
++            return None;
++        }
++        if !self.index_map.contains_key(room_id) {
++            let index = create_index(self.search_index_store_kind, room_id).ok()?;
++            self.index_map.insert(room_id.to_owned(), index);
++        }
++        self.index_map.get(room_id)?.message_count().ok()
++    }
++
+     /// Search a [`Room`]'s index for the query and return at most
+     /// max_number_of_results results.
+     pub(crate) fn search(

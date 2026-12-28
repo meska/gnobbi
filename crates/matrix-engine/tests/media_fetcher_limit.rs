@@ -105,7 +105,7 @@ fn encrypted_thumbnail_over_cap_returns_typed_error_before_decrypt() {
         let server = tokio::spawn(serve(listener, ciphertext, completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
             DefaultMediaFetcher.fetch_media_content_with_config(
-                &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)),
+                &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)), None,
             )).await.unwrap();
         done.send(()).unwrap();
         let requests = server.await.unwrap();
@@ -127,7 +127,7 @@ fn encrypted_thumbnail_corrupt_hash_within_cap_returns_no_plaintext() {
         let server = tokio::spawn(serve(listener, ciphertext, completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
             DefaultMediaFetcher.fetch_media_content_with_config(
-                &client, &request, RequestConfig::new().max_response_size(Some(9)),
+                &client, &request, RequestConfig::new().max_response_size(Some(9)), None,
             )).await.unwrap();
         done.send(()).unwrap();
         assert_eq!(server.await.unwrap().len(), 1);
@@ -156,13 +156,14 @@ fn default_trait_and_explicit_config_preserve_plain_and_encrypted_bytes() {
                 let result = tokio::time::timeout(Duration::from_secs(5), async {
                     if cap.is_none() {
                         let fetcher: &dyn MediaFetcher = &DefaultMediaFetcher;
-                        fetcher.fetch_media_content(&client, &request).await
+                        fetcher.fetch_media_content(&client, &request, None).await
                     } else {
                         DefaultMediaFetcher
                             .fetch_media_content_with_config(
                                 &client,
                                 &request,
                                 RequestConfig::new().max_response_size(cap),
+                                None,
                             )
                             .await
                     }
@@ -187,7 +188,7 @@ fn plain_thumbnail_over_cap_returns_typed_error_without_retry() {
         let server = tokio::spawn(serve(listener, vec![7; 9], completion));
         let result = tokio::time::timeout(Duration::from_secs(5),
             DefaultMediaFetcher.fetch_media_content_with_config(
-                &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)),
+                &client, &request, RequestConfig::new().retry_limit(3).max_response_size(Some(8)), None,
             )).await.unwrap();
         done.send(()).unwrap();
         let requests = server.await.unwrap();

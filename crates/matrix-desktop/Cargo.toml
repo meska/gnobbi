@@ -138,7 +138,7 @@ zbus = { version = "=5.19.1", default-features = false, features = ["blocking-ap
 [dev-dependencies]
 # tests/push_preview.rs runs the iOS extension's real entry point against the settings the app saves.
 gnobbi-nse = { path = "../gnobbi-nse" }
-matrix-sdk-store-encryption = "=0.20.1"
+matrix-sdk-store-encryption = "=0.21.0"
 matrix-desktop = { path = ".", features = ["test-thread-language"] }
 tempfile = "3"
 tracing = "=0.1.45"

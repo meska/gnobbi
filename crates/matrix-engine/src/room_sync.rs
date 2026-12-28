@@ -2239,7 +2239,7 @@ fn shown_preview(shown: &serde_json::Value) -> (String, bool) {
 }
 
 /// Timestamp (ms since epoch) of the latest event, text or not; None for no event or an invite
-/// (its stamp is the local receipt time, not the event's).
+/// (stripped state carries no event time).
 pub(crate) fn latest_event_ts(latest: &matrix_sdk_ui::timeline::LatestEventValue) -> Option<u64> {
     use matrix_sdk_ui::timeline::LatestEventValue::{Local, Remote};
     match latest {

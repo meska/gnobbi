@@ -155,7 +155,7 @@ impl AvatarCache {
             .max_response_size(Some(max_bytes));
         // Calling the fetcher directly skips the SDK media store: only our private cache holds it.
         let bytes = DefaultMediaFetcher
-            .fetch_media_content_with_config(client, &request, config)
+            .fetch_media_content_with_config(client, &request, config, None)
             .await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         let bytes = bytes.map_err(|e| is_transient(&e))?;

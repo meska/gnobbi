@@ -8,6 +8,8 @@
 //!  - a 403 confirmed «already out» is `Ok`, but the vendored SDK keeps the room Joined locally, so
 //!    `Room::forget` refuses (WrongRoomState) before any request: result `Ok(false)`, the leave is not undone;
 //!  - any other /leave status (400, 404) is not rechecked: 404 = `Unavailable`, the rest `Transport`.
+// The SDK futures of 0.21 are deeper than the default limit.
+#![recursion_limit = "256"]
 #![cfg(feature = "sdk")]
 use matrix_domain::{AccountId, RoomId, RoomScope};
 use matrix_engine::{

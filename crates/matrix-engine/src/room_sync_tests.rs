@@ -586,15 +586,13 @@ fn a_file_named_svg_is_a_picture_whatever_its_mime() {
 
 #[test]
 fn latest_event_ts_is_none_for_no_event_and_for_invites() {
-    use matrix_sdk::ruma::MilliSecondsSinceUnixEpoch;
     use matrix_sdk_ui::timeline::{LatestEventValue, TimelineDetails};
     assert_eq!(latest_event_ts(&LatestEventValue::None), None);
     let invite = LatestEventValue::RemoteInvite {
-        timestamp: MilliSecondsSinceUnixEpoch(1_700_000_000_123_u64.try_into().unwrap()),
         inviter: None,
         inviter_profile: TimelineDetails::Unavailable,
     };
-    assert_eq!(latest_event_ts(&invite), None, "invite stamp is client receipt time");
+    assert_eq!(latest_event_ts(&invite), None, "invites carry no event time");
 }
 
 #[test]
@@ -684,7 +682,7 @@ mod row_preview_cases {
 
     #[test]
     fn an_invite_gets_no_label_and_no_client_date() {
-        let invite = LatestEventValue::RemoteInvite { timestamp: ts(), inviter: None, inviter_profile: TimelineDetails::Unavailable };
+        let invite = LatestEventValue::RemoteInvite { inviter: None, inviter_profile: TimelineDetails::Unavailable };
         assert_eq!(row(&invite, true), (None, None));
     }
 

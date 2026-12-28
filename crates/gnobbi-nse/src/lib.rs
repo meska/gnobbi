@@ -369,7 +369,7 @@ async fn download_avatar(client: &Client, mxc: &str, max_bytes: usize) -> Option
     };
     use matrix_sdk::media::MediaFetcher as _;
     let config = client.request_config().timeout(Some(AVATAR_BUDGET)).max_response_size(Some(max_bytes));
-    let bytes = matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config).await.ok()?;
+    let bytes = matrix_sdk::media::DefaultMediaFetcher.fetch_media_content_with_config(client, &request, config, None).await.ok()?;
     plausible_picture(bytes, max_bytes)
 }
 
