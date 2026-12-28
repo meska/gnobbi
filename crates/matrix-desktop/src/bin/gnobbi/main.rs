@@ -3771,6 +3771,9 @@ fn init_tracing(dir: Option<&std::path::Path>) {
 }
 
 fn main() -> eframe::Result {
+    // Before any TLS use: with livekit linked rustls has two providers and panics without a choice.
+    #[cfg(feature = "calls")]
+    matrix_desktop::call::install_crypto_provider();
     // Desktop draws a received SVG in a child process of this executable: in that mode this call serves the parent and never returns.
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     matrix_engine::svg_sandbox::run_if_requested();

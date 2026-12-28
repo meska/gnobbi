@@ -172,6 +172,7 @@ pub async fn join(room: Room) -> Result<(Call, mpsc::Receiver<CallCommand>), Cal
     let _ = session.commands.try_send(CallCommand::Join {
         sfu_url: session.sfu_url.clone(),
         jwt,
+        encrypted,
     });
     session.publish_own_key();
 

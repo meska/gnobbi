@@ -4,25 +4,47 @@
 /// From signalling to media. `Debug` never shows the token or a key.
 #[derive(Clone, PartialEq, Eq)]
 pub enum CallCommand {
-    /// Connect to the SFU.
-    Join { sfu_url: String, jwt: String },
+    /// Connect to the SFU. `encrypted`: the room is, so the frames must be too.
+    Join {
+        sfu_url: String,
+        jwt: String,
+        encrypted: bool,
+    },
     /// Frame key of one participant (our own included: it encrypts what we publish).
     SetKey {
         identity: String,
         index: u8,
         key: Vec<u8>,
     },
+    /// Stop or resume sending our microphone.
+    Mute(bool),
     /// Disconnect. Always the last command.
     Leave,
+}
+
+/// From media to whoever runs the call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallEvent {
+    /// Connected to the SFU and publishing.
+    Connected,
+    /// A LiveKit participant came or went.
+    Participant { identity: String, joined: bool },
+    /// Frames of this participant cannot be decrypted for lack of their key.
+    MissingKey { identity: String },
+    /// Always the last event; `None` after a `Leave`.
+    Ended(Option<CallError>),
 }
 
 impl std::fmt::Debug for CallCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Join { sfu_url, .. } => write!(f, "Join {{ sfu_url: {sfu_url:?} }}"),
+            Self::Join {
+                sfu_url, encrypted, ..
+            } => write!(f, "Join {{ sfu_url: {sfu_url:?}, encrypted: {encrypted} }}"),
             Self::SetKey {
                 identity, index, ..
             } => write!(f, "SetKey {{ identity: {identity:?}, index: {index} }}"),
+            Self::Mute(muted) => write!(f, "Mute({muted})"),
             Self::Leave => f.write_str("Leave"),
         }
     }
@@ -48,6 +70,7 @@ mod tests {
         let join = CallCommand::Join {
             sfu_url: "wss://sfu".into(),
             jwt: "secret".into(),
+            encrypted: true,
         };
         let key = CallCommand::SetKey {
             identity: "id".into(),

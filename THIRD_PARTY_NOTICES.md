@@ -64,6 +64,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - aws-lc-sys 0.46.0 — ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) — https://github.com/aws/aws-lc-rs
 - backon 1.6.0 — Apache-2.0 — https://github.com/Xuanwo/backon
 - base16ct 1.0.0 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
+- base64 0.21.7 — MIT OR Apache-2.0 — https://github.com/marshallpierce/rust-base64
 - base64 0.22.1 — MIT OR Apache-2.0 — https://github.com/marshallpierce/rust-base64
 - base64 0.23.1 — MIT OR Apache-2.0 — https://github.com/marshallpierce/rust-base64
 - base64ct 1.8.3 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
@@ -82,6 +83,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - block2 0.5.1 — MIT — https://github.com/madsmtm/objc2
 - block2 0.6.2 — MIT — https://github.com/madsmtm/objc2
 - blocking 1.7.0 — Apache-2.0 OR MIT — https://github.com/smol-rs/blocking
+- bmrng 0.5.2 — MIT OR Apache-2.0 — https://github.com/oguzbilgener/bmrng
 - bon 3.10.3 — MIT OR Apache-2.0 — https://github.com/elastio/bon
 - bon-macros 3.10.3 — MIT OR Apache-2.0 — https://github.com/elastio/bon
 - bs58 0.5.1 — MIT/Apache-2.0 — https://github.com/Nullus157/bs58-rs
@@ -152,11 +154,19 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - cursor-icon 1.2.0 — MIT OR Apache-2.0 OR Zlib — https://github.com/rust-windowing/cursor-icon
 - curve25519-dalek 5.1.0 — BSD-3-Clause — https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
 - curve25519-dalek-derive 0.1.1 — MIT/Apache-2.0 — https://github.com/dalek-cryptography/curve25519-dalek
+- cxx 1.0.206 — MIT OR Apache-2.0 — https://github.com/dtolnay/cxx
+- cxx-build 1.0.206 — MIT OR Apache-2.0 — https://github.com/dtolnay/cxx
+- cxxbridge-flags 1.0.206 — MIT OR Apache-2.0 — https://github.com/dtolnay/cxx
+- cxxbridge-macro 1.0.206 — MIT OR Apache-2.0 — https://github.com/dtolnay/cxx
+- darling 0.14.4 — MIT — https://github.com/TedDriggs/darling
 - darling 0.24.1 — MIT — https://github.com/TedDriggs/darling
+- darling_core 0.14.4 — MIT — https://github.com/TedDriggs/darling
 - darling_core 0.24.1 — MIT — https://github.com/TedDriggs/darling
+- darling_macro 0.14.4 — MIT — https://github.com/TedDriggs/darling
 - darling_macro 0.24.1 — MIT — https://github.com/TedDriggs/darling
 - dashmap 5.5.3 — MIT — https://github.com/xacrimon/dashmap
 - dasp_sample 0.11.0 — MIT OR Apache-2.0 — https://github.com/rustaudio/sample.git
+- data-encoding 2.11.1 — MIT — https://github.com/ia0/data-encoding
 - data-url 0.3.2 — MIT OR Apache-2.0 — https://github.com/servo/rust-url
 - datasketches 0.5.0 — Apache-2.0 — https://github.com/apache/datasketches-rust
 - date_header 1.0.5 — MIT/Apache-2.0 — https://github.com/jayshua/date_header
@@ -172,6 +182,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - derive_more 2.1.1 — MIT — https://github.com/JelteF/derive_more
 - derive_more-impl 1.0.0 — MIT — https://github.com/JelteF/derive_more
 - derive_more-impl 2.1.1 — MIT — https://github.com/JelteF/derive_more
+- device-info 0.1.1 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - digest 0.10.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
 - digest 0.11.3 — MIT OR Apache-2.0 — https://github.com/RustCrypto/traits
 - dirs 7.0.0 — MIT OR Apache-2.0 — https://codeberg.org/dirs/dirs-rs
@@ -243,7 +254,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - foreign-types-macros 0.2.4 — MIT/Apache-2.0 — https://github.com/sfackler/foreign-types
 - foreign-types-shared 0.3.1 — MIT/Apache-2.0 — https://github.com/sfackler/foreign-types
 - form_urlencoded 1.2.3 — MIT OR Apache-2.0 — https://github.com/servo/rust-url
+- from_variants 1.0.2 — MIT/Apache-2.0 — https://github.com/TedDriggs/from_variants
+- from_variants_impl 1.0.2 — MIT/Apache-2.0 — https://github.com/TedDriggs/from_variants
 - frostem 1.20260821.8 — BSD-3-Clause — https://github.com/Xuanwo/frostem
+- fs2 0.4.3 — MIT/Apache-2.0 — https://github.com/danburkert/fs2-rs
 - fs4 0.13.1 — MIT OR Apache-2.0 — https://github.com/al8n/fs4-rs
 - fs_extra 1.3.0 — MIT — https://github.com/webdesus/fs_extra
 - futures-channel 0.3.34 — MIT OR Apache-2.0 — https://github.com/rust-lang/futures-rs
@@ -374,11 +388,22 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - libm 0.2.16 — MIT — https://github.com/rust-lang/compiler-builtins
 - libredox 0.1.25 — MIT — https://gitlab.redox-os.org/redox-os/libredox.git
 - libsqlite3-sys 0.39.1 — MIT — https://github.com/rusqlite/rusqlite
+- libwebrtc 0.5.2 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - linebender_resource_handle 0.1.1 — Apache-2.0 OR MIT — https://github.com/linebender/raw_resource_handle
+- link-cplusplus 1.0.12 — MIT OR Apache-2.0 — https://github.com/dtolnay/link-cplusplus
 - linux-raw-sys 0.12.1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/sunfishcode/linux-raw-sys
 - linux-raw-sys 0.4.15 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT — https://github.com/sunfishcode/linux-raw-sys
 - litemap 0.8.3 — Unicode-3.0 — https://github.com/unicode-org/icu4x
 - litrs 1.0.1 — MIT OR Apache-2.0 — https://github.com/LukasKalbertodt/litrs
+- livekit 0.15.0 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-common 0.2.4 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-data-stream 0.3.4 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-datatrack 0.5.0 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-net 0.2.1 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-protocol 0.13.0 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-region 0.1.2 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-rpc 0.4.4 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- livekit-signaling 0.4.3 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - lock_api 0.4.14 — MIT OR Apache-2.0 — https://github.com/Amanieu/parking_lot
 - log 0.4.35 — MIT OR Apache-2.0 — https://github.com/rust-lang/log
 - loom 0.7.2 — MIT — https://github.com/tokio-rs/loom
@@ -430,6 +455,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - mp4-atom 0.18.0 — MIT OR Apache-2.0 — https://github.com/kixelated/mp4-atom
 - muda 0.22.0 — Apache-2.0 OR MIT — https://github.com/tauri-apps/muda
 - muldiv 1.0.1 — MIT — https://github.com/sdroege/rust-muldiv
+- multimap 0.10.1 — MIT OR Apache-2.0 — https://github.com/havarnov/multimap
 - murmurhash32 0.4.0 — MIT — https://github.com/quickwit-inc/murmurhash32
 - naga 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
 - naga-types 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
@@ -467,13 +493,16 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - objc2-av-foundation 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-avf-audio 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-cloud-kit 0.2.2 — MIT — https://github.com/madsmtm/objc2
+- objc2-cloud-kit 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-contacts 0.2.2 — MIT — https://github.com/madsmtm/objc2
 - objc2-core-audio 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-audio-types 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-data 0.2.2 — MIT — https://github.com/madsmtm/objc2
+- objc2-core-data 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-foundation 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-graphics 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-image 0.2.2 — MIT — https://github.com/madsmtm/objc2
+- objc2-core-image 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-location 0.2.2 — MIT — https://github.com/madsmtm/objc2
 - objc2-core-location 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
 - objc2-core-media 0.3.2 — Zlib OR Apache-2.0 OR MIT — https://github.com/madsmtm/objc2
@@ -506,6 +535,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - orbclient 0.3.55 — MIT — https://gitlab.redox-os.org/redox-os/orbclient
 - ordered-float 5.5.1 — MIT — https://github.com/reem/rust-ordered-float
 - ordered-stream 0.2.0 — MIT OR Apache-2.0 — https://github.com/danieldg/ordered-stream
+- os_info 3.15.0 — MIT — https://github.com/stanislav-tkach/os_info
 - os_pipe 1.2.3 — MIT — https://github.com/oconnor663/os_pipe.rs
 - oslog 0.2.0 — MIT — https://github.com/steven-joruk/oslog
 - ownedbytes 0.9.0 — MIT — https://github.com/quickwit-oss/tantivy
@@ -515,6 +545,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - parlance 0.1.1 — Apache-2.0 OR MIT — https://github.com/linebender/parley
 - paste 1.0.15 — MIT OR Apache-2.0 — https://github.com/dtolnay/paste
 - pastey 0.2.3 — MIT OR Apache-2.0 — https://github.com/as1100k/pastey
+- pbjson 0.9.0 — MIT — https://github.com/influxdata/pbjson
+- pbjson-build 0.9.0 — MIT — https://github.com/influxdata/pbjson
+- pbjson-types 0.9.0 — MIT — https://github.com/influxdata/pbjson
 - pbkdf2 0.13.0 — MIT OR Apache-2.0 — https://github.com/RustCrypto/password-hashes
 - peniko 0.6.1 — Apache-2.0 OR MIT — https://github.com/linebender/peniko
 - percent-encoding 2.3.2 — MIT OR Apache-2.0 — https://github.com/servo/rust-url/
@@ -555,7 +588,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - proc-macro2 1.0.107 — MIT OR Apache-2.0 — https://github.com/dtolnay/proc-macro2
 - profiling 1.0.18 — MIT OR Apache-2.0 — https://github.com/aclysma/profiling
 - prost 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
+- prost-build 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
 - prost-derive 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
+- prost-types 0.14.4 — Apache-2.0 — https://github.com/tokio-rs/prost
 - pulldown-cmark 0.13.6 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pulldown-cmark-escape 0.11.0 — MIT — https://github.com/raphlinus/pulldown-cmark
 - pxfm 0.1.30 — BSD-3-Clause OR Apache-2.0 — https://github.com/awxkee/pxfm
@@ -596,6 +631,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - regex-automata 0.4.19 — MIT OR Apache-2.0 — https://github.com/rust-lang/regex
 - regex-syntax 0.8.12 — MIT OR Apache-2.0 — https://github.com/rust-lang/regex
 - renderdoc-sys 1.1.0 — MIT OR Apache-2.0 — https://github.com/ebkalderon/renderdoc-rs
+- reqwest 0.12.28 — MIT OR Apache-2.0 — https://github.com/seanmonstar/reqwest
 - reqwest 0.13.5 — MIT OR Apache-2.0 — https://github.com/seanmonstar/reqwest
 - resvg 0.51.0 — Apache-2.0 OR MIT — https://github.com/linebender/resvg
 - rfd 0.17.2 — MIT — https://github.com/PolyMeilex/rfd
@@ -612,6 +648,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - rpassword 7.5.5 — Apache-2.0 — https://github.com/conradkleinespel/rpassword
 - rqrr 0.11.0 — (MIT OR Apache-2.0) AND ISC — https://github.com/WanzenBug/rqrr
 - rtoolbox 0.0.6 — Apache-2.0 — https://github.com/conradkleinespel/rtoolbox
+- rtrb 0.3.6 — MIT OR Apache-2.0 — https://github.com/mgeier/rtrb
 - ruma 0.18.0 — MIT — https://github.com/ruma/ruma
 - ruma-client-api 0.26.0 — MIT — https://github.com/ruma/ruma
 - ruma-common 0.21.0 — MIT — https://github.com/ruma/ruma
@@ -634,11 +671,13 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - rustls-platform-verifier-android 0.2.0 — MIT OR Apache-2.0 — https://github.com/rustls/rustls-platform-verifier
 - rustls-webpki 0.103.16 — ISC — https://github.com/rustls/webpki
 - rustversion 1.0.23 — MIT OR Apache-2.0 — https://github.com/dtolnay/rustversion
+- ryu 1.0.23 — Apache-2.0 OR BSL-1.0 — https://github.com/dtolnay/ryu
 - safe_arch 0.7.4 — Zlib OR Apache-2.0 OR MIT — https://github.com/Lokathor/safe_arch
 - same-file 1.0.6 — Unlicense/MIT — https://github.com/BurntSushi/same-file
 - schannel 0.1.29 — MIT — https://github.com/steffengy/schannel-rs
 - scoped-tls 1.0.1 — MIT/Apache-2.0 — https://github.com/alexcrichton/scoped-tls
 - scopeguard 1.2.0 — MIT OR Apache-2.0 — https://github.com/bluss/scopeguard
+- scratch 1.0.9 — MIT OR Apache-2.0 — https://github.com/dtolnay/scratch
 - sealed 0.6.0 — MIT OR Apache-2.0 — https://github.com/jmg-duarte/sealed-rs
 - sealed 0.7.0 — MIT OR Apache-2.0 — https://github.com/jmg-duarte/sealed-rs
 - secret-service 5.2.0 — MIT OR Apache-2.0 — https://github.com/hwchen/secret-service-rs.git
@@ -658,7 +697,9 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0 — https://github.com/dtolnay/path-to-error
 - serde_repr 0.1.21 — MIT OR Apache-2.0 — https://github.com/dtolnay/serde-repr
 - serde_spanned 1.1.2 — MIT OR Apache-2.0 — https://github.com/toml-rs/toml
+- serde_urlencoded 0.7.1 — MIT/Apache-2.0 — https://github.com/nox/serde_urlencoded
 - serdect 0.4.3 — Apache-2.0 OR MIT — https://github.com/RustCrypto/formats
+- sha1 0.10.7 — MIT OR Apache-2.0 — https://github.com/RustCrypto/hashes
 - sha2 0.10.9 — MIT OR Apache-2.0 — https://github.com/RustCrypto/hashes
 - sha2 0.11.3 — MIT OR Apache-2.0 — https://github.com/RustCrypto/hashes
 - sharded-slab 0.1.7 — MIT — https://github.com/hawkw/sharded-slab
@@ -689,6 +730,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - strict-num 0.1.1 — MIT — https://github.com/RazrFalcon/strict-num
 - string_cache 0.9.0 — MIT OR Apache-2.0 — https://github.com/servo/string-cache
 - string_cache_codegen 0.6.1 — MIT OR Apache-2.0 — https://github.com/servo/string-cache
+- strsim 0.10.0 — MIT — https://github.com/dguo/strsim-rs
 - strsim 0.11.1 — MIT — https://github.com/rapidfuzz/strsim-rs
 - strum 0.26.3 — MIT — https://github.com/Peternator7/strum
 - strum_macros 0.26.4 — MIT — https://github.com/Peternator7/strum
@@ -734,6 +776,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - tokio-macros 2.7.2 — MIT — https://github.com/tokio-rs/tokio
 - tokio-rustls 0.26.6 — MIT OR Apache-2.0 — https://github.com/rustls/tokio-rustls
 - tokio-stream 0.1.19 — MIT — https://github.com/tokio-rs/tokio
+- tokio-tungstenite 0.29.0 — MIT — https://github.com/snapview/tokio-tungstenite
 - tokio-util 0.7.20 — MIT — https://github.com/tokio-rs/tokio
 - toml 1.1.7+spec-1.1.0 — MIT OR Apache-2.0 — https://github.com/toml-rs/toml
 - toml_datetime 1.1.2+spec-1.1.0 — MIT OR Apache-2.0 — https://github.com/toml-rs/toml
@@ -752,6 +795,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - tray-icon 0.28.0 — MIT OR Apache-2.0 — https://github.com/tauri-apps/tray-icon
 - tree_magic_mini 3.2.2 — MIT — https://github.com/mbrubeck/tree_magic/
 - try-lock 0.2.5 — MIT — https://github.com/seanmonstar/try-lock
+- tungstenite 0.29.0 — MIT OR Apache-2.0 — https://github.com/snapview/tungstenite-rs
 - type-map 0.5.1 — MIT/Apache-2.0 — https://github.com/kardeiz/type-map
 - typed-path 0.13.0 — MIT OR Apache-2.0 — https://github.com/chipsenkbeil/typed-path
 - typeid 1.0.3 — MIT OR Apache-2.0 — https://github.com/dtolnay/typeid
@@ -814,6 +858,8 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - web-time 1.1.0 — MIT OR Apache-2.0 — https://github.com/daxpedda/web-time
 - web_atoms 0.2.6 — MIT OR Apache-2.0 — https://github.com/servo/html5ever
 - webpki-root-certs 1.0.12 — CDLA-Permissive-2.0 — https://github.com/rustls/webpki-roots
+- webrtc-sys 0.4.2 — Apache-2.0 — https://github.com/livekit/rust-sdks
+- webrtc-sys-build 0.3.22 — Apache-2.0 — https://github.com/livekit/rust-sdks
 - weezl 0.1.12 — MIT OR Apache-2.0 — https://github.com/image-rs/weezl
 - wgpu 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
 - wgpu-core 30.0.2 — MIT OR Apache-2.0 — https://github.com/gfx-rs/wgpu
@@ -954,6 +1000,13 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Native code: libwebrtc (voice calls, `calls` cargo feature)
+
+- Linked only by builds with `--features calls`, which is off by default: no released Gnobbi package contains it.
+- Prebuilt library of LiveKit, release `webrtc-a6e4448` of https://github.com/livekit/rust-sdks, pinned by SHA-256 (`packaging/fetch-libwebrtc.sh`, `crates/matrix-call/build.rs`).
+- Contains, per the `LICENSE.md` of the archive (full texts there): WebRTC, abseil-cpp, BoringSSL, dav1d, FFmpeg (LGPL-2.1-or-later), fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, NASM, ooura, OpenH264, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib.
+- Before a release enables calls, FFmpeg and H.264 must be removed from this library, or their obligations met.
 
 ## Bundled font: Noto Color Emoji
 

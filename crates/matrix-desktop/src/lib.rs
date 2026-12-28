@@ -1,6 +1,8 @@
 //! App layer shared by the egui frontend (bin `gnobbi`): state, preferences, projections; no UI toolkit.
 
 pub mod audio_session;
+#[cfg(feature = "calls")]
+pub mod call;
 pub mod build_info;
 pub mod calendar;
 #[cfg(target_os = "linux")]

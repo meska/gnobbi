@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 matrix-domain = { path = "../matrix-domain" }
 matrix-engine = { path = "../matrix-engine", features = ["sdk"] }
+matrix-call = { path = "../matrix-call", optional = true }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 # Seed of the gnome picture (md5 of the account id); tiny, no dependencies.
@@ -148,6 +149,10 @@ name = "gnobbi-video-gst-stub"
 path = "src/bin/gnobbi-video-gst.rs"
 required-features = ["linux-video-helper"]
 
+[[test]]
+name = "call_media_live"
+required-features = ["calls"]
+
 # Android loads a shared library, and only a library or an example can be a cdylib: the same app root built as an example
 # (`cargo ndk rustc -p matrix-desktop --example gnobbi --crate-type cdylib`, see packaging/android). Cargo warns that the file is shared.
 [[example]]
@@ -157,6 +162,9 @@ crate-type = ["cdylib"]
 test = false
 
 [features]
+# Voice calls (MatrixRTC). Off by default and in every released package: the prebuilt libwebrtc
+# carries FFmpeg and H.264. Build: see packaging/fetch-libwebrtc.sh.
+calls = ["dep:matrix-call", "tokio/sync"]
 linux-video-helper = []
 stt-whisper = ["matrix-engine/stt-whisper"]
 # The Swift wrapper asks for @rpath/libswift_Concurrency; the app binary needs the rpath (build.rs).

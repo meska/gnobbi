@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/matrix-domain", "crates/matrix-engine", "crates/matrix-desktop", "crates/gnobbi-nse", "crates/gnobbi-share", "crates/gnobbi-video-gst"]
+members = ["crates/matrix-call", "crates/matrix-domain", "crates/matrix-engine", "crates/matrix-desktop", "crates/gnobbi-nse", "crates/gnobbi-share", "crates/gnobbi-video-gst"]
 default-members = ["crates/matrix-domain", "crates/matrix-engine"]
 exclude = ["vendor/matrix-sdk-0.20.1", "vendor/matrix-sdk-search-0.20.1", "vendor/matrix-sdk-ui-0.20.1", "vendor/egui-6d518fc", "vendor/winit-a517b38", "vendor/rav1d-1.1.0"]
 resolver = "3"

@@ -49,6 +49,13 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 """
 
 FOOTER = """
+## Native code: libwebrtc (voice calls, `calls` cargo feature)
+
+- Linked only by builds with `--features calls`, which is off by default: no released Gnobbi package contains it.
+- Prebuilt library of LiveKit, release `webrtc-a6e4448` of https://github.com/livekit/rust-sdks, pinned by SHA-256 (`packaging/fetch-libwebrtc.sh`, `crates/matrix-call/build.rs`).
+- Contains, per the `LICENSE.md` of the archive (full texts there): WebRTC, abseil-cpp, BoringSSL, dav1d, FFmpeg (LGPL-2.1-or-later), fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, NASM, ooura, OpenH264, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib.
+- Before a release enables calls, FFmpeg and H.264 must be removed from this library, or their obligations met.
+
 ## Bundled font: Noto Color Emoji
 
 - Noto Color Emoji 2.051 (NotoColorEmoji.ttf, CBDT/CBLC colour bitmaps), Copyright 2013 Google LLC, SIL Open Font License 1.1.
