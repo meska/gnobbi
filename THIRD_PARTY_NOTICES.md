@@ -647,7 +647,7 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 - robius-directories 6.0.1 — MIT OR Apache-2.0 — https://github.com/project-robius/robius
 - robius-file-picker 0.3.1 — MIT — https://github.com/project-robius/robius
 - roxmltree 0.21.2 — MIT OR Apache-2.0 — https://github.com/RazrFalcon/roxmltree
-- rpassword 7.5.5 — Apache-2.0 — https://github.com/conradkleinespel/rpassword
+- rpassword 8.0.0 — Apache-2.0 — https://github.com/conradkleinespel/rpassword
 - rqrr 0.11.0 — (MIT OR Apache-2.0) AND ISC — https://github.com/WanzenBug/rqrr
 - rtoolbox 0.0.6 — Apache-2.0 — https://github.com/conradkleinespel/rtoolbox
 - rtrb 0.3.6 — MIT OR Apache-2.0 — https://github.com/mgeier/rtrb
