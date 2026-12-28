@@ -72,10 +72,10 @@ Gnobbi depends on the crates below (all targets and features, from Cargo.lock). 
 FOOTER = """
 ## Native code: libwebrtc (voice calls, `calls` cargo feature)
 
-- Linked only by builds with `--features calls`: the released iOS, Android, macOS and Windows x64 packages. The Linux and Windows ARM64 packages do not contain it.
+- Linked only by builds with `--features calls`: the released iOS, Android, macOS, Windows x64 and Linux x86_64 packages. The Linux and Windows ARM64 packages do not contain it.
 - iOS and Android: prebuilt library of LiveKit, release `webrtc-a6e4448` of https://github.com/livekit/rust-sdks, pinned by SHA-256 (`packaging/fetch-libwebrtc.sh`, `crates/matrix-call/build.rs`).
 - The iOS and Android builds contain, per the `LICENSE.md` of their archives (full texts and copyright notices there): WebRTC, abseil-cpp, BoringSSL, dav1d, fft, fiat, g711, g722, libaom, libc++, libc++abi, libjpeg-turbo, libsrtp, libvpx, libyuv, llvm-libc, ooura, Opus, perfetto, pffft, protobuf, rnnoise, spl_sqrt_floor, zlib and the platform support code listed in that file. No FFmpeg and no H.264 decoder (`rtc_use_h264 = false`).
-- macOS and Windows: LiveKit's builds of that release carry FFmpeg (LGPL-2.1-or-later) and OpenH264 and are not linked. A desktop build with calls links a library built from WebRTC source (https://github.com/webrtc-sdk/webrtc, revision `a6e44487fb2a1bf9d6e741fe25cb21d21d478215`) by `packaging/build-libwebrtc.sh`, with `rtc_use_h264 = false`: no FFmpeg, no OpenH264. Its components and license texts are in the `LICENSE.md` written next to the library and shipped with the package as `LICENSE-libwebrtc.md`.
+- Linux, macOS and Windows: LiveKit's builds of that release carry FFmpeg (LGPL-2.1-or-later) and OpenH264 and are not linked. A desktop build with calls links a library built from WebRTC source (https://github.com/webrtc-sdk/webrtc, revision `a6e44487fb2a1bf9d6e741fe25cb21d21d478215`) by `packaging/build-libwebrtc.sh`, with `rtc_use_h264 = false`: no FFmpeg, no OpenH264. Its components and license texts are in the `LICENSE.md` written next to the library and shipped with the package as `LICENSE-libwebrtc.md`.
 
 ## Bundled font: Noto Color Emoji
 

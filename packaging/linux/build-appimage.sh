@@ -30,6 +30,7 @@ cp "$src/$APP_ID.metainfo.xml" "$d/usr/share/metainfo/"
 # Own licences and the third-party dependency notices ship with the package.
 mkdir -p "$d/usr/share/doc/gnobbi"
 cp "$root/THIRD_PARTY_NOTICES.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$d/usr/share/doc/gnobbi/"
+[ -z "${LK_CUSTOM_WEBRTC:-}" ] || cp "$LK_CUSTOM_WEBRTC/LICENSE.md" "$d/usr/share/doc/gnobbi/LICENSE-libwebrtc.md"
 mkdir -p "$d/usr/lib/fallback"
 for l in libxkbcommon-x11.so.0:libxkbcommon-x11-0 libxcb-xkb.so.1:libxcb-xkb1; do
   cp -L "/usr/lib/$arch-linux-gnu/${l%:*}" "$d/usr/lib/fallback/"

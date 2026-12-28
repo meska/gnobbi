@@ -166,8 +166,8 @@ crate-type = ["cdylib"]
 test = false
 
 [features]
-# Voice and video calls (MatrixRTC). Off by default; on in the iOS, Android, macOS and Windows x64 packages. Off on Linux (not yet
-# enabled in release.yml) and Windows ARM64 (no libwebrtc). Build: packaging/fetch-libwebrtc.sh (mobile), build-libwebrtc.sh (desktop).
+# Voice and video calls (MatrixRTC). Off by default; on in the iOS, Android, macOS, Windows x64 and Linux x86_64 packages. Off on
+# Linux and Windows ARM64 (no libwebrtc). Build: packaging/fetch-libwebrtc.sh (mobile), build-libwebrtc.sh (desktop).
 # On Apple its libvpx also plays VP8 WebM video (matrix-engine `vp8`).
 calls = ["dep:matrix-call", "dep:webrtc-sys-build", "tokio/sync", "matrix-engine/vp8"]
 linux-video-helper = []

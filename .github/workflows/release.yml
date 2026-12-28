@@ -84,9 +84,9 @@ jobs:
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "webrtc_key=${{ hashFiles('packaging/build-libwebrtc.sh', 'vendor/webrtc-sys-0.4.2/libwebrtc/**') }}" >> "$GITHUB_OUTPUT"
 
-  # libwebrtc for the voice calls of the macOS and Windows x64 packages, built from source without FFmpeg and H.264
+  # libwebrtc for the voice calls of the Linux x86_64, macOS and Windows x64 packages, built from source without FFmpeg and H.264
   # (LiveKit's desktop prebuilt carries both and is never linked). Kept in the Actions cache: hours to build from zero.
-  # Not built here: Linux (calls and mt-local do not link together) and the ARM64 Linux and Windows packages (no build yet).
+  # Not built here: the ARM64 Linux and Windows packages (no build yet).
   libwebrtc:
     needs: version
     runs-on: ${{ matrix.runner }}
@@ -100,6 +100,8 @@ jobs:
             target: mac-x64
           - runner: windows-2022 # Visual Studio 2022, what the script needs
             target: win-x64
+          - runner: ubuntu-22.04
+            target: linux-x64
     steps:
       - uses: actions/checkout@v7
       - id: cache
@@ -107,6 +109,13 @@ jobs:
         with:
           path: libwebrtc/${{ matrix.target }}-release
           key: libwebrtc-${{ matrix.target }}-${{ needs.version.outputs.webrtc_key }}
+      # The checkout and build take about 15 GB: drop preinstalled SDKs this job never uses.
+      - name: Disk space and packages (Linux)
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cpio pkg-config
       - name: Build libwebrtc
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
@@ -120,7 +129,7 @@ jobs:
           df -h . "$HOME"
 
   linux:
-    needs: version
+    needs: [version, libwebrtc]
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -129,6 +138,7 @@ jobs:
           - runner: ubuntu-22.04
             arch: x86_64
             machine: x86-64
+            calls: ',calls'
           - runner: ubuntu-22.04-arm
             arch: aarch64
             machine: ARM aarch64
@@ -149,9 +159,29 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev libsecret-1-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libgtk-3-dev libasound2-dev squashfs-tools
+      - name: libwebrtc (voice calls)
+        if: matrix.calls
+        uses: actions/cache/restore@v5
+        with:
+          path: libwebrtc/linux-x64-release
+          key: libwebrtc-linux-x64-${{ needs.version.outputs.webrtc_key }}
+          fail-on-cache-miss: true
+      # WebRTC's libc++ needs a newer clang than the runner's. Only `clang++` on the PATH, no CXX:
+      # webrtc-sys alone calls it by that name, every other C++ library stays on g++.
+      - name: clang 22 (webrtc-sys)
+        if: matrix.calls
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo 'deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-22 main' | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-22
+          mkdir "$HOME/clang-webrtc"
+          ln -s /usr/bin/clang++-22 "$HOME/clang-webrtc/clang++"
+          echo "$HOME/clang-webrtc" >> "$GITHUB_PATH"
+          echo "LK_CUSTOM_WEBRTC=$GITHUB_WORKSPACE/libwebrtc/linux-x64-release" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper,mt-local
+          cargo build --locked --profile dist -p matrix-desktop --features linux-vault,stt-whisper,mt-local${{ matrix.calls }}
           file target/dist/gnobbi | grep -F "${{ matrix.machine }}" # a wrong-architecture binary must not be published under this name
       - name: Package
         run: |
@@ -159,7 +189,12 @@ jobs:
           packaging/linux/build-appimage.sh out
           mkdir -p dist
           mv "out/Gnobbi-${{ matrix.arch }}.AppImage" "dist/Gnobbi-$v-${{ matrix.arch }}.AppImage"
-          tar -C target/dist -czf "dist/gnobbi-$v-linux-${{ matrix.arch }}.tar.gz" gnobbi
+          files=(gnobbi)
+          if [ -n "${LK_CUSTOM_WEBRTC:-}" ]; then
+            cp "$LK_CUSTOM_WEBRTC/LICENSE.md" target/dist/LICENSE-libwebrtc.md
+            files+=(LICENSE-libwebrtc.md)
+          fi
+          tar -C target/dist -czf "dist/gnobbi-$v-linux-${{ matrix.arch }}.tar.gz" "${files[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
